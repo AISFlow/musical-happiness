@@ -931,9 +931,10 @@ async fn a_due_reminder_mail_stands_only_while_its_assignee_still_takes_it() {
         .expect("the card");
     let stands = async || {
         system
-            .is_due_reminder_mail_still_eligible(&candidate)
+            .due_reminder_mail_titles(&candidate)
             .await
             .expect("asked")
+            .is_some()
     };
     let notify_due = |on: bool| {
         UserSettingsPatch::from_members(json!({"notifyDue": on}).as_object().expect("members"))
@@ -1012,7 +1013,7 @@ async fn a_card_reminded_on_its_due_day_is_no_candidate_until_its_due_point_move
             }
             assert!(
                 system
-                    .notify_due_soon_card(candidate, "2026-05-10", kind, at, 100)
+                    .notify_due_soon_card(candidate, "2026-05-10", kind, at, 100, None)
                     .await
                     .expect("reminded")
             );
@@ -1079,13 +1080,13 @@ async fn due_reminder_sent_deduplicates_and_guards_toctou() {
     ] {
         assert!(
             system
-                .notify_due_soon_card(&candidate, "2026-05-10", kind, t1, 100)
+                .notify_due_soon_card(&candidate, "2026-05-10", kind, t1, 100, None)
                 .await
                 .expect("first")
         );
         assert!(
             !system
-                .notify_due_soon_card(&candidate, "2026-05-10", kind, t2, 100)
+                .notify_due_soon_card(&candidate, "2026-05-10", kind, t2, 100, None)
                 .await
                 .expect("dup")
         );
@@ -1121,10 +1122,11 @@ async fn due_reminder_sent_deduplicates_and_guards_toctou() {
         .insert(DUE.to_owned(), json!({"from": "2026-05-15"}));
     set(&test, &item, &moved, &user).await;
     assert!(
-        !system
-            .is_due_reminder_mail_still_eligible(&candidate)
+        system
+            .due_reminder_mail_titles(&candidate)
             .await
             .expect("eligibility")
+            .is_none()
     );
     assert!(
         !system
@@ -1133,7 +1135,8 @@ async fn due_reminder_sent_deduplicates_and_guards_toctou() {
                 "2026-05-15",
                 DueReminderKind::DayBefore,
                 5_000,
-                100
+                100,
+                None
             )
             .await
             .expect("stale candidate rejected")

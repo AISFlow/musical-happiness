@@ -3,8 +3,11 @@
 //! the password have moved it. Stored as a digest only, outside any organization. While
 //! it stands its address is the account's to have again, and nobody else takes it.
 
+use fvoci_model::MailKind;
+
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::email_change::{self, EMAIL_CHANGE_LIFETIME_MILLIS};
+use crate::mail_outbox::{self, MailDraft};
 use crate::{Store, StoreError, oidc_identities, password_reset, sessions, signups, users};
 
 /// A link that gives an address back stands this long from the change it was mailed
@@ -38,6 +41,20 @@ pub struct EmailReverted {
     pub unlinked_identities: u64,
 }
 
+impl EmailReverted {
+    /// Whether the address the account had before the link was used is told so: where
+    /// there was one, and it is no longer the account's address (restored to another,
+    /// or cleared).
+    #[must_use]
+    pub fn is_told(&self) -> bool {
+        !self.before.is_empty()
+            && self
+                .restored
+                .as_deref()
+                .is_none_or(|now| !now.eq_ignore_ascii_case(&self.before))
+    }
+}
+
 impl Store {
     /// Uses the link under `digest`, all of it or none: the address it was mailed to is
     /// the account's again, unless another account or a registration that has not
@@ -49,7 +66,9 @@ impl Store {
     /// address that waited, the reset links, and the links of this kind made after this
     /// one. Those made before it stand. Works for an account that waits to be deleted,
     /// as a reset link does. Returns none for a link that is unknown, used, ended or of
-    /// an account whose erasing began.
+    /// an account whose erasing began. The `notice` of it is queued in the same
+    /// transaction to the address the account had until then, where there was one and
+    /// it is the account's no more ([`EmailReverted::is_told`]).
     ///
     /// # Errors
     ///
@@ -58,6 +77,7 @@ impl Store {
         &self,
         digest: &str,
         now: i64,
+        notice: Option<MailDraft<'_>>,
     ) -> Result<Option<EmailRevert>, StoreError> {
         let known = self
             .with_conn(async |scope| Ok(find(scope, digest, now).await?.is_some()))
@@ -97,16 +117,23 @@ impl Store {
             password_reset::end_links_of_user(scope, &link.user_id).await?;
             users::lock_password(scope, &link.user_id, now).await?;
             let ended = sessions::delete_sessions_of_user(scope, &link.user_id).await?;
-            Ok(Some(EmailRevert {
-                reverted: EmailReverted {
-                    user_id: link.user_id,
-                    username,
-                    before,
-                    restored,
-                    unlinked_identities,
-                },
-                ended,
-            }))
+            let reverted = EmailReverted {
+                user_id: link.user_id,
+                username,
+                before,
+                restored,
+                unlinked_identities,
+            };
+            if let Some(notice) = notice.filter(|_| reverted.is_told()) {
+                let mail = notice.to(
+                    MailKind::EmailReverted,
+                    &reverted.before,
+                    &reverted.user_id,
+                    now,
+                );
+                mail_outbox::insert_mail(scope, &mail).await?;
+            }
+            Ok(Some(EmailRevert { reverted, ended }))
         })
         .await
     }

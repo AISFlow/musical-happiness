@@ -2,7 +2,10 @@
 //! confirmed, its link stored only as a digest, outside any organization, or one made
 //! at once where the server sends no mail.
 
+use fvoci_model::MailKind;
+
 use crate::db::{Id, LockRank, OptTime, RowLock, Scope, Time};
+use crate::mail_outbox::{self, MailDraft};
 use crate::signups::{self, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS};
 use crate::{Store, StoreError, Taken, email_revert, password_reset};
 
@@ -185,7 +188,9 @@ impl Store {
     /// account as it was, or none where nothing is changed: a link that is unknown,
     /// used, replaced or ended, an account that is not in use, an address that was
     /// taken meanwhile. That last link is not consumed: the change waits on, and the
-    /// link makes it once nobody has the address.
+    /// link makes it once nobody has the address. The `notice` of the change, with the
+    /// link back, is queued in the same transaction to the address before, if the
+    /// account had one.
     ///
     /// # Errors
     ///
@@ -195,6 +200,7 @@ impl Store {
         digest: &str,
         revert: &str,
         now: i64,
+        notice: Option<MailDraft<'_>>,
     ) -> Result<Option<EmailChanged>, StoreError> {
         // Whoever has the address of the server may ask this, with any text: one that
         // is no link waits for nobody, where a link takes its turn with every
@@ -229,6 +235,10 @@ impl Store {
             set_email(scope, &user_id, &new_email, Some(now), now).await?;
             if !account.email.is_empty() {
                 email_revert::insert(scope, &user_id, &account.email, revert, now).await?;
+                if let Some(notice) = notice {
+                    let mail = notice.to(MailKind::EmailChanged, &account.email, &user_id, now);
+                    mail_outbox::insert_mail(scope, &mail).await?;
+                }
             }
             Ok(Some(EmailChanged {
                 user_id,

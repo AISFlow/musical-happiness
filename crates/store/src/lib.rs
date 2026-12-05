@@ -73,6 +73,7 @@ mod joinings;
 mod link_locks;
 mod linked_blocks;
 mod loose_objects;
+mod mail_outbox;
 mod mail_suppressions;
 mod members;
 mod memberships_everywhere;
@@ -197,6 +198,9 @@ pub use invitations::{
 };
 pub use invited_signups::InvitedConfirmation;
 pub use loose_objects::{LooseCounts, LooseObject, LooseState};
+pub use mail_outbox::{
+    Attempt, ClaimedMail, LaneDepth, MailClaim, MailDraft, MailPayload, NewMail, PrunedMail,
+};
 pub use mail_suppressions::operator::MAX_PAGE as MAIL_SUPPRESSIONS_MAX_PAGE;
 pub use mail_suppressions::{MailEventKind, MailEventTaken, NewMailEvent, SoftBouncePolicy};
 pub use notification_noting::AddedToContainerNotice;
@@ -224,10 +228,7 @@ pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused
 pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
-pub use privacy_notices::{
-    CLAIM_ANSWERED_WITHIN, NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeOutcome,
-    NoticeRecipient,
-};
+pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
 pub use reactions::Reacted;
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;
@@ -244,7 +245,7 @@ pub use signups::{
 };
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
-pub use today::{DueSoonCardCandidate, TodayWindow};
+pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;

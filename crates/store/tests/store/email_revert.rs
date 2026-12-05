@@ -53,7 +53,7 @@ async fn moved(store: &Store, user_id: &str, email: &str, back: &str, now: i64) 
     );
     assert!(
         store
-            .confirm_email_change(&link, back, now)
+            .confirm_email_change(&link, back, now, None)
             .await
             .expect("confirmed")
             .is_some(),
@@ -82,7 +82,7 @@ async fn session(store: &Store, user_id: &str, digest: &str) -> Session {
 
 async fn revert(store: &Store, back: &str, now: i64) -> Option<EmailReverted> {
     store
-        .revert_email_change(back, now)
+        .revert_email_change(back, now, None)
         .await
         .expect("used")
         .map(|revert| revert.reverted)
@@ -336,7 +336,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
     );
     assert_eq!(
         store
-            .confirm_email_change("bob's", "bob's back", t0 + 1)
+            .confirm_email_change("bob's", "bob's back", t0 + 1, None)
             .await
             .expect("asked"),
         None,
@@ -359,7 +359,9 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
         age_confirmed: false,
     };
     assert!(matches!(
-        store.create_signup(&mut signup, None, t0 + 1, None).await,
+        store
+            .create_signup(&mut signup, None, t0 + 1, None, None)
+            .await,
         Err(StoreError::Conflict(Taken::Email))
     ));
     let mut dee = User {

@@ -308,9 +308,10 @@ REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 
 -- A notice record may be deleted after three years (nothing in the server does) or
 -- with a user row that is deleted. It is changed in three ways only: its delivery's
--- outcome is written once; a claim left undelivered a day is claimed again; and when
--- its account is erased, its user becomes the digest the privacy destruction log names
--- the account by.
+-- outcome is written once, with the outcome of its message in the outbox; a claim whose
+-- message ended unsent (given up, withdrawn) is claimed again, later; and when its
+-- account is erased, its user becomes the digest the privacy destruction log names the
+-- account by.
 CREATE FUNCTION user_privacy_notice_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -343,7 +344,7 @@ BEGIN
                 RETURN NEW;
             END IF;
             IF NEW.delivered_at IS NULL AND NEW.refused_at IS NULL
-               AND NEW.claimed_at >= OLD.claimed_at + INTERVAL '24 hours' THEN
+               AND NEW.claimed_at > OLD.claimed_at THEN
                 RETURN NEW;
             END IF;
         END IF;
@@ -1850,6 +1851,86 @@ ALTER TABLE search_outbox FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON search_outbox USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Outgoing mail: one row a message to one recipient, written in the transaction of
+-- what causes it and worked off by the server that holds the lock (`app/mail/drain.rs`).
+-- No organization's: most of it goes to accounts and registrations, which are no
+-- organization's either, and only the server's drain reads it. `org_id` names the
+-- organization an invitation or a due reminder is of, so that one organization's mail
+-- does not hold every connection; nothing an organization wrote is kept here (no title,
+-- no name), only identifiers the message is written from when its turn comes. A secret
+-- a message must carry as it was made (a member link, the link that gives an address
+-- back) is in `payload` sealed with the server's key; a reset or confirmation link is
+-- made as the message leaves and never kept. `outcome` is written once; a row with one
+-- goes, address and all, `mail_outbox_retention_days` after it.
+CREATE FUNCTION mail_outbox_outcome_is_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF OLD.outcome IS NULL THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'the outcome of a message is written once'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION mail_outbox_outcome_is_kept() FROM PUBLIC;
+
+CREATE TABLE mail_outbox (
+    id uuid NOT NULL,
+    kind text NOT NULL,
+    lane smallint NOT NULL,
+    recipient text NOT NULL,
+    user_id uuid,
+    org_id uuid,
+    notice_year smallint,
+    payload jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    not_before timestamptz NOT NULL,
+    attempts integer NOT NULL DEFAULT 0,
+    last_error text,
+    leased_until timestamptz,
+    outcome text,
+    outcome_at timestamptz,
+    CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
+    CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
+        'password_reset', 'email_verification', 'email_change', 'email_changed',
+        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice')),
+    CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
+        WHEN kind IN ('invitation', 'due_reminder') THEN 1
+        WHEN kind = 'privacy_notice' THEN 2
+        ELSE 0 END),
+    CONSTRAINT mail_outbox_recipient_check
+        CHECK (length(recipient) BETWEEN 3 AND 320 AND recipient !~ '[[:space:][:cntrl:]]'),
+    CONSTRAINT mail_outbox_org_check
+        CHECK ((kind IN ('invitation', 'due_reminder')) = (org_id IS NOT NULL)),
+    CONSTRAINT mail_outbox_notice_year_check
+        CHECK ((kind = 'privacy_notice') = (notice_year IS NOT NULL)
+               AND (notice_year IS NULL OR notice_year BETWEEN 2000 AND 9999)),
+    CONSTRAINT mail_outbox_payload_check CHECK (jsonb_typeof(payload) = 'object'),
+    CONSTRAINT mail_outbox_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT mail_outbox_last_error_check CHECK (last_error IS NULL OR last_error IN (
+        'deferred', 'way_closed', 'refused', 'unreadable', 'failed')),
+    CONSTRAINT mail_outbox_outcome_check CHECK (outcome IS NULL OR outcome IN (
+        'sent', 'refused', 'suppressed', 'given_up', 'withdrawn')),
+    CONSTRAINT mail_outbox_outcome_at_check CHECK ((outcome IS NULL) = (outcome_at IS NULL)),
+    CONSTRAINT mail_outbox_lease_check CHECK (outcome IS NULL OR leased_until IS NULL),
+    CONSTRAINT mail_outbox_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT mail_outbox_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+-- In the order the drain reads: the first lane first, the earliest due first.
+CREATE INDEX mail_outbox_due_idx ON mail_outbox (lane, not_before, id) WHERE outcome IS NULL;
+CREATE INDEX mail_outbox_outcome_at_idx ON mail_outbox (outcome_at) WHERE outcome IS NOT NULL;
+CREATE INDEX mail_outbox_user_id_idx ON mail_outbox (user_id) WHERE user_id IS NOT NULL;
+-- A year's notice of an account waits once at most: two sweeps at once queue one.
+CREATE UNIQUE INDEX mail_outbox_notice_key ON mail_outbox (user_id, notice_year)
+    WHERE outcome IS NULL AND notice_year IS NOT NULL;
+CREATE INDEX mail_outbox_org_id_idx ON mail_outbox (org_id) WHERE org_id IS NOT NULL;
+CREATE TRIGGER mail_outbox_outcome_is_kept
+    BEFORE UPDATE ON mail_outbox
+    FOR EACH ROW EXECUTE FUNCTION mail_outbox_outcome_is_kept();
 
 CREATE TABLE sessions (
     id uuid NOT NULL,

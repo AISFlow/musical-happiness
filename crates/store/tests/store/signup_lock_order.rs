@@ -111,7 +111,7 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
     let mut renewed = again.clone();
     let registering = tokio::spawn(async move {
         registrar
-            .create_signup(&mut renewed, Some("one"), AFTER, None)
+            .create_signup(&mut renewed, Some("one"), AFTER, None, None)
             .await
     });
     let holding = gate.stopped(&registering).await;

@@ -1,0 +1,476 @@
+//! The outbox of outgoing mail (`mail_outbox`): one row a message to one recipient,
+//! queued in the transaction of what causes it, claimed by the server that holds the
+//! lock, and given its outcome once.
+//!
+//! A claim takes one due row (`not_before` past, no outcome, no lease that runs) in the
+//! order of the lanes and then of `not_before`, skipping a row another transaction
+//! holds, and leases it in the same statement: the server sends it outside any
+//! transaction and then writes what became of it ([`Store::finish_mail`]) or when to try
+//! it again ([`Store::retry_mail`]). Every claim counts an attempt, so a message that
+//! stops the server every time it is sent reaches the last attempt too. A lease is let
+//! go of by the server that took it; one left by a server that stopped is let go of
+//! when the next one starts ([`Store::release_mail_leases`]): the message it held may
+//! have been sent already, and is sent again.
+//!
+//! The table is no organization's: see its comment in the baseline.
+
+use fvoci_model::{MailError, MailKind, MailLane, MailOutcome};
+
+use crate::Store;
+use crate::db::{Id, OptId, Param, Row, RowLock, Scope, Sql, Time};
+use crate::error::StoreError;
+
+/// The most rows one pass of [`Store::prune_mail_outbox`] deletes in a transaction.
+const PRUNE_BATCH: i64 = 1000;
+
+/// What a message is written from when its turn comes, as the server serialized it: a
+/// JSON object. The store keeps it as it is given.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailPayload(String);
+
+impl MailPayload {
+    /// The payload of `json`, the text of a JSON object.
+    #[must_use]
+    pub fn new(json: String) -> Self {
+        Self(json)
+    }
+
+    /// The JSON text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One message to queue.
+#[derive(Debug, Clone, Copy)]
+pub struct NewMail<'a> {
+    /// Its identifier, made by the caller: what it seals is sealed for it.
+    pub id: &'a str,
+    /// What it is.
+    pub kind: MailKind,
+    /// The one address it goes to.
+    pub recipient: &'a str,
+    /// The account it is about, if one: it goes with the account.
+    pub user_id: Option<&'a str>,
+    /// The organization of an invitation or a due reminder; none for any other kind.
+    pub org_id: Option<&'a str>,
+    /// What it is written from.
+    pub payload: &'a MailPayload,
+    /// When it is queued, in milliseconds since the Unix epoch: it is due at once.
+    pub now: i64,
+}
+
+/// A message whose recipient the transaction that queues it decides: the notice of a
+/// changed address, to the address before, which only the change reads.
+#[derive(Debug, Clone, Copy)]
+pub struct MailDraft<'a> {
+    /// Its identifier, made by the caller.
+    pub id: &'a str,
+    /// What it is written from.
+    pub payload: &'a MailPayload,
+}
+
+impl<'a> MailDraft<'a> {
+    /// The message of `kind` this draft is, to `recipient`, about the account
+    /// `user_id`, queued at `now`.
+    pub(crate) fn to(
+        self,
+        kind: MailKind,
+        recipient: &'a str,
+        user_id: &'a str,
+        now: i64,
+    ) -> NewMail<'a> {
+        NewMail {
+            id: self.id,
+            kind,
+            recipient,
+            user_id: Some(user_id),
+            org_id: None,
+            payload: self.payload,
+            now,
+        }
+    }
+}
+
+/// What one claim may take.
+#[derive(Debug, Clone, Copy)]
+pub struct MailClaim<'a> {
+    /// Now, in milliseconds since the Unix epoch.
+    pub now: i64,
+    /// Until when the row it takes is the claimer's.
+    pub lease_until: i64,
+    /// The lanes it takes from, first first.
+    pub lanes: &'a [MailLane],
+    /// Organizations whose messages it passes over: those that hold their share of the
+    /// sending.
+    pub passing_orgs: &'a [String],
+    /// Messages it passes over: those the claimer is sending.
+    pub passing: &'a [String],
+}
+
+/// A message a claim took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaimedMail {
+    /// Its identifier.
+    pub id: String,
+    /// What it is.
+    pub kind: MailKind,
+    /// The one address it goes to.
+    pub recipient: String,
+    /// The account it is about, if one.
+    pub user_id: Option<String>,
+    /// The organization of an invitation or a due reminder.
+    pub org_id: Option<String>,
+    /// The year of a privacy notice.
+    pub notice_year: Option<i32>,
+    /// What it is written from.
+    pub payload: MailPayload,
+    /// When it was queued.
+    pub created_at: i64,
+    /// The attempts it had, this claim's included.
+    pub attempts: i64,
+}
+
+/// The messages that wait, in one lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneDepth {
+    /// The lane.
+    pub lane: MailLane,
+    /// Messages without an outcome: due, waiting for another attempt, or being sent.
+    pub waiting: i64,
+    /// When the earliest of them that is due became so, if one is.
+    pub oldest_due: Option<i64>,
+}
+
+/// Whether an attempt that did not send its message counts among the message's
+/// attempts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attempt {
+    /// It does: the way asked for later, or the message could not be written.
+    Counted,
+    /// It is given back: the way was closed, or the server stopped before it tried.
+    GivenBack,
+}
+
+/// What one pruning of the outbox did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrunedMail {
+    /// Rows with an outcome that went, addresses and all.
+    pub removed: u64,
+    /// Messages that waited past the retention without an outcome, given up now, by
+    /// kind.
+    pub given_up: Vec<MailKind>,
+}
+
+/// Queues `mail` in the transaction of `scope`.
+pub(crate) async fn insert_mail(
+    scope: &mut Scope<'_>,
+    mail: &NewMail<'_>,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, org_id, payload, \
+         created_at, not_before) VALUES (",
+    );
+    sql.bind(Id(mail.id))
+        .push_bind(", ", mail.kind.as_str())
+        .push_bind(", ", i64::from(mail.kind.lane().number()))
+        .push_bind(", ", mail.recipient)
+        .push_bind(", ", OptId(mail.user_id.unwrap_or_default()))
+        .push_bind(", ", OptId(mail.org_id.unwrap_or_default()))
+        .push_bind(", ", Param::Jsonb(mail.payload.as_str().to_owned()))
+        .push_bind(", ", Time(mail.now))
+        .push_bind(", ", Time(mail.now))
+        .push(")");
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// The columns a [`ClaimedMail`] is read from, in [`claimed_from_row`]'s order.
+const CLAIMED_COLUMNS: &str = "m.id, m.kind, m.recipient, m.user_id, m.org_id, \
+     m.notice_year::bigint, m.payload::text, m.created_at, m.attempts::bigint";
+
+fn claimed_from_row(row: &Row) -> Result<ClaimedMail, StoreError> {
+    Ok(ClaimedMail {
+        id: row.id(0)?,
+        kind: parse(&row.text(1)?)?,
+        recipient: row.text(2)?,
+        user_id: row.opt_id(3)?,
+        org_id: row.opt_id(4)?,
+        notice_year: row
+            .opt_int(5)?
+            .map(i32::try_from)
+            .transpose()
+            .map_err(|error| StoreError::Schema(format!("a notice year: {error}")))?,
+        payload: MailPayload(row.text(6)?),
+        created_at: row.time(7)?,
+        attempts: row.int(8)?,
+    })
+}
+
+fn parse<T: std::str::FromStr<Err: std::fmt::Display>>(text: &str) -> Result<T, StoreError> {
+    text.parse()
+        .map_err(|error| StoreError::Schema(format!("{error}")))
+}
+
+/// The lane the store keeps as `number`.
+fn lane_of(number: i64) -> Result<MailLane, StoreError> {
+    [MailLane::Recovery, MailLane::Invitations, MailLane::Notices]
+        .into_iter()
+        .find(|lane| i64::from(lane.number()) == number)
+        .ok_or_else(|| StoreError::Schema(format!("no mail lane {number}")))
+}
+
+/// Appends to `sql` that the row `o` is due at `now` and leased by nobody.
+fn push_due(sql: &mut Sql, now: i64) {
+    sql.push_bind(" o.outcome IS NULL AND o.not_before <= ", Time(now))
+        .push_bind(
+            " AND (o.leased_until IS NULL OR o.leased_until <= ",
+            Time(now),
+        )
+        .push(")");
+}
+
+impl Store {
+    /// Queues every message of `mails`, all or none, in one transaction: for a cause
+    /// that is no transaction of the store (a request that mails, a resend).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is queued then.
+    pub async fn queue_mail(&self, mails: &[NewMail<'_>]) -> Result<(), StoreError> {
+        if mails.is_empty() {
+            return Ok(());
+        }
+        self.transaction(async |scope| {
+            for mail in mails {
+                insert_mail(scope, mail).await?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Takes the first due message of `claim.lanes` that no transaction holds and the
+    /// claim does not pass over, and leases it until `claim.lease_until`, counting one
+    /// attempt more, in one statement.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails; nothing is taken then.
+    pub async fn claim_mail(
+        &self,
+        claim: &MailClaim<'_>,
+    ) -> Result<Option<ClaimedMail>, StoreError> {
+        if claim.lanes.is_empty() {
+            return Ok(None);
+        }
+        self.with_write_conn(async |scope| {
+            let mut sql = scope.sql("UPDATE mail_outbox AS m SET leased_until = ");
+            sql.bind(Time(claim.lease_until)).push(
+                ", attempts = m.attempts + 1 WHERE m.id = (SELECT o.id FROM mail_outbox AS o \
+                     WHERE",
+            );
+            push_due(&mut sql, claim.now);
+            sql.push(" AND o.lane IN (")
+                .bind_list(claim.lanes.iter().map(|lane| i64::from(lane.number())))
+                .push(")");
+            if !claim.passing_orgs.is_empty() {
+                sql.push(" AND (o.org_id IS NULL OR o.org_id NOT IN (")
+                    .bind_list(claim.passing_orgs.iter().map(|org| Id(org)))
+                    .push("))");
+            }
+            if !claim.passing.is_empty() {
+                sql.push(" AND o.id NOT IN (")
+                    .bind_list(claim.passing.iter().map(|id| Id(id)))
+                    .push(")");
+            }
+            sql.push(" ORDER BY o.lane, o.not_before, o.id LIMIT 1");
+            sql.push_lock(scope.skipping_held(RowLock::Update));
+            sql.push(") RETURNING ").push(CLAIMED_COLUMNS);
+            scope
+                .fetch_optional(sql)
+                .await?
+                .map(|row| claimed_from_row(&row))
+                .transpose()
+        })
+        .await
+    }
+
+    /// Lets the claimed message `id` go, to be tried again from `not_before`, keeping
+    /// `error` as why the attempt did not send it, if one is given; an `attempt` given
+    /// back is not counted. Returns whether the message was there without an outcome.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails.
+    pub async fn retry_mail(
+        &self,
+        id: &str,
+        not_before: i64,
+        error: Option<MailError>,
+        attempt: Attempt,
+    ) -> Result<bool, StoreError> {
+        self.with_write_conn(async |scope| {
+            let mut sql = scope.sql("UPDATE mail_outbox SET leased_until = NULL, not_before = ");
+            sql.bind(Time(not_before));
+            if let Some(error) = error {
+                sql.push_bind(", last_error = ", error.as_str());
+            }
+            if attempt == Attempt::GivenBack {
+                sql.push(", attempts = GREATEST(attempts - 1, 0)");
+            }
+            sql.push_bind(" WHERE id = ", Id(id))
+                .push(" AND outcome IS NULL");
+            Ok(scope.execute(sql).await? > 0)
+        })
+        .await
+    }
+
+    /// Writes `outcome` at `at` to the message `id`, with `error` as why its last
+    /// attempt did not send it, unless it has one; and, for a privacy notice that was
+    /// sent, refused or suppressed, the same to its year's record of the notice, in the
+    /// same transaction. Returns whether it was written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is written then.
+    pub async fn finish_mail(
+        &self,
+        id: &str,
+        outcome: MailOutcome,
+        error: Option<MailError>,
+        at: i64,
+    ) -> Result<bool, StoreError> {
+        self.transaction(async |scope| {
+            let mut sql = scope.sql("UPDATE mail_outbox SET outcome = ");
+            sql.bind(outcome.as_str())
+                .push_bind(", outcome_at = ", Time(at))
+                .push(", leased_until = NULL");
+            if let Some(error) = error {
+                sql.push_bind(", last_error = ", error.as_str());
+            }
+            sql.push_bind(" WHERE id = ", Id(id))
+                .push(" AND outcome IS NULL RETURNING user_id, notice_year::bigint");
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok(false);
+            };
+            if let (Some(user_id), Some(year)) = (row.opt_id(0)?, row.opt_int(1)?) {
+                crate::privacy_notices::record_outcome(scope, &user_id, year, outcome, at).await?;
+            }
+            Ok(true)
+        })
+        .await
+    }
+
+    /// Lets go of every lease: for a server that starts, holding the lock, after one
+    /// that stopped while it sent. Returns how many messages were leased.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails.
+    pub async fn release_mail_leases(&self) -> Result<u64, StoreError> {
+        self.with_write_conn(async |scope| {
+            let sql = scope.sql(
+                "UPDATE mail_outbox SET leased_until = NULL \
+                 WHERE outcome IS NULL AND leased_until IS NOT NULL",
+            );
+            scope.execute(sql).await
+        })
+        .await
+    }
+
+    /// When the next message that waits without a lease is due, if one waits.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn next_mail_due(&self) -> Result<Option<i64>, StoreError> {
+        self.with_conn(async |scope| {
+            let sql = scope.sql(
+                "SELECT min(not_before) FROM mail_outbox \
+                 WHERE outcome IS NULL AND leased_until IS NULL",
+            );
+            match scope.fetch_optional(sql).await? {
+                Some(row) => row.opt_time(0),
+                None => Ok(None),
+            }
+        })
+        .await
+    }
+
+    /// The messages that wait in each lane at `now`, for the metrics; a lane none waits
+    /// in is left out.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn mail_outbox_depth(&self, now: i64) -> Result<Vec<LaneDepth>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope
+                .sql("SELECT lane::bigint, count(*), min(not_before) FILTER (WHERE not_before <= ");
+            sql.bind(Time(now))
+                .push(") FROM mail_outbox WHERE outcome IS NULL GROUP BY lane ORDER BY lane");
+            scope
+                .fetch_all(sql)
+                .await?
+                .iter()
+                .map(|row| {
+                    Ok(LaneDepth {
+                        lane: lane_of(row.int(0)?)?,
+                        waiting: row.int(1)?,
+                        oldest_due: row.opt_time(2)?,
+                    })
+                })
+                .collect()
+        })
+        .await
+    }
+
+    /// Removes the messages whose outcome was written before `before`, addresses and
+    /// all, and gives up, at `now`, those queued before it that still have none and no
+    /// lease that runs: the retention of `mail_outbox_retention_days`. A thousand rows
+    /// a transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; what went before stays
+    /// gone.
+    pub async fn prune_mail_outbox(&self, before: i64, now: i64) -> Result<PrunedMail, StoreError> {
+        let mut pruned = PrunedMail::default();
+        loop {
+            let removed = self
+                .with_write_conn(async |scope| {
+                    let mut sql = scope.sql(
+                        "DELETE FROM mail_outbox WHERE id IN (SELECT id FROM mail_outbox \
+                         WHERE outcome IS NOT NULL AND outcome_at < ",
+                    );
+                    sql.bind(Time(before))
+                        .push_bind(" LIMIT ", PRUNE_BATCH)
+                        .push(")");
+                    scope.execute(sql).await
+                })
+                .await?;
+            pruned.removed += removed;
+            if removed < PRUNE_BATCH.unsigned_abs() {
+                break;
+            }
+        }
+        let given_up = self
+            .with_write_conn(async |scope| {
+                let mut sql = scope.sql("UPDATE mail_outbox SET outcome = ");
+                sql.bind(MailOutcome::GivenUp.as_str())
+                    .push_bind(", outcome_at = ", Time(now))
+                    .push_bind(" WHERE outcome IS NULL AND created_at < ", Time(before))
+                    .push_bind(" AND (leased_until IS NULL OR leased_until <= ", Time(now))
+                    .push(") RETURNING kind");
+                scope.fetch_all(sql).await
+            })
+            .await?;
+        pruned.given_up = given_up
+            .iter()
+            .map(|row| parse(&row.text(0)?))
+            .collect::<Result<_, StoreError>>()?;
+        Ok(pruned)
+    }
+}

@@ -4,11 +4,12 @@
 //! account. Where the data came from is in `privacy_notice_sources`, and claims that
 //! meet an erasure are in `privacy_notice_races`.
 
-use fvoci_model::{CollectionSource, PrivacyDestructionChannel, PrivacyDestructionKind, new_id};
+use fvoci_model::{
+    CollectionSource, MailOutcome, PrivacyDestructionChannel, PrivacyDestructionKind, new_id,
+};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    Erasing, ErasureAudit, ErasureEnd, ErasureStart, NoticeBatch, NoticeClaim, NoticeOutcome,
-    subject_ref_hash,
+    Erasing, ErasureAudit, ErasureEnd, ErasureStart, NoticeBatch, NoticeClaim, subject_ref_hash,
 };
 
 use crate::common::{self, TestStore};
@@ -55,6 +56,22 @@ pub(crate) async fn records(test: &TestStore) -> Vec<String> {
     )
     .await
     .expect("the record is read")
+}
+
+/// Writes `outcome` at `at` to the latest message of the notice of `user_id` in the
+/// outbox, as the drain does; returns whether it was written.
+pub(crate) async fn answer(test: &TestStore, user_id: &str, outcome: MailOutcome, at: i64) -> bool {
+    let ids = test
+        .texts_unchecked(&format!(
+            "SELECT id::text FROM mail_outbox WHERE user_id = '{user_id}' \
+             AND kind = 'privacy_notice' ORDER BY created_at DESC, id DESC LIMIT 1"
+        ))
+        .await
+        .expect("the outbox is read");
+    let id = ids.first().expect("a message of the notice");
+    test.finish_mail(id, outcome, None, at)
+        .await
+        .expect("the outcome is written")
 }
 
 /// An account is owed the notice of a year once it is a year old, in use, with its
@@ -123,7 +140,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     );
 
     let recipient = test
-        .privacy_notice_recipient(&owed, YEAR, SWEEP)
+        .privacy_notice_recipient(&owed, YEAR)
         .await
         .expect("the recipient is read")
         .expect("the account is owed it still");
@@ -132,7 +149,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     assert_eq!(recipient.sources, [CollectionSource::direct(old)]);
     for (user_id, year) in [(&owed, YEAR + 5), (&young, YEAR)] {
         assert_eq!(
-            test.privacy_notice_recipient(user_id, year, SWEEP)
+            test.privacy_notice_recipient(user_id, year)
                 .await
                 .expect("the recipient is read"),
             None,
@@ -148,7 +165,7 @@ async fn an_account_owed_the_notice_is_claimed_once_a_year() {
     .await
     .expect("the processing is stopped");
     assert_eq!(
-        test.privacy_notice_recipient(&owed, YEAR, SWEEP)
+        test.privacy_notice_recipient(&owed, YEAR)
             .await
             .expect("the recipient is read"),
         None
@@ -270,11 +287,11 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
     test.teardown().await;
 }
 
-/// A notice delivered or refused is owed no more that year, and its outcome is written
-/// once, to the claim it is of; one left without an outcome a day after its claim is
-/// claimed again, and the outcome of the claim before is not written to it.
+/// A notice delivered, refused or suppressed is owed no more that year, its outcome
+/// written once with its message's; one whose message ended unsent is claimed again by
+/// the next sweep, and its message queued again, and none while its message waits.
 #[tokio::test]
-async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() {
+async fn a_claim_answered_is_owed_no_more_and_one_given_up_is_claimed_again() {
     let test = common::setup().await;
     let delivered = account(&test, "delivered_ann", SWEEP - 400 * DAY).await;
     let refused = account(&test, "refused_bo", SWEEP - 400 * DAY).await;
@@ -286,20 +303,16 @@ async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() 
         .await
         .expect("the claim runs");
     assert_eq!(first.claimed, accounts);
-    let answer = async |user_id: &str, claimed_at: i64, outcome: NoticeOutcome| {
-        test.record_privacy_notice_outcome(user_id, YEAR, claimed_at, outcome, SWEEP + 60_000)
-            .await
-            .expect("the outcome is written")
-    };
-    assert!(answer(&delivered, SWEEP, NoticeOutcome::Delivered).await);
-    assert!(answer(&refused, SWEEP, NoticeOutcome::Refused).await);
+    let answered = SWEEP + 60_000;
+    assert!(answer(&test, &delivered, MailOutcome::Sent, answered).await);
+    assert!(answer(&test, &refused, MailOutcome::Suppressed, answered).await);
     assert!(
-        !answer(&delivered, SWEEP, NoticeOutcome::Refused).await,
+        !answer(&test, &delivered, MailOutcome::Refused, answered).await,
         "an outcome is written once"
     );
     for user_id in [&delivered, &refused] {
         assert_eq!(
-            test.privacy_notice_recipient(user_id, YEAR, SWEEP)
+            test.privacy_notice_recipient(user_id, YEAR)
                 .await
                 .expect("the recipient is read"),
             None,
@@ -312,16 +325,24 @@ async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() 
         made_before: now - 365 * DAY,
         ..claim(YEAR, None, 10)
     };
-    let within = test
-        .claim_privacy_notices(at(SWEEP + DAY - 1))
+    let meanwhile = test
+        .claim_privacy_notices(at(SWEEP + 1))
         .await
         .expect("the claim runs");
     assert_eq!(
-        within.claimed,
+        meanwhile.claimed,
         Vec::<String>::new(),
-        "the claim waits a day"
+        "a notice whose message waits is not claimed again"
     );
-    let later = SWEEP + DAY;
+    assert!(answer(&test, &waiting, MailOutcome::GivenUp, answered).await);
+    assert!(
+        test.privacy_notice_recipient(&waiting, YEAR)
+            .await
+            .expect("the recipient is read")
+            .is_some(),
+        "given up, the notice is owed still"
+    );
+    let later = SWEEP + 2;
     let again = test
         .claim_privacy_notices(at(later))
         .await
@@ -331,29 +352,21 @@ async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() 
         std::slice::from_ref(&waiting),
         "only the claim left without an outcome is made again"
     );
-    let recipient = async |claimed_at: i64| {
-        test.privacy_notice_recipient(&waiting, YEAR, claimed_at)
-            .await
-            .expect("the recipient is read")
-    };
     assert_eq!(
-        recipient(SWEEP).await,
-        None,
-        "a message of the claim before, still on its way, goes no more"
+        test.texts_unchecked(&format!(
+            "SELECT coalesce(outcome, 'waits') FROM mail_outbox \
+             WHERE user_id = '{waiting}' ORDER BY created_at"
+        ))
+        .await
+        .expect("the outbox is read"),
+        ["given_up", "waits"],
+        "its message is queued again"
     );
-    assert!(
-        recipient(later).await.is_some(),
-        "this claim's message goes"
-    );
-    assert!(
-        !answer(&waiting, SWEEP, NoticeOutcome::Delivered).await,
-        "the outcome of the claim before is not this claim's"
-    );
-    assert!(answer(&waiting, later, NoticeOutcome::Delivered).await);
+    assert!(answer(&test, &waiting, MailOutcome::Sent, answered).await);
     let mut expected = vec![
-        format!("{delivered}|-|{YEAR}||{SWEEP}|delivered {}", SWEEP + 60_000),
-        format!("{refused}|-|{YEAR}||{SWEEP}|refused {}", SWEEP + 60_000),
-        format!("{waiting}|-|{YEAR}||{later}|delivered {}", SWEEP + 60_000),
+        format!("{delivered}|-|{YEAR}||{SWEEP}|delivered {answered}"),
+        format!("{refused}|-|{YEAR}||{SWEEP}|refused {answered}"),
+        format!("{waiting}|-|{YEAR}||{later}|delivered {answered}"),
     ];
     expected.sort();
     assert_eq!(records(&test).await, expected);
@@ -361,10 +374,10 @@ async fn a_claim_answered_is_owed_no_more_and_one_left_a_day_is_claimed_again() 
     test.teardown().await;
 }
 
-/// A claim's record takes no change but its one outcome, or a claim made again a day
-/// later while it has none: not both outcomes, not another policy or claim time with
-/// the outcome, not a claim moved back or made again within the day, and nothing once
-/// it has an outcome.
+/// A claim's record takes no change but its one outcome, or a claim made again later
+/// while it has none: not both outcomes, not another policy or claim time with the
+/// outcome, not a claim moved back or made again at the same time, and nothing once it
+/// has an outcome.
 #[tokio::test]
 async fn a_claims_record_takes_no_other_change() {
     let test = common::setup().await;
@@ -376,20 +389,16 @@ async fn a_claims_record_takes_no_other_change() {
         .await
         .expect("the claim runs");
     for (user_id, outcome) in [
-        (&delivered, NoticeOutcome::Delivered),
-        (&refused, NoticeOutcome::Refused),
+        (&delivered, MailOutcome::Sent),
+        (&refused, MailOutcome::Refused),
     ] {
-        assert!(
-            test.record_privacy_notice_outcome(user_id, YEAR, SWEEP, outcome, SWEEP)
-                .await
-                .expect("the outcome is written")
-        );
+        assert!(answer(&test, user_id, outcome, SWEEP).await);
     }
     let row =
         |set: &str| format!("UPDATE user_privacy_notice_log SET {set} WHERE user_id = '{other}'");
     for statement in [
         row(&format!("claimed_at = {}", time_sql(later - DAY))),
-        row(&format!("claimed_at = {}", time_sql(later + DAY - 1))),
+        row(&format!("claimed_at = {}", time_sql(later))),
         row(&format!(
             "delivered_at = {0}, refused_at = {0}",
             time_sql(later)
@@ -418,9 +427,9 @@ async fn a_claims_record_takes_no_other_change() {
             "refused: {statement}"
         );
     }
-    test.execute_unchecked(&row(&format!("claimed_at = {}", time_sql(later + DAY))))
+    test.execute_unchecked(&row(&format!("claimed_at = {}", time_sql(later + 1))))
         .await
-        .expect("a claim made again a day later");
+        .expect("a claim made again later");
     test.teardown().await;
 }
 

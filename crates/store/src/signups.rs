@@ -15,6 +15,7 @@ use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, U
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
+use crate::mail_outbox::{self, NewMail};
 use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
 use crate::{Store, handles, users};
 
@@ -59,6 +60,7 @@ impl Store {
         replacing: Option<&str>,
         now: i64,
         skip_handle: Option<&str>,
+        mail: Option<NewMail<'_>>,
     ) -> Result<(), StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -72,7 +74,11 @@ impl Store {
                 if let Some((browser, turn)) = replacing {
                     discard_of_browser(scope, browser, turn).await?;
                 }
-                hold_names(scope, signup, skip_handle).await
+                hold_names(scope, signup, skip_handle).await?;
+                if let Some(mail) = mail {
+                    mail_outbox::insert_mail(scope, &mail).await?;
+                }
+                Ok(())
             })
             .await
     }
@@ -115,7 +121,8 @@ impl Store {
 
     /// Gives the registration `signup_id` a new link that confirms it for a day from
     /// `now`, under the digest `digest`: the link it had before confirms nothing any
-    /// more. Says whether it did; not for a registration that is gone or ended.
+    /// more. Returns the name the registration holds if it did; none for a registration
+    /// that is gone or ended.
     ///
     /// # Errors
     ///
@@ -125,7 +132,7 @@ impl Store {
         signup_id: &str,
         digest: &str,
         now: i64,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<String>, StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE signups SET token_hash = ");
             sql.bind(digest)
@@ -134,8 +141,9 @@ impl Store {
                     Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
                 )
                 .push_bind(" WHERE id = ", Id(signup_id))
-                .push_bind(" AND expires_at > ", Time(now));
-            Ok(scope.execute(sql).await? == 1)
+                .push_bind(" AND expires_at > ", Time(now))
+                .push(" RETURNING username");
+            scope.first(sql).await
         })
         .await
     }

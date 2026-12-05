@@ -3,15 +3,18 @@
 //! the record of the notices (`user_privacy_notice_log`), and whom a claimed notice
 //! goes to as it is written.
 //!
-//! An account is claimed for a year by the row that records its notice, written in the
-//! transaction that claims it (`claimed_at`): a second sweep (another run, the
-//! operator's command) finds the account claimed. The delivery's outcome is written
-//! when the mail server answers: `delivered_at` when it took the message, `refused_at`
-//! when it refused it for good, after which that year's notice is not sent again. A
-//! claim left without either a day after it was made ([`CLAIM_ANSWERED_WITHIN`]) is
-//! owed again: its message was given up, withdrawn, or lost with a stopped server.
+//! An account is claimed for a year by the row that records its notice and by the
+//! notice's message in the outbox (`mail_outbox`), both written in the transaction that
+//! claims it (`claimed_at`): a second sweep (another run, the operator's command) finds
+//! the account claimed, and the outbox holds one message of a year for an account that
+//! waits at most (`mail_outbox_notice_key`). What became of the message is written to
+//! the record in the transaction that writes it to the message
+//! ([`crate::Store::finish_mail`]): `delivered_at` when the mail server took it,
+//! `refused_at` when it refused it for good or its address is on the suppression list,
+//! after which that year's notice is not sent again. A claim whose message ended
+//! otherwise (given up, withdrawn) is owed again, by the next sweep that reads it.
 
-use fvoci_model::{CollectionSource, new_id};
+use fvoci_model::{CollectionSource, MailKind, MailOutcome, new_id};
 
 use crate::Store;
 use crate::account_origin;
@@ -22,44 +25,13 @@ use crate::error::StoreError;
 /// transaction of a sweep, so that none reads every account.
 pub const NOTICE_WINDOW_MOST: i64 = 500;
 
-/// How long a claim waits for its delivery's outcome before its account is owed the
-/// notice again, in milliseconds. A notice waits in the mail queue for as long as the
-/// way to the mail server stays closed, so one may still be on its way when its account
-/// is claimed again: its recipient is read for the claim it was written for
-/// ([`Store::privacy_notice_recipient`]), and it is withdrawn once that claim is
-/// replaced, so that only the newer claim's message goes.
-pub const CLAIM_ANSWERED_WITHIN: i64 = 24 * 60 * 60 * 1000;
-
-/// What the mail server did with a claimed notice, as its record keeps it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NoticeOutcome {
-    /// It took the message (`delivered_at`).
-    Delivered,
-    /// It refused the message for good (`refused_at`): the year's notice is not sent
-    /// again.
-    Refused,
-}
-
-impl NoticeOutcome {
-    /// The column of the record this outcome is written to.
-    const fn column(self) -> &'static str {
-        match self {
-            Self::Delivered => "delivered_at",
-            Self::Refused => "refused_at",
-        }
-    }
-}
-
 /// The record of a notice of `year` (`l`) that leaves its account owed nothing more that
-/// year: delivered, refused, or claimed within [`CLAIM_ANSWERED_WITHIN`] of `now`.
-fn push_answered_or_waiting(sql: &mut Sql, year: i32, now: i64) {
+/// year: delivered, refused, or with its message waiting in the outbox.
+fn push_answered_or_waiting(sql: &mut Sql, year: i32) {
     sql.push_bind(" AND l.notice_year = ", i64::from(year))
         .push(" AND (l.delivered_at IS NOT NULL OR l.refused_at IS NOT NULL")
-        .push_bind(
-            " OR l.claimed_at > ",
-            Time(now.saturating_sub(CLAIM_ANSWERED_WITHIN)),
-        )
-        .push(")");
+        .push(" OR EXISTS (SELECT 1 FROM mail_outbox AS m WHERE m.user_id = l.user_id")
+        .push(" AND m.notice_year = l.notice_year AND m.outcome IS NULL))");
 }
 
 /// The accounts a notice goes to (`u` is the account): in use, neither leaving nor
@@ -79,7 +51,7 @@ pub struct NoticeClaim<'a> {
     pub after: Option<&'a str>,
     /// How many accounts the claim reads, from 1 to [`NOTICE_WINDOW_MOST`].
     pub window: i64,
-    /// How many of them it claims at most: the places the mail queue has for them.
+    /// How many of them it claims at most: the room the outbox has for the notices.
     pub most: usize,
     /// An account made after this time, in milliseconds since the Unix epoch, is not
     /// owed the notice yet.
@@ -154,10 +126,10 @@ impl Store {
         .await
     }
 
-    /// Whom the notice of `year` claimed for the account `user_id` at `claimed_at` goes
-    /// to now: `None` if the account is owed no notice any more (it is leaving, its
-    /// processing was stopped, it has no address of its own), or that claim has an
-    /// outcome already, was made again since, or is not there.
+    /// Whom the notice of `year` claimed for the account `user_id` goes to now: `None`
+    /// if the account is owed no notice any more (it is leaving, its processing was
+    /// stopped, it has no address of its own), or its claim has an outcome already, or
+    /// is not there.
     ///
     /// # Errors
     ///
@@ -166,7 +138,6 @@ impl Store {
         &self,
         user_id: &str,
         year: i32,
-        claimed_at: i64,
     ) -> Result<Option<NoticeRecipient>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
@@ -180,7 +151,6 @@ impl Store {
                          WHERE l.user_id = u.id",
                 )
                 .push_bind(" AND l.notice_year = ", i64::from(year))
-                .push_bind(" AND l.claimed_at = ", Time(claimed_at))
                 .push(" AND l.delivered_at IS NULL AND l.refused_at IS NULL)");
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
@@ -193,35 +163,32 @@ impl Store {
         })
         .await
     }
+}
 
-    /// Writes `outcome` at `at` to the claim of the notice of `year` that the account
-    /// `user_id` was claimed for at `claimed_at`, if it has none yet. Returns whether
-    /// it did: not for a claim made again since, an account erased since, or one
-    /// answered already.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the statement fails.
-    pub async fn record_privacy_notice_outcome(
-        &self,
-        user_id: &str,
-        year: i32,
-        claimed_at: i64,
-        outcome: NoticeOutcome,
-        at: i64,
-    ) -> Result<bool, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE user_privacy_notice_log SET ");
-            sql.push(outcome.column())
-                .push_bind(" = ", Time(at))
-                .push_bind(" WHERE user_id = ", Id(user_id))
-                .push_bind(" AND notice_year = ", i64::from(year))
-                .push_bind(" AND claimed_at = ", Time(claimed_at))
-                .push(" AND delivered_at IS NULL AND refused_at IS NULL");
-            Ok(scope.execute(sql).await? > 0)
-        })
-        .await
-    }
+/// Writes to the record of `user_id`'s notice of `year` what became of its message at
+/// `at`, in the transaction of `scope` that writes it to the message: delivered when it
+/// was sent, refused when it was refused or suppressed; nothing for any other end, after
+/// which the account is owed the notice again.
+pub(crate) async fn record_outcome(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    year: i64,
+    outcome: MailOutcome,
+    at: i64,
+) -> Result<(), StoreError> {
+    let column = match outcome {
+        MailOutcome::Sent => "delivered_at",
+        MailOutcome::Refused | MailOutcome::Suppressed => "refused_at",
+        MailOutcome::GivenUp | MailOutcome::Withdrawn => return Ok(()),
+    };
+    let mut sql = scope.sql("UPDATE user_privacy_notice_log SET ");
+    sql.push(column)
+        .push_bind(" = ", Time(at))
+        .push_bind(" WHERE user_id = ", Id(user_id))
+        .push_bind(" AND notice_year = ", year)
+        .push(" AND delivered_at IS NULL AND refused_at IS NULL");
+    scope.execute(sql).await?;
+    Ok(())
 }
 
 /// Reads the accounts of the claim's window, and returns those owed its notice, up to
@@ -240,7 +207,7 @@ async fn read_owed(
             " AND NOT EXISTS (SELECT 1 FROM user_privacy_notice_log AS l \
              WHERE l.user_id = u.id",
         );
-    push_answered_or_waiting(&mut sql, claim.year, claim.now);
+    push_answered_or_waiting(&mut sql, claim.year);
     sql.push(")) FROM users AS u");
     if let Some(after) = claim.after {
         sql.push_bind(" WHERE u.id > ", Id(after));
@@ -291,9 +258,10 @@ async fn hold_still_owed(
 }
 
 /// Records the notice of `year` as claimed at `now` for each account of `owed`, under
-/// the privacy policy's version of now, or claims again one whose claim has waited for
-/// its outcome longer than [`CLAIM_ANSWERED_WITHIN`]; returns the accounts claimed, in
-/// order, without those another transaction claimed or answered first.
+/// the privacy policy's version of now, or claims again one whose message ended unsent,
+/// and queues each claimed notice's message to the account's address; returns the
+/// accounts claimed, in order, without those another transaction claimed or answered
+/// first.
 async fn record_claims(
     scope: &mut Scope<'_>,
     owed: &[String],
@@ -322,19 +290,63 @@ async fn record_claims(
         ") AS v (id, user_id, notice_year, claimed_at) \
          ON CONFLICT (user_id, notice_year) DO UPDATE SET claimed_at = EXCLUDED.claimed_at, \
          policy_version = EXCLUDED.policy_version \
-         WHERE l.delivered_at IS NULL AND l.refused_at IS NULL",
-    )
-    .push_bind(
-        " AND l.claimed_at <= ",
-        Time(now.saturating_sub(CLAIM_ANSWERED_WITHIN)),
-    )
-    .push(" RETURNING l.user_id");
-    let mut claimed = scope
+         WHERE l.delivered_at IS NULL AND l.refused_at IS NULL \
+         AND l.claimed_at < EXCLUDED.claimed_at \
+         AND NOT EXISTS (SELECT 1 FROM mail_outbox AS m WHERE m.user_id = l.user_id \
+         AND m.notice_year = l.notice_year AND m.outcome IS NULL) \
+         RETURNING l.user_id",
+    );
+    let recorded = scope
         .fetch_all(sql)
         .await?
         .iter()
         .map(|row| row.id(0))
         .collect::<Result<Vec<String>, StoreError>>()?;
-    claimed.sort_unstable();
-    Ok(claimed)
+    queue_notices(scope, &recorded, year, now).await
+}
+
+/// Queues the message of the notice of `year` to each account of `claimed`, at its
+/// address, in the claim's transaction; returns the accounts it was queued for, in
+/// order. A message of the year that waits already for an account (a claim made at
+/// the same moment) is left as it is, and no second is queued.
+async fn queue_notices(
+    scope: &mut Scope<'_>,
+    claimed: &[String],
+    year: i32,
+    now: i64,
+) -> Result<Vec<String>, StoreError> {
+    if claimed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let kind = MailKind::PrivacyNotice;
+    let mut sql = scope.sql(
+        "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, payload, \
+         created_at, not_before) SELECT v.id, ",
+    );
+    sql.bind(kind.as_str())
+        .push_bind(", ", i64::from(kind.lane().number()))
+        .push_bind(", u.email, u.id, ", i64::from(year))
+        .push(", '{}'::jsonb")
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
+        .push(" FROM (VALUES ");
+    for (index, user_id) in claimed.iter().enumerate() {
+        let open = if index == 0 { "(" } else { ", (" };
+        sql.push_bind(open, Id(&new_id()))
+            .push_bind(", ", Id(user_id))
+            .push(")");
+    }
+    sql.push(
+        ") AS v (id, user_id) JOIN users AS u ON u.id = v.user_id \
+         ON CONFLICT (user_id, notice_year) WHERE outcome IS NULL AND notice_year IS NOT NULL \
+         DO NOTHING RETURNING user_id",
+    );
+    let mut queued = scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect::<Result<Vec<String>, StoreError>>()?;
+    queued.sort_unstable();
+    Ok(queued)
 }
