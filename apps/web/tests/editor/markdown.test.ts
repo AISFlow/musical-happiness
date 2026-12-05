@@ -4,6 +4,8 @@ import { addNotes, markdownToBlocks, NOTE_KINDS } from '$lib/editor/markdown.ts'
 import { readMarkdown } from '$lib/editor/markdown-paste.ts';
 import { validateDoc, type DocNode } from '$lib/editor/schema.ts';
 
+import { cpuMilliseconds } from '../support/cpu-time.ts';
+
 const blocks = (markdown: string): DocNode[] => markdownToBlocks(markdown).content;
 const notes = (markdown: string): Record<string, number> => markdownToBlocks(markdown).notes;
 const valid = (content: DocNode[]): string[] => validateDoc({ type: 'doc', content });
@@ -402,18 +404,14 @@ describe('toggles and callouts', () => {
   });
 
   it('reads a long toggle full of < in time linear in its length', () => {
-    // Once, short, so that what is timed is the reading and not its first compiling.
-    readMarkdown('<details>\n<summary>S</summary>\n\na <b c\n</details>\n');
     const bounds = `<details>\n<summary>Bounds</summary>\n${'for 0<i and i<n x[i] is set\n'.repeat(3600)}</details>\n`;
     const tags = `<details>\n<summary>Tags</summary>\n\n${'x <a b '.repeat(20_000)}\n\n</details>\n`;
     // A summary never closed, again and again: each is looked for to the end only once.
     const summaries = `<details>\n${'<summary>'.repeat(11_200)}\n\n</details>\n`;
     for (const markdown of [bounds, tags, summaries]) {
       expect(markdown.length).toBeGreaterThan(100_000);
-      const started = performance.now();
-      const { content } = readMarkdown(markdown);
-      expect(performance.now() - started).toBeLessThan(100);
-      expect(content.map((node) => node.type)).toEqual(['details']);
+      expect(readMarkdown(markdown).content.map((node) => node.type)).toEqual(['details']);
+      expect(cpuMilliseconds(() => readMarkdown(markdown))).toBeLessThan(100);
     }
   });
 

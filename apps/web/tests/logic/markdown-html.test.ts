@@ -9,6 +9,8 @@ import {
   tagsIn,
 } from '$lib/logic/markdown-html.ts';
 
+import { cpuMilliseconds } from '../support/cpu-time.ts';
+
 describe('a tag written in Markdown', () => {
   it('ends at the > that no quoted value holds, its name in lower case', () => {
     const text = '<DETAILS title="a > b" open>x';
@@ -85,10 +87,13 @@ describe('a tag written in Markdown', () => {
       [`<a x="${"<b y=' ".repeat(14_300)}`, 0],
       ['<summary>'.repeat(11_000), 11_000],
     ] as const) {
-      const started = performance.now();
       expect([...tagsIn(text)]).toHaveLength(count);
       expect(closedAfter(text, 0, 'summary')).toBeUndefined();
-      expect(performance.now() - started, text.slice(0, 12)).toBeLessThan(100);
+      const read = (): void => {
+        Array.from(tagsIn(text));
+        closedAfter(text, 0, 'summary');
+      };
+      expect(cpuMilliseconds(read), text.slice(0, 12)).toBeLessThan(100);
     }
   });
 });
