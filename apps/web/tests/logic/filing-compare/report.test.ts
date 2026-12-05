@@ -32,7 +32,7 @@ import {
   type Report,
 } from '../../../src/lib/features/filing-compare/report/model.ts';
 import { reportFile } from '../../../src/lib/features/filing-compare/report/output.ts';
-import { escapeXml } from '../../../src/lib/features/filing-compare/report/xml.ts';
+import { escapeXml } from '$lib/logic/xml.ts';
 import {
   SAMPLES,
   type SampleKind,

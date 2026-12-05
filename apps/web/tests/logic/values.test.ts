@@ -30,8 +30,6 @@ import {
   countCheckboxesInMarkdown,
   foldCase,
   hashCode,
-  htmlDecode,
-  htmlEncode,
   sanitizeFilename,
 } from '$lib/logic/text.ts';
 import { fillPath, normalizeBasePath } from '$lib/logic/urls.ts';
@@ -189,11 +187,6 @@ describe('text', () => {
     expect(foldCase('ＡＢＣ')).toBe('abc');
     expect(foldCase('\u1112\u1161\u11ab')).toBe('한');
     expect(foldCase('TITLE')).toBe('title');
-  });
-
-  it('encodes and decodes the characters that matter in HTML', () => {
-    expect(htmlEncode('<a href="x">&</a>')).toBe('&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;');
-    expect(htmlDecode(htmlEncode('<a href="x">&</a>'))).toBe('<a href="x">&</a>');
   });
 
   it('hashes a text to a stable 32-bit number', () => {

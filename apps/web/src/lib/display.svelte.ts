@@ -15,15 +15,14 @@
  */
 import { MediaQuery } from 'svelte/reactivity';
 
+import { readStoredJson, writeStored } from './device-storage.ts';
 import {
-  DEFAULT_DISPLAY_SETTINGS,
   readDisplaySettings,
   resolveDisplay,
   THEME_COLORS,
   type Display,
   type DisplaySettings,
 } from './logic/display.ts';
-import { readStoredJson, writeStored } from './device-storage.ts';
 import { applyTheme } from './theme.svelte.ts';
 
 /** Where the device remembers the settings. index.html reads the same key. */

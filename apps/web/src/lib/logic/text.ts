@@ -23,22 +23,6 @@ export function foldCase(text: string): string {
   return text.normalize('NFKC').toLowerCase();
 }
 
-export function htmlEncode(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-export function htmlDecode(text: string): string {
-  return text
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"');
-}
-
 /** A 32-bit hash of a text. For picking a colour or an icon, not for security. */
 export function hashCode(text: string): number {
   let hash = 0;
