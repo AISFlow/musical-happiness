@@ -1,0 +1,219 @@
+//! The text of a page as it is kept: in NFC, without what readers leave in it that is
+//! not text, with its lines and paragraphs, and cut to a limit.
+
+use unicode_normalization::UnicodeNormalization as _;
+
+/// The text of a page, cleaned, and whether the limit cut it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Cleaned {
+    pub(crate) text: String,
+    pub(crate) cut: bool,
+}
+
+/// What a character of a reader's text becomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// Kept as it is.
+    Text(char),
+    /// A space between words: runs of them are one, and none is kept at a line's ends.
+    Space,
+    /// The end of a line: two or more are a blank line, which parts paragraphs.
+    Newline,
+    /// Left out.
+    Dropped,
+}
+
+/// What separates the text written so far from the next character.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    None,
+    Space,
+    Line,
+    Paragraph,
+}
+
+impl Gap {
+    fn text(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Space => " ",
+            Self::Line => "\n",
+            Self::Paragraph => "\n\n",
+        }
+    }
+}
+
+/// Cleans `raw`, a reader's text of a page, and keeps at most `limit` bytes of it:
+///
+/// * the Latin ligatures of Unicode (`ﬁ`, `ﬂ`, …) become their letters, so that the
+///   words they are in are found as typed;
+/// * control characters, the replacement character (a glyph the reader could not
+///   map), the byte-order mark and soft hyphens are left out;
+/// * spaces of every width are one space, and none is kept at the ends of a line;
+///   three or more line ends are one blank line;
+/// * the result is in NFC, and is cut before the character that would take it past
+///   `limit`.
+pub(crate) fn clean(raw: &str, limit: usize) -> Cleaned {
+    let mut text = String::with_capacity(raw.len().min(limit));
+    let mut gap = Gap::None;
+    let characters = raw.chars().flat_map(expand_ligature).nfc();
+    for character in characters {
+        match kind(character) {
+            Kind::Dropped => {}
+            Kind::Space => {
+                if gap == Gap::None && !text.is_empty() {
+                    gap = Gap::Space;
+                }
+            }
+            Kind::Newline => {
+                gap = match gap {
+                    _ if text.is_empty() => Gap::None,
+                    Gap::None | Gap::Space => Gap::Line,
+                    Gap::Line | Gap::Paragraph => Gap::Paragraph,
+                };
+            }
+            Kind::Text(character) => {
+                let separator = gap.text();
+                if text.len() + separator.len() + character.len_utf8() > limit {
+                    return Cleaned { text, cut: true };
+                }
+                text.push_str(separator);
+                text.push(character);
+                gap = Gap::None;
+            }
+        }
+    }
+    Cleaned { text, cut: false }
+}
+
+/// The letters of a Latin ligature, or the character itself.
+fn expand_ligature(character: char) -> LigatureLetters {
+    let letters: &'static str = match character {
+        '\u{FB00}' => "ff",
+        '\u{FB01}' => "fi",
+        '\u{FB02}' => "fl",
+        '\u{FB03}' => "ffi",
+        '\u{FB04}' => "ffl",
+        '\u{FB05}' | '\u{FB06}' => "st",
+        other => return LigatureLetters::One(Some(other)),
+    };
+    LigatureLetters::Many(letters.chars())
+}
+
+/// The characters [`expand_ligature`] gives for one.
+#[derive(Debug, Clone)]
+enum LigatureLetters {
+    One(Option<char>),
+    Many(std::str::Chars<'static>),
+}
+
+impl Iterator for LigatureLetters {
+    type Item = char;
+
+    fn next(&mut self) -> Option<char> {
+        match self {
+            Self::One(character) => character.take(),
+            Self::Many(letters) => letters.next(),
+        }
+    }
+}
+
+/// What `character` becomes in the text kept.
+fn kind(character: char) -> Kind {
+    match character {
+        '\n' | '\u{000B}' | '\u{000C}' | '\u{2028}' | '\u{2029}' => Kind::Newline,
+        ' '
+        | '\t'
+        | '\u{00A0}'
+        | '\u{1680}'
+        | '\u{2000}'..='\u{200A}'
+        | '\u{202F}'
+        | '\u{205F}'
+        | '\u{3000}' => Kind::Space,
+        '\u{FFFD}' | '\u{FEFF}' | '\u{00AD}' => Kind::Dropped,
+        other if other.is_control() => Kind::Dropped,
+        other => Kind::Text(other),
+    }
+}
+
+/// The longest start of `text` of at most `limit` bytes that ends on a character's
+/// boundary.
+pub(crate) fn cut_at_boundary(text: &str, limit: usize) -> &str {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+mod tests {
+    use unicode_normalization::is_nfc;
+
+    use super::*;
+
+    fn cleaned(raw: &str) -> String {
+        clean(raw, usize::MAX).text
+    }
+
+    #[test]
+    fn decomposed_hangul_and_accents_come_out_composed() {
+        // macOS writes Hangul as jamo (NFD); a ToUnicode map may too.
+        let nfd = "\u{1112}\u{1161}\u{11AB}\u{1100}\u{1173}\u{11AF} cafe\u{0301}";
+        assert_eq!(cleaned(nfd), "한글 café");
+    }
+
+    #[test]
+    fn ligatures_become_letters_and_noise_is_left_out() {
+        let raw =
+            "\u{FEFF}the \u{FB01}ne-tuned \u{FB02}ow\u{FFFD} of repre\u{00AD}sentation\u{0007}";
+        assert_eq!(cleaned(raw), "the fine-tuned flow of representation");
+    }
+
+    #[test]
+    fn spaces_and_lines_are_kept_as_lines_and_paragraphs() {
+        let raw = "  Abstract  \n\n\n  We  introduce\u{00A0}\u{3000}BERT. \r\n next line\n";
+        assert_eq!(cleaned(raw), "Abstract\n\nWe introduce BERT.\nnext line");
+    }
+
+    #[test]
+    fn a_cut_ends_on_a_whole_character_and_stays_in_nfc() {
+        let raw = "가나다라마";
+        for limit in 0..=raw.len() + 1 {
+            let Cleaned { text, cut } = clean(raw, limit);
+            assert!(text.len() <= limit, "{limit}: {text:?}");
+            assert_eq!(cut, limit < raw.len(), "{limit}");
+            assert!(raw.starts_with(&text), "{limit}: {text:?}");
+        }
+        let marks = "a\u{0328}\u{0301}e\u{0301}\u{0327} q\u{0307}\u{0323}";
+        for limit in 0..=marks.len() + 4 {
+            let text = clean(marks, limit).text;
+            assert!(is_nfc(&text), "{limit}: {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_separator_counts_toward_the_limit() {
+        assert_eq!(
+            clean("ab cd", 3),
+            Cleaned {
+                text: "ab".to_owned(),
+                cut: true
+            }
+        );
+        assert_eq!(
+            clean("ab\n\ncd", 4),
+            Cleaned {
+                text: "ab".to_owned(),
+                cut: true
+            }
+        );
+    }
+
+    #[test]
+    fn a_boundary_cut_never_splits_a_character() {
+        assert_eq!(cut_at_boundary("한글", 4), "한");
+        assert_eq!(cut_at_boundary("한글", 6), "한글");
+        assert_eq!(cut_at_boundary("abc", 99), "abc");
+    }
+}

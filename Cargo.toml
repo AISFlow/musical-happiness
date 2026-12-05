@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "xtask"]
+members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/pdf-text", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ mail-builder = { version = "2.0.1", default-features = false }
 lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 fvoci-collab = { path = "crates/collab" }
 fvoci-model = { path = "crates/model" }
+fvoci-pdf-text = { path = "crates/pdf-text" }
 fvoci-store = { path = "crates/store" }
 
 anyhow = "1"
@@ -58,6 +59,16 @@ clap = { version = "4", features = ["derive"] }
 # Ctrl-C, SIGTERM and SIGHUP in xtask, so that a test run stops the containers it
 # started. License: MIT OR Apache-2.0.
 ctrlc = { version = "3", features = ["termination"] }
+# The text of PDF pages (crates/pdf-text), read only in the child process that crate
+# starts. Pure Rust; of the crates that were measured it alone read Korean in the CID
+# fonts of TeX (Adobe-Korea1 without /ToUnicode) and kept Korean word spaces, and it
+# reads the body of a two-column paper column by column (the measurements are in the
+# PR of Wave 25B-1). Without its default features: no colour management, rendering,
+# OCR or threads; `legacy-crypto` (MD5, RC4) opens a file whose user password is empty,
+# as every viewer does. License: MIT OR Apache-2.0; the CID-to-Unicode tables of Adobe's
+# CMap resources and the Adobe Glyph List compiled into it are BSD-3-Clause (their
+# notice is in about.hbs, as cargo-about sees the crate's own license only).
+pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 # The metrics: a registry per server, the Prometheus text format and the process
 # metrics (procfs, Linux). License: Apache-2.0.
 prometheus = { version = "0.14", default-features = false, features = ["process"] }
@@ -214,6 +225,11 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The PDF reader runs in the child of the tests as it runs for the server; unoptimized
+# it takes several times as long, and the tests hold it to a time limit.
+[profile.dev.package.pdf_oxide]
+opt-level = 3
 
 # Password hashing is deliberately slow; unoptimized it makes every test that signs a
 # user in take seconds.

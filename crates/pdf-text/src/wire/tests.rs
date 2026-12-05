@@ -1,0 +1,140 @@
+use std::num::{NonZeroU32, NonZeroU64};
+
+use super::*;
+
+fn limits() -> Limits {
+    Limits {
+        pages: NonZeroU32::new(3).expect("3 is not zero"),
+        page_text_bytes: NonZeroU32::new(8).expect("8 is not zero"),
+        total_text_bytes: NonZeroU64::new(12).expect("12 is not zero"),
+        ..Limits::default()
+    }
+}
+
+fn page(number: u32) -> PageNumber {
+    PageNumber::new(number).expect("a page from 1")
+}
+
+/// An answer written by the child's functions.
+fn written(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    write_start(&mut bytes).expect("a vector takes every byte");
+    write(&mut bytes).expect("a vector takes every byte");
+    bytes
+}
+
+#[test]
+fn a_request_reads_back_as_written() {
+    let request = Request::new(&limits(), 12_345);
+    assert_eq!(Request::decode(&request.encode()), Some(request));
+    let mut zero_pages = request.encode();
+    zero_pages[16..20].copy_from_slice(&0_u32.to_le_bytes());
+    assert_eq!(
+        Request::decode(&zero_pages),
+        None,
+        "a limit of zero is no request"
+    );
+    let mut other = request.encode();
+    other[0] = b'X';
+    assert_eq!(Request::decode(&other), None, "another magic is no request");
+}
+
+#[test]
+fn pages_read_back_with_their_numbers_and_their_end() {
+    let bytes = written(|out| {
+        write_page(out, page(1), "한글")?;
+        write_unreadable(out, page(2))?;
+        write_page(out, page(3), "text")?;
+        write_end(out, Some(Truncation::Pages))
+    });
+    let Ok(Answer::Read {
+        pages,
+        unreadable,
+        truncated,
+    }) = decode_reply(&bytes, &limits())
+    else {
+        panic!("an answer of pages: {:?}", decode_reply(&bytes, &limits()));
+    };
+    let texts: Vec<(u32, &str)> = pages.iter().map(|p| (p.number().get(), p.text())).collect();
+    assert_eq!(texts, [(1, "한글"), (2, ""), (3, "text")]);
+    assert_eq!(unreadable, [page(2)]);
+    assert_eq!(truncated, Some(Truncation::Pages));
+}
+
+#[test]
+fn a_refusal_reads_back_with_its_detail_cut_to_a_character() {
+    let long = "가".repeat(200);
+    let bytes = written(|out| write_refusal(out, &Refusal::Malformed(long.clone())));
+    let Ok(Answer::Refused(Refusal::Malformed(detail))) = decode_reply(&bytes, &limits()) else {
+        panic!("a refusal");
+    };
+    assert!(
+        detail.len() <= usize::from(DETAIL_BYTES),
+        "{}",
+        detail.len()
+    );
+    assert!(long.starts_with(&detail));
+    let bytes = written(|out| write_refusal(out, &Refusal::Encrypted));
+    assert_eq!(
+        decode_reply(&bytes, &limits()),
+        Ok(Answer::Refused(Refusal::Encrypted))
+    );
+}
+
+#[test]
+fn what_is_not_an_answer_is_garbled() {
+    let cases: [(&str, Vec<u8>); 8] = [
+        ("no magic", b"garbage".to_vec()),
+        ("no end", written(|out| write_page(out, page(1), "a"))),
+        ("a gap", written(|out| write_page(out, page(2), "a"))),
+        (
+            "past the pages",
+            written(|out| (1..=4).try_for_each(|n| write_page(out, page(n), ""))),
+        ),
+        (
+            "past a page's text",
+            written(|out| write_page(out, page(1), "123456789")),
+        ),
+        (
+            "past the document's text",
+            written(|out| {
+                write_page(out, page(1), "12345678")?;
+                write_page(out, page(2), "12345")
+            }),
+        ),
+        (
+            "not NFC",
+            written(|out| write_page(out, page(1), "e\u{0301}")),
+        ),
+        (
+            "after the end",
+            written(|out| {
+                write_end(out, None)?;
+                out.write_all(b"P")
+            }),
+        ),
+    ];
+    for (case, bytes) in cases {
+        assert!(
+            matches!(
+                decode_reply(&bytes, &limits()),
+                Err(ProtocolError::Garbled(_))
+            ),
+            "{case}: {:?}",
+            decode_reply(&bytes, &limits())
+        );
+    }
+}
+
+#[test]
+fn the_longest_answer_within_the_limits_fits_the_bound() {
+    let limits = limits();
+    let bytes = written(|out| {
+        write_page(out, page(1), "12345678")?;
+        write_page(out, page(2), "1234")?;
+        write_unreadable(out, page(3))?;
+        write_refusal(out, &Refusal::Malformed("x".repeat(999)))
+    });
+    assert!(decode_reply(&bytes, &limits).is_ok());
+    assert!(u64::try_from(bytes.len()).expect("small") <= reply_bound(&limits));
+}

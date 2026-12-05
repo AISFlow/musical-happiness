@@ -68,6 +68,11 @@ impl Layer {
 ///   the Y library never runs in the server's own process. It names the documents and
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
 ///   database, process or runtime. The logic starts it and speaks its frames.
+/// * **pdf_text** is the text of a PDF page by page, and only it names `pdf_oxide`.
+///   It reads a PDF only in a child process it starts and holds to limits, and names
+///   of the rest only what its entry lists: the process, its pipes and the clock, no
+///   file, socket or database. The server's `main` runs the child; the logic is to
+///   ask it for text.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -97,7 +102,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "reqwest::StatusCode",
             "reqwest::Version",
         ],
-        may_use: &["logic", "metrics", "model"],
+        // `pdf_text`: `main` runs the child of the PDF reader before anything else.
+        may_use: &["logic", "metrics", "model", "pdf_text"],
         handles: &[],
         unlayered: None,
     },
@@ -193,6 +199,39 @@ pub(crate) const LAYERS: &[Layer] = &[
         ]),
     },
     Layer {
+        name: "pdf_text",
+        owns: &["fvoci_pdf_text", "pdf_oxide"],
+        may_use: &[],
+        handles: &[],
+        // The parent starts the child and speaks to it through pipes under a clock; the
+        // child reads its standard input, writes its standard output and sets its own
+        // limits (`libc`). Neither opens a file or a socket.
+        unlayered: Some(&[
+            "std::env::args_os",
+            "std::ffi::OsString",
+            "std::fmt",
+            "std::io",
+            "std::num::NonZeroU32",
+            "std::num::NonZeroU64",
+            "std::os::unix::process::ExitStatusExt",
+            "std::path::Path",
+            "std::path::PathBuf",
+            "std::process::ExitStatus",
+            "std::process::Stdio",
+            "std::str::Chars",
+            "std::str::from_utf8",
+            "std::time::Duration",
+            "libc",
+            "thiserror",
+            "tokio::io",
+            "tokio::join",
+            "tokio::process",
+            "tokio::time::timeout",
+            "tracing",
+            "unicode_normalization",
+        ]),
+    },
+    Layer {
         name: "metrics",
         owns: &["fvoci_server::metrics", "prometheus"],
         may_use: &[],
@@ -224,6 +263,7 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_collab", "crates/collab/src"),
     ("fvoci_webdav", "crates/webdav/src"),
     ("fvoci_model", "crates/model/src"),
+    ("fvoci_pdf_text", "crates/pdf-text/src"),
 ];
 
 /// The crates the code of [`CRATES`] depends on that are in no layer: any layer may

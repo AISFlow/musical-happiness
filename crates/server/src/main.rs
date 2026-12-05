@@ -144,6 +144,10 @@ fn main() -> anyhow::Result<()> {
     if let Some(ended) = fvoci_server::collab::run_as_worker() {
         return ended;
     }
+    // So is the reader of PDF text, with its own argument (`fvoci_pdf_text`).
+    if let Some(ended) = fvoci_pdf_text::run_if_child() {
+        return ended.context("the PDF text child failed");
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
