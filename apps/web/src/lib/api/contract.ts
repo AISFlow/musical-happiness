@@ -662,6 +662,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mail-events/signed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take an event a relay signed
+         * @description A bounce or a complaint of a provider whose own events cannot be verified here (OCI
+         *     Email Delivery, Cloudflare Email Service), sent by a relay the operator runs. The
+         *     relay signs it with `mail_events_secret`: `Fvoci-Mail-Event-Timestamp` is the Unix
+         *     time in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,
+         *     in lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more
+         *     than five minutes from the server's clock is refused. The event is taken as SES's
+         *     are (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike; only
+         *     events signed with the secret count toward their address's limit, since a relay may
+         *     send from addresses others share. A relay sends again on 429 (after `Retry-After`)
+         *     and 503, and drops what is answered 403.
+         */
+        post: operations["takeSignedMailEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mail-events/sns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take a message of Amazon SNS
+         * @description The HTTPS subscription of an SNS topic that Amazon SES publishes its bounces and
+         *     complaints to (`mail_events_sns_topic_arns`). The message is taken only if SNS
+         *     signed it (`SignatureVersion` 1 or 2, with the certificate of SNS in the topic's
+         *     region), within a day of its `Timestamp`, for a configured topic. A permanent bounce
+         *     or a complaint puts its recipients on the suppression list; any other bounce is
+         *     counted, and `mail_soft_bounce_threshold` of them within
+         *     `mail_soft_bounce_window_days` put the address on the list. The same bounce or
+         *     complaint is taken once. A `SubscriptionConfirmation` of a configured topic is
+         *     confirmed. Whatever is not taken is answered with the same 403, which says nothing
+         *     of why; an address with too many requests, or too many refused, within a minute is
+         *     answered 429 (a message of no configured topic is not counted: SNS sends every AWS
+         *     account's topics from the same addresses); a message whose certificate SNS could
+         *     not give now (no answer, its error, 408 or 429), a confirmation SNS did not take,
+         *     or a verified message that could not be taken, 503, and SNS tries it again.
+         */
+        post: operations["takeSnsMailEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mcp": {
         parameters: {
             query?: never;
@@ -887,6 +949,79 @@ export interface paths {
          *     not open (`getNotifications`).
          */
         post: operations["unreadNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/mail-suppressions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the suppression list
+         * @description One page of the addresses outgoing mail is not sent to, the most recently
+         *     suppressed first. Each names its address by its keyed digest (`addressRef`), never
+         *     the address: why it is there (`hard_bounce`, `complaint`, `manual`,
+         *     `soft_bounce_threshold`), who reported it, and when. Records
+         *     `list_mail_suppressions` in `operator_audit_log` before answering.
+         */
+        get: operations["operatorListMailSuppressions"];
+        put?: never;
+        /**
+         * Put an address on the suppression list
+         * @description Suppresses the address by hand (`manual`): no mail of any kind is sent to it until
+         *     the suppression is lifted. An address on the list already keeps its suppression,
+         *     which is answered. Its count of bounces for a while ends.
+         */
+        post: operations["operatorSuppressMailAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/mail-suppressions/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Look an address up on the suppression list
+         * @description Answers the address's digest, its suppression if it is on the list, and the bounces
+         *     for a while counted of it in the current window (`mail_soft_bounce_window_days`).
+         *     Without `FVOCI_SECRET_KEY` the server keeps no list: 409 (`secret_key_required`).
+         */
+        post: operations["operatorLookupMailSuppression"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/mail-suppressions/{suppressionId}/lift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Lift a suppression
+         * @description Takes the address off the list: mail is sent to it again, until a bounce or a
+         *     complaint puts it back. Answers the suppression lifted; 404 if it is not on the list.
+         */
+        post: operations["operatorLiftMailSuppression"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12106,6 +12241,88 @@ export interface components {
             /** @description The password of the account that `email` names. */
             password: string;
         };
+        /**
+         * @description Who reported what put an address on the suppression list.
+         * @enum {string}
+         */
+        MailEventSource: "ses" | "oci" | "cloudflare" | "relay" | "operator";
+        /** @description One address on the suppression list. */
+        MailSuppression: {
+            /**
+             * @description The keyed digest of the address (`hmac-sha256:<hex>`), never the address: the
+             *     same address always has the same digest on this server.
+             */
+            addressRef: string;
+            /**
+             * Format: int64
+             * @description How many events of the address were received: the bounces for a while counted
+             *     in its window before it was put on the list (a provider's suppression takes them
+             *     along; the operator's starts at one), the event that put it there, and every
+             *     event received while it is on the list.
+             */
+            eventCount: number;
+            /**
+             * Format: int64
+             * @description When the first event of the address that led here happened, in milliseconds
+             *     since the Unix epoch.
+             */
+            firstSeenAt: number;
+            /** @description Identifier of the suppression; lifting it is asked by this. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When the last event of the address was received, in milliseconds since the
+             *     Unix epoch.
+             */
+            lastSeenAt: number;
+            /** @description Why the address is on the list. */
+            reason: components["schemas"]["MailSuppressionReason"];
+            /** @description Who reported what put it there. */
+            source: components["schemas"]["MailEventSource"];
+            /**
+             * Format: int64
+             * @description When the address was put on the list, in milliseconds since the Unix epoch.
+             */
+            suppressedAt: number;
+        };
+        /**
+         * @description Request naming an address, with the operator's reason: looking it up, or putting
+         *     it on the list by hand. Posted, so that the address is in no URL or access log.
+         */
+        MailSuppressionAddressRequest: {
+            /** @description The email address, in any letter case. */
+            address: string;
+            /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+        };
+        /** @description What the suppression list holds of one address. */
+        MailSuppressionLookup: {
+            /** @description The keyed digest of the address looked up (`hmac-sha256:<hex>`). */
+            addressRef: string;
+            /**
+             * Format: int64
+             * @description The bounces for a while counted of it within the current window, which put it on
+             *     the list when they reach `mail_soft_bounce_threshold`.
+             */
+            softBounces: number;
+            suppression?: components["schemas"]["MailSuppression"] | null;
+        };
+        /** @description One page of the suppression list, the most recently suppressed first. */
+        MailSuppressionPage: {
+            /** @description Suppressions in descending `(suppressedAt, id)` order. */
+            entries: components["schemas"]["MailSuppression"][];
+            /**
+             * @description Cursor to pass as `before`, as it is, for the next page, if more entries remain.
+             *     It names a place in the list's order, not an entry, so it still reads on after
+             *     the last entry of this page is lifted.
+             */
+            nextBefore?: string | null;
+        };
+        /**
+         * @description Why an address is on the suppression list.
+         * @enum {string}
+         */
+        MailSuppressionReason: "hard_bounce" | "complaint" | "manual" | "soft_bounce_threshold";
         /** @description Markdown to add after the last of a body. */
         MarkdownAppend: {
             /**
@@ -14556,6 +14773,32 @@ export interface components {
          * @enum {string}
          */
         RelationKind: "fs" | "ss" | "ff" | "sf";
+        /** @description An event a relay signed with `mail_events_secret`. */
+        RelayEvent: {
+            /**
+             * @description The provider's identifier of the event, the same however often it is sent: 1 to
+             *     200 characters without control characters. The same `id` of a provider is taken
+             *     once.
+             */
+            id: string;
+            provider: components["schemas"]["RelayProvider"];
+            /** @description The addresses the event is about: 1 to 100. */
+            recipients: string[];
+            type: components["schemas"]["RelayEventType"];
+        };
+        /**
+         * @description What became of the mail: `hard_bounce` (the address does not take mail),
+         *     `soft_bounce` (it did not for a while) or `complaint` (its person said the mail is
+         *     unwanted).
+         * @enum {string}
+         */
+        RelayEventType: "hard_bounce" | "soft_bounce" | "complaint";
+        /**
+         * @description Who sent the mail: `oci` (OCI Email Delivery), `cloudflare` (Cloudflare Email
+         *     Service), or `relay` for any other way of sending.
+         * @enum {string}
+         */
+        RelayProvider: "oci" | "cloudflare" | "relay";
         RequestEmailChange: {
             /** @description The address the account is to have. White space around it is dropped. */
             email: string;
@@ -17992,6 +18235,77 @@ export interface operations {
             };
         };
     };
+    takeSignedMailEvent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The Unix time, in seconds, of the signature. */
+                "Fvoci-Mail-Event-Timestamp": string;
+                /** @description `sha256=` and the hexadecimal HMAC-SHA256 of the timestamp, `.` and the body. */
+                "Fvoci-Mail-Event-Signature": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RelayEvent"];
+            };
+        };
+        responses: {
+            /** @description Taken, or taken before. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    takeSnsMailEvent: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description The message's `Type`, as SNS names it; a message without it, or naming another, is refused. */
+                "x-amz-sns-message-type": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The JSON of SNS's message, as SNS sends it. */
+        requestBody: {
+            content: {
+                "text/plain": string;
+            };
+        };
+        responses: {
+            /** @description Taken, taken before, or nothing to take. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     postMcp: {
         parameters: {
             query?: never;
@@ -18283,6 +18597,142 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorListMailSuppressions: {
+        parameters: {
+            query?: {
+                /** @description Maximum register entries per page (1-200, default 50). */
+                limit?: number;
+                /** @description Exclusive cursor from `nextBefore` of the previous page, as it was answered. It names a place in the list, not a suppression, so it still reads on after that suppression is lifted. Anything else is 400. */
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the suppression list. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSuppressionPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorSuppressMailAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSuppressionAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description The address's suppression. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSuppression"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorLookupMailSuppression: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MailSuppressionAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description What the list holds of the address. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSuppressionLookup"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    operatorLiftMailSuppression: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a suppression on the list of addresses outgoing mail is not sent to. */
+                suppressionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OperatorReasonRequest"];
+            };
+        };
+        responses: {
+            /** @description The suppression lifted. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailSuppression"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

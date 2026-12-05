@@ -53,6 +53,7 @@ mod handle;
 mod id;
 mod invitation;
 mod linked;
+mod mail_suppression;
 mod name;
 mod notification;
 mod oidc;
@@ -284,6 +285,10 @@ pub use invitation::{
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
 pub use linked::{LinkedBlock, LinkedKind};
+pub use mail_suppression::{
+    MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
+    MailSuppressionLookup, MailSuppressionPage, MailSuppressionReason,
+};
 pub use name::{Named, required_name};
 pub use notification::{
     DueReminderKind, DueReminderTarget, Notification, NotificationFilter, NotificationKind,
