@@ -7,6 +7,8 @@
 //! run started it is left running ([`Uses`]). Nothing is ever removed here: the
 //! containers outlive the test runs.
 
+mod images;
+
 use std::fs::{File, TryLockError};
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -17,6 +19,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail};
 
 use crate::steps::{Captured, capture, say};
+use images::OBJECT_STORE_IMAGE;
+pub(crate) use images::POSTGRES_IMAGE;
 
 /// How long a container may take to accept requests after it was started.
 const READY_TIMEOUT: Duration = Duration::from_secs(90);
@@ -61,15 +65,6 @@ const POSTGRES_WITHOUT_DURABILITY: [&str; 3] = [
 /// 64 MB, which the tests of a machine with many processors fill ("could not resize
 /// shared memory segment").
 const POSTGRES_SHM_BYTES: u64 = 1024 * 1024 * 1024;
-
-/// The PostgreSQL image: `postgres:18` with pgvector's `vector` available, pinned to a
-/// multi-architecture manifest index (`linux/amd64`, `linux/arm64`). Its tests hold
-/// `.github/scripts/test-services.sh` and `docker/compose.yaml` to it.
-pub(crate) const POSTGRES_IMAGE: &str = "pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa";
-
-/// The S3-compatible store image, pinned to a multi-architecture manifest index
-/// (`linux/amd64`, `linux/arm64`). Change together with `.github/scripts/test-services.sh`.
-const OBJECT_STORE_IMAGE: &str = "chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9";
 
 /// The bucket the S3 storage test writes into.
 const S3_BUCKET: &str = "fvoci-test";
