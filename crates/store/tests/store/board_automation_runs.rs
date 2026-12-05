@@ -170,6 +170,39 @@ async fn a_rule_that_fails_takes_the_write_that_fired_it_with_it() {
     scene.test.teardown().await;
 }
 
+/// A person property holds a text, checked as no more: a card whose owner is a text
+/// that is no identifier is written, and the rule that tells its assignees tells the
+/// users it names and nobody else (the text was bound as an identifier, and the write
+/// failed with it).
+#[tokio::test]
+async fn a_person_value_that_is_no_user_is_told_nothing_and_fails_no_write() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Tell",
+            "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+            "actions": [{"type": "notifyUsers", "userIds": [scene.admin], "assignees": true}],
+        }))
+        .await;
+    let (card, _) = scene.card("Crash", json!({"owner": "someone"})).await;
+    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+    assert_eq!(
+        value(&card, "kind"),
+        Some(&json!("bug")),
+        "the write stands"
+    );
+    let told = scene
+        .test
+        .texts_unchecked(
+            "SELECT recipient_id::text FROM notification_outbox WHERE kind = 'automation'",
+        )
+        .await
+        .expect("the outbox");
+    assert_eq!(told, std::slice::from_ref(&scene.admin));
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    scene.test.teardown().await;
+}
+
 #[tokio::test]
 async fn a_rule_of_forms_runs_on_a_card_a_form_sends_and_one_of_comments_on_a_comment() {
     let scene = scene().await;

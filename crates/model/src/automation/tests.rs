@@ -263,6 +263,17 @@ fn a_plan_sets_what_changes_on_the_card_as_its_actions_leave_it() {
     );
 }
 
+/// A person property holds a text, checked as no more: one that is no identifier
+/// names nobody to tell, as it names nobody the card is given to.
+#[test]
+fn a_plan_tells_the_assignees_that_are_users_alone() {
+    let settings = rule(json!({"name": "tell", "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "notifyUsers", "userIds": [BEN], "assignees": true}]}));
+    let before = card(&json!({"owner": "someone", "people": ["someone", ANN, ""]}));
+    let planned = plan(&settings, &before, &board(), NOW).expect("it fits");
+    assert_eq!(planned.notify, [BEN, ANN]);
+}
+
 #[test]
 fn a_plan_refuses_a_stale_rule_and_completing_a_card_that_repeats() {
     let settings = rule(json!({"name": "done", "trigger": {"type": "cardCreated"},
