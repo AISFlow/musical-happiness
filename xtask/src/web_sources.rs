@@ -25,7 +25,8 @@ const OUTPUT_FLAGS: [&str; 2] = ["-o", "--output"];
 
 /// The keywords after which a `/` starts a regular expression, not a division. `of` is
 /// not one, for it is also a variable's name (`of / 2`): only the `of` of a `for … of`
-/// header is ([`is_for_of`]). `await` and `yield` are reserved in the modules of `src`.
+/// header is ([`Before::opens_regex`]). `await` and `yield` are reserved in the modules
+/// of `src`.
 const REGEX_AFTER: [&str; 13] = [
     "return",
     "typeof",
@@ -211,7 +212,7 @@ pub(crate) fn lex(code: &str) -> Lexed {
     // The open templates, with the depth of braces of their `${…}`.
     let mut templates: Vec<usize> = Vec::new();
     let mut state = State::Code;
-    let mut last_code: u8 = b'\n';
+    let mut before = Before::default();
     let mut at = 0;
     while at < bytes.len() {
         let byte = bytes[at];
@@ -221,13 +222,13 @@ pub(crate) fn lex(code: &str) -> Lexed {
             if bytes.get(end) == Some(&b'`') {
                 templates.pop();
                 at = end + 1;
-                last_code = b'`';
-                state = State::Code;
+                before.punct(b'`');
             } else {
                 // `${`: code until its closing brace.
                 at = end + 2;
-                state = State::Code;
+                before.punct(b'{');
             }
+            state = State::Code;
             continue;
         }
         match byte {
@@ -250,26 +251,26 @@ pub(crate) fn lex(code: &str) -> Lexed {
                 let end = string_end(bytes, at);
                 blank(&mut masked, at + 1, end.saturating_sub(1).max(at + 1));
                 at = end;
-                last_code = byte;
+                before.punct(byte);
             }
             b'`' => {
                 templates.push(0);
                 at += 1;
                 state = State::Template;
             }
-            b'/' if starts_expression(last_code) || follows_keyword(bytes, at) => {
+            b'/' if before.opens_regex(bytes) => {
                 let end = regex_end(bytes, at);
                 regexes.push((at, end));
                 blank(&mut masked, at + 1, end.saturating_sub(1).max(at + 1));
                 at = end;
-                last_code = b'/';
+                before.punct(b'/');
             }
             b'{' => {
                 if let Some(depth) = templates.last_mut() {
                     *depth += 1;
                 }
                 at += 1;
-                last_code = byte;
+                before.punct(byte);
             }
             b'}' => {
                 match templates.last_mut() {
@@ -278,11 +279,19 @@ pub(crate) fn lex(code: &str) -> Lexed {
                     None => {}
                 }
                 at += 1;
-                last_code = byte;
+                before.punct(byte);
+            }
+            _ if is_name(byte) => {
+                let end = bytes[at..]
+                    .iter()
+                    .position(|&next| !is_name(next))
+                    .map_or(bytes.len(), |length| at + length);
+                before.word(bytes, at, end);
+                at = end;
             }
             _ => {
                 if !byte.is_ascii_whitespace() {
-                    last_code = byte;
+                    before.punct(byte);
                 }
                 at += 1;
             }
@@ -360,59 +369,105 @@ fn starts_expression(last: u8) -> bool {
         || matches!(last, b')' | b']' | b'}' | b'_' | b'$' | b'\'' | b'"' | b'`'))
 }
 
-/// Whether the word before the `/` at `at` is one of [`REGEX_AFTER`] or the `of` of a
-/// `for … of`, and not a property (`x.in`): after `return` or `typeof` a `/` opens a
-/// regular expression.
-fn follows_keyword(bytes: &[u8], at: usize) -> bool {
-    let (start, word) = word_before(bytes, at);
-    (start == 0 || bytes[start - 1] != b'.')
-        && (REGEX_AFTER.iter().any(|keyword| keyword.as_bytes() == word)
-            || word == b"of" && is_for_of(bytes, start))
+/// Whether `byte` is of a name: ASCII letters and digits, `_`, `$`, and every byte of
+/// a character beyond ASCII (`값`).
+fn is_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') || !byte.is_ascii()
 }
 
-/// The word that ends before `at`, but white space, and where it starts; empty if none
-/// does.
-fn word_before(bytes: &[u8], at: usize) -> (usize, &[u8]) {
-    let is_name = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$');
-    let end = bytes[..at]
-        .iter()
-        .rposition(|byte| !byte.is_ascii_whitespace())
-        .map_or(0, |last| last + 1);
-    let start = bytes[..end]
-        .iter()
-        .rposition(|byte| !is_name(byte))
-        .map_or(0, |before| before + 1);
-    (start, &bytes[start..end])
+/// What the code read so far says of a `/` that comes next, read forward with it, so
+/// that a string, a comment or a template is never taken for code.
+#[derive(Default)]
+struct Before {
+    /// The last byte of code: not of white space or a comment; 0 before any, where a
+    /// `/` starts an expression as after an operator.
+    last: u8,
+    /// The word the code ends with, if it ends with one.
+    word: Option<Word>,
+    /// Whether that word is `for`, or `await` after one: a `(` next opens its header.
+    for_next: bool,
+    /// How many parentheses are open.
+    depth: usize,
+    /// The `for (…)` headers open, by the depth inside their parenthesis, each with
+    /// whether a `;` there has made it a counting `for`.
+    headers: Vec<(usize, bool)>,
 }
 
-/// Whether the `of` at `start` is that of a `for … of` header (`for (const x of /re/…)`,
-/// `for await ([a, b] of …)`): it follows the name or the pattern bound, inside the
-/// parenthesis that `for` opens, with no `;` before it there. An `of` that a variable is
-/// called follows an operator or opens a statement (`for (i = of / 2; …)`, `of / 2`).
-fn is_for_of(bytes: &[u8], start: usize) -> bool {
-    let bound = bytes[..start]
-        .iter()
-        .rposition(|byte| !byte.is_ascii_whitespace())
-        .map(|last| bytes[last]);
-    if !bound.is_some_and(|byte| byte.is_ascii_alphanumeric() || b"_$]}".contains(&byte)) {
-        return false;
+/// A word of the code: where it is, whether a `.` comes before it (a property,
+/// `x.in`), and whether a name or a pattern bound comes before it (`x`, `]`, `}`).
+struct Word {
+    start: usize,
+    end: usize,
+    after_dot: bool,
+    after_name: bool,
+}
+
+impl Before {
+    /// The word of the code from `start` to `end`.
+    fn word(&mut self, bytes: &[u8], start: usize, end: usize) {
+        let word = Word {
+            start,
+            end,
+            after_dot: self.last == b'.',
+            after_name: is_name(self.last) || matches!(self.last, b']' | b'}'),
+        };
+        let text = &bytes[start..end];
+        self.for_next = !word.after_dot && (text == b"for" || text == b"await" && self.for_next);
+        self.word = Some(word);
+        self.last = bytes[end - 1];
     }
-    let mut depth = 0_usize;
-    for at in (0..start).rev() {
-        match bytes[at] {
-            b')' | b']' | b'}' => depth += 1,
-            b'(' | b'[' | b'{' if depth > 0 => depth -= 1,
+
+    /// A byte of code that is neither a name's nor white space.
+    fn punct(&mut self, byte: u8) {
+        match byte {
             b'(' => {
-                let (before, word) = word_before(bytes, at);
-                return word == b"for"
-                    || word == b"await" && word_before(bytes, before).1 == b"for";
+                self.depth += 1;
+                if self.for_next {
+                    self.headers.push((self.depth, false));
+                }
             }
-            b'[' | b'{' => return false,
-            b';' if depth == 0 => return false,
+            b')' => {
+                if self
+                    .headers
+                    .last()
+                    .is_some_and(|&(depth, _)| depth == self.depth)
+                {
+                    self.headers.pop();
+                }
+                self.depth = self.depth.saturating_sub(1);
+            }
+            b';' => {
+                if let Some((depth, counting)) = self.headers.last_mut()
+                    && *depth == self.depth
+                {
+                    *counting = true;
+                }
+            }
             _ => {}
         }
+        self.word = None;
+        self.for_next = false;
+        self.last = byte;
     }
-    false
+
+    /// Whether a `/` next starts a regular expression rather than divides: after a
+    /// word, only after one of [`REGEX_AFTER`] that is no property, or after the `of`
+    /// of a `for … of`, which follows the name or pattern bound in its header's own
+    /// parenthesis, with no `;` before it there (`for (let i = of / 2; …)` divides).
+    fn opens_regex(&self, bytes: &[u8]) -> bool {
+        let Some(word) = &self.word else {
+            return starts_expression(self.last);
+        };
+        let text = &bytes[word.start..word.end];
+        !word.after_dot
+            && (REGEX_AFTER.iter().any(|keyword| keyword.as_bytes() == text)
+                || text == b"of"
+                    && word.after_name
+                    && self
+                        .headers
+                        .last()
+                        .is_some_and(|&(depth, counting)| depth == self.depth && !counting))
+    }
 }
 
 /// Where a regular expression that starts at `at` ends: after its flags.
@@ -517,27 +572,32 @@ mod tests {
 
     #[test]
     fn the_of_of_a_for_of_starts_a_regular_expression_and_a_variable_of_divides() {
-        let code = "for (const x of /`/.exec(input) ?? []) {\n  try { run(); } catch {}\n}\n\
-                    for await ([a, b] of /'/g.exec(s) ?? []) {}\n\
-                    for (let i = of / 2; i < of / 3; i++) {}\nconst half = of / 2; // Now halves\n";
+        for header in [
+            "for (const x of /`/.exec(input) ?? []) {",
+            "for (const x /* ( */ of /`/.exec(input) ?? []) {",
+            "for (const [x = \"(\"] of /`/.exec(input) ?? []) {",
+            "for (const 값 of /`/.exec(input) ?? []) {",
+            "for await ([a, b] of /`/g.exec(s) ?? []) {",
+        ] {
+            let code = format!("{header}\n  try {{ run(); }} catch {{}}\n}}\n");
+            let lexed = lex(&code);
+            assert_eq!(lexed.regexes.len(), 1, "{header}: {lexed:?}");
+            assert!(
+                lexed.masked.contains("catch {}"),
+                "{header}: {}",
+                lexed.masked
+            );
+        }
+        let code = "for (let i = of / 2; i < of / 3; i++) {}\nconst half = of / 2; // Now halves\n\
+                    for (const x of xs) { y = x.of / 2; } // After\n";
         let lexed = lex(code);
-        assert_eq!(lexed.regexes.len(), 2, "{lexed:?}");
-        assert!(
-            lexed.masked.contains("catch {}"),
-            "code after the regex: {}",
-            lexed.masked
-        );
-        assert!(
-            lexed.masked.contains("i = of / 2; i < of / 3"),
-            "{}",
-            lexed.masked
-        );
+        assert!(lexed.regexes.is_empty(), "{lexed:?}");
         let comments: Vec<(usize, &str)> = lexed
             .comments
             .iter()
             .map(|comment| (comment.line, comment.text.as_str()))
             .collect();
-        assert_eq!(comments, [(6, " Now halves")]);
+        assert_eq!(comments, [(2, " Now halves"), (3, " After")]);
     }
 
     #[test]
