@@ -50,7 +50,9 @@ test('an account made through a mailed link reads in its settings who invited it
   expect(message).toMatch(
     /Why you received this: a person in .+ entered this address to invite you/,
   );
-  expect(message).toContain('It is kept with the one-use link made for you');
+  expect(message).toContain('This address is kept with the one-use link made for you');
+  expect(message).toContain('is told which organization gave the address');
+  expect(message).not.toContain('lets in only');
   expect(message).toContain('Articles 20 and 37');
   const own = /\/invite\/([\w-]+)/.exec(message)?.[1];
   if (!own) throw new Error('the message has no link of its own');

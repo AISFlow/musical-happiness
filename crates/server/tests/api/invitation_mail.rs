@@ -739,6 +739,80 @@ async fn invitation_mail_names_who_invites_and_to_what_in_the_subject_and_the_te
     smtp.stop().await;
 }
 
+/// The notice of PIPA Article 20 names the organization whose person entered the
+/// address by the organization's name, while the message names the workspace it invites
+/// to as the page of its link does: a workspace named apart from its organization keeps
+/// the two names apart, in both languages.
+#[tokio::test]
+async fn the_notice_names_the_organization_and_the_message_its_workspace() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE workspaces SET name = 'Plans' WHERE id = '{ROOT_WORKSPACE_ID}'"
+        ))
+        .await
+        .expect("the workspace is renamed");
+    let path = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let link: Invitation = th
+        .client
+        .post(&path, &json!({"role":"member"}))
+        .await
+        .created_json();
+    for (recipient, language) in [
+        ("english@example.test", "en"),
+        ("korean@example.test", "ko"),
+    ] {
+        th.client
+            .post(
+                &format!("{path}/mail"),
+                &json!({"token": link.token, "recipients": [recipient], "language": language}),
+            )
+            .await
+            .check_no_content();
+    }
+    let messages = smtp.received(2).await;
+    for (recipient, said, unsaid) in [
+        (
+            "english@example.test",
+            [
+                "invited you to Plans".to_owned(),
+                format!("a person in {ORG_NAME} entered this address"),
+            ],
+            "a person in Plans",
+        ),
+        (
+            "korean@example.test",
+            [
+                "Plans에 초대했습니다".to_owned(),
+                format!("{ORG_NAME}에 속한 사람이"),
+            ],
+            "Plans에 속한 사람이",
+        ),
+    ] {
+        let message = messages
+            .iter()
+            .find(|message| message.recipient == recipient)
+            .unwrap_or_else(|| panic!("a message to {recipient}: {messages:?}"));
+        for said in said {
+            assert!(
+                message.decoded.contains(&said),
+                "{said}: {}",
+                message.decoded
+            );
+        }
+        assert!(!message.decoded.contains(unsaid), "{}", message.decoded);
+    }
+    th.teardown().await;
+    smtp.stop().await;
+}
+
 /// A guest's message names the board it leads to, and who made the link the guest gets:
 /// whoever mailed it, as the page of that link says.
 #[tokio::test]

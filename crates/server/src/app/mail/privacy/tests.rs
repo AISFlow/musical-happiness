@@ -64,6 +64,29 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
             };
             assert!(content.plain.contains(kept), "{language:?} {role:?}");
             assert!(content.html.contains(kept), "{language:?} {role:?}");
+            if role == WorkspaceRole::Guest {
+                // What the kept address is for, and not what it is not: accepting the
+                // link does not look at the address.
+                let (shown, told, unsaid) = match language {
+                    Language::English => (
+                        "see it among their invitations",
+                        "is told which organization gave the address",
+                        "lets in only",
+                    ),
+                    Language::Korean => (
+                        "초대 목록에서 보고",
+                        "어느 조직이 이 주소를 주었는지 그 계정에 알리기",
+                        "받는 분만 들어오도록",
+                    ),
+                };
+                for said in [shown, told] {
+                    assert!(content.plain.contains(said), "{language:?}: {said}");
+                    assert!(content.html.contains(said), "{language:?}: {said}");
+                }
+                assert!(!content.plain.contains(unsaid), "{language:?}: {unsaid}");
+                assert!(!content.plain.contains("only to deliver"));
+                assert!(!content.plain.contains("전하는 데에만"));
+            }
             let law = match language {
                 Language::English => "Articles 20 and 37",
                 Language::Korean => "제20조·제37조",

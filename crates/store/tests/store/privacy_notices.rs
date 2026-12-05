@@ -1,29 +1,26 @@
-//! Where an account's data came from (PIPA Article 20), and the yearly notice of its
-//! use (Article 20-2): the sources the store reads from how the account was made, the
-//! accounts it claims for a year's notice, once each, and the record of the notices,
-//! which keeps its proof apart from an erased account.
+//! The yearly notice of an account's use (PIPA Article 20-2): the accounts the store
+//! claims for a year's notice, once each, what became of each, and the record of the
+//! notices, which takes no other change and keeps its proof apart from an erased
+//! account. Where the data came from is in `privacy_notice_sources`, and claims that
+//! meet an erasure are in `privacy_notice_races`.
 
-use fvoci_model::{
-    CollectionSource, ContainerRole, PrivacyDestructionChannel, PrivacyDestructionKind, new_id,
-};
+use fvoci_model::{CollectionSource, PrivacyDestructionChannel, PrivacyDestructionKind, new_id};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{
-    Acceptor, Erasing, ErasureAudit, ErasureEnd, ErasureStart, MailedTo, NewLink, NoticeBatch,
-    NoticeClaim, NoticeOutcome, Store, subject_ref_hash,
+    Erasing, ErasureAudit, ErasureEnd, ErasureStart, NoticeBatch, NoticeClaim, NoticeOutcome,
+    subject_ref_hash,
 };
 
 use crate::common::{self, TestStore};
-use crate::invitations::{LATER, NOW, accept, link, newcomer};
-use crate::lock_gate::{Gate, ended};
 
-const DAY: i64 = 86_400_000;
+pub(crate) const DAY: i64 = 86_400_000;
 /// When the sweeps of these tests run: 2026-06-01, UTC.
-const SWEEP: i64 = 1_780_272_000_000;
-const YEAR: i32 = 2026;
+pub(crate) const SWEEP: i64 = 1_780_272_000_000;
+pub(crate) const YEAR: i32 = 2026;
 
 /// A claim of the notice of `year` at [`SWEEP`] of every account made a year before,
 /// up to `most`, after `after`.
-fn claim(year: i32, after: Option<&str>, most: usize) -> NoticeClaim<'_> {
+pub(crate) fn claim(year: i32, after: Option<&str>, most: usize) -> NoticeClaim<'_> {
     NoticeClaim {
         year,
         after,
@@ -35,7 +32,7 @@ fn claim(year: i32, after: Option<&str>, most: usize) -> NoticeClaim<'_> {
 }
 
 /// An account made at `made`, with an address of its own.
-async fn account(test: &TestStore, username: &str, made: i64) -> String {
+pub(crate) async fn account(test: &TestStore, username: &str, made: i64) -> String {
     let user_id = common::user(test, username).await;
     test.execute_unchecked(&format!(
         "UPDATE users SET created_at = {} WHERE id = '{user_id}'",
@@ -48,7 +45,7 @@ async fn account(test: &TestStore, username: &str, made: i64) -> String {
 
 /// The rows of the record of the notices, as `user|subject|year|policy|claimed`, and
 /// `|delivered <time>` or `|refused <time>` for one with an outcome.
-async fn records(test: &TestStore) -> Vec<String> {
+pub(crate) async fn records(test: &TestStore) -> Vec<String> {
     test.texts_unchecked(
         "SELECT concat_ws('|', COALESCE(user_id::text, '-'), COALESCE(subject_ref, '-'), \
          notice_year, policy_version, (extract(epoch FROM claimed_at) * 1000)::bigint, \
@@ -58,121 +55,6 @@ async fn records(test: &TestStore) -> Vec<String> {
     )
     .await
     .expect("the record is read")
-}
-
-async fn sources(store: &Store, user_id: &str) -> Vec<CollectionSource> {
-    store
-        .personal_data_package(user_id, SWEEP)
-        .await
-        .expect("the package is read")
-        .collection_notice
-        .sources
-}
-
-/// An account its person made has one source, themselves, since it was made, and so
-/// has one made through a link they were given, which takes the address they type, even
-/// a link mailed to another address; one made through the link a mailed link made for
-/// its address, which a person of the organization entered, names the organization, as
-/// it was named then, and when that link was made.
-#[tokio::test]
-async fn the_sources_tell_a_sign_up_from_an_invitation_and_name_the_organization() {
-    let test = common::setup().await;
-    let made = SWEEP - 400 * DAY;
-    let own = account(&test, "own_ada", made).await;
-    assert_eq!(sources(&test, &own).await, [CollectionSource::direct(made)]);
-
-    let org_id = test.org_id.clone();
-    test.execute_unchecked(&format!(
-        "UPDATE organizations SET name = 'Acme' WHERE id = '{org_id}'"
-    ))
-    .await
-    .expect("the organization is named");
-    let maker = common::user(&test, "acme_maker").await;
-    let boards = common::create_test_boards(&test, &test.workspace_id, &maker, 1).await;
-    let guest_of = Some((boards[0].id.as_str(), ContainerRole::Viewer));
-    let made_for_all = link(&test, &maker, "acme-link", guest_of, None).await;
-    let made_for_one = NOW - DAY;
-    test.create_invitation(&NewLink {
-        workspace_id: &test.workspace_id,
-        guest_of,
-        token_hash: "acme-mailed",
-        created_by: &maker,
-        now: made_for_one,
-        expires_at: LATER,
-        max_uses: Some(1),
-        mailed: Some(MailedTo {
-            parent_id: &made_for_all.id,
-            recipient: "invited_bea@example.com",
-        }),
-    })
-    .await
-    .expect("the link for one recipient is stored");
-    test.create_invitation(&NewLink {
-        workspace_id: &test.workspace_id,
-        guest_of,
-        token_hash: "acme-forwarded",
-        created_by: &maker,
-        now: made_for_one,
-        expires_at: LATER,
-        max_uses: Some(1),
-        mailed: Some(MailedTo {
-            parent_id: &made_for_all.id,
-            recipient: "someone_else@example.com",
-        }),
-    })
-    .await
-    .expect("the link for another recipient is stored");
-    let accepting = async |token_hash: &str, username: &str| {
-        let mut user = newcomer(username);
-        accept(
-            &test,
-            token_hash,
-            Acceptor::NewAccount {
-                user: &mut user,
-                skip_handle: None,
-            },
-            NOW,
-        )
-        .await
-        .expect("the acceptance is stored")
-        .expect("the link is live");
-        user
-    };
-    let given = accepting("acme-link", "given_cy").await;
-    let invited = accepting("acme-mailed", "invited_bea").await.id;
-    let forwarded = accepting("acme-forwarded", "forwarded_dee").await;
-    assert_eq!(
-        sources(&test, &given.id).await,
-        [CollectionSource::direct(given.created_at)],
-        "a link given to anyone takes the address its person types"
-    );
-    assert_eq!(
-        sources(&test, &forwarded.id).await,
-        [CollectionSource::direct(forwarded.created_at)],
-        "a link mailed to another address takes the one its person types"
-    );
-    assert_eq!(
-        sources(&test, &invited).await,
-        [CollectionSource::invitation(
-            Some("Acme".to_owned()),
-            made_for_one
-        )],
-        "the organization that invited, and when the link for the address was made"
-    );
-    test.execute_unchecked(&format!(
-        "UPDATE organizations SET name = 'Acme Korea' WHERE id = '{org_id}'"
-    ))
-    .await
-    .expect("the organization is renamed");
-    assert_eq!(
-        sources(&test, &invited).await,
-        [CollectionSource::invitation(
-            Some("Acme".to_owned()),
-            made_for_one
-        )],
-        "the name it had when the data was collected"
-    );
-    test.teardown().await;
 }
 
 /// An account is owed the notice of a year once it is a year old, in use, with its
@@ -542,103 +424,6 @@ async fn a_claims_record_takes_no_other_change() {
     test.teardown().await;
 }
 
-/// A claim waits for nobody: an account another transaction holds (its erasure, or
-/// another change of it, under way) is passed over, and a later claim takes it if it
-/// is owed the notice still.
-#[tokio::test]
-async fn a_claim_passes_over_an_account_another_transaction_holds() {
-    let test = common::setup().await;
-    let kept = account(&test, "kept_cid", SWEEP - 400 * DAY).await;
-    let held = account(&test, "held_dot", SWEEP - 400 * DAY).await;
-    let gate = Gate::holding(
-        &test,
-        &format!("SELECT 1 FROM users WHERE id = '{held}' FOR NO KEY UPDATE"),
-    )
-    .await;
-    let batch = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        test.claim_privacy_notices(claim(YEAR, None, 10)),
-    )
-    .await
-    .expect("the claim waits for nobody")
-    .expect("the claim runs");
-    assert_eq!(batch.claimed, std::slice::from_ref(&kept), "{batch:?}");
-    gate.open().await;
-    let later = test
-        .claim_privacy_notices(claim(YEAR, None, 10))
-        .await
-        .expect("the claim runs");
-    assert_eq!(later.claimed, std::slice::from_ref(&held), "{later:?}");
-    test.teardown().await;
-}
-
-/// An account whose erasure began after a claim read its window, and before the claim
-/// held it, is not claimed: the claim reads its accounts again as it holds them. The
-/// gate holds the table of accounts against holding its rows, not against reading
-/// them, so the claim stops as it holds its accounts, its window read; the erasure
-/// begins in the gate's own transaction, which then ends.
-#[tokio::test]
-async fn an_account_whose_erasure_began_after_its_window_was_read_is_not_claimed() {
-    let test = common::setup().await;
-    let kept = account(&test, "kept_gil", SWEEP - 400 * DAY).await;
-    let erased = account(&test, "erased_hal", SWEEP - 400 * DAY).await;
-    let mut gate = Gate::holding(&test, "LOCK TABLE users IN EXCLUSIVE MODE").await;
-    let store = test.store.clone();
-    let claiming =
-        tokio::spawn(async move { store.claim_privacy_notices(claim(YEAR, None, 10)).await });
-    gate.stopped(&claiming).await;
-    gate.commit_after(&format!(
-        "UPDATE users SET deleted_at = {0}, erase_started_at = {0} WHERE id = '{erased}'",
-        time_sql(SWEEP)
-    ))
-    .await;
-    let batch = ended(claiming).await.expect("the claim runs");
-    assert_eq!(batch.claimed, std::slice::from_ref(&kept), "{batch:?}");
-    assert_eq!(records(&test).await, [format!("{kept}|-|{YEAR}||{SWEEP}")]);
-    test.teardown().await;
-}
-
-/// An erasure begun while a claim holds the account waits for the claim, and then
-/// finds the claim's record and de-identifies it: no record is left naming an erased
-/// account. The gate stops the claim as it records, holding the accounts it claims.
-#[tokio::test]
-async fn an_erasure_begun_during_a_claim_waits_for_it_and_finds_its_record() {
-    let test = common::setup().await;
-    let kept = account(&test, "kept_eve", SWEEP - 400 * DAY).await;
-    let erased = account(&test, "erased_fox", SWEEP - 400 * DAY).await;
-    let mut gate = Gate::before(&test, "INSERT", "user_privacy_notice_log", "true").await;
-    let store = test.store.clone();
-    let claiming =
-        tokio::spawn(async move { store.claim_privacy_notices(claim(YEAR, None, 10)).await });
-    let claimer = gate.stopped(&claiming).await;
-    let second = gate.second_store(&test).await;
-    let target = erased.clone();
-    let beginning = tokio::spawn(async move {
-        second
-            .system()
-            .begin_account_erasure(&target, SWEEP, Erasing::AtOnce)
-            .await
-    });
-    gate.waits_for(claimer, &beginning).await;
-    gate.open().await;
-    let mut both = vec![kept.clone(), erased.clone()];
-    both.sort();
-    assert_eq!(ended(claiming).await.expect("the claim runs").claimed, both);
-    let started = ended(beginning).await.expect("the erasure begins");
-    assert!(matches!(started, ErasureStart::Begun(_)), "{started:?}");
-    finish_erasure(&test, &erased).await;
-    let digest = subject_ref_hash("account", &erased);
-    let mut expected = vec![
-        format!("-|{digest}|{YEAR}||{SWEEP}"),
-        format!("{kept}|-|{YEAR}||{SWEEP}"),
-    ];
-    expected.sort();
-    let mut found = records(&test).await;
-    found.sort();
-    assert_eq!(found, expected);
-    test.teardown().await;
-}
-
 /// Erases the account `user_id` at once, out of every organization.
 async fn erase(test: &TestStore, user_id: &str) {
     let started = test
@@ -652,7 +437,7 @@ async fn erase(test: &TestStore, user_id: &str) {
 
 /// Erases the account `user_id`, whose erasure began, out of every organization, and
 /// ends its erasure.
-async fn finish_erasure(test: &TestStore, user_id: &str) {
+pub(crate) async fn finish_erasure(test: &TestStore, user_id: &str) {
     for org_id in test
         .organizations_of_account(user_id)
         .await

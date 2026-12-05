@@ -219,6 +219,7 @@ async fn a_full_queue_stops_the_sweep_where_it_is() {
         .await;
     age_the_accounts(&th).await;
     smtp.hold("sample.com");
+    socket_opened(&socket).await;
 
     let first = send(&socket, &Value::Null).await;
     assert_eq!(
@@ -276,6 +277,7 @@ async fn a_deferred_notice_goes_to_no_address_but_the_one_it_was_written_to() {
         .await;
     age_the_accounts(&th).await;
     smtp.fail_next(2);
+    socket_opened(&socket).await;
 
     let sent = socket_request(&socket, "POST", ROUTE, "").await;
     assert_eq!(sent.status, 200, "{}", sent.body);

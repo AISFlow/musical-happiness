@@ -118,7 +118,7 @@ impl Content {
                 ),
                 match role {
                     WorkspaceRole::Guest => {
-                        "This address is used only to deliver this invitation. It is kept with the one-use link made for you, so that the link lets in only who receives it here, and the organization's administrators see it among their invitations; it stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask."
+                        "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask."
                     }
                     WorkspaceRole::Admin | WorkspaceRole::Member => {
                         "This address is used only to deliver this invitation and is not stored: the server holds it in memory while the message waits to be sent, and for an hour to count how many invitations one address is sent."
@@ -137,7 +137,7 @@ impl Content {
                 ),
                 match role {
                     WorkspaceRole::Guest => {
-                        "이 주소는 이 초대를 전하는 데에만 씁니다. 받는 분만 들어오도록 받는 분을 위해 만든 1회용 링크와 함께 저장되고, 그 조직의 관리자가 초대 목록에서 봅니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다."
+                        "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다."
                     }
                     WorkspaceRole::Admin | WorkspaceRole::Member => {
                         "이 주소는 이 초대를 전하는 데에만 쓰고 저장하지 않습니다. 메일이 보내지기를 기다리는 동안, 그리고 한 주소에 보낸 초대 수를 세느라 1시간 동안 서버의 메모리에만 둡니다."

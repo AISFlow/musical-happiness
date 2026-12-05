@@ -85,6 +85,8 @@ mod pages;
 mod password_reset;
 mod person_names;
 mod postgres_catalog_security;
+mod privacy_notice_races;
+mod privacy_notice_sources;
 mod privacy_notices;
 mod provider_tokens;
 mod public_links;

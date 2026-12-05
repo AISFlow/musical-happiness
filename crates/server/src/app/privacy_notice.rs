@@ -52,6 +52,14 @@ const NOTICE_AGE: i64 = 365 * 24 * 60 * 60 * 1000;
 /// accounts, past which the next sweep goes on from where it stopped.
 const NOTICE_MOST_WINDOWS: usize = 100;
 
+/// How many times the outcome of a notice the mail server answered is written before
+/// the server gives up: a claim left without it is owed again a day later, and the
+/// person sent the notice twice.
+const OUTCOME_WRITES: u32 = 3;
+
+/// How long the server waits before it writes an outcome again, doubled each time.
+const OUTCOME_WRITE_PAUSE: Duration = Duration::from_millis(500);
+
 /// The privacy policy and the server, as absolute URLs: where the law's notices send a
 /// person to read the policy or to ask the operator; and what the yearly notice says
 /// was given to third parties.
@@ -380,9 +388,11 @@ impl App {
     }
 
     /// Writes to the claim of `user_id`'s notice of `year`, made at `claimed_at`, what
-    /// became of its message: delivered or refused. Any other end leaves the claim, and
-    /// the account is owed the notice again a day after it; `deliver` logged and counted
-    /// the message's end already.
+    /// became of its message: delivered or refused, tried up to [`OUTCOME_WRITES`]
+    /// times in all while the database fails. Any other end, or a write that
+    /// never succeeds, leaves the claim, and the account is owed the notice again a day
+    /// after it: the notice goes at least once, and twice only after a database error.
+    /// `deliver` logged and counted the message's end already.
     async fn record_notice_outcome(
         &self,
         user_id: &str,
@@ -405,21 +415,39 @@ impl App {
                 return;
             }
         };
-        match self
-            .store()
-            .record_privacy_notice_outcome(user_id, year, claimed_at, written, now_millis())
-            .await
-        {
-            Ok(true) => {}
-            Ok(false) => tracing::debug!(
-                year,
-                "the claim of a yearly privacy notice was made again or ended meanwhile"
-            ),
-            Err(error) => tracing::warn!(
-                %error,
-                year,
-                "unable to record what became of a yearly privacy notice"
-            ),
+        let at = now_millis();
+        let mut pause = OUTCOME_WRITE_PAUSE;
+        for attempt in 1..=OUTCOME_WRITES {
+            match self
+                .store()
+                .record_privacy_notice_outcome(user_id, year, claimed_at, written, at)
+                .await
+            {
+                Ok(true) => return,
+                Ok(false) => {
+                    tracing::debug!(
+                        year,
+                        "the claim of a yearly privacy notice was made again or ended meanwhile"
+                    );
+                    return;
+                }
+                Err(error) if attempt < OUTCOME_WRITES => {
+                    tracing::debug!(
+                        %error,
+                        year,
+                        attempt,
+                        "writing what became of a yearly privacy notice again"
+                    );
+                    tokio::time::sleep(pause).await;
+                    pause = pause.saturating_mul(2);
+                }
+                Err(error) => tracing::warn!(
+                    %error,
+                    year,
+                    "unable to record what became of a yearly privacy notice: it is sent \
+                     again a day after its claim"
+                ),
+            }
         }
     }
 }

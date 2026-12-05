@@ -628,6 +628,8 @@ pub(crate) async fn admit(
             user.email = String::new();
             let origin = crate::account_origin::Origin::Oidc;
             accounts::insert_account_from(scope, user, InstanceRole::User, origin, None).await?;
+            // Tied at the account's own time, which no identity tied later has: how the
+            // account's sources tell the identity that made it (`account_origin`).
             insert_identity(scope, identity, &user.id, provider_email, user.created_at).await?;
             join_as_member(scope, &user.id).await?;
             session.user_id.clone_from(&user.id);

@@ -159,10 +159,13 @@ pub(crate) async fn read_sources(
             sources.push(CollectionSource::invitation(origin_org, invited_at));
         }
         AccountOrigin::Oidc => {
-            // The identity that made the account, still tied, tells the same source.
+            // The identity that made the account, while it is tied, tells the same
+            // source: it is tied in the transaction that makes the account, at the
+            // account's own time (`oidc::admit`), and an identity tied later never is.
+            // Another identity of an organization of the same name is not it.
             if !identities
                 .iter()
-                .any(|identity| identity.organization == origin_org)
+                .any(|identity| identity.tied_at == created_at)
             {
                 sources.push(CollectionSource::oidc(None, origin_org, created_at));
             }

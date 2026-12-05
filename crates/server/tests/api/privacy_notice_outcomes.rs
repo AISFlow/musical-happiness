@@ -159,6 +159,56 @@ async fn a_notice_given_up_is_sent_again_a_day_after_its_claim() {
     smtp.stop().await;
 }
 
+/// A notice the mail server took whose outcome fails to be written is written again,
+/// rather than sent again a day later: a database error that passes leaves no duplicate.
+/// The owner of the tables makes the first write of an outcome fail.
+#[tokio::test]
+async fn an_outcome_that_fails_to_be_written_is_written_again() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(no_provision)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    age_the_first(&th).await;
+    for statement in [
+        "CREATE SEQUENCE test_outcome_writes",
+        "GRANT SELECT ON SEQUENCE test_outcome_writes TO PUBLIC",
+        "CREATE FUNCTION test_outcome_fails_once() RETURNS trigger LANGUAGE plpgsql \
+         SECURITY DEFINER AS $$ BEGIN \
+         IF nextval('test_outcome_writes') = 1 THEN RAISE EXCEPTION 'the first write fails'; \
+         END IF; RETURN NEW; END $$",
+        "CREATE TRIGGER test_outcome_fails_once BEFORE UPDATE ON user_privacy_notice_log \
+         FOR EACH ROW EXECUTE FUNCTION test_outcome_fails_once()",
+    ] {
+        th.execute_as_owner(statement).await;
+    }
+    let swept = th
+        .app
+        .send_privacy_notices(sweep_time(), None)
+        .await
+        .expect("a sweep");
+    assert_eq!(swept.queued, 1, "{swept:?}");
+    smtp.received(1).await;
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    assert_eq!(outcomes(&th).await, ["user1|delivered"]);
+    let writes = th
+        .app
+        .store()
+        .texts_unchecked("SELECT last_value::text FROM test_outcome_writes")
+        .await
+        .expect("the writes are counted");
+    assert_eq!(
+        writes,
+        ["2"],
+        "the first write failed, and the second was made"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
 /// The claims a server wrote before it stopped, with no message sent: the server
 /// started again sends the one claimed more than a day before, and leaves the one
 /// claimed an hour before to wait.
@@ -183,9 +233,10 @@ async fn a_notice_lost_with_a_stopped_server_is_sent_a_day_after_its_claim() {
             .store()
             .execute_unchecked(&format!(
                 "INSERT INTO user_privacy_notice_log (id, user_id, notice_year, claimed_at) \
-                 SELECT gen_random_uuid(), id, \
+                 SELECT '{id}', id, \
                  extract(year FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), \
-                 CURRENT_TIMESTAMP - INTERVAL '{ago}' FROM users WHERE username = '{username}'"
+                 CURRENT_TIMESTAMP - INTERVAL '{ago}' FROM users WHERE username = '{username}'",
+                id = fvoci_model::new_id(),
             ))
             .await
             .expect("the claim the stopped server wrote");
