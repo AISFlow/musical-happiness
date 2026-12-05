@@ -57,8 +57,8 @@
 //! and refuses one of 1 MiB. Past about 16,000 lexemes (some 130 KB of Korean prose) a
 //! term that only its parts next to each other match (`README.md`, `v9.8.7`) is found
 //! no more, though a lexeme alone still is. What is stored keeps within that: the
-//! store cuts or divides a long text before it analyzes it, and the search bounds the
-//! length of what is typed.
+//! store cuts or divides a long text before it analyzes it. A query asks for at most
+//! the first 1,024 characters of what was typed ([`Query::is_cut`]).
 //!
 //! # Licences
 //!
@@ -104,7 +104,7 @@ pub fn load() {
 /// Never: see [`load`].
 pub fn analyze(text: &str) -> Lexemes {
     let mut lexemes = Lexemes::default();
-    for token in tokens(text, Readings::BestAndNext) {
+    for token in tokens(&text::normalize(text), Readings::BestAndNext) {
         token.write(&mut lexemes);
     }
     lexemes
@@ -120,14 +120,16 @@ pub fn analyze(text: &str) -> Lexemes {
 ///
 /// Never: see [`load`].
 pub fn analyze_query(text: &str) -> Option<Query> {
-    Query::new(tokens(text, Readings::Best))
+    let text = text::normalize(text);
+    let (within, cut) = query::within_bound(&text);
+    Query::new(tokens(within, Readings::Best), cut)
 }
 
-/// The tokens of `text`, in order, Korean of the readings `readings`.
+/// The tokens of `text`, made uniform ([`text::normalize`]), in order, Korean of the
+/// readings `readings`.
 fn tokens(text: &str, readings: Readings) -> Vec<Token> {
-    let text = text::normalize(text);
     let mut tokens = Vec::new();
-    for run in text::runs(&text) {
+    for run in text::runs(text) {
         match run {
             Run::Korean { span, after } => korean::tokens(span, after, readings, &mut tokens),
             Run::Other(run) => tokens.extend(words::token(run)),

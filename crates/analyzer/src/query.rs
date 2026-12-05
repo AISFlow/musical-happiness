@@ -13,23 +13,66 @@ use crate::token::{Term, Token};
 /// `get_user_name.md` find each other.
 ///
 /// It is never empty, and it holds lexemes only: no text of the query reaches a
-/// `tsquery` but as a lexeme, which cannot be read as an operator.
+/// `tsquery` but as a lexeme, which cannot be read as an operator. Nor is it ever too
+/// long for PostgreSQL: what was typed is asked for up to 1,024 characters
+/// ([`Query::is_cut`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Query {
     /// At least one, each once.
     terms: Vec<Term>,
+    /// Whether all of what was typed is asked for.
+    typed: Typed,
+}
+
+/// How much of what was typed a query asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Typed {
+    /// All of it.
+    Whole,
+    /// Its first part, within [`MAX_QUERY_CHARS`].
+    Cut,
+}
+
+/// The most characters of what was typed (made uniform) that a query asks for. A query
+/// is a few words, and each character can add a lexeme to it: past about 15,000 in one
+/// phrase PostgreSQL refuses to evaluate the `tsquery` (its stack runs out), and the
+/// time it takes to read one grows faster than its length. Within this bound a phrase
+/// has at most 1,024 parts and the query about two lexemes a character, which
+/// PostgreSQL reads and evaluates in milliseconds; the analysis takes as little.
+const MAX_QUERY_CHARS: usize = 1_024;
+
+/// `text` within [`MAX_QUERY_CHARS`], and whether that is all of it: if not, the
+/// words before the last space within the bound, or, without one, the characters up to
+/// the bound. A search box still searches the first part of what is pasted into it.
+pub(crate) fn within_bound(text: &str) -> (&str, Typed) {
+    let Some((end, _)) = text.char_indices().nth(MAX_QUERY_CHARS) else {
+        return (text, Typed::Whole);
+    };
+    let head = &text[..end];
+    let words = head
+        .rfind(char::is_whitespace)
+        .map(|space| &head[..space])
+        .filter(|words| !words.trim().is_empty());
+    (words.unwrap_or(head), Typed::Cut)
 }
 
 impl Query {
-    /// The query of `tokens`, each term once; `None` without tokens.
-    pub(crate) fn new(tokens: Vec<Token>) -> Option<Self> {
+    /// The query of `tokens`, each term once, of `typed` (all of what was typed or its
+    /// first part); `None` without tokens.
+    pub(crate) fn new(tokens: Vec<Token>, typed: Typed) -> Option<Self> {
         let mut seen: HashSet<Term> = HashSet::with_capacity(tokens.len());
         let terms: Vec<Term> = tokens
             .into_iter()
             .map(Token::into_term)
             .filter(|term| seen.insert(term.clone()))
             .collect();
-        (!terms.is_empty()).then_some(Self { terms })
+        (!terms.is_empty()).then_some(Self { terms, typed })
+    }
+
+    /// Whether what was typed was longer than a query asks for (1,024 characters), so
+    /// that only its words before that are asked for: a search can say so.
+    pub fn is_cut(&self) -> bool {
+        self.typed == Typed::Cut
     }
 
     /// The query as the text of a `tsquery`, to bind as `$1::tsquery` against a
@@ -99,11 +142,14 @@ mod tests {
 
     #[test]
     fn the_terms_are_all_asked_for_and_a_whole_is_one_way_to_match() {
-        let query = Query::new(vec![
-            token(&["보고", "서"], Some("보고서")),
-            token(&["작성"], None),
-            token(&["v", "1", "2"], None),
-        ])
+        let query = Query::new(
+            vec![
+                token(&["보고", "서"], Some("보고서")),
+                token(&["작성"], None),
+                token(&["v", "1", "2"], None),
+            ],
+            Typed::Whole,
+        )
         .expect("terms");
         assert_eq!(
             query.tsquery(),
@@ -129,18 +175,51 @@ mod tests {
         ])
         .expect("words");
         assert_eq!(
-            Query::new(vec![file]).expect("a term").tsquery(),
+            Query::new(vec![file], Typed::Whole)
+                .expect("a term")
+                .tsquery(),
             "('getusername' <-> 'md' | 'get' <-> 'user' <-> 'name' <-> 'md')"
         );
     }
 
     #[test]
     fn a_term_is_asked_for_once_and_nothing_is_no_query() {
-        let query = Query::new(vec![token(&["작성"], None), token(&["작성"], None)]);
+        let query = Query::new(
+            vec![token(&["작성"], None), token(&["작성"], None)],
+            Typed::Whole,
+        );
         assert_eq!(
             query.map(|query| query.tsquery()).as_deref(),
             Some("'작성'")
         );
-        assert_eq!(Query::new(Vec::new()), None);
+        assert_eq!(Query::new(Vec::new(), Typed::Whole), None);
+    }
+
+    #[test]
+    fn what_was_typed_is_asked_for_up_to_the_bound_and_cut_between_words() {
+        let at = "가".repeat(MAX_QUERY_CHARS);
+        assert_eq!(
+            within_bound(&at),
+            (at.as_str(), Typed::Whole),
+            "at the bound"
+        );
+        let past = format!("{at}나");
+        assert_eq!(
+            within_bound(&past),
+            (at.as_str(), Typed::Cut),
+            "no space: at the bound"
+        );
+        let words = format!("{} {}", "보고서".repeat(300), "작성".repeat(200));
+        assert_eq!(
+            within_bound(&words),
+            ("보고서".repeat(300).as_str(), Typed::Cut),
+            "before the last space"
+        );
+        let spaced = format!(" {}", "가".repeat(MAX_QUERY_CHARS));
+        assert_eq!(
+            within_bound(&spaced).0.chars().count(),
+            MAX_QUERY_CHARS,
+            "a space before nothing is no place to cut"
+        );
     }
 }

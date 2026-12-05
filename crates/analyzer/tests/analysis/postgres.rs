@@ -179,6 +179,58 @@ async fn the_gap_between_layouts_holds_past_the_positions_postgres_keeps_of_it()
     }
 }
 
+/// The most characters of what was typed that a query asks for.
+const MAX_QUERY_CHARS: usize = 1_024;
+
+/// Texts of `length` characters of the shapes that make the longest queries: one
+/// phrase of a part a character, a part and a whole a character, ideographs one by
+/// one, and distinct words.
+fn longest(length: usize) -> [String; 5] {
+    let cycle = |piece: &str| piece.chars().cycle().take(length).collect::<String>();
+    let words: String = (0..)
+        .map(|index| format!("w{index} "))
+        .flat_map(|word| word.chars().collect::<Vec<_>>())
+        .take(length)
+        .collect();
+    [
+        cycle("a."),
+        cycle("aB"),
+        cycle("東"),
+        cycle("보고서 "),
+        words,
+    ]
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_longest_query_postgres_is_given_is_one_it_evaluates() {
+    let mut connection = connect().await;
+    let past = longest(MAX_QUERY_CHARS + 1)
+        .into_iter()
+        .map(|text| (text, true));
+    let huge = longest(1_400_000).into_iter().map(|text| (text, true));
+    let at = longest(MAX_QUERY_CHARS)
+        .into_iter()
+        .map(|text| (text, false));
+    for (typed, cut) in at.chain(past).chain(huge) {
+        let length = typed.chars().count();
+        let query = analyze_query(&typed).expect("words to search for");
+        assert_eq!(query.is_cut(), cut, "{length} characters");
+        let text = typed.chars().take(MAX_QUERY_CHARS).collect::<String>();
+        let tsquery = query.tsquery();
+        let result: Result<bool, sqlx::Error> =
+            sqlx::query_scalar("SELECT to_tsvector('simple', $1) @@ $2::tsquery")
+                .bind(analyze(&text).as_str())
+                .bind(&tsquery)
+                .fetch_one(&mut connection)
+                .await;
+        let prefix: String = typed.chars().take(16).collect();
+        assert!(
+            result.is_ok(),
+            "{length} characters of {prefix}…: {result:?}"
+        );
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn what_was_typed_reaches_postgres_only_as_lexemes() {
     let mut connection = connect().await;
