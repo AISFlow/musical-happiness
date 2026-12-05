@@ -12,7 +12,7 @@ import { cardProperty, cardRecurrence } from '$lib/logic/wire.ts';
 import { setCardsProperty } from '$lib/state/board-bulk.ts';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
 
-import { settle, setup, STATUS } from './support.ts';
+import { settle, setup, STATUS, boardOpened } from './support.ts';
 
 const DUE = 'due';
 const HOWS = ['single', 'bulk', 'drop'] as const;
@@ -51,7 +51,7 @@ async function doneAdvancing() {
     body: checked,
   });
   await made.workspace.load();
-  const board = await made.workspace.openBoard(found.id);
+  const board = await boardOpened(made.workspace, found.id);
   await settle();
   const read = () => made.backend.card(found.id, created.id);
   return { ...made, board, cardId: created.id, read };

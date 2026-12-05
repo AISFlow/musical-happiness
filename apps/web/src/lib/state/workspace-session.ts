@@ -116,6 +116,8 @@ export class WorkspaceSession {
   #enteringWorkspaceId: string | undefined;
   #pendingResync = false;
   #cacheableVisit = false;
+  /** Turned by each board asked for, the board closed, and the containers dropped. */
+  #boardTurn = 0;
 
   readonly clearCacheable = (): void => {
     this.#cacheableVisit = false;
@@ -310,6 +312,7 @@ export class WorkspaceSession {
   }
 
   #dropActiveContainers(): void {
+    this.#boardTurn += 1;
     const store = this.#store;
     const active = store.activeContainer;
     store.activeContainer = undefined;
@@ -377,7 +380,17 @@ export class WorkspaceSession {
     return over !== undefined;
   }
 
+  /** A board asked for (`Workspace.openBoard`): its turn. */
+  askBoard(): number {
+    this.#boardTurn += 1;
+    return this.#boardTurn;
+  }
+  /** Whether the board asked for at `turn` is still the one wanted: nothing turned since. */
+  stillAsked(turn: number): boolean {
+    return turn === this.#boardTurn;
+  }
   closeBoard(): void {
+    this.#boardTurn += 1;
     const store = this.#store;
     const wasBoard = store.board;
     this.caches.parkBoard(store);

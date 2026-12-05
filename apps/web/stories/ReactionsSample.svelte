@@ -67,6 +67,7 @@
       }
       await example.workspace.load();
       const opened = await example.workspace.openBoard('example-board');
+      if (!opened) return;
       board = opened;
       card = await opened.showCard(cardId);
     }

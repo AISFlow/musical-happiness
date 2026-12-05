@@ -13,7 +13,7 @@ import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 import { orderViews } from '$lib/state/order.ts';
 
-import { openFirstBoard, settle, setup, SMALL, type Setup } from './support.ts';
+import { openFirstBoard, settle, setup, SMALL, type Setup, boardOpened } from './support.ts';
 
 const FIVE: SeedTemplate = {
   ...SMALL,
@@ -43,7 +43,7 @@ async function twoReaders(): Promise<Setup & { board: BoardStore; theirs: BoardS
   );
   const elsewhere = new Workspace({ backend: made.other, locale: () => 'en' });
   await elsewhere.load();
-  const theirs = await elsewhere.openBoard(made.board.boardId);
+  const theirs = await boardOpened(elsewhere, made.board.boardId);
   return { ...made, theirs };
 }
 

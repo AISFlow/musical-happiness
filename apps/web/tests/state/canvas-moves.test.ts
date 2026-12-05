@@ -17,7 +17,7 @@ import type { BoardStore } from '$lib/state/board.svelte.ts';
 import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
 
-import { openFirstBoard, settle } from './support.ts';
+import { openFirstBoard, settle, boardOpened } from './support.ts';
 
 /** The canvas of the view `viewId` of `board`, as CanvasView makes it. */
 function canvasOf(board: BoardStore, viewId: string): CanvasState {
@@ -75,7 +75,7 @@ describe('cards moved on a canvas by two editors at once', () => {
     const theirWorkspace = new Workspace({ backend: mine.other, locale: () => 'en' });
     try {
       await theirWorkspace.load();
-      const theirBoard = await theirWorkspace.openBoard(boardId);
+      const theirBoard = await boardOpened(theirWorkspace, boardId);
       await settle();
       expect(theirBoard.view(plane.id)).toBeDefined();
 

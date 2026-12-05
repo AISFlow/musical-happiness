@@ -24,7 +24,7 @@ import {
   withPage,
 } from '$lib/state/rnr-board.ts';
 
-import { openFirstBoard, settle, setup, STATUS } from './support.ts';
+import { openFirstBoard, settle, setup, STATUS, boardOpened } from './support.ts';
 
 /** The item of `key` among `items`. */
 function itemOf(key: string): RnrItem {
@@ -79,7 +79,7 @@ describe('the template', () => {
     expect(workspace.sidebar.flatMap((entry) => entry.containers).map((one) => one.id)).toContain(
       made?.id,
     );
-    const board = await workspace.openBoard(made?.id ?? '');
+    const board = await boardOpened(workspace, made?.id ?? '');
     const views = board.views.map((view) => [view.title, view.fields.viewType]);
     expect(views).toEqual([
       ['Board by reviewer', 'board'],
@@ -104,7 +104,7 @@ describe('the template', () => {
     refused.mockRestore();
     expect(made?.title).toBe('R');
     expect(workspace.problems.map((problem) => problem.action)).toEqual(['save']);
-    const board = await workspace.openBoard(made?.id ?? '');
+    const board = await boardOpened(workspace, made?.id ?? '');
     expect(board.views.map((view) => view.fields.viewType)).toEqual(['board', 'board']);
   });
 

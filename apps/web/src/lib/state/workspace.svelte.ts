@@ -227,11 +227,16 @@ export class Workspace {
     return changeWorkspaceSettings(this.settings, this.backend, take, report, patch);
   }
   /**
-   * The board store is fetched with the first board: a reader who never opens one never
-   * loads it. Once it is here, a board is opened, or one kept resumed, at once.
+   * The board, opened, or the one kept resumed. Its store's class is imported, not named
+   * here: the pages before sign-in load this module, and so would load the class (the
+   * shell has it already, through `here.ts`). A board asked for before the class is here
+   * opens only if nothing was asked of the boards since (another board, the board closed,
+   * another container shown, the workspace left or closed): undefined if something was.
    */
-  async openBoard(boardId: string): Promise<BoardStore> {
+  async openBoard(boardId: string): Promise<BoardStore | undefined> {
+    const turn = this.#session.askBoard();
     const Board = (boardStore ??= (await import('./board.svelte.ts')).BoardStore);
+    if (!this.#session.stillAsked(turn)) return undefined;
     return openOrResumeBoard(this, this.#session.caches, boardId, () => new Board(this, boardId));
   }
   closeBoard(): void {
