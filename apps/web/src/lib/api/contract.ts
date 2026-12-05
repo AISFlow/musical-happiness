@@ -9714,8 +9714,9 @@ export interface components {
             /** @description What the rule is called; not blank. */
             name: string;
             /**
-             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
-             *     or `auto` (UTC). Left out, `auto`.
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
              */
             timeZone: string;
             /** @description What fires it. */
@@ -9933,8 +9934,9 @@ export interface components {
             /** @description What the rule is called; not blank. */
             name: string;
             /**
-             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
-             *     or `auto` (UTC). Left out, `auto`.
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
              */
             timeZone: string;
             /** @description What fires it. */

@@ -1,8 +1,6 @@
 //! What a board's admins may set of a rule, checked against the board's properties: when
 //! the rule is saved, and again each time it runs.
 
-use std::str::FromStr;
-
 use serde_json::Value;
 
 use super::{
@@ -11,8 +9,8 @@ use super::{
     AutomationCondition, AutomationSettings, AutomationTrigger, AutomationValue,
 };
 use crate::{
-    CardPropertyDefinition, Container, JsonMap, PropertyType, RefusalReason, Refusals, TimeZone,
-    is_id, validate_card_property_kinds,
+    CardPropertyDefinition, Container, JsonMap, PropertyType, RefusalReason, Refusals, is_id,
+    validate_card_property_kinds,
 };
 
 /// The kinds of property whose values a rule compares or sets as text.
@@ -57,9 +55,6 @@ impl AutomationSettings {
             refused: Refusals::new(),
         };
         check.required("/name", &self.name, AUTOMATION_NAME_MAX_CHARS);
-        if TimeZone::from_str(&self.time_zone).is_err() {
-            check.refuse("/timeZone", RefusalReason::Invalid, "no time zone");
-        }
         check.trigger(&self.trigger, board);
         if self.conditions.len() > AUTOMATION_CONDITIONS_MAX {
             check.refuse(

@@ -7,8 +7,9 @@ use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::{
     Automation, AutomationDryRun, AutomationDryRunRequest, AutomationPatch, AutomationRun,
-    AutomationSettings, OrgKind,
+    AutomationSettings, OrgKind, RefusalReason, Refusals, TimeZone,
 };
+use serde::de::DeserializeOwned;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -17,11 +18,34 @@ use super::contract::params::{AutomationId, BoardId, MemberWorkspaceId};
 use super::contract::tag;
 use super::workspace::InWorkspace;
 use super::{
-    ApiResult, created, decode_object, json_response, no_content, require_container_permission,
+    ApiResult, created, decode_object, decode_object_with, json_response, no_content,
+    require_container_permission,
 };
 use crate::app::App;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
+
+/// Decodes the settings of a rule, or a patch of them, from `body`: a time zone the
+/// server's time zone database does not know is refused as the other settings are, by
+/// its member (`/timeZone`), not as a body that does not decode.
+fn decode_rule<T: DeserializeOwned>(body: &[u8]) -> Result<T, AppError> {
+    let (decoded, unknown_zone) = decode_object_with(body, |members| {
+        let unknown = members
+            .get("timeZone")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|zone| zone.parse::<TimeZone>().is_err());
+        if unknown {
+            members.remove("timeZone");
+        }
+        unknown
+    })?;
+    if unknown_zone {
+        let mut refused = Refusals::new();
+        refused.refuse_at("/timeZone", RefusalReason::Invalid, "no time zone");
+        return Err(refused.into());
+    }
+    Ok(decoded)
+}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -102,7 +126,7 @@ async fn handle_create_automation(
     body: Bytes,
 ) -> ApiResult {
     admin_of(&ws, &board_id).await?;
-    let settings: AutomationSettings = decode_object(&body)?;
+    let settings: AutomationSettings = decode_rule(&body)?;
     let rule = ws
         .app
         .create_board_automation(&board_id, &settings, &ws.caller.user_id)
@@ -132,7 +156,7 @@ async fn handle_update_automation(
     body: Bytes,
 ) -> ApiResult {
     admin_of(&ws, &board_id).await?;
-    let patch: AutomationPatch = decode_object(&body)?;
+    let patch: AutomationPatch = decode_rule(&body)?;
     let rule = ws
         .app
         .update_board_automation(&board_id, &automation_id, patch, &ws.caller.user_id)

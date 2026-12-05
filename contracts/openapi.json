@@ -923,7 +923,7 @@
                 "type": "string"
               },
               "timeZone": {
-                "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
+                "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
                 "type": "string"
               },
               "trigger": {
@@ -1593,7 +1593,7 @@
             "type": "string"
           },
           "timeZone": {
-            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
             "type": "string"
           },
           "trigger": {

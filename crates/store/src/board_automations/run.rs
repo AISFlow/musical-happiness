@@ -154,7 +154,7 @@ impl Run {
                     scope,
                     self.now,
                     &automation.id,
-                    &zone_of(&automation),
+                    &automation.settings.time_zone,
                     &after.id,
                     due,
                 )
@@ -281,11 +281,6 @@ impl Values {
             self.values.insert(property_id, value);
         }
     }
-}
-
-/// The zone of `automation`, in which its days begin.
-fn zone_of(automation: &Automation) -> fvoci_model::TimeZone {
-    automation.settings.time_zone.parse().unwrap_or_default()
 }
 
 /// The card `card_id` of `board` as it is stored now, if it is a live card of it.

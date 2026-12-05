@@ -12,8 +12,6 @@
 //! zone, once (`board_automation_due_fired`), whether the card is then as its
 //! conditions ask or not, so that a card is not asked of again.
 
-use std::str::FromStr as _;
-
 use fvoci_model::{
     AutomationRunOutcome, AutomationRunReason, Block, TimeZone, day_at, new_id, utc_date,
 };
@@ -174,6 +172,7 @@ impl Store {
             let now = scope.now_millis();
             let mut lines = Vec::new();
             for (rule_id, zone) in due_rules(scope, board_id).await? {
+                let Some(zone) = zone else { continue };
                 if claim(
                     scope,
                     now,
@@ -261,11 +260,13 @@ struct DueRule {
     today: Option<String>,
 }
 
-/// The rules of `dueReached` that run on the board `board_id`, each with its zone.
+/// The rules of `dueReached` that run on the board `board_id`, each with its zone:
+/// `None` for a zone the time zone database no longer knows, whose rule the settling
+/// of the card pauses (its row cannot be read).
 async fn due_rules(
     scope: &mut Scope<'_>,
     board_id: &str,
-) -> Result<Vec<(String, TimeZone)>, StoreError> {
+) -> Result<Vec<(String, Option<TimeZone>)>, StoreError> {
     let mut sql = scope.sql("SELECT id, time_zone FROM board_automations WHERE ");
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL AND ")
@@ -275,10 +276,7 @@ async fn due_rules(
         .fetch_all(sql)
         .await?
         .iter()
-        .map(|row| {
-            let zone = TimeZone::from_str(&row.text(1)?).unwrap_or_default();
-            Ok((row.id(0)?, zone))
-        })
+        .map(|row| Ok((row.id(0)?, row.text(1)?.parse().ok())))
         .collect()
 }
 
@@ -337,7 +335,9 @@ pub(crate) async fn candidates_sql(
         .await?
         .into_iter()
         .map(|(id, zone)| DueRule {
-            today: day_at(now, &zone),
+            // A rule whose zone is unknown is asked as of UTC: its cards are chosen, and
+            // settling them pauses it.
+            today: day_at(now, &zone.unwrap_or_default()),
             id,
         })
         .collect();

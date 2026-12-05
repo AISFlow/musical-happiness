@@ -99,7 +99,6 @@ fn a_rule_is_refused_where_it_does_not_fit_its_board() {
             {"type": "addAssignee", "propertyId": "owner", "userId": "ann"},
             {"type": "notifyUsers"},
         ],
-        "timeZone": "Mars/Olympus",
     }));
     let refused = settings.check(&board()).expect_err("nothing of it fits");
     let at: Vec<&str> = refused
@@ -110,7 +109,6 @@ fn a_rule_is_refused_where_it_does_not_fit_its_board() {
         at,
         [
             "/name",
-            "/timeZone",
             "/trigger/to",
             "/conditions/0/propertyId",
             "/actions/0/propertyId",

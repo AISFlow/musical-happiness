@@ -110,7 +110,8 @@ pub struct AutomationPatch {
     pub actions: Option<Vec<AutomationAction>>,
     /// The new time zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub time_zone: Option<String>,
+    #[schema(value_type = Option<String>)]
+    pub time_zone: Option<crate::TimeZone>,
 }
 
 /// One thing a rule did to a card, or would do.

@@ -1,8 +1,6 @@
 //! Whether a rule fires on what happened to a card, and what it would do to the card:
 //! planned without the database, the same for a run and for a dry run.
 
-use std::str::FromStr;
-
 use serde_json::Value;
 
 use super::{
@@ -248,7 +246,7 @@ pub fn plan(
 ) -> Result<AutomationPlan, PlanRefusal> {
     settings.check(board).map_err(|_| PlanRefusal::Stale)?;
     let definitions = &board.card_properties;
-    let zone = TimeZone::from_str(&settings.time_zone).unwrap_or_default();
+    let zone = &settings.time_zone;
     let before = values_of(card);
     let mut values = before.clone();
     let mut plan = AutomationPlan::default();
@@ -269,7 +267,7 @@ pub fn plan(
                     }
                 }
             }
-            _ => set_value(action, &mut values, definitions, (now, &zone))?,
+            _ => set_value(action, &mut values, definitions, (now, zone))?,
         }
     }
     let done = |values: &JsonMap| is_card_done(values, definitions, board.done_when.as_ref());

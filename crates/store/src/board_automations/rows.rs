@@ -59,7 +59,12 @@ pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
             trigger: parsed(row, 4, "board_automations.trigger")?,
             conditions: parsed(row, 5, "board_automations.conditions")?,
             actions: parsed(row, 6, "board_automations.actions")?,
-            time_zone: row.text(7)?,
+            // A zone the time zone database no longer knows makes the row unreadable:
+            // the rule pauses as one whose settings no longer fit.
+            time_zone: row.text(7)?.parse().map_err(|_| StoreError::Corrupt {
+                column: "board_automations.time_zone",
+                reason: "no time zone the server knows".to_owned(),
+            })?,
         },
         owner_id: row.opt_id(8)?.unwrap_or_default(),
         paused,

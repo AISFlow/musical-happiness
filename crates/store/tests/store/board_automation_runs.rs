@@ -106,49 +106,55 @@ async fn a_rule_the_board_no_longer_fits_pauses() {
 }
 
 /// A rule whose row cannot be read (no request stores one; the database could hold
-/// one) pauses where a write first asks it, and the write stands; the dry run says it
-/// is paused, where it failed whole.
+/// one: an action of no kind, a zone the time zone database no longer knows) pauses
+/// where a write first asks it, and the write stands; the dry run says it is paused,
+/// where it failed whole.
 #[tokio::test]
 async fn a_rule_that_cannot_be_read_pauses_and_the_dry_run_says_so() {
-    let scene = scene().await;
-    let rule = scene.make(moves_bugs()).await;
-    let corrupt = format!(
-        "UPDATE board_automations SET actions = '[{{\"type\": \"nope\"}}]' WHERE id = '{}'",
-        rule.id
-    );
-    scene
-        .test
-        .execute_unchecked(&corrupt)
-        .await
-        .expect("unreadable");
-    let (card, _) = scene.card("Crash", json!({})).await;
-    let request = AutomationDryRunRequest {
-        card_id: card.id.clone(),
-        properties: None,
-    };
-    let dry = scene
-        .test
-        .dry_run_board_automations(&scene.board_id, &request)
-        .await
-        .expect("a dry run");
-    assert_eq!(dry.rules.len(), 1);
-    assert_eq!(dry.rules[0].verdict, DryRunVerdict::Paused);
-    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
-    assert_eq!(
-        value(&card, "kind"),
-        Some(&json!("bug")),
-        "the write stands"
-    );
-    let paused = scene
-        .test
-        .texts_unchecked(&format!(
-            "SELECT paused_reason FROM board_automations WHERE id = '{}'",
+    for corrupt in [
+        r#"actions = '[{"type": "nope"}]'"#,
+        "time_zone = 'Mars/Olympus'",
+    ] {
+        let scene = scene().await;
+        let rule = scene.make(moves_bugs()).await;
+        let corrupt = format!(
+            "UPDATE board_automations SET {corrupt} WHERE id = '{}'",
             rule.id
-        ))
-        .await
-        .expect("the rule");
-    assert_eq!(paused, ["staleSettings"]);
-    scene.test.teardown().await;
+        );
+        scene
+            .test
+            .execute_unchecked(&corrupt)
+            .await
+            .expect("unreadable");
+        let (card, _) = scene.card("Crash", json!({})).await;
+        let request = AutomationDryRunRequest {
+            card_id: card.id.clone(),
+            properties: None,
+        };
+        let dry = scene
+            .test
+            .dry_run_board_automations(&scene.board_id, &request)
+            .await
+            .expect("a dry run");
+        assert_eq!(dry.rules.len(), 1);
+        assert_eq!(dry.rules[0].verdict, DryRunVerdict::Paused, "{corrupt}");
+        let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+        assert_eq!(
+            value(&card, "kind"),
+            Some(&json!("bug")),
+            "the write stands"
+        );
+        let paused = scene
+            .test
+            .texts_unchecked(&format!(
+                "SELECT paused_reason FROM board_automations WHERE id = '{}'",
+                rule.id
+            ))
+            .await
+            .expect("the rule");
+        assert_eq!(paused, ["staleSettings"], "{corrupt}");
+        scene.test.teardown().await;
+    }
 }
 
 /// A board that came to be a template (nothing of the server makes one so; the

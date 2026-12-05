@@ -173,6 +173,22 @@ async fn only_the_admins_of_the_board_manage_its_rules() {
     let refused = f.ts.client.post(&f.rules(), &wrong).await;
     refused.check_bad_request();
     assert_eq!(refused.refused_places(), ["/actions/0/optionId"]);
+    // A zone the server does not know is refused by its member, made or changed to.
+    let mut elsewhere = triage();
+    elsewhere["timeZone"] = json!("Mars/Olympus");
+    let refused = f.ts.client.post(&f.rules(), &elsewhere).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/timeZone"]);
+    let zone = json!({"timeZone": "Mars/Olympus"});
+    let refused = f.ts.client.patch(&f.rule(&rule), &zone).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/timeZone"]);
+    let seoul: Value =
+        f.ts.client
+            .patch(&f.rule(&rule), &json!({"timeZone": "Asia/Seoul"}))
+            .await
+            .ok_json();
+    assert_eq!(seoul["timeZone"], json!("Asia/Seoul"));
     f.ts.teardown().await;
 }
 

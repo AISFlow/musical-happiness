@@ -271,18 +271,16 @@ pub struct AutomationSettings {
     /// What it does, in order; at least one.
     #[schema(min_items = 1, max_items = 10)]
     pub actions: Vec<AutomationAction>,
-    /// The time zone whose day `today` and a deadline of a day are of: an IANA name,
-    /// or `auto` (UTC). Left out, `auto`.
-    #[serde(default = "auto_zone")]
-    pub time_zone: String,
+    /// The time zone whose day `today` and a deadline of a day are of: an IANA name
+    /// the server's time zone database knows, or `auto` (UTC: the server knows no
+    /// device). Left out, `auto`.
+    #[serde(default)]
+    #[schema(value_type = String)]
+    pub time_zone: crate::TimeZone,
 }
 
 fn running() -> bool {
     true
-}
-
-fn auto_zone() -> String {
-    crate::TimeZone::AUTO.to_owned()
 }
 
 impl AutomationSettings {
