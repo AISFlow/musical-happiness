@@ -3,8 +3,8 @@
 //! person's ([`ActingRule`] on the scope while it writes).
 
 use fvoci_model::{
-    AutomationPlan, Block, BlockPatch, BlockType, Body, COMMENT_AUTOMATION_FIELD, NotificationKind,
-    OrgKind, PropertyChanges, new_id,
+    AutomationPlan, Block, BlockPatch, BlockType, Body, NotificationKind, OrgKind, PropertyChanges,
+    new_id,
 };
 use serde_json::{Value, json};
 
@@ -64,6 +64,7 @@ async fn write(
     }
     let mut made = Vec::with_capacity(plan.comments.len());
     for text in &plan.comments {
+        // Signed by the rule as it is stored, under `act_as_rule` (`comment_places::sign`).
         let mut comment = Block {
             id: new_id(),
             container_id: card.container_id.clone(),
@@ -72,10 +73,6 @@ async fn write(
             body: Some(body_of(text)),
             ..Block::default()
         };
-        comment.fields.insert(
-            COMMENT_AUTOMATION_FIELD.to_owned(),
-            json!({ "id": rule.id, "name": rule.name }),
-        );
         blocks::insert_block(scope, &mut comment, "").await?;
         made.push(comment.id);
     }
