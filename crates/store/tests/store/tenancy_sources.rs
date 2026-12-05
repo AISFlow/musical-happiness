@@ -897,9 +897,16 @@ fn files_with_lines(dir: &str, matches: impl Fn(&str) -> bool) -> Vec<String> {
 /// first holds back.
 #[test]
 fn the_webhooks_are_noted_and_posted_from_one_place() {
+    // A unit test's text of such a statement (what the visibility makes of it) notes
+    // nothing.
+    let noting: Vec<String> = files_with_lines("store/src", |code| {
+        code.contains("INSERT INTO webhook_deliveries")
+    })
+    .into_iter()
+    .filter(|file| !file.ends_with("tests.rs"))
+    .collect();
     assert_eq!(
-        files_with_lines("store/src", |code| code
-            .contains("INSERT INTO webhook_deliveries")),
+        noting,
         ["webhook_deliveries.rs", "webhook_outbox.rs"],
         "the modules that note what a webhook is posted"
     );
