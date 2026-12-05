@@ -6,12 +6,16 @@
 use std::time::Duration;
 
 use fvoci_model::{Invitation, new_id};
+use fvoci_server::Server;
 use fvoci_store::testing::time_sql;
 use serde_json::json;
+use tokio::net::TcpListener;
+use tokio::sync::oneshot;
 
 use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::email_revert::moved;
 use crate::fake_smtp::{FakeSmtp, Received};
+use crate::oidc::secret_key;
 
 /// The outbox as `kind recipient outcome last_error attempts`, oldest first.
 async fn outbox(th: &TestServer) -> Vec<String> {
@@ -251,5 +255,110 @@ async fn a_recovery_message_past_its_quarter_of_an_hour_is_given_up_unsent() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(smtp.attempts(), 0, "nothing was sent");
     th.teardown().await;
+    smtp.stop().await;
+}
+/// Cuts the connection that holds the lock of the server of the test's database, and
+/// no other.
+const CUT_THE_LOCK: &str = "SELECT pg_terminate_backend(pid) FROM pg_locks \
+     WHERE locktype = 'advisory' \
+     AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+     AND classid = 1719037795::oid AND objid = hashtext(current_schema())::oid";
+
+/// A server whose lock's connection is cut, its pool still there, claims and sends
+/// nothing from then on: not the messages it holds for their turns, though it has not
+/// yet seen the lock lost (it looks every five seconds). The server that takes the lock
+/// then sends each message once.
+#[tokio::test]
+async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| {
+            config.smtp.mail_per_second = 2;
+            // As two servers of one database have: the next opens the sealed links.
+            config.secret_key = Some(secret_key());
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let path = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let link: Invitation = th
+        .client
+        .post(&path, &json!({"role": "member"}))
+        .await
+        .created_json();
+    let token = link.token.expect("a new link has its token");
+    let recipients = [
+        "one@example.test",
+        "two@example.test",
+        "three@example.test",
+        "four@example.test",
+    ];
+    th.client
+        .post(
+            &format!("{path}/mail"),
+            &json!({"token": token, "recipients": recipients}),
+        )
+        .await
+        .check_no_content();
+    // The first is sent at once; the others are claimed and wait for their turns.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !outbox(&th).await.iter().any(|row| row.contains(" sent ")) {
+        assert!(tokio::time::Instant::now() < deadline, "the first is sent");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let cut = th
+        .app
+        .store()
+        .execute_unchecked(CUT_THE_LOCK)
+        .await
+        .expect("the lock's connection is cut");
+    assert_eq!(cut, 1);
+    let at_the_cut = smtp.attempts();
+    // Past the turns of what it holds, half a second apart.
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert_eq!(
+        smtp.attempts(),
+        at_the_cut,
+        "nothing is sent once the lock is lost: {:?}",
+        outbox(&th).await
+    );
+
+    let next = Server::new((*th.config).clone(), "")
+        .await
+        .expect("the lock was let go");
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("a local port is free");
+    let (stop_next, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(next.serve(listener, async move {
+        let _ = stopped.await;
+    }));
+    let rows = settled(&th, 4).await;
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    let mut sent: Vec<String> = smtp
+        .messages()
+        .await
+        .into_iter()
+        .map(|message| message.recipient)
+        .collect();
+    sent.sort();
+    assert_eq!(
+        sent,
+        [
+            "four@example.test",
+            "one@example.test",
+            "three@example.test",
+            "two@example.test"
+        ],
+        "{rows:?}"
+    );
+    let _ = stop_next.send(());
+    serving
+        .await
+        .expect("the server task does not panic")
+        .expect("the next server stops");
+    let _ = th.stop().await;
     smtp.stop().await;
 }

@@ -17,7 +17,8 @@ pub(crate) struct MailUpkeep {
 impl MailUpkeep {
     /// Stops the jobs, waiting for a run under way to end. The messages the drain is
     /// sending are background work, which the shutdown waits for; those waiting for
-    /// their turn are let go of, and sent when the server starts again.
+    /// their turn are let go of, and sent when the server starts again. A drain whose
+    /// lock was lost stopped already (`App::drain_mail`).
     pub(crate) async fn cancel(self) {
         if let Some((stop, drain)) = self.drain {
             stop.cancel();
@@ -35,15 +36,16 @@ impl MailUpkeep {
 }
 
 /// Starts the mail jobs the configuration asks for: the drain wherever mail is sent by
-/// the server that holds the lock.
+/// the server that holds the lock, with the proof of it, which its claims ask for.
 pub(crate) fn start(app: &App) -> MailUpkeep {
-    let drain = (app.inner.mail.is_enabled() && app.holds_server_lock()).then(|| {
+    let fence = app.server_fence().filter(|_| app.inner.mail.is_enabled());
+    let drain = fence.map(|fence| {
         let stop = CancellationToken::new();
         let app = app.clone();
         let stopping = stop.clone();
         (
             stop,
-            tokio::spawn(async move { app.drain_mail(stopping).await }),
+            tokio::spawn(async move { app.drain_mail(fence, stopping).await }),
         )
     });
     MailUpkeep {
