@@ -105,12 +105,14 @@ fn may_read(source: &Source) -> bool {
 
 /// The names the `use` declarations of one scope bring in, a module or a block, each
 /// with every path it stands for there (`use std::env as process_env;` makes
-/// `process_env` stand for `std::env`), and the paths its globs (`use std::env::*;`)
-/// open. A block sees the names of the scope around it; a module does not.
+/// `process_env` stand for `std::env`), the paths its globs (`use std::env::*;`) open,
+/// and the names of the items it declares, which hide what a glob brings. A block sees
+/// the names of the scope around it; a module does not.
 #[derive(Default)]
 struct Scope {
     names: HashMap<String, Vec<Vec<String>>>,
     globs: Vec<Vec<String>>,
+    items: HashSet<String>,
     sees_outer: bool,
 }
 
@@ -121,6 +123,8 @@ impl Scope {
         for item in items {
             if let syn::Item::Use(used) = item {
                 scope.gather(&mut Vec::new(), &used.tree);
+            } else if let Some(name) = declared(item) {
+                scope.items.insert(name.to_string());
             }
         }
         scope
@@ -160,6 +164,36 @@ impl Scope {
     }
 }
 
+/// The name an item declares in its scope, if it declares one.
+fn declared(item: &syn::Item) -> Option<&syn::Ident> {
+    match item {
+        syn::Item::Const(item) => Some(&item.ident),
+        syn::Item::Enum(item) => Some(&item.ident),
+        syn::Item::ExternCrate(item) => {
+            Some(item.rename.as_ref().map_or(&item.ident, |(_, name)| name))
+        }
+        syn::Item::Fn(item) => Some(&item.sig.ident),
+        syn::Item::Macro(item) => item.ident.as_ref(),
+        syn::Item::Mod(item) => Some(&item.ident),
+        syn::Item::Static(item) => Some(&item.ident),
+        syn::Item::Struct(item) => Some(&item.ident),
+        syn::Item::Trait(item) => Some(&item.ident),
+        syn::Item::TraitAlias(item) => Some(&item.ident),
+        syn::Item::Type(item) => Some(&item.ident),
+        syn::Item::Union(item) => Some(&item.ident),
+        _ => None,
+    }
+}
+
+/// Whether the globs of the scopes are asked for the first name of a path: they are for
+/// a path as it is written, and not for the path of a `use` or of a glob, which would
+/// open itself under itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Globs {
+    Asked,
+    Not,
+}
+
 /// How many `use` names deep a path is followed (`use e::var as v;` after
 /// `use std::env as e;` is two): past it, a name bound to itself ends.
 const ALIAS_DEPTH: usize = 8;
@@ -176,51 +210,84 @@ struct Reader {
 }
 
 impl Reader {
-    /// The scopes whose names a path written here sees, the innermost first.
-    fn in_view(&self) -> impl Iterator<Item = &Scope> {
+    /// The scopes whose names a path written in the scope `at` sees, the innermost
+    /// first, each with its place in [`Reader::scopes`].
+    fn in_view(&self, at: usize) -> impl Iterator<Item = (usize, &Scope)> {
         let mut outer = true;
-        self.scopes.iter().rev().take_while(move |scope| {
-            let seen = outer;
-            outer = scope.sees_outer;
-            seen
-        })
+        let scopes = self.scopes.get(..=at).unwrap_or_default();
+        scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .take_while(move |(_, scope)| {
+                let seen = outer;
+                outer = scope.sees_outer;
+                seen
+            })
     }
 
-    /// The paths a `use` in view binds `name` to.
-    fn bound(&self, name: &str) -> Option<&Vec<Vec<String>>> {
-        self.in_view().find_map(|scope| scope.names.get(name))
+    /// The scope of the module around the module that the scope `at` is in: what
+    /// `super` names there.
+    fn parent_module(&self, at: usize) -> Option<usize> {
+        let mut modules = (0..=at).rev().filter(|index| {
+            self.scopes
+                .get(*index)
+                .is_some_and(|scope| !scope.sees_outer)
+        });
+        modules.next()?;
+        modules.next()
     }
 
-    /// What `names` may stand for: with its first name replaced by each path a `use` in
-    /// view binds it to, followed `depth` names deep; `names` itself when nothing binds
-    /// it.
-    fn unalias(&self, names: &[String], depth: usize) -> Vec<Vec<String>> {
-        match names.split_first() {
-            Some((first, rest)) if depth < ALIAS_DEPTH && self.bound(first).is_some() => self
-                .bound(first)
-                .into_iter()
-                .flatten()
-                .flat_map(|path| self.unalias(path, depth + 1))
-                .map(|path| path.into_iter().chain(rest.iter().cloned()).collect())
-                .collect(),
-            _ => vec![names.to_vec()],
+    /// What `names`, written in the scope `at`, may stand for, followed `depth` names
+    /// deep. The scopes in view are asked from the innermost out: in the first where its
+    /// first name is a `use` name, it stands for each path the `use` binds it to; where
+    /// it is an item the scope declares, for itself; and each glob of a scope asked
+    /// before either opens it under the glob's path, as Rust lets a scope's own names
+    /// hide its globs'. A leading `super` is read in the module around (`use super::*;`
+    /// too, as a glob of `super`), and nowhere else does a module see another's names.
+    fn resolve(&self, names: &[String], depth: usize, at: usize, globs: Globs) -> Vec<Vec<String>> {
+        let Some((first, rest)) = names.split_first() else {
+            return Vec::new();
+        };
+        if depth >= ALIAS_DEPTH {
+            return vec![names.to_vec()];
         }
-    }
-
-    /// What `names` may stand for ([`Reader::unalias`]); and, if no `use` names its first
-    /// name, the same under each glob in view, as Rust lets a named import hide a glob's.
-    fn expand(&self, names: &[String]) -> Vec<Vec<String>> {
-        let mut paths = self.unalias(names, 0);
-        if names
-            .first()
-            .is_some_and(|first| self.bound(first).is_none())
-        {
-            for glob in self.in_view().flat_map(|scope| &scope.globs) {
-                for prefix in self.unalias(glob, 0) {
-                    paths.push(prefix.into_iter().chain(names.iter().cloned()).collect());
+        if first == "super" {
+            return match self.parent_module(at) {
+                Some(parent) => self.resolve(rest, depth + 1, parent, globs),
+                None => vec![names.to_vec()],
+            };
+        }
+        let mut paths = Vec::new();
+        for (index, scope) in self.in_view(at) {
+            if let Some(bound) = scope.names.get(first) {
+                for path in bound {
+                    let path = [path.as_slice(), rest].concat();
+                    paths.extend(self.resolve(&path, depth + 1, index, Globs::Not));
+                }
+                return paths;
+            }
+            if scope.items.contains(first) {
+                paths.push(names.to_vec());
+                return paths;
+            }
+            if globs == Globs::Not {
+                continue;
+            }
+            for glob in &scope.globs {
+                // `use super::*;` opens the names of the module around, read there; any
+                // other glob, its path as read here, under which the names go as written.
+                if glob.first().is_some_and(|name| name == "super") {
+                    let path = [glob.as_slice(), names].concat();
+                    paths.extend(self.resolve(&path, depth + 1, index, Globs::Asked));
+                } else {
+                    for prefix in self.resolve(glob, depth + 1, index, Globs::Not) {
+                        paths.push([prefix.as_slice(), names].concat());
+                    }
                 }
             }
         }
+        paths.push(names.to_vec());
         paths
     }
 
@@ -235,7 +302,12 @@ impl Reader {
                         .all(|(name, wanted)| name == wanted)
             })
         };
-        if let Some(names) = self.expand(written).iter().find(|names| reads(names)) {
+        let here = self.scopes.len().saturating_sub(1);
+        if let Some(names) = self
+            .resolve(written, 0, here, Globs::Asked)
+            .iter()
+            .find(|names| reads(names))
+        {
             let mut path = written.join("::");
             if names != written {
                 path = format!("{path} ({})", names.join("::"));

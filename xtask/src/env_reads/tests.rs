@@ -102,6 +102,52 @@ fn globs_and_aliases_of_aliases_are_followed() {
 }
 
 #[test]
+fn an_item_of_the_scope_hides_what_a_glob_brings() {
+    let app = ["fvoci_server", "app", "probe"];
+    let shadowed = "use std::env::*;\nfn var(_: &str) {}\nfn f() { var(\"X\"); }\n";
+    assert_eq!(places(&app, shadowed), NONE, "var is the module's own");
+    let in_block = "use std::env::*;\nfn f() {\n    fn var(_: &str) {}\n    var(\"X\");\n}\n";
+    assert_eq!(places(&app, in_block), NONE, "var is the block's own");
+    let not_shadowed = "use std::env::*;\nfn vars() {}\nfn f() { var(\"X\"); }\n";
+    assert_places(
+        &places(&app, not_shadowed),
+        &[("crates/x/src/probe.rs:3", "var (std::env::var)")],
+    );
+}
+
+#[test]
+fn super_reads_the_names_of_the_module_around_and_nothing_else_does() {
+    let app = ["fvoci_server", "app", "probe"];
+    let glob =
+        "use std::env as e;\nmod child {\n    use super::*;\n    fn f() { e::var(\"X\"); }\n}\n";
+    assert_places(
+        &places(&app, glob),
+        &[("crates/x/src/probe.rs:4", "e::var (std::env::var)")],
+    );
+    let named =
+        "use std::env as e;\nmod child {\n    use super::e;\n    fn f() { e::var(\"X\"); }\n}\n";
+    assert_places(
+        &places(&app, named),
+        &[("crates/x/src/probe.rs:4", "e::var (std::env::var)")],
+    );
+    let twice = "use std::env as e;\nmod a {\n    mod b {\n        \
+                 fn f() { super::super::e::var(\"X\"); }\n    }\n}\n";
+    assert_places(
+        &places(&app, twice),
+        &[(
+            "crates/x/src/probe.rs:4",
+            "super::super::e::var (std::env::var)",
+        )],
+    );
+    let unseen = "use std::env as e;\nmod child {\n    fn f() { e::var(\"X\"); }\n}\n";
+    assert_eq!(
+        places(&app, unseen),
+        NONE,
+        "a module sees its parent through super alone"
+    );
+}
+
+#[test]
 fn the_loader_a_programs_root_and_tests_may_read() {
     let read = "fn a() { std::env::var(\"FVOCI_PORT\"); }";
     assert_eq!(places(&["fvoci_server", "config"], read), NONE);
