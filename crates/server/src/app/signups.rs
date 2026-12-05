@@ -527,7 +527,7 @@ impl App {
             fvoci_store::FoundingPolicy::FirstOrNew
         };
         let confirmed = store
-            .confirm_signup_with_policy_and_audit(signup, proof, policy, now, operator_audit)
+            .confirm_signup_with_policy(signup, proof, policy, now, operator_audit)
             .await;
         if matches!(confirmed, Err(StoreError::NotFirstUser)) && one_organization {
             // Nobody else gets in without an invitation now: the registration is of

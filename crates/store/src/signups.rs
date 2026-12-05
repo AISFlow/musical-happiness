@@ -189,7 +189,8 @@ impl Store {
     }
 
     /// Confirms the registration `proof` names at `now` under `policy` in a single
-    /// transaction on fresh and already-bootstrapped instances.
+    /// transaction on fresh and already-bootstrapped instances, with `operator_audit`
+    /// (its `subject_user_id` bound to the account made), if given, in it too.
     ///
     /// # Errors
     ///
@@ -197,23 +198,6 @@ impl Store {
     /// [`FoundingPolicy::FirstOnly`] and the instance already has its first user, and
     /// otherwise the same errors as [`Store::confirm_signup`].
     pub async fn confirm_signup_with_policy(
-        &self,
-        signup: &Signup,
-        proof: Proof<'_>,
-        policy: FoundingPolicy,
-        now: i64,
-    ) -> Result<Option<Confirmed>, StoreError> {
-        self.confirm_signup_with_policy_and_audit(signup, proof, policy, now, None)
-            .await
-    }
-
-    /// As [`Store::confirm_signup_with_policy`], optionally recording `operator_audit`
-    /// (with `subject_user_id` bound to the created account ID) in the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// As [`Store::confirm_signup_with_policy`].
-    pub async fn confirm_signup_with_policy_and_audit(
         &self,
         signup: &Signup,
         proof: Proof<'_>,
