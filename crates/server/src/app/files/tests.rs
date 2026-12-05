@@ -21,8 +21,32 @@ fn an_extension_that_is_not_plain_stays_out_of_the_stored_name() {
         "x.%2e",
         "x.ä",
         "x.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "report.",
     ] {
         assert_eq!(stored_extension(name), "", "name {name:?}");
+    }
+}
+
+/// Every name a stored name is made from gives one every system takes, which an export
+/// writes as it is: `report.` is a name, and its dot is no extension.
+#[test]
+fn a_stored_name_is_a_name_every_system_takes() {
+    for sent in [
+        "report.",
+        "notes ",
+        "NUL.pdf",
+        "a:b.PDF",
+        "x.JPEG",
+        "con",
+        "..a",
+        "그림.png",
+    ] {
+        let place = FilePlace::at("org/board/secret", &named(sent));
+        assert!(
+            is_portable_path(&place.stored_name),
+            "{sent:?}: {}",
+            place.stored_name
+        );
     }
 }
 

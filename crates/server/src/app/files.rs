@@ -13,7 +13,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use futures_util::StreamExt as _;
 use fvoci_model::{
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, CleanFilename, Container,
-    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, new_id,
+    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, is_portable_path,
+    new_id,
 };
 use tokio::io::AsyncRead;
 use unicode_normalization::UnicodeNormalization as _;
@@ -110,9 +111,12 @@ impl FilePlace {
         let name = filename.as_str().to_owned();
         let extension = stored_extension(&name);
         let secret = path.rsplit('/').next().unwrap_or(path);
+        let stored_name = format!("{secret}{extension}");
+        // A stored name is an entry of an export as it is (`app::export`).
+        debug_assert!(is_portable_path(&stored_name), "{stored_name:?}");
         Self {
             path: path.to_owned(),
-            stored_name: format!("{secret}{extension}"),
+            stored_name,
             name,
             extension,
         }
@@ -909,8 +913,10 @@ pub(crate) fn stored_extension(name: &str) -> String {
         None => String::new(),
     };
     // What ends up in a stored name and a path is plain: an extension with anything
-    // else in it is dropped from the name. The record keeps the client's name.
-    let plain = extension.len() <= MAX_EXTENSION_LENGTH
+    // else in it is dropped from the name, and so is a dot with nothing after it
+    // (`report.`), which no system keeps at the end of a name. The record keeps the
+    // client's name.
+    let plain = (2..=MAX_EXTENSION_LENGTH).contains(&extension.len())
         && extension
             .bytes()
             .skip(1)

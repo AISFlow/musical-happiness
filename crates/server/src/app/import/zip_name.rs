@@ -6,12 +6,18 @@
 //! macOS's Archive Utility and most tools write UTF-8 without the bit; Windows Explorer
 //! writes the names of a Korean Windows in CP949 and sets no bit. So a name is UTF-8 where
 //! the bit says so, else UTF-8 where it is that, else CP949, and then composed (NFC): what
-//! macOS writes decomposed (NFD) reads as what Windows and the web send.
+//! macOS writes decomposed (NFD) reads as what Windows and the web send. Two entries whose
+//! names are one path once composed refuse the archive ([`EntryPaths`]): the import would
+//! keep one of them.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use encoding_rs::EUC_KR;
 use unicode_normalization::UnicodeNormalization as _;
+
+use crate::error::{AppError, Reason};
 
 /// The bit of an entry's general purpose flags that says its name is UTF-8.
 pub(crate) const UTF8_NAME: u16 = 1 << 11;
@@ -27,15 +33,24 @@ pub(crate) enum UnreadableName {
     Unknown,
 }
 
+/// The name of an entry: the path the import knows it by, and the name it was written with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EntryName {
+    /// The name composed (NFC).
+    pub(crate) path: String,
+    /// The name as the archive has it, read but not composed: what a refusal names it by.
+    pub(crate) written: String,
+}
+
 /// The name of an entry, from its bytes as the archive holds them (`raw`) and its general
 /// purpose flags: UTF-8 if bit 11 is set; else UTF-8 if it is valid UTF-8; else CP949
-/// (WHATWG's `EUC-KR`, which is Windows' code page 949). Composed (NFC).
+/// (WHATWG's `EUC-KR`, which is Windows' code page 949). Its path is composed (NFC).
 ///
 /// # Errors
 ///
 /// Returns why the bytes are no name: marked UTF-8 and not, or neither of the two. No
 /// byte is ever read as U+FFFD.
-pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<String, UnreadableName> {
+pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<EntryName, UnreadableName> {
     let text = match std::str::from_utf8(raw) {
         Ok(text) => Cow::Borrowed(text),
         Err(_) if flags & UTF8_NAME != 0 => return Err(UnreadableName::MarkedUtf8),
@@ -43,7 +58,69 @@ pub(crate) fn entry_name(raw: &[u8], flags: u16) -> Result<String, UnreadableNam
             .decode_without_bom_handling_and_without_replacement(raw)
             .ok_or(UnreadableName::Unknown)?,
     };
-    Ok(text.nfc().collect())
+    Ok(EntryName {
+        path: text.nfc().collect(),
+        written: text.into_owned(),
+    })
+}
+
+/// The paths the entries of an archive are known by, and the name each was written with.
+#[derive(Debug, Default)]
+pub(crate) struct EntryPaths(HashMap<String, String>);
+
+impl EntryPaths {
+    /// Claims `path` for the entry written `written` (under `prefix`, the path of the
+    /// archive it is in within another, or empty), and returns whether it is new: an
+    /// entry written as one before is that entry again, which the parts of an export split
+    /// in several may each hold, and is read once.
+    ///
+    /// # Errors
+    ///
+    /// Returns a bad request with the reason `archive_entries_collide` where another entry
+    /// has `path`: `café.md` written composed and decomposed, which an archive made on
+    /// Linux holds side by side. It names both, each character outside ASCII as its code
+    /// point, as the two read alike otherwise.
+    pub(crate) fn claim(
+        &mut self,
+        path: &str,
+        prefix: &str,
+        written: &str,
+    ) -> Result<bool, AppError> {
+        let written = if prefix.is_empty() {
+            written.to_owned()
+        } else {
+            format!("{prefix}/{written}")
+        };
+        match self.0.entry(path.to_owned()) {
+            Entry::Vacant(vacant) => {
+                vacant.insert(written);
+                Ok(true)
+            }
+            Entry::Occupied(first) if *first.get() == written => Ok(false),
+            Entry::Occupied(first) => Err(AppError::bad_request(format_args!(
+                "the entries \"{}\" and \"{}\" of the archive are one path, \"{}\", once \
+                 their names are composed (NFC)",
+                spelled(first.get()),
+                spelled(&written),
+                spelled(path),
+            ))
+            .with_reason(Reason::ArchiveEntriesCollide)),
+        }
+    }
+}
+
+/// `name` with each character outside ASCII, or a control one, as its code point
+/// (`cafe\u{301}.md`).
+fn spelled(name: &str) -> String {
+    name.chars()
+        .map(|character| {
+            if character.is_ascii_graphic() || character == ' ' {
+                character.to_string()
+            } else {
+                character.escape_unicode().to_string()
+            }
+        })
+        .collect()
 }
 
 /// Whether the segments of an entry's path are what macOS's Archive Utility and Finder add

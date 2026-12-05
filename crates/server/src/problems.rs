@@ -19,9 +19,11 @@ use crate::error::{AppError, ErrorKind, PROBLEMS_PATH, Reason, type_reference};
 use crate::error_response::problems_only;
 
 mod ai;
+mod archive;
 mod geo;
 mod sign_in;
 use ai::describe_ai;
+use archive::describe_archive;
 use geo::describe_geo;
 use sign_in::describe_sign_in;
 
@@ -280,6 +282,7 @@ fn describe_reason(reason: Reason) -> &'static str {
 fn describe_the_rest(reason: Reason) -> &'static str {
     describe_geo(reason)
         .or_else(|| describe_transfer(reason))
+        .or_else(|| describe_archive(reason))
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
@@ -491,16 +494,6 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
             "Status 413. Storing the upload or the archive would take the organization's \
              stored files and open uploads past its storage quota (`limit`, in bytes; \
              `max_org_storage_bytes`). Delete unused files or purge the trash first."
-        }
-        Reason::ArchiveTooLarge => {
-            "Status 413. The archive is larger than the largest the server imports (`limit`, \
-             the `maxImportBytes` of `getClientConfig`)."
-        }
-        Reason::ArchiveEntryTooLarge => {
-            "Status 413. An entry of the archive unpacks to more than an entry of its kind \
-             may (`limit`, in bytes): a file to more than the largest the server stores (the \
-             `maxFileBytes` of `getClientConfig`), a `container.jsonl` to more than the server \
-             reads of one. Nothing of the archive is stored."
         }
         Reason::DocumentEncrypted => {
             "Status 422. The uploaded document (`.hwp`, `.hwpx`, or `.docx`) is encrypted, \

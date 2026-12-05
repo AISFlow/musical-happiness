@@ -25,8 +25,10 @@ use crate::error::{AppError, ErrorKind};
 use crate::permissions;
 use archive::{
     Archive, check_entry, entry_limit, entry_name, open_archive, read_entry, too_many_entries,
+    written_name,
 };
 use native_stream::{build_write_plan, recheck_planned_fields, scan_native_board};
+use zip_name::EntryPaths;
 
 /// The most an archive's entries may decompress to together:
 /// what keeps a small archive from unfolding into a disk's worth.
@@ -162,17 +164,18 @@ impl App {
 
         verify_native_header(&zip).await?;
 
-        let mut seen_entries: HashSet<(String, String)> = HashSet::with_capacity(zip.len());
+        // Two names of one path once composed are refused, naming both ([`EntryPaths`]).
+        let mut paths = EntryPaths::default();
         let mut container_entries = Vec::new();
         for index in 0..zip.len() {
             let (dir, filename) = entry_name(&zip, index)?;
             if filename == "container.jsonl" {
                 container_entries.push((index, dir.clone()));
             }
-            if !filename.is_empty() && !seen_entries.insert((dir, filename)) {
-                let (dir, filename) = entry_name(&zip, index)?;
+            let path = format!("{dir}/{filename}");
+            if !filename.is_empty() && !paths.claim(&path, "", &written_name(&zip, index)?)? {
                 return Err(AppError::bad_request(format_args!(
-                    "duplicate archive entry: {dir}/{filename}"
+                    "duplicate archive entry: {path}"
                 )));
             }
         }

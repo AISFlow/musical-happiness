@@ -11,7 +11,7 @@ use reqwest::{Method, StatusCode};
 use sha2::{Digest as _, Sha256};
 
 /// The identifier of the first card of `board_id` of the test workspace.
-async fn first_card_id(client: &Client, board_id: &str) -> String {
+pub(crate) async fn first_card_id(client: &Client, board_id: &str) -> String {
     let cards: Vec<serde_json::Value> = client
         .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
         .await
@@ -51,7 +51,7 @@ async fn stored_as_they_are(ts: &TestServer, blocks: &mut [Block]) {
 }
 
 /// `GET /containers/{id}/archive/export` for a board.
-async fn export_board(client: &Client, board: &Container) -> ApiResponse {
+pub(crate) async fn export_board(client: &Client, board: &Container) -> ApiResponse {
     client
         .get(&format!(
             "/w/{}/containers/{}/archive/export",
@@ -125,7 +125,7 @@ pub(crate) async fn put_part(
 }
 
 /// Makes a board with one card for the first client.
-async fn board_with_card(ts: &TestServer, workspace_id: &str) -> Container {
+pub(crate) async fn board_with_card(ts: &TestServer, workspace_id: &str) -> Container {
     let board = ts
         .create_board(workspace_id, ContainerVisibility::Open)
         .await;

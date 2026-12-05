@@ -8,7 +8,6 @@
 //! amplification), excessive nested ZIP counts/bytes/depth, and FD leaks from empty
 //! nested archives. Untrusted archive entry paths never touch `Path::join`.
 
-use std::collections::HashSet;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
@@ -21,7 +20,7 @@ use super::archive::{
     Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
 };
 use super::summary::BundleLimits;
-use super::zip_name::{entry_name, is_macos_metadata};
+use super::zip_name::{EntryName, EntryPaths, entry_name, is_macos_metadata};
 use crate::app::doomed::Doomed;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
@@ -206,7 +205,7 @@ struct ScanState {
     budget: BundleBudget,
     archives: Vec<OpenedArchive>,
     entries: Vec<BundleEntry>,
-    seen_paths: HashSet<String>,
+    seen_paths: EntryPaths,
     workdir: Option<Doomed>,
 }
 
@@ -220,7 +219,7 @@ fn open_blocking(
         budget: BundleBudget::default(),
         archives: Vec::new(),
         entries: Vec::new(),
-        seen_paths: HashSet::new(),
+        seen_paths: EntryPaths::default(),
         workdir: None,
     };
 
@@ -263,8 +262,8 @@ fn scan_zip(
         if state.budget.entries > limits.max_entries {
             return Err(too_many_bundle_entries(limits.max_entries));
         }
-        let raw_name = validate_entry_metadata(&mut opened.archive, entry_index)?;
-        let checked = validate_bundle_path(&raw_name, limits)?;
+        let name = validate_entry_metadata(&mut opened.archive, entry_index)?;
+        let checked = validate_bundle_path(&name.path, limits)?;
         let normalized = match checked {
             PathCheck::Directory => continue,
             PathCheck::MetadataIgnored => {
@@ -304,19 +303,20 @@ fn scan_zip(
             &mut state.budget,
             &mut io::sink(),
         )?;
-        if state.seen_paths.insert(normalized.clone()) {
-            let archive_index = *retained_index.get_or_insert_with(|| {
-                let idx = state.archives.len();
-                state.archives.push(opened.clone());
-                idx
-            });
-            state.entries.push(BundleEntry {
-                path: normalized,
-                archive_index,
-                entry_index,
-                unpacked_bytes,
-            });
+        if !state.seen_paths.claim(&normalized, prefix, &name.written)? {
+            continue;
         }
+        let archive_index = *retained_index.get_or_insert_with(|| {
+            let idx = state.archives.len();
+            state.archives.push(opened.clone());
+            idx
+        });
+        state.entries.push(BundleEntry {
+            path: normalized,
+            archive_index,
+            entry_index,
+            unpacked_bytes,
+        });
     }
     Ok(retained_index.is_some())
 }
@@ -433,7 +433,7 @@ fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppE
 
 /// Checks entry header metadata (encryption, symlinks, special Unix file modes) and
 /// returns the entry name, read as [`entry_name`] reads it.
-fn validate_entry_metadata(archive: &mut Archive, index: usize) -> Result<String, AppError> {
+fn validate_entry_metadata(archive: &mut Archive, index: usize) -> Result<EntryName, AppError> {
     let entry = archive
         .by_index_raw(index)
         .map_err(|error| zip_error(&error))?;

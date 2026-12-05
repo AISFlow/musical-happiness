@@ -8,6 +8,12 @@ use zip::write::SimpleFileOptions;
 use super::*;
 use crate::app::import::bundle::{SafeBundle, resolve_relative_bundle_path};
 use crate::app::import::summary::BundleLimits;
+use crate::error::Reason;
+
+/// The path of the entry of name `raw` and `flags`.
+fn path_of(raw: &[u8], flags: u16) -> Result<String, UnreadableName> {
+    entry_name(raw, flags).map(|name| name.path)
+}
 
 /// The CP949 bytes of `name`, as a Korean Windows writes them.
 fn cp949(name: &str) -> Vec<u8> {
@@ -21,11 +27,11 @@ fn a_name_is_utf8_where_it_says_so_or_is_so_and_else_cp949() {
     let composed = "자료/회의록.txt";
     let decomposed: String = composed.nfd().collect();
     assert_eq!(
-        entry_name(decomposed.as_bytes(), UTF8_NAME),
+        path_of(decomposed.as_bytes(), UTF8_NAME),
         Ok(composed.to_owned())
     );
     assert_eq!(
-        entry_name(decomposed.as_bytes(), 0),
+        path_of(decomposed.as_bytes(), 0),
         Ok(composed.to_owned()),
         "no bit"
     );
@@ -34,16 +40,16 @@ fn a_name_is_utf8_where_it_says_so_or_is_so_and_else_cp949() {
         std::str::from_utf8(&windows).is_err(),
         "the fixture is not UTF-8"
     );
-    assert_eq!(entry_name(&windows, 0), Ok(composed.to_owned()));
+    assert_eq!(path_of(&windows, 0), Ok(composed.to_owned()));
     assert_eq!(
-        entry_name(&windows, UTF8_NAME),
+        path_of(&windows, UTF8_NAME),
         Err(UnreadableName::MarkedUtf8),
         "the bit is believed"
     );
     // A byte no lead of CP949 takes, and a lead without its trail: never U+FFFD.
-    assert_eq!(entry_name(b"a\xFFb", 0), Err(UnreadableName::Unknown));
-    assert_eq!(entry_name(b"a\xB0", 0), Err(UnreadableName::Unknown));
-    assert_eq!(entry_name(b"notes.md", 0), Ok("notes.md".to_owned()));
+    assert_eq!(path_of(b"a\xFFb", 0), Err(UnreadableName::Unknown));
+    assert_eq!(path_of(b"a\xB0", 0), Err(UnreadableName::Unknown));
+    assert_eq!(path_of(b"notes.md", 0), Ok("notes.md".to_owned()));
 }
 
 #[test]
@@ -172,4 +178,83 @@ async fn a_link_written_decomposed_finds_its_entry() {
     let resolved = resolve_relative_bundle_path("자료", &link);
     assert_eq!(resolved.as_deref(), Some("자료/사진.png"), "{link}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An archive made on Linux can hold `café.md` written composed and decomposed side by
+/// side, which are one path once composed: the bundle is refused, naming both, whether the
+/// two are pages or the files beside them, and wherever the second comes.
+#[tokio::test]
+async fn two_entries_of_one_composed_path_refuse_the_bundle() {
+    let page = "자료/caf\u{e9}.md";
+    let picture = "자료/사진.png";
+    for (kind, composed, before) in [("pages", page, true), ("files", picture, false)] {
+        let decomposed: String = composed.nfd().collect();
+        assert_ne!(decomposed, composed, "{kind}: two names");
+        let dir = std::env::temp_dir().join(format!("fvoci-zip-collide-{}", new_id()));
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let path = dir.join("linux.zip");
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let mut names = vec![composed, decomposed.as_str(), "자료/index.md"];
+        if !before {
+            names.reverse();
+        }
+        for name in names {
+            writer.start_file(name, options).expect("an entry");
+            writer.write_all(b"# x").expect("its bytes");
+        }
+        std::fs::write(&path, writer.finish().expect("an archive").into_inner())
+            .expect("the archive");
+        let refused = SafeBundle::open(&path, &dir, BundleLimits::default())
+            .await
+            .map(|_| ())
+            .expect_err("two entries of one path");
+        assert_eq!(
+            refused.reason(),
+            Some(Reason::ArchiveEntriesCollide),
+            "{kind}: {refused}"
+        );
+        let detail = refused.to_string();
+        for written in [composed, decomposed.as_str()] {
+            assert!(detail.contains(&spelled(written)), "{kind}: {detail}");
+        }
+        assert_ne!(
+            spelled(composed),
+            spelled(&decomposed),
+            "{kind}: told apart"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// The parts of an export split in several may each hold an entry of one name: it is read
+/// once. Two names that only composing makes one are two entries, and refuse the archive.
+#[test]
+fn an_entry_written_again_is_read_once_and_another_of_its_path_refuses() {
+    let decomposed: String = "caf\u{e9}.md".nfd().collect();
+    let mut paths = EntryPaths::default();
+    assert_eq!(
+        paths.claim("x/caf\u{e9}.md", "x", "caf\u{e9}.md").ok(),
+        Some(true)
+    );
+    assert_eq!(
+        paths.claim("x/caf\u{e9}.md", "x", "caf\u{e9}.md").ok(),
+        Some(false)
+    );
+    let refused = paths
+        .claim("x/caf\u{e9}.md", "x", &decomposed)
+        .expect_err("another name of the path");
+    assert_eq!(refused.reason(), Some(Reason::ArchiveEntriesCollide));
+}
+
+#[test]
+fn a_name_is_kept_as_it_was_written_beside_its_path() {
+    let decomposed: String = "caf\u{e9}.md".nfd().collect();
+    let name = entry_name(decomposed.as_bytes(), 0).expect("a name");
+    assert_eq!(
+        (name.path.as_str(), name.written.as_str()),
+        ("caf\u{e9}.md", decomposed.as_str())
+    );
+    assert_eq!(spelled(&decomposed), "cafe\\u{301}.md");
 }

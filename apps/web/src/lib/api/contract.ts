@@ -3376,9 +3376,11 @@ export interface paths {
          *     unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB
          *     (or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with
          *     the `limit` passed, and nothing of it is stored; for the entry or line that is too
-         *     large the reason is `archive_entry_too_large`. The blocks that show files are
-         *     pointed at the board's new copies of them, the images and file blocks of bodies
-         *     included. A file the container's line lists under `missingFiles` is not stored, even when
+         *     large the reason is `archive_entry_too_large`. Two entries whose names are one once
+         *     composed (NFC), as `café.png` written composed and decomposed, are 400 with the reason
+         *     `archive_entries_collide`, which names both, in any format, and nothing is stored. The
+         *     blocks that show files are pointed at the board's new copies of them, the images and
+         *     file blocks of bodies included. A file the container's line lists under `missingFiles` is not stored, even when
          *     the archive has an entry of its name, and what shows it ends up showing no file. A card value that does not fit its property's kind is cleared, as a copy
          *     does. A wiki of the archive (`kind` `wiki`) is made as a wiki, its pages and the
          *     comments on them with it. What a write would refuse of an archive's boards, wikis
@@ -4948,13 +4950,17 @@ export interface paths {
          *     `container`, `block`, `containerMember` or `courseSchedule` per line, in the shapes
          *     of this contract, bodies included, naming their container `containerId`)
          *     and the files the blocks show, those of the images and file blocks of bodies among
-         *     them. A container's line also carries `fileNames`: the name of each of its files, by
-         *     stored name, which an import gives the files it stores. A name an upload could not
+         *     them, each under its stored name: one an older server stored that not every system
+         *     takes (ending in a dot or a space, a reserved name such as `NUL.pdf`, with a `:`) under
+         *     the form every system takes, numbered `-2` before its extension where that is
+         *     another's entry, whatever the case of its letters, and the blocks name its entry. A
+         *     container's line also carries `fileNames`: the name of each of its files, by its
+         *     entry, which an import gives the files it stores. A name an upload could not
          *     have (blank, `.` or `..` after its last `/` or `\`, with a control or hidden character, or of another extension than the
          *     stored name) is passed over and its file keeps the name of its entry, and an archive
          *     without the member is read as before. A file a block shows that the board does not
          *     have, its record or its bytes gone, gets no entry: it is listed under `missingFiles`
-         *     of the container's line, by stored name. A wiki is written as a board is, its `kind` `wiki`: its
+         *     of the container's line, by its entry. A wiki is written as a board is, its `kind` `wiki`: its
          *     pages as they stand and the comments on them are its blocks (not the pages in its
          *     trash, nor the versions of bodies).
          *

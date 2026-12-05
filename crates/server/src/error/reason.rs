@@ -106,6 +106,8 @@ reasons! {
     ArchiveTooLarge => "archive_too_large", "Archive too large";
     /// An entry of the archive unpacks to more than an entry of its kind may.
     ArchiveEntryTooLarge => "archive_entry_too_large", "Archive entry too large";
+    /// Two entries of the archive are one path once their names are composed (NFC).
+    ArchiveEntriesCollide => "archive_entries_collide", "Archive entries share a path";
     /// The uploaded document is password-encrypted, DRM-protected, or distribution-locked.
     DocumentEncrypted => "document_encrypted", "Document is encrypted";
     /// The uploaded file is not a supported `.hwp`, `.hwpx`, or `.docx` document.
