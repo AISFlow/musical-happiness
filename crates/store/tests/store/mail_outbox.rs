@@ -5,7 +5,7 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, new_id};
+use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, User, new_id};
 use fvoci_store::{Attempt, ClaimedMail, MailClaim, MailPayload, NewMail, Store};
 
 use crate::common::{self, TestStore};
@@ -335,5 +335,51 @@ async fn a_message_not_queued_takes_its_cause_with_it() {
         .await
         .expect("made with its message");
     assert_eq!(outbox(&test).await, ["pia@example.test waits 0"]);
+    test.teardown().await;
+}
+
+/// The link of a change of address is queued with the change, or neither is.
+#[tokio::test]
+async fn a_change_of_address_is_asked_with_its_link_or_not_at_all() {
+    let test = common::setup().await;
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let payload = MailPayload::new("{}".to_owned());
+    let mail = NewMail {
+        id: &new_id(),
+        kind: MailKind::EmailChange,
+        recipient: "not an address",
+        user_id: Some(&ada.id),
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    };
+    test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
+        .await
+        .expect_err("the message is refused");
+    assert_eq!(
+        test.email_change_of(&ada.id, NOW).await.expect("read"),
+        None,
+        "the change went with its message"
+    );
+    assert_eq!(outbox(&test).await, Vec::<String>::new());
+    let id = new_id();
+    let mail = NewMail {
+        id: &id,
+        recipient: "new@example.test",
+        ..mail
+    };
+    assert!(
+        test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
+            .await
+            .expect("asked with its message")
+    );
+    assert_eq!(outbox(&test).await, ["new@example.test waits 0"]);
     test.teardown().await;
 }

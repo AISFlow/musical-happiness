@@ -4,22 +4,21 @@
 //! back.
 
 use std::net::IpAddr;
-use std::sync::Mutex;
 use std::time::Instant;
 
-use futures_util::future::BoxFuture;
-use fvoci_model::{Me, Session};
-use fvoci_store::EmailReverted;
+use fvoci_model::{MailKind, Me, Session, new_id};
+use fvoci_store::{ClaimedMail, MailDraft, MailPayload, NewMail};
+use serde::{Deserialize, Serialize};
 
 use super::App;
 use super::auth::{WrongPassword, account_error};
 use super::language::Language;
-use super::mail::{Content, Letter, Queued, SecretLink, SecretPage};
+use super::mail::{Content, Letter, Mailer, SecretLink, SecretPage, Written};
+use super::password_reset::InLanguage;
 use crate::auth::limiter::RetryAfter;
 use crate::auth::now_millis;
 use crate::auth::secret::{new_secret, token_digest};
 use crate::error::{AppError, Reason};
-use crate::metrics::ResetMailDrop;
 
 /// How the password of a change of address is refused.
 const WRONG: WrongPassword = WrongPassword {
@@ -27,15 +26,26 @@ const WRONG: WrongPassword = WrongPassword {
     field: "password",
 };
 
-/// What a held lock on the digest of a link says when it is taken.
-const DIGEST_LOCK: &str = "the link's digest is never held across a panic";
-
-/// A change of address an account waits for, as its mail is written.
+/// A change of address an account waits for, as its mail is queued.
 struct Waiting {
     user_id: String,
-    username: String,
     /// The address that is to be confirmed.
     email: String,
+}
+
+impl Waiting {
+    /// The message `id` of its link, written from `payload`.
+    fn mail<'a>(&'a self, id: &'a str, payload: &'a MailPayload) -> NewMail<'a> {
+        NewMail {
+            id,
+            kind: MailKind::EmailChange,
+            recipient: &self.email,
+            user_id: Some(&self.user_id),
+            org_id: None,
+            payload,
+            now: now_millis(),
+        }
+    }
 }
 
 impl App {
@@ -53,11 +63,12 @@ impl App {
 
     /// Asks for the address of the account of `session` to become `email`, for whoever
     /// knows the account's `password`. Where the server sends mail, the account waits
-    /// from then on, in place of what it waited for, and the returned work mails the
-    /// link that makes the change to `email`: it is to run once the answer is handed
-    /// off, so that the answer and its timing are the same whether or not somebody
-    /// has the address. Where it sends none, the address is changed here, and the
-    /// work is nothing.
+    /// from then on, in place of what it waited for, and the message of the link that
+    /// makes the change is queued with it, unless the account's hour or the address's
+    /// is used up. Nothing here asks whether somebody has the address: the drain does,
+    /// as it writes the message, so that the answer and its timing are the same
+    /// whether or not somebody has it. Where the server sends no mail, the address is
+    /// changed here.
     ///
     /// # Errors
     ///
@@ -74,7 +85,7 @@ impl App {
         password: &str,
         language: &str,
         address: Option<IpAddr>,
-    ) -> Result<BoxFuture<'static, ()>, AppError> {
+    ) -> Result<(), AppError> {
         let email = email.trim();
         if !fvoci_model::is_email_valid(email) {
             return Err(
@@ -112,30 +123,41 @@ impl App {
                 .ok_or_else(changed_meanwhile)?;
             // Without mail the address before is told nothing, and no link gives it back.
             self.broadcast_person_change_in_background(changed.user_id);
-            return Ok(Box::pin(async {}));
+            return Ok(());
         }
+        let waiting = Waiting {
+            user_id: user.id,
+            email: email.to_owned(),
+        };
+        let message = self
+            .email_change_message(&waiting, Language::written_in(language))
+            .await?;
+        let mail = message
+            .as_ref()
+            .map(|(id, payload)| waiting.mail(id, payload));
         if !self
             .store()
-            .ask_email_change(&user.id, &user.password_hash, email, now)
+            .ask_email_change(
+                &waiting.user_id,
+                &user.password_hash,
+                email,
+                now,
+                mail.as_ref(),
+            )
             .await?
         {
             return Err(changed_meanwhile());
         }
-        let waiting = Waiting {
-            user_id: user.id,
-            username: user.username,
-            email: email.to_owned(),
-        };
-        let (app, requested) = (self.clone(), Language::written_in(language));
-        Ok(Box::pin(async move {
-            app.mail_email_change(&waiting, requested).await;
-        }))
+        if mail.is_some() {
+            self.wake_mail();
+        }
+        Ok(())
     }
 
     /// Prepares a new mail of the link for the change the account of `session` waits
     /// for; the link of the mail before confirms nothing once this one is written. The
-    /// returned work runs once the answer is handed off, as that of
-    /// [`App::ask_email_change`].
+    /// returned work, which counts the hours and queues the message, runs once the
+    /// answer is handed off.
     ///
     /// # Errors
     ///
@@ -163,7 +185,6 @@ impl App {
             .ok_or_else(|| AppError::not_found("change of address"))?;
         let waiting = Waiting {
             user_id: user.id,
-            username: user.username,
             email,
         };
         let (app, requested) = (self.clone(), Language::written_in(language));
@@ -204,20 +225,18 @@ impl App {
         let invalid = || {
             AppError::bad_request("the confirmation link is invalid or expired").with_field("token")
         };
-        // The notice that carries the link back is on its way before the change is made,
-        // or the change is not made: the link has no other way to its address.
-        let notice = if self.config().mail_enabled() {
-            Some(self.inner.mail.queue_email_changed().map_err(|_| {
-                tracing::warn!("a change of address waits: the queue of its notice is full");
-                AppError::service_unavailable("the server cannot change an address now; try again")
-            })?)
-        } else {
-            None
-        };
+        // The notice that carries the link back is queued with the change, or the
+        // change is not made: the link has no other way to its address.
         let revert = new_secret();
+        let notice = self.notice(Some(&revert))?;
         let changed = match self
             .store()
-            .confirm_email_change(&token_digest(token), &token_digest(&revert), now_millis())
+            .confirm_email_change(
+                &token_digest(token),
+                &token_digest(&revert),
+                now_millis(),
+                notice.as_ref().map(Notice::draft),
+            )
             .await
         {
             Ok(changed) => changed.ok_or_else(invalid)?,
@@ -226,22 +245,24 @@ impl App {
             Err(error) => return Err(error.into()),
         };
         self.broadcast_person_change_in_background(changed.user_id.clone());
-        let Some(notice) = notice.filter(|_| !changed.old_email.is_empty()) else {
-            return Ok(());
-        };
-        let link = SecretLink::new(
-            self.settings().server_url(),
-            SecretPage::RevertEmail,
-            &revert,
-        );
-        let app = self.clone();
-        self.spawn_background(async move {
-            let language = app.mail_language(&changed.user_id, None).await;
-            let content = Content::email_changed(&link, &changed.username, language);
-            app.deliver_notice(notice, &changed.old_email, content)
-                .await;
-        });
+        if notice.is_some() && !changed.old_email.is_empty() {
+            self.wake_mail();
+        }
         Ok(())
+    }
+
+    /// The notice of a change of an account's address, carrying `revert`, the secret of
+    /// the link that gives the address back, sealed for the message: `None` where no
+    /// mail is sent.
+    fn notice(&self, revert: Option<&str>) -> Result<Option<Notice>, AppError> {
+        if !self.config().mail_enabled() {
+            return Ok(None);
+        }
+        let id = new_id();
+        let payload = Mailer::payload(&NoticeMail {
+            revert: revert.map(|revert| self.inner.mail.seal(revert, &id)),
+        })?;
+        Ok(Some(Notice { id, payload }))
     }
 
     /// Gives the account of the link `token` the address the link was mailed to back,
@@ -262,9 +283,14 @@ impl App {
         address: Option<IpAddr>,
     ) -> Result<Option<String>, AppError> {
         let _attempt = self.admit_registration(address)?;
+        let notice = self.notice(None)?;
         let fvoci_store::EmailRevert { reverted, ended } = self
             .store()
-            .revert_email_change(&token_digest(token), now_millis())
+            .revert_email_change(
+                &token_digest(token),
+                now_millis(),
+                notice.as_ref().map(Notice::draft),
+            )
             .await?
             .ok_or_else(|| {
                 AppError::bad_request("the link is invalid or expired").with_field("token")
@@ -277,17 +303,10 @@ impl App {
             "a link gave an account the address it had back"
         );
         self.broadcast_person_change_in_background(reverted.user_id.clone());
-        let restored = reverted.restored.clone();
-        if self.config().mail_enabled() && is_told(&reverted) {
-            let app = self.clone();
-            self.spawn_background(async move {
-                let language = app.mail_language(&reverted.user_id, None).await;
-                let content = Content::email_reverted(&reverted.username, language);
-                app.mail_notice(&reverted.user_id, &reverted.before, content)
-                    .await;
-            });
+        if notice.is_some() && reverted.is_told() {
+            self.wake_mail();
         }
-        Ok(restored)
+        Ok(reverted.restored)
     }
 
     /// The language of a mail to the account: the one of its settings if the mail is
@@ -304,145 +323,163 @@ impl App {
     }
 
     /// Mails the link that confirms the change the account waits for to its new
-    /// address, unless somebody has that address: then nothing is mailed, and the
-    /// account goes on waiting, so that what it is answered tells nothing. Every
-    /// asking is one of the account's hour, and of the address's, before anything is
-    /// known of the address, and one that mails nothing takes the turn of the pace a
-    /// message would, so that the mail the account or anybody gets afterwards, and
-    /// when, tells nothing either. What became of the message is logged, never told.
+    /// address again. What became of it is logged, never told.
     async fn mail_email_change(&self, waiting: &Waiting, requested: Option<Language>) {
+        let queued = async {
+            let Some((id, payload)) = self.email_change_message(waiting, requested).await? else {
+                return Ok(false);
+            };
+            self.store()
+                .queue_mail(&[waiting.mail(&id, &payload)])
+                .await?;
+            Ok::<_, AppError>(true)
+        };
+        match queued.await {
+            Ok(true) => self.wake_mail(),
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%error, "the link of a change of address was not mailed"),
+        }
+    }
+
+    /// The identifier and the payload of a message of the link of `waiting`, in the
+    /// account's language: none once the account's hour or the address's is used up.
+    /// Every asking is one of both hours, before anything is known of the address.
+    async fn email_change_message(
+        &self,
+        waiting: &Waiting,
+        requested: Option<Language>,
+    ) -> Result<Option<(String, MailPayload)>, AppError> {
         if !self.inner.mail.count_email_change(&waiting.user_id) {
             tracing::info!("address change mail dropped: the account's hourly limit");
-            return;
+            return Ok(None);
         }
-        // Counted at the address, and in the queue, before anything is known of it.
-        let queued = match self.inner.mail.queue_email_change(&waiting.email) {
-            Ok(queued) => queued,
-            Err(ResetMailDrop::AccountLimit) => {
-                tracing::info!("address change mail dropped: the address's hourly limit");
-                return;
-            }
-            Err(ResetMailDrop::QueueFull) => {
-                tracing::warn!("address change mail dropped: its queue is full");
-                return;
-            }
-        };
-        match self
-            .store()
-            .email_is_held(&waiting.email, &waiting.user_id, now_millis())
-            .await
-        {
-            Ok(false) => {}
-            Ok(true) => {
-                tracing::info!("no link mailed for a change of address: the address is held");
-                // The turn of the pace a link would have taken is taken: how long the
-                // next message to anybody waits tells nothing either.
-                queued.pass(&self.inner.mail).await;
-                return;
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the link of a change of address was not mailed");
-                return;
-            }
+        if !self.inner.mail.count_verification(&waiting.email) {
+            tracing::info!("address change mail dropped: the address's hourly limit");
+            return Ok(None);
         }
         let language = self.mail_language(&waiting.user_id, requested).await;
-        // The digest of the link the message carries, once it is written: a retry is
-        // sent only while that link still confirms the change.
-        let digest = Mutex::new(String::new());
-        let delivered = queued
-            .deliver(
-                &self.inner.mail,
-                || async {
-                    let token = new_secret();
-                    let made = token_digest(&token);
-                    // Not once the account waits for another address, or for none.
-                    if !self
-                        .store()
-                        .renew_email_change_link(
-                            &waiting.user_id,
-                            &waiting.email,
-                            &made,
-                            now_millis(),
-                        )
-                        .await?
-                    {
-                        return Err(AppError::not_found("change of address"));
-                    }
-                    *digest.lock().expect(DIGEST_LOCK) = made;
-                    let link = SecretLink::new(
-                        self.settings().server_url(),
-                        SecretPage::ConfirmEmail,
-                        &token,
-                    );
-                    Ok::<_, AppError>(Letter {
-                        to: waiting.email.clone(),
-                        content: Content::email_change(&link, &waiting.username, language),
-                    })
-                },
-                || async {
-                    let digest = digest.lock().expect(DIGEST_LOCK).clone();
-                    Ok(self
-                        .store()
-                        .email_change_link_stands(&waiting.user_id, &digest, now_millis())
-                        .await?)
-                },
-            )
-            .await;
-        match delivered {
-            Ok(_) => {}
-            // Cancelled, replaced or ended while the message waited for its turn.
-            Err(error) if error.is_not_found() => {}
-            Err(error) => {
-                tracing::warn!(%error, "the link of a change of address was not mailed");
-            }
-        }
+        let payload = Mailer::payload(&InLanguage {
+            language: language.tag().to_owned(),
+        })?;
+        Ok(Some((new_id(), payload)))
     }
 
-    /// Mails `content`, a notice about the account `user_id`, to `to`, within the
-    /// account's hour of notices.
-    async fn mail_notice(&self, user_id: &str, to: &str, content: Content) {
-        let queued = match self.inner.mail.queue_email_notice(user_id) {
-            Ok(queued) => queued,
-            Err(ResetMailDrop::AccountLimit) => {
-                tracing::warn!("notice of an address dropped: the account's hourly limit");
-                return;
-            }
-            Err(ResetMailDrop::QueueFull) => {
-                tracing::warn!("notice of an address dropped: its queue is full");
-                return;
-            }
+    /// Writes the message `mail` of the link that confirms a change of address as its
+    /// attempt comes, with a new link that ends the link of an attempt before; withdrawn
+    /// once the account waits for another address, or for none, and while somebody has
+    /// the address: the account goes on waiting, and as the attempt took its turn of
+    /// the pace, the mail anybody gets afterwards, and when, tells nothing either.
+    pub(super) async fn write_email_change(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<InLanguage>(&mail.payload) else {
+            return Ok(Written::Unreadable);
         };
-        self.deliver_notice(queued, to, content).await;
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(Written::Withdrawn);
+        };
+        let Some(username) = self.username_of(user_id).await? else {
+            return Ok(Written::Withdrawn);
+        };
+        if self
+            .store()
+            .email_is_held(&mail.recipient, user_id, now_millis())
+            .await?
+        {
+            tracing::info!("no link mailed for a change of address: the address is held");
+            return Ok(Written::Withdrawn);
+        }
+        let token = new_secret();
+        if !self
+            .store()
+            .renew_email_change_link(
+                user_id,
+                &mail.recipient,
+                &token_digest(&token),
+                now_millis(),
+            )
+            .await?
+        {
+            return Ok(Written::Withdrawn);
+        }
+        let link = SecretLink::new(
+            self.settings().server_url(),
+            SecretPage::ConfirmEmail,
+            &token,
+        );
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content: Content::email_change(&link, &username, fields.language()),
+            },
+            None,
+        ))
     }
 
-    /// Mails `content`, a notice about an account, to `to` in the place `queued`.
-    async fn deliver_notice(&self, queued: Queued, to: &str, content: Content) {
-        let delivered = queued
-            .deliver(
-                &self.inner.mail,
-                || async {
-                    Ok::<_, AppError>(Letter {
-                        to: to.to_owned(),
-                        content,
-                    })
-                },
-                // What it tells of has happened, and stays so.
-                || async { Ok(true) },
-            )
-            .await;
-        if let Err(error) = delivered {
-            tracing::warn!(%error, "the notice of an address was not mailed");
+    /// Writes the notice `mail` of a changed address, with the link back, or of an
+    /// address given back, in the account's language. The change it tells of happened,
+    /// and stays so: it is withdrawn only once the account is gone.
+    pub(super) async fn write_email_notice(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<NoticeMail>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(Written::Withdrawn);
+        };
+        let Some(username) = self.username_of(user_id).await? else {
+            return Ok(Written::Withdrawn);
+        };
+        let language = self.mail_language(user_id, None).await;
+        let content = match fields.revert {
+            Some(sealed) => {
+                let Ok(revert) = self.inner.mail.open(&sealed, &mail.id) else {
+                    return Ok(Written::Unreadable);
+                };
+                let link = SecretLink::new(
+                    self.settings().server_url(),
+                    SecretPage::RevertEmail,
+                    &revert,
+                );
+                Content::email_changed(&link, &username, language)
+            }
+            None => Content::email_reverted(&username, language),
+        };
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content,
+            },
+            None,
+        ))
+    }
+
+    /// The login name of the account `user_id`, if it is there still.
+    async fn username_of(&self, user_id: &str) -> Result<Option<String>, AppError> {
+        match self.store().get_user_by_id(user_id).await {
+            Ok(user) => Ok(Some(user.username)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error.into()),
         }
     }
 }
 
-/// Whether the address an account had before a revert link was used is told so:
-/// where there was one, and it is no longer the account's address (restored to
-/// another, or cleared).
-fn is_told(reverted: &EmailReverted) -> bool {
-    !reverted.before.is_empty()
-        && reverted
-            .restored
-            .as_deref()
-            .is_none_or(|now| !now.eq_ignore_ascii_case(&reverted.before))
+/// The payload of a notice of an address: the secret of the link back, sealed, for
+/// the notice of a change; none for that of an address given back.
+#[derive(Debug, Serialize, Deserialize)]
+struct NoticeMail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    revert: Option<String>,
+}
+
+/// A notice of an address, to be queued with what it tells of.
+struct Notice {
+    id: String,
+    payload: MailPayload,
+}
+
+impl Notice {
+    fn draft(&self) -> MailDraft<'_> {
+        MailDraft {
+            id: &self.id,
+            payload: &self.payload,
+        }
+    }
 }

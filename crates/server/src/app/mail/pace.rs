@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::outbound::Outcome;
-use crate::metrics::MailKind;
+use fvoci_model::MailKind;
 
 /// How many attempts in a row the way asks to try later before invitations are held
 /// back: one could be a busy moment; this many look like the provider's daily limit.
@@ -89,11 +89,6 @@ impl Pace {
         self.state
             .lock()
             .expect("the mail pace is never held across a panic")
-    }
-
-    /// Whether the way is closed now.
-    pub(super) fn is_closed(&self) -> bool {
-        self.state().next_probe.is_some()
     }
 
     /// Waits until a message of `kind` may make an attempt, and takes that turn.

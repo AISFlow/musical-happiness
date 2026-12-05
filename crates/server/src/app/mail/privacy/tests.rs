@@ -1,12 +1,7 @@
 //! The notices' texts, in both languages and both parts of a message.
 
-use std::sync::Barrier;
-
 use super::*;
-use crate::app::mail::{Invited, Mailer, Place};
-use crate::config::mail::MailSettings;
-use crate::config::smtp::SmtpSettings;
-use crate::metrics::Metrics;
+use crate::app::mail::{Invited, Place};
 
 const CONTACT: PrivacyContact<'static> = PrivacyContact {
     policy: Some("https://fvoci.test/privacy?a=1&b=2"),
@@ -24,7 +19,7 @@ fn invitation(language: Language, role: WorkspaceRole) -> Content {
         }),
     };
     Content::invitation("https://fvoci.test/invite/t", language, role, &invited)
-        .with_invitation_notice(MARKUP, role, &CONTACT)
+        .with_invitation_notice(MARKUP, role, 7, &CONTACT)
 }
 
 /// The notice names the organization as the message does, in one line, escaped in
@@ -58,9 +53,9 @@ fn an_invitation_says_where_its_address_came_from_in_both_parts() {
             }
             let kept = match (language, role) {
                 (Language::English, WorkspaceRole::Guest) => "one-use link made for you",
-                (Language::English, _) => "is not stored",
+                (Language::English, _) => "deleted 7 days after that",
                 (Language::Korean, WorkspaceRole::Guest) => "1회용 링크와 함께 저장",
-                (Language::Korean, _) => "저장하지 않습니다",
+                (Language::Korean, _) => "그 7일 뒤에 지웁니다",
             };
             assert!(content.plain.contains(kept), "{language:?} {role:?}");
             assert!(content.html.contains(kept), "{language:?} {role:?}");
@@ -113,7 +108,7 @@ fn without_a_policy_the_operator_is_asked() {
             place: None,
         },
     )
-    .with_invitation_notice("", WorkspaceRole::Member, &contact);
+    .with_invitation_notice("", WorkspaceRole::Member, 7, &contact);
     assert!(
         content
             .plain
@@ -224,46 +219,4 @@ fn the_yearly_notice_says_what_was_given_to_third_parties() {
     );
     assert!(!listed.plain.contains("no third party"));
     assert!(!listed.plain.contains("제공한 개인정보가 없습니다"));
-}
-
-/// Sweeps that take places for notices at the same moment take, all together, the room
-/// the invitation queue has beyond half of its places, and no more: each counts what
-/// the others took. Eight places leave four to the notices, round after round.
-#[test]
-fn overlapping_sweeps_take_no_more_than_the_room_beyond_half_the_queue() {
-    const SWEEPS: usize = 8;
-    let settings = SmtpSettings {
-        smtp_host: "smtp.example.test".to_owned(),
-        mail_from: "sender@example.test".to_owned(),
-        mail_invitation_queue: 8,
-        invitation_mail_recipients: 4,
-        ..SmtpSettings::default()
-    };
-    let mailer = Mailer::new(
-        &settings,
-        &MailSettings::default(),
-        "https://fvoci.test",
-        Metrics::none(),
-    )
-    .expect("mailer");
-    for round in 0..200 {
-        let barrier = Barrier::new(SWEEPS);
-        // Every place is held until all the sweeps of the round have taken theirs.
-        let places: Vec<Vec<_>> = std::thread::scope(|scope| {
-            let sweeps: Vec<_> = (0..SWEEPS)
-                .map(|_| {
-                    scope.spawn(|| {
-                        barrier.wait();
-                        mailer.queue_privacy_notices(usize::MAX)
-                    })
-                })
-                .collect();
-            sweeps
-                .into_iter()
-                .map(|sweep| sweep.join().expect("a sweep"))
-                .collect()
-        });
-        let taken: usize = places.iter().map(Vec::len).sum();
-        assert_eq!(taken, 4, "round {round}: the notices took {taken} places");
-    }
 }

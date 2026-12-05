@@ -473,8 +473,7 @@ impl App {
                 workspace_id = %accepted.workspace_id,
                 "an invitation was accepted by a registration that waits for its address"
             );
-            let app = self.clone();
-            self.spawn_background(async move { app.mail_signup_link(&signup, None).await });
+            self.wake_mail();
             return Ok(Admission::Waiting(browser));
         }
         if new_user.is_some() {
@@ -581,9 +580,8 @@ impl App {
                 let skip_handle = account.skipped_handle();
                 let skip_handle = skip_handle.as_deref();
                 if self.verifies_email() && !mailed_to(&invitation, &user.email) {
-                    let browser = SignupMarker::new();
-                    let mut signup = app
-                        .signup_by_link(user, &invitation.id, language, &browser, now)
+                    let (mut signup, browser, confirmation) = app
+                        .signup_by_link(user, &invitation.id, language, now)
                         .await?;
                     let reserved = app
                         .store()
@@ -594,6 +592,7 @@ impl App {
                             now,
                             inviter,
                             skip_handle,
+                            confirmation.as_ref().map(|mail| mail.mail(now)).as_ref(),
                         )
                         .await;
                     waiting = Some((signup, browser));

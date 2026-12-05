@@ -1,0 +1,213 @@
+//! The outbox as the server works it off: what a server that was killed left being
+//! sent is sent when the next starts, a message the way asks to try later is tried
+//! again until it had its attempts, one refused is tried no more, and what rests in the
+//! outbox carries no secret in the clear.
+
+use std::time::Duration;
+
+use fvoci_model::{Invitation, new_id};
+use fvoci_store::testing::time_sql;
+use serde_json::json;
+
+use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
+use crate::email_revert::moved;
+use crate::fake_smtp::{FakeSmtp, Received};
+
+/// The outbox as `kind recipient outcome last_error attempts`, oldest first.
+async fn outbox(th: &TestServer) -> Vec<String> {
+    th.app
+        .store()
+        .texts_unchecked(
+            "SELECT concat_ws(' ', kind, recipient, coalesce(outcome, 'waits'), \
+             coalesce(last_error, '-'), attempts) FROM mail_outbox ORDER BY created_at, id",
+        )
+        .await
+        .expect("the outbox is read")
+}
+
+/// The outbox once it has `count` messages, each with its outcome.
+pub(crate) async fn settled(th: &TestServer, count: usize) -> Vec<String> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    loop {
+        let rows = outbox(th).await;
+        if rows.len() == count && rows.iter().all(|row| !row.contains(" waits ")) {
+            return rows;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the outbox settles: {rows:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn reset(th: &TestServer, email: &str) {
+    th.anonymous()
+        .post(
+            "/password-reset/request",
+            &json!({"email": email, "language": "en"}),
+        )
+        .await
+        .check_no_content();
+}
+
+/// The secret of every link in `message`: what follows its `#`.
+fn secrets(message: &Received) -> Vec<String> {
+    message
+        .decoded
+        .split_whitespace()
+        .filter(|word| word.starts_with("http"))
+        .filter_map(|link| link.split_once('#'))
+        .map(|(_, secret)| secret.trim_end_matches(['"', '>', ')']).to_owned())
+        .filter(|secret| secret.len() >= 16)
+        .collect()
+}
+
+/// Asserts that no row of the outbox holds `secret` in any column.
+async fn kept_sealed(th: &TestServer, secret: &str) {
+    let rows = th
+        .app
+        .store()
+        .texts_unchecked("SELECT m::text FROM mail_outbox m")
+        .await
+        .expect("the outbox is read");
+    assert!(!rows.is_empty(), "the outbox keeps the messages");
+    for row in rows {
+        assert!(!row.contains(secret), "a secret in the clear: {row}");
+    }
+}
+
+/// A message leased by a server that was killed while it sent it is sent by the next
+/// server as it starts: not before, as its lease keeps it from every other claim.
+#[tokio::test]
+async fn what_a_killed_server_was_sending_is_sent_when_the_next_starts() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let user = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let now = fvoci_server::auth::now_millis();
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
+             not_before, attempts, leased_until) VALUES ('{}', 'password_reset', 0, '{}', \
+             '{}', '{{\"language\":\"en\"}}', {now}, {now}, 1, {lease})",
+            new_id(),
+            user.email,
+            user.id,
+            now = time_sql(now),
+            lease = time_sql(now + 3_600_000),
+        ))
+        .await
+        .expect("left as a killed server leaves it");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(smtp.attempts(), 0, "a leased message is not claimed again");
+
+    let th = th.killed_and_started_again(async |_| {}).await;
+    let messages = smtp.received(1).await;
+    assert_eq!(messages[0].recipient, "user1@sample.com");
+    assert_eq!(
+        settled(&th, 1).await,
+        ["password_reset user1@sample.com sent - 2"]
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// A message the way asks to try later is tried again after its backoff until it had
+/// its attempts, and given up then; one refused for good is tried once.
+#[tokio::test]
+async fn a_deferred_message_is_tried_until_its_attempts_and_a_refused_one_once() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| {
+            config.smtp.mail_attempts = 2;
+            config.smtp.mail_reset_per_account_hour = 5;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    smtp.fail_next(1);
+    reset(&th, "user1@sample.com").await;
+    smtp.received(1).await;
+    smtp.fail_next(2);
+    reset(&th, "user2@sample.com").await;
+    settled(&th, 2).await;
+    smtp.reject_next(1);
+    reset(&th, "user1@sample.com").await;
+    assert_eq!(
+        settled(&th, 3).await,
+        [
+            "password_reset user1@sample.com sent deferred 2",
+            "password_reset user2@sample.com given_up deferred 2",
+            "password_reset user1@sample.com refused refused 1",
+        ]
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(smtp.attempts(), 5, "nothing is tried after its outcome");
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// No secret is kept in the clear: a reset's link is made as it is sent, a member's
+/// invitation and the link back of a changed address are kept sealed.
+#[tokio::test]
+async fn the_outbox_keeps_no_secret_in_the_clear() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    reset(&th, "user2@sample.com").await;
+    let mailed = smtp.received(1).await;
+    let reset_secrets = secrets(&mailed[0]);
+    assert_eq!(reset_secrets.len(), 1, "{:?}", mailed[0].decoded);
+    kept_sealed(&th, &reset_secrets[0]).await;
+
+    let path = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let link: Invitation = th
+        .client
+        .post(&path, &json!({"role": "member"}))
+        .await
+        .created_json();
+    let token = link.token.expect("a new link has its token");
+    smtp.hold("@held.test");
+    th.client
+        .post(
+            &format!("{path}/mail"),
+            &json!({"token": token, "recipients": ["new@held.test"]}),
+        )
+        .await
+        .check_no_content();
+    smtp.attempted(2).await;
+    kept_sealed(&th, &token).await;
+    smtp.release();
+    let mailed = smtp.received(2).await;
+    assert!(
+        mailed[1].decoded.contains(&token),
+        "the member's link is the one sent"
+    );
+
+    let back = moved(&th, &smtp, &th.client, "moved@example.test").await;
+    kept_sealed(&th, &back).await;
+    for message in smtp.messages().await {
+        for secret in secrets(&message) {
+            kept_sealed(&th, &secret).await;
+        }
+    }
+    th.teardown().await;
+    smtp.stop().await;
+}

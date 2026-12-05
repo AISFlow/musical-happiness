@@ -318,7 +318,7 @@ async fn held_by_a_registration(th: &TestServer, username: &str, email: &str) {
     };
     th.app
         .store()
-        .create_signup(&mut waiting, None, now, None)
+        .create_signup(&mut waiting, None, now, None, None)
         .await
         .expect("it waits");
 }

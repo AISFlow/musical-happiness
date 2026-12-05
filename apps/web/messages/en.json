@@ -1735,7 +1735,6 @@
   "mail_too_many_recipients": "Too many addresses for one sending. Nothing was sent; send to fewer at a time.",
   "mail_too_many_recipients_limit": "Send to at most {limit} addresses at a time. Nothing was sent.",
   "mail_hourly_limit": "As many invitation emails as may be sent this hour have been sent. Nothing was sent; try again in {minutes} min.",
-  "mail_queue_full": "Too much mail is waiting to be sent. Nothing was sent; try again later.",
   "audit_server": "The server",
   "audit_oidc_former_kept": "{actor} moved the sign-in provider; the previous one ({issuer}) is kept for linking",
   "audit_oidc_former_ended": "{actor} ended the linking period of the previous provider ({issuer}) early",

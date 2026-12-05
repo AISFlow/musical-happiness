@@ -47,7 +47,7 @@ async fn register_by(store: &Store, token_hash: &str, signup: &mut Signup) {
         .await
         .expect("the maker is found");
     let reserved = store
-        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter(), None)
+        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter(), None, None)
         .await
         .expect("registered");
     assert!(reserved.accepted().is_some(), "the link lets them register");

@@ -39,7 +39,7 @@ async fn moved(store: &Store, user_id: &str, email: &str, back: &str, now: i64) 
     let link = format!("to {email}");
     assert!(
         store
-            .ask_email_change(user_id, HASH, email, now)
+            .ask_email_change(user_id, HASH, email, now, None)
             .await
             .expect("asked"),
         "the account waits for {email}"
@@ -121,7 +121,7 @@ async fn a_link_gives_the_address_before_back_once_and_ends_what_was_the_account
     );
     assert!(
         store
-            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 1)
+            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 1, None)
             .await
             .expect("asked")
     );
@@ -236,7 +236,7 @@ async fn only_its_time_and_the_erasing_of_the_account_end_a_link() {
     );
     assert!(
         store
-            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 2)
+            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 2, None)
             .await
             .expect("asked")
     );
@@ -324,7 +324,7 @@ async fn while_a_link_stands_nobody_else_takes_its_address() {
 
     assert!(
         store
-            .ask_email_change(&bob.id, HASH, &held, t0 + 1)
+            .ask_email_change(&bob.id, HASH, &held, t0 + 1, None)
             .await
             .expect("asked")
     );
@@ -413,7 +413,7 @@ async fn an_address_somebody_else_has_clears_the_accounts_email_and_the_rest_is_
     moved(store, &ada.id, "ada@new.example.test", "back", T0).await;
     assert!(
         store
-            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 1)
+            .ask_email_change(&ada.id, HASH, "ada@third.example.test", T0 + 1, None)
             .await
             .expect("asked"),
         "pending change is stored"
@@ -797,7 +797,7 @@ async fn a_locked_password_proves_nothing_until_a_new_one_is_set() {
     );
     assert!(
         !store
-            .ask_email_change(&ada.id, HASH, "theirs@example.test", T0 + 2)
+            .ask_email_change(&ada.id, HASH, "theirs@example.test", T0 + 2, None)
             .await
             .expect("asked"),
         "no change of address"

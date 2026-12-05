@@ -4,7 +4,7 @@ use anyhow::bail;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-pub(super) const ENV_KEYS: [(&str, super::EnvKind); 14] = [
+pub(super) const ENV_KEYS: [(&str, super::EnvKind); 15] = [
     ("smtp_host", super::EnvKind::Text),
     ("smtp_port", super::EnvKind::Number),
     ("smtp_tls", super::EnvKind::Text),
@@ -12,9 +12,10 @@ pub(super) const ENV_KEYS: [(&str, super::EnvKind); 14] = [
     ("smtp_password", super::EnvKind::Text),
     ("mail_from", super::EnvKind::Text),
     ("mail_per_second", super::EnvKind::Number),
-    ("mail_reset_queue", super::EnvKind::Number),
+    ("mail_drain_concurrency", super::EnvKind::Number),
+    ("mail_attempts", super::EnvKind::Number),
+    ("mail_outbox_retention_days", super::EnvKind::Number),
     ("mail_reset_per_account_hour", super::EnvKind::Number),
-    ("mail_invitation_queue", super::EnvKind::Number),
     ("invitation_mail_recipients", super::EnvKind::Number),
     ("invitation_mail_per_hour", super::EnvKind::Number),
     ("invitation_mail_per_org_hour", super::EnvKind::Number),
@@ -56,14 +57,19 @@ pub struct SmtpSettings {
     pub mail_from: String,
     /// How many attempts to send all mail makes a second, recovery first; at least one.
     pub mail_per_second: u32,
-    /// The most recovery messages waiting or being delivered; more are dropped unseen.
-    pub mail_reset_queue: u32,
+    /// How many messages of the outbox are being sent at once: one is always left for
+    /// recovery, and among several organizations one of the others for the others; at
+    /// least three.
+    pub mail_drain_concurrency: u32,
+    /// The most attempts one message gets while the way asks for later, the backoff
+    /// between them growing fourfold from a second; at least one.
+    pub mail_attempts: u32,
+    /// How many days a message, and its address, is kept after its outcome; a message
+    /// that waited as long without one is given up.
+    pub mail_outbox_retention_days: u32,
     /// The most recovery messages one account is sent in an hour; more requests are
     /// answered as any other and send nothing.
     pub mail_reset_per_account_hour: u32,
-    /// The most invitation messages waiting or being delivered; more are refused (503).
-    /// Among several organizations, one holds at most half of what the others leave.
-    pub mail_invitation_queue: u32,
     /// The most recipients one invitation mail request names (400 beyond).
     pub invitation_mail_recipients: u32,
     /// The most invitation messages one workspace queues in an hour (429 beyond).
@@ -87,9 +93,10 @@ impl Default for SmtpSettings {
             smtp_password: String::new(),
             mail_from: String::new(),
             mail_per_second: 1,
-            mail_reset_queue: 200,
+            mail_drain_concurrency: 4,
+            mail_attempts: 8,
+            mail_outbox_retention_days: 7,
             mail_reset_per_account_hour: 3,
-            mail_invitation_queue: 200,
             invitation_mail_recipients: 20,
             invitation_mail_per_hour: 100,
             invitation_mail_per_org_hour: 300,
@@ -106,12 +113,16 @@ impl std::fmt::Debug for SmtpSettings {
             .field("smtp_tls", &self.smtp_tls)
             .field("mail_from", &self.mail_from)
             .field("mail_per_second", &self.mail_per_second)
-            .field("mail_reset_queue", &self.mail_reset_queue)
+            .field("mail_drain_concurrency", &self.mail_drain_concurrency)
+            .field("mail_attempts", &self.mail_attempts)
+            .field(
+                "mail_outbox_retention_days",
+                &self.mail_outbox_retention_days,
+            )
             .field(
                 "mail_reset_per_account_hour",
                 &self.mail_reset_per_account_hour,
             )
-            .field("mail_invitation_queue", &self.mail_invitation_queue)
             .field(
                 "invitation_mail_recipients",
                 &self.invitation_mail_recipients,
@@ -128,6 +139,16 @@ impl std::fmt::Debug for SmtpSettings {
             .finish_non_exhaustive()
     }
 }
+
+/// The fewest and the most messages the outbox sends at once (`mail_drain_concurrency`).
+const MOST_CONCURRENCY: (u32, u32) = (3, 64);
+
+/// The most attempts a message gets (`mail_attempts`): past twenty the backoff is an
+/// hour between each, for a day.
+const MOST_ATTEMPTS: u32 = 20;
+
+/// The longest a message is kept after its outcome (`mail_outbox_retention_days`).
+const MOST_RETENTION_DAYS: u32 = 90;
 
 pub(super) fn check_password_is_text(keys: &Map<String, Value>) -> anyhow::Result<()> {
     match keys.get("smtp_password") {
@@ -154,7 +175,11 @@ impl SmtpSettings {
         }
         for (key, value) in [
             ("mail_per_second", self.mail_per_second),
-            ("mail_reset_queue", self.mail_reset_queue),
+            ("mail_attempts", self.mail_attempts),
+            (
+                "mail_outbox_retention_days",
+                self.mail_outbox_retention_days,
+            ),
             (
                 "mail_reset_per_account_hour",
                 self.mail_reset_per_account_hour,
@@ -172,15 +197,21 @@ impl SmtpSettings {
                 bail!("{key} must be at least 1");
             }
         }
-        let recipients = self.invitation_mail_recipients;
-        if recipients > self.mail_invitation_queue / 2 {
+        if !(MOST_CONCURRENCY.0..=MOST_CONCURRENCY.1).contains(&self.mail_drain_concurrency) {
             bail!(
-                "mail_invitation_queue ({}) must be at least twice invitation_mail_recipients \
-                 ({recipients}): an organization of several holds half of what the others \
-                 leave, and half must hold a request",
-                self.mail_invitation_queue
+                "mail_drain_concurrency must be {} to {}: one sending is left for recovery, \
+                 and one for the other organizations",
+                MOST_CONCURRENCY.0,
+                MOST_CONCURRENCY.1
             );
         }
+        if self.mail_attempts > MOST_ATTEMPTS {
+            bail!("mail_attempts must be 1 to {MOST_ATTEMPTS}");
+        }
+        if self.mail_outbox_retention_days > MOST_RETENTION_DAYS {
+            bail!("mail_outbox_retention_days must be 1 to {MOST_RETENTION_DAYS}");
+        }
+        let recipients = self.invitation_mail_recipients;
         for (key, limit) in [
             ("invitation_mail_per_hour", self.invitation_mail_per_hour),
             (
@@ -249,10 +280,14 @@ mod tests {
     fn mail_limits_hold_a_whole_request_with_or_without_smtp() {
         for (key, value) in [
             ("mail_per_second", 0),
-            ("mail_reset_queue", 0),
+            ("mail_attempts", 0),
+            ("mail_attempts", 21),
+            ("mail_drain_concurrency", 2),
+            ("mail_drain_concurrency", 65),
+            ("mail_outbox_retention_days", 0),
+            ("mail_outbox_retention_days", 91),
             ("mail_reset_per_account_hour", 0),
             ("invitation_mail_recipients", 0),
-            ("mail_invitation_queue", 39),
             ("invitation_mail_per_hour", 19),
             ("invitation_mail_per_org_hour", 19),
             ("invitation_mail_per_org_hour", 99),
@@ -274,8 +309,9 @@ mod tests {
             "invitation_mail_recipients": 1,
             "invitation_mail_per_hour": 1,
             "invitation_mail_per_org_hour": 1,
-            "mail_invitation_queue": 2,
-            "mail_reset_queue": 1,
+            "mail_drain_concurrency": 3,
+            "mail_attempts": 1,
+            "mail_outbox_retention_days": 1,
             "mail_reset_per_account_hour": 1,
         });
         Configuration::parse(&fits.to_string(), |_| None)

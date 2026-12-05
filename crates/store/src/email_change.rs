@@ -5,7 +5,7 @@
 use fvoci_model::MailKind;
 
 use crate::db::{Id, LockRank, OptTime, RowLock, Scope, Time};
-use crate::mail_outbox::{self, MailDraft};
+use crate::mail_outbox::{self, MailDraft, NewMail};
 use crate::signups::{self, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS};
 use crate::{Store, StoreError, Taken, email_revert, password_reset};
 
@@ -35,6 +35,7 @@ impl Store {
     /// ([`Store::confirm_email_change`]), and nothing holds it until then. Says whether
     /// it does: not an account that is not in use, nor one whose password is no more
     /// `seen_password_hash`, the hash the request's password was checked against.
+    /// `mail`, the message of the link, is queued with the change, or neither is.
     ///
     /// # Errors
     ///
@@ -45,6 +46,7 @@ impl Store {
         seen_password_hash: &str,
         new_email: &str,
         now: i64,
+        mail: Option<&NewMail<'_>>,
     ) -> Result<bool, StoreError> {
         // As a reset credential: what ended goes first, in its own statement, before
         // the user's row is taken.
@@ -67,6 +69,9 @@ impl Store {
                 .push_bind(", ", Time(now.saturating_add(EMAIL_CHANGE_LIFETIME_MILLIS)))
                 .push(")");
             scope.execute(sql).await?;
+            if let Some(mail) = mail {
+                mail_outbox::insert_mail(scope, mail).await?;
+            }
             Ok(true)
         })
         .await

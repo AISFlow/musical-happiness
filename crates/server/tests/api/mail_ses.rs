@@ -92,10 +92,14 @@ async fn ses_answers_sort_the_attempts_by_status_and_name() {
         .init_basic()
         .await;
     let failed = |body: &str, class: &str| {
+        let outcome = match class {
+            "permanent" => "refused",
+            _ => "given_up",
+        };
         sample(
             body,
-            "fvoci_mail_failed_total",
-            &[("class", class), ("kind", "password_reset")],
+            "fvoci_mail_outcomes_total",
+            &[("kind", "password_reset"), ("outcome", outcome)],
         )
     };
 

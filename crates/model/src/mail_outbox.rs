@@ -4,14 +4,40 @@
 
 use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
-
 use crate::compliance::ParseComplianceValueError;
+
+/// Gives a closed set of words kept as text its `ALL`, its `as_str` and its `FromStr`.
+macro_rules! words {
+    ($name:ident, $what:literal, $($variant:ident => $word:literal),+ $(,)?) => {
+        impl $name {
+            /// Every value, in the order the metrics list them.
+            pub const ALL: [Self; [$($word),+].len()] = [$(Self::$variant),+];
+
+            /// How the store, the logs and the metrics spell it.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $word,)+
+                }
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = ParseComplianceValueError;
+
+            fn from_str(s: &str) -> Result<Self, Self::Err> {
+                Self::ALL
+                    .into_iter()
+                    .find(|each| each.as_str() == s)
+                    .ok_or_else(|| ParseComplianceValueError::new($what, s))
+            }
+        }
+    };
+}
 
 /// What a message is: it decides how the message is written when its turn comes, its
 /// lane, and the counters it is counted under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MailKind {
     /// A link that sets a new password.
     PasswordReset,
@@ -45,6 +71,14 @@ pub enum MailLane {
     Notices,
 }
 
+words!(
+    MailLane,
+    "mail lane",
+    Recovery => "recovery",
+    Invitations => "invitation",
+    Notices => "notice",
+);
+
 impl MailLane {
     /// The number the store keeps the lane as, which orders the lanes.
     #[must_use]
@@ -57,34 +91,20 @@ impl MailLane {
     }
 }
 
+words!(
+    MailKind,
+    "mail kind",
+    PasswordReset => "password_reset",
+    EmailVerification => "email_verification",
+    EmailChange => "email_change",
+    EmailChanged => "email_changed",
+    EmailReverted => "email_reverted",
+    Invitation => "invitation",
+    DueReminder => "due_reminder",
+    PrivacyNotice => "privacy_notice",
+);
+
 impl MailKind {
-    /// Every kind, in the order the metrics list them.
-    pub const ALL: [Self; 8] = [
-        Self::PasswordReset,
-        Self::EmailVerification,
-        Self::EmailChange,
-        Self::EmailChanged,
-        Self::EmailReverted,
-        Self::Invitation,
-        Self::DueReminder,
-        Self::PrivacyNotice,
-    ];
-
-    /// Canonical storage, wire and label spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::PasswordReset => "password_reset",
-            Self::EmailVerification => "email_verification",
-            Self::EmailChange => "email_change",
-            Self::EmailChanged => "email_changed",
-            Self::EmailReverted => "email_reverted",
-            Self::Invitation => "invitation",
-            Self::DueReminder => "due_reminder",
-            Self::PrivacyNotice => "privacy_notice",
-        }
-    }
-
     /// The lane a message of this kind waits in.
     #[must_use]
     pub const fn lane(self) -> MailLane {
@@ -107,20 +127,8 @@ impl MailKind {
     }
 }
 
-impl FromStr for MailKind {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == s)
-            .ok_or_else(|| ParseComplianceValueError::new("mail kind", s))
-    }
-}
-
 /// What finally became of a message, written once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MailOutcome {
     /// The way of sending took it.
     Sent,
@@ -135,44 +143,19 @@ pub enum MailOutcome {
     Withdrawn,
 }
 
-impl MailOutcome {
-    /// Every outcome, in the order the metrics list them.
-    pub const ALL: [Self; 5] = [
-        Self::Sent,
-        Self::Refused,
-        Self::Suppressed,
-        Self::GivenUp,
-        Self::Withdrawn,
-    ];
-
-    /// Canonical storage, wire and label spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Sent => "sent",
-            Self::Refused => "refused",
-            Self::Suppressed => "suppressed",
-            Self::GivenUp => "given_up",
-            Self::Withdrawn => "withdrawn",
-        }
-    }
-}
-
-impl FromStr for MailOutcome {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|outcome| outcome.as_str() == s)
-            .ok_or_else(|| ParseComplianceValueError::new("mail outcome", s))
-    }
-}
+words!(
+    MailOutcome,
+    "mail outcome",
+    Sent => "sent",
+    Refused => "refused",
+    Suppressed => "suppressed",
+    GivenUp => "given_up",
+    Withdrawn => "withdrawn",
+);
 
 /// Why the last attempt at a message did not send it: kept with the message, without a
 /// reply of the way, an address or any part of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MailError {
     /// The way asked for later, or did not answer in time.
     Deferred,
@@ -187,39 +170,15 @@ pub enum MailError {
     Failed,
 }
 
-impl MailError {
-    /// Every class.
-    pub const ALL: [Self; 5] = [
-        Self::Deferred,
-        Self::WayClosed,
-        Self::Refused,
-        Self::Unreadable,
-        Self::Failed,
-    ];
-
-    /// Canonical storage spelling.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Deferred => "deferred",
-            Self::WayClosed => "way_closed",
-            Self::Refused => "refused",
-            Self::Unreadable => "unreadable",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-impl FromStr for MailError {
-    type Err = ParseComplianceValueError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|class| class.as_str() == s)
-            .ok_or_else(|| ParseComplianceValueError::new("mail error class", s))
-    }
-}
+words!(
+    MailError,
+    "mail error class",
+    Deferred => "deferred",
+    WayClosed => "way_closed",
+    Refused => "refused",
+    Unreadable => "unreadable",
+    Failed => "failed",
+);
 
 #[cfg(test)]
 mod tests {

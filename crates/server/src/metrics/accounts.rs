@@ -67,20 +67,17 @@ impl LoginOutcome {
 /// Why a password recovery message was not sent although its request was answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResetMailDrop {
-    /// `mail_reset_queue` messages were already waiting or being delivered.
-    QueueFull,
     /// The email address reached `mail_reset_per_account_hour` requests within the hour
     /// (counted before account lookup so metrics do not distinguish absent addresses).
     AccountLimit,
 }
 
 impl ResetMailDrop {
-    const ALL: [Self; 2] = [Self::QueueFull, Self::AccountLimit];
+    const ALL: [Self; 1] = [Self::AccountLimit];
 
     /// The value of the `reason` label.
     fn as_str(self) -> &'static str {
         match self {
-            Self::QueueFull => "queue_full",
             Self::AccountLimit => "account_limit",
         }
     }
@@ -88,8 +85,7 @@ impl ResetMailDrop {
     /// The reason's place in [`ResetMailDrop::ALL`].
     fn index(self) -> usize {
         match self {
-            Self::QueueFull => 0,
-            Self::AccountLimit => 1,
+            Self::AccountLimit => 0,
         }
     }
 }
@@ -101,7 +97,7 @@ pub(super) struct AccountMetrics {
     logins: [IntCounter; 6],
     registrations: IntCounter,
     /// The counter of each reason, in the order of [`ResetMailDrop::ALL`].
-    reset_mail_dropped: [IntCounter; 2],
+    reset_mail_dropped: [IntCounter; 1],
     sessions_live: IntGauge,
     /// The scrapes' reads of the live sessions.
     sessions_read: ScrapeRead,
@@ -144,8 +140,7 @@ impl AccountMetrics {
             Opts::new(
                 "password_reset_mail_dropped_total",
                 "How many password recovery requests were dropped before lookup, by \
-                 reason: queue_full (mail_reset_queue messages were already waiting or \
-                 being delivered), account_limit (the email address reached \
+                 reason: account_limit (the email address reached \
                  mail_reset_per_account_hour requests within the hour, counted for \
                  existing, passwordless and absent addresses alike). The request was \
                  answered as any other, and nothing was locked.",

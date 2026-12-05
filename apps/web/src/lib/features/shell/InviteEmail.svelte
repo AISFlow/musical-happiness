@@ -41,8 +41,6 @@
         return m.mail_hourly_limit({
           minutes: Math.max(1, Math.ceil((error.retryAfter ?? 0) / 60)),
         });
-      case 'mail_queue_full':
-        return m.mail_queue_full();
     }
     return error.refusalAt('/recipients') ? m.mail_addresses_invalid() : m.people_failed();
   }

@@ -1,6 +1,7 @@
 //! What became of each yearly privacy notice (PIPA Article 20-2), as its claim keeps it:
-//! one the mail server took or refused for good is sent no more that year, and one given
-//! up, or lost with a server that stopped, is sent again a day after its claim. And what
+//! one the mail server took or refused for good is sent no more that year, one given up
+//! is claimed again by the next sweep, and one a killed server left is sent by the next
+//! server, once. And what
 //! the notice says of who the account's data came from: the organization of the link
 //! mailed to the address, as it was named then.
 
@@ -103,16 +104,17 @@ async fn a_refused_notice_is_not_sent_again_that_year() {
     smtp.stop().await;
 }
 
-/// A notice the mail server deferred at every attempt is given up and its claim waits:
-/// a sweep within the day sends nothing, and one a day after the claim sends it again,
-/// which is then written as delivered. The deferrals in a row hold the queue's mail
-/// back a minute; a recovery message, which they do not hold, taken lets it go again.
+/// A notice the mail server deferred at every attempt is given up and its claim waits
+/// for the next sweep, which sends it again, and it is then written as delivered. The
+/// deferrals in a row hold the notices back a minute; a recovery message, which they do
+/// not hold, taken lets them go again.
 #[tokio::test]
-async fn a_notice_given_up_is_sent_again_a_day_after_its_claim() {
+async fn a_notice_given_up_is_claimed_again_by_the_next_sweep() {
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .smtp(smtp.settings())
         .configure(no_provision)
+        .configure(|config| config.smtp.mail_attempts = 3)
         .start()
         .await
         .init_basic()
@@ -126,8 +128,10 @@ async fn a_notice_given_up_is_sent_again_a_day_after_its_claim() {
         .await
         .expect("a sweep");
     assert_eq!(swept.queued, 1, "{swept:?}");
-    smtp.attempted(3).await;
-    assert!(th.app.finish_background(Duration::from_secs(20)).await);
+    assert_eq!(
+        crate::mail_outbox::settled(&th, 1).await,
+        ["privacy_notice user1@sample.com given_up deferred 3"]
+    );
     assert!(smtp.messages().await.is_empty());
     assert_eq!(outcomes(&th).await, ["user1|waiting"]);
     th.anonymous()
@@ -139,21 +143,16 @@ async fn a_notice_given_up_is_sent_again_a_day_after_its_claim() {
         .check_no_content();
     smtp.received(1).await;
 
-    let soon = th
+    // The next sweep, as late as the outbox lets its message leave at once.
+    let next = th
         .app
-        .send_privacy_notices(at + DAY - HOUR, None)
+        .send_privacy_notices(sweep_time(), None)
         .await
         .expect("a sweep");
-    assert_eq!(soon.queued, 0, "the claim waits a day: {soon:?}");
-    let next_day = th
-        .app
-        .send_privacy_notices(at + DAY, None)
-        .await
-        .expect("a sweep");
-    assert_eq!(next_day.queued, 1, "{next_day:?}");
+    assert_eq!(next.queued, 1, "{next:?}");
     let messages = smtp.received(2).await;
     assert_eq!(messages[1].recipient, "user1@sample.com");
-    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    crate::mail_outbox::settled(&th, 3).await;
     assert_eq!(outcomes(&th).await, ["user1|delivered"]);
     th.teardown().await;
     smtp.stop().await;
@@ -209,11 +208,11 @@ async fn an_outcome_that_fails_to_be_written_is_written_again() {
     smtp.stop().await;
 }
 
-/// The claims a server wrote before it stopped, with no message sent: the server
-/// started again sends the one claimed more than a day before, and leaves the one
-/// claimed an hour before to wait.
+/// What a server that was killed left of the notices: the notice it was sending, whose
+/// message is in the outbox, is sent by the next server and not claimed again; one whose
+/// message ended unsent is claimed again by the next server's sweep. Each goes once.
 #[tokio::test]
-async fn a_notice_lost_with_a_stopped_server_is_sent_a_day_after_its_claim() {
+async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .smtp(smtp.settings())
@@ -223,38 +222,47 @@ async fn a_notice_lost_with_a_stopped_server_is_sent_a_day_after_its_claim() {
         .await
         .init_basic()
         .await;
-    th.app
-        .store()
+    let store = th.app.store();
+    store
         .execute_unchecked("UPDATE users SET created_at = created_at - INTERVAL '400 days'")
         .await
         .expect("the accounts are made older");
-    for (username, ago) in [("user1", "25 hours"), ("user2", "1 hour")] {
-        th.app
-            .store()
+    for username in ["user1", "user2"] {
+        store
             .execute_unchecked(&format!(
                 "INSERT INTO user_privacy_notice_log (id, user_id, notice_year, claimed_at) \
-                 SELECT '{id}', id, \
-                 extract(year FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC'), \
-                 CURRENT_TIMESTAMP - INTERVAL '{ago}' FROM users WHERE username = '{username}'",
+                 SELECT '{id}', id, {YEAR_NOW}, CURRENT_TIMESTAMP - INTERVAL '1 hour' \
+                 FROM users WHERE username = '{username}'",
                 id = fvoci_model::new_id(),
             ))
             .await
-            .expect("the claim the stopped server wrote");
+            .expect("the claim the killed server wrote");
     }
+    store
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, payload, \
+             created_at, not_before, attempts, leased_until) SELECT '{id}', 'privacy_notice', \
+             2, email, id, {YEAR_NOW}, '{{}}', now(), now(), 1, now() + INTERVAL '1 hour' \
+             FROM users WHERE username = 'user1'",
+            id = fvoci_model::new_id(),
+        ))
+        .await
+        .expect("the message it was sending");
 
     let th = th.killed_and_started_again(async |_| {}).await;
-    let messages = smtp.received(1).await;
-    assert_eq!(messages[0].recipient, "user1@sample.com");
-    assert!(th.app.finish_background(Duration::from_secs(10)).await);
-    assert_eq!(
-        smtp.messages().await.len(),
-        1,
-        "the claim an hour old waits"
-    );
-    assert_eq!(outcomes(&th).await, ["user1|delivered", "user2|waiting"]);
+    let messages = smtp.received(2).await;
+    let mut recipients: Vec<&str> = messages.iter().map(|m| m.recipient.as_str()).collect();
+    recipients.sort_unstable();
+    assert_eq!(recipients, ["user1@sample.com", "user2@sample.com"]);
+    crate::mail_outbox::settled(&th, 2).await;
+    assert_eq!(smtp.messages().await.len(), 2, "each goes once");
+    assert_eq!(outcomes(&th).await, ["user1|delivered", "user2|delivered"]);
     th.teardown().await;
     smtp.stop().await;
 }
+
+/// The calendar year (UTC) now, as SQL.
+const YEAR_NOW: &str = "extract(year FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::int";
 
 /// Without word of what was given to third parties the notice is not sent: the
 /// operator's command is refused, and the server sends none by itself.

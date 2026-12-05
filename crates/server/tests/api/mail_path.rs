@@ -29,15 +29,15 @@ async fn close_the_way_with_a_reset(th: &TestServer) -> String {
 /// No message of either kind was given up.
 pub(crate) fn assert_nothing_given_up(body: &str) {
     for kind in ["password_reset", "invitation"] {
-        for class in ["permanent", "temporary"] {
+        for outcome in ["refused", "given_up"] {
             assert_eq!(
                 sample(
                     body,
-                    "fvoci_mail_failed_total",
-                    &[("class", class), ("kind", kind)]
+                    "fvoci_mail_outcomes_total",
+                    &[("kind", kind), ("outcome", outcome)]
                 ),
                 Some(0.0),
-                "{kind} {class}: a closed way gives no message up at once"
+                "{kind} {outcome}: a closed way gives no message up at once"
             );
         }
     }

@@ -175,12 +175,14 @@ async fn the_link_of_a_message_given_up_is_revoked_and_may_be_mailed_again() {
     smtp.fail_next(3);
     let th = Setup::native()
         .smtp(smtp.settings())
+        .configure(|config| config.smtp.mail_attempts = 3)
         .start()
         .await
         .init_basic()
         .await;
     let parent = guest_link(&th).await;
     mail(&th, &parent, &["later@example.test"]).await;
+    crate::mail_outbox::settled(&th, 1).await;
     assert!(th.app.finish_background(Duration::from_secs(20)).await);
     assert_eq!(smtp.attempts(), 3);
     assert!(smtp.messages().await.is_empty());

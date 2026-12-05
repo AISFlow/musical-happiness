@@ -5,6 +5,7 @@
 
 use std::time::Duration;
 
+use fvoci_server::app::NOTICES_WAITING_MOST;
 use fvoci_server::config::Configuration;
 use serde_json::{Value, json};
 
@@ -188,11 +189,11 @@ async fn the_operator_sends_the_yearly_notice_once() {
     smtp.stop().await;
 }
 
-/// A queue with no room left stops the sweep where it is, which says so: it read not
-/// every account, and the next goes on from there once the queue has room again.
+/// An outbox with no room left for notices stops the sweep where it is, which says so:
+/// it read not every account, and the next goes on from there once there is room.
 #[cfg(unix)]
 #[tokio::test]
-async fn a_full_queue_stops_the_sweep_where_it_is() {
+async fn a_full_outbox_stops_the_sweep_where_it_is() {
     use crate::admin::socket::{socket_path, socket_request};
 
     async fn send(socket: &std::path::Path, after: &Value) -> Value {
@@ -207,17 +208,39 @@ async fn a_full_queue_stops_the_sweep_where_it_is() {
     let th = Setup::native()
         .smtp(smtp.settings())
         .configure(no_provision)
-        // Two places: the notices take what is beyond half of them, one at a time.
-        .configure(|config| {
-            config.smtp.mail_invitation_queue = 2;
-            config.smtp.invitation_mail_recipients = 1;
-        })
         .admin_socket(&socket)
         .start()
         .await
         .init_basic()
         .await;
     age_the_accounts(&th).await;
+    // The outbox has room for one notice more: the others wait, leased, for years far
+    // ahead.
+    let user = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let waiting: Vec<String> = (3000..3000 + NOTICES_WAITING_MOST - 1)
+        .map(|year| {
+            format!(
+                "('{}', 'privacy_notice', 2, 'filler@sample.com', '{}', {year}, '{{}}', \
+                 now(), now(), now() + interval '1 hour')",
+                fvoci_model::new_id(),
+                user.id
+            )
+        })
+        .collect();
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, \
+             payload, created_at, not_before, leased_until) VALUES {}",
+            waiting.join(", ")
+        ))
+        .await
+        .expect("the outbox is filled");
     smtp.hold("sample.com");
     socket_opened(&socket).await;
 

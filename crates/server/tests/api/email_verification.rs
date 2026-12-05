@@ -270,6 +270,7 @@ async fn a_link_confirms_for_a_day_and_two_at_once_confirm_once() {
             .renew_signup_link(&signup.id, &digest, now - SIGNUP_LINK_LIFETIME_MILLIS - 1)
             .await
             .expect("renewed")
+            .is_some()
     );
     let ended = complete_elsewhere(&th, &token, SIGNUP_PASSWORD).await;
     ended.check_status(StatusCode::BAD_REQUEST);
@@ -280,6 +281,7 @@ async fn a_link_confirms_for_a_day_and_two_at_once_confirm_once() {
             .renew_signup_link(&signup.id, &digest, now)
             .await
             .expect("renewed")
+            .is_some()
     );
     let body = json!({"token": token, "password": SIGNUP_PASSWORD});
     let (one, two) = (th.anonymous(), th.anonymous());

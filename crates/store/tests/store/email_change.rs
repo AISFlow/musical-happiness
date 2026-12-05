@@ -38,7 +38,7 @@ async fn email_of(store: &Store, user_id: &str) -> String {
 async fn waiting(store: &Store, user: &User, email: &str, digest: &str, now: i64) {
     assert!(
         store
-            .ask_email_change(&user.id, HASH, email, now)
+            .ask_email_change(&user.id, HASH, email, now, None)
             .await
             .expect("asked"),
         "the account waits for {email}"
@@ -59,7 +59,7 @@ async fn a_change_is_made_by_its_link_once_and_takes_the_reset_credentials() {
     let ada = account(store, "ada").await;
     assert!(
         !store
-            .ask_email_change(&ada.id, "another hash", "new@example.test", T0)
+            .ask_email_change(&ada.id, "another hash", "new@example.test", T0, None)
             .await
             .expect("asked"),
         "not under a password that is the account's no more"
@@ -414,7 +414,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
 
     assert!(
         store
-            .ask_email_change(&ada.id, "second", "two@example.test", T0)
+            .ask_email_change(&ada.id, "second", "two@example.test", T0, None)
             .await
             .expect("asked")
     );
@@ -435,7 +435,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
 
     assert!(
         store
-            .ask_email_change(&ada.id, "third", "three@example.test", T0)
+            .ask_email_change(&ada.id, "third", "three@example.test", T0, None)
             .await
             .expect("asked")
     );
@@ -448,7 +448,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     // An account that is not in use neither waits nor is given a link, nor changed.
     assert!(
         store
-            .ask_email_change(&ada.id, "fourth", "four@example.test", T0)
+            .ask_email_change(&ada.id, "fourth", "four@example.test", T0, None)
             .await
             .expect("asked")
             && store
@@ -465,7 +465,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     .expect("put out of use");
     assert!(
         !store
-            .ask_email_change(&ada.id, "fourth", "five@example.test", T0 + 1)
+            .ask_email_change(&ada.id, "fourth", "five@example.test", T0 + 1, None)
             .await
             .expect("asked")
     );

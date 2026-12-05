@@ -1735,7 +1735,6 @@
   "mail_too_many_recipients": "한 번에 보낼 수 있는 주소보다 많습니다. 아무것도 보내지 않았습니다. 나눠서 보내세요.",
   "mail_too_many_recipients_limit": "한 번에 {limit}개 주소까지 보낼 수 있습니다. 아무것도 보내지 않았습니다.",
   "mail_hourly_limit": "이번 한 시간에 보낼 수 있는 초대 메일을 다 보냈습니다. 아무것도 보내지 않았습니다. {minutes}분 뒤에 다시 보내세요.",
-  "mail_queue_full": "보낼 메일이 너무 많이 밀려 있습니다. 아무것도 보내지 않았습니다. 잠시 뒤에 다시 보내세요.",
   "audit_server": "서버",
   "audit_oidc_former_kept": "{actor} 님이 로그인 공급자를 옮겨, 옛 공급자({issuer})가 연결용으로 남았습니다",
   "audit_oidc_former_ended": "{actor} 님이 옛 공급자({issuer})의 연결용 기간을 일찍 끝냈습니다",
