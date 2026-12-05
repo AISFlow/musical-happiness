@@ -25625,7 +25625,7 @@
         ]
       },
       "post": {
-        "description": "Makes a rule: when its `trigger` happens to a card of the board, if every one of its\n`conditions` holds of the card, it runs its `actions` in order, in the transaction\nof the write. Each part is one of a closed set; a part that names a property, an\noption or a value the board does not have is refused (400) at the member at fault.\nA rule has at most 10 conditions and 10 actions; a board has at most 50 rules; one\nwrite runs at most 25 actions of all its rules. The admin who makes it owns it: it\nruns with their rights, and pauses once they may no longer manage the board's\nautomations. What a rule writes is its own doing, never a person's, and fires no\nrule. For the board's admins (403 for anybody else).",
+        "description": "Makes a rule: when its `trigger` happens to a card of the board, if every one of its\n`conditions` holds of the card, it runs its `actions` in order, in the transaction\nof the write. Each part is one of a closed set; a part that names a property, an\noption or a value the board does not have is refused (400) at the member at fault.\nA rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the\nrules run at most 25 actions on each card of a write. The admin who makes it owns it: it\nruns with their rights, and pauses once they may no longer manage the board's\nautomations. What a rule writes is its own doing, never a person's, and fires no\nrule. For the board's admins (403 for anybody else).",
         "operationId": "createBoardAutomation",
         "parameters": [
           {

@@ -2,7 +2,7 @@
 //! would do, read in one snapshot that writes nothing.
 
 use fvoci_model::{
-    AUTOMATION_ACTIONS_PER_WRITE, AutomationDryRun, AutomationDryRunRequest, AutomationEvent,
+    AUTOMATION_ACTIONS_PER_CARD, AutomationDryRun, AutomationDryRunRequest, AutomationEvent,
     AutomationRunReason, Block, BlockFields, BlockType, CARD_VALUES_FIELD, Container,
     ContainerKind, DryRunRule, DryRunVerdict, JsonMap,
 };
@@ -99,7 +99,7 @@ impl Asking<'_> {
         mut owners: Owners,
     ) -> Result<Vec<DryRunRule>, StoreError> {
         let mut current = self.after.clone();
-        let mut budget = AUTOMATION_ACTIONS_PER_WRITE;
+        let mut budget = AUTOMATION_ACTIONS_PER_CARD;
         let mut rules = Vec::with_capacity(rows.len());
         for row in rows {
             // A rule that cannot be read pauses where it would run.

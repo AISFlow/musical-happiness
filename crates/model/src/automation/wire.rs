@@ -147,8 +147,8 @@ pub enum AutomationEffect {
 pub enum AutomationRunOutcome {
     /// It did what its effects say.
     Applied,
-    /// It did nothing: the write's actions were spent by the rules before it
-    /// ([`super::AUTOMATION_ACTIONS_PER_WRITE`]), or it would have completed a card
+    /// It did nothing: the card's actions were spent by the rules before it
+    /// ([`super::AUTOMATION_ACTIONS_PER_CARD`]), or it would have completed a card
     /// that repeats, which only a person does.
     Skipped,
     /// It did nothing and paused ([`AutomationPause`]).
@@ -187,8 +187,8 @@ pub enum AutomationRunReason {
     OwnerLostAccess,
     /// A property, an option or a person it names is gone from the board: it paused.
     StaleSettings,
-    /// The actions of the write were spent by the rules before it
-    /// ([`super::AUTOMATION_ACTIONS_PER_WRITE`]): it was skipped.
+    /// The actions the write may run on the card were spent by the rules before it
+    /// ([`super::AUTOMATION_ACTIONS_PER_CARD`]): it was skipped.
     ActionCap,
     /// It would complete a card that repeats, which only a person does: it was skipped.
     CompletesRepeating,
@@ -282,7 +282,7 @@ pub enum DryRunVerdict {
     NotTriggered,
     /// A condition does not hold.
     ConditionsUnmet,
-    /// The write's actions would be spent by the rules before it.
+    /// The actions of the card would be spent by the rules before it.
     ActionCap,
     /// It would complete a card that repeats, which only a person does.
     CompletesRepeating,

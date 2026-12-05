@@ -35,9 +35,10 @@ pub const AUTOMATION_CONDITIONS_MAX: usize = 10;
 /// The most actions of a rule.
 pub const AUTOMATION_ACTIONS_MAX: usize = 10;
 
-/// The most actions one write runs, of all the rules it fires together, in their
-/// order: the rules past it are skipped and their runs say so.
-pub const AUTOMATION_ACTIONS_PER_WRITE: usize = 25;
+/// The most actions the rules run on one card in one write, of all the rules it fires
+/// on the card, in their order: the rules past it are skipped and their runs say so.
+/// Each card of a write that changes many has its own: the rules run on every card.
+pub const AUTOMATION_ACTIONS_PER_CARD: usize = 25;
 
 /// The most characters of a rule's name.
 pub const AUTOMATION_NAME_MAX_CHARS: usize = 100;

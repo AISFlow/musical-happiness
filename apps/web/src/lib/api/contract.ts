@@ -3624,8 +3624,8 @@ export interface paths {
          *     `conditions` holds of the card, it runs its `actions` in order, in the transaction
          *     of the write. Each part is one of a closed set; a part that names a property, an
          *     option or a value the board does not have is refused (400) at the member at fault.
-         *     A rule has at most 10 conditions and 10 actions; a board has at most 50 rules; one
-         *     write runs at most 25 actions of all its rules. The admin who makes it owns it: it
+         *     A rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the
+         *     rules run at most 25 actions on each card of a write. The admin who makes it owns it: it
          *     runs with their rights, and pauses once they may no longer manage the board's
          *     automations. What a rule writes is its own doing, never a person's, and fires no
          *     rule. For the board's admins (403 for anybody else).

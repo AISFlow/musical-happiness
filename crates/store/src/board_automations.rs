@@ -13,8 +13,8 @@
 //! pauses where they are gone, and where what it names is gone from the board.
 //!
 //! Limits: [`AUTOMATIONS_PER_BOARD`] rules a board, [`fvoci_model::AUTOMATION_ACTIONS_MAX`]
-//! actions a rule, [`fvoci_model::AUTOMATION_ACTIONS_PER_WRITE`] actions one write runs of
-//! all its rules, [`fvoci_model::AUTOMATION_RUNS_KEPT`] lines of the log a rule.
+//! actions a rule, [`fvoci_model::AUTOMATION_ACTIONS_PER_CARD`] actions the rules run on
+//! a card in one write, [`fvoci_model::AUTOMATION_RUNS_KEPT`] lines of the log a rule.
 
 use fvoci_model::{
     AUTOMATIONS_PER_BOARD, Automation, AutomationPatch, AutomationRun, AutomationSettings,

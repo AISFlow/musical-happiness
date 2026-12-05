@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fvoci_model::{
-    AUTOMATION_ACTIONS_PER_WRITE, Automation, AutomationEffect, AutomationEvent, AutomationPause,
+    AUTOMATION_ACTIONS_PER_CARD, Automation, AutomationEffect, AutomationEvent, AutomationPause,
     AutomationPlan, AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, new_id,
 };
 
@@ -44,8 +44,9 @@ enum RuleState {
 
 /// One settling of what a write left the rules.
 pub(super) struct Run {
-    /// How many actions the rules may still run.
-    budget: usize,
+    /// How many actions the rules may still run on each card they ran on; a card they
+    /// have not run on has [`AUTOMATION_ACTIONS_PER_CARD`].
+    budgets: HashMap<String, usize>,
     now: i64,
     /// The boards read, `None` for one that has no rule that runs.
     boards: HashMap<String, Option<Board>>,
@@ -56,7 +57,7 @@ pub(super) struct Run {
 impl Run {
     pub(super) fn new(gate: AutomationGate, now: i64) -> Self {
         Self {
-            budget: AUTOMATION_ACTIONS_PER_WRITE,
+            budgets: HashMap::new(),
             now,
             boards: HashMap::new(),
             owners: Owners::new(Some(gate)),
@@ -147,7 +148,7 @@ impl Run {
                     after: &after,
                     fired_by: Some(fired_by),
                     current: &current,
-                    budget: self.budget,
+                    budget: self.budget(&after.id),
                     now: self.now,
                 };
                 decide(scope, &mut self.owners, &automation, &ask).await?
@@ -196,7 +197,8 @@ impl Run {
                 Ok(Acted::Nothing)
             }
             Decision::Fires(plan) => {
-                self.budget -= automation.settings.actions.len();
+                let left = self.budget(&card.id) - automation.settings.actions.len();
+                self.budgets.insert(card.id.clone(), left);
                 let run_id = new_id();
                 let wrote = self.apply(scope, automation, card, &plan).await?;
                 let effects: &[AutomationEffect] = &plan.effects;
@@ -205,6 +207,14 @@ impl Run {
                 Ok(if wrote { Acted::Wrote } else { Acted::Nothing })
             }
         }
+    }
+
+    /// How many actions the rules may still run on the card `card_id`.
+    fn budget(&self, card_id: &str) -> usize {
+        self.budgets
+            .get(card_id)
+            .copied()
+            .unwrap_or(AUTOMATION_ACTIONS_PER_CARD)
     }
 
     /// Writes what `plan` does to `card` as `automation`'s doing; whether it changed
