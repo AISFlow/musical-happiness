@@ -1,6 +1,8 @@
 //! What the server runs besides its answers: the work that goes on after a response,
 //! the places of the archives being made or read, and the numbers read for a scrape.
 
+use tracing::Instrument as _;
+
 use super::slots::Busy;
 use super::{App, Slot, UnsentMail};
 use crate::error::{AppError, Reason};
@@ -15,12 +17,14 @@ impl App {
 
     /// Runs `work` as a task of its own and returns its handle. Used to let a request
     /// handler finish what it started when its client goes away; shutdown waits for these
-    /// tasks as it does for background work.
+    /// tasks as it does for background work. The task goes on in the caller's span: what
+    /// a request's handler logs there, and an organization it names on the span, are of
+    /// its request (`request_log::log_request`), as every API handler runs in such a task.
     pub(crate) fn spawn_tracked<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> tokio::task::JoinHandle<T> {
-        self.inner.background.spawn(work)
+        self.inner.background.spawn(work.in_current_span())
     }
 
     /// The mail queued and not yet delivered or given up: for the shutdown to say what
