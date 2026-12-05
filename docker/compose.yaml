@@ -312,7 +312,7 @@ services:
 
   # Makes the role fvoci what it must be, as the superuser, and ends.
   roles:
-    image: postgres:18
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
     entrypoint: ["/fvoci-role.sh"]
     user: postgres
     depends_on:
@@ -357,7 +357,7 @@ services:
       disable: true
 
   postgres:
-    image: postgres:18
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
     command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd",
               "-c", "shared_preload_libraries=pg_stat_statements",
               "-c", "pg_stat_statements.track=top",
