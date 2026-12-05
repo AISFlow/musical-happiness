@@ -23,7 +23,7 @@ pub use planner::{AutomationEvent, AutomationPlan, PlanRefusal, plan};
 pub use wire::{
     Automation, AutomationDryRun, AutomationDryRunRequest, AutomationEffect, AutomationPatch,
     AutomationPause, AutomationRun, AutomationRunOutcome, AutomationRunReason, DryRunRule,
-    DryRunVerdict,
+    DryRunVerdict, ParseAutomationWordError,
 };
 
 /// The most rules a board has, on or off.

@@ -2,8 +2,10 @@
 
 use fvoci_model::{
     AUTOMATION_RUNS_KEPT, Automation, AutomationEffect, AutomationPause, AutomationRun,
-    AutomationRunOutcome, AutomationRunReason, AutomationSettings,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings, ParseAutomationWordError,
 };
+use std::str::FromStr;
+
 use serde::de::DeserializeOwned;
 
 use crate::db::{Id, OptId, Param, Row, Scope, Sql, Time};
@@ -16,6 +18,18 @@ pub(super) const RULE_COLUMNS: &str = "id, container_id, name, enabled, trigger,
 /// The columns of a run as [`run_of`] reads them.
 pub(super) const RUN_COLUMNS: &str =
     "id, automation_id, card_id, outcome, reason, effects, created_at";
+
+/// The member of a closed set that the word `word` of `column` names.
+fn word_of<T: FromStr<Err = ParseAutomationWordError>>(
+    word: &str,
+    column: &'static str,
+) -> Result<T, StoreError> {
+    word.parse()
+        .map_err(|error: ParseAutomationWordError| StoreError::Corrupt {
+            column,
+            reason: error.to_string(),
+        })
+}
 
 /// What a JSON column holds, read as `T`.
 fn parsed<T: DeserializeOwned>(
@@ -31,15 +45,10 @@ fn parsed<T: DeserializeOwned>(
 
 /// Reads a rule as [`RULE_COLUMNS`] has it.
 pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
-    let paused = match row.opt_text(9)? {
-        None => None,
-        Some(word) => Some(
-            AutomationPause::of_word(&word).ok_or_else(|| StoreError::Corrupt {
-                column: "board_automations.paused_reason",
-                reason: format!("`{word}` is no pause"),
-            })?,
-        ),
-    };
+    let paused = row
+        .opt_text(9)?
+        .map(|word| word_of(&word, "board_automations.paused_reason"))
+        .transpose()?;
     Ok(Automation {
         id: row.id(0)?,
         board_id: row.id(1)?,
@@ -66,18 +75,10 @@ pub(super) fn run_of(row: &Row) -> Result<AutomationRun, StoreError> {
         id: row.id(0)?,
         automation_id: row.id(1)?,
         card_id: row.id(2)?,
-        outcome: AutomationRunOutcome::of_word(&outcome).ok_or_else(|| StoreError::Corrupt {
-            column: "board_automation_runs.outcome",
-            reason: format!("`{outcome}` is no outcome"),
-        })?,
+        outcome: word_of(&outcome, "board_automation_runs.outcome")?,
         reason: row
             .opt_text(4)?
-            .map(|word| {
-                AutomationRunReason::of_word(&word).ok_or_else(|| StoreError::Corrupt {
-                    column: "board_automation_runs.reason",
-                    reason: format!("`{word}` is no reason"),
-                })
-            })
+            .map(|word| word_of(&word, "board_automation_runs.reason"))
             .transpose()?,
         effects: parsed(row, 5, "board_automation_runs.effects")?,
         created_at: row.time(6)?,

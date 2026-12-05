@@ -1,6 +1,8 @@
 //! A rule as its board's admins read it, what a change of it sends, what its runs left in
 //! its log, and what a dry run answers.
 
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -28,12 +30,33 @@ impl AutomationPause {
         }
     }
 
-    /// The pause a word names.
-    #[must_use]
-    pub fn of_word(word: &str) -> Option<Self> {
-        [Self::OwnerLostAccess, Self::StaleSettings]
-            .into_iter()
-            .find(|pause| pause.as_str() == word)
+    /// Every pause, in the order of their declaration.
+    pub const ALL: [Self; 2] = [Self::OwnerLostAccess, Self::StaleSettings];
+}
+
+/// The error of reading a word that names none of an automation's closed sets: the
+/// word.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is no word of this closed set of an automation")]
+pub struct ParseAutomationWordError(pub String);
+
+/// The member of `all` whose word is `word`.
+fn of_word<T: Copy>(
+    all: &[T],
+    word: &str,
+    as_str: impl Fn(T) -> &'static str,
+) -> Result<T, ParseAutomationWordError> {
+    all.iter()
+        .copied()
+        .find(|member| as_str(*member) == word)
+        .ok_or_else(|| ParseAutomationWordError(word.to_owned()))
+}
+
+impl FromStr for AutomationPause {
+    type Err = ParseAutomationWordError;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        of_word(&Self::ALL, word, Self::as_str)
     }
 }
 
@@ -143,12 +166,15 @@ impl AutomationRunOutcome {
         }
     }
 
-    /// The outcome a word names.
-    #[must_use]
-    pub fn of_word(word: &str) -> Option<Self> {
-        [Self::Applied, Self::Skipped, Self::Paused]
-            .into_iter()
-            .find(|outcome| outcome.as_str() == word)
+    /// Every outcome, in the order of their declaration.
+    pub const ALL: [Self; 3] = [Self::Applied, Self::Skipped, Self::Paused];
+}
+
+impl FromStr for AutomationRunOutcome {
+    type Err = ParseAutomationWordError;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        of_word(&Self::ALL, word, Self::as_str)
     }
 }
 
@@ -187,11 +213,13 @@ impl AutomationRunReason {
             Self::CompletesRepeating => "completesRepeating",
         }
     }
+}
 
-    /// The reason a word names.
-    #[must_use]
-    pub fn of_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|reason| reason.as_str() == word)
+impl FromStr for AutomationRunReason {
+    type Err = ParseAutomationWordError;
+
+    fn from_str(word: &str) -> Result<Self, Self::Err> {
+        of_word(&Self::ALL, word, Self::as_str)
     }
 }
 

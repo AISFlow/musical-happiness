@@ -1,3 +1,6 @@
+use std::str::FromStr;
+
+use serde::Serialize;
 use serde_json::{Value, json};
 
 use super::*;
@@ -461,4 +464,25 @@ fn the_contract_says_the_limits_the_check_holds() {
         .map(|reason| reason.as_str())
         .collect();
     assert_eq!(reasons["enum"], json!(words));
+}
+
+#[test]
+fn every_word_of_a_closed_set_reads_back_as_serde_writes_it() {
+    fn round<T>(all: &[T])
+    where
+        T: Copy + std::fmt::Debug + PartialEq + Serialize + FromStr<Err = ParseAutomationWordError>,
+    {
+        for member in all {
+            let word = serde_json::to_value(member).expect("a word");
+            let word = word.as_str().expect("a string");
+            assert_eq!(word.parse::<T>(), Ok(*member));
+        }
+    }
+    round(&AutomationPause::ALL);
+    round(&AutomationRunOutcome::ALL);
+    round(&AutomationRunReason::ALL);
+    assert_eq!(
+        "ownerlostaccess".parse::<AutomationPause>(),
+        Err(ParseAutomationWordError("ownerlostaccess".to_owned()))
+    );
 }

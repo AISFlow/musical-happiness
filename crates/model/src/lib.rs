@@ -132,7 +132,8 @@ pub use automation::{
     AutomationCondition, AutomationDryRun, AutomationDryRunRequest, AutomationEffect,
     AutomationEvent, AutomationPatch, AutomationPause, AutomationPlan, AutomationRun,
     AutomationRunOutcome, AutomationRunReason, AutomationSettings, AutomationTrigger,
-    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, PlanRefusal, plan as plan_automation,
+    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, ParseAutomationWordError, PlanRefusal,
+    plan as plan_automation,
 };
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
