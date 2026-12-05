@@ -10,9 +10,11 @@ use crate::metrics::{OpenUploads, Pool};
 
 impl App {
     /// Runs `work` in the background, after the caller has returned. Used for
-    /// notifications that must not delay or fail a request.
+    /// notifications that must not delay or fail a request. The work goes on in the
+    /// caller's span: what a request leaves behind (its mail, its notifications) logs
+    /// with its `request_id`, after the line of its answer.
     pub fn spawn_background(&self, work: impl Future<Output = ()> + Send + 'static) {
-        self.inner.background.spawn(work);
+        self.inner.background.spawn(work.in_current_span());
     }
 
     /// Runs `work` as a task of its own and returns its handle. Used to let a request
