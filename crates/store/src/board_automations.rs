@@ -221,7 +221,7 @@ impl Store {
     }
 
     /// Forgets which deadlines rules fired on longer ago than `before` (milliseconds
-    /// since the Unix epoch): the sweep reads deadlines of the last two days alone.
+    /// since the Unix epoch): the sweep reads deadlines of the last three days alone.
     ///
     /// # Errors
     ///
