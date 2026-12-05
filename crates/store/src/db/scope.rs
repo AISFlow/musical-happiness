@@ -94,6 +94,32 @@ impl<'c> Scope<'c> {
         self.rule = rule;
     }
 
+    /// The rule a write's change of the property `property_id` is the doing of: the
+    /// one that set it, while the rules write their values together; the rule of the
+    /// scope otherwise ([`Scope::rule`]).
+    pub(crate) fn rule_of(
+        &self,
+        property_id: Option<&str>,
+    ) -> Option<&crate::board_automations::ActingRule> {
+        property_id
+            .and_then(|property_id| {
+                self.rules_of_values
+                    .iter()
+                    .find(|(property, _)| property == property_id)
+                    .map(|(_, rule)| rule)
+            })
+            .or(self.rule.as_ref())
+    }
+
+    /// Makes the change of each property of `rules` from here on the doing of its
+    /// rule, or of nobody's in particular again with none.
+    pub(crate) fn act_as_rules_of_values(
+        &mut self,
+        rules: Vec<(String, crate::board_automations::ActingRule)>,
+    ) {
+        self.rules_of_values = rules;
+    }
+
     /// Whom the writes of blocks of this scope note to be told.
     pub(crate) fn notes(&self) -> Noting {
         self.noting

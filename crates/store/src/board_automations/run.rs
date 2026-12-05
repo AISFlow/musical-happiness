@@ -6,15 +6,15 @@ use std::sync::Arc;
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_CARD, Automation, AutomationEffect, AutomationEvent, AutomationPause,
-    AutomationPlan, AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, new_id,
+    AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, JsonMap, new_id,
 };
 
-use super::apply;
 use super::decide::{Ask, Decision, Owners, decide};
 use super::due;
 use super::engine::{Event, Happened, Settled};
 use super::owner::AutomationGate;
 use super::rows::{self, RunLine};
+use super::{ActingRule, apply};
 use crate::blocks;
 use crate::containers;
 use crate::db::Scope;
@@ -105,7 +105,8 @@ impl Run {
             Happened::DueReached(_) => AutomationEvent::DueReached,
         };
         // What the rules do is planned on the card as those before them left it: as it
-        // is stored, where they changed it.
+        // is stored, where they changed it on an event before, and as the plans of the
+        // rules before leave it, whose values are written together once every rule ran.
         let mut current = if self.settled.changed.contains(&after.id) {
             match card(scope, &board.board, &after.id).await? {
                 Some(card) => card,
@@ -114,6 +115,7 @@ impl Run {
         } else {
             after.clone()
         };
+        let mut values = Values::default();
         for index in 0..board.rules.len() {
             let rule = &board.rules[index];
             let automation = match &rule.state {
@@ -155,14 +157,16 @@ impl Run {
             };
             match self.act(scope, &automation, &current, decision).await? {
                 Acted::Paused => board.rules[index].state = RuleState::Paused,
-                Acted::Wrote => {
-                    current = match card(scope, &board.board, &after.id).await? {
-                        Some(card) => card,
-                        None => return Ok(()),
-                    };
+                Acted::Fired { card, set, rule } => {
+                    values.set(set, &rule);
+                    current = *card;
                 }
                 Acted::Nothing => {}
             }
+        }
+        if !values.values.is_empty() {
+            apply::write_values(scope, &after.id, &values.values, values.rules).await?;
+            self.settled.changed.insert(after.id.clone());
         }
         Ok(())
     }
@@ -196,15 +200,24 @@ impl Run {
                 rows::log_run(scope, &new_id(), &skipped).await?;
                 Ok(Acted::Nothing)
             }
-            Decision::Fires { plan, .. } => {
-                let left = self.budget(&card.id) - automation.settings.actions.len();
-                self.budgets.insert(card.id.clone(), left);
+            Decision::Fires { plan, card: left } => {
+                let left_actions = self.budget(&card.id) - automation.settings.actions.len();
+                self.budgets.insert(card.id.clone(), left_actions);
                 let run_id = new_id();
-                let wrote = self.apply(scope, automation, card, &plan).await?;
+                let rule = super::ActingRule {
+                    id: automation.id.clone(),
+                    name: automation.settings.name.clone(),
+                };
+                let made = apply::comment_and_tell(scope, &rule, card, &plan).await?;
+                self.settled.made.extend(made);
                 let effects: &[AutomationEffect] = &plan.effects;
                 let applied = line(AutomationRunOutcome::Applied, None, effects);
                 rows::log_run(scope, &run_id, &applied).await?;
-                Ok(if wrote { Acted::Wrote } else { Acted::Nothing })
+                Ok(Acted::Fired {
+                    card: left,
+                    set: plan.values,
+                    rule,
+                })
             }
         }
     }
@@ -216,36 +229,39 @@ impl Run {
             .copied()
             .unwrap_or(AUTOMATION_ACTIONS_PER_CARD)
     }
-
-    /// Writes what `plan` does to `card` as `automation`'s doing; whether it changed
-    /// values of the card.
-    async fn apply(
-        &mut self,
-        scope: &mut Scope<'_>,
-        automation: &Automation,
-        card: &Block,
-        plan: &AutomationPlan,
-    ) -> Result<bool, StoreError> {
-        let acting = super::ActingRule {
-            id: automation.id.clone(),
-            name: automation.settings.name.clone(),
-        };
-        let made = apply::apply(scope, &acting, card, plan).await?;
-        self.settled.made.extend(made);
-        let wrote = !plan.values.is_empty();
-        if wrote {
-            self.settled.changed.insert(card.id.clone());
-        }
-        Ok(wrote)
-    }
 }
 
 /// What a rule did on a card.
 enum Acted {
     Nothing,
-    /// It changed values of the card.
-    Wrote,
+    /// It ran: the card as it leaves it, and the values it sets, which are written with
+    /// those of the other rules that fire on the card.
+    Fired {
+        card: Box<Block>,
+        set: JsonMap,
+        rule: ActingRule,
+    },
     Paused,
+}
+
+/// The values the rules that fired on a card set, to be written together, with the rule
+/// that set each last.
+#[derive(Default)]
+struct Values {
+    values: JsonMap,
+    rules: Vec<(String, ActingRule)>,
+}
+
+impl Values {
+    fn set(&mut self, set: JsonMap, rule: &ActingRule) {
+        for (property_id, value) in set {
+            match self.rules.iter_mut().find(|(set, _)| *set == property_id) {
+                Some((_, last)) => last.clone_from(rule),
+                None => self.rules.push((property_id.clone(), rule.clone())),
+            }
+            self.values.insert(property_id, value);
+        }
+    }
 }
 
 /// The card `card_id` of `board` as it is stored now, if it is a live card of it.

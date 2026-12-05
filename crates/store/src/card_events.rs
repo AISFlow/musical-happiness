@@ -58,11 +58,17 @@ struct Actor {
 
 impl Actor {
     fn of(scope: &Scope<'_>, user_id: &str) -> Self {
+        Self::of_change(scope, user_id, None)
+    }
+
+    /// The actor of a change of the property `property_id` (`None` for none): the rule
+    /// that set it, where the rules write their values together.
+    fn of_change(scope: &Scope<'_>, user_id: &str, property_id: Option<&str>) -> Self {
         Self {
             id: (!user_id.is_empty()).then(|| user_id.to_owned()),
             token_name: scope.agent().map(|agent| agent.token_name.to_owned()),
             rule: scope
-                .rule()
+                .rule_of(property_id)
                 .map(|rule| (rule.id.clone(), rule.name.clone())),
         }
     }
@@ -143,8 +149,9 @@ pub(crate) async fn note_changes(
     if changes.is_empty() {
         return Ok(());
     }
-    let (actor, now) = (Actor::of(scope, user_id), block.updated_at);
+    let now = block.updated_at;
     for change in changes {
+        let actor = Actor::of_change(scope, user_id, change.property_id.as_deref());
         note_change(scope, block, &actor, change, now).await?;
     }
     Ok(())

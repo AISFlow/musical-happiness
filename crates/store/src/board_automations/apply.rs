@@ -1,6 +1,7 @@
-//! What a rule that runs writes: the values of its card, the comments it makes and the
-//! rows of the notification list for whom it tells, each as the rule's doing and no
-//! person's ([`ActingRule`] on the scope while it writes).
+//! What the rules that run write: the values of the card (those of every rule that fired
+//! on it, in one write of it), the comments each makes and the rows of the notification
+//! list for whom it tells, each as a rule's doing and no person's ([`ActingRule`] on the
+//! scope while it writes).
 
 use fvoci_model::{
     AutomationPlan, Block, BlockPatch, BlockType, Body, JsonMap, NotificationKind, OrgKind,
@@ -15,41 +16,59 @@ use crate::db::{Id, Param, Scope, Time};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
 
-/// Writes what `plan` does to `card` as `rule`'s doing, and returns the comments it
-/// made.
+/// Writes `values`, which the rules that fired on the card `card_id` set, in one write
+/// of the card: the change of each property as the doing of the rule `rules` names for
+/// it, the last to set it (its card event, and the notice of whom it gives the card
+/// to), and of no person's.
 ///
 /// # Errors
 ///
 /// Returns the store's error; the write it is part of fails with it.
-pub(super) async fn apply(
+pub(super) async fn write_values(
+    scope: &mut Scope<'_>,
+    card_id: &str,
+    values: &JsonMap,
+    rules: Vec<(String, ActingRule)>,
+) -> Result<(), StoreError> {
+    scope.act_as_rules_of_values(rules);
+    let patch = values_patch(values);
+    let written = blocks::patch_block(
+        scope,
+        card_id,
+        &patch,
+        "",
+        BodyWrite::Whole,
+        Telling::Written,
+    )
+    .await;
+    scope.act_as_rules_of_values(Vec::new());
+    written.map(|_| ())
+}
+
+/// Writes the comments `plan` makes on `card` and notes whom it tells, as `rule`'s
+/// doing; returns the comments made.
+///
+/// # Errors
+///
+/// Returns the store's error; the write it is part of fails with it.
+pub(super) async fn comment_and_tell(
     scope: &mut Scope<'_>,
     rule: &ActingRule,
     card: &Block,
     plan: &AutomationPlan,
 ) -> Result<Vec<String>, StoreError> {
     scope.act_as_rule(Some(rule.clone()));
-    let result = write(scope, rule, card, plan).await;
+    let result = comments_and_notices(scope, rule, card, plan).await;
     scope.act_as_rule(None);
     result
 }
 
-async fn write(
+async fn comments_and_notices(
     scope: &mut Scope<'_>,
     rule: &ActingRule,
     card: &Block,
     plan: &AutomationPlan,
 ) -> Result<Vec<String>, StoreError> {
-    if !plan.values.is_empty() {
-        blocks::patch_block(
-            scope,
-            &card.id,
-            &values_patch(&plan.values),
-            "",
-            BodyWrite::Whole,
-            Telling::Written,
-        )
-        .await?;
-    }
     let mut made = Vec::with_capacity(plan.comments.len());
     for text in &plan.comments {
         // Signed by the rule as it is stored, under `act_as_rule` (`comment_places::sign`).

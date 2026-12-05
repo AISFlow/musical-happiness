@@ -13,8 +13,10 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, Container, NotificationKind, OrgKind, assigned_users,
+    Block, BlockType, CardPropertyDefinition, Container, JsonMap, NotificationKind, OrgKind,
+    assigned_users,
 };
+use serde_json::Value;
 
 use crate::body_docs::{self, TypedUpdate, TypingAgent};
 use crate::body_versions::AgentOfHandle;
@@ -126,6 +128,7 @@ pub(crate) async fn note_named(
                 writer,
                 agent: None,
                 typed: &[],
+                automation: None,
             };
             event.watch(scope, &[writer]).await?;
         }
@@ -154,6 +157,7 @@ pub(crate) async fn note_named(
         writer,
         agent: agent.as_ref().map(AgentOfHandle::by),
         typed: &typed,
+        automation: scope.rule().map(|rule| rule.name.clone()),
     };
     event
         .note(scope, NotificationKind::Mention, &mentioned)
@@ -183,14 +187,59 @@ pub(crate) async fn note_named(
         .into_iter()
         .filter(|user| !held.contains(user))
         .collect();
-    event
-        .note(scope, NotificationKind::Assignment, &assigned)
-        .await?;
+    // Who is given the card is told as the doing of the rule that set the property
+    // that names them, where the rules that fired on it wrote their values together.
+    for (automation, users) in assigning_rules(scope, values, &board.card_properties, &assigned) {
+        let by_rule = Noted {
+            automation,
+            ..event.clone()
+        };
+        by_rule
+            .note(scope, NotificationKind::Assignment, &users)
+            .await?;
+    }
     // Nobody is told of their own doing, and so nothing else makes them watch it.
     if assigned.contains(&writer) {
         event.watch(scope, &[writer]).await?;
     }
     Ok(())
+}
+
+/// The users of `assigned`, newly named by the person properties among `values`,
+/// grouped by the name of the rule whose doing each is: the rule of the first property
+/// (in the order of `definitions`) that names them ([`Scope::rule_of`]).
+fn assigning_rules<'u>(
+    scope: &Scope<'_>,
+    values: &JsonMap,
+    definitions: &[CardPropertyDefinition],
+    assigned: &[&'u str],
+) -> Vec<(Option<String>, Vec<&'u str>)> {
+    let mut groups: Vec<(Option<String>, Vec<&'u str>)> = Vec::new();
+    for user in assigned {
+        let property = definitions.iter().find(|definition| {
+            definition.property_type.is_assigned_person()
+                && values
+                    .get(&definition.id)
+                    .is_some_and(|value| names(value, user))
+        });
+        let rule = scope
+            .rule_of(property.map(|definition| definition.id.as_str()))
+            .map(|rule| rule.name.clone());
+        match groups.iter_mut().find(|(by, _)| *by == rule) {
+            Some((_, users)) => users.push(user),
+            None => groups.push((rule, vec![user])),
+        }
+    }
+    groups
+}
+
+/// Whether the value of a person property names `user`.
+fn names(value: &Value, user: &str) -> bool {
+    match value {
+        Value::String(named) => named == user,
+        Value::Array(named) => named.iter().any(|named| named.as_str() == Some(user)),
+        _ => false,
+    }
 }
 
 /// Whether `bytes` hold `word` somewhere. An update of a document holds the text of
@@ -212,6 +261,7 @@ const NOTED_AGAIN: &str = " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kin
      container_id = excluded.container_id";
 
 /// A write of a block that names people.
+#[derive(Clone)]
 struct Noted<'a> {
     /// The block that was written: where it happened.
     block: &'a Block,
@@ -224,6 +274,8 @@ struct Noted<'a> {
     /// first, each with who sent it ([`Telling::Typed`]); none for a block that was
     /// written as it is.
     typed: &'a [TypedUpdate],
+    /// The name of the rule of a board whose doing it is, if a rule's.
+    automation: Option<String>,
 }
 
 /// Who did what a row of the list tells: the user, and the agent they did it through.
@@ -265,10 +317,7 @@ impl Noted<'_> {
             .push_bind(", ", Id(self.about))
             .push_bind(", bo.id, ", OptId(doer))
             .push_bind(", ", Param::OptText(token.map(str::to_owned)))
-            .push_bind(
-                ", ",
-                Param::OptText(scope.rule().map(|rule| rule.name.clone())),
-            )
+            .push_bind(", ", Param::OptText(self.automation.clone()))
             .push_bind(", ", now)
             .push_bind(", ", Time(now))
             .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")

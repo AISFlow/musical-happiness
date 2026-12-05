@@ -213,7 +213,7 @@ pub(crate) async fn a_rule_of(store: &Store, board_id: &str, card_id: &str, user
         .expect("a deadline taken");
 }
 
-async fn events(store: &Store, card_id: &str) -> Vec<fvoci_model::CardEvent> {
+pub(crate) async fn events(store: &Store, card_id: &str) -> Vec<fvoci_model::CardEvent> {
     let paging = Paging {
         page: 0,
         per_page: NonZeroU32::new(50).expect("not zero"),
