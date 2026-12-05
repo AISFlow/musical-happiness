@@ -284,3 +284,70 @@ async fn the_sweep_asks_of_each_card_by_the_index_of_what_the_rules_took() {
     );
     scene.test.teardown().await;
 }
+
+/// An admin's delete of a rule holds the board's lock, then the rule's row; the sweep
+/// takes the board's lock before it takes a deadline for the rule (whose row that
+/// holds): a sweep that runs into the delete waits for it, and the delete goes through.
+/// The admin's connection looks for a deadlock first (`deadlock_timeout`), so that it
+/// would be the one a deadlock fails.
+#[tokio::test]
+async fn a_rule_deleted_while_the_sweep_waits_for_its_board_is_deleted() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Overdue",
+            "trigger": {"type": "dueReached"},
+            "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
+        }))
+        .await;
+    let now = now();
+    let yesterday = utc_date(now - 24 * 60 * 60 * 1000).expect("a day");
+    scene
+        .card(
+            "Late",
+            json!({"status": "todo", "due": {"from": yesterday}}),
+        )
+        .await;
+    let mut admin = common::connect_past_the_store(&scene.test.owner_database_connection()).await;
+    let held = format!(
+        "BEGIN; SET LOCAL deadlock_timeout = '100ms'; \
+         SELECT id FROM containers WHERE id = '{}' FOR NO KEY UPDATE",
+        scene.board_id
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(held))
+        .execute(&mut admin)
+        .await
+        .expect("the board is held");
+    let store = (*scene.test).clone();
+    let sweep = tokio::spawn(async move { store.fire_due_automations(now).await });
+    waits_for_a_lock(&scene.test).await;
+    let delete = format!(
+        "DELETE FROM board_automations WHERE id = '{}'; COMMIT",
+        rule.id
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(delete))
+        .execute(&mut admin)
+        .await
+        .expect("the rule is deleted, and no deadlock");
+    let fired = sweep.await.expect("the sweep ran").expect("swept");
+    assert!(fired.is_empty(), "the rule is gone: {fired:?}");
+    scene.test.teardown().await;
+}
+
+/// Waits until a connection to the test's database waits for a lock.
+async fn waits_for_a_lock(test: &common::TestStore) {
+    for _ in 0..1000 {
+        let waiting = test
+            .texts_unchecked(
+                "SELECT count(*)::text FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock'",
+            )
+            .await
+            .expect("the activity");
+        if waiting != ["0"] {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("nothing waits for a lock");
+}
