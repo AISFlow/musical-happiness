@@ -219,6 +219,9 @@ impl App {
             ChangeAction::Add,
             &accepted.card.id,
         );
+        if accepted.alerted {
+            self.wake_mail();
+        }
         self.tell_now(
             Changes::in_workspace(&accepted.workspace_id)
                 .changed([accepted.card])

@@ -1,0 +1,391 @@
+//! The plans of the organizations over the API (`entitlements`): with them on, what an
+//! organization's plan does not let it have is refused with 403 `plan_limit` naming the
+//! capability, and a form past its month's cards with 429 `form_quota`, which names
+//! nothing of the plan; with them off nothing is. Its administrators read what it used;
+//! an operator sets its plan, with a reason, and the server checks the new plan at once.
+
+use fvoci_model::{ContainerVisibility, UserWorkspace};
+use reqwest::Method;
+use reqwest::multipart::{Form, Part};
+use serde_json::{Value, json};
+
+use crate::common::{ApiResponse, Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::oidc::org_of;
+
+/// Bounds the organizations by their plans.
+pub(crate) fn on(config: &mut fvoci_server::config::Configuration) {
+    "on".clone_into(&mut config.entitlements);
+}
+
+/// Sets the override `column` of the plan of the test's organization to `value`, before
+/// the server has read the plan: what it reads is kept for a while.
+pub(crate) async fn set_plan(ts: &TestServer, column: &str, value: &str) {
+    let org_id = org_of(ts).await;
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET {column} = {value} WHERE org_id = '{org_id}'"
+        ))
+        .await
+        .expect("the plan is set");
+}
+
+/// Checks a refusal for the plan: 403 `plan_limit`, naming `capability`.
+#[track_caller]
+pub(crate) fn check_plan_limit(response: &ApiResponse, capability: &str) {
+    response.check_forbidden();
+    let problem = response.check_problem();
+    assert_eq!(
+        (&problem["reason"], &problem["capability"]),
+        (&json!("plan_limit"), &json!(capability)),
+        "{problem}"
+    );
+}
+
+/// Sends a file of `bytes` bytes to the board `board_id` in one request.
+async fn upload(client: &Client, board_id: &str, bytes: usize) -> ApiResponse {
+    let file = Part::bytes(vec![b'x'; bytes]).file_name("plan.txt");
+    Client::send(
+        client
+            .request(
+                Method::POST,
+                &format!("{TEST_WS}/containers/{board_id}/files"),
+            )
+            .multipart(Form::new().part("file", file)),
+    )
+    .await
+}
+
+/// Opens an upload in parts of a file of `bytes` bytes to the board `board_id`.
+async fn open_upload(client: &Client, board_id: &str, bytes: u64) -> ApiResponse {
+    client
+        .post(
+            &format!("{TEST_WS}/containers/{board_id}/uploads"),
+            &json!({"name": "plan.txt", "size": bytes}),
+        )
+        .await
+}
+
+/// The third person to join through the link for members, as a new account.
+async fn third_joins(ts: &TestServer) -> ApiResponse {
+    let request = json!({
+        "token": ts.member_link().await,
+        "account": {"username": "user3", "email": "user3@sample.com", "password": PASSWORD},
+    });
+    ts.anonymous().post("/invitations/accept", &request).await
+}
+
+async fn make_token(client: &Client) -> ApiResponse {
+    let body = json!({"name": "agent", "scope": "read", "workspaceIds": [TEST_WORKSPACE_ID]});
+    client.post("/users/me/api-tokens", &body).await
+}
+
+/// Confirms the session's password, as the operator's endpoints ask: a client of the
+/// session as it is after.
+pub(crate) async fn operator(ts: &TestServer, client: &Client) -> Client {
+    let confirmed = client
+        .post("/users/me/password/confirm", &json!({"password": PASSWORD}))
+        .await;
+    confirmed.check_no_content();
+    ts.client_with_token(&confirmed.session_cookie().expect("a rotated session"))
+}
+
+/// Sets the plan of the organization `org_id` as the operator `client`.
+pub(crate) async fn grant(client: &Client, org_id: &str, body: &Value) -> ApiResponse {
+    client
+        .put(&format!("/operator/orgs/{org_id}/entitlements"), body)
+        .await
+}
+
+/// A full organization takes no one more, and one past the plan's members is refused.
+#[tokio::test]
+async fn a_full_organization_refuses_a_member_with_plan_limit() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "max_members", "2").await;
+
+    check_plan_limit(&third_joins(&ts).await, "max_members");
+    let usage: Value = ts
+        .client
+        .get(&format!("/org/{}/usage", org_of(&ts).await))
+        .await
+        .ok_json();
+    assert_eq!(usage["usage"]["members"], json!(2), "{usage}");
+
+    ts.teardown().await;
+}
+
+/// A file of the plan's largest size is taken and one byte more is refused, sent whole
+/// or opened in parts; past the bytes the plan stores, any file is refused.
+#[tokio::test]
+async fn a_file_past_the_plan_is_refused_with_plan_limit() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "max_file_bytes", "10").await;
+    set_plan(&ts, "max_storage_bytes", "25").await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    upload(&ts.client, &board.id, 10).await.check_created();
+    check_plan_limit(&upload(&ts.client, &board.id, 11).await, "max_file_bytes");
+    check_plan_limit(
+        &open_upload(&ts.client, &board.id, 11).await,
+        "max_file_bytes",
+    );
+    upload(&ts.client, &board.id, 10).await.check_created();
+    check_plan_limit(&upload(&ts.client, &board.id, 6).await, "max_storage_bytes");
+    upload(&ts.client, &board.id, 5).await.check_created();
+
+    ts.teardown().await;
+}
+
+/// FREE lets a member have one token that reaches the organization's workspaces.
+#[tokio::test]
+async fn a_token_past_the_plan_is_refused_with_plan_limit() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    make_token(&ts.client).await.check_created();
+    check_plan_limit(&make_token(&ts.client).await, "max_api_tokens_per_member");
+    make_token(&ts.client2).await.check_created();
+
+    ts.teardown().await;
+}
+
+/// With the plans off nothing of a plan is refused, and what was used is read with
+/// every limit but the server's open.
+#[tokio::test]
+async fn with_the_plans_off_nothing_is_refused() {
+    let ts = Setup::native().start().await.init_basic().await;
+    set_plan(&ts, "max_members", "2").await;
+    set_plan(&ts, "max_file_bytes", "10").await;
+    set_plan(&ts, "max_api_tokens_per_member", "1").await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    third_joins(&ts).await.check_ok();
+    upload(&ts.client, &board.id, 11).await.check_created();
+    make_token(&ts.client).await.check_created();
+    make_token(&ts.client).await.check_created();
+    let usage: Value = ts
+        .client
+        .get(&format!("/org/{}/usage", org_of(&ts).await))
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            &usage["enforced"],
+            &usage["tier"],
+            &usage["entitlements"]["maxMembers"],
+            &usage["usage"]["members"],
+        ),
+        (&json!(false), &json!("free"), &Value::Null, &json!(3)),
+        "{usage}"
+    );
+
+    ts.teardown().await;
+}
+
+/// The administrators read the plan and what was used; a member who administers
+/// nothing finds no such page, nor anybody of an account's own space.
+#[tokio::test]
+async fn the_admins_read_what_their_organization_used() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    upload(&ts.client, &board.id, 12).await.check_created();
+
+    let usage: Value = ts
+        .client
+        .get(&format!("/org/{org_id}/usage"))
+        .await
+        .ok_json();
+    assert_eq!(
+        (&usage["enforced"], &usage["tier"]),
+        (&json!(true), &json!("free"))
+    );
+    assert_eq!(
+        usage["entitlements"]["maxMembers"],
+        json!(7),
+        "FREE's: {usage}"
+    );
+    assert_eq!(
+        (&usage["usage"]["members"], &usage["usage"]["storageBytes"]),
+        (&json!(2), &json!(12)),
+        "{usage}"
+    );
+    let period = usage["period"].as_str().expect("the month");
+    assert_eq!(period.len(), 7, "YYYY-MM: {period}");
+    assert!(usage["resetsAt"].as_i64().expect("a time") > 0, "{usage}");
+
+    ts.client2
+        .get(&format!("/org/{org_id}/usage"))
+        .await
+        .check_not_found();
+    let own = personal_org(&ts.client).await;
+    ts.client
+        .get(&format!("/org/{own}/usage"))
+        .await
+        .check_not_found();
+
+    ts.teardown().await;
+}
+
+/// The organization of `client`'s own space.
+pub(crate) async fn personal_org(client: &Client) -> String {
+    let workspaces: Vec<UserWorkspace> = client.get("/users/me/workspaces").await.ok_json();
+    workspaces
+        .into_iter()
+        .find(|each| each.kind == fvoci_model::OrgKind::Personal)
+        .expect("an own space")
+        .org_id
+}
+
+/// A form takes its month's cards and a tenth more, then answers 429 `form_quota`,
+/// which says nothing of the plan to whoever sends it.
+#[tokio::test]
+async fn a_form_past_its_month_answers_429_and_names_no_plan() {
+    let ts = Setup::local_mode()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "form_submissions_per_month", "1").await;
+    let board: fvoci_model::Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "title": "Intake",
+                "cardProperties": [crate::board_forms::select("kind", &["bug", "idea"])],
+            }),
+        )
+        .await
+        .created_json();
+    let form: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/forms", board.id),
+            &json!({
+                "title": "Ask", "description": "",
+                "fields": [{"propertyId": "kind", "label": "", "helpText": "", "required": true}],
+                "thankYouMessage": "Thanks",
+            }),
+        )
+        .await
+        .created_json();
+    let address = format!("/forms/{}/submit", form["token"].as_str().expect("a token"));
+    let card = json!({"title": "An idea", "note": "", "values": {"kind": "idea"}});
+
+    ts.anonymous().post(&address, &card).await.check_ok();
+    let refused = ts.anonymous().post(&address, &card).await;
+    refused.check_status(reqwest::StatusCode::TOO_MANY_REQUESTS);
+    let problem = refused.check_problem();
+    assert_eq!(problem["reason"], json!("form_quota"), "{problem}");
+    let said = refused.text().to_lowercase();
+    for word in ["plan", "tier", "free", "capability", "month"] {
+        assert!(!said.contains(word), "{word} in {said}");
+    }
+
+    ts.teardown().await;
+}
+
+/// An operator sets a plan with a reason, which is recorded, and the server checks the
+/// new plan from the next request on; what is no shared organization is not found.
+#[tokio::test]
+async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let own = personal_org(&ts.client2).await;
+    let alpha = json!({
+        "alphaEarlyAdopter": true, "overrides": {"maxFileBytes": 10}, "reason": "Alpha early adopter",
+    });
+    let unconfirmed = grant(&ts.client, &org_id, &alpha).await;
+    unconfirmed.check_forbidden();
+    assert_eq!(unconfirmed.error_reason(), "password_confirmation_required");
+    let operator = operator(&ts, &ts.client).await;
+    upload(&operator, &board.id, 11).await.check_created();
+
+    let mixed = json!({"alphaEarlyAdopter": true, "tier": "edu", "reason": "both"});
+    let refused = grant(&operator, &org_id, &mixed).await;
+    refused.check_bad_request();
+    assert_eq!(
+        refused.refused_place().as_deref(),
+        Some("/alphaEarlyAdopter")
+    );
+    grant(&operator, &org_id, &json!({"tier": "team", "reason": " "}))
+        .await
+        .check_bad_request();
+    grant(&operator, &own, &alpha).await.check_not_found();
+    operator
+        .get(&format!("/operator/orgs/{own}/entitlements"))
+        .await
+        .check_not_found();
+
+    let set: Value = grant(&operator, &org_id, &alpha).await.ok_json();
+    let me = operator.me().await;
+    assert_eq!(
+        (&set["tier"], &set["alphaEarlyAdopter"], &set["grantedBy"]),
+        (&json!("team"), &json!(true), &json!(me.id)),
+        "{set}"
+    );
+    assert_eq!(set["entitlements"]["maxFileBytes"], json!(10), "{set}");
+    assert_eq!(
+        set["entitlements"]["maxMembers"],
+        json!(50),
+        "TEAM's: {set}"
+    );
+    check_plan_limit(&upload(&operator, &board.id, 11).await, "max_file_bytes");
+    let read: Value = operator
+        .get(&format!("/operator/orgs/{org_id}/entitlements"))
+        .await
+        .ok_json();
+    assert_eq!(read, set);
+
+    let audit: Value = operator.get("/operator/registers/audit").await.ok_json();
+    let grants: Vec<(&Value, &Value)> = audit["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .filter(|entry| entry["action"] == "grant_entitlements")
+        .map(|entry| (&entry["outcome"], &entry["reason"]))
+        .collect();
+    assert!(
+        grants.contains(&(&json!("succeeded"), &json!("Alpha early adopter"))),
+        "{audit}"
+    );
+    assert_eq!(grants.len(), 4, "the refused ones too: {audit}");
+
+    ts.teardown().await;
+}

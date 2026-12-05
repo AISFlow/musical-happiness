@@ -38,6 +38,7 @@ impl App {
         store.set_body_versions_kept(config.collab.collab_body_versions);
         store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
         store.set_file_versions_kept(config.max_file_versions);
+        store.set_entitlement_mode(settings.entitlements());
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
         let unscoped_store = store.scoped(Tenant::Unset);
@@ -121,6 +122,7 @@ impl App {
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
                 form_submissions: FormSubmissions::default(),
+                plans: super::plans::PlanCache::default(),
                 request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,

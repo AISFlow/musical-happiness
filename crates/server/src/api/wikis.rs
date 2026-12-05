@@ -606,7 +606,7 @@ async fn handle_import_page(
 
     let max_bytes = u64::try_from(crate::file_text::MAX_EXTRACT_INPUT_BYTES)
         .unwrap_or(u64::MAX)
-        .min(ws.app.limits().largest_file.get());
+        .min(ws.app.file_limits().await?.largest_file.get());
     let mut multipart = multipart.map_err(|_| AppError::bad_request(NOT_MULTIPART))?;
     let declared = headers
         .get(CONTENT_LENGTH)

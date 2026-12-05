@@ -1577,6 +1577,20 @@
         ],
         "type": "object"
       },
+      "Capability": {
+        "description": "What a plan grants: a number of something, or a thing it lets an organization do.",
+        "enum": [
+          "max_members",
+          "max_storage_bytes",
+          "max_file_bytes",
+          "form_submissions_per_month",
+          "workspace_mail_per_month",
+          "can_require_sso",
+          "max_api_tokens_per_member",
+          "max_org_webhooks"
+        ],
+        "type": "string"
+      },
       "Card": {
         "description": "A card: a titled group of properties with a body on a board.",
         "properties": {
@@ -4369,6 +4383,210 @@
         "required": [
           "organizationStarted",
           "workspaceId"
+        ],
+        "type": "object"
+      },
+      "EntitlementGrantRequest": {
+        "additionalProperties": false,
+        "description": "What an operator sets of an organization's plan\n(`PUT /api/v1/operator/orgs/{orgId}/entitlements`).",
+        "properties": {
+          "alphaEarlyAdopter": {
+            "description": "Whether the organization is on TEAM as an early adopter of the alpha: TEAM is\nset with it, and no other tier may be.",
+            "type": "boolean"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/EntitlementOverrides",
+            "description": "The overrides, all of them: one left out is taken away."
+          },
+          "reason": {
+            "description": "Why, recorded in `operator_audit_log` (1-500 chars).",
+            "type": "string"
+          },
+          "tier": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tier",
+                "description": "The tier; left out, the tier it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "type": "object"
+      },
+      "EntitlementOverrides": {
+        "additionalProperties": false,
+        "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
+        "properties": {
+          "canRequireSso": {
+            "description": "Whether it may take only sessions made through its provider.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "formSubmissionsPerMonth": {
+            "description": "Cards its forms take in a calendar month (UTC).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxApiTokensPerMember": {
+            "description": "Personal API tokens one member has that reach its workspaces.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxFileBytes": {
+            "description": "Bytes of one file.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxMembers": {
+            "description": "Members of the organization.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxOrgWebhooks": {
+            "description": "Webhooks of the organization.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxStorageBytes": {
+            "description": "Bytes of files stored across the organization.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceMailPerMonth": {
+            "description": "Messages of its workspaces' mail in a calendar month (UTC).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canRequireSso",
+          "formSubmissionsPerMonth",
+          "maxApiTokensPerMember",
+          "maxFileBytes",
+          "maxMembers",
+          "maxOrgWebhooks",
+          "maxStorageBytes",
+          "workspaceMailPerMonth"
+        ],
+        "type": "object"
+      },
+      "EntitlementsView": {
+        "additionalProperties": false,
+        "description": "Resolved entitlements as the API writes them: a number, or `null` for no limit.",
+        "properties": {
+          "canRequireSso": {
+            "description": "Whether it may take only sessions made through its provider.",
+            "type": "boolean"
+          },
+          "formSubmissionsPerMonth": {
+            "description": "Cards its forms take in a calendar month (UTC), before the tenth more that is\ntaken so that nobody who answers loses what they wrote.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxApiTokensPerMember": {
+            "description": "Personal API tokens one member has that reach its workspaces.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxFileBytes": {
+            "description": "Bytes of one file, within the server's limit.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxMembers": {
+            "description": "Members of the organization.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxOrgWebhooks": {
+            "description": "Webhooks of the organization.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "maxStorageBytes": {
+            "description": "Bytes of files stored across the organization, within the server's limit.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "workspaceMailPerMonth": {
+            "description": "Messages of its workspaces' mail in a calendar month (UTC).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "canRequireSso",
+          "formSubmissionsPerMonth",
+          "maxApiTokensPerMember",
+          "maxFileBytes",
+          "maxMembers",
+          "maxOrgWebhooks",
+          "maxStorageBytes",
+          "workspaceMailPerMonth"
         ],
         "type": "object"
       },
@@ -7943,7 +8161,8 @@
           "meeting_upcoming",
           "due_soon",
           "due_today",
-          "added_to_container"
+          "added_to_container",
+          "form_quota_reached"
         ],
         "type": "string"
       },
@@ -8445,6 +8664,64 @@
         },
         "required": [
           "entries"
+        ],
+        "type": "object"
+      },
+      "OperatorOrgEntitlements": {
+        "additionalProperties": false,
+        "description": "An organization's plan as its operator sees and sets it.",
+        "properties": {
+          "alphaEarlyAdopter": {
+            "description": "Whether it is on TEAM as an early adopter of the alpha.",
+            "type": "boolean"
+          },
+          "entitlements": {
+            "$ref": "#/components/schemas/EntitlementsView",
+            "description": "What the organization may use with this plan, were the plans enforced, within\nthe server's limits."
+          },
+          "grantedAt": {
+            "description": "When the plan was set last.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "grantedBy": {
+            "description": "Who set the plan last, if an operator did.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "The organization.",
+            "type": "string"
+          },
+          "overrides": {
+            "$ref": "#/components/schemas/EntitlementOverrides",
+            "description": "The overrides set."
+          },
+          "reason": {
+            "description": "Why it was set last; empty for the plan an organization starts on.",
+            "type": "string"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier",
+            "description": "Its tier."
+          }
+        },
+        "required": [
+          "alphaEarlyAdopter",
+          "entitlements",
+          "grantedAt",
+          "grantedBy",
+          "name",
+          "orgId",
+          "overrides",
+          "reason",
+          "tier"
         ],
         "type": "object"
       },
@@ -9026,6 +9303,46 @@
         },
         "required": [
           "role"
+        ],
+        "type": "object"
+      },
+      "OrgUsage": {
+        "additionalProperties": false,
+        "description": "An organization's entitlements and what it used of them\n(`GET /api/v1/org/{orgId}/usage`).",
+        "properties": {
+          "enforced": {
+            "description": "Whether this server bounds organizations by their plans; when not, every\nentitlement is without limit but the server's own.",
+            "type": "boolean"
+          },
+          "entitlements": {
+            "$ref": "#/components/schemas/EntitlementsView",
+            "description": "What it may use, resolved."
+          },
+          "period": {
+            "description": "The month (UTC) the monthly meters count, `YYYY-MM`.",
+            "type": "string"
+          },
+          "resetsAt": {
+            "description": "When the monthly meters start anew, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier",
+            "description": "The organization's tier."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageMeters",
+            "description": "What it used."
+          }
+        },
+        "required": [
+          "enforced",
+          "entitlements",
+          "period",
+          "resetsAt",
+          "tier",
+          "usage"
         ],
         "type": "object"
       },
@@ -10100,6 +10417,10 @@
       "Problem": {
         "description": "The JSON body the server sends with every error status of the API, as\n`application/problem+json` (RFC 9457).\n\nA client decides by `status` and, where there is one, `reason`; both are stable,\nand so is `type`. `title` and `detail` are English text for logs and developers.",
         "properties": {
+          "capability": {
+            "$ref": "#/components/schemas/Capability",
+            "description": "With the reason `plan_limit`, what of the organization's plan the request asks\nfor more of than it allows."
+          },
           "detail": {
             "description": "What went wrong this time, in English. Not for showing to users, and without\ninternals.",
             "type": "string"
@@ -10381,6 +10702,16 @@
             "reason": "storage_full",
             "title": "Organization storage full",
             "type": "/problems/storage-full"
+          },
+          {
+            "reason": "plan_limit",
+            "title": "Plan limit reached",
+            "type": "/problems/plan-limit"
+          },
+          {
+            "reason": "form_quota",
+            "title": "Form not taking answers",
+            "type": "/problems/form-quota"
           },
           {
             "reason": "archive_too_large",
@@ -12567,6 +12898,16 @@
           "auto",
           "light",
           "dark"
+        ],
+        "type": "string"
+      },
+      "Tier": {
+        "description": "A plan an organization is on. What each grants is the table `entitlement_tiers`.",
+        "enum": [
+          "free",
+          "edu",
+          "team",
+          "enterprise"
         ],
         "type": "string"
       },
@@ -16732,6 +17073,43 @@
         ],
         "type": "object"
       },
+      "UsageMeters": {
+        "additionalProperties": false,
+        "description": "What an organization used of its entitlements.",
+        "properties": {
+          "formSubmissions": {
+            "description": "The cards its forms took this month.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "members": {
+            "description": "Its members.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "storageBytes": {
+            "description": "The bytes of its files.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "workspaceMail": {
+            "description": "The messages of its workspaces' mail this month.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "formSubmissions",
+          "members",
+          "storageBytes",
+          "workspaceMail"
+        ],
+        "type": "object"
+      },
       "User": {
         "allOf": [
           {
@@ -18720,7 +19098,8 @@
                 "meeting_upcoming",
                 "due_soon",
                 "due_today",
-                "added_to_container"
+                "added_to_container",
+                "form_quota_reached"
               ],
               "type": "string"
             }
@@ -19186,6 +19565,100 @@
           }
         },
         "summary": "Lift a suppression",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/orgs/{orgId}/entitlements": {
+      "get": {
+        "description": "The tier, the overrides and who set them last, when and why, and what the\norganization may use with them were the plans enforced, within the server's limits.\nOf a live shared organization alone: the system's and personal spaces are 404.",
+        "operationId": "getOperatorOrgEntitlements",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOrgEntitlements"
+                }
+              }
+            },
+            "description": "The organization's plan."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "An organization's plan",
+        "tags": [
+          "operator"
+        ]
+      },
+      "put": {
+        "description": "Sets the tier and every override (one left out is taken away), with a `reason`\n(1-500 characters) recorded in `operator_audit_log` in the same transaction; a\nrefused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization\non TEAM, and goes with no other tier (400). An override takes its tier's value's\nplace, raising it as well as lowering it; none (`null`) keeps the tier's. No tier\nor override lifts the server's own limits. Answers the plan as set.",
+        "operationId": "putOperatorOrgEntitlements",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntitlementGrantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorOrgEntitlements"
+                }
+              }
+            },
+            "description": "The organization's plan, as set."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Set an organization's plan",
         "tags": [
           "operator"
         ]
@@ -20885,6 +21358,49 @@
         "summary": "Try the pending settings of an organization's provider",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/usage": {
+      "get": {
+        "description": "What the organization may use, resolved within the server's limits (every\ncapability without a limit but the server's where the server bounds no organization\nby a plan, `enforced` false), what it used of each, the month (UTC) the monthly\nmeters count, and when they start anew (`resetsAt`). For its administrators.",
+        "operationId": "getOrgUsage",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgUsage"
+                }
+              }
+            },
+            "description": "The plan and what was used of it."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The plan of an organization and what it used",
+        "tags": [
+          "organization"
         ]
       }
     },

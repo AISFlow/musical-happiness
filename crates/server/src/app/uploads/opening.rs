@@ -63,13 +63,18 @@ impl App {
         // 100-syllable Korean names don't inflate past the limit or persist as NFD.
         new.name = new.name.nfc().collect();
         new.check()?;
+        let files = self.file_limits().await?;
         let limit = match purpose {
-            UploadPurpose::File => self.limits().largest_file,
+            UploadPurpose::File => files.largest_file,
             UploadPurpose::Import => self.limits().largest_import,
         };
         // Checked above: the size is no less than zero.
         if new.size.unsigned_abs() > limit.get() {
-            return Err(file_to_upload::too_large(purpose, limit));
+            let too_large = || file_to_upload::too_large(purpose, limit);
+            return Err(match purpose {
+                UploadPurpose::File => files.file_refused(too_large),
+                UploadPurpose::Import => too_large(),
+            });
         }
 
         // One server serves a database (`docs/configuration.md`): a lock in it is
@@ -87,7 +92,7 @@ impl App {
                 Reason::TooManyUploads,
             ));
         }
-        let user_share = self.limits().open_upload_bytes_of_a_user();
+        let user_share = self.limits().open_upload_bytes_of_a_user;
         if usage.user_bytes.saturating_add(new.size) > user_share {
             return Err(AppError::limited(
                 format_args!(

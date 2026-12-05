@@ -7,6 +7,7 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::bail;
+use fvoci_model::EntitlementMode;
 
 use super::{
     ClientLog, Configuration, LegalLinks, ORG_CREATION_FIRST_USER_ONLY, ORG_CREATION_OPEN,
@@ -87,6 +88,7 @@ impl ServerUrl {
 pub struct Settings {
     config: Configuration,
     org_creation: OrgCreation,
+    entitlements: EntitlementMode,
     server_url: ServerUrl,
     origins: Origins,
     trusted_proxies: TrustedProxies,
@@ -100,6 +102,7 @@ pub struct Settings {
 /// What [`Configuration::check`] found the settings that are text to be.
 pub(super) struct Read {
     pub(super) org_creation: OrgCreation,
+    pub(super) entitlements: EntitlementMode,
     pub(super) server_url: ServerUrl,
     pub(super) origins: Origins,
     pub(super) trusted_proxies: TrustedProxies,
@@ -118,6 +121,7 @@ impl Settings {
         Self {
             config,
             org_creation: read.org_creation,
+            entitlements: read.entitlements,
             server_url: read.server_url,
             origins: read.origins,
             trusted_proxies: read.trusted_proxies,
@@ -139,6 +143,12 @@ impl Settings {
     #[must_use]
     pub fn org_creation(&self) -> OrgCreation {
         self.org_creation
+    }
+
+    /// Whether the plans of the organizations bound them (`entitlements`).
+    #[must_use]
+    pub fn entitlements(&self) -> EntitlementMode {
+        self.entitlements
     }
 
     /// Whether the server takes in several organizations (`org_creation` is `open`).

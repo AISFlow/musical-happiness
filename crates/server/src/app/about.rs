@@ -33,7 +33,7 @@ impl App {
             allow_public_links: config.allow_public_links,
             name_display: config.name_display.clone(),
             feature_flags: config.feature_flags.clone(),
-            max_file_bytes: i64::try_from(limits.largest_file.get()).unwrap_or(i64::MAX),
+            max_file_bytes: i64::try_from(self.settings().largest_file().get()).unwrap_or(i64::MAX),
             max_import_bytes: i64::try_from(limits.largest_import.get()).unwrap_or(i64::MAX),
             trash_retention_days: config.trash_retention_days,
             // Every server searches bodies: on its search server, or on its database

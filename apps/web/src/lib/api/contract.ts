@@ -1031,6 +1031,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/orgs/{orgId}/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * An organization's plan
+         * @description The tier, the overrides and who set them last, when and why, and what the
+         *     organization may use with them were the plans enforced, within the server's limits.
+         *     Of a live shared organization alone: the system's and personal spaces are 404.
+         */
+        get: operations["getOperatorOrgEntitlements"];
+        /**
+         * Set an organization's plan
+         * @description Sets the tier and every override (one left out is taken away), with a `reason`
+         *     (1-500 characters) recorded in `operator_audit_log` in the same transaction; a
+         *     refused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization
+         *     on TEAM, and goes with no other tier (400). An override takes its tier's value's
+         *     place, raising it as well as lowering it; none (`null`) keeps the tier's. No tier
+         *     or override lifts the server's own limits. Answers the plan as set.
+         */
+        put: operations["putOperatorOrgEntitlements"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/orgs/{orgId}/release-sso": {
         parameters: {
             query?: never;
@@ -1825,6 +1856,29 @@ export interface paths {
          *     many sign-ins of late.
          */
         post: operations["startOidcTrial"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The plan of an organization and what it used
+         * @description What the organization may use, resolved within the server's limits (every
+         *     capability without a limit but the server's where the server bounds no organization
+         *     by a plan, `enforced` false), what it used of each, the month (UTC) the monthly
+         *     meters count, and when they start anew (`resetsAt`). For its administrators.
+         */
+        get: operations["getOrgUsage"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9932,6 +9986,11 @@ export interface components {
              */
             lastUsedAt?: number | null;
         };
+        /**
+         * @description What a plan grants: a number of something, or a thing it lets an organization do.
+         * @enum {string}
+         */
+        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks";
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -11394,6 +11453,107 @@ export interface components {
              *     leads into, or the one of its own space if it started with that alone.
              */
             workspaceId: string;
+        };
+        /**
+         * @description What an operator sets of an organization's plan
+         *     (`PUT /api/v1/operator/orgs/{orgId}/entitlements`).
+         */
+        EntitlementGrantRequest: {
+            /**
+             * @description Whether the organization is on TEAM as an early adopter of the alpha: TEAM is
+             *     set with it, and no other tier may be.
+             */
+            alphaEarlyAdopter?: boolean;
+            /** @description The overrides, all of them: one left out is taken away. */
+            overrides?: components["schemas"]["EntitlementOverrides"];
+            /** @description Why, recorded in `operator_audit_log` (1-500 chars). */
+            reason: string;
+            tier?: components["schemas"]["Tier"] | null;
+        };
+        /**
+         * @description What an operator sets in place of the values of an organization's tier, each on its
+         *     own: a value takes its tier's value's place, raising it as well as lowering it; none
+         *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
+         */
+        EntitlementOverrides: {
+            /** @description Whether it may take only sessions made through its provider. */
+            canRequireSso: boolean | null;
+            /**
+             * Format: int64
+             * @description Cards its forms take in a calendar month (UTC).
+             */
+            formSubmissionsPerMonth: number | null;
+            /**
+             * Format: int64
+             * @description Personal API tokens one member has that reach its workspaces.
+             */
+            maxApiTokensPerMember: number | null;
+            /**
+             * Format: int64
+             * @description Bytes of one file.
+             */
+            maxFileBytes: number | null;
+            /**
+             * Format: int64
+             * @description Members of the organization.
+             */
+            maxMembers: number | null;
+            /**
+             * Format: int64
+             * @description Webhooks of the organization.
+             */
+            maxOrgWebhooks: number | null;
+            /**
+             * Format: int64
+             * @description Bytes of files stored across the organization.
+             */
+            maxStorageBytes: number | null;
+            /**
+             * Format: int64
+             * @description Messages of its workspaces' mail in a calendar month (UTC).
+             */
+            workspaceMailPerMonth: number | null;
+        };
+        /** @description Resolved entitlements as the API writes them: a number, or `null` for no limit. */
+        EntitlementsView: {
+            /** @description Whether it may take only sessions made through its provider. */
+            canRequireSso: boolean;
+            /**
+             * Format: int64
+             * @description Cards its forms take in a calendar month (UTC), before the tenth more that is
+             *     taken so that nobody who answers loses what they wrote.
+             */
+            formSubmissionsPerMonth: number | null;
+            /**
+             * Format: int64
+             * @description Personal API tokens one member has that reach its workspaces.
+             */
+            maxApiTokensPerMember: number | null;
+            /**
+             * Format: int64
+             * @description Bytes of one file, within the server's limit.
+             */
+            maxFileBytes: number | null;
+            /**
+             * Format: int64
+             * @description Members of the organization.
+             */
+            maxMembers: number | null;
+            /**
+             * Format: int64
+             * @description Webhooks of the organization.
+             */
+            maxOrgWebhooks: number | null;
+            /**
+             * Format: int64
+             * @description Bytes of files stored across the organization, within the server's limit.
+             */
+            maxStorageBytes: number | null;
+            /**
+             * Format: int64
+             * @description Messages of its workspaces' mail in a calendar month (UTC).
+             */
+            workspaceMailPerMonth: number | null;
         };
         /**
          * @description A star as its person is shown it now: what it is on, what that is called, and where
@@ -13283,7 +13443,7 @@ export interface components {
          * @description What a notification tells of.
          * @enum {string}
          */
-        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
+        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached";
         /** @description What a notification is about, for a reader who reads it now. */
         NotificationSubject: {
             /**
@@ -13566,6 +13726,33 @@ export interface components {
             entries: components["schemas"]["OperatorAuditEntry"][];
             /** @description Cursor identifier to pass as `before` for the next page, if more entries remain. */
             nextBefore?: string | null;
+        };
+        /** @description An organization's plan as its operator sees and sets it. */
+        OperatorOrgEntitlements: {
+            /** @description Whether it is on TEAM as an early adopter of the alpha. */
+            alphaEarlyAdopter: boolean;
+            /**
+             * @description What the organization may use with this plan, were the plans enforced, within
+             *     the server's limits.
+             */
+            entitlements: components["schemas"]["EntitlementsView"];
+            /**
+             * Format: int64
+             * @description When the plan was set last.
+             */
+            grantedAt: number;
+            /** @description Who set the plan last, if an operator did. */
+            grantedBy: string | null;
+            /** @description Its name. */
+            name: string;
+            /** @description The organization. */
+            orgId: string;
+            /** @description The overrides set. */
+            overrides: components["schemas"]["EntitlementOverrides"];
+            /** @description Why it was set last; empty for the plan an organization starts on. */
+            reason: string;
+            /** @description Its tier. */
+            tier: components["schemas"]["Tier"];
         };
         /**
          * @description SaaS operator compliance overview (metadata counts and policy versions only; excludes
@@ -13852,6 +14039,30 @@ export interface components {
         OrgRoleChange: {
             /** @description The role the member is to have from now on. */
             role: components["schemas"]["OrgRole"];
+        };
+        /**
+         * @description An organization's entitlements and what it used of them
+         *     (`GET /api/v1/org/{orgId}/usage`).
+         */
+        OrgUsage: {
+            /**
+             * @description Whether this server bounds organizations by their plans; when not, every
+             *     entitlement is without limit but the server's own.
+             */
+            enforced: boolean;
+            /** @description What it may use, resolved. */
+            entitlements: components["schemas"]["EntitlementsView"];
+            /** @description The month (UTC) the monthly meters count, `YYYY-MM`. */
+            period: string;
+            /**
+             * Format: int64
+             * @description When the monthly meters start anew, in milliseconds since the Unix epoch.
+             */
+            resetsAt: number;
+            /** @description The organization's tier. */
+            tier: components["schemas"]["Tier"];
+            /** @description What it used. */
+            usage: components["schemas"]["UsageMeters"];
         };
         /**
          * @description A workspace of an organization as its administrators list it: whether or not they
@@ -14414,6 +14625,11 @@ export interface components {
          *     and so is `type`. `title` and `detail` are English text for logs and developers.
          */
         Problem: {
+            /**
+             * @description With the reason `plan_limit`, what of the organization's plan the request asks
+             *     for more of than it allows.
+             */
+            capability?: components["schemas"]["Capability"];
             /**
              * @description What went wrong this time, in English. Not for showing to users, and without
              *     internals.
@@ -15317,6 +15533,11 @@ export interface components {
          * @enum {string}
          */
         Theme: "auto" | "light" | "dark";
+        /**
+         * @description A plan an organization is on. What each grants is the table `entitlement_tiers`.
+         * @enum {string}
+         */
+        Tier: "free" | "edu" | "team" | "enterprise";
         /** @description One personal time tracking entry. */
         TimeEntry: {
             /**
@@ -17185,6 +17406,29 @@ export interface components {
              */
             fileId: string;
         };
+        /** @description What an organization used of its entitlements. */
+        UsageMeters: {
+            /**
+             * Format: int64
+             * @description The cards its forms took this month.
+             */
+            formSubmissions: number;
+            /**
+             * Format: int64
+             * @description Its members.
+             */
+            members: number;
+            /**
+             * Format: int64
+             * @description The bytes of its files.
+             */
+            storageBytes: number;
+            /**
+             * Format: int64
+             * @description The messages of its workspaces' mail this month.
+             */
+            workspaceMail: number;
+        };
         /**
          * @description A user account.
          *
@@ -18375,7 +18619,7 @@ export interface operations {
                 /** @description `true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400. */
                 unread?: boolean;
                 /** @description Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400. */
-                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
+                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached";
                 /** @description `true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400. */
                 archived?: boolean;
             };
@@ -18734,6 +18978,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MailSuppression"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOperatorOrgEntitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's plan. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOrgEntitlements"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putOperatorOrgEntitlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of a live shared organization. Personal spaces are 404. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntitlementGrantRequest"];
+            };
+        };
+        responses: {
+            /** @description The organization's plan, as set. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorOrgEntitlements"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -19922,6 +20234,38 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getOrgUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The plan and what was used of it. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgUsage"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

@@ -22,7 +22,7 @@ use super::App;
 use super::loose_objects::WrittenPlace;
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
-use crate::error::{AppError, OrMissing, Reason};
+use crate::error::{AppError, OrMissing};
 use crate::file_text::{
     CaptureReader, CapturedUpload, ExtractedText, ExtractionClass, MAGIC_PREFIX_LEN,
     MAX_EXTRACT_INPUT_BYTES, extract_file_text_async_with_status, extraction_class,
@@ -158,20 +158,13 @@ impl App {
     }
 
     /// Verifies that storing `added_bytes` more in this handle's organization stays
-    /// within `max_org_storage_bytes`.
+    /// within its storage limit ([`App::file_limits`]).
     pub(crate) async fn check_org_storage_room(&self, added_bytes: u64) -> Result<(), AppError> {
-        let max_bytes = self.limits().max_storage_bytes;
+        let limits = self.file_limits().await?;
         let current = self.store().organization_storage_bytes().await?;
         let added = i64::try_from(added_bytes).unwrap_or(i64::MAX);
-        if current.saturating_add(added) > max_bytes {
-            let limit_u64 = u64::try_from(max_bytes).unwrap_or(u64::MAX);
-            return Err(AppError::too_large(
-                format_args!(
-                    "storing the file would exceed the organization's storage limit of {max_bytes} bytes"
-                ),
-                limit_u64,
-            )
-            .with_reason(Reason::StorageFull));
+        if current.saturating_add(added) > limits.max_storage_bytes {
+            return Err(limits.storage_refused());
         }
         Ok(())
     }

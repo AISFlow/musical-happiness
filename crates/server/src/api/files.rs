@@ -32,7 +32,7 @@ use super::workspace::InContainer;
 use super::{Delegated, Read, Write};
 
 use super::{ApiResult, created, json_response, require_container_permission, require_granted};
-use crate::app::App;
+use crate::app::{App, FileLimits};
 use crate::app::{FILE, MAX_UPLOAD_NAME_CHARS, check_file_name};
 use crate::error::{AppError, Reason};
 use crate::permissions::ContainerPermission;
@@ -324,7 +324,7 @@ async fn handle_upload_file(
         "access denied to make board changes",
     )
     .await?;
-    let limit = SingleUploadLimit::of(&ws.app);
+    let limit = SingleUploadLimit::of(&ws.app, ws.app.file_limits().await?);
     let mut multipart = multipart.map_err(|_| AppError::bad_request(NOT_MULTIPART))?;
     let declared = headers
         .get(CONTENT_LENGTH)
@@ -411,38 +411,38 @@ impl Reading {
 #[derive(Debug, Clone, Copy)]
 struct SingleUploadLimit {
     bytes: u64,
-    /// Whether a larger file could be sent in parts.
-    in_parts: bool,
+    /// What sets the largest file; none where a larger one could be sent in parts.
+    files: Option<FileLimits>,
 }
 
 impl SingleUploadLimit {
     /// One part of an upload in parts, or the largest file
     /// where that is less.
-    fn of(app: &App) -> Self {
+    fn of(app: &App, files: FileLimits) -> Self {
         let part = app.config().upload_part_bytes;
-        let largest = app.limits().largest_file.get();
+        let largest = files.largest_file.get();
         if part < largest {
             Self {
                 bytes: part,
-                in_parts: true,
+                files: None,
             }
         } else {
             Self {
                 bytes: largest,
-                in_parts: false,
+                files: Some(files),
             }
         }
     }
 
-    /// The refusal of a larger file: 413, with the reason `upload_in_parts` where the
-    /// file could be sent in parts and `file_too_large` where the server stores none
-    /// as large.
+    /// The refusal of a larger file: 413 `upload_in_parts` where it could be sent in
+    /// parts, 413 `file_too_large` where the server stores none as large, and 403
+    /// `plan_limit` where the organization's plan stores none as large.
     fn refusal(self) -> AppError {
-        AppError::payload_too_large(self.bytes).with_reason(if self.in_parts {
-            Reason::UploadInParts
-        } else {
-            Reason::FileTooLarge
-        })
+        let too_large = AppError::payload_too_large(self.bytes);
+        match self.files {
+            None => too_large.with_reason(Reason::UploadInParts),
+            Some(files) => files.file_refused(|| too_large.with_reason(Reason::FileTooLarge)),
+        }
     }
 }
 

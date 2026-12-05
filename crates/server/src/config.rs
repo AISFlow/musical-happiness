@@ -50,7 +50,7 @@ mod upload_limits;
 pub mod wiki;
 
 pub use client_log::ClientLog;
-use environment::{ENV_KEYS, EnvKind, env_value};
+use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
@@ -221,6 +221,8 @@ pub struct Configuration {
     /// several (`open`). `open` needs PostgreSQL, and a database role that the wall
     /// between organizations holds.
     pub org_creation: String,
+    /// Whether the plans of the organizations bound them (`on`) or not (`off`).
+    pub entitlements: String,
     /// How often the server pings each websocket, in seconds: 1 to
     /// [`MAX_WEBSOCKET_PING_SECONDS`]. Keeps proxies and CDNs from closing idle
     /// connections, and a page whose timers are stopped within the quiet limit of a
@@ -384,38 +386,6 @@ pub const MAX_WEBSOCKET_PING_SECONDS: u64 = 59;
 
 /// The object of the file whose keys are settings too, each named `<object>.<key>`.
 const NESTED: &str = "file_storage_s3";
-
-/// The environment variable of a key: [`ENV_PREFIX`] and the key in capitals, a dot as
-/// `_`.
-fn env_name(key: &str) -> String {
-    format!("{ENV_PREFIX}{}", key.to_uppercase().replace('.', "_"))
-}
-
-/// Sets a key in the file's keys, a key of `file_storage_s3` named
-/// `file_storage_s3.<key>` (which [`Configuration::parse`] has made an object).
-fn set_value(keys: &mut Map<String, Value>, key: &str, value: Value) {
-    match key.split_once('.') {
-        Some((outer, inner)) => {
-            if let Some(Value::Object(outer)) = keys.get_mut(outer) {
-                outer.insert(inner.to_owned(), value);
-            }
-        }
-        None => {
-            keys.insert(key.to_owned(), value);
-        }
-    }
-}
-
-/// Whether a configuration value says nothing: what an empty template leaves.
-fn is_unset(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => true,
-        Value::String(text) => text.is_empty(),
-        Value::Number(number) => number.as_i64() == Some(0),
-        Value::Array(items) => items.is_empty(),
-        Value::Bool(true) | Value::Object(_) => false,
-    }
-}
 
 /// `org_creation`: the server has one organization.
 pub const ORG_CREATION_FIRST_USER_ONLY: &str = "first_user_only";

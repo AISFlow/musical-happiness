@@ -1,5 +1,8 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod words;
+pub(super) use words::WORDS;
+
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Members {
@@ -435,6 +438,12 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
         Members::AllBut(&["lastAuditInspectedAt", "policyUpdatedAt"]),
     ),
     ("OperatorReasonRequest", Members::Only(&["reason"])),
+    ("OperatorOrgEntitlements", Members::All),
+    ("EntitlementOverrides", Members::All),
+    ("EntitlementsView", Members::All),
+    ("OrgUsage", Members::All),
+    ("UsageMeters", Members::All),
+    ("EntitlementGrantRequest", Members::Only(&["reason"])),
     (
         "OperatorUserSearchRequest",
         Members::Only(&["query", "reason"]),
@@ -685,32 +694,4 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("ReferenceIds", Members::AsWritten),
     ("UserIds", Members::AsWritten),
     ("ClientStatePatch", Members::Only(&[])),
-    // Closed sets of words.
-    ("AssignmentStrategy", Members::AsWritten),
-    ("BlockType", Members::AsWritten),
-    ("CardOpen", Members::AsWritten),
-    ("DeletionProof", Members::AsWritten),
-    ("CategoryType", Members::AsWritten),
-    ("ContainerKind", Members::AsWritten),
-    ("ContainerRole", Members::AsWritten),
-    ("ContainerVisibility", Members::AsWritten),
-    ("Credential", Members::AsWritten),
-    ("Density", Members::AsWritten),
-    ("HourCycle", Members::AsWritten),
-    ("LinkedKind", Members::AsWritten),
-    ("GraphNodeKind", Members::AsWritten),
-    ("GraphContainerKind", Members::AsWritten),
-    ("GraphEdgeKind", Members::AsWritten),
-    ("RelationKind", Members::AsWritten),
-    ("MinimumRole", Members::AsWritten),
-    ("NameShown", Members::AsWritten),
-    ("PropertyColor", Members::AsWritten),
-    ("PropertyType", Members::AsWritten),
-    ("ColumnTarget", Members::AsWritten),
-    ("SpreadsheetEncoding", Members::AsWritten),
-    ("SpreadsheetFormat", Members::AsWritten),
-    ("SpreadsheetWarningCode", Members::AsWritten),
-    ("Theme", Members::AsWritten),
-    ("Title", Members::AsWritten),
-    ("WeekStart", Members::AsWritten),
 ];

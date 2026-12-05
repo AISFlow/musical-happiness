@@ -32,6 +32,9 @@ mod leaving;
 #[path = "organization_boundary_round2/own_space.rs"]
 mod own_space;
 
+#[path = "organization_boundary_round2/plans.rs"]
+mod plans;
+
 #[path = "organization_boundary_round2/routes.rs"]
 mod routes;
 

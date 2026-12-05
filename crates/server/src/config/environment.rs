@@ -1,7 +1,9 @@
 //! The configuration keys that environment variables can override.
 
 use anyhow::bail;
-use serde_json::Value;
+use serde_json::{Map, Value};
+
+use super::ENV_PREFIX;
 
 /// How the text of an environment variable becomes a configuration value.
 #[derive(Debug, Clone, Copy)]
@@ -14,11 +16,11 @@ pub(super) enum EnvKind {
 }
 
 /// The configuration keys that an environment variable can override, a key of
-/// `file_storage_s3` as `file_storage_s3.<key>`. The variable is [`super::env_name`] of
+/// `file_storage_s3` as `file_storage_s3.<key>`. The variable is [`env_name`] of
 /// the key, for example `FVOCI_SESSION_IDLE_DAYS` and `FVOCI_FILE_STORAGE_S3_BUCKET`. The
 /// S3 credentials have none: the S3 client reads them from the `AWS_*` variables when
 /// `access_key_id` is empty.
-pub(super) const ENV_KEYS: [(&str, EnvKind); 63] = [
+pub(super) const ENV_KEYS: [(&str, EnvKind); 64] = [
     ("server_url", EnvKind::Text),
     ("port", EnvKind::Number),
     ("database_kind", EnvKind::Text),
@@ -55,6 +57,7 @@ pub(super) const ENV_KEYS: [(&str, EnvKind); 63] = [
     ("oidc_extra_ca_file", EnvKind::Text),
     ("oidc_former_provider_days", EnvKind::Number),
     ("org_creation", EnvKind::Text),
+    ("entitlements", EnvKind::Text),
     ("websocket_ping_seconds", EnvKind::Number),
     ("public_link_connections_per_container", EnvKind::Number),
     ("public_link_connections_per_address", EnvKind::Number),
@@ -114,4 +117,35 @@ pub(super) fn env_value(name: &str, text: &str, kind: EnvKind) -> anyhow::Result
                 .collect::<Vec<&str>>(),
         ),
     })
+}
+
+/// The environment variable of a key: [`ENV_PREFIX`] and the key in capitals, a dot as `_`.
+pub(super) fn env_name(key: &str) -> String {
+    format!("{ENV_PREFIX}{}", key.to_uppercase().replace('.', "_"))
+}
+
+/// Sets a key in the file's keys, a key of `file_storage_s3` named
+/// `file_storage_s3.<key>` (which [`super::Configuration::parse`] has made an object).
+pub(super) fn set_value(keys: &mut Map<String, Value>, key: &str, value: Value) {
+    match key.split_once('.') {
+        Some((outer, inner)) => {
+            if let Some(Value::Object(outer)) = keys.get_mut(outer) {
+                outer.insert(inner.to_owned(), value);
+            }
+        }
+        None => {
+            keys.insert(key.to_owned(), value);
+        }
+    }
+}
+
+/// Whether a configuration value says nothing: what an empty template leaves.
+pub(super) fn is_unset(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => true,
+        Value::String(text) => text.is_empty(),
+        Value::Number(number) => number.as_i64() == Some(0),
+        Value::Array(items) => items.is_empty(),
+        Value::Bool(true) | Value::Object(_) => false,
+    }
 }

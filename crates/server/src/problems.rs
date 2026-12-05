@@ -20,10 +20,8 @@ use crate::error_response::problems_only;
 
 mod ai;
 mod geo;
+mod plans;
 mod sign_in;
-use ai::describe_ai;
-use geo::describe_geo;
-use sign_in::describe_sign_in;
 
 /// What a kind of problem is the kind of: every error either has a reason, and is the
 /// problem of that reason whatever its status, or has none and is the problem of its
@@ -240,7 +238,7 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::LastSignIn
         | Reason::SsoRequired
         | Reason::SsoUnproven
-        | Reason::SsoEnforced => describe_sign_in(reason).unwrap_or_default(),
+        | Reason::SsoEnforced => sign_in::describe_sign_in(reason).unwrap_or_default(),
         Reason::RelationNotAList
         | Reason::RelationToItself
         | Reason::RelationRepeated
@@ -265,7 +263,7 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::AiKeyUnreadable
         | Reason::AiUnavailable
         | Reason::AiRefused
-        | Reason::AiRateLimited => describe_ai(reason).unwrap_or_default(),
+        | Reason::AiRateLimited => ai::describe_ai(reason).unwrap_or_default(),
         // The rest are the reasons of uploads and archives, of the geo proxy, of the search
         // of bodies, of the limits of a wiki's tree and of a body edited together, which
         // the functions below name one by one: a reason that is none of theirs fails the tests.
@@ -274,10 +272,11 @@ fn describe_reason(reason: Reason) -> &'static str {
 }
 
 /// The description of a reason of uploads and archives, of a spreadsheet's import, of the
-/// geo proxy, of the search of bodies, of the limits of a wiki's tree or of a body edited
+/// geo proxy, of an organization's plan, of the search of bodies, of the limits of a wiki's tree or of a body edited
 /// together.
 fn describe_the_rest(reason: Reason) -> &'static str {
-    describe_geo(reason)
+    geo::describe_geo(reason)
+        .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| describe_spreadsheet(reason))
         .or_else(|| describe_search(reason))

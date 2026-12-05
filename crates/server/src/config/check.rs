@@ -2,6 +2,7 @@
 //! and the [`Settings`] it reads from the rest.
 
 use anyhow::bail;
+use fvoci_model::EntitlementMode;
 
 use super::{
     ClientLog, Configuration, DATABASE_KIND, MAX_WEBSOCKET_PING_SECONDS, OrgCreation, ServerUrl,
@@ -24,13 +25,14 @@ impl Configuration {
     ///
     /// Returns an error naming the first setting this server cannot honor: a
     /// `database_kind` other than `postgres` ([`Configuration::check_database_kind`]),
-    /// an unknown `org_creation`, a metrics address that is no `host:port`, a
+    /// an unknown `org_creation` or `entitlements`, a metrics address that is no `host:port`, a
     /// `server_url` that is no URL, port 0, a limit of zero, a number of days over a
     /// million, a ping period out of its range, an unknown file backend, or a page of the
     /// terms that is no [`LegalUrl`](super::LegalUrl).
     pub fn check(self) -> anyhow::Result<(Settings, Vec<String>)> {
         self.check_database_kind()?;
         let org_creation: OrgCreation = self.org_creation.parse()?;
+        let entitlements: EntitlementMode = self.entitlements.parse()?;
         // Zero would listen on any free port, not on one the operator can name.
         if self.port == 0 {
             bail!("port must be 1 to 65535, not 0");
@@ -81,6 +83,7 @@ impl Configuration {
         let warnings = self.warnings();
         let read = settings::Read {
             org_creation,
+            entitlements,
             server_url,
             origins,
             trusted_proxies,
