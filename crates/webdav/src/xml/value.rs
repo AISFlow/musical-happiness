@@ -1,0 +1,219 @@
+//! Values of XML as a body gives them: elements with their namespaces, attributes and
+//! character data, kept and written again namespace-exact.
+
+use std::collections::BTreeMap;
+
+use super::name::{PropertyName, XML};
+use super::read::Reader;
+use super::write::Xml;
+use super::{BodyError, MAX_PROPERTY_BYTES};
+
+/// An element of a body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Element {
+    pub(crate) name: PropertyName,
+    pub(crate) attributes: Vec<Attribute>,
+    pub(crate) children: Vec<Node>,
+}
+
+/// An attribute: its name, namespace-exact, and its normalized value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Attribute {
+    pub(crate) name: PropertyName,
+    pub(crate) value: String,
+}
+
+/// A child of an element. Two texts never stand side by side, and none is empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Node {
+    Element(Element),
+    Text(String),
+}
+
+/// A dead property: the element a client set it with, its name, attributes and value
+/// as RFC 4918 §4.3 keeps them. The `xml:lang` in scope where it was set is kept on it.
+/// Prefixes are not kept (the RFC asks for them with SHOULD): the element is written
+/// again with prefixes of its own, each namespace it uses declared on it.
+///
+/// [`as_xml`](Self::as_xml) is the form the store keeps, at most
+/// [`MAX_PROPERTY_BYTES`]; [`from_xml`](Self::from_xml) reads it back. The owner of a
+/// lock (`DAV:owner`) is kept the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Property {
+    element: Element,
+    xml: String,
+}
+
+impl Property {
+    /// The property of an element a body set, with the `xml:lang` in scope there.
+    /// `Err` gives back the name of one whose stored form is over
+    /// [`MAX_PROPERTY_BYTES`].
+    pub(crate) fn new(
+        mut element: Element,
+        inherited_lang: Option<String>,
+    ) -> Result<Property, PropertyName> {
+        let own_lang = element
+            .attributes
+            .iter()
+            .any(|attribute| is_lang(&attribute.name));
+        if let (false, Some(lang)) = (own_lang, inherited_lang) {
+            element.attributes.push(Attribute {
+                name: PropertyName::read(XML.to_owned(), "lang".to_owned()),
+                value: lang,
+            });
+        }
+        let mut xml = Xml::fragment();
+        write_element(&mut xml, &element);
+        let bytes = xml.into_bytes();
+        if bytes.len() > MAX_PROPERTY_BYTES {
+            return Err(element.name);
+        }
+        let xml = String::from_utf8(bytes).expect("XML written from strings is UTF-8");
+        Ok(Property { element, xml })
+    }
+
+    /// Reads a property the store kept, as [`as_xml`](Self::as_xml) wrote it.
+    ///
+    /// # Errors
+    ///
+    /// A [`BodyError`] if `xml` is not one element of XML within the bounds of a
+    /// request body, and [`BodyError::PropertyTooLarge`] if its stored form is over
+    /// [`MAX_PROPERTY_BYTES`].
+    pub fn from_xml(xml: &str) -> Result<Property, BodyError> {
+        let mut reader = Reader::new(xml.as_bytes())?;
+        let root = reader.root()?;
+        let element = reader.element(root)?;
+        reader.finish()?;
+        Property::new(element, None).map_err(BodyError::PropertyTooLarge)
+    }
+
+    /// The name of the property.
+    pub fn name(&self) -> &PropertyName {
+        &self.element.name
+    }
+
+    /// The value when it is text alone, `""` for an empty one; `None` when it holds an
+    /// element. What `DAV:displayname` and `DAV:getcontenttype` are set to.
+    pub fn text(&self) -> Option<&str> {
+        match self.element.children.as_slice() {
+            [] => Some(""),
+            [Node::Text(text)] => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The property as the store keeps it: its element, every namespace declared on it.
+    pub fn as_xml(&self) -> &str {
+        &self.xml
+    }
+
+    /// Writes the property into a body being written.
+    pub(crate) fn write(&self, xml: &mut Xml) {
+        write_element(xml, &self.element);
+    }
+
+    pub(crate) fn element(&self) -> &Element {
+        &self.element
+    }
+}
+
+fn is_lang(name: &PropertyName) -> bool {
+    name.namespace() == XML && name.local_name() == "lang"
+}
+
+/// Writes `element` with every namespace it and what it holds use declared on it:
+/// `p0`, `p1`, … in the order they are first used, `xml` as always bound, and no
+/// default namespace, so a name without a prefix is in no namespace.
+pub(crate) fn write_element(xml: &mut Xml, element: &Element) {
+    let mut prefixes = Prefixes::default();
+    prefixes.gather(element);
+    let declarations: Vec<(String, &str)> = prefixes
+        .order
+        .iter()
+        .enumerate()
+        .map(|(index, namespace)| (format!("xmlns:p{index}"), *namespace))
+        .collect();
+    write_with(xml, element, &prefixes, &declarations);
+}
+
+/// The namespaces an element uses, each with the number of its prefix. Found in a map:
+/// a value may use thousands, and a search of a list for each name would take a time
+/// that grows with their square.
+#[derive(Default)]
+struct Prefixes<'e> {
+    order: Vec<&'e str>,
+    index: BTreeMap<&'e str, usize>,
+}
+
+impl<'e> Prefixes<'e> {
+    fn gather(&mut self, element: &'e Element) {
+        let names = std::iter::once(&element.name)
+            .chain(element.attributes.iter().map(|attribute| &attribute.name));
+        for name in names {
+            let namespace = name.namespace();
+            if !namespace.is_empty() && namespace != XML && !self.index.contains_key(namespace) {
+                self.index.insert(namespace, self.order.len());
+                self.order.push(namespace);
+            }
+        }
+        for child in &element.children {
+            if let Node::Element(child) = child {
+                self.gather(child);
+            }
+        }
+    }
+
+    fn qualified(&self, name: &PropertyName) -> String {
+        let namespace = name.namespace();
+        if namespace.is_empty() {
+            return name.local_name().to_owned();
+        }
+        if namespace == XML {
+            return format!("xml:{}", name.local_name());
+        }
+        let index = self
+            .index
+            .get(namespace)
+            .expect("every namespace of the element was gathered before it is written");
+        format!("p{index}:{}", name.local_name())
+    }
+}
+
+fn write_with(
+    xml: &mut Xml,
+    element: &Element,
+    prefixes: &Prefixes<'_>,
+    declare: &[(String, &str)],
+) {
+    let name = prefixes.qualified(&element.name);
+    let attribute_names: Vec<String> = element
+        .attributes
+        .iter()
+        .map(|attribute| prefixes.qualified(&attribute.name))
+        .collect();
+    let attributes: Vec<(&str, &str)> = declare
+        .iter()
+        .map(|(key, value)| (key.as_str(), *value))
+        .chain(
+            attribute_names
+                .iter()
+                .zip(&element.attributes)
+                .map(|(key, attribute)| (key.as_str(), attribute.value.as_str())),
+        )
+        .collect();
+    if element.children.is_empty() {
+        xml.empty(&name, &attributes);
+        return;
+    }
+    xml.start(&name, &attributes);
+    for child in &element.children {
+        match child {
+            Node::Element(child) => write_with(xml, child, prefixes, &[]),
+            Node::Text(text) => xml.text(text),
+        }
+    }
+    xml.end(&name);
+}
+
+#[cfg(test)]
+mod tests;

@@ -60,6 +60,9 @@ impl Layer {
 /// * **collab** is the body of a card as a Y document, without input or output. Only
 ///   the logic and the worker ask it, and only it names `yrs`: bytes from outside are
 ///   read there, after its scan, and nowhere else.
+/// * **webdav** is WebDAV as its RFCs write it: methods, headers and the XML of the
+///   bodies, without input or output, storage or names. Only it names `quick_xml`'s
+///   reader and writer; what may ask it is the decision of the routes that serve it.
 /// * **worker** is the process the server starts to hold those documents, so that
 ///   the Y library never runs in the server's own process. It names the documents and
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
@@ -161,6 +164,28 @@ pub(crate) const LAYERS: &[Layer] = &[
         ]),
     },
     Layer {
+        name: "webdav",
+        owns: &["fvoci_webdav"],
+        may_use: &["model"],
+        handles: &[],
+        // Bytes in, bytes out: no file, socket, process, thread, clock or runtime.
+        unlayered: Some(&[
+            "std::borrow::Cow",
+            "std::collections::BTreeMap",
+            "std::collections::BTreeSet",
+            "std::fmt",
+            "std::iter::once",
+            "std::mem::replace",
+            "std::str::FromStr",
+            "std::str::from_utf8",
+            "std::time::Duration",
+            "jiff",
+            "percent_encoding",
+            "quick_xml",
+            "thiserror",
+        ]),
+    },
+    Layer {
         name: "metrics",
         owns: &["fvoci_server::metrics", "prometheus"],
         may_use: &[],
@@ -190,6 +215,7 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_server", "crates/server/src"),
     ("fvoci_store", "crates/store/src"),
     ("fvoci_collab", "crates/collab/src"),
+    ("fvoci_webdav", "crates/webdav/src"),
     ("fvoci_model", "crates/model/src"),
 ];
 
