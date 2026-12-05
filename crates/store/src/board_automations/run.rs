@@ -2,6 +2,7 @@
 //! each rule of the card's board in its own, as [`decide`] says.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_WRITE, Automation, AutomationEffect, AutomationEvent, AutomationPause,
@@ -27,10 +28,18 @@ struct Board {
 
 struct Rule {
     id: String,
-    /// The rule; `None` for one that cannot be read, which pauses.
-    automation: Option<Automation>,
-    /// Whether it paused in this settling.
-    paused: bool,
+    state: RuleState,
+}
+
+/// Where a rule of a settling stands.
+enum RuleState {
+    /// It runs.
+    Runs(Arc<Automation>),
+    /// Its row cannot be read, for the error (which names the column): it pauses where
+    /// it is first asked of, as a rule whose settings no longer fit.
+    Unreadable(StoreError),
+    /// It paused in this settling.
+    Paused,
 }
 
 /// One settling of what a write left the rules.
@@ -106,13 +115,20 @@ impl Run {
         };
         for index in 0..board.rules.len() {
             let rule = &board.rules[index];
-            let Some(automation) = rule.automation.clone().filter(|_| !rule.paused) else {
-                if !rule.paused {
+            let automation = match &rule.state {
+                RuleState::Runs(automation) => Arc::clone(automation),
+                RuleState::Paused => continue,
+                RuleState::Unreadable(error) => {
+                    tracing::warn!(
+                        %error,
+                        rule_id = %rule.id,
+                        "a rule of a board cannot be read; it pauses"
+                    );
                     let id = rule.id.clone();
                     rows::pause_rule(scope, &id, AutomationPause::StaleSettings).await?;
-                    board.rules[index].paused = true;
+                    board.rules[index].state = RuleState::Paused;
+                    continue;
                 }
-                continue;
             };
             // A deadline is taken by the rule once it is reached, before its conditions
             // are asked: a card not as they ask is not asked of again.
@@ -137,7 +153,7 @@ impl Run {
                 decide(scope, &mut self.owners, &automation, &ask).await?
             };
             match self.act(scope, &automation, &current, decision).await? {
-                Acted::Paused => board.rules[index].paused = true,
+                Acted::Paused => board.rules[index].state = RuleState::Paused,
                 Acted::Wrote => {
                     current = match card(scope, &board.board, &after.id).await? {
                         Some(card) => card,
@@ -248,10 +264,13 @@ async fn read_board(scope: &mut Scope<'_>, board_id: &str) -> Result<Option<Boar
     };
     let mut rules = Vec::with_capacity(rows.len());
     for row in &rows {
+        let state = match rows::automation_of(row) {
+            Ok(automation) => RuleState::Runs(Arc::new(automation)),
+            Err(error) => RuleState::Unreadable(error),
+        };
         rules.push(Rule {
             id: row.id(0)?,
-            automation: rows::automation_of(row).ok(),
-            paused: false,
+            state,
         });
     }
     Ok(Some(Board { board, rules }))

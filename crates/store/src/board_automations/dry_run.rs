@@ -103,14 +103,18 @@ impl Asking<'_> {
         let mut rules = Vec::with_capacity(rows.len());
         for row in rows {
             // A rule that cannot be read pauses where it would run.
-            let Ok(automation) = automation_of(row) else {
-                rules.push(DryRunRule {
-                    automation_id: row.id(0)?,
-                    name: row.text(2)?,
-                    verdict: DryRunVerdict::Paused,
-                    effects: Vec::new(),
-                });
-                continue;
+            let automation = match automation_of(row) {
+                Ok(automation) => automation,
+                Err(error) => {
+                    tracing::warn!(%error, "a rule of a board cannot be read");
+                    rules.push(DryRunRule {
+                        automation_id: row.id(0)?,
+                        name: row.text(2)?,
+                        verdict: DryRunVerdict::Paused,
+                        effects: Vec::new(),
+                    });
+                    continue;
+                }
             };
             let mut effects = Vec::new();
             let verdict = if !automation.settings.enabled {
