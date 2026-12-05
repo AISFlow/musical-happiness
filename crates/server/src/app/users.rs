@@ -232,7 +232,7 @@ impl App {
         };
         match self
             .store()
-            .make_admin_by_operator_with_audit(&user.id, Some(&bound_audit))
+            .make_admin_by_operator(&user.id, Some(&bound_audit))
             .await?
         {
             AdminChange::Done(user) => Ok(*user),

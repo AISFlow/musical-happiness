@@ -171,8 +171,10 @@ async fn an_operator_role_change_is_recorded_only_in_the_instances_organization(
             .expect("also a member elsewhere");
         Some(other)
     };
-    test.make_admin_by_operator(&user).await.expect("promoted");
-    test.make_admin_by_operator(&user)
+    test.make_admin_by_operator(&user, None)
+        .await
+        .expect("promoted");
+    test.make_admin_by_operator(&user, None)
         .await
         .expect("already an administrator");
     let paging = Paging {
