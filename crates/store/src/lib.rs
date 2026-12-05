@@ -14,6 +14,7 @@
 
 mod account_deletion;
 mod account_erasure;
+mod account_origin;
 mod accounts;
 mod api_tokens;
 mod audit;
@@ -99,6 +100,7 @@ mod page_trash;
 mod pages;
 mod password_reset;
 mod person_names;
+mod privacy_notices;
 mod public_links;
 mod reactions;
 mod revisions;
@@ -222,6 +224,10 @@ pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused
 pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
+pub use privacy_notices::{
+    CLAIM_ANSWERED_WITHIN, NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeOutcome,
+    NoticeRecipient,
+};
 pub use reactions::Reacted;
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;

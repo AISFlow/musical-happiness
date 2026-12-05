@@ -10519,6 +10519,31 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * @description What PIPA Article 20 asks to be told of an account: where its data came from, and
+         *     how to have the processing stopped. What each source's data is processed for is not
+         *     sent: each source's `kind` has one purpose, which `CollectionSource` names.
+         */
+        CollectionNotice: {
+            /** @description The sources, oldest first (by `firstAt`, then by kind). */
+            sources: components["schemas"]["CollectionSource"][];
+            /** @description The right to have the processing stopped (Article 37). */
+            suspensionRight: components["schemas"]["SuspensionRight"];
+        };
+        /**
+         * @description One source of an account's personal data; `kind` says which, and so what its data
+         *     is processed for: each kind has one purpose, which its variant names.
+         */
+        CollectionSource: (components["schemas"]["DirectCollection"] & {
+            /** @enum {string} */
+            kind: "direct";
+        }) | (components["schemas"]["OidcCollection"] & {
+            /** @enum {string} */
+            kind: "oidc";
+        }) | (components["schemas"]["InvitationCollection"] & {
+            /** @enum {string} */
+            kind: "invitation";
+        });
         /** @description How one column of a sheet is imported. */
         ColumnMapping: {
             /**
@@ -11333,6 +11358,14 @@ export interface components {
             /** @description The last day of the run, `2026-11-21`. */
             to: string;
         };
+        /** @description Data the person gave themselves. */
+        DirectCollection: {
+            /**
+             * Format: int64
+             * @description When the account was made, in milliseconds since the Unix epoch.
+             */
+            firstAt: number;
+        };
         /** @description Rule on a board defining when one of its cards counts as completed (`done`). */
         DoneWhen: {
             /**
@@ -11912,6 +11945,20 @@ export interface components {
             uses: number;
             /** @description The workspace the link leads into. */
             workspaceId: string;
+        };
+        /** @description Data an organization's invitation brought. */
+        InvitationCollection: {
+            /**
+             * Format: int64
+             * @description When the link the account was made with was made for the person's address, in
+             *     milliseconds since the Unix epoch.
+             */
+            firstAt: number;
+            /**
+             * @description The name the organization that invited had when the account was made; `null` if
+             *     it had none.
+             */
+            organization: string | null;
         };
         /** @description A request to email an existing invitation to one or more recipients. */
         InvitationMail: {
@@ -13281,6 +13328,25 @@ export interface components {
             /** @description The workspace of the card or the page. */
             workspaceId: string;
         };
+        /** @description Data an organization's provider gave. */
+        OidcCollection: {
+            /**
+             * Format: int64
+             * @description When the identity was first tied, or the account made, in milliseconds since
+             *     the Unix epoch.
+             */
+            firstAt: number;
+            /**
+             * @description The provider's issuer; `null` for the provider that made an account whose
+             *     identity is no longer tied to it.
+             */
+            issuer: string | null;
+            /**
+             * @description The name the organization whose provider it is had when the identity was tied,
+             *     or the account made; `null` for an identity that names none.
+             */
+            organization: string | null;
+        };
         /**
          * @description The provider an organization moved away from, kept for a while: nobody signs in
          *     through it, but somebody the new provider vouches for who has no account yet may
@@ -14233,6 +14299,11 @@ export interface components {
             account: components["schemas"]["PersonalDataAccount"];
             /** @description Personal API token metadata without secret hashes. */
             apiTokens: components["schemas"]["PersonalDataApiToken"][];
+            /**
+             * @description Where the account's data came from, and how to have its processing stopped
+             *     (PIPA Articles 20 and 37).
+             */
+            collectionNotice: components["schemas"]["CollectionNotice"];
             /** @description Recorded consent and re-consent history, newest first. */
             consents: components["schemas"]["ConsentRecord"][];
             /**
@@ -15178,6 +15249,27 @@ export interface components {
             notifiedAt: number;
             /** @description The identifier of the subscribed user. */
             userId: string;
+        };
+        /**
+         * @description The law that gives a person the right to have the processing of their data stopped.
+         * @enum {string}
+         */
+        SuspensionLaw: "pipa_article_37";
+        /** @description The right to have the processing of one's data stopped, and where to ask for it. */
+        SuspensionRight: {
+            /** @description The law that gives it: `pipa_article_37`. */
+            law: components["schemas"]["SuspensionLaw"];
+            /**
+             * @description Where the server's privacy policy, which says whom to ask, is read, as an
+             *     absolute URL (`privacy_url`); `null` when the operator set none.
+             */
+            privacyUrl: string | null;
+            /**
+             * Format: int64
+             * @description Since when the processing of the account is stopped, in milliseconds since the
+             *     Unix epoch; `null` while it is not.
+             */
+            suspendedAt: number | null;
         };
         /**
          * @description The next card a completion made, to take back: it goes to the trash and the card it

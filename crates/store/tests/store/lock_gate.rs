@@ -200,6 +200,21 @@ impl Gate {
     }
 }
 
+impl Gate {
+    /// Opens a gate [`Gate::holding`] closed by running `last` in its transaction and
+    /// committing it: whoever waited for the gate finds what it changed.
+    pub(crate) async fn commit_after(mut self, last: &str) {
+        assert!(
+            matches!(self.closed_by, ClosedBy::Rows),
+            "a gate of rows held in a transaction"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(format!("{last}; COMMIT")))
+            .execute(&mut self.conn)
+            .await
+            .expect("the gate's transaction commits");
+    }
+}
+
 /// What a task the test started came to, which it waits for no longer than a test may.
 pub(crate) async fn ended<T>(task: JoinHandle<T>) -> T {
     tokio::time::timeout(PATIENCE, task)
