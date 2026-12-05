@@ -114,11 +114,12 @@ async fn what_a_killed_server_was_sending_is_sent_when_the_next_starts() {
         .store()
         .execute_unchecked(&format!(
             "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
-             not_before, attempts, leased_until) VALUES ('{}', 'password_reset', 0, '{}', \
-             '{}', '{{\"language\":\"en\"}}', {now}, {now}, 1, {lease})",
+             not_before, attempts, leased_until, leased_by) VALUES ('{}', 'password_reset', 0, \
+             '{}', '{}', '{{\"language\":\"en\"}}', {now}, {now}, 1, {lease}, '{}')",
             new_id(),
             user.email,
             user.id,
+            new_id(),
             now = time_sql(now),
             lease = time_sql(now + 3_600_000),
         ))

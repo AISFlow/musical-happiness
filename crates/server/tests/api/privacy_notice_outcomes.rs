@@ -241,9 +241,9 @@ async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
     store
         .execute_unchecked(&format!(
             "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, payload, \
-             created_at, not_before, attempts, leased_until) SELECT '{id}', 'privacy_notice', \
-             2, email, id, {YEAR_NOW}, '{{}}', now(), now(), 1, now() + INTERVAL '1 hour' \
-             FROM users WHERE username = 'user1'",
+             created_at, not_before, attempts, leased_until, leased_by) SELECT '{id}', \
+             'privacy_notice', 2, email, id, {YEAR_NOW}, '{{}}', now(), now(), 1, \
+             now() + INTERVAL '1 hour', '{lease}' FROM users WHERE username = 'user1'",
             id = fvoci_model::new_id(),
         ))
         .await
@@ -264,6 +264,7 @@ async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
 /// The calendar year (UTC) now, as SQL.
 const YEAR_NOW: &str = "extract(year FROM CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::int";
 
+            lease = fvoci_model::new_id(),
 /// Without word of what was given to third parties the notice is not sent: the
 /// operator's command is refused, and the server sends none by itself.
 #[tokio::test]

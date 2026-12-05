@@ -59,7 +59,8 @@ pub(crate) async fn records(test: &TestStore) -> Vec<String> {
 }
 
 /// Writes `outcome` at `at` to the latest message of the notice of `user_id` in the
-/// outbox, as the drain does; returns whether it was written.
+/// outbox, as the drain does, under a claim of it; returns whether it was written:
+/// not to one that has its outcome, which no drain claims.
 pub(crate) async fn answer(test: &TestStore, user_id: &str, outcome: MailOutcome, at: i64) -> bool {
     let ids = test
         .texts_unchecked(&format!(
@@ -69,7 +70,10 @@ pub(crate) async fn answer(test: &TestStore, user_id: &str, outcome: MailOutcome
         .await
         .expect("the outbox is read");
     let id = ids.first().expect("a message of the notice");
-    test.finish_mail(id, outcome, None, at)
+    let Some(claimed) = crate::mail_outbox::claim_of(test, id, at).await else {
+        return false;
+    };
+    test.finish_mail(&claimed, outcome, None, at)
         .await
         .expect("the outcome is written")
 }

@@ -226,9 +226,10 @@ async fn a_full_outbox_stops_the_sweep_where_it_is() {
         .map(|year| {
             format!(
                 "('{}', 'privacy_notice', 2, 'filler@sample.com', '{}', {year}, '{{}}', \
-                 now(), now(), now() + interval '1 hour')",
+                 now(), now(), now() + interval '1 hour', '{}')",
                 fvoci_model::new_id(),
-                user.id
+                user.id,
+                fvoci_model::new_id()
             )
         })
         .collect();
@@ -236,7 +237,7 @@ async fn a_full_outbox_stops_the_sweep_where_it_is() {
         .store()
         .execute_unchecked(&format!(
             "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, \
-             payload, created_at, not_before, leased_until) VALUES {}",
+             payload, created_at, not_before, leased_until, leased_by) VALUES {}",
             waiting.join(", ")
         ))
         .await

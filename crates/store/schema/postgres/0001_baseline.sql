@@ -1890,6 +1890,9 @@ CREATE TABLE mail_outbox (
     attempts integer NOT NULL DEFAULT 0,
     last_error text,
     leased_until timestamptz,
+    -- The claim that holds the lease: each claim's own, so that what a claim writes
+    -- after it lands only while the lease is still that claim's.
+    leased_by uuid,
     outcome text,
     outcome_at timestamptz,
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
@@ -1914,7 +1917,8 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_outcome_check CHECK (outcome IS NULL OR outcome IN (
         'sent', 'refused', 'suppressed', 'given_up', 'withdrawn')),
     CONSTRAINT mail_outbox_outcome_at_check CHECK ((outcome IS NULL) = (outcome_at IS NULL)),
-    CONSTRAINT mail_outbox_lease_check CHECK (outcome IS NULL OR leased_until IS NULL),
+    CONSTRAINT mail_outbox_lease_check CHECK ((leased_by IS NULL) = (leased_until IS NULL)
+                                              AND (outcome IS NULL OR leased_until IS NULL)),
     CONSTRAINT mail_outbox_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT mail_outbox_org_id_fkey

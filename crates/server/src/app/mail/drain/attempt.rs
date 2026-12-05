@@ -198,9 +198,7 @@ impl App {
             let now = now_millis();
             let written = match ended {
                 Ended::Finished(outcome, error) => {
-                    self.store()
-                        .finish_mail(&mail.id, outcome, error, now)
-                        .await
+                    self.store().finish_mail(mail, outcome, error, now).await
                 }
                 Ended::Later {
                     after,

@@ -72,6 +72,26 @@ async fn server_lock(store: &Store) -> (ServerLock, ServerFence) {
     (lock, fence)
 }
 
+/// Claims the message `id` at `now` as a drain does, passing over every other, under
+/// a lock taken for the claim and let go of after; none once it has an outcome: what a
+/// drain holds as it writes the message.
+pub(crate) async fn claim_of(test: &TestStore, id: &str, now: i64) -> Option<ClaimedMail> {
+    let others = test
+        .texts_unchecked(&format!(
+            "SELECT id::text FROM mail_outbox WHERE id <> '{id}'"
+        ))
+        .await
+        .expect("the outbox is read");
+    let (lock, fence) = server_lock(test).await;
+    let passing = MailClaim {
+        passing: &others,
+        ..claim_at(now)
+    };
+    let claimed = test.claim_mail(&fence, &passing).await;
+    lock.release().await;
+    claimed.expect("the claim runs")
+}
+
 /// The outbox as `recipient outcome attempts`, oldest first.
 pub(crate) async fn outbox(test: &TestStore) -> Vec<String> {
     test.texts_unchecked(
@@ -128,6 +148,11 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
     let first = claim(&test, &fence, NOW).await.expect("due");
     assert_eq!((first.id.as_str(), first.attempts), (id.as_str(), 1));
     assert_eq!(claim(&test, &fence, NOW + 1).await, None, "leased");
+    assert_eq!(
+        test.next_mail_due().await.expect("read"),
+        Some(NOW + HOUR),
+        "due again once its lease runs out"
+    );
     let late = claim(&test, &fence, NOW + HOUR)
         .await
         .expect("its lease ran out");
@@ -166,9 +191,10 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
 
 /// Only the server claims, and lets go of what others left: under the proof of a lock
 /// that is gone, a claim and a letting go take nothing, though the next server took
-/// the lock since. A claimed message is the claim's while its lease is the one it
-/// took: once the next server let go of it and claimed it again, the first claim's try
-/// again writes nothing.
+/// the lock since. A claimed message is the claim's while the lease is its own: once
+/// the next server let go of it and claimed it again, the first claim's try again and
+/// its end write nothing, nor does a try again written twice; only that it was sent is
+/// written by any claim, and the claim that holds it then has it no more.
 #[tokio::test]
 async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
     let test = common::setup().await;
@@ -212,7 +238,35 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
             .expect("ran"),
         "the next claim's lease stays"
     );
-    assert_eq!(outbox(&test).await, ["a@example.test waits 2"]);
+    assert!(
+        !test
+            .finish_mail(&first, MailOutcome::Refused, None, NOW + 2)
+            .await
+            .expect("ran"),
+        "a claim let go of ends nothing"
+    );
+    assert!(
+        test.retry_mail(&second, NOW + 2, None, Attempt::GivenBack)
+            .await
+            .expect("given back")
+    );
+    assert!(
+        !test
+            .retry_mail(&second, NOW + 2, None, Attempt::GivenBack)
+            .await
+            .expect("ran"),
+        "given back once"
+    );
+    assert_eq!(outbox(&test).await, ["a@example.test waits 1"]);
+    let third = claim(&test, &next_fence, NOW + 2).await.expect("due");
+    assert!(
+        test.finish_mail(&first, MailOutcome::Sent, None, NOW + 3)
+            .await
+            .expect("written"),
+        "that it was sent is so whoever holds it"
+    );
+    assert!(!test.still_claimed(&next_fence, &third).await.expect("read"));
+    assert_eq!(outbox(&test).await, ["a@example.test sent 2"]);
     test.teardown().await;
 }
 
@@ -285,13 +339,18 @@ async fn an_outcome_is_written_once() {
     let (_lock, fence) = server_lock(&test).await;
     let claimed = claim(&test, &fence, NOW).await.expect("due");
     assert!(
-        test.finish_mail(&id, MailOutcome::Refused, Some(MailError::Refused), NOW + 1)
-            .await
-            .expect("written")
+        test.finish_mail(
+            &claimed,
+            MailOutcome::Refused,
+            Some(MailError::Refused),
+            NOW + 1
+        )
+        .await
+        .expect("written")
     );
     assert!(
         !test
-            .finish_mail(&id, MailOutcome::Sent, None, NOW + 2)
+            .finish_mail(&claimed, MailOutcome::Sent, None, NOW + 2)
             .await
             .expect("ran")
     );
@@ -328,8 +387,9 @@ async fn the_retention_removes_the_ended_and_gives_up_the_stale() {
     )
     .await;
     let (_lock, fence) = server_lock(&test).await;
-    claim(&test, &fence, NOW).await.expect("due");
-    test.finish_mail(&ended, MailOutcome::Sent, None, NOW)
+    let claimed = claim(&test, &fence, NOW).await.expect("due");
+    assert_eq!(claimed.id, ended);
+    test.finish_mail(&claimed, MailOutcome::Sent, None, NOW)
         .await
         .expect("written");
     queue(
@@ -349,8 +409,9 @@ async fn the_retention_removes_the_ended_and_gives_up_the_stale() {
     )
     .await;
     test.execute_unchecked(&format!(
-        "UPDATE mail_outbox SET leased_until = created_at + interval '30 days' \
-         WHERE id = '{sending}'"
+        "UPDATE mail_outbox SET leased_until = created_at + interval '30 days', \
+         leased_by = '{}' WHERE id = '{sending}'",
+        new_id()
     ))
     .await
     .expect("being sent");
@@ -398,8 +459,9 @@ async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
     )
     .await;
     test.execute_unchecked(&format!(
-        "UPDATE mail_outbox SET leased_until = created_at + interval '1 hour' \
-         WHERE id = '{left}'"
+        "UPDATE mail_outbox SET leased_until = created_at + interval '1 hour', \
+         leased_by = '{}' WHERE id = '{left}'",
+        new_id()
     ))
     .await
     .expect("left leased");

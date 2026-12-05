@@ -32,9 +32,10 @@
 //! look, as a message's turn comes, at whether the message is still its claim's
 //! ([`fvoci_store::Store::still_claimed`]); both are refused from the moment the lock
 //! is gone, before the server has seen it. Once it has, the drain stops and the
-//! messages that wait for their turns are let go of. What it lets go of, or tries
-//! again, is written only while the lease it took is the message's, so nothing it
-//! writes ends the next server's claim.
+//! messages that wait for their turns are let go of. What it lets go of, tries again
+//! or ends is written only while the lease is still its claim's, so nothing it writes
+//! ends the next server's claim; only that a message was sent is written whoever
+//! holds it, which keeps the next server from sending it again if it has not yet.
 
 mod attempt;
 

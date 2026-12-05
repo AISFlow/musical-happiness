@@ -5,14 +5,15 @@ use fvoci_model::MailOutcome;
 
 use super::{LaneDepth, PrunedMail, lane_of, parse, push_outcome};
 use crate::Store;
-use crate::db::Time;
+use crate::db::{RowLock, Time};
 use crate::error::StoreError;
 
 /// The most rows one pass of [`Store::prune_mail_outbox`] deletes in a transaction.
 const PRUNE_BATCH: i64 = 1000;
 
 impl Store {
-    /// When the next message that waits without a lease is due, if one waits.
+    /// When the next message that waits is due, if one waits: one that is leased
+    /// once its lease runs out, as one whose server stopped writing it is.
     ///
     /// # Errors
     ///
@@ -20,8 +21,8 @@ impl Store {
     pub async fn next_mail_due(&self) -> Result<Option<i64>, StoreError> {
         self.with_conn(async |scope| {
             let sql = scope.sql(
-                "SELECT min(not_before) FROM mail_outbox \
-                 WHERE outcome IS NULL AND leased_until IS NULL",
+                "SELECT min(GREATEST(not_before, COALESCE(leased_until, not_before))) \
+                 FROM mail_outbox WHERE outcome IS NULL",
             );
             match scope.fetch_optional(sql).await? {
                 Some(row) => row.opt_time(0),
@@ -62,7 +63,8 @@ impl Store {
     /// Removes the messages whose outcome was written before `before`, addresses and
     /// all, and gives up, at `now`, those queued before it that still have none and no
     /// lease that runs (one that ran out goes with it): the retention of
-    /// `mail_outbox_retention_days`. A thousand rows a transaction.
+    /// `mail_outbox_retention_days`. A thousand rows a transaction, the oldest first and
+    /// found by their outcome's time, passing over one another transaction holds.
     ///
     /// # Errors
     ///
@@ -73,13 +75,16 @@ impl Store {
         loop {
             let removed = self
                 .with_write_conn(async |scope| {
+                    // `ARRAY(…)` is read first, so the rows are found by their keys
+                    // rather than by a scan of the table that joins them.
                     let mut sql = scope.sql(
-                        "DELETE FROM mail_outbox WHERE id IN (SELECT id FROM mail_outbox \
-                         WHERE outcome IS NOT NULL AND outcome_at < ",
+                        "DELETE FROM mail_outbox WHERE id = ANY(ARRAY(SELECT id FROM \
+                         mail_outbox WHERE outcome IS NOT NULL AND outcome_at < ",
                     );
                     sql.bind(Time(before))
-                        .push_bind(" LIMIT ", PRUNE_BATCH)
-                        .push(")");
+                        .push_bind(" ORDER BY outcome_at LIMIT ", PRUNE_BATCH);
+                    sql.push_lock(scope.skipping_held(RowLock::Update));
+                    sql.push("))");
                     scope.execute(sql).await
                 })
                 .await?;
