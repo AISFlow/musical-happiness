@@ -185,6 +185,24 @@ describe('the webhooks of the organization', () => {
     expect(secret).toHaveAccessibleDescription(/Shown only this once/);
   });
 
+  it('puts the focus on a rotated secret once the question closes', async () => {
+    mount({});
+    const [ofA] = two(await screen.findAllByTestId('org-webhook-rotate'));
+    await fireEvent.click(ofA);
+    const asked = await screen.findByTestId('confirm-dialog');
+    // The question has taken the focus, as it has by the time anybody answers it.
+    await waitFor(() => {
+      expect(asked.contains(document.activeElement)).toBe(true);
+    });
+    await fireEvent.click(within(asked).getByRole('button', { name: 'New secret' }));
+    const secret = await screen.findByTestId('org-webhook-secret-value');
+    await waitFor(() => {
+      expect(screen.queryByTestId('confirm-dialog')).toBeNull();
+    });
+    await settled();
+    expect(secret).toHaveFocus();
+  });
+
   it('says one failure in a row in the singular', async () => {
     mount({
       list: () => Promise.resolve([endpoint('a', true, 1), endpoint('b', false, 1)]),
