@@ -3480,6 +3480,7 @@
   "org_webhooks_secret_title": "Signing secret",
   "org_webhooks_secret_once": "Shown only this once. Store it with the receiver now: nothing shows it again.",
   "org_webhooks_secret_done": "I stored it",
+  "org_webhooks_secret_pending": "Press “I stored it” first. Until then no endpoint can be added and no new secret made: either would replace this one, which nothing shows again.",
   "org_webhooks_copy": "Copy",
   "org_webhooks_copy_failed": "Could not copy. Select it and copy it yourself.",
   "org_webhooks_state_on": "On",

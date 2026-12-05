@@ -3480,6 +3480,7 @@
   "org_webhooks_secret_title": "서명 비밀 키",
   "org_webhooks_secret_once": "지금 한 번만 보입니다. 받는 쪽에 지금 저장하세요. 다시 볼 수 없습니다.",
   "org_webhooks_secret_done": "저장했습니다",
+  "org_webhooks_secret_pending": "먼저 ‘저장했습니다’를 누르세요. 그 전에는 엔드포인트를 추가하거나 새 비밀 키를 만들 수 없습니다. 이 키가 바뀌면 다시 볼 수 없기 때문입니다.",
   "org_webhooks_copy": "복사",
   "org_webhooks_copy_failed": "복사하지 못했습니다. 직접 선택해 복사하세요.",
   "org_webhooks_state_on": "켜짐",

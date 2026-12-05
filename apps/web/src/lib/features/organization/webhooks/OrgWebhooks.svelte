@@ -5,8 +5,9 @@
   An administrator registers, changes, tries, turns off and on, gives a new
   secret to and deletes an endpoint, and reads its log. A secret is shown the
   once it is made, until the administrator says it is stored; nothing shows
-  it again. An endpoint that kept failing was turned off by the server, and
-  says so.
+  it again, so while one is shown no other is made: neither a new endpoint
+  nor a new secret, which would take its place. An endpoint that kept failing
+  was turned off by the server, and says so.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -54,14 +55,21 @@
   let deleting = $state.raw<WebhookEndpoint | undefined>(undefined);
   let deleteOpen = $state(false);
   let heading: HTMLElement | null = null;
+  /** The reading of the list asked last: an answer to an earlier one is older, and dropped. */
+  let reading = 0;
 
   const workspaceNames = $derived(new Map(workspaces.map((one) => [one.id, one.name])));
+  /** A secret is shown and not yet stored: nothing may make another in its place. */
+  const secretShown = $derived(secret !== undefined);
 
   async function load(): Promise<void> {
+    const turn = ++reading;
     unread = false;
     try {
-      endpoints = await api.list(orgId);
+      const listed = await api.list(orgId);
+      if (turn === reading) endpoints = listed;
     } catch {
+      if (turn !== reading) return;
       endpoints = undefined;
       unread = true;
     }
@@ -93,6 +101,7 @@
   }
 
   function create(value: NewWebhookEndpoint): void {
+    if (secretShown) return;
     void run(async () => {
       const issued = await api.create(orgId, value);
       secret = { url: issued.endpoint.url, secret: issued.secret };
@@ -113,6 +122,7 @@
   }
 
   function rotate(endpoint: WebhookEndpoint): void {
+    if (secretShown) return;
     void run(async () => {
       const issued = await api.rotateSecret(orgId, endpoint.id);
       secret = { url: issued.endpoint.url, secret: issued.secret };
@@ -160,6 +170,9 @@
         heading?.focus();
       }}
     />
+    <p class="text-xs text-muted-foreground" data-testid="org-webhooks-secret-pending">
+      {m.org_webhooks_secret_pending()}
+    </p>
   {/if}
 
   {#if unread}
@@ -253,8 +266,9 @@
                 size="sm"
                 variant="outline"
                 class="roomy:min-h-touch"
-                disabled={busy}
+                disabled={busy || secretShown}
                 onclick={() => {
+                  if (secretShown) return;
                   rotating = endpoint;
                   rotateOpen = true;
                 }}
@@ -300,7 +314,7 @@
     {#if editing === 'new'}
       <WebhookForm
         {workspaces}
-        {busy}
+        busy={busy || secretShown}
         onsubmit={create}
         oncancel={() => {
           editing = undefined;
@@ -310,7 +324,7 @@
       <Button
         variant="outline"
         class="self-start roomy:min-h-touch"
-        disabled={busy}
+        disabled={busy || secretShown}
         onclick={() => {
           editing = 'new';
         }}
