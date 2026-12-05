@@ -101,7 +101,9 @@ pub(crate) fn run(root: &Path, licenses: Licenses) -> Result<()> {
                      `cargo install cargo-deny --locked --root target/tools`"
                 );
             }
-            steps::run(root, cargo_deny, &["check"], &[])
+            // Both run, so that one's failure does not hide the other's.
+            let deny = steps::run(root, cargo_deny, &["check"], &[]);
+            deny.and(crate::notices::run(root, &cargo))
         }),
         Licenses::Skip => Step::skipped("licenses and advisories", "--skip-licenses"),
     });
