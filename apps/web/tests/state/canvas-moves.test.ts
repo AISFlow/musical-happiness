@@ -12,7 +12,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { storedPositions } from '$lib/features/canvas/canvas.ts';
 import { CanvasState } from '$lib/features/canvas/canvas-state.svelte.ts';
 import type { BoardView } from '$lib/logic/wire.ts';
-import { BackendError, isBackendError, Workspace, type BoardStore } from '$lib/state/index.ts';
+import { BackendError, isBackendError } from '$lib/state/backend.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { MemoryBackend } from '$lib/state/memory/backend.ts';
 
 import { openFirstBoard, settle } from './support.ts';

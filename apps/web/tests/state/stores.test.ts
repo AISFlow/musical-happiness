@@ -7,8 +7,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { manualComparator } from '$lib/logic/sort.ts';
 import { cardPlace, type Card } from '$lib/logic/wire.ts';
-import { BackendError, duplicateView } from '$lib/state/index.ts';
-import { refusedMember, type ChangeListener } from '$lib/state/backend.ts';
+import { BackendError, refusedMember, type ChangeListener } from '$lib/state/backend.ts';
+import { duplicateView } from '$lib/state/view-moves.ts';
 import { droppedCardOrder, placeAmongAll } from '$lib/state/card-order.ts';
 import { sidebarOf } from '$lib/state/order.ts';
 import { reread } from '$lib/state/write.ts';

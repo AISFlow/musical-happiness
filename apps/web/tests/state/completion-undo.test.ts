@@ -15,7 +15,9 @@ import type { DocNode } from '$lib/editor/schema.ts';
 import type { CalendarDate } from '$lib/logic/dates.ts';
 import type { Recurrence } from '$lib/logic/recurrence.ts';
 import { cardProperty, cardRecurrence } from '$lib/logic/wire.ts';
-import { nextCardNotices, setCardsProperty, type BoardStore } from '$lib/state/index.ts';
+import { setCardsProperty } from '$lib/state/board-bulk.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { nextCardNotices } from '$lib/state/next-cards.svelte.ts';
 
 import { serverBackend, settle, setup, STATUS } from './support.ts';
 

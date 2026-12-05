@@ -6,14 +6,10 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createBoardView, type BoardView } from '$lib/logic/wire.ts';
-import {
-  addViewAtEnd,
-  BackendError,
-  duplicateView,
-  moveView,
-  Workspace,
-  type BoardStore,
-} from '$lib/state/index.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { addViewAtEnd, duplicateView, moveView } from '$lib/state/view-moves.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 import type { SeedTemplate } from '$lib/state/memory/seed.ts';
 import { orderViews } from '$lib/state/order.ts';
 

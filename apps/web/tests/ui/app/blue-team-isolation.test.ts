@@ -36,22 +36,16 @@ import {
   type ViewExportLoaders,
 } from '$lib/features/view-header/view-export.ts';
 import { keepsCopiesIn, noteCopyOut } from '$lib/state/copy-out.svelte.ts';
-import {
-  BackendError,
-  chooseTimeZone,
-  embeddedBoards,
-  followsDeviceTimeZone,
-  isOpen,
-  isOwnSpace,
-  newDiary,
-  noteMembership,
-  readerOf,
-  referenceTitles,
-  TodayHubStore,
-  UploadKept,
-  type Account,
-  type LinkedBlock,
-} from '$lib/state/index.ts';
+import { BackendError, isOwnSpace, type Account } from '$lib/state/backend.ts';
+import { newDiary } from '$lib/state/diary.svelte.ts';
+import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+import { noteMembership, readerOf } from '$lib/state/memberships.svelte.ts';
+import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+import type { LinkedBlock } from '$lib/state/references.ts';
+import { chooseTimeZone, followsDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
+import { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
+import { UploadKept } from '$lib/state/transfers.svelte.ts';
+import { isOpen } from '$lib/state/workspace-entry.ts';
 import { safeOidcAuthorizationUrl } from '$lib/state/oidc.ts';
 
 import { doc, paragraph, text } from '../../support/body-docs.ts';

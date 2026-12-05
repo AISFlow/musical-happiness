@@ -40,11 +40,7 @@ export interface MovesKeptOptions {
  */
 export function readPage(view: EditorView): void {
   if (view.isDestroyed || view.composing) return;
-  try {
-    (view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.();
-  } catch {
-    // What could not be read now is read on the browser's word, as it was before.
-  }
+  (view as unknown as { domObserver?: { flush?: () => void } }).domObserver?.flush?.();
 }
 
 /** Whether a transaction only has the others' carets drawn again. */

@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { DocNode } from '$lib/editor/schema.ts';
 import { cardProperty, cardRecurrence } from '$lib/logic/wire.ts';
-import { setCardsProperty, type BoardStore } from '$lib/state/index.ts';
+import { setCardsProperty } from '$lib/state/board-bulk.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import { settle, setup, STATUS } from './support.ts';
 

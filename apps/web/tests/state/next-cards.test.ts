@@ -8,7 +8,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { cardProperty, cardRecurredTo, cardRecurrence } from '$lib/logic/wire.ts';
-import { isBackendError, nextCardNotices, setCardsProperty } from '$lib/state/index.ts';
+import { isBackendError } from '$lib/state/backend.ts';
+import { setCardsProperty } from '$lib/state/board-bulk.ts';
+import { nextCardNotices } from '$lib/state/next-cards.svelte.ts';
 
 import { settle, setup, STATUS } from './support.ts';
 

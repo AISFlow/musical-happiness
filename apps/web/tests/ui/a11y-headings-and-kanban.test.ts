@@ -26,7 +26,10 @@ import Kanban from '$lib/features/views/kanban/Kanban.svelte';
 import Table from '$lib/features/views/table/Table.svelte';
 import PageView from '$lib/features/wiki/PageView.svelte';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
-import { boardPresence, WikiStore, Workspace, type PageStore } from '$lib/state/index.ts';
+import { boardPresence } from '$lib/state/board-presence.svelte.ts';
+import type { PageStore } from '$lib/state/page.svelte.ts';
+import { WikiStore } from '$lib/state/wiki.svelte.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { openFirstBoard, settle, setup, SMALL } from '../state/support.ts';
 

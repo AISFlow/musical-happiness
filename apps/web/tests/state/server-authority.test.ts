@@ -7,13 +7,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import {
-  BackendError,
-  TodayHubStore,
-  Workspace,
-  isBackendError,
-  isOwnSpace,
-} from '$lib/state/index.ts';
+import { BackendError, isBackendError, isOwnSpace } from '$lib/state/backend.ts';
+import { TodayHubStore } from '$lib/state/today-hub.svelte.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { openFirstBoard, settle, STATUS } from './support.ts';
 

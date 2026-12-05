@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { movedProperty, withPropertyOrder } from '$lib/logic/property-order.ts';
 import { createBoard } from '$lib/logic/wire.ts';
-import { BackendError, Workspace } from '$lib/state/index.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { openFirstBoard, OWNER, serverBackend, settle, STATUS } from './support.ts';
 

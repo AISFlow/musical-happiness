@@ -13,12 +13,9 @@ import { calendarDate } from '$lib/logic/dates.ts';
 import type { Recurrence } from '$lib/logic/recurrence.ts';
 import { cardProperty } from '$lib/logic/wire.ts';
 import { reckoningOf, storedAsAdvance } from '$lib/state/card-advances.ts';
-import {
-  BackendError,
-  setCardsProperty,
-  type BoardStore,
-  type CardPatch,
-} from '$lib/state/index.ts';
+import { BackendError, type CardPatch } from '$lib/state/backend.ts';
+import { setCardsProperty } from '$lib/state/board-bulk.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import { settle, setup, STATUS } from './support.ts';
 

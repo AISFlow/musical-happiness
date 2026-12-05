@@ -9,14 +9,9 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { createBoardView, type Container } from '$lib/logic/wire.ts';
 import type { Category } from '$lib/state/category-types.ts';
-import {
-  noteMembership,
-  openToJoinOf,
-  readerOf,
-  WikiStore,
-  type SidebarReader,
-} from '$lib/state/index.ts';
-import { sidebarOf } from '$lib/state/order.ts';
+import { noteMembership, readerOf } from '$lib/state/memberships.svelte.ts';
+import { openToJoinOf, type SidebarReader, sidebarOf } from '$lib/state/order.ts';
+import { WikiStore } from '$lib/state/wiki.svelte.ts';
 
 import { setup, text } from './support.ts';
 

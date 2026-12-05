@@ -14,7 +14,7 @@ import { HEADINGS_EN, sectionsOf } from '$lib/features/academic-rnr/body.ts';
 import { cardDraftOf, materialize } from '$lib/features/academic-rnr/materialize.ts';
 import { numbered, type RnrItem } from '$lib/features/academic-rnr/model.ts';
 import { isRnrBoard, rnrProperties, severityOfLabel, stageOfLabel } from '$lib/logic/rnr-schema.ts';
-import { BackendError } from '$lib/state/index.ts';
+import { BackendError } from '$lib/state/backend.ts';
 import {
   newRnrBoard,
   readRnrBodies,

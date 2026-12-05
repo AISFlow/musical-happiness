@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SHARED_PLACE, SharedBackend } from '$lib/api/shared-backend.ts';
 import type { MemberRole } from '$lib/logic/container-members.ts';
-import { Workspace } from '$lib/state/index.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** The board the link names, as the server gives it to a reader by the link. */
 const boardOf = (visibility: 'open' | 'private', minimumRole: MemberRole) => ({

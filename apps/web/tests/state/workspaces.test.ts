@@ -5,7 +5,9 @@
  */
 import { describe, expect, it, vi, type MockInstance } from 'vitest';
 
-import { BackendError, whileHere, Workspace, type WorkspaceInfo } from '$lib/state/index.ts';
+import { BackendError, type WorkspaceInfo } from '$lib/state/backend.ts';
+import { whileHere } from '$lib/state/here.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { settle, setup, SMALL, type Setup } from './support.ts';
 

@@ -13,7 +13,7 @@ import {
   rowsForMode,
   rowsProblem,
 } from '$lib/features/board-import/spreadsheet-mapping.ts';
-import { BackendError } from '$lib/state/index.ts';
+import { BackendError } from '$lib/state/backend.ts';
 import {
   importSpreadsheetBoard,
   importSpreadsheetCards,

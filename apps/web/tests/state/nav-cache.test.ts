@@ -10,16 +10,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   BackendError,
-  BoardCache,
-  WikiCache,
-  WikiStore,
-  Workspace,
-  WorkspaceCache,
-  leaveOrganization,
-  whileHere,
   type WorkspaceInfo,
-} from '$lib/state/index.ts';
-import type { BodyDoc, ChangeListener } from '$lib/state/backend.ts';
+  type BodyDoc,
+  type ChangeListener,
+} from '$lib/state/backend.ts';
+import { BoardCache } from '$lib/state/board-cache.ts';
+import { whileHere } from '$lib/state/here.ts';
+import { WikiCache } from '$lib/state/wiki-cache.ts';
+import { WikiStore } from '$lib/state/wiki.svelte.ts';
+import { WorkspaceCache } from '$lib/state/workspace-cache.ts';
+import { leaveOrganization } from '$lib/state/workspace-entry.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { Organizations } from '$lib/state/organization.ts';
 

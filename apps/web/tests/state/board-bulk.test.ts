@@ -5,9 +5,9 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import { BackendError, CARD_BATCH_LIMIT, setCardsProperty } from '$lib/state/index.ts';
-import { clearCardsProperty } from '$lib/state/board-bulk.ts';
-import type { Backend, BoardStore } from '$lib/state/index.ts';
+import { BackendError, CARD_BATCH_LIMIT, type Backend } from '$lib/state/backend.ts';
+import { setCardsProperty, clearCardsProperty } from '$lib/state/board-bulk.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import { OWNER, openFirstBoard, settle, STATUS } from './support.ts';
 

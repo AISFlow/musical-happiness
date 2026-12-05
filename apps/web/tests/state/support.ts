@@ -5,7 +5,8 @@ import { loadTemplates, seedWorld, type SeedTemplate } from '$lib/state/memory/s
 import { ServerBackend } from '$lib/api/backend.ts';
 import { MemoryBackend } from '$lib/state/memory/backend.ts';
 import type { World } from '$lib/state/memory/world.ts';
-import { Workspace, type BoardStore } from '$lib/state/index.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
+import { Workspace } from '$lib/state/workspace.svelte.ts';
 import { resetDeviceTimeZoneForTests } from '$lib/state/device-time-zone.svelte.ts';
 import type { DocNode } from '$lib/editor/schema.ts';
 

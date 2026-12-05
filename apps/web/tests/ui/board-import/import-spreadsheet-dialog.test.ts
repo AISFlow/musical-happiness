@@ -15,7 +15,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import ImportSpreadsheetDialog from '$lib/features/board-import/ImportSpreadsheetDialog.svelte';
 import { createBoardView } from '$lib/logic/wire.ts';
-import type { BoardStore } from '$lib/state/index.ts';
+import type { BoardStore } from '$lib/state/board.svelte.ts';
 
 import { setup } from '../../state/support.ts';
 
