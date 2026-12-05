@@ -278,3 +278,23 @@ async fn no_key_holds_anything_of_a_name() {
     }
     ts.teardown().await;
 }
+
+/// A name that turns the text around (`invoice\u{202E}fdp.exe` shows as `invoiceexe.pdf`)
+/// opens no upload in parts, as it uploads no file in a form (`files.rs`).
+#[tokio::test]
+async fn a_name_that_turns_around_opens_no_upload() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let opened = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/containers/{}/uploads", board.id),
+            &json!({"name": "invoice\u{202E}fdp.exe", "size": 1}),
+        )
+        .await;
+    opened.check_bad_request();
+    assert_eq!(opened.refused_at(), "/name");
+    ts.teardown().await;
+}

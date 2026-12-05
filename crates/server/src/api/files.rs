@@ -205,7 +205,10 @@ pub(super) async fn serve_stored(
 /// or its stored name where its record has none that is the name of a file.
 fn saved_as(record: &FileRecord) -> Result<CleanFilename, AppError> {
     CleanFilename::parse(&record.name)
-        .or_else(|_| CleanFilename::parse(&record.stored_name))
+        .or_else(|unfit| {
+            tracing::debug!(%unfit, "a file is offered under its stored name");
+            CleanFilename::parse(&record.stored_name)
+        })
         .map_err(|unfit| {
             AppError::internal(format_args!(
                 "the stored name {:?} of a file {unfit}",

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 
+use super::zip_name::entry_name as decoded_name;
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
 use crate::error::{AppError, Reason};
 
@@ -290,11 +291,12 @@ pub(super) fn entry_limit(dir: &str, filename: &str, largest_file: u64) -> u64 {
 }
 
 /// Returns the cleaned directory and the base file name of an archive entry, without
-/// reading its content.
+/// reading its content: its name read as every archive's is ([`decoded_name`]).
 pub(super) fn entry_name(zip: &Archive, index: usize) -> Result<(String, String), AppError> {
-    let name = zip
-        .name_for_index(index)
-        .ok_or_else(|| AppError::bad_request("invalid archive entry"))?
+    let entry = zip
+        .by_index_data(index)
+        .map_err(|_| AppError::bad_request("invalid archive entry"))?;
+    let name = decoded_name(entry.name_raw(), entry.flags().as_u16())
         .map_err(|_| AppError::bad_request("invalid archive entry name"))?;
     Ok(split_entry_name(&name))
 }
