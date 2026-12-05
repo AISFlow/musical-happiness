@@ -1,6 +1,15 @@
 //! Input that tries to break the analysis: any text at all, and long runs that would
-//! take the time of their square in an analysis that went back over them.
+//! cost the square of their length in an analysis that went back over them. That cost
+//! is counted, not timed, so that what else the machine does cannot fail a test: the
+//! time is a measurement of its own, run by name in a release build,
+//!
+//! ```text
+//! cargo test --release -p fvoci-analyzer --test analysis -- --ignored --nocapture the_time_of
+//! ```
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use fvoci_analyzer::{analyze, analyze_query};
@@ -124,45 +133,135 @@ fn nothing_to_search_for_is_no_query() {
     }
 }
 
-/// The least time of three analyses of `text`, for the index and as a query.
-fn time_of(text: &str) -> Duration {
+/// A kind of hostile text, and how to make `n` of its repeated pieces.
+type Hostile = (&'static str, fn(usize) -> String);
+
+/// The long runs, each made of `SHORT` pieces and of eight times as many.
+const HOSTILE: [Hostile; 8] = [
+    ("one syllable", |n| "가".repeat(n)),
+    ("one syllable, spaced", |n| "가 ".repeat(n)),
+    ("combining marks", |n| format!("a{}", "\u{0301}".repeat(n))),
+    ("Hangul and marks", |n| "가\u{0301}".repeat(n)),
+    ("mixed scripts", |n| "가a1東ж.".repeat(n)),
+    ("camel case", |n| "aB".repeat(n)),
+    ("jamo", |n| "\u{1100}".repeat(n)),
+    ("marks that hold words", |n| "a.".repeat(n)),
+];
+
+/// How many pieces the shorter text of each kind has.
+const SHORT: usize = 1_500;
+
+/// The allocator of this test binary: the system's, which counts the bytes each thread
+/// asks of it, so that the work of an analysis is read as a number, the same on every
+/// run and whatever runs beside it ([`asked_during`]).
+struct Counting;
+
+thread_local! {
+    /// The bytes this thread has asked for: every block, and every block a growth
+    /// moves to (`realloc` is the trait's own, which asks `alloc` for it).
+    static ASKED: Cell<usize> = const { Cell::new(0) };
+}
+
+// SAFETY: every call is handed on to the system's allocator with the arguments it was
+// given; the counter beside it holds no memory and asks for none.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ASKED.with(|asked| asked.set(asked.get().saturating_add(layout.size())));
+        // SAFETY: the caller keeps the contract of `alloc` for this layout.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        // SAFETY: the caller gives a block this allocator gave it with this layout.
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// The bytes this thread asks to allocate while `run` runs: its work, counted. Nearly
+/// every step of the analysis makes something as it goes (the text made uniform, the
+/// lattice of each span of Korean, every token and lexeme), so the count grows as the
+/// work does. A pass that went back over the text and made nothing is not counted:
+/// that is what the measurement of time is for.
+fn asked_during<T>(run: impl FnOnce() -> T) -> usize {
+    let before = ASKED.with(Cell::get);
+    drop(black_box(run()));
+    ASKED.with(Cell::get) - before
+}
+
+/// How many times the work of the text of eight times the pieces may be that of the
+/// shorter. A linear analysis asks for eight times the bytes (less, for what it asks
+/// once whatever the length), and its growing buffers too, since eight is a power of
+/// two; a square asks for sixty-four.
+const MOST_GROWTH: usize = 16;
+
+/// What an analysis that went back over the rest of the text at every character would
+/// ask for: the square of the text, which the count must tell from a line.
+fn copies_every_rest(text: &str) {
+    for (at, _) in text.char_indices() {
+        black_box(text[at..].to_owned());
+    }
+}
+
+#[test]
+fn the_work_of_a_long_hostile_text_grows_with_its_length() {
+    fvoci_analyzer::load();
+    let (short, long) = ("a".repeat(SHORT), "a".repeat(8 * SHORT));
+    let (short_square, long_square) = (
+        asked_during(|| copies_every_rest(&short)),
+        asked_during(|| copies_every_rest(&long)),
+    );
+    assert!(
+        long_square > MOST_GROWTH * short_square,
+        "the count tells a square from a line: {short_square} B, then {long_square} B"
+    );
+    for (name, make) in HOSTILE {
+        let (short, long) = (make(SHORT), make(8 * SHORT));
+        let index = [
+            asked_during(|| analyze(&short)),
+            asked_during(|| analyze(&long)),
+        ];
+        let query = [
+            asked_during(|| analyze_query(&short)),
+            asked_during(|| analyze_query(&long)),
+        ];
+        for (kind, [short_work, long_work]) in [("for the index", index), ("as a query", query)] {
+            assert!(
+                long_work <= MOST_GROWTH * short_work,
+                "{name}, {kind}: {short_work} B for {SHORT} pieces, {long_work} B for \
+                 eight times as many"
+            );
+        }
+    }
+}
+
+/// The least time of three runs of `run`.
+fn least_time<T>(run: impl Fn() -> T) -> Duration {
     (0..3)
         .map(|_| {
             let start = Instant::now();
-            std::hint::black_box(analyze(text));
-            std::hint::black_box(analyze_query(text));
+            black_box(run());
             start.elapsed()
         })
         .min()
         .expect("three times")
 }
 
-/// A kind of hostile text, and how to make `n` of its repeated pieces.
-type Hostile = (&'static str, fn(usize) -> String);
-
 #[test]
-fn the_time_of_a_long_hostile_text_grows_with_its_length() {
-    let unit = 1_500;
-    let hostile: [Hostile; 8] = [
-        ("one syllable", |n| "가".repeat(n)),
-        ("one syllable, spaced", |n| "가 ".repeat(n)),
-        ("combining marks", |n| format!("a{}", "\u{0301}".repeat(n))),
-        ("Hangul and marks", |n| "가\u{0301}".repeat(n)),
-        ("mixed scripts", |n| "가a1東ж.".repeat(n)),
-        ("camel case", |n| "aB".repeat(n)),
-        ("jamo", |n| "\u{1100}".repeat(n)),
-        ("marks that hold words", |n| "a.".repeat(n)),
-    ];
+#[ignore = "a measurement of time, run by name in a release build"]
+fn the_time_of_a_long_hostile_text() {
     fvoci_analyzer::load();
-    for (name, make) in hostile {
-        let short = time_of(&make(unit));
-        let long = time_of(&make(8 * unit));
-        // Eight times the text: about eight times the time, where a square would take
-        // sixty-four. A slow or busy machine slows both alike.
-        let ratio = long.as_secs_f64() / short.as_secs_f64().max(1e-6);
-        assert!(
-            ratio < 24.0,
-            "{name}: {short:?} for {unit}, {long:?} for eight times"
+    println!("| text | {SHORT} pieces | eight times as many | ratio |");
+    println!("|---|---|---|---|");
+    for (name, make) in HOSTILE {
+        let (short, long) = (make(SHORT), make(8 * SHORT));
+        let time = |text: &str| least_time(|| (analyze(text), analyze_query(text)));
+        let (short_time, long_time) = (time(&short), time(&long));
+        println!(
+            "| {name} | {short_time:?} | {long_time:?} | {:.1} |",
+            long_time.as_secs_f64() / short_time.as_secs_f64()
         );
     }
 }
