@@ -12,6 +12,7 @@ pub mod client_address;
 pub mod collab;
 pub mod collab_worker;
 pub mod config;
+pub mod egress;
 pub mod error;
 pub mod file_text;
 mod geo;
@@ -361,6 +362,7 @@ impl Server {
         let restock = app::start_template_restock(&self.app);
         let search = search::start_upkeep(&self.app);
         let telling = app::start_notification_upkeep(&self.app);
+        let posting = app::start_webhook_upkeep(&self.app);
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
@@ -432,8 +434,8 @@ impl Server {
         uploads.cancel().await;
         restock.cancel().await;
         search::stop_upkeep(search).await;
-        if let Some(telling) = telling {
-            telling.cancel().await;
+        for upkeep in [telling, posting].into_iter().flatten() {
+            upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;
         served.context("serving HTTP")

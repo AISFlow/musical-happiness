@@ -2450,6 +2450,7 @@
   "notifications_due_soon": "Due tomorrow: {title}",
   "notifications_due_today": "Due today: {title}",
   "notifications_added_to_container": "{who} added you to {title}",
+  "notifications_webhook_disabled": "The webhook {title} kept failing and was turned off",
   "shell_trash_boards_retention": "Boards, wikis, diaries, courses, and trips you administered. Items in the trash are permanently deleted after {days} days.",
   "shell_trash_cards_retention": "Cards deleted from this board. Items in the trash are permanently deleted after {days} days.",
   "wiki_trash_retention": "Pages deleted from this wiki; subpages come back with them. Items in the trash are permanently deleted after {days} days.",

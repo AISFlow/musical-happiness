@@ -13,7 +13,8 @@ use reqwest::Url;
 use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 
-use crate::auth::oidc::fetch::{Addresses, CONNECT_TIMEOUT, CheckedResolver};
+use crate::auth::oidc::fetch::CONNECT_TIMEOUT;
+use crate::egress::{Addresses, guarded_client};
 
 /// The most bytes of a certificate's PEM.
 const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
@@ -95,20 +96,26 @@ impl Certificates {
     ///
     /// Returns an error if the TLS backend cannot be set up, or `test_origin` is no URL.
     pub(super) fn new(test_origin: Option<&str>) -> anyhow::Result<Self> {
-        let builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .timeout(FETCH_TIMEOUT)
-            .connect_timeout(CONNECT_TIMEOUT);
         let (http, test_origin) = match test_origin {
             None => (
-                builder
+                guarded_client(Addresses::PublicOnly)
                     .https_only(true)
-                    .dns_resolver(Arc::new(CheckedResolver::new(Addresses::PublicOnly)))
+                    .timeout(FETCH_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT)
                     .build()?,
                 None,
             ),
-            Some(origin) => (builder.build()?, Some(Url::parse(origin)?)),
+            // The tests' own origin, which the server reads its certificates from
+            // instead of the address a notice names.
+            Some(origin) => (
+                reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    .timeout(FETCH_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .build()?,
+                Some(Url::parse(origin)?),
+            ),
         };
         Ok(Self {
             http,

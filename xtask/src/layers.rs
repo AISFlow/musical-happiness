@@ -107,6 +107,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "fvoci_server::auth",
             "fvoci_server::collab",
             "fvoci_server::config",
+            // The one guard of the requests to addresses that people named.
+            "fvoci_server::egress",
             "fvoci_server::error",
             "fvoci_server::file_text",
             "fvoci_server::geo",

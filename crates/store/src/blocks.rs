@@ -406,6 +406,8 @@ impl Store {
                 let block = get_block(scope, &block_id).await?;
                 block_derived::refresh(scope, &block, Before::Unknown, NewBodyFiles::Recorded)
                     .await?;
+                crate::webhook_outbox::note_bodies_written(scope, std::slice::from_ref(&block))
+                    .await?;
             }
             Ok(())
         })
@@ -904,6 +906,7 @@ async fn insert_block_inner(
         crate::card_recurrence::settle_new(scope, block, how.telling).await?;
         insert_block_row(scope, block, how.new_files).await?;
         crate::card_events::note_created(scope, block, user_id).await?;
+        crate::webhook_outbox::note_made(scope, std::slice::from_ref(block), user_id).await?;
         notification_noting::note_named(scope, block, None, user_id, how.telling).await?;
     }
     Ok(named)

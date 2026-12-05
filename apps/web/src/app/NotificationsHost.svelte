@@ -80,13 +80,26 @@
     return { kind, id, containerId, containerKind, workspaceId, title };
   }
 
+  /** The organization whose webhook endpoint a notification is about: its screen has it. */
+  function orgOf({ subject }: Notification): string | undefined {
+    return subject?.kind === 'webhook_disabled' ? subject.containerId : undefined;
+  }
+
   function hrefOf(notification: Notification): string {
+    const orgId = orgOf(notification);
+    if (orgId) return router.href({ orgId });
     const place = placeOf(notification);
     return place ? router.href(routeOfPlace(router, place)) : '';
   }
 
   /** Marks it read and goes to it, once the bell has closed; then to its comment. */
   async function go(notification: Notification): Promise<void> {
+    const orgId = orgOf(notification);
+    if (orgId && inbox) {
+      void inbox.read(notification);
+      router.go({ orgId });
+      return;
+    }
     const place = placeOf(notification);
     if (!place || !inbox) return;
     void inbox.read(notification);

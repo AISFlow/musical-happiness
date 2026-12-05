@@ -5,7 +5,6 @@
 //! Each test runs against its own isolated server and real store.
 
 use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use fvoci_model::{
@@ -1744,75 +1743,46 @@ async fn card_changes_are_broadcast() {
     th.teardown().await;
 }
 
-/// Where the webhook test's receiver listens. The server's configuration is changed by
-/// a plain function, which finds the address here.
-static WEBHOOK_URL: OnceLock<String> = OnceLock::new();
-
-/// Starts an HTTP server that keeps the JSON bodies posted to it, and puts its address
-/// into [`WEBHOOK_URL`].
-async fn start_webhook_receiver() -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
-    let posted: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let keep = {
-        let posted = Arc::clone(&posted);
-        move |axum::Json(block): axum::Json<Value>| async move {
-            posted.lock().expect("lock poisoned").push(block);
-        }
-    };
-    let hook = axum::Router::new().route("/hook", axum::routing::post(keep));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("a local port is free");
-    let address = listener.local_addr().expect("the listener has an address");
-    WEBHOOK_URL
-        .set(format!("http://{address}/hook"))
-        .expect("only one test sets the webhook address");
-    let serving = tokio::spawn(async move {
-        axum::serve(listener, hook)
-            .await
-            .expect("the webhook receiver serves");
-    });
-    (posted, serving)
-}
-
-/// A created card, a patched card and a card whose content was reordered are posted
-/// to the webhook, as their blocks; a subscription is not.
+/// A created and a patched card are posted to the organization's webhook, each by its
+/// identifiers; a subscription is not.
 #[tokio::test]
 async fn card_changes_call_the_webhook() {
-    let (posted, serving) = start_webhook_receiver().await;
+    use crate::webhook_sink::{EVERY_EVENT, WebhookSink, deliver, register, with_webhooks};
+
+    let sink = WebhookSink::start().await;
     let th = Setup::native()
-        .configure(|config| {
-            config.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let org_id = crate::oidc::org_of(&th).await;
+    register(&th.client, &org_id, &sink.url, &EVERY_EVENT, None).await;
     let board = th
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
         .await;
     let me = th.client.me().await;
-    // What the webhook got since the last call, as (identifier, type, title) triples.
-    let take_posted = async || -> Vec<(String, String, String)> {
-        assert!(
-            th.app.finish_background(BACKGROUND).await,
-            "the webhook calls finish"
-        );
-        std::mem::take(&mut *posted.lock().expect("lock poisoned"))
+    // What the webhook got since the last call, as (type, card) pairs.
+    let take_posted = async || -> Vec<(String, String)> {
+        deliver(&th).await;
+        let heard = sink
+            .heard()
             .iter()
-            .map(|block| {
-                let text = |member: &str| block[member].as_str().unwrap_or_default().to_owned();
-                (text("id"), text("type"), text("title"))
+            .map(|heard| {
+                let body = heard.body();
+                let card = body["data"]["cardId"].as_str().unwrap_or_default();
+                (heard.kind(), card.to_owned())
             })
-            .collect()
+            .collect();
+        sink.clear();
+        heard
     };
-    let card_triple =
-        |card: &Card, title: &str| (card.id.clone(), "card".to_owned(), title.to_owned());
-    let nothing: [(String, String, String); 0] = [];
+    let told = |kind: &str, card: &Card| vec![(kind.to_owned(), card.id.clone())];
 
     let card = create_card(&th.client, &board.id, &json!({"title": "card"})).await;
     assert_eq!(
         take_posted().await,
-        [card_triple(&card, "card")],
+        told("card.created", &card),
         "a new card"
     );
 
@@ -1825,7 +1795,7 @@ async fn card_changes_call_the_webhook() {
         .check_ok();
     assert_eq!(
         take_posted().await,
-        [card_triple(&card, "patched")],
+        told("card.updated", &card),
         "a patched card"
     );
 
@@ -1844,10 +1814,9 @@ async fn card_changes_call_the_webhook() {
         .delete(&format!("{TEST_WS}/subscriptions/{}/{}", card.id, me.id))
         .await
         .check_no_content();
-    assert_eq!(take_posted().await, nothing, "subscriptions are not posted");
+    assert_eq!(take_posted().await, [], "subscriptions are not posted");
 
     th.teardown().await;
-    serving.abort();
 }
 
 /// Posts a comment on the card and returns it as stored (the server says when).

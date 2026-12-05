@@ -564,15 +564,13 @@ async fn personal_exam_scores_leave_no_trace_in_ws_search_export_webhooks_or_aud
     let (hook_url, hook_bodies) = start_webhook_sink().await;
     let _ = WEBHOOK_URL.set(hook_url);
     let ts = Setup::native()
-        .configure(|cfg| {
-            if let Some(url) = WEBHOOK_URL.get() {
-                cfg.block_change_webhooks = vec![url.clone()];
-            }
-        })
+        .configure(crate::webhook_sink::with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let hook_url = WEBHOOK_URL.get().expect("the sink's address");
+    crate::webhook_sink::hear_everything(&ts, hook_url).await;
     let admin_id = ts.client.me().await.id;
     let bob_id = ts.client2.me().await.id;
     let course_id = create_course(&ts.client, TEST_WS, "private", "Silent Scores").await;
@@ -580,9 +578,7 @@ async fn personal_exam_scores_leave_no_trace_in_ws_search_export_webhooks_or_aud
     let exam = create_exam(&ts.client, TEST_WS, &course_id, "Final").await;
 
     let mut ws = WorkspaceSocket::subscribe(&ts, &ts.client, TEST_WORKSPACE_ID, &admin_id).await;
-    ts.app
-        .finish_background(std::time::Duration::from_secs(2))
-        .await;
+    crate::webhook_sink::deliver(&ts).await;
     let _ = ws.drain().await;
     hook_bodies.lock().expect("hook lock").clear();
 
@@ -611,9 +607,7 @@ async fn personal_exam_scores_leave_no_trace_in_ws_search_export_webhooks_or_aud
         )
         .await
         .check_ok();
-    ts.app
-        .finish_background(std::time::Duration::from_secs(2))
-        .await;
+    crate::webhook_sink::deliver(&ts).await;
 
     assert_eq!(
         ws.drain().await,
@@ -645,9 +639,11 @@ async fn personal_exam_scores_leave_no_trace_in_ws_search_export_webhooks_or_aud
         assert_no_score_leak(&contents, "archive export");
     }
 
-    for body in hook_bodies.lock().expect("hook lock").iter() {
-        assert_no_score_leak(body, "webhook payload");
-    }
+    assert_eq!(
+        *hook_bodies.lock().expect("hook lock"),
+        Vec::<String>::new(),
+        "exam score writes must post no webhook"
+    );
     let audit_after = ts.client.get(&format!("{TEST_WS}/audit")).await;
     audit_after.check_ok();
     assert_no_score_leak(&audit_after.text(), "audit log");

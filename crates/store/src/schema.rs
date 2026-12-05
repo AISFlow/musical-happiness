@@ -139,6 +139,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "unit_reviews",
     "upload_parts",
     "uploads",
+    "webhook_deliveries",
+    "webhook_endpoints",
     "workspace_members",
     "workspaces",
 ];

@@ -4,23 +4,19 @@
 //! server's own choice: it is held to what may be reached from outside. Every request
 //!
 //! * goes to an `https` address;
-//! * goes to a host whose addresses, as the name is resolved, are all public (no
-//!   loopback, private, link-local, shared, documentation or reserved address, and none
-//!   of these written as an IPv4-mapped IPv6 address), unless
-//!   `oidc_allow_private_addresses` lets it go anywhere;
-//! * connects to the addresses that were checked, not to those of a second
-//!   resolution: the resolver that checks them is the one the client connects with;
-//! * does not follow a redirect, and takes no proxy;
+//! * goes through the server's one guard of such requests ([`crate::egress`]): to a
+//!   host whose addresses are all public, unless `oidc_allow_private_addresses` lets it
+//!   go anywhere, connected to at the addresses that were checked, following no
+//!   redirect and taking no proxy;
 //! * takes at most [`MAX_RESPONSE_BYTES`] of answer, within [`REQUEST_TIMEOUT`].
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::Url;
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use serde::de::DeserializeOwned;
 use thiserror::Error;
+
+use crate::egress::{Addresses, guarded_client, is_refused_address, literal_address};
 
 /// How long a request to a provider may take, from connecting to the last byte.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -63,15 +59,6 @@ pub struct Fetcher {
     addresses: Addresses,
 }
 
-/// Which addresses a provider may be at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Addresses {
-    /// Public addresses only.
-    PublicOnly,
-    /// Any address (`oidc_allow_private_addresses`).
-    Any,
-}
-
 impl Fetcher {
     /// A client for providers at `addresses`, which trusts the system's certificate
     /// authorities and `extra_roots` (DER).
@@ -84,13 +71,10 @@ impl Fetcher {
             .iter()
             .map(|der| reqwest::Certificate::from_der(der))
             .collect::<Result<Vec<_>, _>>()?;
-        let http = reqwest::Client::builder()
+        let http = guarded_client(addresses)
             .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .dns_resolver(Arc::new(CheckedResolver { addresses }))
             .tls_certs_merge(roots)
             .build()?;
         Ok(Self { http, addresses })
@@ -133,17 +117,11 @@ impl Fetcher {
         if url.scheme() != "https" {
             return Err(FetchError::NotHttps);
         }
-        // An address in the URL is connected to as it is, without the resolver. The
-        // parser has written it in its plain form: `0x7f.1` is `127.0.0.1` by now, and
-        // an IPv6 address is in brackets.
-        let host = url.host_str().ok_or(FetchError::NotHttps)?;
-        let literal = host
-            .strip_prefix('[')
-            .and_then(|host| host.strip_suffix(']'))
-            .unwrap_or(host)
-            .parse::<IpAddr>()
-            .ok();
-        if let Some(address) = literal
+        // An address in the URL is connected to as it is, without the resolver.
+        if url.host_str().is_none() {
+            return Err(FetchError::NotHttps);
+        }
+        if let Some(address) = literal_address(&url)
             && !self.addresses.allows(address)
         {
             return Err(FetchError::NotPublic);
@@ -189,181 +167,9 @@ impl Fetcher {
     }
 }
 
-/// Whether a failed request failed because the resolver refused the host's addresses.
-pub(crate) fn is_refused_address(error: &reqwest::Error) -> bool {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(current) = source {
-        if current.downcast_ref::<RefusedAddress>().is_some() {
-            return true;
-        }
-        source = current.source();
-    }
-    false
-}
-
-impl Addresses {
-    /// Whether an outbound target may be at `address`.
-    pub(crate) fn allows(self, address: IpAddr) -> bool {
-        match self {
-            Self::Any => true,
-            Self::PublicOnly => is_public(address),
-        }
-    }
-}
-
-/// The resolver of outbound clients: the system's, whose answer is refused whole if one
-/// of its addresses is not allowed.
-#[derive(Debug)]
-pub(crate) struct CheckedResolver {
-    addresses: Addresses,
-}
-
-impl CheckedResolver {
-    /// Creates a DNS resolver enforcing `addresses`.
-    #[must_use]
-    pub(crate) const fn new(addresses: Addresses) -> Self {
-        Self { addresses }
-    }
-}
-
-/// The resolver refused a host for its addresses.
-#[derive(Debug, Error)]
-#[error("the host resolves to an address that is not allowed")]
-pub(crate) struct RefusedAddress;
-
-impl Resolve for CheckedResolver {
-    fn resolve(&self, name: Name) -> Resolving {
-        let addresses = self.addresses;
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let found: Vec<SocketAddr> =
-                tokio::net::lookup_host((host.as_str(), 0)).await?.collect();
-            // A name with one address that may not be reached is refused whole: it is
-            // not for the client to pick the harmless ones and be turned away to the
-            // others by a second answer.
-            if found.is_empty() || !found.iter().all(|found| addresses.allows(found.ip())) {
-                let refused: Box<dyn std::error::Error + Send + Sync> = Box::new(RefusedAddress);
-                return Err(refused);
-            }
-            let found: Addrs = Box::new(found.into_iter());
-            Ok(found)
-        })
-    }
-}
-
-/// Whether an address is public: one that a host on the internet has. IPv4-mapped IPv6
-/// addresses (`::ffff:a.b.c.d`) are unwrapped and judged by the IPv4 rules; other IPv6
-/// addresses that embed or translate IPv4 (compatible, NAT64, 6to4, Teredo) are refused
-/// in `is_public_v6` because what they reach is not plain from the IPv6 address alone.
-pub fn is_public(address: IpAddr) -> bool {
-    match address {
-        IpAddr::V4(address) => is_public_v4(address),
-        IpAddr::V6(address) => match address.to_ipv4_mapped() {
-            Some(mapped) => is_public_v4(mapped),
-            None => is_public_v6(address),
-        },
-    }
-}
-
-fn is_public_v4(address: Ipv4Addr) -> bool {
-    let [a, b, c, _] = address.octets();
-    let special = address.is_unspecified()
-        || address.is_loopback()
-        || address.is_private()
-        || address.is_link_local()
-        || address.is_multicast()
-        || address.is_broadcast()
-        || address.is_documentation()
-        || a == 0
-        // Shared address space (RFC 6598).
-        || (a == 100 && (64..128).contains(&b))
-        // IETF protocol assignments (RFC 6890).
-        || (a == 192 && b == 0 && c == 0)
-        // Benchmarking (RFC 2544).
-        || (a == 198 && (b == 18 || b == 19))
-        // The relays of 6to4 (RFC 7526).
-        || (a == 192 && b == 88 && c == 99)
-        // Reserved, 240.0.0.0/4.
-        || a >= 240;
-    !special
-}
-
-fn is_public_v6(address: Ipv6Addr) -> bool {
-    let segments = address.segments();
-    // Global unicast is 2000::/3; everything else (loopback, unspecified, unique local,
-    // link-local, multicast, IPv4-compatible, NAT64 64:ff9b::/96) is not public.
-    if segments[0] & 0xe000 != 0x2000 {
-        return false;
-    }
-    let special =
-        // IETF protocol assignments, 2001::/23 (Teredo, benchmarking, ORCHID), and
-        // documentation, 2001:db8::/32 and 3fff::/20.
-        (segments[0] == 0x2001 && (segments[1] < 0x0200 || segments[1] == 0x0db8))
-        || (segments[0] == 0x3fff && segments[1] < 0x1000)
-        // 6to4, 2002::/16, which carries an IPv4 address.
-        || segments[0] == 0x2002;
-    !special
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn public(text: &str) -> bool {
-        is_public(text.parse().expect("an address"))
-    }
-
-    #[test]
-    fn only_addresses_of_hosts_on_the_internet_are_public() {
-        for yes in [
-            "1.1.1.1",
-            "8.8.8.8",
-            "93.184.216.34",
-            "2606:4700:4700::1111",
-            "2a00:1450:4001::200e",
-            "::ffff:8.8.8.8",
-        ] {
-            assert!(public(yes), "{yes}");
-        }
-        for no in [
-            "0.0.0.0",
-            "0.1.2.3",
-            "127.0.0.1",
-            "127.255.0.1",
-            "10.0.0.1",
-            "172.16.0.1",
-            "172.31.255.255",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "192.0.0.8",
-            "192.0.2.1",
-            "192.88.99.1",
-            "198.18.0.1",
-            "198.51.100.1",
-            "203.0.113.1",
-            "224.0.0.1",
-            "240.0.0.1",
-            "255.255.255.255",
-            "::",
-            "::1",
-            "fc00::1",
-            "fd12:3456::1",
-            "fe80::1",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1",
-            "::ffff:169.254.169.254",
-            "::127.0.0.1",
-            "64:ff9b::a00:1",
-            "2001::1",
-            "2001:db8::1",
-            "2002:a00:1::1",
-            "3fff::1",
-        ] {
-            assert!(!public(no), "{no}");
-        }
-    }
 
     fn fetcher(addresses: Addresses) -> Fetcher {
         Fetcher::new(addresses, &[]).expect("a client")
@@ -396,34 +202,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_name_that_resolves_to_an_address_that_is_not_public_is_refused() {
-        let resolver = CheckedResolver {
-            addresses: Addresses::PublicOnly,
-        };
-        let refused = resolver
-            .resolve("localhost".parse().expect("a name"))
-            .await
-            .err()
-            .expect("localhost is refused");
-        assert!(
-            refused.downcast_ref::<RefusedAddress>().is_some(),
-            "{refused}"
-        );
-
-        let any = CheckedResolver {
-            addresses: Addresses::Any,
-        };
-        let found: Vec<SocketAddr> = any
-            .resolve("localhost".parse().expect("a name"))
-            .await
-            .map_err(|error| error.to_string())
-            .expect("localhost resolves")
-            .collect();
-        assert!(
-            found.iter().all(|address| address.ip().is_loopback()),
-            "{found:?}"
-        );
-
+    async fn a_provider_at_a_name_that_resolves_to_loopback_is_refused() {
         let error = fetcher(Addresses::PublicOnly)
             .get_json::<serde_json::Value>("https://localhost:9/x")
             .await

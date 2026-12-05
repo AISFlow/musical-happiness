@@ -471,6 +471,7 @@ impl Store {
                 scope.execute(sql).await?;
                 crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
                 crate::card_events::forget_actor(scope, user_id).await?;
+                crate::webhook_outbox::forget_actor(scope, user_id).await?;
                 crate::trips::forget_erased_traveler(scope, user_id).await?;
                 let counts = personal::delete_personal_rows(scope, user_id).await?;
                 personal::de_identify_notices(scope, user_id).await?;
@@ -865,7 +866,9 @@ pub(crate) async fn leave_organization<'c>(
     let mut sql = scope.sql("DELETE FROM organization_members WHERE user_id = ");
     sql.bind(Id(user_id))
         .push_bind(" AND org_id = ", scope.org()?);
-    scope.execute(sql).await?;
+    if scope.execute(sql).await? > 0 {
+        crate::webhook_outbox::note_member(scope, user_id, None, "").await?;
+    }
     // Twice: the links made like another for the recipients of its mail first, and then
     // the link they were made like, once none is left of them.
     for _ in 0..2 {

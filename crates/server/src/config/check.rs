@@ -65,6 +65,7 @@ impl Configuration {
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
+        self.webhooks.check()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
         self.check_metrics_token()?;

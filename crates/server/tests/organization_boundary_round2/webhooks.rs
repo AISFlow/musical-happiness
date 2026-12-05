@@ -1,94 +1,127 @@
-//! A scoped background write retains its board; webhook destinations are global.
+//! An organization's webhook endpoint hears of its own organization's boards alone,
+//! each event naming its own board; a public link of a second organization still
+//! follows its card.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::media::Scene;
-use axum::extract::State;
-use axum::{Json, Router};
+use axum::Router;
 use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{Block, BlockType, new_id};
-use fvoci_server::app::{App, ChangeNotification};
-use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use fvoci_model::{Block, BlockType, OrgRole, new_id};
+use fvoci_server::app::ChangeNotification;
+use fvoci_server::auth::sealed::SecretKey;
+use fvoci_server::config::Configuration;
+use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-async fn receive(
-    State(sender): State<mpsc::Sender<Value>>,
-    Json(block): Json<Value>,
-) -> axum::http::StatusCode {
-    sender.send(block).await.expect("the test receiver is open");
-    axum::http::StatusCode::NO_CONTENT
+/// The title of the cards, which no post tells.
+const TITLE: &str = "A card title no receiver is told";
+
+/// A key to seal the secrets with, and leave to post to a loopback receiver.
+fn with_webhooks(config: &mut Configuration) {
+    use base64::Engine as _;
+    config.secret_key = Some(
+        SecretKey::from_base64(&base64::engine::general_purpose::STANDARD.encode([7_u8; 32]))
+            .expect("a key"),
+    );
+    config.webhooks.webhook_allow_private_addresses = true;
+}
+
+/// A receiver on a loopback port: where it listens, and the bodies it heard.
+async fn receiver() -> (String, Arc<Mutex<Vec<Value>>>) {
+    let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let router = Router::new().route(
+        "/hook",
+        axum::routing::post({
+            let heard = Arc::clone(&heard);
+            move |axum::Json(body): axum::Json<Value>| async move {
+                heard.lock().expect("the receiver").push(body);
+                axum::http::StatusCode::NO_CONTENT
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("a receiver's port");
+    let address = listener.local_addr().expect("its address");
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    (format!("http://{address}/hook"), heard)
 }
 
 #[tokio::test]
-async fn a_global_webhook_receives_each_scoped_background_change_with_its_own_board() {
-    let scene = Scene::new(None).await;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+async fn an_endpoint_hears_of_its_own_organizations_boards_alone() {
+    let scene = Scene::new(Some(with_webhooks)).await;
+    let workspaces: Vec<Value> = scene.ts.client.get("/users/me/workspaces").await.ok_json();
+    let a_org = workspaces
+        .iter()
+        .find(|workspace| workspace["id"] == scene.a.workspace_id.as_str())
+        .and_then(|workspace| workspace["orgId"].as_str())
+        .expect("the first organization")
+        .to_owned();
+    // The same person administers the second organization too.
+    scene
+        .b_app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO organization_members (org_id, user_id, role, created_at) \
+             VALUES ('{}', '{}', '{}', now()) \
+             ON CONFLICT (org_id, user_id) DO UPDATE SET role = excluded.role",
+            scene.b_org,
+            scene.user,
+            OrgRole::Admin.as_str()
+        ))
         .await
-        .expect("an isolated receiver");
-    let address = listener.local_addr().expect("receiver address");
-    let (sender, mut received) = mpsc::channel(4);
-    let router = Router::new()
-        .route("/hook", axum::routing::post(receive))
-        .with_state(sender);
-    let (stop, stopped) = oneshot::channel();
-    let serving = tokio::spawn(async move {
-        axum::serve(listener, router)
-            .with_graceful_shutdown(async {
-                let _ = stopped.await;
-            })
+        .expect("an administrator of the second organization");
+    let mut heard = Vec::new();
+    for org in [&a_org, &scene.b_org] {
+        let (url, bodies) = receiver().await;
+        scene
+            .ts
+            .client
+            .post(
+                &format!("/org/{org}/webhooks"),
+                &json!({"url": url, "events": ["card.created"]}),
+            )
             .await
-            .expect("the receiver serves");
-    });
-    let mut config = scene.ts.app.config().clone();
-    config.block_change_webhooks = vec![format!("http://{address}/hook")];
-    let (settings, _) = config.check().expect("the configuration with the hook");
-    let a = App::new(
-        settings,
-        scene.ts.app.store().clone(),
-        scene.ts.app.files().clone(),
-    )
-    .expect("the configured global hook");
-    let b = a.scoped(scene.b_app.store().tenant());
-    for (app, board) in [(&a, &scene.a), (&b, &scene.b)] {
+            .check_created();
+        heard.push(bodies);
+    }
+    for (app, board) in [(&scene.ts.app, &scene.a), (&scene.b_app, &scene.b)] {
         let mut block = Block {
             id: new_id(),
             container_id: board.id.clone(),
             block_type: BlockType::Card,
-            title: board.title.clone(),
+            title: TITLE.to_owned(),
             ..Block::default()
         };
         app.insert_block_unchecked(&mut block, &scene.user, ChangeNotification::Suppress)
             .await
             .expect("an authorized scoped change");
     }
-    assert!(
-        a.finish_background(Duration::from_secs(5)).await,
-        "both background notifications finish"
-    );
-    let mut boards = BTreeSet::new();
-    for _ in 0..2 {
-        let block = tokio::time::timeout(Duration::from_secs(5), received.recv())
-            .await
-            .expect("a webhook arrives")
-            .expect("the receiver remains open");
-        boards.insert(
-            block["containerId"]
-                .as_str()
-                .expect("a board ID")
-                .to_owned(),
+    scene.ts.app.finish_background(Duration::from_secs(5)).await;
+    fvoci_server::app::tend_webhooks(&scene.ts.app).await;
+    for ((bodies, org), board) in heard
+        .iter()
+        .zip([&a_org, &scene.b_org])
+        .zip([&scene.a, &scene.b])
+    {
+        let bodies = bodies.lock().expect("the receiver").clone();
+        let boards: BTreeSet<&str> = bodies
+            .iter()
+            .filter_map(|body| body["data"]["boardId"].as_str())
+            .collect();
+        assert_eq!(boards, BTreeSet::from([board.id.as_str()]), "{bodies:?}");
+        assert!(
+            bodies
+                .iter()
+                .all(|body| body["organizationId"] == org.as_str()),
+            "{bodies:?}"
         );
+        let text = serde_json::to_string(&bodies).expect("JSON");
+        assert!(!text.contains(TITLE), "identifiers alone: {text}");
     }
-    assert_eq!(
-        boards,
-        [scene.a.id.clone(), scene.b.id.clone()]
-            .into_iter()
-            .collect(),
-        "the global installation hook receives both organizations with the correct board"
-    );
-    let _ = stop.send(());
-    serving.await.expect("receiver shutdown");
     scene.ts.teardown().await;
 }
 

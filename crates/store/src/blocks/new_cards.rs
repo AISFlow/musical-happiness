@@ -73,6 +73,7 @@ pub(crate) async fn insert_new_cards(
     }
     block_derived::refresh_new_cards(scope, board, cards, new_files).await?;
     card_events::note_created_many(scope, cards, user_id).await?;
+    crate::webhook_outbox::note_made(scope, cards, user_id).await?;
     notification_noting::note_new_cards(scope, board, cards, user_id, telling).await?;
     card_values::check_named_cards(scope, &named).await
 }

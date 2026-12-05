@@ -481,6 +481,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     a_link_for_a_guest(store, &board, &user_id).await;
     ai_settings_set(store, &user_id, username).await;
     geo_settings_set(store, &user_id, username).await;
+    webhook_tested(store, &user_id).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
@@ -506,6 +507,32 @@ async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
         .put_org_ai_settings(&change, user_id)
         .await
         .expect("the settings are stored");
+}
+
+/// An endpoint of the organization hearing of everything, and a test noted for it.
+async fn webhook_tested(store: &Store, user_id: &str) {
+    let id = fvoci_model::new_id();
+    store
+        .create_webhook_endpoint(
+            fvoci_store::NewEndpointRow {
+                id: &id,
+                workspace_id: None,
+                url: "https://hooks.example.com/in",
+                description: "",
+                events: &fvoci_model::WebhookEventType::ALL,
+                secret_sealed: "sealed",
+            },
+            user_id,
+        )
+        .await
+        .expect("the endpoint is registered");
+    assert!(
+        store
+            .note_webhook_test(&id, &fvoci_model::new_id())
+            .await
+            .expect("the test is noted"),
+        "the endpoint is on"
+    );
 }
 
 async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {

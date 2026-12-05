@@ -1053,7 +1053,115 @@ fn organization_requests(org: &str) -> Vec<(Method, String, Value)> {
             format!("/org/{org}/members/{{}}/role"),
             json!({"role": "admin"}),
         ),
+        (Method::GET, "/org/{}/webhooks".to_owned(), Value::Null),
     ]
+    .into_iter()
+    .chain(webhook_requests(org, "{}"))
+    .collect()
+}
+
+/// The routes of one webhook endpoint of the organization `org`, `endpoint`, and of
+/// one of its deliveries: `{}` in a path stands for what is asked about.
+fn webhook_requests(org: &str, endpoint: &str) -> Vec<(Method, String, Value)> {
+    let of = format!("/org/{org}/webhooks/{endpoint}");
+    let unknown = crate::common::UNKNOWN_ID;
+    vec![
+        (Method::GET, of.clone(), Value::Null),
+        (Method::PATCH, of.clone(), json!({"description": "x"})),
+        (Method::DELETE, of.clone(), Value::Null),
+        (Method::POST, format!("{of}/rotate-secret"), Value::Null),
+        (Method::POST, format!("{of}/test"), Value::Null),
+        (Method::GET, format!("{of}/deliveries"), Value::Null),
+        (
+            Method::POST,
+            format!("{of}/deliveries/{unknown}/redeliver"),
+            Value::Null,
+        ),
+    ]
+}
+
+/// A webhook endpoint answers to the administrators of its organization alone: to a
+/// member who does not administer it, and to the administrator of another
+/// organization, it is as one that is not there; and a delivery of an endpoint is
+/// asked for under its own endpoint alone.
+#[tokio::test]
+async fn a_webhook_endpoint_is_its_organizations_administrators_alone() {
+    let th = Setup::local_mode()
+        .configure(crate::webhook_sink::with_webhooks)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org = crate::oidc::org_of(&th).await;
+    let sink = crate::webhook_sink::WebhookSink::start().await;
+    let (endpoint, _) =
+        crate::webhook_sink::register(&th.client, &org, &sink.url, &["card.created"], None).await;
+    let (other, _) =
+        crate::webhook_sink::register(&th.client, &org, &sink.url, &["card.created"], None).await;
+    let test: Value = th
+        .client
+        .post_empty(&format!("/org/{org}/webhooks/{endpoint}/test"))
+        .await
+        .value();
+    let event = test["id"].as_str().expect("the test event").to_owned();
+    let unknown = new_id();
+
+    // The member who does not administer the organization.
+    for which in [&endpoint, &unknown] {
+        for (method, path, body) in webhook_requests(&org, which) {
+            let request = th.client2.request(method.clone(), &path);
+            let request = if body.is_null() {
+                request
+            } else {
+                request.json(&body)
+            };
+            let answer = Client::send(request).await;
+            assert_eq!(
+                answer.status,
+                StatusCode::NOT_FOUND,
+                "{method} {path}: {}",
+                answer.text()
+            );
+            assert_eq!(answer.error_message(), "organization not found");
+        }
+    }
+    th.client2
+        .get(&format!("/org/{org}/webhooks"))
+        .await
+        .check_not_found();
+
+    // The administrator, who asks for a delivery under another of the organization's
+    // endpoints, and for an endpoint of another organization under theirs.
+    th.client
+        .post_empty(&format!(
+            "/org/{org}/webhooks/{other}/deliveries/{event}/redeliver"
+        ))
+        .await
+        .check_not_found();
+    th.client
+        .post_empty(&format!(
+            "/org/{org}/webhooks/{endpoint}/deliveries/{event}/redeliver"
+        ))
+        .await
+        .check_no_content();
+    let (theirs, _, _) = crate::workspaces::another_organization(&th).await;
+    let their_org = theirs.tenant().org_id().expect("an organization");
+    let me = th.client.me().await.id;
+    theirs
+        .add_organization_member(&me, fvoci_model::OrgRole::Admin)
+        .await
+        .expect("the administrator administers the other organization too");
+    th.client
+        .get(&format!("/org/{their_org}/webhooks"))
+        .await
+        .check_ok();
+    let asked = th
+        .client
+        .get(&format!("/org/{their_org}/webhooks/{endpoint}"))
+        .await;
+    asked.check_not_found();
+    assert_eq!(asked.error_message(), "webhook endpoint not found");
+    th.teardown().await;
 }
 
 /// The routes of who is in a workspace and of the links that let others in; `{}`

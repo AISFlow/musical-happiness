@@ -49,7 +49,6 @@ impl Default for Configuration {
             max_org_storage_bytes: DEFAULT_MAX_ORG_STORAGE_BYTES,
             metrics_address: String::new(),
             metrics_token: String::new(),
-            block_change_webhooks: Vec::new(),
             allowed_origins: Vec::new(),
             session_idle_days: 14,
             session_max_days: 90,
@@ -101,10 +100,10 @@ impl Default for Configuration {
             legal: legal::LegalSettings::default(),
             ai: super::ai::AiSettings::default(),
             geo: super::geo::GeoSettings::default(),
+            webhooks: super::webhooks::WebhookSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
             notifications_by_hand: false,
-            webhook_allow_private_addresses: false,
             unread: UnreadKeys::default(),
         }
     }

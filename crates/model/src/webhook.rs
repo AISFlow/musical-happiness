@@ -1,0 +1,388 @@
+//! The webhooks of an organization: the endpoints its administrators register, what is
+//! posted to them, and how each delivery went.
+//!
+//! An event names what happened by identifiers alone: of the organization, the
+//! workspace, the board, the card, the comment, the form and the people. That is what
+//! an administrator of the organization reads of it through the API (they read no
+//! board they are not on); whoever receives it reads more through the API with a token
+//! of their own, which shows what that token may read. A person is named only where
+//! the organization's member list names them: a guest, or a form's anonymous sender,
+//! is no `actorId`.
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use crate::{RefusalReason, Refusals};
+
+/// How many endpoints one organization has at most.
+pub const WEBHOOK_ENDPOINTS_PER_ORG: usize = 10;
+
+/// The most characters an endpoint's address has.
+pub const WEBHOOK_URL_MAX_CHARS: usize = 2048;
+
+/// The most characters an endpoint's description has.
+pub const WEBHOOK_DESCRIPTION_MAX_CHARS: usize = 500;
+
+/// The text every signing secret begins with.
+pub const WEBHOOK_SECRET_PREFIX: &str = "whsec_";
+
+/// The header of a delivery that signs it: `t=<unix seconds>,v1=<hex HMAC-SHA256>` of
+/// `t`, a full stop, and the body, keyed by the endpoint's secret.
+pub const WEBHOOK_SIGNATURE_HEADER: &str = "fvoci-signature";
+
+/// The header of a delivery that names its event: the same in every attempt.
+pub const WEBHOOK_EVENT_ID_HEADER: &str = "fvoci-event-id";
+
+/// What an endpoint may be told of: a closed list.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    utoipa::ToSchema,
+)]
+pub enum WebhookEventType {
+    /// A card was made on a board, or came back from the trash.
+    #[serde(rename = "card.created")]
+    CardCreated,
+    /// A card was changed: its title, its values, its body, its place.
+    #[serde(rename = "card.updated")]
+    CardUpdated,
+    /// A card went to the trash.
+    #[serde(rename = "card.deleted")]
+    CardDeleted,
+    /// A comment was added to a card.
+    #[serde(rename = "comment.added")]
+    CommentAdded,
+    /// A board's public form was sent, and made a card.
+    #[serde(rename = "form.submitted")]
+    FormSubmitted,
+    /// Somebody became a member of the organization.
+    #[serde(rename = "member.joined")]
+    MemberJoined,
+    /// A member left the organization, or was removed from it.
+    #[serde(rename = "member.left")]
+    MemberLeft,
+}
+
+impl WebhookEventType {
+    /// Every type, in the order of the declaration.
+    pub const ALL: [Self; 7] = [
+        Self::CardCreated,
+        Self::CardUpdated,
+        Self::CardDeleted,
+        Self::CommentAdded,
+        Self::FormSubmitted,
+        Self::MemberJoined,
+        Self::MemberLeft,
+    ];
+
+    /// The wire and database form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CardCreated => "card.created",
+            Self::CardUpdated => "card.updated",
+            Self::CardDeleted => "card.deleted",
+            Self::CommentAdded => "comment.added",
+            Self::FormSubmitted => "form.submitted",
+            Self::MemberJoined => "member.joined",
+            Self::MemberLeft => "member.left",
+        }
+    }
+
+    /// Whether an endpoint of one workspace hears it: what happens on a board does; what
+    /// happens to the organization's members, only an endpoint of the whole of it.
+    #[must_use]
+    pub const fn is_of_a_workspace(self) -> bool {
+        !matches!(self, Self::MemberJoined | Self::MemberLeft)
+    }
+}
+
+/// A word that is no [`WebhookEventType`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("unknown webhook event type {0:?}")]
+pub struct ParseWebhookEventTypeError(pub String);
+
+impl std::str::FromStr for WebhookEventType {
+    type Err = ParseWebhookEventTypeError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+            .ok_or_else(|| ParseWebhookEventTypeError(text.to_owned()))
+    }
+}
+
+/// Why an endpoint is told nothing for now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WebhookDisabledReason {
+    /// An administrator turned it off.
+    Manual,
+    /// The server turned it off: too many attempts in a row failed.
+    Failing,
+}
+
+impl WebhookDisabledReason {
+    /// The wire and database form.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Failing => "failing",
+        }
+    }
+}
+
+/// An endpoint, as its organization's administrators read it: never its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebhookEndpoint {
+    /// Its identifier.
+    pub id: String,
+    /// The workspace whose boards it hears of; `null` for the whole organization, which
+    /// also hears of its members.
+    pub workspace_id: Option<String>,
+    /// Where the events are posted.
+    pub url: String,
+    /// What it is for, in the administrators' words; empty for nothing.
+    pub description: String,
+    /// What it is told of.
+    pub events: Vec<WebhookEventType>,
+    /// Whether it is posted to now.
+    pub enabled: bool,
+    /// Why it is not, while it is not.
+    pub disabled_reason: Option<WebhookDisabledReason>,
+    /// How many attempts to post to it failed in a row since the last that did not.
+    pub failures: i64,
+    /// Who registered it; `null` once that account is gone.
+    pub created_by: Option<String>,
+    /// When it was registered, in milliseconds since the epoch.
+    pub created_at: i64,
+    /// When it was last changed.
+    pub updated_at: i64,
+    /// When its secret was made: at registration, and at each rotation.
+    pub secret_rotated_at: i64,
+}
+
+/// An endpoint with its signing secret: the one answer that shows the secret, to its
+/// registration and to the rotation of its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct IssuedWebhookEndpoint {
+    /// The endpoint.
+    pub endpoint: WebhookEndpoint,
+    /// The secret its deliveries are signed with (`whsec_…`): shown this once. The
+    /// receiver keys HMAC-SHA256 by this text, whole.
+    pub secret: String,
+}
+
+/// An endpoint to register.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NewWebhookEndpoint {
+    /// Where to post: `https`, at a public address, unless the server lets its webhooks
+    /// reach private addresses.
+    #[schema(max_length = 2048)]
+    pub url: String,
+    /// What it is for.
+    #[serde(default)]
+    #[schema(max_length = 500)]
+    pub description: String,
+    /// What to tell it of: at least one.
+    pub events: Vec<WebhookEventType>,
+    /// The workspace whose boards it is to hear of; left out for the whole organization.
+    /// An endpoint of a workspace is told of no member.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub workspace_id: Option<String>,
+}
+
+impl NewWebhookEndpoint {
+    /// Checks the members.
+    ///
+    /// # Errors
+    ///
+    /// Returns every member that is refused: a `url` that is empty, not `http(s)`, or
+    /// longer than [`WEBHOOK_URL_MAX_CHARS`], a `description` longer than
+    /// [`WEBHOOK_DESCRIPTION_MAX_CHARS`], `events` that are none, and `events` with a
+    /// member event on an endpoint of a workspace.
+    pub fn validate(&self) -> Result<(), Refusals> {
+        let mut refused = Refusals::new();
+        check_url(&self.url, &mut refused);
+        check_description(&self.description, &mut refused);
+        check_events(&self.events, &mut refused);
+        if self.workspace_id.is_some() && self.events.iter().any(|kind| !kind.is_of_a_workspace()) {
+            refused.refuse(
+                "events",
+                RefusalReason::Invalid,
+                "an endpoint of a workspace is told of no member: member events need the \
+                 whole organization",
+            );
+        }
+        refused.into_result()
+    }
+}
+
+/// A change of an endpoint: the members left out stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WebhookEndpointPatch {
+    /// A new address.
+    #[serde(default)]
+    #[schema(nullable = false, max_length = 2048)]
+    pub url: Option<String>,
+    /// A new description.
+    #[serde(default)]
+    #[schema(nullable = false, max_length = 500)]
+    pub description: Option<String>,
+    /// What to tell it of from now on.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub events: Option<Vec<WebhookEventType>>,
+    /// `false` stops posting to it; `true` starts again, from now on, and forgets the
+    /// failures that turned it off.
+    #[serde(default)]
+    #[schema(nullable = false)]
+    pub enabled: Option<bool>,
+}
+
+impl WebhookEndpointPatch {
+    /// Checks the members that are there.
+    ///
+    /// # Errors
+    ///
+    /// Returns every member that is refused, as [`NewWebhookEndpoint::validate`] does.
+    pub fn validate(&self) -> Result<(), Refusals> {
+        let mut refused = Refusals::new();
+        if let Some(url) = &self.url {
+            check_url(url, &mut refused);
+        }
+        if let Some(description) = &self.description {
+            check_description(description, &mut refused);
+        }
+        if let Some(events) = &self.events {
+            check_events(events, &mut refused);
+        }
+        refused.into_result()
+    }
+}
+
+/// Refuses an address that is empty, too long, or not `http` or `https`: what the
+/// server allows of it beyond that (`https` alone, public hosts alone) it checks itself.
+fn check_url(url: &str, refused: &mut Refusals) {
+    let reason = if url.trim().is_empty() {
+        Some(RefusalReason::Required)
+    } else if url.chars().count() > WEBHOOK_URL_MAX_CHARS {
+        Some(RefusalReason::TooLong)
+    } else if !(url.starts_with("https://") || url.starts_with("http://"))
+        || url.chars().any(char::is_whitespace)
+    {
+        Some(RefusalReason::InvalidFormat)
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        refused.refuse(
+            "url",
+            reason,
+            format!("url must be an https address of at most {WEBHOOK_URL_MAX_CHARS} characters"),
+        );
+    }
+}
+
+fn check_description(description: &str, refused: &mut Refusals) {
+    if description.chars().count() > WEBHOOK_DESCRIPTION_MAX_CHARS {
+        refused.refuse(
+            "description",
+            RefusalReason::TooLong,
+            format!("description is at most {WEBHOOK_DESCRIPTION_MAX_CHARS} characters"),
+        );
+    }
+}
+
+fn check_events(events: &[WebhookEventType], refused: &mut Refusals) {
+    if events.is_empty() {
+        refused.refuse(
+            "events",
+            RefusalReason::Required,
+            "events names at least one type",
+        );
+    }
+}
+
+mod event;
+
+pub use event::{
+    WebhookCard, WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
+    WebhookEvent, WebhookFormSubmission, WebhookMember, WebhookPayload, WebhookTest,
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_event_type_reads_back_from_its_word_and_serializes_as_it() {
+        for kind in WebhookEventType::ALL {
+            assert_eq!(kind.as_str().parse::<WebhookEventType>(), Ok(kind));
+            assert_eq!(
+                serde_json::to_value(kind).expect("a word"),
+                serde_json::json!(kind.as_str())
+            );
+        }
+        assert!("webhook.test".parse::<WebhookEventType>().is_err());
+    }
+
+    #[test]
+    fn an_event_is_posted_with_its_type_and_data_beside_the_envelope() {
+        let event = WebhookEvent {
+            id: "e".to_owned(),
+            created_at: 1,
+            organization_id: "o".to_owned(),
+            workspace_id: Some("w".to_owned()),
+            actor_id: None,
+            payload: WebhookPayload::CommentAdded(WebhookComment {
+                board_id: "b".to_owned(),
+                card_id: "c".to_owned(),
+                comment_id: "m".to_owned(),
+            }),
+        };
+        let value = serde_json::to_value(&event).expect("an event");
+        assert_eq!(value["type"], "comment.added");
+        assert_eq!(value["data"]["commentId"], "m");
+        assert_eq!(value["actorId"], serde_json::Value::Null);
+        let back: WebhookEvent = serde_json::from_value(value).expect("it reads back");
+        assert_eq!(back, event);
+    }
+
+    #[test]
+    fn a_workspace_endpoint_cannot_hear_of_members_and_needs_an_event() {
+        let new = NewWebhookEndpoint {
+            url: "https://hooks.example/x".to_owned(),
+            description: String::new(),
+            events: vec![WebhookEventType::MemberJoined],
+            workspace_id: Some("w".to_owned()),
+        };
+        assert!(new.validate().is_err());
+        let none = NewWebhookEndpoint {
+            events: Vec::new(),
+            workspace_id: None,
+            ..new.clone()
+        };
+        assert!(none.validate().is_err());
+        let fine = NewWebhookEndpoint {
+            workspace_id: None,
+            ..new
+        };
+        assert!(fine.validate().is_ok());
+    }
+}

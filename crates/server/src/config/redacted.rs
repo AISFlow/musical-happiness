@@ -1,28 +1,7 @@
 //! The [`Debug`] forms of the configuration, which leave out what may be a secret: the
-//! secret key of the S3 backend, the database connection, and all of a webhook's URL but
-//! its origin.
-
-use reqwest::Url;
+//! secret key of the S3 backend and the database connection.
 
 use super::{Configuration, S3Config};
-
-/// The webhooks as [`Debug`] shows them: the origin of each. The rest of a URL is often
-/// its secret (a chat service's incoming webhook is reached by its path alone), and a
-/// user's name and password may be in it.
-struct Webhooks<'a>(&'a [String]);
-
-impl std::fmt::Debug for Webhooks<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list()
-            .entries(self.0.iter().map(|hook| {
-                Url::parse(hook).map_or_else(
-                    |_| "(not a URL)".to_owned(),
-                    |url| format!("{}/…", url.origin().ascii_serialization()),
-                )
-            }))
-            .finish()
-    }
-}
 
 impl std::fmt::Debug for S3Config {
     /// Leaves out the secret key.
@@ -41,8 +20,7 @@ impl std::fmt::Debug for S3Config {
 }
 
 impl std::fmt::Debug for Configuration {
-    /// Leaves out the database connection, which may hold a password, and all of a
-    /// webhook's URL but its origin.
+    /// Leaves out the database connection, which may hold a password.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Configuration")
             .field("smtp", &self.smtp)
@@ -53,6 +31,7 @@ impl std::fmt::Debug for Configuration {
             .field("legal", &self.legal)
             .field("ai", &self.ai)
             .field("geo", &self.geo)
+            .field("webhooks", &self.webhooks)
             .field("server_url", &self.server_url)
             .field("port", &self.port)
             .field("database_kind", &self.database_kind)
@@ -64,10 +43,6 @@ impl std::fmt::Debug for Configuration {
             .field("file_storage_path", &self.file_storage_path)
             .field("max_file_bytes", &self.max_file_bytes)
             .field("max_org_storage_bytes", &self.max_org_storage_bytes)
-            .field(
-                "block_change_webhooks",
-                &Webhooks(&self.block_change_webhooks),
-            )
             .field("allowed_origins", &self.allowed_origins)
             .field("session_idle_days", &self.session_idle_days)
             .field("session_max_days", &self.session_max_days)

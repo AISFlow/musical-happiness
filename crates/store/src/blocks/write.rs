@@ -58,6 +58,7 @@ pub(super) async fn update_existing_block_row(
     body_versions::record_change(scope, existing, block, user_id, how.body_write).await?;
     block_derived::refresh(scope, block, Before::Stored(existing), how.new_files).await?;
     crate::card_events::note_changes(scope, existing, block, user_id, how.telling).await?;
+    crate::webhook_outbox::note_changed(scope, existing, block, user_id).await?;
     if let Some(next) = next {
         Box::pin(crate::card_recurrence::make_next(
             scope, block, next, user_id,

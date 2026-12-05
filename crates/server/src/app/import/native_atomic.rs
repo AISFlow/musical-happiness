@@ -99,9 +99,7 @@ impl App {
             .await?;
         let staged_file_count = staged.records.len();
 
-        let collect_ids = if self.ws().has_workspace_listeners(&options.workspace_id)
-            || !self.config().block_change_webhooks.is_empty()
-        {
+        let collect_ids = if self.ws().has_workspace_listeners(&options.workspace_id) {
             BlockIdCollection::All
         } else {
             BlockIdCollection::None

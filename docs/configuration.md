@@ -245,7 +245,7 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 | `show_email_addresses` | `FVOCI_SHOW_EMAIL_ADDRESSES` | 참·거짓 | `false` | 사용자 목록에 이메일을 싣는지 |
 | `allow_hwp_viewer` | `FVOCI_ALLOW_HWP_VIEWER` | 참·거짓 | `true` | 웹앱이 한글(HWP·HWPX) 문서를 보기 창에서 보여 주고 편집기(rhwp)로 고치게 하는지(`getClientConfig`의 `allowHwpViewer`). 거짓이면 카드의 첨부와 본문의 파일 블록에서 한글 문서는 다운로드로만 내준다: 보기 창은 그렇다고 말하고 다운로드 단추만 두며, rhwp의 엔진(WebAssembly)과 편집기는 받지도 띄우지도 않고 "편집"도 없다. 파일 이름이 아니라 내용으로 가리므로 이름을 바꾼 한글 문서도 같다. 이미 올라간 파일과 그 판은 그대로다 |
 
-## 키: 관리자 소켓과 웹훅
+## 키: 관리자 소켓
 
 관리 소켓에서 `POST /api/v1/admin/users/{username}/password-reset`을 보내면 `url`에 재설정 링크를 받는다. 운영자가 사용자에게 전달한다. 링크는 256비트 비밀값을 URL 조각(`#` 뒤)에 담고 서버에는 그 해시만 남는다. 비밀번호가 있는, 쓰이는 계정과 삭제를 기다리는 계정만 발급받는다. `POST /api/v1/password-reset/complete`에 `token`과 새 `password`를 보내면 1시간 안에 한 번 쓸 수 있고, 비밀번호 변경과 모든 세션 삭제가 함께 저장된다. 열린 WebSocket도 닫힌다. 관리 경로는 HTTP 리스너에서 열리지 않는다. 메일이 닿지 않는 사람의 가입은 `POST /api/v1/admin/users/{username}/email-verification`이 링크처럼 확인한다(로그인시키지는 않는다; 확인을 기다리는 가입이 없으면 404). 구성원 링크로 한 가입이면 들어간 조직에 운영자의 기록(`email_verified_by_operator`)이 남고, 제 조직을 세우는 가입과 손님은 그 전에 속한 조직이 없어 기록이 없다.
 
@@ -258,7 +258,6 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 |---|---|---|---|---|
 | `serve_admin_socket` | `FVOCI_SERVE_ADMIN_SOCKET` | 참·거짓 | `false` | 참이면 관리 API를 유닉스 소켓으로 연다(비밀번호 재설정, 관리자 지정 등) |
 | `admin_socket_path` | `FVOCI_ADMIN_SOCKET_PATH` | 문자열 | `"/var/tmp/fvoci_local.socket"` | 그 소켓의 경로 |
-| `block_change_webhooks` | `FVOCI_BLOCK_CHANGE_WEBHOOKS` | 문자열 목록 | `[]` | 바뀐 블록마다 그 블록을 `POST`로 받는 주소들 |
 
 ## 키: 지표
 
@@ -387,6 +386,18 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없다 |
+
+## 키: 조직의 웹훅
+
+조직 관리자는 조직 설정의 "연동 → 웹훅"(`/api/v1/org/{orgId}/webhooks`)에서 엔드포인트를 조직마다 10개까지 등록한다. 엔드포인트는 조직 전체나 워크스페이스 하나의 일을 듣고, 고른 이벤트(`card.created`, `card.updated`, `card.deleted`, `comment.added`, `form.submitted`, `member.joined`, `member.left`; 구성원 이벤트는 조직 전체의 엔드포인트만)만 받는다. 개인 공간과 일기는 엔드포인트를 가질 수 없고 이벤트도 만들지 않는다. 이벤트는 바꾼 쓰기와 같은 트랜잭션에 적히고(되돌린 쓰기는 이벤트도 없다), 서버 잠금을 쥔 서버가 몇 초마다 한 번에 몇 건씩 꺼내(`FOR UPDATE SKIP LOCKED`) JSON을 `POST`한다. 본문은 식별자만 담는다: 조직 관리자가 API로 읽을 수 있는 것 너머(카드 제목, 값, 본문, 댓글 글)는 싣지 않으므로, 받는 쪽은 그 식별자로 API를 읽는다. 머리글 `fvoci-event-id`는 이벤트의 식별자이고 다시 보내도 같다: 받는 쪽은 이것으로 중복을 거른다. `fvoci-signature: t=<유닉스 초>,v1=<16진수>`의 `v1`은 서명 비밀(`whsec_`로 시작하며 만들거나 바꿀 때 한 번만 보인다)을 키로 `t + "." + 본문`의 HMAC-SHA256이다. 비밀은 `secret_key`로 봉인해 두므로 `secret_key`가 없는 서버는 엔드포인트를 만들지 못한다(409 `secret_key_required`). 2xx가 아닌 답, 시간 초과, 연결 실패, 넘겨주기(3xx, 따라가지 않는다)는 실패이고 지수 백오프(30초에서 두 배씩, 6시간까지, 지터)로 다시 시도한다. 한 엔드포인트에 연달아 실패한 시도가 `webhook_disable_after_failures`에 이르면 서버가 엔드포인트를 끄고 조직 관리자에게 알림(`webhook_disabled`)을 보낸다. 관리자가 다시 켜면 실패 횟수는 0부터다. 서버가 보내는 도중에 멈추면 그 이벤트는 잠시 뒤 같은 식별자로 다시 보내진다. 주소는 `https`여야 하고, 등록할 때와 보낼 때 모두 이름이 푸는 주소마다 공인 주소인지 보며(루프백, 사설망, 링크 로컬, 클라우드 메타데이터, IPv4가 섞인 IPv6), 확인한 주소에만 연결한다. 로그에는 주소의 호스트만 남고 경로와 쿼리는 남지 않는다.
+
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
+|---|---|---|---|---|
+| `webhook_allow_private_addresses` | `FVOCI_WEBHOOK_ALLOW_PRIVATE_ADDRESSES` | 참·거짓 | `false` | 참이면 공인 주소가 아닌 곳(루프백, 사설망, 링크 로컬)과 평문 `http`의 엔드포인트도 등록하고 보낸다. 같은 망 안으로 보내는 직접 설치를 위한 것이다 |
+| `webhook_timeout_seconds` | `FVOCI_WEBHOOK_TIMEOUT_SECONDS` | 정수 | `10` | 한 번 보내기(연결과 답)가 걸릴 수 있는 시간. 1–60초 |
+| `webhook_max_attempts` | `FVOCI_WEBHOOK_MAX_ATTEMPTS` | 정수 | `12` | 한 이벤트를 몇 번까지 보내 보는가. 1–30. 다 실패하면 그 배달은 실패로 남고, 관리자가 배달 기록에서 다시 보낼 수 있다 |
+| `webhook_disable_after_failures` | `FVOCI_WEBHOOK_DISABLE_AFTER_FAILURES` | 정수 | `50` | 한 엔드포인트에 연달아 실패한 시도가 이만큼이면 서버가 끈다. 1 이상 |
+| `webhook_retention_days` | `FVOCI_WEBHOOK_RETENTION_DAYS` | 정수 | `14` | 끝난 배달(보냈거나 실패한 것)과 꺼진 엔드포인트의 배달을 배달 기록에 남기는 날 수. 1–365. 지나면 정리 작업이 지운다 |
 
 ## 명령줄 인자
 

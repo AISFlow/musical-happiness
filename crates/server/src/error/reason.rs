@@ -80,6 +80,11 @@ reasons! {
     SharingDisabled => "sharing_disabled", "Public sharing turned off";
     /// The user has as many uploads in parts open as one may.
     TooManyUploads => "too_many_uploads", "Too many open uploads";
+    /// The organization has as many webhook endpoints as one may.
+    WebhookLimit => "webhook_limit", "Too many webhook endpoints";
+    /// A webhook's address is not one the server posts to: not `https`, with
+    /// credentials, or at an address that is not public.
+    WebhookUrlRefused => "webhook_url_refused", "Webhook address refused";
     /// The user's open uploads in parts hold back as many bytes as one user's may.
     UploadsPending => "uploads_pending", "Open uploads hold too much";
     /// The open uploads in parts of the whole server hold back as many bytes as they may.

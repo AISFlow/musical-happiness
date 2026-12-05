@@ -138,6 +138,7 @@ impl Store {
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
+            crate::webhook_outbox::note_form_submitted(scope, form_id, &blocks[0]).await?;
             let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
             let [card] = blocks;
             Ok(FormTaken {

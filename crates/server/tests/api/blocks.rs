@@ -5,7 +5,6 @@
 //! Each test sets up its own isolated server instance and creates prerequisite boards
 //! through the store via [`create_board_in_store`].
 
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
@@ -731,34 +730,4 @@ async fn app_insert_blocks_error_scenario() {
     assert!(stored.is_empty(), "nothing was stored: {:?}", ids(&stored));
 
     th.teardown().await;
-}
-
-/// Where the webhook test's receiver listens. The server's configuration is changed by
-/// a plain function, which finds the address here.
-static WEBHOOK_URL: OnceLock<String> = OnceLock::new();
-
-/// Starts an HTTP server that keeps the JSON bodies posted to it, and puts its address
-/// into [`WEBHOOK_URL`].
-async fn start_webhook_receiver() -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
-    let posted: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let keep = {
-        let posted = Arc::clone(&posted);
-        move |axum::Json(block): axum::Json<Value>| async move {
-            posted.lock().expect("lock poisoned").push(block);
-        }
-    };
-    let hook = axum::Router::new().route("/hook", axum::routing::post(keep));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("a local port is free");
-    let address = listener.local_addr().expect("the listener has an address");
-    WEBHOOK_URL
-        .set(format!("http://{address}/hook"))
-        .expect("only one test sets the webhook address");
-    let serving = tokio::spawn(async move {
-        axum::serve(listener, hook)
-            .await
-            .expect("the webhook receiver serves");
-    });
-    (posted, serving)
 }

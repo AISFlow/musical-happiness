@@ -284,7 +284,28 @@ fn describe_the_rest(reason: Reason) -> &'static str {
         .or_else(|| describe_search(reason))
         .or_else(|| describe_page_tree(reason))
         .or_else(|| describe_diary(reason))
+        .or_else(|| describe_webhooks(reason))
         .unwrap_or_else(|| describe_editing_together(reason))
+}
+
+/// The descriptions of the reasons of an organization's webhooks.
+fn describe_webhooks(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::WebhookLimit => {
+            "Status 409, registering a webhook endpoint (`createWebhook`): the organization \
+             has as many as one may, 10. Delete one first."
+        }
+        Reason::WebhookUrlRefused => {
+            "Status 400, registering or changing a webhook endpoint: its `url` is not one \
+             the server posts to. It is `https` (or, on a server that allows private \
+             addresses, `http`), carries no user or password, and its host is, and \
+             resolves only to, public addresses: no loopback, private network, link-local \
+             (cloud metadata among them) or other special address, nor one of these \
+             written as an IPv4-mapped IPv6 address. Every post checks the address again, \
+             and connects only to what it checked."
+        }
+        _ => return None,
+    })
 }
 
 /// The descriptions of the reasons of a diary: its one entry a day, and how many

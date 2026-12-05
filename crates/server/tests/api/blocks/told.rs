@@ -1,5 +1,5 @@
 //! Who is told of a change of a card: the connections that follow its board and the
-//! webhooks.
+//! organization's webhooks.
 
 use super::*;
 
@@ -154,37 +154,54 @@ async fn card_changes_are_broadcast() {
     th.teardown().await;
 }
 
-/// Made, changed, copied and restored cards are posted to the webhook, one alone or a
-/// batch; deletions are not.
+/// What a webhook is to be posted of the cards `ids`, as `kind`: (type, card) pairs,
+/// sorted.
+fn told(kind: &str, ids: &[&str]) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = ids
+        .iter()
+        .map(|id| (kind.to_owned(), (*id).to_owned()))
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// Made, changed, copied, deleted and restored cards are posted to the organization's
+/// webhook, one alone or a batch, each by its identifiers.
 #[tokio::test]
 async fn card_changes_call_the_webhook() {
-    let (posted, serving) = start_webhook_receiver().await;
+    use crate::webhook_sink::{WebhookSink, deliver, register, with_webhooks};
+
+    let sink = WebhookSink::start().await;
     let th = Setup::native()
-        .configure(|config| {
-            config.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let org_id = crate::oidc::org_of(&th).await;
+    let events = ["card.created", "card.updated", "card.deleted"];
+    register(&th.client, &org_id, &sink.url, &events, None).await;
     let board = create_board_in_store(&th, ContainerVisibility::Private).await;
     with_note(&th.client, &board.id).await;
-    // What the webhook got since the last call, as (identifier, title) pairs.
+    // What the webhook got since the last call, as (type, card) pairs, sorted: the
+    // posts of one round go out together.
     let take_posted = async || -> Vec<(String, String)> {
-        assert!(
-            th.app.finish_background(BACKGROUND).await,
-            "the webhook calls finish"
-        );
-        std::mem::take(&mut *posted.lock().expect("lock poisoned"))
+        deliver(&th).await;
+        let mut heard: Vec<(String, String)> = sink
+            .heard()
             .iter()
-            .map(|block| {
-                let text = |member: &str| block[member].as_str().unwrap_or_default().to_owned();
-                (text("id"), text("title"))
+            .map(|heard| {
+                let body = heard.body();
+                assert_eq!(body["data"]["boardId"], json!(board.id), "{body}");
+                assert_eq!(body.get("title"), None, "{body}");
+                let card = body["data"]["cardId"].as_str().unwrap_or_default();
+                (heard.kind(), card.to_owned())
             })
-            .collect()
+            .collect();
+        sink.clear();
+        heard.sort();
+        heard
     };
-    let pair = |block: &Block, title: &str| (block.id.clone(), title.to_owned());
-    let nothing: [(String, String); 0] = [];
 
     let made = insert(
         &th.client,
@@ -198,8 +215,8 @@ async fn card_changes_call_the_webhook() {
     let (first, second) = (&made[0], &made[1]);
     assert_eq!(
         take_posted().await,
-        [pair(first, "first"), pair(second, "second")],
-        "made cards, in order"
+        told("card.created", &[&first.id, &second.id]),
+        "made cards"
     );
 
     th.client
@@ -211,15 +228,15 @@ async fn card_changes_call_the_webhook() {
         .check_ok();
     assert_eq!(
         take_posted().await,
-        [pair(first, "patched")],
+        told("card.updated", &[&first.id]),
         "a changed card"
     );
 
     batch_note(&th.client, &board.id, &[first, second], "batched").await;
     assert_eq!(
         take_posted().await,
-        [pair(first, "patched"), pair(second, "second")],
-        "the cards of a batch, in order"
+        told("card.updated", &[&first.id, &second.id]),
+        "the cards of a batch"
     );
 
     let copy: Value = th
@@ -235,23 +252,25 @@ async fn card_changes_call_the_webhook() {
         .as_str()
         .expect("the copy's identifier")
         .to_owned();
-    assert_ne!(copy_id, second.id, "a copy of its own");
     assert_eq!(
         take_posted().await,
-        [(copy_id, "second".to_owned())],
+        told("card.created", &[&copy_id]),
         "the copy, as it is made"
     );
 
     batch(&th.client, &board.id, &[second], "batch-delete").await;
-    assert_eq!(take_posted().await, nothing, "deletions are not posted");
+    assert_eq!(
+        take_posted().await,
+        told("card.deleted", &[&second.id]),
+        "a deleted card"
+    );
 
     batch(&th.client, &board.id, &[second], "batch-restore").await;
     assert_eq!(
         take_posted().await,
-        [pair(second, "second")],
-        "a restored card"
+        told("card.created", &[&second.id]),
+        "a restored card is made again"
     );
 
     th.teardown().await;
-    serving.abort();
 }
