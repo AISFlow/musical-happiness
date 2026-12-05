@@ -387,14 +387,14 @@ fn a_day_further_than_its_cap_either_way_is_refused_never_overflows() {
 }
 
 #[test]
-fn a_rule_names_its_users_once() {
+fn a_rule_gives_cards_to_its_users_once() {
     let settings = rule(json!({"name": "n", "trigger": {"type": "commentAdded"},
     "conditions": [{"type": "assigneeIncludes", "userId": ANN}],
     "actions": [
         {"type": "addAssignee", "propertyId": "owner", "userId": BEN},
+        {"type": "addAssignee", "propertyId": "owner", "userId": BEN},
         {"type": "notifyUsers", "userIds": [ANN, BEN]},
     ]}));
-    assert_eq!(settings.users_named(), [ANN, BEN]);
     assert_eq!(settings.users_given_cards(), [BEN]);
 }
 

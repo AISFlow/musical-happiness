@@ -298,34 +298,6 @@ impl AutomationSettings {
         }
     }
 
-    /// The users the rule names: whom it gives the card to, tells, or asks the card to
-    /// be given to, each once, in the order they are named.
-    #[must_use]
-    pub fn users_named(&self) -> Vec<&str> {
-        let conditions = self
-            .conditions
-            .iter()
-            .flat_map(|condition| match condition {
-                AutomationCondition::AssigneeIncludes { user_id, .. } => {
-                    std::slice::from_ref(user_id)
-                }
-                _ => &[],
-            });
-        let actions = self.actions.iter().flat_map(|action| match action {
-            AutomationAction::AddAssignee { user_id, .. }
-            | AutomationAction::RemoveAssignee { user_id, .. } => std::slice::from_ref(user_id),
-            AutomationAction::NotifyUsers { user_ids, .. } => user_ids.as_slice(),
-            _ => &[],
-        });
-        let mut users: Vec<&str> = Vec::new();
-        for user in conditions.chain(actions) {
-            if !users.contains(&user.as_str()) {
-                users.push(user);
-            }
-        }
-        users
-    }
-
     /// The users the rule gives cards to: those that must still be people of the
     /// board's workspace for it to run.
     #[must_use]
