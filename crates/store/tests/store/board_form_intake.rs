@@ -56,6 +56,7 @@ async fn the_address_of_a_form_is_read_with_the_organization_it_sends_cards_to()
     assert_eq!(org_id, opened.org_id, "the organization a card is sent to");
     let none = test.public_board_form(&token('x')).await.expect("read");
     assert!(none.is_none(), "another token reads nothing");
+    test.teardown().await;
 }
 
 #[tokio::test]
