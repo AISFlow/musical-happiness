@@ -261,6 +261,8 @@ export const LAZY_FEATURES: readonly { directory: string; opens: readonly string
     opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
   },
   { directory: 'src/lib/features/board-insights/', opens: [] },
+  // An organization's webhooks: fetched when an administrator opens them on its screen.
+  { directory: 'src/lib/features/organization/webhooks/', opens: [] },
 ];
 
 /** The chunk stems whose closures hold no module of a lazy feature. */
