@@ -1,24 +1,24 @@
-//! The outbox of outgoing mail: a message is queued with its cause or not at all, each
-//! claim takes a message no other claim holds, a lease keeps it from every other claim
-//! until it is let go of, an organization sending its share is passed over, an outcome
-//! is written once, and the retention removes the addresses of the messages that ended.
+//! The outbox of outgoing mail as the server drains it: each claim takes a message no
+//! other claim holds, and only under the proof of the server's lock; a lease keeps it
+//! from every other claim until it is let go of, an organization sending its share is
+//! passed over, an outcome is written once, and the retention removes the addresses of
+//! the messages that ended. What other writes do to it is in `mail_outbox_causes`.
 
 use std::collections::HashSet;
 
-use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, User, new_id};
+use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, new_id};
 use fvoci_store::{
     Attempt, ClaimedMail, MailClaim, MailPayload, NewMail, ServerFence, ServerLock, Store,
 };
 
 use crate::common::{self, TestStore};
-use crate::signups::signup;
 
-const NOW: i64 = 1_780_272_000_000;
+pub(crate) const NOW: i64 = 1_780_272_000_000;
 const HOUR: i64 = 3_600_000;
 const ALL: [MailLane; 3] = [MailLane::Recovery, MailLane::Invitations, MailLane::Notices];
 
 /// Queues a message of `kind` to `recipient` at `now`, of `org_id` if given; its id.
-async fn queue(
+pub(crate) async fn queue(
     store: &Store,
     kind: MailKind,
     recipient: &str,
@@ -73,7 +73,7 @@ async fn server_lock(store: &Store) -> (ServerLock, ServerFence) {
 }
 
 /// The outbox as `recipient outcome attempts`, oldest first.
-async fn outbox(test: &TestStore) -> Vec<String> {
+pub(crate) async fn outbox(test: &TestStore) -> Vec<String> {
     test.texts_unchecked(
         "SELECT concat_ws(' ', recipient, coalesce(outcome, 'waits'), attempts) \
          FROM mail_outbox ORDER BY created_at, id",
@@ -384,91 +384,6 @@ async fn the_retention_removes_the_ended_and_gives_up_the_stale() {
     test.teardown().await;
 }
 
-/// A message that cannot be queued takes its cause with it: the registration it was to
-/// confirm is not made.
-#[tokio::test]
-async fn a_message_not_queued_takes_its_cause_with_it() {
-    let test = common::setup().await;
-    let mut pending = signup("pia", "pia@example.test", NOW);
-    let payload = MailPayload::new("{}".to_owned());
-    let mail = NewMail {
-        id: &new_id(),
-        kind: MailKind::EmailVerification,
-        recipient: "not an address",
-        user_id: None,
-        org_id: None,
-        payload: &payload,
-        now: NOW,
-    };
-    test.create_signup(&mut pending, None, NOW, None, Some(mail))
-        .await
-        .expect_err("the message is refused");
-    assert_eq!(
-        test.live_signup(fvoci_store::SignupLookup::Email("pia@example.test"), NOW)
-            .await
-            .expect("read"),
-        None,
-        "the registration went with its message"
-    );
-    assert_eq!(outbox(&test).await, Vec::<String>::new());
-    let id = new_id();
-    let mail = NewMail {
-        id: &id,
-        recipient: "pia@example.test",
-        ..mail
-    };
-    test.create_signup(&mut pending, None, NOW, None, Some(mail))
-        .await
-        .expect("made with its message");
-    assert_eq!(outbox(&test).await, ["pia@example.test waits 0"]);
-    test.teardown().await;
-}
-
-/// The link of a change of address is queued with the change, or neither is.
-#[tokio::test]
-async fn a_change_of_address_is_asked_with_its_link_or_not_at_all() {
-    let test = common::setup().await;
-    let mut ada = User {
-        id: new_id(),
-        username: "ada".to_owned(),
-        email: "ada@example.test".to_owned(),
-        password_hash: "hash".to_owned(),
-        ..User::default()
-    };
-    test.create_user(&mut ada).await.expect("an account");
-    let payload = MailPayload::new("{}".to_owned());
-    let mail = NewMail {
-        id: &new_id(),
-        kind: MailKind::EmailChange,
-        recipient: "not an address",
-        user_id: Some(&ada.id),
-        org_id: None,
-        payload: &payload,
-        now: NOW,
-    };
-    test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
-        .await
-        .expect_err("the message is refused");
-    assert_eq!(
-        test.email_change_of(&ada.id, NOW).await.expect("read"),
-        None,
-        "the change went with its message"
-    );
-    assert_eq!(outbox(&test).await, Vec::<String>::new());
-    let id = new_id();
-    let mail = NewMail {
-        id: &id,
-        recipient: "new@example.test",
-        ..mail
-    };
-    assert!(
-        test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
-            .await
-            .expect("asked with its message")
-    );
-    assert_eq!(outbox(&test).await, ["new@example.test waits 0"]);
-    test.teardown().await;
-}
 /// A message left leased by a server whose last writes failed, its lease run out, is
 /// given up by the retention as one without a lease is: its lease goes with it.
 #[tokio::test]
@@ -494,56 +409,5 @@ async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
         .expect("pruned");
     assert_eq!(pruned.given_up, [MailKind::PasswordReset]);
     assert_eq!(outbox(&test).await, ["left@example.test given_up 0"]);
-    test.teardown().await;
-}
-
-/// A reset's link is made for its message only while the message waits: the password
-/// set withdraws it, in the same transaction, and no link is made for it after.
-#[tokio::test]
-async fn a_reset_link_is_made_for_its_message_only_while_it_waits() {
-    let test = common::setup().await;
-    let mut ada = User {
-        id: new_id(),
-        username: "ada".to_owned(),
-        email: "ada@example.test".to_owned(),
-        password_hash: "hash".to_owned(),
-        ..User::default()
-    };
-    test.create_user(&mut ada).await.expect("an account");
-    let payload = MailPayload::new("{}".to_owned());
-    let id = new_id();
-    test.queue_mail(&[NewMail {
-        id: &id,
-        kind: MailKind::PasswordReset,
-        recipient: &ada.email,
-        user_id: Some(&ada.id),
-        org_id: None,
-        payload: &payload,
-        now: NOW,
-    }])
-    .await
-    .expect("queued");
-    assert!(
-        test.create_mailed_password_reset(&ada.id, &ada.email, "first", NOW, &id)
-            .await
-            .expect("ran")
-    );
-    test.consume_password_reset("first", "another hash", NOW + 1)
-        .await
-        .expect("ran")
-        .expect("the password is set");
-    assert_eq!(outbox(&test).await, ["ada@example.test withdrawn 0"]);
-    assert!(
-        !test
-            .create_mailed_password_reset(&ada.id, &ada.email, "second", NOW + 2, &id)
-            .await
-            .expect("ran"),
-        "its message was withdrawn"
-    );
-    let links = test
-        .texts_unchecked("SELECT count(*)::text FROM password_resets")
-        .await
-        .expect("read");
-    assert_eq!(links, ["0"], "no link was made for it");
     test.teardown().await;
 }

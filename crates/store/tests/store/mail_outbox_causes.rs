@@ -1,0 +1,226 @@
+//! The outbox of outgoing mail as the writes of its causes see it: a message is queued
+//! with its cause or not at all, a password set withdraws the reset mail that waits,
+//! and an erased account takes the messages to its address with it.
+
+use fvoci_model::{MailKind, OrgRole, User, new_id};
+use fvoci_store::{Erasing, ErasureEnd, ErasureStart, MailPayload, NewMail};
+
+use crate::common;
+use crate::mail_outbox::{NOW, outbox, queue};
+use crate::signups::signup;
+
+/// A message that cannot be queued takes its cause with it: the registration it was to
+/// confirm is not made.
+#[tokio::test]
+async fn a_message_not_queued_takes_its_cause_with_it() {
+    let test = common::setup().await;
+    let mut pending = signup("pia", "pia@example.test", NOW);
+    let payload = MailPayload::new("{}".to_owned());
+    let mail = NewMail {
+        id: &new_id(),
+        kind: MailKind::EmailVerification,
+        recipient: "not an address",
+        user_id: None,
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    };
+    test.create_signup(&mut pending, None, NOW, None, Some(mail))
+        .await
+        .expect_err("the message is refused");
+    assert_eq!(
+        test.live_signup(fvoci_store::SignupLookup::Email("pia@example.test"), NOW)
+            .await
+            .expect("read"),
+        None,
+        "the registration went with its message"
+    );
+    assert_eq!(outbox(&test).await, Vec::<String>::new());
+    let id = new_id();
+    let mail = NewMail {
+        id: &id,
+        recipient: "pia@example.test",
+        ..mail
+    };
+    test.create_signup(&mut pending, None, NOW, None, Some(mail))
+        .await
+        .expect("made with its message");
+    assert_eq!(outbox(&test).await, ["pia@example.test waits 0"]);
+    test.teardown().await;
+}
+
+/// The link of a change of address is queued with the change, or neither is.
+#[tokio::test]
+async fn a_change_of_address_is_asked_with_its_link_or_not_at_all() {
+    let test = common::setup().await;
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let payload = MailPayload::new("{}".to_owned());
+    let mail = NewMail {
+        id: &new_id(),
+        kind: MailKind::EmailChange,
+        recipient: "not an address",
+        user_id: Some(&ada.id),
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    };
+    test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
+        .await
+        .expect_err("the message is refused");
+    assert_eq!(
+        test.email_change_of(&ada.id, NOW).await.expect("read"),
+        None,
+        "the change went with its message"
+    );
+    assert_eq!(outbox(&test).await, Vec::<String>::new());
+    let id = new_id();
+    let mail = NewMail {
+        id: &id,
+        recipient: "new@example.test",
+        ..mail
+    };
+    assert!(
+        test.ask_email_change(&ada.id, "hash", "new@example.test", NOW, Some(&mail))
+            .await
+            .expect("asked with its message")
+    );
+    assert_eq!(outbox(&test).await, ["new@example.test waits 0"]);
+    test.teardown().await;
+}
+/// A reset's link is made for its message only while the message waits: the password
+/// set withdraws it, in the same transaction, and no link is made for it after.
+#[tokio::test]
+async fn a_reset_link_is_made_for_its_message_only_while_it_waits() {
+    let test = common::setup().await;
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let payload = MailPayload::new("{}".to_owned());
+    let id = new_id();
+    test.queue_mail(&[NewMail {
+        id: &id,
+        kind: MailKind::PasswordReset,
+        recipient: &ada.email,
+        user_id: Some(&ada.id),
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    }])
+    .await
+    .expect("queued");
+    assert!(
+        test.create_mailed_password_reset(&ada.id, &ada.email, "first", NOW, &id)
+            .await
+            .expect("ran")
+    );
+    let _ = test
+        .consume_password_reset("first", "another hash", NOW + 1)
+        .await
+        .expect("ran")
+        .expect("the password is set");
+    assert_eq!(outbox(&test).await, ["ada@example.test withdrawn 0"]);
+    assert!(
+        !test
+            .create_mailed_password_reset(&ada.id, &ada.email, "second", NOW + 2, &id)
+            .await
+            .expect("ran"),
+        "its message was withdrawn"
+    );
+    let links = test
+        .texts_unchecked("SELECT count(*)::text FROM password_resets")
+        .await
+        .expect("read");
+    assert_eq!(links, ["0"], "no link was made for it");
+    test.teardown().await;
+}
+/// An account erased takes with it every message to its address, sent or waiting, in
+/// any letter case: an invitation names no account, and is gone as well. Another's
+/// message stays.
+#[tokio::test]
+async fn an_erased_account_takes_the_messages_to_its_address_with_it() {
+    let test = common::setup().await;
+    // The first account is the server's admin, and the organization's: not the one erased.
+    let keeper = common::user(&test, "keeper").await;
+    test.execute_unchecked(&format!(
+        "UPDATE organization_members SET role = '{}' WHERE user_id = '{keeper}' \
+         AND org_id = '{}'",
+        OrgRole::Admin.as_str(),
+        test.org_id,
+    ))
+    .await
+    .expect("the keeper administers the organization");
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "Ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let org = test.org_id.clone();
+    queue(
+        &test,
+        MailKind::Invitation,
+        "ada@example.test",
+        Some(&org),
+        NOW,
+    )
+    .await;
+    let sent = queue(
+        &test,
+        MailKind::Invitation,
+        "ADA@example.test",
+        Some(&org),
+        NOW + 1,
+    )
+    .await;
+    test.execute_unchecked(&format!(
+        "UPDATE mail_outbox SET outcome = 'sent', outcome_at = created_at WHERE id = '{sent}'"
+    ))
+    .await
+    .expect("sent");
+    queue(
+        &test,
+        MailKind::Invitation,
+        "bob@example.test",
+        Some(&org),
+        NOW + 2,
+    )
+    .await;
+    let start = test
+        .begin_account_erasure(&ada.id, NOW, Erasing::AtOnce)
+        .await
+        .expect("the erasure begins");
+    assert!(matches!(start, ErasureStart::Begun(_)), "{start:?}");
+    for org_id in test
+        .organizations_of_account(&ada.id)
+        .await
+        .expect("the account's organizations")
+    {
+        test.for_org(&org_id)
+            .expect("an organization")
+            .erase_account_from_organization(&ada.id, Erasing::AtOnce)
+            .await
+            .expect("erased from it");
+    }
+    assert_eq!(
+        test.finish_account_erasure(&ada.id, NOW + 3)
+            .await
+            .expect("the erasure ends"),
+        ErasureEnd::Erased
+    );
+    assert_eq!(outbox(&test).await, ["bob@example.test waits 0"]);
+    test.teardown().await;
+}
