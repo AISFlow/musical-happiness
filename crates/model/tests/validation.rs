@@ -720,6 +720,8 @@ fn what_shows_nothing_is_told_from_what_does_and_a_name_may_hold_a_flag() {
         '\u{E0000}',
         '\u{E0067}',
         '\u{E007F}',
+        '\u{E0080}',
+        '\u{1BCA0}',
     ] {
         assert!(
             is_invisible_or_control(hidden),
@@ -727,7 +729,16 @@ fn what_shows_nothing_is_told_from_what_does_and_a_name_may_hold_a_flag() {
             u32::from(hidden)
         );
     }
-    for shown in ['a', ' ', '가', '🏴', '·', '\u{E0080}', '\u{FFFC}'] {
+    for shown in [
+        'a',
+        ' ',
+        '가',
+        '🏴',
+        '·',
+        '\u{FE0F}',
+        '\u{E0100}',
+        '\u{FFFC}',
+    ] {
         assert!(
             !is_invisible_or_control(shown),
             "U+{:04X}",

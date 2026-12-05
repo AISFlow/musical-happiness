@@ -2441,9 +2441,10 @@ export interface paths {
          *     none. A part has at most 64 UTF-16 code units, without control characters and
          *     without characters that show nothing, break a line or turn the text around (U+00AD,
          *     U+034F, U+061C, U+115F, U+1160, U+180E, U+200B–U+200F, U+2028–U+202E, U+2060–U+206F,
-         *     U+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a
-         *     code of its list or `null`; `credentials` at most three codes of their list, each
-         *     once, in the order they are written, or `null` for none. `displayName` follows: the
+         *     U+2800, U+3164, U+FEFF, U+FFA0, U+FFF0–U+FFFB, U+1BCA0–U+1BCA3, U+1D173–U+1D17A,
+         *     U+E0080–U+E00FF, U+E01F0–U+E0FFF). `title` is a code of its list or `null`;
+         *     `credentials` at most three codes of their list, each once, in the order they are
+         *     written, or `null` for none. `displayName` follows: the
          *     server makes it from these (`contracts/name-vectors.json`). The handle is a string
          *     without the white space around it, not blank, of at most 64 characters, without `@`,
          *     control characters and characters that show nothing, break a line or turn the text

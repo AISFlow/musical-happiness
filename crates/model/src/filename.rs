@@ -12,7 +12,7 @@ use std::str::FromStr;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::auth::is_invisible_or_control;
+use crate::hidden::is_invisible_or_control;
 use crate::refusal::RefusalReason;
 
 /// The most bytes of UTF-8 a name has: what every common file system takes. ext4 and APFS
@@ -181,7 +181,11 @@ impl CleanFilename {
             .collect();
         let trimmed = mapped.trim_end_matches(WINDOWS_DROPS_AT_END);
         // Nothing but blanks left (`\u{3000}..`) is no name either.
-        let name = if trimmed.trim().is_empty() { "_" } else { trimmed };
+        let name = if trimmed.trim().is_empty() {
+            "_"
+        } else {
+            trimmed
+        };
         let stem = name.split('.').next().unwrap_or(name).trim_end_matches(' ');
         if !DEVICES
             .iter()
