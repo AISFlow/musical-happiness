@@ -169,40 +169,53 @@ pub(crate) async fn note_named(
         event.watch(scope, &[writer]).await?;
     }
 
-    // The definitions are read only for a card whose values changed: most writes
-    // change none.
-    let values = block.card_values();
-    let values_before = before.and_then(Block::card_values);
-    let (BlockType::Card, Some(values)) = (&block.block_type, values) else {
-        return Ok(());
-    };
-    if values.is_empty() || values_before == Some(values) {
-        return Ok(());
-    }
-    let Some(board) = containers::find_container(scope, &block.container_id).await? else {
-        return Ok(());
-    };
-    let held = assigned_before(before, &board.card_properties);
-    let assigned: Vec<&str> = assigned_users(values, &board.card_properties)
-        .into_iter()
-        .filter(|user| !held.contains(user))
-        .collect();
-    // Who is given the card is told as the doing of the rule that set the property
-    // that names them, where the rules that fired on it wrote their values together.
-    for (automation, users) in assigning_rules(scope, values, &board.card_properties, &assigned) {
-        let by_rule = Noted {
-            automation,
-            ..event.clone()
+    event.note_assigned(scope, before).await
+}
+
+impl Noted<'_> {
+    /// Notes whom the person properties of the card newly name against `before`, each
+    /// told as the doing of the rule that set the property that names them, where the
+    /// rules that fired on it wrote their values together; who gives the card to
+    /// themselves watches it.
+    async fn note_assigned(
+        &self,
+        scope: &mut Scope<'_>,
+        before: Option<&Block>,
+    ) -> Result<(), StoreError> {
+        // The definitions are read only for a card whose values changed: most writes
+        // change none.
+        let block = self.block;
+        let values_before = before.and_then(Block::card_values);
+        let (BlockType::Card, Some(values)) = (&block.block_type, block.card_values()) else {
+            return Ok(());
         };
-        by_rule
-            .note(scope, NotificationKind::Assignment, &users)
-            .await?;
+        if values.is_empty() || values_before == Some(values) {
+            return Ok(());
+        }
+        let Some(board) = containers::find_container(scope, &block.container_id).await? else {
+            return Ok(());
+        };
+        let held = assigned_before(before, &board.card_properties);
+        let assigned: Vec<&str> = assigned_users(values, &board.card_properties)
+            .into_iter()
+            .filter(|user| !held.contains(user))
+            .collect();
+        for (automation, users) in assigning_rules(scope, values, &board.card_properties, &assigned)
+        {
+            let by_rule = Noted {
+                automation,
+                ..self.clone()
+            };
+            by_rule
+                .note(scope, NotificationKind::Assignment, &users)
+                .await?;
+        }
+        // Nobody is told of their own doing, and so nothing else makes them watch it.
+        if assigned.contains(&self.writer) {
+            self.watch(scope, &[self.writer]).await?;
+        }
+        Ok(())
     }
-    // Nobody is told of their own doing, and so nothing else makes them watch it.
-    if assigned.contains(&writer) {
-        event.watch(scope, &[writer]).await?;
-    }
-    Ok(())
 }
 
 /// The users of `assigned`, newly named by the person properties among `values`,
