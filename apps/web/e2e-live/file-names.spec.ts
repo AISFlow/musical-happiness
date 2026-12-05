@@ -26,7 +26,7 @@ const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest
 
 const COMPOSED = '한글 보고서: 2026?.pdf';
 const DISPOSITION =
-  "attachment; filename=\"_ __ 2026_.pdf\"; filename*=UTF-8''%ED%95%9C%EA%B8%80%20%EB%B3%B4%EA%B3%A0%EC%84%9C_%202026_.pdf";
+  'attachment; filename="_ __ 2026_.pdf"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80%20%EB%B3%B4%EA%B3%A0%EC%84%9C_%202026_.pdf';
 
 test('a name macOS sends decomposed goes up composed and comes down under one name', async ({
   page,
@@ -47,7 +47,7 @@ test('a name macOS sends decomposed goes up composed and comes down under one na
   const sent: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/uploads')) {
-      sent.push(String((request.postDataJSON() as Schemas['NewUpload']).name));
+      sent.push((request.postDataJSON() as Schemas['NewUpload']).name);
     }
   });
 

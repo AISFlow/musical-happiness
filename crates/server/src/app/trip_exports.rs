@@ -579,4 +579,11 @@ mod tests {
         );
         assert!(!ics.contains("X:Y"), "no injected property");
     }
+
+    #[test]
+    fn an_export_is_named_by_its_trips_title() {
+        assert_eq!(file_stem_of("제주 / 여행: 3일?", "trip"), "제주 _ 여행: 3일?");
+        assert_eq!(file_stem_of(" \u{200B} ", "trip"), "trip");
+        assert_eq!(file_stem_of("..", "trip"), "trip");
+    }
 }

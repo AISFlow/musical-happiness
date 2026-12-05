@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use fvoci_model::is_invisible_or_control;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::archive::{
     Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
@@ -779,8 +780,9 @@ pub(crate) fn check_json_safety(bytes: &[u8], max_depth: usize) -> Result<(), Ap
 }
 
 /// Safely resolves a relative Markdown link or image target against `base_dir` within a
-/// bundle. Returns `None` for external URLs, absolute paths, drive prefixes, backslashes,
-/// NUL/control bytes, invalid percent-encoding, or any `..` escaping above the bundle root.
+/// bundle, in NFC as the entries' paths are ([`entry_name`]). Returns `None` for external
+/// URLs, absolute paths, drive prefixes, backslashes, NUL/control bytes, invalid
+/// percent-encoding, or any `..` escaping above the bundle root.
 #[must_use]
 pub(crate) fn resolve_relative_bundle_path(base_dir: &str, raw_target: &str) -> Option<String> {
     let target = raw_target
@@ -796,7 +798,7 @@ pub(crate) fn resolve_relative_bundle_path(base_dir: &str, raw_target: &str) -> 
     {
         return None;
     }
-    let decoded = percent_decode_utf8(target)?;
+    let decoded: String = percent_decode_utf8(target)?.nfc().collect();
     if decoded.is_empty()
         || decoded.starts_with('/')
         || decoded.contains('\\')

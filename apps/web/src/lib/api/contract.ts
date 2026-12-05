@@ -4950,7 +4950,7 @@ export interface paths {
          *     and the files the blocks show, those of the images and file blocks of bodies among
          *     them. A container's line also carries `fileNames`: the name of each of its files, by
          *     stored name, which an import gives the files it stores. A name an upload could not
-         *     have (blank, `.` or `..` after its last `/` or `\`, with U+0000, over 255 characters, or of another extension than the
+         *     have (blank, `.` or `..` after its last `/` or `\`, with a control or hidden character, or of another extension than the
          *     stored name) is passed over and its file keeps the name of its entry, and an archive
          *     without the member is read as before. A file a block shows that the board does not
          *     have, its record or its bytes gone, gets no entry: it is listed under `missingFiles`
@@ -5112,10 +5112,12 @@ export interface paths {
         /**
          * Upload a file
          * @description Stores a file with the board. The request is a `multipart/form-data` form whose
-         *     part `file` carries the file and a file name of at most 255 characters, without
-         *     U+0000, of which what follows its last `/` is kept. A name whose last segment,
-         *     parted by `/` or `\`, is blank (`dir/`), `.` or `..` is 400, as is one too long or
-         *     with U+0000. The file is limited to one part of an
+         *     part `file` carries the file and its name, of which what follows its last `/` or `\`
+         *     is kept, composed (NFC), and cut to 255 bytes of UTF-8 between its characters before its
+         *     extension. A name with a control character in it, or one that shows nothing or turns
+         *     the text around (a bidirectional override or isolate, a zero-width mark, a soft hyphen),
+         *     is 400, as is one whose last segment is blank (`dir/`), `.` or `..`, and one longer
+         *     than 4096 bytes. The file is limited to one part of an
          *     upload in parts (8 MiB unless the server is configured otherwise), and to the
          *     `maxFileBytes` of `getClientConfig` where that is less; a larger one is 413. Where
          *     the limit is the part, the refusal has the reason `upload_in_parts`: a file within
@@ -5148,10 +5150,12 @@ export interface paths {
          *
          *     Every file is sent as `application/octet-stream` and offered as a download
          *     (`Content-Disposition: attachment`) under the name it was uploaded with, which
-         *     `getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a
-         *     reader that knows no `filename*`. A file whose record has no name, or one of more
-         *     than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
-         *     range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
+         *     `getFileRecord` has, as every system takes it: `< > : " / \ | ? *` are `_`, the spaces
+         *     and dots at its end go, and a name Windows keeps for a device (`NUL.pdf`) is prefixed
+         *     with `_`. `filename*` carries that name in UTF-8 (NFC), and `filename`, for a reader
+         *     that knows no `filename*`, the same name with each run of characters outside ASCII one
+         *     `_`. A file whose record has no name is offered under its `fileId`. The answer honours
+         *     `Range` with one range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
          *     full file). It carries a strong `ETag` derived from the stored version and a
          *     `Last-Modified` from when the current version was written, and may be cached by the browser of who
          *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
@@ -8764,7 +8768,7 @@ export interface paths {
          *     at the top of the wiki or below `parentId`. For editors of the wiki.
          *
          *     The request is a `multipart/form-data` form whose part `file` carries the document and
-         *     a file name (at most 255 characters without U+0000), with optional `parentId` and
+         *     its name, read as `uploadFile` reads one, with optional `parentId` and
          *     `title` text parts. When `title` is omitted or blank, the page title is derived from the
          *     file name without its extension. Files larger than the extraction limit (32 MiB, or
          *     `maxFileBytes` where smaller) are refused with 413 (`file_too_large`).
@@ -13220,10 +13224,10 @@ export interface components {
              */
             contentType?: string;
             /**
-             * @description The name of the file, as `uploadFile` takes one: 1 to 255 characters, without
-             *     U+0000, of which what follows its last `/` is kept. A name whose last segment,
-             *     parted by `/` or `\`, is blank (`dir/`), `.` or `..` is refused. The stored file
-             *     keeps its extension, as `uploadFile` keeps it.
+             * @description The name of the file, as `uploadFile` takes one: its last segment, composed (NFC)
+             *     and cut to 255 bytes before its extension; one with a control or hidden character,
+             *     blank, `.` or `..` after its last `/` or `\`, or over 4096 bytes is refused. The
+             *     stored file keeps its extension, as `uploadFile` keeps it.
              */
             name: string;
             /**
@@ -22117,7 +22121,7 @@ export interface operations {
             /** @description The archive. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
+                    /** @description `attachment; filename="archive-YYYY-MM-DD.fvoci"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the archive in bytes. */
                     "Content-Length"?: number;
@@ -24858,7 +24862,7 @@ export interface operations {
             /** @description The archive. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
+                    /** @description `attachment; filename="archive-YYYY-MM-DD.fvoci"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the archive in bytes. */
                     "Content-Length"?: number;
@@ -25668,7 +25672,7 @@ export interface operations {
             /** @description The ZIP of Markdown files. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=markdown-YYYY-MM-DD.zip`, for the day (UTC). */
+                    /** @description `attachment; filename="markdown-YYYY-MM-DD.zip"; filename*=UTF-8''markdown-YYYY-MM-DD.zip`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the ZIP in bytes. */
                     "Content-Length"?: number;

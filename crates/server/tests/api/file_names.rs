@@ -209,7 +209,7 @@ async fn a_name_comes_back_as_every_system_takes_it() {
         assert!(
             names
                 .iter()
-                .any(|(_, bytes)| bytes.ends_with("/회의.md".as_bytes())),
+                .any(|(_, bytes)| bytes.ends_with("-회의.md".as_bytes())),
             "{way}: the card"
         );
     }

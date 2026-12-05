@@ -2,10 +2,11 @@ use std::io::{Cursor, Write as _};
 
 use encoding_rs::EUC_KR;
 use fvoci_model::new_id;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use zip::write::SimpleFileOptions;
 
 use super::*;
-use crate::app::import::bundle::SafeBundle;
+use crate::app::import::bundle::{SafeBundle, resolve_relative_bundle_path};
 use crate::app::import::summary::BundleLimits;
 
 /// The CP949 bytes of `name`, as a Korean Windows writes them.
@@ -133,5 +134,42 @@ async fn an_archive_of_a_korean_windows_reads_as_its_names() {
         .await
         .expect("its text");
     assert_eq!(text, "# minutes");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What macOS zips is decomposed, its links too: the link finds its entry, both composed.
+#[tokio::test]
+async fn a_link_written_decomposed_finds_its_entry() {
+    let dir = std::env::temp_dir().join(format!("fvoci-zip-nfd-{}", new_id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let path = dir.join("macos.zip");
+    let folder: String = "자료".nfd().collect();
+    let page = format!("{folder}/{}", "회의록.md".nfd().collect::<String>());
+    let picture: String = "사진.png".nfd().collect();
+    let image = format!("{folder}/{picture}");
+    let link = utf8_percent_encode(&picture, NON_ALPHANUMERIC).to_string();
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    writer.start_file(page.as_str(), options).expect("the page");
+    writer
+        .write_all(format!("![a picture]({link})").as_bytes())
+        .expect("its text");
+    writer
+        .start_file(image.as_str(), options)
+        .expect("the picture");
+    writer.write_all(b"\x89PNG").expect("its bytes");
+    std::fs::write(&path, writer.finish().expect("an archive").into_inner()).expect("the archive");
+    let bundle = SafeBundle::open(&path, &dir, BundleLimits::default())
+        .await
+        .expect("the archive opens");
+    let mut paths: Vec<&str> = bundle
+        .entries()
+        .iter()
+        .map(|entry| entry.path.as_str())
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["자료/사진.png", "자료/회의록.md"], "composed");
+    let resolved = resolve_relative_bundle_path("자료", &link);
+    assert_eq!(resolved.as_deref(), Some("자료/사진.png"), "{link}");
     let _ = std::fs::remove_dir_all(&dir);
 }

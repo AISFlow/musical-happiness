@@ -21,7 +21,7 @@ use super::files::StagedFiles;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
 use super::{ImportOptions, clear_values_of_another_kind, drop_orphans, places};
 use crate::app::App;
-use crate::app::files::{FilePlace, file_record, stored_extension};
+use crate::app::files::{FilePlace, file_record};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use fvoci_store::{NewContainers, StoreError};
@@ -401,19 +401,15 @@ fn bind_staged_files(
 }
 
 /// The name a file of a bundle is stored with: the name of its entry, read as an upload's
-/// name is ([`CleanFilename::parse`]); one that is none of a file (blank) is `attachment`
-/// with the entry's plain extension.
+/// name is ([`CleanFilename::parse`]).
 ///
 /// # Errors
 ///
-/// Returns an internal error if neither is a name, which a plain extension never makes.
+/// Returns a bad request for an entry whose name is none of a file: blank, which the
+/// checks of the bundle's paths leave alone of what [`CleanFilename::parse`] refuses.
 fn upload_name_of(name: &str) -> Result<CleanFilename, AppError> {
     CleanFilename::parse(name)
-        .or_else(|unfit| {
-            tracing::debug!(%unfit, "a file of a bundle is stored as `attachment`");
-            CleanFilename::parse(&format!("attachment{}", stored_extension(name)))
-        })
-        .map_err(|unfit| AppError::internal(format_args!("the name of a bundle's file {unfit}")))
+        .map_err(|unfit| AppError::bad_request(format_args!("the bundle's file {name:?} {unfit}")))
 }
 
 fn count_imported(combined: &ContainersAndBlocks, files: usize) -> ImportCounts {

@@ -21,6 +21,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fvoci_model::{BLOCK_TITLE_MAX_CHARS, PageLimits};
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::bundle::{BundleEntry, SafeBundle};
 use super::markdown_nodes::BodyBudget;
@@ -241,7 +242,7 @@ pub(crate) fn strip_notion_id(name: &str) -> String {
 }
 
 fn normalize_match_key(text: &str) -> String {
-    text.chars()
+    text.nfc()
         .map(|ch| {
             if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
                 ' '
