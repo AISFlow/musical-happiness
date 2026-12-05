@@ -136,6 +136,38 @@ fn an_item_of_the_scope_hides_what_a_glob_brings() {
 }
 
 #[test]
+fn a_parameter_or_a_let_hides_what_a_glob_brings_from_where_it_is_bound() {
+    let app = ["fvoci_server", "app", "probe"];
+    for hidden in [
+        "use std::env::*;\nfn f(var: fn(&str)) { var(\"X\"); }\n",
+        "use std::env::*;\nfn f((var, _): (fn(&str), u8)) {\n    { var(\"X\"); }\n}\n",
+        "use std::env::*;\nstruct S;\nimpl S {\n    fn m(&self, var: fn(&str)) { var(\"X\"); }\n}\n",
+        "use std::env::*;\ntrait T {\n    fn m(var: fn(&str)) { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f() {\n    let g = |var: fn(&str)| var(\"X\");\n}\n",
+        "use std::env::*;\nfn f() {\n    let var = |s: &str| s.len();\n    var(\"X\");\n}\n",
+        "use std::env::*;\nfn f(var: fn(&str)) {\n    let g = || var(\"X\");\n}\n",
+    ] {
+        assert_eq!(places(&app, hidden), NONE, "{hidden}");
+    }
+    // Before its `let`, in its own initializer, past the closure that took it, and in a
+    // function of the block, which sees no local around it, the name is the glob's.
+    for read in [
+        "use std::env::*;\nfn f() {\n    var(\"X\");\n    let var = 1;\n}\n",
+        "use std::env::*;\nfn f() {\n    let var = var(\"X\");\n}\n",
+        "use std::env::*;\nfn f() {\n    let g = |var: u8| var;\n    var(\"X\");\n}\n",
+        "use std::env::*;\nfn f(var: u8) {\n    fn g() { var(\"X\"); }\n}\n",
+        "use std::env::*;\nfn f() {\n    let var = 1;\n    fn g() { var(\"X\"); }\n}\n",
+    ] {
+        let found = places(&app, read);
+        assert_eq!(found.len(), 1, "{read}: {found:?}");
+        assert!(
+            found[0].contains("var (std::env::var)"),
+            "{read}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn super_reads_the_names_of_the_module_around_and_nothing_else_does() {
     let app = ["fvoci_server", "app", "probe"];
     let glob =
