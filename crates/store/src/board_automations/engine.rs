@@ -12,8 +12,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_WRITE, Automation, AutomationEvent, AutomationPause,
-    AutomationRunOutcome, Block, BlockType, Container, ContainerKind, PlanRefusal, new_id,
-    plan_automation,
+    AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, ContainerKind,
+    PlanRefusal, new_id, plan_automation,
 };
 
 use super::apply;
@@ -371,12 +371,12 @@ impl Run {
             automation_id: &automation.id,
             card_id: &after.id,
             outcome: AutomationRunOutcome::Paused,
-            detail: "",
+            reason: None,
             effects: &[],
         };
         if !self.owner_may(scope, &automation.owner_id, board).await? {
             rows::pause_rule(scope, &automation.id, AutomationPause::OwnerLostAccess).await?;
-            line.detail = "its owner may no longer manage the automations of the board";
+            line.reason = Some(AutomationRunReason::OwnerLostAccess);
             rows::log_run(scope, &new_id(), &line).await?;
             return Ok(true);
         }
@@ -395,7 +395,7 @@ impl Run {
         let cost = automation.settings.actions.len();
         if cost > self.budget {
             line.outcome = AutomationRunOutcome::Skipped;
-            line.detail = "the actions of the write were spent by the rules before it";
+            line.reason = Some(AutomationRunReason::ActionCap);
             rows::log_run(scope, &new_id(), &line).await?;
             return Ok(false);
         }
@@ -434,10 +434,10 @@ impl Run {
         let paused = refusal == PlanRefusal::Stale;
         if paused {
             rows::pause_rule(scope, &automation.id, AutomationPause::StaleSettings).await?;
-            line.detail = "a property, an option or a person it names is gone from the board";
+            line.reason = Some(AutomationRunReason::StaleSettings);
         } else {
             line.outcome = AutomationRunOutcome::Skipped;
-            line.detail = "it would complete a card that repeats, which only a person does";
+            line.reason = Some(AutomationRunReason::CompletesRepeating);
         }
         rows::log_run(scope, &new_id(), &line).await?;
         Ok(paused)

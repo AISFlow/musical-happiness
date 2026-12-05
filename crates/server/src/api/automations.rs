@@ -228,7 +228,7 @@ async fn patch_rule(
 /// The log of an automation of a board
 ///
 /// The rule's last 100 runs, the newest first: the card each ran on, what it did
-/// (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `detail`).
+/// (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).
 /// For the board's admins; a rule of another board is not there (404).
 #[utoipa::path(
     get,

@@ -867,12 +867,17 @@ CREATE TABLE board_automation_runs (
     automation_id uuid NOT NULL,
     card_id uuid NOT NULL,
     outcome text NOT NULL,
-    detail text NOT NULL DEFAULT '',
+    reason text,
     effects jsonb NOT NULL DEFAULT '[]',
     created_at timestamptz NOT NULL,
     CONSTRAINT board_automation_runs_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT board_automation_runs_outcome_check
         CHECK (outcome IN ('applied', 'skipped', 'paused')),
+    CONSTRAINT board_automation_runs_reason_check
+        CHECK (reason IN ('ownerLostAccess', 'staleSettings', 'actionCap', 'completesRepeating')),
+    -- A run that did nothing says why; one that applied has nothing to say.
+    CONSTRAINT board_automation_runs_reason_outcome_check
+        CHECK ((outcome = 'applied') = (reason IS NULL)),
     CONSTRAINT board_automation_runs_effects_check CHECK (jsonb_typeof(effects) = 'array'),
     CONSTRAINT board_automation_runs_automation_org_fkey
         FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)

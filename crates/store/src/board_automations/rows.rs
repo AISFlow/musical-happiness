@@ -2,7 +2,7 @@
 
 use fvoci_model::{
     AUTOMATION_RUNS_KEPT, Automation, AutomationEffect, AutomationPause, AutomationRun,
-    AutomationRunOutcome, AutomationSettings,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings,
 };
 use serde::de::DeserializeOwned;
 
@@ -15,7 +15,7 @@ pub(super) const RULE_COLUMNS: &str = "id, container_id, name, enabled, trigger,
 
 /// The columns of a run as [`run_of`] reads them.
 pub(super) const RUN_COLUMNS: &str =
-    "id, automation_id, card_id, outcome, detail, effects, created_at";
+    "id, automation_id, card_id, outcome, reason, effects, created_at";
 
 /// What a JSON column holds, read as `T`.
 fn parsed<T: DeserializeOwned>(
@@ -70,7 +70,15 @@ pub(super) fn run_of(row: &Row) -> Result<AutomationRun, StoreError> {
             column: "board_automation_runs.outcome",
             reason: format!("`{outcome}` is no outcome"),
         })?,
-        detail: row.text(4)?,
+        reason: row
+            .opt_text(4)?
+            .map(|word| {
+                AutomationRunReason::of_word(&word).ok_or_else(|| StoreError::Corrupt {
+                    column: "board_automation_runs.reason",
+                    reason: format!("`{word}` is no reason"),
+                })
+            })
+            .transpose()?,
         effects: parsed(row, 5, "board_automation_runs.effects")?,
         created_at: row.time(6)?,
     })
@@ -197,7 +205,7 @@ pub(super) struct RunLine<'a> {
     pub(super) automation_id: &'a str,
     pub(super) card_id: &'a str,
     pub(super) outcome: AutomationRunOutcome,
-    pub(super) detail: &'a str,
+    pub(super) reason: Option<AutomationRunReason>,
     pub(super) effects: &'a [AutomationEffect],
 }
 
@@ -219,7 +227,10 @@ pub(super) async fn log_run(
         .push_bind(", ", Id(run.automation_id))
         .push_bind(", ", Id(run.card_id))
         .push_bind(", ", run.outcome.as_str())
-        .push_bind(", ", run.detail)
+        .push_bind(
+            ", ",
+            Param::OptText(run.reason.map(|reason| reason.as_str().to_owned())),
+        )
         .push_bind(", ", Param::jsonb(&run.effects)?)
         .push_bind(", ", Time(now))
         .push(")");

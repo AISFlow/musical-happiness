@@ -131,8 +131,8 @@ pub use automation::{
     AUTOMATION_TEXT_MAX_CHARS, AUTOMATIONS_PER_BOARD, Automation, AutomationAction,
     AutomationCondition, AutomationDryRun, AutomationDryRunRequest, AutomationEffect,
     AutomationEvent, AutomationPatch, AutomationPause, AutomationPlan, AutomationRun,
-    AutomationRunOutcome, AutomationSettings, AutomationTrigger, AutomationValue, CreatedFrom,
-    DryRunRule, DryRunVerdict, PlanRefusal, plan as plan_automation,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings, AutomationTrigger,
+    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, PlanRefusal, plan as plan_automation,
 };
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,

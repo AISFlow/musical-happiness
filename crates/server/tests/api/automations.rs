@@ -115,6 +115,17 @@ async fn an_admin_makes_turns_off_and_on_changes_and_deletes_a_rule() {
             .ok_json();
     assert_eq!(renamed["name"], json!("Bugs first"));
     assert_eq!(renamed["actions"], rule["actions"], "the rest is kept");
+    // Turned off in one tab, renamed in another that sends no `enabled`: it stays off.
+    f.ts.client
+        .post_empty(&format!("{}/disable", f.rule(&rule)))
+        .await
+        .check_ok();
+    let renamed_off: Value =
+        f.ts.client
+            .patch(&f.rule(&rule), &json!({"name": "Bugs, quietly"}))
+            .await
+            .ok_json();
+    assert_eq!(renamed_off["enabled"], json!(false), "{renamed_off}");
 
     let runs: Vec<Value> =
         f.ts.client

@@ -900,6 +900,8 @@
                 "items": {
                   "$ref": "#/components/schemas/AutomationAction"
                 },
+                "maxItems": 10,
+                "minItems": 1,
                 "type": "array"
               },
               "conditions": {
@@ -907,6 +909,7 @@
                 "items": {
                   "$ref": "#/components/schemas/AutomationCondition"
                 },
+                "maxItems": 10,
                 "type": "array"
               },
               "enabled": {
@@ -915,6 +918,8 @@
               },
               "name": {
                 "description": "What the rule is called; not blank.",
+                "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               "timeZone": {
@@ -1092,6 +1097,8 @@
             "properties": {
               "text": {
                 "description": "What the comment says, as plain text.",
+                "maxLength": 2000,
+                "minLength": 1,
                 "type": "string"
               },
               "type": {
@@ -1125,6 +1132,7 @@
                 "items": {
                   "type": "string"
                 },
+                "maxItems": 20,
                 "type": "array"
               }
             },
@@ -1178,6 +1186,7 @@
               },
               "value": {
                 "description": "The value.",
+                "maxLength": 2000,
                 "type": "string"
               }
             },
@@ -1415,6 +1424,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": [
               "array",
               "null"
@@ -1425,6 +1436,7 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
+            "maxItems": 10,
             "type": [
               "array",
               "null"
@@ -1439,6 +1451,8 @@
           },
           "name": {
             "description": "The new name.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -1489,10 +1503,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "detail": {
-            "description": "Why it was skipped or paused, in words for the log; empty where it applied.",
-            "type": "string"
-          },
           "effects": {
             "description": "What it did.",
             "items": {
@@ -1507,13 +1517,23 @@
           "outcome": {
             "$ref": "#/components/schemas/AutomationRunOutcome",
             "description": "How it ended."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationRunReason",
+                "description": "Why it was skipped or paused; left out where it applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "automationId",
           "cardId",
           "createdAt",
-          "detail",
           "effects",
           "id",
           "outcome"
@@ -1529,6 +1549,16 @@
         ],
         "type": "string"
       },
+      "AutomationRunReason": {
+        "description": "Why a run of a rule did nothing: one of a closed set, which the reader's language\nnames.",
+        "enum": [
+          "ownerLostAccess",
+          "staleSettings",
+          "actionCap",
+          "completesRepeating"
+        ],
+        "type": "string"
+      },
       "AutomationSettings": {
         "additionalProperties": false,
         "description": "What a board's admins set of a rule.",
@@ -1538,6 +1568,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": "array"
           },
           "conditions": {
@@ -1545,6 +1577,7 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "enabled": {
@@ -1553,6 +1586,8 @@
           },
           "name": {
             "description": "What the rule is called; not blank.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "timeZone": {
@@ -1605,6 +1640,7 @@
               },
               "to": {
                 "description": "The value it changed to; left out, any.",
+                "maxLength": 2000,
                 "type": [
                   "string",
                   "null"
@@ -1713,6 +1749,7 @@
               },
               "text": {
                 "description": "The text.",
+                "maxLength": 2000,
                 "type": "string"
               }
             },
@@ -1763,6 +1800,8 @@
               "days": {
                 "description": "How many days after today.",
                 "format": "int32",
+                "maximum": 3650,
+                "minimum": -3650,
                 "type": "integer"
               },
               "kind": {
@@ -25955,7 +25994,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/runs": {
       "get": {
-        "description": "The rule's last 100 runs, the newest first: the card each ran on, what it did\n(`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `detail`).\nFor the board's admins; a rule of another board is not there (404).",
+        "description": "The rule's last 100 runs, the newest first: the card each ran on, what it did\n(`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).\nFor the board's admins; a rule of another board is not there (404).",
         "operationId": "listBoardAutomationRuns",
         "parameters": [
           {

@@ -69,6 +69,7 @@ pub struct Automation {
 pub struct AutomationPatch {
     /// The new name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_length = 1, max_length = 100)]
     pub name: Option<String>,
     /// Whether it runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,9 +79,11 @@ pub struct AutomationPatch {
     pub trigger: Option<AutomationTrigger>,
     /// The new conditions, all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(max_items = 10)]
     pub conditions: Option<Vec<AutomationCondition>>,
     /// The new actions, all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(min_items = 1, max_items = 10)]
     pub actions: Option<Vec<AutomationAction>>,
     /// The new time zone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +152,49 @@ impl AutomationRunOutcome {
     }
 }
 
+/// Why a run of a rule did nothing: one of a closed set, which the reader's language
+/// names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum AutomationRunReason {
+    /// Its owner may no longer manage the automations of the board: it paused.
+    OwnerLostAccess,
+    /// A property, an option or a person it names is gone from the board: it paused.
+    StaleSettings,
+    /// The actions of the write were spent by the rules before it
+    /// ([`super::AUTOMATION_ACTIONS_PER_WRITE`]): it was skipped.
+    ActionCap,
+    /// It would complete a card that repeats, which only a person does: it was skipped.
+    CompletesRepeating,
+}
+
+impl AutomationRunReason {
+    /// Every reason, in the order of their declaration.
+    pub const ALL: [Self; 4] = [
+        Self::OwnerLostAccess,
+        Self::StaleSettings,
+        Self::ActionCap,
+        Self::CompletesRepeating,
+    ];
+
+    /// The word of the reason, as the API and the database write it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::OwnerLostAccess => "ownerLostAccess",
+            Self::StaleSettings => "staleSettings",
+            Self::ActionCap => "actionCap",
+            Self::CompletesRepeating => "completesRepeating",
+        }
+    }
+
+    /// The reason a word names.
+    #[must_use]
+    pub fn of_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|reason| reason.as_str() == word)
+    }
+}
+
 /// One run of a rule, as its log keeps it ([`super::AUTOMATION_RUNS_KEPT`] a rule).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -161,8 +207,9 @@ pub struct AutomationRun {
     pub card_id: String,
     /// How it ended.
     pub outcome: AutomationRunOutcome,
-    /// Why it was skipped or paused, in words for the log; empty where it applied.
-    pub detail: String,
+    /// Why it was skipped or paused; left out where it applied.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AutomationRunReason>,
     /// What it did.
     pub effects: Vec<AutomationEffect>,
     /// When it ran, in milliseconds since the Unix epoch.

@@ -5,9 +5,9 @@
 use std::num::NonZeroU32;
 
 use fvoci_model::{
-    Automation, AutomationRunOutcome, AutomationSettings, Block, BlockFields as _, BlockPatch,
-    BlockType, CardPropertyDefinition, Container, ContainerRole, ContainerVisibility,
-    PropertyChanges, PropertyType, new_id,
+    Automation, AutomationRunOutcome, AutomationRunReason, AutomationSettings, Block,
+    BlockFields as _, BlockPatch, BlockType, CardPropertyDefinition, Container, ContainerRole,
+    ContainerVisibility, PropertyChanges, PropertyType, new_id,
 };
 use fvoci_store::{OwnerStanding, Paging, Store, StoreError};
 use serde_json::{Value, json};
@@ -122,6 +122,17 @@ impl Scene {
             .expect("the runs")
             .into_iter()
             .map(|run| run.outcome)
+            .collect()
+    }
+
+    /// Why each run of `rule` did nothing, the newest first: none where it applied.
+    pub(crate) async fn reasons(&self, rule: &Automation) -> Vec<Option<AutomationRunReason>> {
+        self.test
+            .board_automation_runs(&self.board_id, &rule.id, 100)
+            .await
+            .expect("the runs")
+            .into_iter()
+            .map(|run| run.reason)
             .collect()
     }
 
@@ -246,6 +257,11 @@ async fn a_rule_runs_in_the_write_as_its_own_doing_and_is_answered_with_it() {
         .expect("the outbox");
     assert_eq!(told, ["automation|Triage bugs"], "the admin is to be told");
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [None],
+        "an applied run says no why"
+    );
     scene.test.teardown().await;
 }
 

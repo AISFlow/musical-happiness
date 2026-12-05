@@ -6,8 +6,9 @@
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    AutomationDryRunRequest, AutomationPause, AutomationRunOutcome, Block, BlockType, BoardForm,
-    BoardFormSettings, ContainerPatch, DryRunVerdict, FormSubmission, new_id, utc_date,
+    AutomationDryRunRequest, AutomationPause, AutomationRunOutcome, AutomationRunReason, Block,
+    BlockType, BoardForm, BoardFormSettings, ContainerPatch, DryRunVerdict, FormSubmission, new_id,
+    utc_date,
 };
 use fvoci_store::OpenForm;
 use serde_json::{Value, json};
@@ -66,6 +67,10 @@ async fn a_rule_whose_owner_lost_the_board_pauses_and_runs_again_once_saved() {
         Some(AutomationPause::OwnerLostAccess)
     );
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Paused]);
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [Some(AutomationRunReason::OwnerLostAccess)]
+    );
     scene
         .test
         .execute_unchecked(&format!(
@@ -121,6 +126,10 @@ async fn a_rule_the_board_no_longer_fits_pauses() {
     assert_eq!(
         scene.rule_now(&rule).await.paused,
         Some(AutomationPause::StaleSettings)
+    );
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [Some(AutomationRunReason::StaleSettings)]
     );
     scene.test.teardown().await;
 }
@@ -365,6 +374,10 @@ async fn a_write_runs_at_most_twenty_five_actions_of_its_rules() {
     let (_, made) = scene.set(&card.id, json!({"kind": "bug"})).await;
     assert_eq!(made.len(), 20, "two rules of ten actions ran");
     assert_eq!(scene.runs(&rules[2]).await, [AutomationRunOutcome::Skipped]);
+    assert_eq!(
+        scene.reasons(&rules[2]).await,
+        [Some(AutomationRunReason::ActionCap)]
+    );
     scene.test.teardown().await;
 }
 

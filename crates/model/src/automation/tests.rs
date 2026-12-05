@@ -394,3 +394,71 @@ fn a_rule_names_its_users_once() {
     assert_eq!(settings.users_named(), [ANN, BEN]);
     assert_eq!(settings.users_given_cards(), [BEN]);
 }
+
+/// The schema of `T` in the contract, as JSON.
+fn schema_of<T: utoipa::PartialSchema>() -> Value {
+    serde_json::to_value(T::schema()).expect("a schema")
+}
+
+/// The variant of a tagged `schema` whose `tag` is `name`.
+fn variant<'a>(schema: &'a Value, tag: &str, name: &str) -> &'a Value {
+    schema["oneOf"]
+        .as_array()
+        .expect("variants")
+        .iter()
+        .find(|variant| variant["properties"][tag]["enum"][0] == json!(name))
+        .unwrap_or_else(|| panic!("no variant {name}"))
+}
+
+#[test]
+fn the_contract_says_the_limits_the_check_holds() {
+    for schema in [
+        schema_of::<AutomationSettings>(),
+        schema_of::<AutomationPatch>(),
+    ] {
+        let members = &schema["properties"];
+        assert_eq!(
+            members["name"]["maxLength"],
+            json!(AUTOMATION_NAME_MAX_CHARS)
+        );
+        assert_eq!(members["name"]["minLength"], json!(1));
+        assert_eq!(
+            members["conditions"]["maxItems"],
+            json!(AUTOMATION_CONDITIONS_MAX)
+        );
+        assert_eq!(
+            members["actions"]["maxItems"],
+            json!(AUTOMATION_ACTIONS_MAX)
+        );
+        assert_eq!(members["actions"]["minItems"], json!(1));
+    }
+    let text = json!(AUTOMATION_TEXT_MAX_CHARS);
+    let trigger = schema_of::<AutomationTrigger>();
+    let changed = variant(&trigger, "type", "propertyChanged");
+    assert_eq!(changed["properties"]["to"]["maxLength"], text);
+    let condition = schema_of::<AutomationCondition>();
+    let equals = variant(&condition, "type", "propertyEquals");
+    assert_eq!(equals["properties"]["value"]["maxLength"], text);
+    let action = schema_of::<AutomationAction>();
+    let comment = variant(&action, "type", "addComment");
+    assert_eq!(comment["properties"]["text"]["maxLength"], text);
+    let notify = variant(&action, "type", "notifyUsers");
+    assert_eq!(
+        notify["properties"]["userIds"]["maxItems"],
+        json!(AUTOMATION_NOTIFY_MAX)
+    );
+    let value = schema_of::<AutomationValue>();
+    assert_eq!(
+        variant(&value, "kind", "text")["properties"]["text"]["maxLength"],
+        text
+    );
+    let days = &variant(&value, "kind", "today")["properties"]["days"];
+    assert_eq!(days["maximum"], json!(AUTOMATION_DAYS_MAX));
+    assert_eq!(days["minimum"], json!(-AUTOMATION_DAYS_MAX));
+    let reasons = schema_of::<AutomationRunReason>();
+    let words: Vec<&str> = AutomationRunReason::ALL
+        .iter()
+        .map(|reason| reason.as_str())
+        .collect();
+    assert_eq!(reasons["enum"], json!(words));
+}

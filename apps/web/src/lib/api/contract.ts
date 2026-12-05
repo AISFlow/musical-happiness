@@ -3742,7 +3742,7 @@ export interface paths {
         /**
          * The log of an automation of a board
          * @description The rule's last 100 runs, the newest first: the card each ran on, what it did
-         *     (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `detail`).
+         *     (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).
          *     For the board's admins; a rule of another board is not there (404).
          */
         get: operations["listBoardAutomationRuns"];
@@ -9903,20 +9903,25 @@ export interface components {
              * @description When it ran, in milliseconds since the Unix epoch.
              */
             createdAt: number;
-            /** @description Why it was skipped or paused, in words for the log; empty where it applied. */
-            detail: string;
             /** @description What it did. */
             effects: components["schemas"]["AutomationEffect"][];
             /** @description The run's identifier. */
             id: string;
             /** @description How it ended. */
             outcome: components["schemas"]["AutomationRunOutcome"];
+            reason?: components["schemas"]["AutomationRunReason"] | null;
         };
         /**
          * @description How a run of a rule ended.
          * @enum {string}
          */
         AutomationRunOutcome: "applied" | "skipped" | "paused";
+        /**
+         * @description Why a run of a rule did nothing: one of a closed set, which the reader's language
+         *     names.
+         * @enum {string}
+         */
+        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating";
         /** @description What a board's admins set of a rule. */
         AutomationSettings: {
             /** @description What it does, in order; at least one. */

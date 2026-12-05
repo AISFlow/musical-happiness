@@ -22,7 +22,8 @@ mod wire;
 pub use planner::{AutomationEvent, AutomationPlan, PlanRefusal, plan};
 pub use wire::{
     Automation, AutomationDryRun, AutomationDryRunRequest, AutomationEffect, AutomationPatch,
-    AutomationPause, AutomationRun, AutomationRunOutcome, DryRunRule, DryRunVerdict,
+    AutomationPause, AutomationRun, AutomationRunOutcome, AutomationRunReason, DryRunRule,
+    DryRunVerdict,
 };
 
 /// The most rules a board has, on or off.
@@ -53,6 +54,9 @@ pub const AUTOMATION_DAYS_MAX: i32 = 3650;
 /// How many runs a rule keeps in its log, the newest.
 pub const AUTOMATION_RUNS_KEPT: i64 = 100;
 
+// The limits below are also said in the schema of the contract (`#[schema(...)]` on
+// the members they bound), which takes numbers alone: `tests.rs` holds the two equal.
+
 /// What happened to a card that fires a rule.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
@@ -73,6 +77,7 @@ pub enum AutomationTrigger {
         property_id: String,
         /// The value it changed to; left out, any.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schema(max_length = 2000)]
         to: Option<String>,
     },
     /// Somebody was given the card: a person property took a user it did not hold.
@@ -120,6 +125,7 @@ pub enum AutomationCondition {
         /// The property.
         property_id: String,
         /// The value.
+        #[schema(max_length = 2000)]
         value: String,
     },
     /// The property has no value.
@@ -189,6 +195,7 @@ pub enum AutomationAction {
     #[serde(rename_all = "camelCase")]
     AddComment {
         /// What the comment says, as plain text.
+        #[schema(min_length = 1, max_length = 2000)]
         text: String,
     },
     /// Tells people of the card, in their notifications: the users named and, with
@@ -197,6 +204,7 @@ pub enum AutomationAction {
     NotifyUsers {
         /// The users.
         #[serde(default)]
+        #[schema(max_items = 20)]
         user_ids: Vec<String>,
         /// Whether the card's assignees are told too.
         #[serde(default)]
@@ -221,6 +229,7 @@ pub enum AutomationValue {
     /// (`"true"` or `"false"`).
     Text {
         /// The text.
+        #[schema(max_length = 2000)]
         text: String,
     },
     /// An option of a `select` (in place of the one it had) or of a `multiSelect`
@@ -237,6 +246,7 @@ pub enum AutomationValue {
     Today {
         /// How many days after today.
         #[serde(default)]
+        #[schema(minimum = -3650, maximum = 3650)]
         days: i32,
     },
 }
@@ -246,6 +256,7 @@ pub enum AutomationValue {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AutomationSettings {
     /// What the rule is called; not blank.
+    #[schema(min_length = 1, max_length = 100)]
     pub name: String,
     /// Whether the rule runs. Left out when it is made, true.
     #[serde(default = "running")]
@@ -254,8 +265,10 @@ pub struct AutomationSettings {
     pub trigger: AutomationTrigger,
     /// What the card must be, all of it. Left out, nothing.
     #[serde(default)]
+    #[schema(max_items = 10)]
     pub conditions: Vec<AutomationCondition>,
     /// What it does, in order; at least one.
+    #[schema(min_items = 1, max_items = 10)]
     pub actions: Vec<AutomationAction>,
     /// The time zone whose day `today` and a deadline of a day are of: an IANA name,
     /// or `auto` (UTC). Left out, `auto`.
