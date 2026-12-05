@@ -25,7 +25,7 @@ impl Store {
     /// once that is no more the account's, in any letter case, so that no link made
     /// after a change of address goes to the address before it. Nor once the message is
     /// withdrawn: the transaction that sets the password, or otherwise ends the
-    /// account's links, withdraws its messages ([`end_links_of_user`]), and this one
+    /// account's links, withdraws its messages (`end_links_of_user`), and this one
     /// holds the account before it looks, so that one that ran meanwhile has committed.
     ///
     /// # Errors

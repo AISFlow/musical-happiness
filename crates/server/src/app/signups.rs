@@ -125,8 +125,8 @@ impl App {
     /// Admits a request for a new confirmation link identically whether or not a
     /// registration has the address, and returns unstarted work: the HTTP
     /// adapter releases it only after handing off its response. An address no
-    /// registration has is counted, and takes the turn of the pace, as its link would. The registration's
-    /// address is sent no more than an account's recovery messages
+    /// registration has is counted, and takes the turn of the pace, as its link would.
+    /// The registration's address is sent no more than an account's recovery messages
     /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
     /// answered the same and lock nothing. Requests are limited by where they come from
     /// (`address`), with the requests for a reset link. A registration made while

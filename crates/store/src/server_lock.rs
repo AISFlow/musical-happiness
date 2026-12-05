@@ -56,7 +56,7 @@ pub struct ServerLock {
 /// by its backend and the microsecond the backend began, which no later backend of the
 /// same number shares. Only a lock that was taken makes one ([`ServerLock::fence`]).
 /// What only the server of the database may do asks for it, and the database checks it
-/// in the same statement ([`push_fence`]): from the moment that session's lock is
+/// in the same statement (`push_fence`): from the moment that session's lock is
 /// gone, as when its connection is cut, none of it is done, whether or not the process
 /// has seen the loss yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

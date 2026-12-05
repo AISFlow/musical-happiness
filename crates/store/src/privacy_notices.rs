@@ -270,9 +270,9 @@ async fn hold_still_owed(
 
 /// Records the notice of `year` as claimed at `now` for each account of `owed`, under
 /// the privacy policy's version of now, or claims again one whose message ended unsent
-/// [`CLAIMED_AGAIN_AFTER`] after its claim or later, and queues each claimed notice's message to the account's address; returns the
-/// accounts claimed, in order, without those another transaction claimed or answered
-/// first.
+/// [`CLAIMED_AGAIN_AFTER`] after its claim or later, and queues each claimed notice's
+/// message to the account's address; returns the accounts claimed, in order, without
+/// those another transaction claimed or answered first.
 async fn record_claims(
     scope: &mut Scope<'_>,
     owed: &[String],
