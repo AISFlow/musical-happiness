@@ -8,8 +8,9 @@ use crate::token::{Term, Token};
 
 /// What [`crate::analyze_query`] makes of what was typed: terms that a text must all
 /// match. A term is matched by its parts next to each other in its order, or by its
-/// word whole: `보고서작성` asks for (`보고서`, or `보고` then `서`) and `작성`, which
-/// `보고서를 작성했다` and `보고서 작성` both match.
+/// words joined: `보고서작성` asks for (`보고서`, or `보고` then `서`) and `작성`, which
+/// `보고서를 작성했다` and `보고서 작성` both match, and `getusername.md` and
+/// `get_user_name.md` find each other.
 ///
 /// It is never empty, and it holds lexemes only: no text of the query reaches a
 /// `tsquery` but as a lexeme, which cannot be read as an operator.
@@ -34,7 +35,7 @@ impl Query {
     /// The query as the text of a `tsquery`, to bind as `$1::tsquery` against a
     /// `to_tsvector('simple', …)` of [`crate::analyze`]'s lexemes made by the same
     /// [`crate::ANALYZER_VERSION`]: every term with `&`, a term's parts with `<->`, its
-    /// whole with `|`, each lexeme between quotes, as in
+    /// joined form with `|`, each lexeme between quotes, as in
     /// `('보고서' | '보고' <-> '서') & '작성'`.
     pub fn tsquery(&self) -> String {
         let mut text = String::new();
@@ -49,24 +50,30 @@ impl Query {
 }
 
 /// Writes `term` as a `tsquery` that `&` may join: in parentheses unless it is one
-/// lexeme.
+/// lexeme, its joined form first, as `('getusername' <-> 'md' | 'get' <-> 'user' <->
+/// 'name' <-> 'md')`.
 fn write_term(text: &mut String, term: &Term) {
-    let grouped = term.whole.is_some() || term.parts.len() > 1;
+    let grouped = term.joined.is_some() || term.parts.len() > 1;
     if grouped {
         text.push('(');
     }
-    if let Some(whole) = &term.whole {
-        write_lexeme(text, whole);
+    if let Some(joined) = &term.joined {
+        write_phrase(text, joined);
         text.push_str(" | ");
     }
-    for (index, part) in term.parts.iter().enumerate() {
+    write_phrase(text, &term.parts);
+    if grouped {
+        text.push(')');
+    }
+}
+
+/// Writes `lexemes` as a phrase: each next to the one before (`<->`).
+fn write_phrase(text: &mut String, lexemes: &[Lexeme]) {
+    for (index, lexeme) in lexemes.iter().enumerate() {
         if index > 0 {
             text.push_str(" <-> ");
         }
-        write_lexeme(text, part);
-    }
-    if grouped {
-        text.push(')');
+        write_lexeme(text, lexeme);
     }
 }
 
@@ -101,6 +108,29 @@ mod tests {
         assert_eq!(
             query.tsquery(),
             "('보고서' | '보고' <-> '서') & '작성' & ('v' <-> '1' <-> '2')"
+        );
+    }
+
+    #[test]
+    fn a_file_is_asked_for_by_its_parts_or_its_words_joined() {
+        let lexemes = |words: &[&str]| -> Vec<Lexeme> {
+            words
+                .iter()
+                .map(|word| Lexeme::new(word).expect("a word"))
+                .collect()
+        };
+        let file = Token::new(vec![
+            Word::new(
+                lexemes(&["get", "user", "name"]),
+                Lexeme::new("getusername"),
+            )
+            .expect("parts"),
+            Word::single(lexemes(&["md"]).remove(0)),
+        ])
+        .expect("words");
+        assert_eq!(
+            Query::new(vec![file]).expect("a term").tsquery(),
+            "('getusername' <-> 'md' | 'get' <-> 'user' <-> 'name' <-> 'md')"
         );
     }
 

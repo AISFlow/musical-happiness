@@ -1120,6 +1120,7 @@ name = "fvoci-analyzer"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "icu_properties",
  "lindera",
  "sha2",
  "sqlx",

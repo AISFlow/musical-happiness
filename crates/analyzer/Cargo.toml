@@ -13,6 +13,7 @@ publish.workspace = true
 [dependencies]
 # The DEFLATE that `zip` inflates the dictionary's archive with: its pure-Rust backend.
 flate2.workspace = true
+icu_properties.workspace = true
 lindera.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true

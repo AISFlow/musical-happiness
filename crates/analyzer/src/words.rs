@@ -4,10 +4,13 @@
 //! The run is split into words at the marks that hold it together (`.`, `/`, `:`…),
 //! except `_` and `-`, which join the parts of one word (`snake_case`, `kebab-case`). A
 //! word is split into parts where its case turns from lower to upper (`getUserName`),
-//! where letters and digits meet (`v2`), and at every Chinese character and kana, which
-//! are searched one by one (`東京都`). A word of more than one part is also kept whole:
+//! where letters and digits meet (`v2`), and at every ideograph and kana, which are
+//! searched one by one (`東京都`, `𰀀𰀁`). A word of more than one part is also kept whole:
 //! `getUserName`, `get_user_name` and `get-user-name` are each `get`, `user`, `name`
 //! and `getusername`.
+
+use icu_properties::props::{Ideographic, Script};
+use icu_properties::{CodePointMapData, CodePointSetData};
 
 use crate::lexeme::{Lexeme, is_lexeme_char};
 use crate::text::is_binding;
@@ -18,18 +21,17 @@ fn is_joiner(c: char) -> bool {
     matches!(c, '_' | '-')
 }
 
-/// Whether `c` is searched as a part of its own: a Chinese character, or kana.
+/// Whether `c` is searched as a part of its own: an ideograph (Unicode's property
+/// `Ideographic`: the Chinese characters of every extension, and Tangut, Nüshu, Khitan),
+/// a character of the Han script (`々`), or kana. By ICU4X's data of the properties, so
+/// that the blocks Unicode adds are counted without a list here to keep.
 fn is_unigram(c: char) -> bool {
-    matches!(
-        c,
-        '\u{3400}'..='\u{4DBF}'
-            | '\u{4E00}'..='\u{9FFF}'
-            | '\u{F900}'..='\u{FAFF}'
-            | '\u{20000}'..='\u{2FA1F}'
-            | '\u{3040}'..='\u{30FF}'
-            | '\u{31F0}'..='\u{31FF}'
-            | '\u{FF66}'..='\u{FF9F}'
-    )
+    !c.is_ascii()
+        && (CodePointSetData::new::<Ideographic>().contains(c)
+            || matches!(
+                CodePointMapData::<Script>::new().get(c),
+                Script::Han | Script::Hiragana | Script::Katakana
+            ))
 }
 
 /// What sort of character a part is made of, to find where one part ends.
@@ -138,12 +140,12 @@ mod tests {
 
     #[test]
     fn versions_dois_and_files_are_their_words() {
-        assert_eq!(written("v1.2.3"), "v 1 2 3 v1");
-        assert_eq!(written("10.1000/xyz123"), "10 1000 xyz 123 xyz123");
+        assert_eq!(written("v1.2.3"), "v 1 2 3 v1 2 3");
+        assert_eq!(written("10.1000/xyz123"), "10 1000 xyz 123 10 1000 xyz123");
         assert_eq!(written("README.md"), "readme md");
         assert_eq!(
             written("report_2026-12.pdf"),
-            "report 2026 12 pdf report202612"
+            "report 2026 12 pdf report202612 pdf"
         );
     }
 
@@ -151,6 +153,11 @@ mod tests {
     fn chinese_characters_and_kana_are_searched_one_by_one() {
         assert_eq!(written("東京都"), "東 京 都 東京都");
         assert_eq!(written("python3教程"), "python 3 教 程 python3教程");
+        // Extension B, G and H, past the basic plane.
+        assert_eq!(written("𠀀𠀁"), "𠀀 𠀁 𠀀𠀁");
+        assert_eq!(written("𰀀𰀁"), "𰀀 𰀁 𰀀𰀁");
+        assert_eq!(written("𱍐𱍑"), "𱍐 𱍑 𱍐𱍑");
+        assert_eq!(written("カタカナ"), "カ タ カ ナ カタカナ");
     }
 
     #[test]

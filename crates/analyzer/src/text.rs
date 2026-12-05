@@ -1,6 +1,7 @@
 //! A text made uniform, and cut into the runs each kind of analysis takes.
 
 use unicode_normalization::UnicodeNormalization as _;
+use unicode_normalization::char::decompose_compatible;
 
 use crate::lexeme::is_lexeme_char;
 
@@ -9,22 +10,29 @@ use crate::lexeme::is_lexeme_char;
 /// analysis of a span takes time and memory in proportion to it.
 pub(crate) const MAX_KOREAN_SPAN: usize = 512;
 
-/// `text` in Unicode's composed form (NFC), with the full-width forms of ASCII as ASCII
-/// (`ＡＢＣ１２３` as `ABC123`) and the ideographic space as a space. A run of more than
-/// 30 combining marks is broken as Unicode's stream-safe format breaks it, so that
-/// putting a run in order takes time in proportion to it.
+/// `text` in Unicode's composed form (NFC), its full-width and half-width forms taken
+/// first as the characters they stand for (`ＡＢＣ１２３` as `ABC123`, `ｶﾞ` as `ガ`, the
+/// ideographic space as a space), so that a mark after one composes with what it
+/// stands for (`Ｅ` and an acute as `É`). A run of more than 30 combining marks is
+/// broken as Unicode's stream-safe format breaks it, so that putting a run in order
+/// takes time in proportion to it.
 pub(crate) fn normalize(text: &str) -> String {
-    text.chars().stream_safe().nfc().map(narrow).collect()
+    let mut narrowed = String::with_capacity(text.len());
+    for c in text.chars() {
+        if is_width_form(c) {
+            decompose_compatible(c, |part| narrowed.push(part));
+        } else {
+            narrowed.push(c);
+        }
+    }
+    narrowed.chars().stream_safe().nfc().collect()
 }
 
-/// The ASCII character a full-width form stands for, a space for the ideographic space,
-/// and any other character as it is.
-fn narrow(c: char) -> char {
-    match c {
-        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
-        '\u{3000}' => ' ',
-        _ => c,
-    }
+/// Whether `c` is a full-width or half-width form of another character, which its
+/// compatibility decomposition gives: the block of those forms, and the ideographic
+/// space.
+fn is_width_form(c: char) -> bool {
+    matches!(c, '\u{3000}' | '\u{FF00}'..='\u{FFEF}')
 }
 
 /// Whether `c` is Hangul: a syllable, or a letter of the alphabet (jamo) in any of its
@@ -196,6 +204,25 @@ mod tests {
         assert_ne!(decomposed, "한글 보고서");
         assert_eq!(normalize(&decomposed), "한글 보고서");
         assert_eq!(normalize("ＡＢＣ１２３\u{3000}끝"), "ABC123 끝");
+    }
+
+    #[test]
+    fn a_mark_after_a_width_form_composes_with_what_it_stands_for() {
+        assert_eq!(
+            normalize("\u{FF25}\u{0301}cole"),
+            "École",
+            "full-width E, acute"
+        );
+        assert_eq!(
+            normalize("ｶﾞｲﾄﾞ ﾊﾟﾝ"),
+            "ガイド パン",
+            "half-width kana, (semi-)voiced"
+        );
+        assert_eq!(
+            normalize("ﾍﾞ\u{0301}"),
+            "ベ\u{0301}",
+            "a mark that composes with nothing stays"
+        );
     }
 
     #[test]

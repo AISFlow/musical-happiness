@@ -1,7 +1,7 @@
 //! Korean beside English, numbers, DOIs, versions, identifiers in code and the names of
 //! files, and other scripts. Pinned as `golden` is, for the same reason.
 
-use fvoci_analyzer::analyze;
+use fvoci_analyzer::{analyze, analyze_query};
 
 use super::{finds, tsquery};
 
@@ -10,13 +10,19 @@ type Golden = (&'static str, &'static str, Option<&'static str>);
 const MIXED: [Golden; 11] = [
     (
         "fvoci의 v1.2.3 릴리스노트.pdf를 확인하세요",
-        "fvoci v 1 2 3 v1 릴리스 노트 노 트 pdf 확인 확 인하",
-        Some("'fvoci' & ('v' <-> '1' <-> '2' <-> '3') & '릴리스' & '노트' & 'pdf' & '확인'"),
+        "fvoci v 1 2 3 v1 2 3 릴리스 노트 노 트 pdf 확인 확 인하",
+        Some(
+            "'fvoci' & ('v1' <-> '2' <-> '3' | 'v' <-> '1' <-> '2' <-> '3') & '릴리스' & '노트' \
+             & 'pdf' & '확인'",
+        ),
     ),
     (
         "DOI 10.1000/xyz123 논문 참고",
-        "doi 10 1000 xyz 123 xyz123 논문 참고 참",
-        Some("'doi' & ('10' <-> '1000' <-> 'xyz' <-> '123') & '논문' & '참고'"),
+        "doi 10 1000 xyz 123 10 1000 xyz123 논문 참고 참",
+        Some(
+            "'doi' & ('10' <-> '1000' <-> 'xyz123' | '10' <-> '1000' <-> 'xyz' <-> '123') \
+             & '논문' & '참고'",
+        ),
     ),
     (
         "getUserName 함수를 호출",
@@ -35,8 +41,11 @@ const MIXED: [Golden; 11] = [
     ),
     (
         "report_final-v2.docx 첨부",
-        "report final v 2 docx reportfinalv2 첨부 첨 부",
-        Some("('report' <-> 'final' <-> 'v' <-> '2' <-> 'docx') & '첨부'"),
+        "report final v 2 docx reportfinalv2 docx 첨부 첨 부",
+        Some(
+            "('reportfinalv2' <-> 'docx' | 'report' <-> 'final' <-> 'v' <-> '2' <-> 'docx') \
+             & '첨부'",
+        ),
     ),
     (
         "C++와 Rust 2024 edition",
@@ -107,4 +116,63 @@ fn a_particle_on_a_foreign_word_is_not_asked_for() {
     assert_eq!(tsquery("fvoci의 문서"), tsquery("fvoci 문서"));
     assert_eq!(tsquery("README.md를"), tsquery("README.md"));
     assert_eq!(tsquery("v2에서"), tsquery("v2"));
+}
+
+/// The spellings of one file name, and the file in a folder. Every spelling finds every
+/// other and the file in the folder; the folder asked for finds only a file in it.
+pub(super) const FILE_SPELLINGS: [&str; 4] = [
+    "getUserName.md",
+    "getusername.md",
+    "get_user_name.md",
+    "GetUserName.MD",
+];
+pub(super) const FILE_IN_FOLDER: &str = "src/getUserName.md";
+
+/// Whether the query `query` should find the text `text` of the spellings above.
+pub(super) fn file_is_found(query: &str, text: &str) -> bool {
+    query != FILE_IN_FOLDER || text == FILE_IN_FOLDER
+}
+
+#[test]
+fn every_spelling_of_an_identifier_in_a_file_name_finds_every_other() {
+    let all = || FILE_SPELLINGS.into_iter().chain([FILE_IN_FOLDER]);
+    for query in all() {
+        for text in all() {
+            assert_eq!(
+                finds(query, text),
+                file_is_found(query, text),
+                "{query} against {text}"
+            );
+        }
+    }
+}
+
+/// Width forms with a mark after them, and what they stand for, composed.
+pub(super) const WIDTH_FORMS: [(&str, &str); 4] = [
+    ("\u{FF25}\u{0301}cole", "École"),
+    ("ｶﾞｲﾄﾞ", "ガイド"),
+    ("ﾊﾟﾝ", "パン"),
+    ("ＡＢＣ１２３", "ABC123"),
+];
+
+#[test]
+fn a_width_form_with_a_mark_is_the_letter_it_stands_for() {
+    for (form, letters) in WIDTH_FORMS {
+        assert_eq!(analyze(form), analyze(letters), "{form}");
+        assert_eq!(analyze_query(form), analyze_query(letters), "{form}");
+    }
+}
+
+/// Ideographs past the basic plane, of Extensions B, G and H, and parts of them that are
+/// in the text and one that is not.
+pub(super) const IDEOGRAPHS: &str = "𠀀𠀁𠀂 𰀀𰀁 𱍐𱍑";
+pub(super) const IN_IDEOGRAPHS: [&str; 5] = ["𠀁", "𠀀𠀁", "𰀁", "𰀀𰀁", "𱍑"];
+pub(super) const NOT_IN_IDEOGRAPHS: &str = "𰀂";
+
+#[test]
+fn an_ideograph_past_the_basic_plane_is_found_by_itself() {
+    for query in IN_IDEOGRAPHS {
+        assert!(finds(query, IDEOGRAPHS), "{query} finds {IDEOGRAPHS}");
+    }
+    assert!(!finds(NOT_IN_IDEOGRAPHS, IDEOGRAPHS));
 }

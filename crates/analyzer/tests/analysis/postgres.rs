@@ -7,6 +7,10 @@ use fvoci_analyzer::{analyze, analyze_query};
 use sqlx::{Connection as _, PgConnection};
 
 use super::hostile::{Random, text};
+use super::mixed::{
+    FILE_IN_FOLDER, FILE_SPELLINGS, IDEOGRAPHS, IN_IDEOGRAPHS, NOT_IN_IDEOGRAPHS, WIDTH_FORMS,
+    file_is_found,
+};
 
 /// The variable that holds the PostgreSQL URL of the role the tests run as.
 const CONN_STRING_ENV: &str = "FVOCI_STORE_TEST_CONN_STRING";
@@ -21,7 +25,7 @@ async fn connect() -> PgConnection {
 
 /// Texts of every kind the analysis makes lexemes of; the round trip takes texts at
 /// random besides, as the hostile ones are made.
-const TEXTS: [&str; 12] = [
+const TEXTS: [&str; 14] = [
     "주간 보고서를 작성했습니다",
     "서울대학교병원 예약",
     "회의록에서 프로젝트일정을 찾았다",
@@ -34,6 +38,8 @@ const TEXTS: [&str; 12] = [
     "हिन्दी भाषा, مرحبا, ภาษาไทย",
     "2026년 12월 6일 09:30",
     "ＡＢＣ１２３ 𝒳 ß İ",
+    "src/getUserName.md, report_final-v2.docx",
+    "𠀀𠀁𠀂 𰀀𰀁 𱍐𱍑 ｶﾞｲﾄﾞ Ｅ\u{0301}cole",
 ];
 
 #[tokio::test(flavor = "current_thread")]
@@ -110,6 +116,38 @@ async fn a_korean_query_finds_a_korean_text_through_postgres() {
             "{query} misses {text}"
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn spellings_width_forms_and_ideographs_find_each_other_through_postgres() {
+    let mut connection = connect().await;
+    let files = || FILE_SPELLINGS.into_iter().chain([FILE_IN_FOLDER]);
+    for query in files() {
+        for text in files() {
+            assert_eq!(
+                found(&mut connection, query, text).await,
+                file_is_found(query, text),
+                "{query} against {text}"
+            );
+        }
+    }
+    for (form, letters) in WIDTH_FORMS {
+        assert!(
+            found(&mut connection, form, letters).await,
+            "{form} finds {letters}"
+        );
+        assert!(
+            found(&mut connection, letters, form).await,
+            "{letters} finds {form}"
+        );
+    }
+    for query in IN_IDEOGRAPHS {
+        assert!(
+            found(&mut connection, query, IDEOGRAPHS).await,
+            "{query} finds {IDEOGRAPHS}"
+        );
+    }
+    assert!(!found(&mut connection, NOT_IN_IDEOGRAPHS, IDEOGRAPHS).await);
 }
 
 #[tokio::test(flavor = "current_thread")]

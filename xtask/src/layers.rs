@@ -65,7 +65,7 @@ impl Layer {
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
 ///   database, process or runtime. The logic starts it and speaks its frames.
 /// * **analyzer** is text as the lexemes of full-text search, with the Korean
-///   dictionary compiled in, and only it names `lindera`. It reads the dictionary from
+///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It reads the dictionary from
 ///   memory once and then names no file, socket, process, thread or clock, so the
 ///   store may call it inside a write; the store and the logic name it once they do.
 ///
@@ -180,7 +180,7 @@ pub(crate) const LAYERS: &[Layer] = &[
     },
     Layer {
         name: "analyzer",
-        owns: &["fvoci_analyzer", "lindera"],
+        owns: &["fvoci_analyzer", "lindera", "icu_properties"],
         may_use: &[],
         handles: &[],
         // The archive of the dictionary is read from memory (`Cursor`, `Read`).

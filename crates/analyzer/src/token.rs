@@ -49,39 +49,59 @@ impl Token {
         (!words.is_empty()).then_some(Self { words })
     }
 
-    /// Lays the token out for the index: the parts of every word one after another, so
-    /// that a query finds them next to each other, then each word whole.
+    /// Lays the token out for the index: its parts, then, if a word of it has a whole,
+    /// its joined form ([`Term`]), each one after another, so that a query finds either
+    /// next to each other. `getUserName.md` is `get user name md`, then
+    /// `getusername md`: `getusername.md` and `get_user_name.md` find it alike.
     pub(crate) fn write(&self, lexemes: &mut Lexemes) {
-        for part in self.words.iter().flat_map(|word| &word.parts) {
+        for part in self.parts() {
             lexemes.push(part);
         }
-        for whole in self.words.iter().filter_map(|word| word.whole.as_ref()) {
-            lexemes.push(whole);
+        for lexeme in self.joined().into_iter().flatten() {
+            lexemes.push(lexeme);
         }
     }
 
-    /// What a query asks of the token: its parts next to each other, or, for a token of
-    /// one word, that word whole.
+    /// What a query asks of the token: the same two forms the index holds.
     pub(crate) fn into_term(self) -> Term {
-        match <[Word; 1]>::try_from(self.words) {
-            Ok([word]) => Term {
-                parts: word.parts,
-                whole: word.whole,
-            },
-            Err(words) => Term {
-                parts: words.into_iter().flat_map(|word| word.parts).collect(),
-                whole: None,
-            },
+        Term {
+            joined: self
+                .joined()
+                .map(|joined| joined.into_iter().cloned().collect()),
+            parts: self.parts().cloned().collect(),
         }
+    }
+
+    /// The parts of every word, one after another.
+    fn parts(&self) -> impl Iterator<Item = &Lexeme> {
+        self.words.iter().flat_map(|word| &word.parts)
+    }
+
+    /// The words one after another, each whole that has a whole; `None` if none has one.
+    fn joined(&self) -> Option<Vec<&Lexeme>> {
+        if self.words.iter().all(|word| word.whole.is_none()) {
+            return None;
+        }
+        let mut joined = Vec::new();
+        for word in &self.words {
+            match &word.whole {
+                Some(whole) => joined.push(whole),
+                None => joined.extend(&word.parts),
+            }
+        }
+        Some(joined)
     }
 }
 
-/// One term of a query: its parts next to each other and in order (`<->`), or its whole.
+/// One term of a query: its parts next to each other and in order (`<->`), or, where a
+/// word of it has a whole, its words next to each other with those words whole: the two
+/// forms [`Token::write`] lays out in the index, each a phrase of its own.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct Term {
     /// At least one.
     pub(crate) parts: Vec<Lexeme>,
-    pub(crate) whole: Option<Lexeme>,
+    /// At least one, and not `parts`.
+    pub(crate) joined: Option<Vec<Lexeme>>,
 }
 
 #[cfg(test)]
@@ -99,16 +119,28 @@ mod tests {
         Word::new(lexemes(parts), whole.and_then(Lexeme::new)).expect("parts")
     }
 
-    #[test]
-    fn the_index_holds_the_parts_together_and_the_wholes_after() {
-        let token = Token::new(vec![
-            word(&["get", "user"], Some("getuser")),
-            word(&["v", "2"], Some("v2")),
-        ])
-        .expect("words");
+    fn written(token: &Token) -> String {
         let mut written = Lexemes::default();
         token.write(&mut written);
-        assert_eq!(written.as_str(), "get user v 2 getuser v2");
+        written.as_str().to_owned()
+    }
+
+    #[test]
+    fn the_index_holds_the_parts_together_and_the_words_joined_after() {
+        let file = Token::new(vec![
+            word(&["get", "user", "name"], Some("getusername")),
+            word(&["md"], None),
+        ])
+        .expect("words");
+        assert_eq!(written(&file), "get user name md getusername md");
+        let identifier = Token::new(vec![word(&["get", "user"], Some("getuser"))]).expect("a word");
+        assert_eq!(written(&identifier), "get user getuser");
+        let plain = Token::new(vec![word(&["readme"], None), word(&["md"], None)]).expect("words");
+        assert_eq!(
+            written(&plain),
+            "readme md",
+            "nothing to join, nothing twice"
+        );
     }
 
     #[test]
@@ -122,13 +154,13 @@ mod tests {
     }
 
     #[test]
-    fn a_term_takes_a_lone_word_whole_and_the_parts_of_many() {
+    fn a_term_asks_for_the_parts_or_the_words_joined() {
         let one = Token::new(vec![word(&["보고", "서"], Some("보고서"))]).expect("a word");
         assert_eq!(
             one.into_term(),
             Term {
                 parts: lexemes(&["보고", "서"]),
-                whole: Lexeme::new("보고서"),
+                joined: Some(lexemes(&["보고서"])),
             }
         );
         let many =
@@ -137,8 +169,10 @@ mod tests {
             many.into_term(),
             Term {
                 parts: lexemes(&["v", "1", "2"]),
-                whole: None,
+                joined: Some(lexemes(&["v1", "2"])),
             }
         );
+        let plain = Token::new(vec![word(&["readme"], None), word(&["md"], None)]).expect("words");
+        assert_eq!(plain.into_term().joined, None);
     }
 }
