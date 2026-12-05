@@ -7,6 +7,12 @@
 //! verbs, pronouns, determiners and bound nouns go. A conjugated form gives its stem
 //! (`도와` gives `돕`), and a compound noun its parts and itself
 //! (`대학교` gives `대`, `학교` and `대학교`).
+//!
+//! For the index, the reading the dictionary ranks next adds its nouns of two syllables
+//! or more that the best has not: `협력사` reads best as `협`, `력사`, and next as
+//! `협력`, `사`, so `협력` finds it. The rest of that reading is more often a piece of a
+//! word than a word (`보` of `보고서`, `인하` of `확인하세요`, `포` of `배포`), and found
+//! more texts that were not asked for than ones that were.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -53,27 +59,28 @@ fn morpheme(expression_part: &str) -> Option<(&str, &str)> {
 /// a particle). The morphemes of this continuation are not kept.
 const CONTINUATION: &str = " 등";
 
-/// Which readings of a span its tokens come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Readings {
-    /// The best reading: what a query asks for.
-    Best,
-    /// The best reading, then what the next best reads otherwise: what the index holds,
-    /// so that a text whose best reading differs from a query's in one place
-    /// (`협력사는` as `협력`, `살`; `협력사` as `협`, `력사`) is found by either.
-    BestAndNext,
-}
+/// The parts of speech of the next reading that the index adds: general and proper
+/// nouns.
+const ADDED: [&str; 2] = ["NNG", "NNP"];
 
-/// Adds the tokens of the span of Korean `span` to `tokens`, in the order of the text:
-/// those of its best reading, and with [`Readings::BestAndNext`] after them those of
-/// the next best that the best has not. `after` is the character of another script the
-/// span follows without a space: it is read before the span, so that a particle on a
+/// The fewest syllables of a noun of the next reading that the index adds.
+const ADDED_SYLLABLES: usize = 2;
+
+/// Adds the tokens of the best reading of the span of Korean `span` to `tokens`, in the
+/// order of the text, and with `added` the nouns of the next reading that the index
+/// adds (see the module) to it. `after` is the character of another script the span
+/// follows without a space: it is read before the span, so that a particle on a
 /// foreign word (`fvoci의`) is read as one, not as a noun at the start of a sentence.
 ///
 /// # Panics
 ///
 /// Never, with lindera 7.3.0: its segmentation has no way to fail.
-pub(crate) fn tokens(span: &str, after: Option<char>, readings: Readings, tokens: &mut Vec<Token>) {
+pub(crate) fn tokens(
+    span: &str,
+    after: Option<char>,
+    tokens: &mut Vec<Token>,
+    added: Option<&mut Vec<Lexeme>>,
+) {
     let mut sentence = String::with_capacity(4 + span.len() + CONTINUATION.len());
     sentence.extend(after);
     let start = sentence.len();
@@ -83,10 +90,7 @@ pub(crate) fn tokens(span: &str, after: Option<char>, readings: Readings, tokens
     let sentence = Cow::Owned(sentence);
     // The best reading is taken from the same search for both, so that a query reads
     // a text as the index read it.
-    let count = match readings {
-        Readings::Best => 1,
-        Readings::BestAndNext => 2,
-    };
+    let count = if added.is_some() { 2 } else { 1 };
     let mut results = SEGMENTER
         .segment_nbest(sentence, count, true, None)
         .expect("lindera 7.3.0 segments any text: its segmentation returns no error")
@@ -96,12 +100,45 @@ pub(crate) fn tokens(span: &str, after: Option<char>, readings: Readings, tokens
     };
     let from = tokens.len();
     read(best, &within, tokens);
-    let mut seen: HashSet<Token> = tokens[from..].iter().cloned().collect();
-    let mut next = Vec::new();
-    for (other, _) in results {
-        read(other, &within, &mut next);
+    let (Some(added), Some((next, _))) = (added, results.next()) else {
+        return;
+    };
+    let mut seen: HashSet<Lexeme> = tokens[from..]
+        .iter()
+        .flat_map(Token::lexemes)
+        .cloned()
+        .collect();
+    for mut segment in next {
+        if within.contains(&segment.byte_start) {
+            let lexemes = nouns(&mut segment);
+            added.extend(
+                lexemes
+                    .into_iter()
+                    .filter(|lexeme| seen.insert(lexeme.clone())),
+            );
+        }
     }
-    tokens.extend(next.into_iter().filter(|token| seen.insert(token.clone())));
+}
+
+/// The nouns of two syllables or more of the morpheme `segment`: itself, and what it is
+/// made of (the parts of a compound), as the index adds them from the next reading.
+fn nouns(segment: &mut Segment<'_>) -> Vec<Lexeme> {
+    let surface = segment.surface.to_string();
+    let details: Vec<&str> = segment.details_iter().collect();
+    let detail = |index: usize| details.get(index).copied().unwrap_or("*");
+    let expression = detail(EXPRESSION);
+    let parts = (expression != "*")
+        .then(|| expression.split('+').filter_map(morpheme))
+        .into_iter()
+        .flatten();
+    [(surface.as_str(), detail(PART_OF_SPEECH))]
+        .into_iter()
+        .chain(parts)
+        .filter(|(surface, part_of_speech)| {
+            ADDED.contains(part_of_speech) && surface.chars().count() >= ADDED_SYLLABLES
+        })
+        .filter_map(|(surface, _)| Lexeme::new(surface))
+        .collect()
 }
 
 /// Adds the tokens of the morphemes `segments` that begin `within` the span (not in
@@ -153,7 +190,7 @@ mod tests {
 
     fn written(span: &str) -> String {
         let mut found = Vec::new();
-        tokens(span, None, Readings::Best, &mut found);
+        tokens(span, None, &mut found, None);
         let mut lexemes = Lexemes::default();
         for token in &found {
             token.write(&mut lexemes);

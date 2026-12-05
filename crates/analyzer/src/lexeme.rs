@@ -46,10 +46,24 @@ impl Lexeme {
 /// start of the other. No query asks for it: a lexeme holds no `-`.
 const GAP: &str = "-0";
 
-/// What [`crate::analyze`] makes of a text: its lexemes, in the order of the text, one
-/// space between two, and the word `-0` between the two layouts of a token, which no
-/// query asks for. Bound as the text of `to_tsvector('simple', $1)`, it gives each its
-/// own position, one after another.
+/// What [`crate::analyze`] makes of a text, for the index: the lexemes of its best
+/// reading, and apart from them the nouns that the next reading of its Korean adds
+/// (see the `korean` module). Bound as `$1` and `$2` of
+/// `setweight(to_tsvector('simple', $1), 'A') || setweight(to_tsvector('simple', $2), 'D')`,
+/// a query finds the text by either, and `ts_rank` ranks a text it finds by the best
+/// reading above one it finds only by what the next adds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Analysis {
+    /// The lexemes of the best reading: what a query of the same text asks for.
+    pub best: Lexemes,
+    /// The nouns that the next reading adds, each after a `-0`, so that no phrase runs
+    /// into one of them from the lexeme before it, here or at the end of `best`.
+    pub added: Lexemes,
+}
+
+/// Lexemes, in the order of the text, one space between two, and the word `-0` between
+/// the two layouts of a token, which no query asks for. Bound as the text of
+/// `to_tsvector('simple', $1)`, it gives each its own position, one after another.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lexemes(String);
 
@@ -64,8 +78,16 @@ impl Lexemes {
 
     /// Adds the gap between two layouts of a token ([`GAP`]).
     pub(crate) fn push_gap(&mut self) {
-        self.0.push(' ');
+        if !self.0.is_empty() {
+            self.0.push(' ');
+        }
         self.0.push_str(GAP);
+    }
+
+    /// Adds `lexeme` after a gap ([`GAP`]), next to no other lexeme.
+    pub(crate) fn push_apart(&mut self, lexeme: &Lexeme) {
+        self.push_gap();
+        self.push(lexeme);
     }
 
     /// The lexemes as the text that `to_tsvector('simple', …)` is given.

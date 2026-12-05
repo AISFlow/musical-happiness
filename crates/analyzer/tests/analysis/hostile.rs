@@ -73,8 +73,8 @@ pub(super) fn text(random: &mut Random, most: usize) -> String {
         .collect()
 }
 
-/// The word between the two layouts of a token in the lexemes of a text (see
-/// `Lexemes`), which no query asks for.
+/// The word between the two layouts of a token, and before each noun the next reading
+/// adds, in the lexemes of a text (see `Lexemes`), which no query asks for.
 const GAP: &str = "-0";
 
 /// Whether `lexeme` is one: lowercase letters and digits, at least one, at most 64.
@@ -92,13 +92,15 @@ fn any_text_is_analyzed_into_lexemes_and_its_own_query_finds_it() {
     let mut random = Random(25);
     for round in 0..2_000 {
         let text = text(&mut random, 24);
-        let lexemes = analyze(&text);
-        if !lexemes.is_empty() {
-            for lexeme in lexemes.as_str().split(' ') {
-                assert!(
-                    lexeme == GAP || is_lexeme(lexeme),
-                    "round {round}: {lexeme:?} of {text:?}"
-                );
+        let analysis = analyze(&text);
+        for lexemes in [&analysis.best, &analysis.added] {
+            if !lexemes.is_empty() {
+                for lexeme in lexemes.as_str().split(' ') {
+                    assert!(
+                        lexeme == GAP || is_lexeme(lexeme),
+                        "round {round}: {lexeme:?} of {text:?}"
+                    );
+                }
             }
         }
         let Some(query) = tsquery(&text) else {

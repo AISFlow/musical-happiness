@@ -15,12 +15,18 @@ fn tsquery(text: &str) -> Option<String> {
 }
 
 /// Whether the query typed as `query` finds the text `text`, as PostgreSQL would find
-/// a `to_tsvector('simple', …)` of the text's lexemes with the query's `tsquery`: every
-/// term, by its whole anywhere, or by its parts one after another. Read from the
-/// `tsquery` text, which holds nothing but terms, `&`, `|`, `<->` and quoted lexemes.
+/// the `tsvector` of the text's best reading and what the next adds, one after the
+/// other (`||`), with the query's `tsquery`: every term, by its whole anywhere, or by
+/// its parts one after another. Read from the `tsquery` text, which holds nothing but
+/// terms, `&`, `|`, `<->` and quoted lexemes.
 fn finds(query: &str, text: &str) -> bool {
-    let lexemes = analyze(text);
-    let positions: Vec<&str> = lexemes.as_str().split(' ').collect();
+    let analysis = analyze(text);
+    let positions: Vec<&str> = analysis
+        .best
+        .as_str()
+        .split_whitespace()
+        .chain(analysis.added.as_str().split_whitespace())
+        .collect();
     let Some(tsquery) = tsquery(query) else {
         return false;
     };

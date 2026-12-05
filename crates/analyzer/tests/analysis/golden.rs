@@ -7,67 +7,99 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::{finds, tsquery};
 
-/// A text, its lexemes as the index holds them, and the `tsquery` of it typed as a
-/// query.
-type Golden = (&'static str, &'static str, Option<&'static str>);
+/// A text, the lexemes of its best reading and those the next reading adds as the
+/// index holds them, and the `tsquery` of it typed as a query.
+type Golden = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
 
-const KOREAN: [Golden; 14] = [
+const KOREAN: [Golden; 16] = [
     (
         "보고서를 작성했습니다",
-        "보고 서 -0 보고서 작성 보",
+        "보고 서 -0 보고서 작성",
+        "",
         Some("('보고서' | '보고' <-> '서') & '작성'"),
     ),
     (
         "보고서",
-        "보고 서 -0 보고서 보",
+        "보고 서 -0 보고서",
+        "",
         Some("('보고서' | '보고' <-> '서')"),
     ),
     (
         "주간 보고서",
-        "주간 보고 서 -0 보고서 보",
+        "주간 보고 서 -0 보고서",
+        "",
         Some("'주간' & ('보고서' | '보고' <-> '서')"),
     ),
     (
         "보고서작성",
-        "보고 서 -0 보고서 작성 보",
+        "보고 서 -0 보고서 작성",
+        "",
         Some("('보고서' | '보고' <-> '서') & '작성'"),
     ),
     (
         "보고서 작성",
-        "보고 서 -0 보고서 작성 보",
+        "보고 서 -0 보고서 작성",
+        "",
         Some("('보고서' | '보고' <-> '서') & '작성'"),
     ),
     (
         "회의록에서 프로젝트일정을 찾았다",
-        "회의 록 -0 회의록 프로젝트 일정 찾 회의 록",
+        "회의 록 -0 회의록 프로젝트 일정 찾",
+        "",
         Some("('회의록' | '회의' <-> '록') & '프로젝트' & '일정' & '찾'"),
     ),
     (
         "서울대학교병원 예약",
-        "서울 대 학교 -0 대학교 병원 예약 서울 대 -0 서울대 학교",
+        "서울 대 학교 -0 대학교 병원 예약",
+        "-0 서울대",
         Some("'서울' & ('대학교' | '대' <-> '학교') & '병원' & '예약'"),
     ),
     (
         "환불규정을 확인하세요",
-        "환불 규정 확인 환",
+        "환불 규정 확인",
+        "",
         Some("'환불' & '규정' & '확인'"),
     ),
-    ("배포합니다", "배포 배 포", Some("'배포'")),
-    ("배포하다", "배포 하다", Some("'배포'")),
-    ("도와주세요", "돕 주세요", Some("'돕'")),
+    ("배포합니다", "배포", "", Some("'배포'")),
+    ("배포하다", "배포", "-0 하다", Some("'배포'")),
+    ("도와주세요", "돕", "-0 주세요", Some("'돕'")),
     (
         "카카오톡으로 공유했어요",
         "카카오 톡 -0 카카오톡 공유",
+        "",
         Some("('카카오톡' | '카카오' <-> '톡') & '공유'"),
     ),
-    ("을를이가", "을 이가", Some("'을' & '이가'")),
-    ("ㅋㅋㅋ", "", None),
+    ("을를이가", "을 이가", "", Some("'을' & '이가'")),
+    ("ㅋㅋㅋ", "", "", None),
+    (
+        "협력사 미팅 일정",
+        "협 력사 미팅 일정",
+        "-0 협력",
+        Some("'협' & '력사' & '미팅' & '일정'"),
+    ),
+    (
+        "주간협력사 회의",
+        "간협 력사 회의",
+        "-0 주간 -0 협력",
+        Some("'간협' & '력사' & '회의'"),
+    ),
 ];
 
 #[test]
 fn korean_is_stored_and_asked_for_as_it_always_was() {
-    for (text, lexemes, query) in KOREAN {
-        assert_eq!(analyze(text).as_str(), lexemes, "the lexemes of {text}");
+    for (text, best, added, query) in KOREAN {
+        let analysis = analyze(text);
+        assert_eq!(analysis.best.as_str(), best, "the best reading of {text}");
+        assert_eq!(
+            analysis.added.as_str(),
+            added,
+            "what the next adds to {text}"
+        );
         assert_eq!(tsquery(text).as_deref(), query, "the query {text}");
     }
 }
@@ -132,7 +164,7 @@ fn spaced_and_unspaced_words_find_each_other() {
 
 #[test]
 fn decomposed_hangul_is_composed_hangul() {
-    for (text, _, _) in KOREAN {
+    for (text, _, _, _) in KOREAN {
         let decomposed: String = text.nfd().collect();
         assert_eq!(analyze(&decomposed), analyze(text), "{text} in NFD");
         assert_eq!(
@@ -143,4 +175,27 @@ fn decomposed_hangul_is_composed_hangul() {
     }
     let jamo = "\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}";
     assert_eq!(analyze(jamo), analyze("보고서"), "conjoining jamo");
+}
+
+#[test]
+fn the_next_reading_adds_nouns_and_not_pieces_of_words() {
+    for (query, text) in [
+        ("협력", "협력사 미팅 일정"),
+        ("주간 회의", "주간협력사 회의"),
+        ("정산", "출장경비정산서 제출 안내"),
+    ] {
+        assert!(finds(query, text), "{query} finds {text}");
+        assert!(
+            !analyze(text).added.is_empty(),
+            "by what the next reading adds to {text}"
+        );
+    }
+    for (query, text) in [
+        ("가격 인하", "가격을 확인하세요"),
+        ("봤다", "주간 보고서를 작성했습니다"),
+        ("포", "배포 일정은 다음 주 화요일입니다"),
+        ("함", "함수를 호출합니다"),
+    ] {
+        assert!(!finds(query, text), "{query} misses {text}");
+    }
 }

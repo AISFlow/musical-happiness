@@ -52,33 +52,42 @@ async fn postgres_keeps_every_lexeme_as_the_analysis_wrote_it() {
         .into_iter()
         .chain((0..400).map(|_| text(&mut random, 24)));
     for text in texts {
-        let lexemes = analyze(&text);
-        let mut written: Vec<&str> = lexemes.as_str().split_whitespace().collect();
-        written.sort_unstable();
-        written.dedup();
-        let stored: Vec<String> = sqlx::query_scalar(
-            "SELECT lexeme FROM unnest(to_tsvector('simple', $1)) ORDER BY lexeme COLLATE \"C\"",
-        )
-        .bind(lexemes.as_str())
-        .fetch_all(&mut connection)
-        .await
-        .unwrap_or_else(|error| panic!("the vector of {text}: {error}"));
-        let mut stored: Vec<&str> = stored.iter().map(String::as_str).collect();
-        stored.sort_unstable();
-        assert_eq!(
-            stored, written,
-            "to_tsvector('simple', …) of {text}: {lexemes}"
-        );
+        let analysis = analyze(&text);
+        for lexemes in [&analysis.best, &analysis.added] {
+            let mut written: Vec<&str> = lexemes.as_str().split_whitespace().collect();
+            written.sort_unstable();
+            written.dedup();
+            let stored: Vec<String> = sqlx::query_scalar(
+                "SELECT lexeme FROM unnest(to_tsvector('simple', $1)) ORDER BY lexeme COLLATE \"C\"",
+            )
+            .bind(lexemes.as_str())
+            .fetch_all(&mut connection)
+            .await
+            .unwrap_or_else(|error| panic!("the vector of {text}: {error}"));
+            let mut stored: Vec<&str> = stored.iter().map(String::as_str).collect();
+            stored.sort_unstable();
+            assert_eq!(
+                stored, written,
+                "to_tsvector('simple', …) of {text}: {lexemes}"
+            );
+        }
     }
 }
+
+/// Whether the vector of a text as the index holds it, its best reading (`$1`) and
+/// what the next adds (`$2`), matches the query `$3`.
+const FINDS: &str = "SELECT (setweight(to_tsvector('simple', $1), 'A') \
+                     || setweight(to_tsvector('simple', $2), 'D')) @@ $3::tsquery";
 
 /// Whether the query typed as `query` finds `text` in PostgreSQL.
 async fn found(connection: &mut PgConnection, query: &str, text: &str) -> bool {
     let tsquery = analyze_query(query)
         .unwrap_or_else(|| panic!("{query} is something to search for"))
         .tsquery();
-    sqlx::query_scalar("SELECT to_tsvector('simple', $1) @@ $2::tsquery")
-        .bind(analyze(text).as_str())
+    let analysis = analyze(text);
+    sqlx::query_scalar(FINDS)
+        .bind(analysis.best.as_str())
+        .bind(analysis.added.as_str())
         .bind(&tsquery)
         .fetch_one(connection)
         .await
@@ -219,7 +228,7 @@ async fn the_longest_query_postgres_is_given_is_one_it_evaluates() {
         let tsquery = query.tsquery();
         let result: Result<bool, sqlx::Error> =
             sqlx::query_scalar("SELECT to_tsvector('simple', $1) @@ $2::tsquery")
-                .bind(analyze(&text).as_str())
+                .bind(analyze(&text).best.as_str())
                 .bind(&tsquery)
                 .fetch_one(&mut connection)
                 .await;
@@ -229,6 +238,31 @@ async fn the_longest_query_postgres_is_given_is_one_it_evaluates() {
             "{length} characters of {prefix}…: {result:?}"
         );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_text_found_by_its_best_reading_ranks_above_one_found_by_what_the_next_adds() {
+    let mut connection = connect().await;
+    let tsquery = analyze_query("협력").expect("a noun").tsquery();
+    let mut ranks = Vec::new();
+    for text in ["협력 업체 목록", "협력사 미팅 일정"] {
+        let analysis = analyze(text);
+        let rank: f32 = sqlx::query_scalar(
+            "SELECT ts_rank(setweight(to_tsvector('simple', $1), 'A') \
+             || setweight(to_tsvector('simple', $2), 'D'), $3::tsquery)",
+        )
+        .bind(analysis.best.as_str())
+        .bind(analysis.added.as_str())
+        .bind(&tsquery)
+        .fetch_one(&mut connection)
+        .await
+        .unwrap_or_else(|error| panic!("the rank of {text}: {error}"));
+        ranks.push(rank);
+    }
+    assert!(
+        ranks[1] > 0.0 && ranks[0] > ranks[1],
+        "협력 ranks 협력 업체 above 협력사, which the next reading finds: {ranks:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

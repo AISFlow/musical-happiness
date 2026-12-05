@@ -5,71 +5,93 @@ use fvoci_analyzer::{analyze, analyze_query};
 
 use super::{finds, tsquery};
 
-type Golden = (&'static str, &'static str, Option<&'static str>);
+type Golden = (
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+);
 
 const MIXED: [Golden; 11] = [
     (
         "fvoci의 v1.2.3 릴리스노트.pdf를 확인하세요",
-        "fvoci v 1 2 3 -0 v1 2 3 릴리스 노트 노 트 pdf 확인 확 인하",
+        "fvoci v 1 2 3 -0 v1 2 3 릴리스 노트 pdf 확인",
+        "",
         Some(
-            "'fvoci' & ('v1' <-> '2' <-> '3' | 'v' <-> '1' <-> '2' <-> '3') & '릴리스' & '노트' \
-             & 'pdf' & '확인'",
+            "'fvoci' & ('v1' <-> '2' <-> '3' | 'v' <-> '1' <-> '2' <-> '3') & '릴리스' & '노트' & 'pdf' & '확인'",
         ),
     ),
     (
         "DOI 10.1000/xyz123 논문 참고",
-        "doi 10 1000 xyz 123 -0 10 1000 xyz123 논문 참고 참",
+        "doi 10 1000 xyz 123 -0 10 1000 xyz123 논문 참고",
+        "",
         Some(
-            "'doi' & ('10' <-> '1000' <-> 'xyz123' | '10' <-> '1000' <-> 'xyz' <-> '123') \
-             & '논문' & '참고'",
+            "'doi' & ('10' <-> '1000' <-> 'xyz123' | '10' <-> '1000' <-> 'xyz' <-> '123') & '논문' & '참고'",
         ),
     ),
     (
         "getUserName 함수를 호출",
-        "get user name -0 getusername 함수 호출 함 수",
+        "get user name -0 getusername 함수 호출",
+        "",
         Some("('getusername' | 'get' <-> 'user' <-> 'name') & '함수' & '호출'"),
     ),
     (
         "get_user_name()",
         "get user name -0 getusername",
+        "",
         Some("('getusername' | 'get' <-> 'user' <-> 'name')"),
     ),
     (
         "README.md를 읽어 보세요",
-        "readme md 읽 보세",
+        "readme md 읽",
+        "-0 보세",
         Some("('readme' <-> 'md') & '읽'"),
     ),
     (
         "report_final-v2.docx 첨부",
-        "report final v 2 docx -0 reportfinalv2 docx 첨부 첨 부",
+        "report final v 2 docx -0 reportfinalv2 docx 첨부",
+        "",
         Some(
-            "('reportfinalv2' <-> 'docx' | 'report' <-> 'final' <-> 'v' <-> '2' <-> 'docx') \
-             & '첨부'",
+            "('reportfinalv2' <-> 'docx' | 'report' <-> 'final' <-> 'v' <-> '2' <-> 'docx') & '첨부'",
         ),
     ),
     (
         "C++와 Rust 2024 edition",
         "c rust 2024 edition",
+        "",
         Some("'c' & 'rust' & '2024' & 'edition'"),
     ),
     (
         "東京都の天気",
         "東 京 都 の 天 気 -0 東京都の天気",
+        "",
         Some("('東京都の天気' | '東' <-> '京' <-> '都' <-> 'の' <-> '天' <-> '気')"),
     ),
-    ("Привет мир", "привет мир", Some("'привет' & 'мир'")),
-    ("ÉCOLE Ｆｖｏｃｉ", "école fvoci", Some("'école' & 'fvoci'")),
+    ("Привет мир", "привет мир", "", Some("'привет' & 'мир'")),
+    (
+        "ÉCOLE Ｆｖｏｃｉ",
+        "école fvoci",
+        "",
+        Some("'école' & 'fvoci'"),
+    ),
     (
         "user@example.com 으로 메일",
-        "user example com 메일 메 일",
+        "user example com 메일",
+        "",
         Some("('user' <-> 'example' <-> 'com') & '메일'"),
     ),
 ];
 
 #[test]
 fn mixed_text_is_stored_and_asked_for_as_it_always_was() {
-    for (text, lexemes, query) in MIXED {
-        assert_eq!(analyze(text).as_str(), lexemes, "the lexemes of {text}");
+    for (text, best, added, query) in MIXED {
+        let analysis = analyze(text);
+        assert_eq!(analysis.best.as_str(), best, "the best reading of {text}");
+        assert_eq!(
+            analysis.added.as_str(),
+            added,
+            "what the next adds to {text}"
+        );
         assert_eq!(tsquery(text).as_deref(), query, "the query {text}");
     }
 }

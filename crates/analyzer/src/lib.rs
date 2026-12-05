@@ -19,9 +19,13 @@
 //!   `2026`.
 //! - Hangul: its morphemes (see the `korean` module). Particles and endings go; a
 //!   conjugated form gives its stem, a compound noun its parts and itself.
-//!   `보고서를 작성했습니다` asks for `보고 서 보고서 작성`. The index holds besides what
-//!   the second-best reading of the text has that the best has not (here `보`), so that
-//!   a query read otherwise finds it still; a query of one syllable finds those too.
+//!   `보고서를 작성했습니다` asks for `보고 서 보고서 작성`. The index holds besides,
+//!   apart and ranked lower ([`Analysis::added`]), the nouns of two syllables or more
+//!   that the next best reading has and the best has not, so that a text the dictionary
+//!   reads otherwise than a query is still found by its nouns (`협력` finds `협력사`). On
+//!   a labelled set of 48 texts and 102 queries that finds 97.9% of the relevant
+//!   matches at a precision of 97.9%; the best reading alone finds 93.6% (97.8%), and
+//!   all of the next reading 100% at 81.0%.
 //! - Other scripts: words between marks, split where the case or the kind of character
 //!   changes, a word of more than one part kept whole too (see the `words` module).
 //!   `getUserName` is `get user name`, then `getusername`; `v1.2.3` is `v 1 2 3`, then
@@ -77,8 +81,8 @@ mod words;
 
 use std::sync::LazyLock;
 
-use korean::Readings;
-pub use lexeme::Lexemes;
+use lexeme::Lexeme;
+pub use lexeme::{Analysis, Lexemes};
 pub use query::Query;
 use text::Run;
 use token::Token;
@@ -97,17 +101,22 @@ pub fn load() {
     LazyLock::force(&dictionary::SEGMENTER);
 }
 
-/// The lexemes of `text`, for `to_tsvector('simple', …)`.
+/// The lexemes of `text` for the index: those of its best reading, and the nouns the
+/// next reading adds, which a search ranks lower ([`Analysis`]).
 ///
 /// # Panics
 ///
 /// Never: see [`load`].
-pub fn analyze(text: &str) -> Lexemes {
-    let mut lexemes = Lexemes::default();
-    for token in tokens(&text::normalize(text), Readings::BestAndNext) {
-        token.write(&mut lexemes);
+pub fn analyze(text: &str) -> Analysis {
+    let mut added = Vec::new();
+    let mut analysis = Analysis::default();
+    for token in tokens(&text::normalize(text), Some(&mut added)) {
+        token.write(&mut analysis.best);
     }
-    lexemes
+    for lexeme in &added {
+        analysis.added.push_apart(lexeme);
+    }
+    analysis
 }
 
 /// The query of what was typed, `text`; `None` if the analysis leaves no lexeme of it:
@@ -122,16 +131,18 @@ pub fn analyze(text: &str) -> Lexemes {
 pub fn analyze_query(text: &str) -> Option<Query> {
     let text = text::normalize(text);
     let (within, cut) = query::within_bound(&text);
-    Query::new(tokens(within, Readings::Best), cut)
+    Query::new(tokens(within, None), cut)
 }
 
-/// The tokens of `text`, made uniform ([`text::normalize`]), in order, Korean of the
-/// readings `readings`.
-fn tokens(text: &str, readings: Readings) -> Vec<Token> {
+/// The tokens of `text`, made uniform ([`text::normalize`]), in order, Korean of its
+/// best reading; with `added`, the nouns the next reading adds to it.
+fn tokens(text: &str, mut added: Option<&mut Vec<Lexeme>>) -> Vec<Token> {
     let mut tokens = Vec::new();
     for run in text::runs(text) {
         match run {
-            Run::Korean { span, after } => korean::tokens(span, after, readings, &mut tokens),
+            Run::Korean { span, after } => {
+                korean::tokens(span, after, &mut tokens, added.as_deref_mut());
+            }
             Run::Other(run) => tokens.extend(words::token(run)),
         }
     }

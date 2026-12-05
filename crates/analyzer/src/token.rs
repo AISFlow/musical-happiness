@@ -77,6 +77,13 @@ impl Token {
     }
 
     /// The parts of every word, one after another.
+    /// Every lexeme of the token: the parts of its words, and their wholes.
+    pub(crate) fn lexemes(&self) -> impl Iterator<Item = &Lexeme> {
+        self.words
+            .iter()
+            .flat_map(|word| word.parts.iter().chain(&word.whole))
+    }
+
     fn parts(&self) -> impl Iterator<Item = &Lexeme> {
         self.words.iter().flat_map(|word| &word.parts)
     }
