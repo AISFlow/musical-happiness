@@ -17,7 +17,7 @@ use tracing::Instrument as _;
 use uuid::Uuid;
 
 use crate::client_address::{self, ClientAddress};
-use crate::config::TrustedProxies;
+use crate::config::{ClientLog, TrustedProxies};
 use crate::connection::Connection;
 use crate::error::{AppError, PROBLEMS_PATH};
 use crate::error_response::ReportedError;
@@ -50,12 +50,27 @@ impl Peer {
 pub(crate) struct Served {
     /// The reverse proxies whose word about the client's address is taken.
     pub(crate) proxies: TrustedProxies,
+    /// How the log shows a client's address (`log_client_address`).
+    pub(crate) client_log: ClientLog,
     /// The path everything is served under; empty at the root of the host.
     pub(crate) base_path: String,
 }
 
+impl Served {
+    /// How the log of the tests is served: behind `proxies`, under `base_path`, showing
+    /// the addresses as they are.
+    #[cfg(test)]
+    pub(crate) fn new(proxies: TrustedProxies, base_path: &str) -> Self {
+        Self {
+            proxies,
+            client_log: ClientLog::Full,
+            base_path: base_path.to_owned(),
+        }
+    }
+}
+
 /// Returns the client of a request: its address, also behind the reverse proxies the
-/// configuration trusts, and how the log shows it.
+/// configuration trusts, and how the log shows it as it is.
 fn client_of(
     proxies: &TrustedProxies,
     headers: &HeaderMap,
@@ -112,6 +127,8 @@ pub(crate) async fn log_request(
     let path = logged_path(request.uri().path());
     let peer = Peer::of(&request);
     let (address, client) = client_of(&served.proxies, request.headers(), peer);
+    // What the log shows of the address is `log_client_address`'s.
+    let client = address.0.map_or(client, |ip| served.client_log.shown(ip));
     // For the handlers that count by where a request comes from: the same address the
     // log shows.
     request.extensions_mut().insert(address);

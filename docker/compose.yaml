@@ -191,9 +191,20 @@
 
 name: fvoci
 
+# Docker keeps what a container writes in files of the host: here with the driver local
+# (compressed), each file rotated at FVOCI_LOG_MAX_SIZE and FVOCI_LOG_MAX_FILE files a
+# container, so at most 20m × 5 = 100 MB a container by default. What fvoci's log holds
+# and how long to keep it: docs/configuration.md, "로그".
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "${FVOCI_LOG_MAX_SIZE:-20m}"
+    max-file: "${FVOCI_LOG_MAX_FILE:-5}"
+
 services:
   fvoci:
     image: ${FVOCI_IMAGE:-fvoci-server:local}
+    logging: *logging
     build:
       context: ..
       dockerfile: docker/fvoci/Dockerfile
@@ -240,6 +251,7 @@ services:
       FVOCI_ORG_CREATION: ${FVOCI_ORG_CREATION:-first_user_only}
       FVOCI_SECRET_KEY_FILE: /run/secrets/fvoci_secret_key
       FVOCI_TRUSTED_PROXIES: ${FVOCI_TRUSTED_PROXIES:-}
+      FVOCI_LOG_CLIENT_ADDRESS: ${FVOCI_LOG_CLIENT_ADDRESS:-full}
       FVOCI_SEARCH_URL: https://search:9200
       FVOCI_SEARCH_USERNAME: fvoci
       FVOCI_SEARCH_PASSWORD_FILE: /run/secrets/fvoci_search_password
@@ -305,7 +317,7 @@ services:
       FVOCI_ANTHROPIC_DEFAULT_MODEL:
       FVOCI_AI_REQUESTS_PER_USER_HOUR:
       FVOCI_AI_REQUESTS_PER_ORG_HOUR:
-      FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-}
+      FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-json}
     volumes:
       - fvoci-data:/data
       - search-ca:/opt/fvoci/search-ca:ro
@@ -336,6 +348,7 @@ services:
   # is up to date already.
   migrate:
     image: ${FVOCI_IMAGE:-fvoci-server:local}
+    logging: *logging
     command: ["--migrate"]
     depends_on:
       roles:
@@ -351,13 +364,14 @@ services:
       FVOCI_DATABASE_KIND: postgres
       FVOCI_DATABASE_CONNECTION: postgres://postgres@postgres:5432/fvoci?sslmode=disable&application_name=fvoci-migrate
       PGPASSWORD_FILE: /run/secrets/postgres_password
-      FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-}
+      FVOCI_LOG_FORMAT: ${FVOCI_LOG_FORMAT:-json}
     # Nothing is served: no health check of its own.
     healthcheck:
       disable: true
 
   postgres:
     image: postgres:18
+    logging: *logging
     command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd",
               "-c", "shared_preload_libraries=pg_stat_statements",
               "-c", "pg_stat_statements.track=top",
@@ -381,6 +395,7 @@ services:
 
   search:
     image: ${FVOCI_SEARCH_IMAGE:-fvoci-search:local}
+    logging: *logging
     build:
       context: search
     restart: unless-stopped
@@ -466,6 +481,7 @@ services:
   prometheus:
     profiles: [observability]
     image: prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+    logging: *logging
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
