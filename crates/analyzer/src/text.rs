@@ -1,0 +1,211 @@
+//! A text made uniform, and cut into the runs each kind of analysis takes.
+
+use unicode_normalization::UnicodeNormalization as _;
+
+use crate::lexeme::is_lexeme_char;
+
+/// The most characters of Korean analyzed at once. A longer span is cut at its last
+/// space before this many, or here if it has none: a sentence is far shorter, and the
+/// analysis of a span takes time and memory in proportion to it.
+pub(crate) const MAX_KOREAN_SPAN: usize = 512;
+
+/// `text` in Unicode's composed form (NFC), with the full-width forms of ASCII as ASCII
+/// (`ＡＢＣ１２３` as `ABC123`) and the ideographic space as a space. A run of more than
+/// 30 combining marks is broken as Unicode's stream-safe format breaks it, so that
+/// putting a run in order takes time in proportion to it.
+pub(crate) fn normalize(text: &str) -> String {
+    text.chars().stream_safe().nfc().map(narrow).collect()
+}
+
+/// The ASCII character a full-width form stands for, a space for the ideographic space,
+/// and any other character as it is.
+fn narrow(c: char) -> char {
+    match c {
+        '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
+        '\u{3000}' => ' ',
+        _ => c,
+    }
+}
+
+/// Whether `c` is Hangul: a syllable, or a letter of the alphabet (jamo) in any of its
+/// forms.
+pub(crate) fn is_hangul(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AC00}'..='\u{D7A3}'
+            | '\u{1100}'..='\u{11FF}'
+            | '\u{3130}'..='\u{318F}'
+            | '\u{A960}'..='\u{A97F}'
+            | '\u{D7B0}'..='\u{D7FF}'
+            | '\u{FFA0}'..='\u{FFDC}'
+    )
+}
+
+/// Whether `c` holds the words of a run of other scripts together, as in a version
+/// (`1.2.3`), a file (`a/b.txt`), an address (`a@b`), an identifier (`snake_case`,
+/// `kebab-case`) or a DOI (`10.1000/xyz`). Any other mark ends the run, as a space does.
+pub(crate) fn is_binding(c: char) -> bool {
+    matches!(
+        c,
+        '.' | '/' | '\\' | ':' | '@' | '#' | '+' | '_' | '-' | '~' | '=' | '&' | '%'
+    )
+}
+
+/// A run of a text: what one kind of analysis takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Run<'text> {
+    /// Korean: words of Hangul with the spaces and marks between them, analyzed together
+    /// so that each word is read in its sentence. At most [`MAX_KOREAN_SPAN`]
+    /// characters, without a space at either end.
+    Korean {
+        span: &'text str,
+        /// The last character of the run of another script that the span follows
+        /// without a space, whose word the span's first particle belongs to (`fvoci의`).
+        after: Option<char>,
+    },
+    /// Letters and digits of other scripts, and what holds them together.
+    Other(&'text str),
+}
+
+/// Whether `c` belongs to a run of other scripts rather than to Korean.
+fn is_other(c: char) -> bool {
+    !is_hangul(c) && (is_lexeme_char(c) || is_binding(c))
+}
+
+/// The runs of `text`, in order.
+pub(crate) fn runs(text: &str) -> Runs<'_> {
+    Runs {
+        text,
+        at: 0,
+        last_other: None,
+    }
+}
+
+/// The runs of a text, one after another: see [`runs`].
+#[derive(Debug, Clone)]
+pub(crate) struct Runs<'text> {
+    text: &'text str,
+    /// Where the next run is looked for, in bytes.
+    at: usize,
+    /// The last character of the run of another script that ends at `at`, if one does.
+    last_other: Option<char>,
+}
+
+impl<'text> Iterator for Runs<'text> {
+    type Item = Run<'text>;
+
+    fn next(&mut self) -> Option<Run<'text>> {
+        loop {
+            let rest = &self.text[self.at..];
+            let first = rest.chars().next()?;
+            if is_other(first) {
+                let end = rest.find(|c: char| !is_other(c)).unwrap_or(rest.len());
+                self.at += end;
+                let run = &rest[..end];
+                self.last_other = run.chars().next_back();
+                return Some(Run::Other(run));
+            }
+            let after = self.last_other.take().filter(|_| !first.is_whitespace());
+            let end = korean_end(rest);
+            self.at += end;
+            let span = rest[..end].trim();
+            if span.contains(is_hangul) {
+                return Some(Run::Korean { span, after });
+            }
+        }
+    }
+}
+
+/// Where the Korean span that `rest` begins with ends, in bytes: before the first
+/// character of another script, or where [`MAX_KOREAN_SPAN`] cuts it.
+fn korean_end(rest: &str) -> usize {
+    let mut last_space = None;
+    for (count, (at, c)) in rest.char_indices().enumerate() {
+        if is_other(c) {
+            return at;
+        }
+        if count == MAX_KOREAN_SPAN {
+            return last_space.filter(|space| *space > 0).unwrap_or(at);
+        }
+        if c.is_whitespace() {
+            last_space = Some(at);
+        }
+    }
+    rest.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cut(text: &str) -> Vec<Run<'_>> {
+        runs(text).collect()
+    }
+
+    #[test]
+    fn korean_and_other_scripts_are_runs_of_their_own() {
+        let korean = |span, after| Run::Korean { span, after };
+        assert_eq!(
+            cut("fvoci의 v1.2.3 에서 (보고서 작성), README.md를!"),
+            [
+                Run::Other("fvoci"),
+                korean("의", Some('i')),
+                Run::Other("v1.2.3"),
+                korean("에서 (보고서 작성),", None),
+                Run::Other("README.md"),
+                korean("를!", Some('d')),
+            ]
+        );
+        assert_eq!(cut("  \t…  "), []);
+    }
+
+    #[test]
+    fn a_long_span_of_korean_is_cut_at_a_space() {
+        let words = vec!["보고서"; MAX_KOREAN_SPAN / 2].join(" ");
+        let lengths: Vec<usize> = runs(&words)
+            .map(|run| match run {
+                Run::Korean { span, .. } => span.chars().count(),
+                Run::Other(run) => panic!("not Korean: {run}"),
+            })
+            .collect();
+        assert!(
+            lengths.iter().all(|length| *length <= MAX_KOREAN_SPAN),
+            "{lengths:?}"
+        );
+        assert_eq!(
+            lengths.iter().sum::<usize>() + lengths.len() - 1,
+            words.chars().count()
+        );
+        let unspaced = "가".repeat(MAX_KOREAN_SPAN * 2 + 1);
+        let lengths: Vec<usize> = runs(&unspaced)
+            .map(|run| match run {
+                Run::Korean { span, .. } => span.chars().count(),
+                Run::Other(run) => panic!("not Korean: {run}"),
+            })
+            .collect();
+        assert_eq!(
+            lengths,
+            [MAX_KOREAN_SPAN, MAX_KOREAN_SPAN, 1],
+            "cut without a space"
+        );
+    }
+
+    #[test]
+    fn decomposed_hangul_and_full_width_letters_are_made_uniform() {
+        let decomposed: String = "한글 보고서".nfd().collect();
+        assert_ne!(decomposed, "한글 보고서");
+        assert_eq!(normalize(&decomposed), "한글 보고서");
+        assert_eq!(normalize("ＡＢＣ１２３\u{3000}끝"), "ABC123 끝");
+    }
+
+    #[test]
+    fn a_long_run_of_combining_marks_is_broken() {
+        let marks = format!("a{}", "\u{0301}".repeat(100));
+        let normalized = normalize(&marks);
+        assert!(normalized.starts_with('á'), "{normalized:?}");
+        assert!(
+            normalized.contains('\u{034F}'),
+            "a grapheme joiner breaks the run"
+        );
+    }
+}

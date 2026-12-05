@@ -1,0 +1,177 @@
+//! Text as the lexemes of PostgreSQL's full-text search: Korean by its morphemes, any
+//! other script by its letters and digits, the same for what is stored and what is
+//! asked for.
+//!
+//! [`analyze`] makes the lexemes of a text, for `to_tsvector('simple', $1)`.
+//! [`analyze_query`] makes the [`Query`] of what was typed, whose [`Query::tsquery`] is
+//! bound as `$1::tsquery`. The `simple` configuration only lowercases, and every
+//! lexeme is lowercase letters and digits already, which PostgreSQL's parser reads as
+//! one word: what the index holds is what this crate wrote, and the query asks for it
+//! in the same terms. A letter is one by the Unicode tables of the toolchain; a letter
+//! newer than the database's tables (one of Unicode 17 on a glibc of Unicode 16) is no
+//! letter to its parser, which splits the lexeme there, and a query for it finds
+//! nothing.
+//!
+//! # What a text becomes
+//!
+//! - Unicode's composed form (NFC), with full-width ASCII as ASCII: a decomposed `한글`
+//!   is `한글`.
+//! - Hangul: its morphemes (see the `korean` module). Particles and endings go; a
+//!   conjugated form gives its stem, a compound noun its parts and itself.
+//!   `보고서를 작성했습니다` asks for `보고 서 보고서 작성`. The index holds besides what
+//!   the second-best reading of the text has that the best has not (here `보`), so that
+//!   a query read otherwise finds it still; a query of one syllable finds those too.
+//! - Other scripts: words between marks, split where the case or the kind of character
+//!   changes, a word of more than one part kept whole too (see the `words` module).
+//!   `getUserName` is `get user name getusername`, `v1.2.3` is `v 1 2 3 v1`.
+//!
+//! A query is the same analysis, each token of it a term that a text must match: its
+//! parts next to each other (`<->`), or its word whole. So `보고서작성` and `보고서 작성`
+//! find each other, and `1.2.3` finds `v1.2.3`.
+//!
+//! # Versions
+//!
+//! What a text analyzes to is fixed by [`ANALYZER_VERSION`]. Every stored `tsvector`
+//! records the version that made it, and a search asks with the lexemes of the same
+//! version as the index it searches: lexemes of two versions are not compared. The
+//! version is raised with every change that changes what any text analyzes to: the
+//! rules of this crate, the dictionary, the version of lindera, and the Unicode tables
+//! of the toolchain and of `unicode-normalization` (which letters there are, and their
+//! lowercase). When it is raised, the stored vectors are made again.
+//!
+//! # Cost
+//!
+//! The dictionary is compiled into the crate, compressed (about 20 MB). It is read
+//! once, on the first analysis or at [`load`], into about 85 MB of memory (a quarter
+//! of a second); after that the analysis reads no file, socket or clock and waits for
+//! nothing, and its time and memory grow in proportion to the text.
+//!
+//! # Long texts
+//!
+//! PostgreSQL keeps the positions of a `tsvector` below 16,384 (and 256 of one lexeme),
+//! and refuses one of 1 MiB. Past about 16,000 lexemes (some 130 KB of Korean prose) a
+//! term that only its parts next to each other match (`README.md`, `v9.8.7`) is found
+//! no more, though a lexeme alone still is. What is stored keeps within that: the
+//! store cuts or divides a long text before it analyzes it, and the search bounds the
+//! length of what is typed.
+//!
+//! # Licences
+//!
+//! The crate is under the MIT licence, the dictionary's data under the Apache License
+//! 2.0, whose notice (`dictionary/NOTICE.txt`) goes with every binary that holds it:
+//! the server's `about.hbs` carries it, as it carries Zstandard's, from when the server
+//! names this crate.
+
+mod dictionary;
+mod korean;
+mod lexeme;
+mod query;
+mod text;
+mod token;
+mod words;
+
+use std::sync::LazyLock;
+
+use korean::Readings;
+pub use lexeme::Lexemes;
+pub use query::Query;
+use text::Run;
+use token::Token;
+
+/// The version of the analysis: see the crate's documentation. Stored beside every
+/// `tsvector` made from [`analyze`] (an `integer` column).
+pub const ANALYZER_VERSION: i32 = 1;
+
+/// Reads the dictionary now rather than on the first analysis, which would wait for it
+/// (a few hundred milliseconds). A server calls it as it starts.
+///
+/// # Panics
+///
+/// Never: the dictionary is compiled into the crate, and its tests read it.
+pub fn load() {
+    LazyLock::force(&dictionary::SEGMENTER);
+}
+
+/// The lexemes of `text`, for `to_tsvector('simple', …)`.
+///
+/// # Panics
+///
+/// Never: see [`load`].
+pub fn analyze(text: &str) -> Lexemes {
+    let mut lexemes = Lexemes::default();
+    for token in tokens(text, Readings::BestAndNext) {
+        token.write(&mut lexemes);
+    }
+    lexemes
+}
+
+/// The query of what was typed, `text`; `None` if nothing of it can be searched for
+/// (only particles, marks or spaces).
+///
+/// # Panics
+///
+/// Never: see [`load`].
+pub fn analyze_query(text: &str) -> Option<Query> {
+    Query::new(tokens(text, Readings::Best))
+}
+
+/// The tokens of `text`, in order, Korean of the readings `readings`.
+fn tokens(text: &str, readings: Readings) -> Vec<Token> {
+    let text = text::normalize(text);
+    let mut tokens = Vec::new();
+    for run in text::runs(&text) {
+        match run {
+            Run::Korean { span, after } => korean::tokens(span, after, readings, &mut tokens),
+            Run::Other(run) => tokens.extend(words::token(run)),
+        }
+    }
+    tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The SHA-256 `lindera-ko-dic` 7.3.0 names for its dictionary in `prebuilt.json`.
+    const PUBLISHED_SHA256: &str =
+        "93754b27603e016207265232c92399357d7ed37315204968b8f9df40cc55b810";
+
+    #[test]
+    fn the_archive_is_the_one_lindera_published_and_its_notice_is_kept_beside_it() {
+        use sha2::{Digest as _, Sha256};
+        use std::fmt::Write as _;
+        let digest = Sha256::digest(dictionary::ARCHIVE).iter().fold(
+            String::with_capacity(64),
+            |mut digest, byte| {
+                write!(digest, "{byte:02x}").expect("a String takes any text");
+                digest
+            },
+        );
+        assert_eq!(
+            digest, PUBLISHED_SHA256,
+            "the archive as lindera published it"
+        );
+        let notice = dictionary::notice(dictionary::ARCHIVE).expect("the archive has a notice");
+        assert_eq!(
+            notice,
+            include_str!("../dictionary/NOTICE.txt"),
+            "dictionary/NOTICE.txt is the archive's notice"
+        );
+        assert!(
+            notice.contains("mecab-ko-dic-2.1.1-20180720")
+                && notice.contains("Apache License\n                           Version 2.0"),
+            "the data is mecab-ko-dic's, under the Apache License 2.0"
+        );
+    }
+
+    #[test]
+    fn what_is_not_a_dictionary_is_refused() {
+        assert!(
+            matches!(
+                dictionary::read(b"not an archive"),
+                Err(dictionary::DictionaryError::Archive(_))
+            ),
+            "bytes that are no archive"
+        );
+    }
+}

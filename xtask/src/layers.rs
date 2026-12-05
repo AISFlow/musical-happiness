@@ -64,6 +64,10 @@ impl Layer {
 ///   the Y library never runs in the server's own process. It names the documents and
 ///   its frames on a pipe, and of the rest only what its entry lists: no file, socket,
 ///   database, process or runtime. The logic starts it and speaks its frames.
+/// * **analyzer** is text as the lexemes of full-text search, with the Korean
+///   dictionary compiled in, and only it names `lindera`. It reads the dictionary from
+///   memory once and then names no file, socket, process, thread or clock, so the
+///   store may call it inside a write; the store and the logic name it once they do.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -175,6 +179,27 @@ pub(crate) const LAYERS: &[Layer] = &[
         unlayered: None,
     },
     Layer {
+        name: "analyzer",
+        owns: &["fvoci_analyzer", "lindera"],
+        may_use: &[],
+        handles: &[],
+        // The archive of the dictionary is read from memory (`Cursor`, `Read`).
+        unlayered: Some(&[
+            "std::borrow::Cow",
+            "std::collections::HashSet",
+            "std::fmt",
+            "std::io::Cursor",
+            "std::io::Error",
+            "std::io::Read",
+            "std::ops::Range",
+            "std::sync::Arc",
+            "std::sync::LazyLock",
+            "thiserror",
+            "unicode_normalization",
+            "zip",
+        ]),
+    },
+    Layer {
         name: "model",
         owns: &["fvoci_model"],
         may_use: &[],
@@ -191,6 +216,7 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_store", "crates/store/src"),
     ("fvoci_collab", "crates/collab/src"),
     ("fvoci_model", "crates/model/src"),
+    ("fvoci_analyzer", "crates/analyzer/src"),
 ];
 
 /// The crates the code of [`CRATES`] depends on that are in no layer: any layer may

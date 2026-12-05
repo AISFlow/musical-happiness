@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/store", "crates/collab", "crates/server", "xtask"]
+members = ["crates/model", "crates/store", "crates/collab", "crates/server", "crates/analyzer", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -50,6 +50,12 @@ jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-b
 # The limits of the worker processes of editing together (setrlimit, prctl), on Unix.
 # License: MIT OR Apache-2.0.
 libc = "0.2"
+# Korean morphological analysis (crates/analyzer): the Viterbi segmenter over the ko-dic
+# dictionary, without the crate's own dictionary features, whose build scripts download
+# the dictionary. The dictionary is vendored as the release archive of this exact version
+# (crates/analyzer/dictionary/), whose format the version reads: raise both together.
+# License: MIT; the dictionary's data (mecab-ko-dic) Apache-2.0.
+lindera = { version = "=7.3.0", default-features = false }
 # The signatures of the ID tokens of the OpenID Connect providers, checked with aws-lc-rs.
 # The `openidconnect` crate is not used: its 4.x line depends on `rsa` 0.9, which has an
 # advisory (RUSTSEC-2023-0071) with no fixed 0.9 release, and on reqwest 0.12. License: MIT.

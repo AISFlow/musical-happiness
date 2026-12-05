@@ -1,0 +1,146 @@
+//! Korean as it is stored and asked for. What a text analyzes to is what every stored
+//! `tsvector` of [`fvoci_analyzer::ANALYZER_VERSION`] holds: a change to any line here
+//! is a change of the version (the crate's documentation, "Versions").
+
+use fvoci_analyzer::{analyze, analyze_query};
+use unicode_normalization::UnicodeNormalization as _;
+
+use super::{finds, tsquery};
+
+/// A text, its lexemes as the index holds them, and the `tsquery` of it typed as a
+/// query.
+type Golden = (&'static str, &'static str, Option<&'static str>);
+
+const KOREAN: [Golden; 14] = [
+    (
+        "보고서를 작성했습니다",
+        "보고 서 보고서 작성 보",
+        Some("('보고서' | '보고' <-> '서') & '작성'"),
+    ),
+    (
+        "보고서",
+        "보고 서 보고서 보",
+        Some("('보고서' | '보고' <-> '서')"),
+    ),
+    (
+        "주간 보고서",
+        "주간 보고 서 보고서 보",
+        Some("'주간' & ('보고서' | '보고' <-> '서')"),
+    ),
+    (
+        "보고서작성",
+        "보고 서 보고서 작성 보",
+        Some("('보고서' | '보고' <-> '서') & '작성'"),
+    ),
+    (
+        "보고서 작성",
+        "보고 서 보고서 작성 보",
+        Some("('보고서' | '보고' <-> '서') & '작성'"),
+    ),
+    (
+        "회의록에서 프로젝트일정을 찾았다",
+        "회의 록 회의록 프로젝트 일정 찾 회의 록",
+        Some("('회의록' | '회의' <-> '록') & '프로젝트' & '일정' & '찾'"),
+    ),
+    (
+        "서울대학교병원 예약",
+        "서울 대 학교 대학교 병원 예약 서울 대 서울대 학교",
+        Some("'서울' & ('대학교' | '대' <-> '학교') & '병원' & '예약'"),
+    ),
+    (
+        "환불규정을 확인하세요",
+        "환불 규정 확인 환",
+        Some("'환불' & '규정' & '확인'"),
+    ),
+    ("배포합니다", "배포 배 포", Some("'배포'")),
+    ("배포하다", "배포 하다", Some("'배포'")),
+    ("도와주세요", "돕 주세요", Some("'돕'")),
+    (
+        "카카오톡으로 공유했어요",
+        "카카오 톡 카카오톡 공유",
+        Some("('카카오톡' | '카카오' <-> '톡') & '공유'"),
+    ),
+    ("을를이가", "을 이가", Some("'을' & '이가'")),
+    ("ㅋㅋㅋ", "", None),
+];
+
+#[test]
+fn korean_is_stored_and_asked_for_as_it_always_was() {
+    for (text, lexemes, query) in KOREAN {
+        assert_eq!(analyze(text).as_str(), lexemes, "the lexemes of {text}");
+        assert_eq!(tsquery(text).as_deref(), query, "the query {text}");
+    }
+}
+
+#[test]
+fn particles_and_endings_are_not_asked_for() {
+    let noun = tsquery("보고서");
+    for form in [
+        "보고서를",
+        "보고서가",
+        "보고서는",
+        "보고서에서",
+        "보고서의",
+        "보고서입니다",
+    ] {
+        assert_eq!(tsquery(form), noun, "{form}");
+    }
+    let verb = tsquery("배포");
+    for form in ["배포합니다", "배포하다", "배포했어요", "배포된"] {
+        assert_eq!(tsquery(form), verb, "{form}");
+    }
+}
+
+#[test]
+fn a_compound_is_found_by_its_parts_and_whole() {
+    for (query, text) in [
+        ("대학교", "서울대학교병원"),
+        ("학교", "서울대학교병원"),
+        ("병원", "서울대학교병원"),
+        ("회의록", "3월 회의록"),
+        ("회의", "회의록을 공유"),
+        ("카카오톡", "카카오톡으로 공유"),
+        ("신청서", "휴가신청서"),
+        ("데이터베이스", "데이터베이스마이그레이션"),
+    ] {
+        assert!(finds(query, text), "{query} finds {text}");
+    }
+}
+
+#[test]
+fn spaced_and_unspaced_words_find_each_other() {
+    assert_eq!(tsquery("보고서작성"), tsquery("보고서 작성"));
+    for (query, text) in [
+        ("보고서작성", "보고서 작성"),
+        ("보고서 작성", "보고서작성"),
+        ("보고서작성", "보고서를 작성했습니다"),
+        ("보고서", "주간 보고서"),
+        ("보고서", "주간보고서"),
+        ("프로젝트 일정", "프로젝트일정을 공유"),
+        ("회의실 예약", "회의실예약"),
+        ("고객 문의", "고객문의 답변"),
+        ("결제 오류", "결제오류 수정"),
+        ("환불 규정", "환불규정을 확인하세요"),
+    ] {
+        assert!(finds(query, text), "{query} finds {text}");
+    }
+    assert!(
+        !finds("보고서 작성", "회의록 공유"),
+        "and not what has neither"
+    );
+}
+
+#[test]
+fn decomposed_hangul_is_composed_hangul() {
+    for (text, _, _) in KOREAN {
+        let decomposed: String = text.nfd().collect();
+        assert_eq!(analyze(&decomposed), analyze(text), "{text} in NFD");
+        assert_eq!(
+            analyze_query(&decomposed),
+            analyze_query(text),
+            "{text} in NFD"
+        );
+    }
+    let jamo = "\u{1107}\u{1169}\u{1100}\u{1169}\u{1109}\u{1165}";
+    assert_eq!(analyze(jamo), analyze("보고서"), "conjoining jamo");
+}
