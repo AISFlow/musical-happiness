@@ -1,0 +1,347 @@
+//! The automations of a board through the API: its admins make, turn off and on,
+//! change, try and delete rules; a rule runs on a write of a card, in the write, and
+//! what it does is answered with the write and told to whoever holds the board, as the
+//! rule's doing; it pauses once its owner may no longer manage the board.
+
+use fvoci_model::{Container, ContainerMember, ContainerRole};
+use serde_json::{Value, json};
+
+use crate::board_broadcasts::WorkspaceSocket;
+use crate::board_forms::select;
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::mcp::{agent_of, called, refused};
+
+/// A board of the first user, who administers it, with a status, a kind and an owner.
+pub(crate) struct Fixture {
+    pub(crate) ts: TestServer,
+    pub(crate) board: Container,
+}
+
+impl Fixture {
+    pub(crate) fn rules(&self) -> String {
+        format!("{TEST_WS}/boards/{}/automations", self.board.id)
+    }
+
+    pub(crate) fn rule(&self, rule: &Value) -> String {
+        format!("{}/{}", self.rules(), rule["id"].as_str().expect("an id"))
+    }
+
+    pub(crate) async fn card(&self, client: &Client, title: &str, properties: Value) -> Value {
+        client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards", self.board.id),
+                &json!({"title": title, "properties": properties}),
+            )
+            .await
+            .created_json()
+    }
+}
+
+pub(crate) async fn fixture() -> Fixture {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let board: Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "open",
+                "title": "Work",
+                "cardProperties": [
+                    select("status", &["todo", "doing", "done"]),
+                    select("kind", &["bug", "idea"]),
+                    {"id": "owner", "name": "Owner", "type": "person", "options": []},
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    Fixture { ts, board }
+}
+
+/// A rule that moves a card to `doing` when it becomes a bug, and says so.
+pub(crate) fn triage() -> Value {
+    json!({
+        "name": "Triage",
+        "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+        "actions": [
+            {"type": "moveToColumn", "propertyId": "status", "optionId": "doing"},
+            {"type": "addComment", "text": "Triaged."},
+        ],
+    })
+}
+
+async fn set_role(ts: &TestServer, board_id: &str, user_id: &str, role: ContainerRole) {
+    ts.app
+        .store()
+        .save_member(&ContainerMember::new(board_id, user_id, role))
+        .await
+        .expect("the role is stored");
+}
+
+#[tokio::test]
+async fn an_admin_makes_turns_off_and_on_changes_and_deletes_a_rule() {
+    let f = fixture().await;
+    let me = f.ts.client.me().await;
+    let rule: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    assert_eq!(rule["enabled"], json!(true), "on unless told");
+    assert_eq!(
+        rule["ownerId"],
+        json!(me.id),
+        "runs with its maker's rights"
+    );
+    assert_eq!(rule["conditions"], json!([]));
+    assert_eq!(rule["timeZone"], json!("auto"));
+    assert_eq!(rule.get("paused"), None);
+    let listed: Vec<Value> = f.ts.client.get(&f.rules()).await.ok_json();
+    assert_eq!(listed, std::slice::from_ref(&rule));
+
+    let off: Value =
+        f.ts.client
+            .post_empty(&format!("{}/disable", f.rule(&rule)))
+            .await
+            .ok_json();
+    assert_eq!(off["enabled"], json!(false));
+    let on: Value =
+        f.ts.client
+            .post_empty(&format!("{}/enable", f.rule(&rule)))
+            .await
+            .ok_json();
+    assert_eq!(on["enabled"], json!(true));
+    let renamed: Value =
+        f.ts.client
+            .patch(&f.rule(&rule), &json!({"name": "Bugs first"}))
+            .await
+            .ok_json();
+    assert_eq!(renamed["name"], json!("Bugs first"));
+    assert_eq!(renamed["actions"], rule["actions"], "the rest is kept");
+
+    let runs: Vec<Value> =
+        f.ts.client
+            .get(&format!("{}/runs", f.rule(&rule)))
+            .await
+            .ok_json();
+    assert_eq!(runs, Vec::<Value>::new());
+    f.ts.client.delete(&f.rule(&rule)).await.check_no_content();
+    f.ts.client.delete(&f.rule(&rule)).await.check_not_found();
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn only_the_admins_of_the_board_manage_its_rules() {
+    let f = fixture().await;
+    let rule: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    f.ts.client2
+        .post(
+            &format!("{TEST_WS}/containers/{}/join", f.board.id),
+            &json!({}),
+        )
+        .await
+        .check_ok();
+    let editor = &f.ts.client2;
+    editor.get(&f.rules()).await.check_forbidden();
+    editor.post(&f.rules(), &triage()).await.check_forbidden();
+    editor
+        .post_empty(&format!("{}/disable", f.rule(&rule)))
+        .await
+        .check_forbidden();
+    editor.delete(&f.rule(&rule)).await.check_forbidden();
+    let card = f.card(editor, "Mine", json!({})).await;
+    editor
+        .post(
+            &format!("{}/dry-run", f.rules()),
+            &json!({"cardId": card["id"]}),
+        )
+        .await
+        .check_forbidden();
+    f.ts.anonymous().get(&f.rules()).await.check_unauthorized();
+    let none = format!("{TEST_WS}/boards/{}/automations", fvoci_model::new_id());
+    f.ts.client.get(&none).await.check_not_found();
+    let mut wrong = triage();
+    wrong["actions"][0]["optionId"] = json!("nowhere");
+    let refused = f.ts.client.post(&f.rules(), &wrong).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/actions/0/optionId"]);
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_rule_runs_in_the_write_and_what_it_does_is_answered_and_told() {
+    let f = fixture().await;
+    let rule: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    let me = f.ts.client.me().await;
+    let mut socket =
+        WorkspaceSocket::subscribe(&f.ts, &f.ts.client, TEST_WORKSPACE_ID, &me.id).await;
+    let card = f
+        .card(&f.ts.client, "Crash", json!({"status": "todo"}))
+        .await;
+    socket.drain().await;
+    let card_id = card["id"].as_str().expect("an id");
+
+    let patched: Value =
+        f.ts.client
+            .patch(
+                &format!("{TEST_WS}/cards/{card_id}"),
+                &json!({"updatedProperties": {"kind": "bug"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(patched["properties"]["status"], json!("doing"), "{patched}");
+    let told = socket.drain().await;
+    let comment = told
+        .iter()
+        .find(|message| {
+            message["type"] == json!("blockChanged") && message["block"]["type"] == json!("comment")
+        })
+        .unwrap_or_else(|| panic!("the rule's comment is told: {told:?}"));
+    assert_eq!(comment["block"]["parentId"], json!(card_id));
+    assert_eq!(
+        comment["block"]["fields"]["automation"],
+        json!({"id": rule["id"], "name": "Triage"})
+    );
+    let moved = told.iter().any(|message| {
+        message["block"]["id"] == json!(card_id)
+            && message["block"]["fields"]["properties"]["status"] == json!("doing")
+    });
+    assert!(moved, "the card is told as the rule left it: {told:?}");
+
+    let activity: Value =
+        f.ts.client
+            .get(&format!("{TEST_WS}/cards/{card_id}/activity"))
+            .await
+            .ok_json();
+    let by_rule = activity["events"]
+        .as_array()
+        .or_else(|| activity.as_array())
+        .expect("events")
+        .iter()
+        .find(|event| event["automation"]["name"] == json!("Triage"))
+        .cloned()
+        .unwrap_or_else(|| panic!("the rule is the doer: {activity}"));
+    assert_eq!(by_rule.get("actorId"), Some(&Value::Null), "{by_rule}");
+
+    let runs: Vec<Value> =
+        f.ts.client
+            .get(&format!("{}/runs", f.rule(&rule)))
+            .await
+            .ok_json();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["outcome"], json!("applied"));
+    assert_eq!(runs[0]["cardId"], json!(card_id));
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_rule_pauses_once_its_owner_may_no_longer_manage_the_board() {
+    let f = fixture().await;
+    let second = f.ts.client2.me().await;
+    set_role(&f.ts, &f.board.id, &second.id, ContainerRole::Admin).await;
+    let rule: Value =
+        f.ts.client2
+            .post(&f.rules(), &triage())
+            .await
+            .created_json();
+    assert_eq!(rule["ownerId"], json!(second.id));
+    set_role(&f.ts, &f.board.id, &second.id, ContainerRole::Editor).await;
+    let card = f
+        .card(&f.ts.client, "Crash", json!({"status": "todo"}))
+        .await;
+    let patched: Value =
+        f.ts.client
+            .patch(
+                &format!("{TEST_WS}/cards/{}", card["id"].as_str().expect("an id")),
+                &json!({"updatedProperties": {"kind": "bug"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(
+        patched["properties"]["status"],
+        json!("todo"),
+        "nothing ran"
+    );
+    let listed: Vec<Value> = f.ts.client.get(&f.rules()).await.ok_json();
+    assert_eq!(listed[0]["paused"], json!("ownerLostAccess"), "{listed:?}");
+    let saved: Value =
+        f.ts.client
+            .post_empty(&format!("{}/enable", f.rule(&rule)))
+            .await
+            .ok_json();
+    assert_eq!(
+        saved.get("paused"),
+        None,
+        "who turns it on owns it: {saved}"
+    );
+    assert_ne!(saved["ownerId"], json!(second.id));
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn a_dry_run_writes_nothing_and_reads_no_card_of_another_board() {
+    let f = fixture().await;
+    let rule: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    let card = f
+        .card(&f.ts.client, "Crash", json!({"status": "todo"}))
+        .await;
+    let dry: Value =
+        f.ts.client
+            .post(
+                &format!("{}/dry-run", f.rules()),
+                &json!({"cardId": card["id"], "properties": {"kind": "bug"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(dry["rules"][0]["automationId"], rule["id"]);
+    assert_eq!(dry["rules"][0]["verdict"], json!("fires"), "{dry}");
+    assert_eq!(dry["rules"][0]["effects"].as_array().map(Vec::len), Some(2));
+    let read: Value =
+        f.ts.client
+            .get(&format!(
+                "{TEST_WS}/cards/{}",
+                card["id"].as_str().expect("an id")
+            ))
+            .await
+            .ok_json();
+    assert_eq!(
+        read["properties"]["status"],
+        json!("todo"),
+        "nothing written"
+    );
+    let other =
+        f.ts.create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+            .await;
+    let theirs =
+        f.ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards", other.id),
+                &json!({"title": "Elsewhere"}),
+            )
+            .await
+            .created_json::<Value>();
+    f.ts.client
+        .post(
+            &format!("{}/dry-run", f.rules()),
+            &json!({"cardId": theirs["id"]}),
+        )
+        .await
+        .check_not_found();
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn an_agent_lists_the_rules_and_turns_one_off_for_an_admin() {
+    let f = fixture().await;
+    let rule: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    let reader = agent_of(&f.ts, &f.ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let writer = agent_of(&f.ts, &f.ts.client, "write", &[TEST_WORKSPACE_ID]).await;
+    let on_board = json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": f.board.id});
+    let listed = called(&reader, "list_automations", &on_board).await;
+    assert_eq!(listed["automations"][0]["id"], rule["id"], "{listed}");
+    let off = json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": f.board.id,
+                     "automationId": rule["id"], "enabled": false});
+    let turned = called(&writer, "set_automation_enabled", &off).await;
+    assert_eq!(turned["automation"]["enabled"], json!(false), "{turned}");
+    let someone = agent_of(&f.ts, &f.ts.client2, "write", &[TEST_WORKSPACE_ID]).await;
+    let problem = refused(&someone, "list_automations", &on_board).await;
+    assert_eq!(problem["status"], 403, "{problem}");
+    f.ts.teardown().await;
+}

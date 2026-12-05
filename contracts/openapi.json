@@ -927,9 +927,12 @@
               }
             },
             "required": [
+              "actions",
+              "conditions",
+              "enabled",
               "name",
-              "trigger",
-              "actions"
+              "timeZone",
+              "trigger"
             ],
             "type": "object"
           },
@@ -1562,9 +1565,12 @@
           }
         },
         "required": [
+          "actions",
+          "conditions",
+          "enabled",
           "name",
-          "trigger",
-          "actions"
+          "timeZone",
+          "trigger"
         ],
         "type": "object"
       },
@@ -7433,6 +7439,56 @@
         "required": [
           "name",
           "scope"
+        ],
+        "type": "object"
+      },
+      "NewAutomation": {
+        "description": "A rule of a board to make, as `AutomationSettings` says it, with what may be left\nout.",
+        "properties": {
+          "actions": {
+            "description": "What it does, in order: 1 to 10.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "type": "array"
+          },
+          "conditions": {
+            "description": "What the card must be, all of it: at most 10. Left out, nothing.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Whether the rule runs; `true` if left out.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "What the rule is called: 1 to 100 characters, not blank.",
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AutomationTrigger",
+            "description": "What fires it."
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "actions"
         ],
         "type": "object"
       },
@@ -25556,7 +25612,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AutomationSettings"
+                "$ref": "#/components/schemas/NewAutomation"
               }
             }
           },

@@ -1,0 +1,82 @@
+//! What the tests of the automations of boards ask of the store beyond what a server
+//! asks: what the rules cost a write.
+
+use fvoci_model::{BlockPatch, JsonMap, PropertyChanges};
+
+use crate::Store;
+use crate::blocks;
+use crate::board_automations::{self, rows};
+use crate::body_versions::BodyWrite;
+use crate::db::Scope;
+use crate::error::StoreError;
+use crate::notification_noting::Telling;
+
+/// How many times the table of rules was read in the transaction so far: by a
+/// sequential scan, and by an index.
+async fn scans_of_rules(scope: &mut Scope<'_>) -> Result<(i64, i64), StoreError> {
+    let sql = scope.sql_unchecked(
+        "SELECT COALESCE(sum(seq_scan), 0)::bigint, COALESCE(sum(idx_scan), 0)::bigint \
+         FROM pg_stat_xact_user_tables WHERE relname = 'board_automations'",
+    );
+    match scope.fetch_optional(sql).await? {
+        Some(row) => Ok((row.int(0)?, row.int(1)?)),
+        None => Ok((0, 0)),
+    }
+}
+
+impl Store {
+    /// Sets `values` among the values of the card `card_id` as a person's write does,
+    /// settling the rules of its board, and answers how many times that read the table
+    /// of rules, by a sequential scan and by an index, as PostgreSQL counted them in the
+    /// transaction (`pg_stat_xact_user_tables`).
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn rule_scans_of_a_write(
+        &self,
+        card_id: &str,
+        values: &JsonMap,
+        user_id: &str,
+    ) -> Result<(i64, i64), StoreError> {
+        let patch = BlockPatch {
+            property_changes: PropertyChanges {
+                updated: values.clone(),
+                ..PropertyChanges::default()
+            },
+            ..BlockPatch::default()
+        };
+        self.transaction(async |scope| {
+            let (seq, idx) = scans_of_rules(scope).await?;
+            blocks::patch_block(
+                scope,
+                card_id,
+                &patch,
+                user_id,
+                BodyWrite::Whole,
+                Telling::of(scope),
+            )
+            .await?;
+            board_automations::settle_written(scope, &mut []).await?;
+            let (seq_after, idx_after) = scans_of_rules(scope).await?;
+            Ok((seq_after - seq, idx_after - idx))
+        })
+        .await
+    }
+
+    /// The plan PostgreSQL makes of the one query of rules a write asks, where it is not
+    /// to scan the table whole (`enable_seqscan` off): the lines of its `EXPLAIN`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn plan_of_the_rules_query(&self, board_id: &str) -> Result<Vec<String>, StoreError> {
+        self.transaction(async |scope| {
+            let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
+            scope.execute(off).await?;
+            let sql = rows::rules_running_sql(scope, "EXPLAIN ", board_id);
+            scope.all(sql).await
+        })
+        .await
+    }
+}

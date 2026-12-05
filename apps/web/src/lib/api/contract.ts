@@ -9708,16 +9708,16 @@ export interface components {
             /** @description What it does, in order; at least one. */
             actions: components["schemas"]["AutomationAction"][];
             /** @description What the card must be, all of it. Left out, nothing. */
-            conditions?: components["schemas"]["AutomationCondition"][];
+            conditions: components["schemas"]["AutomationCondition"][];
             /** @description Whether the rule runs. Left out when it is made, true. */
-            enabled?: boolean;
+            enabled: boolean;
             /** @description What the rule is called; not blank. */
             name: string;
             /**
              * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
              *     or `auto` (UTC). Left out, `auto`.
              */
-            timeZone?: string;
+            timeZone: string;
             /** @description What fires it. */
             trigger: components["schemas"]["AutomationTrigger"];
         } & {
@@ -9922,16 +9922,16 @@ export interface components {
             /** @description What it does, in order; at least one. */
             actions: components["schemas"]["AutomationAction"][];
             /** @description What the card must be, all of it. Left out, nothing. */
-            conditions?: components["schemas"]["AutomationCondition"][];
+            conditions: components["schemas"]["AutomationCondition"][];
             /** @description Whether the rule runs. Left out when it is made, true. */
-            enabled?: boolean;
+            enabled: boolean;
             /** @description What the rule is called; not blank. */
             name: string;
             /**
              * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
              *     or `auto` (UTC). Left out, `auto`.
              */
-            timeZone?: string;
+            timeZone: string;
             /** @description What fires it. */
             trigger: components["schemas"]["AutomationTrigger"];
         };
@@ -13035,6 +13035,27 @@ export interface components {
              *     says.
              */
             workspaceIds?: string[];
+        };
+        /**
+         * @description A rule of a board to make, as `AutomationSettings` says it, with what may be left
+         *     out.
+         */
+        NewAutomation: {
+            /** @description What it does, in order: 1 to 10. */
+            actions: components["schemas"]["AutomationAction"][];
+            /** @description What the card must be, all of it: at most 10. Left out, nothing. */
+            conditions?: components["schemas"]["AutomationCondition"][] | null;
+            /** @description Whether the rule runs; `true` if left out. */
+            enabled?: boolean | null;
+            /** @description What the rule is called: 1 to 100 characters, not blank. */
+            name: string;
+            /**
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
+             *     or `auto` (UTC). Left out, `auto`.
+             */
+            timeZone?: string | null;
+            /** @description What fires it. */
+            trigger: components["schemas"]["AutomationTrigger"];
         };
         /** @description A board to make. */
         NewBoard: {
@@ -22976,7 +22997,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AutomationSettings"];
+                "application/json": components["schemas"]["NewAutomation"];
             };
         };
         responses: {

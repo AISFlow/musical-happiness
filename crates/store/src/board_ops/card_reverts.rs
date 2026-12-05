@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::{blocks_in_order, lock_live_board};
 use crate::blocks::{self, patch_block, patch_block_naming};
+use crate::board_automations;
 use crate::body_versions::BodyWrite;
 use crate::card_recurrence::{moves_off_chain, repeats_on};
 use crate::card_room;
@@ -119,9 +120,13 @@ impl Store {
                 .map(|item| item.card_id.clone())
                 .collect();
             reverted.cards = blocks_in_order(scope, board_id, &ids).await?;
+            // What the rules of the board change of the cards set back is read into them;
+            // the comments they make, and the next cards, are told with the cards renumbered.
+            let automated = board_automations::settle_written(scope, &mut reverted.cards).await?;
             reverted.made_next_ids = next_cards_made(&live, &reverted.cards);
             reverted.renumbered =
                 card_room::take_renumbered(scope, ids.iter().map(String::as_str)).await?;
+            reverted.renumbered.extend(automated);
             Ok(reverted)
         })
         .await

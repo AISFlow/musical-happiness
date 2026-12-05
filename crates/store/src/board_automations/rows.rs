@@ -6,7 +6,7 @@ use fvoci_model::{
 };
 use serde::de::DeserializeOwned;
 
-use crate::db::{Id, OptId, Param, Row, Scope, Time};
+use crate::db::{Id, OptId, Param, Row, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// The columns of a rule as [`automation_of`] reads them.
@@ -103,10 +103,21 @@ pub(super) async fn rules_running(
     scope: &mut Scope<'_>,
     board_id: &str,
 ) -> Result<Vec<Row>, StoreError> {
-    let mut sql = scope.sql(["SELECT ", RULE_COLUMNS, " FROM board_automations WHERE "]);
+    let sql = rules_running_sql(scope, "", board_id);
+    scope.fetch_all(sql).await
+}
+
+/// The query of [`rules_running`], after `prefix` (`EXPLAIN ` for the test of its plan).
+pub(crate) fn rules_running_sql(scope: &Scope<'_>, prefix: &'static str, board_id: &str) -> Sql {
+    let mut sql = scope.sql([
+        prefix,
+        "SELECT ",
+        RULE_COLUMNS,
+        " FROM board_automations WHERE ",
+    ]);
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL ORDER BY created_at, id");
-    scope.fetch_all(sql).await
+    sql
 }
 
 /// Stores a new rule of the board `board_id`, made by `owner_id` and run with their

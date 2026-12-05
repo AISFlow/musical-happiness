@@ -43,6 +43,7 @@ mod cross_workspace_copy;
 mod diaries;
 mod doomed;
 mod download;
+mod due_automations;
 mod due_reminders;
 mod email_change;
 mod export;

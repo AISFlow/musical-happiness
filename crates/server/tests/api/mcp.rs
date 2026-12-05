@@ -20,7 +20,7 @@ use crate::workspaces::another_organization;
 const MCP: &str = "/mcp";
 
 /// The tools that write.
-const WRITES: [&str; 7] = [
+const WRITES: [&str; 8] = [
     "save_card",
     "save_cards",
     "save_page_or_unit",
@@ -28,6 +28,7 @@ const WRITES: [&str; 7] = [
     "save_time_entry",
     "delete_time_entry",
     "record_unit_review",
+    "set_automation_enabled",
 ];
 
 /// Sends one JSON-RPC message to the server as `client`.
@@ -272,7 +273,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 14, "{read:?}");
+    assert_eq!(read.len(), 15, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -280,7 +281,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 21, "{written:?}");
+    assert_eq!(written.len(), 23, "{written:?}");
     assert!(
         WRITES
             .iter()
@@ -743,6 +744,15 @@ fn calls_on_a_diary(
         (
             "list_activity",
             json!({"workspaceId": own, "cardId": entry_id}),
+        ),
+        (
+            "list_automations",
+            json!({"workspaceId": own, "boardId": diary_id}),
+        ),
+        (
+            "set_automation_enabled",
+            json!({"workspaceId": own, "boardId": diary_id, "automationId": entry_id,
+                   "enabled": false}),
         ),
         (
             "save_card",

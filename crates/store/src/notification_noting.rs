@@ -345,7 +345,8 @@ impl Noted<'_> {
             .push(&scope.same_organization(&[("s", "bo")]))
             .push(" JOIN users AS u ON u.id = s.user_id");
         self.push_noted(&mut sql, NotificationKind::Comment);
-        if !self.agent.is_some_and(|agent| agent.notify_self) {
+        // A rule's comment is nobody's: every watcher is told of it.
+        if !self.agent.is_some_and(|agent| agent.notify_self) && fvoci_model::is_id(self.writer) {
             sql.push_bind(" AND u.id <> ", Id(self.writer));
         }
         let named: Vec<&str> = mentioned

@@ -1,0 +1,55 @@
+//! The sweep of deadlines for the automations of boards: a job of the server, run with
+//! its reminders of deadlines, that fires the rules of `dueReached` in every
+//! organization and tells of what they changed. Nothing that answers a request works
+//! through it.
+
+use fvoci_store::DueFired;
+
+use super::App;
+use super::changes::Changes;
+use crate::auth::now_millis;
+use crate::error::AppError;
+
+/// How long the sweep of deadlines keeps which deadlines a rule fired on: past the days
+/// it reads, a deadline is not read again.
+const DUE_FIRED_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+impl App {
+    /// Fires the rules of `dueReached` on the deadlines reached at `now`, in every
+    /// organization, and tells of what they changed. Forgets first which deadlines
+    /// rules fired on more than 30 days ago. Returns how many cards the rules changed.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the server lock is not held or the deadlines cannot be read.
+    pub async fn fire_due_automations(&self, now: i64) -> Result<usize, AppError> {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "scheduled automations of deadlines, of every organization"
+        )]
+        let app = self.housekeeping();
+        app.require_server_lock()?;
+        app.store()
+            .forget_due_automations_fired(now.saturating_sub(DUE_FIRED_KEPT_MILLIS))
+            .await?;
+        let fired = app.store().fire_due_automations(now).await?;
+        let count = fired.len();
+        for DueFired {
+            workspace_id,
+            blocks,
+        } in fired
+        {
+            self.tell(Changes::in_workspace(&workspace_id).changed(blocks));
+        }
+        Ok(count)
+    }
+
+    /// [`App::fire_due_automations`] as the upkeep of deadlines runs it, now.
+    pub(super) async fn fire_due_automations_upkeep(&self) {
+        match self.fire_due_automations(now_millis()).await {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "automations of deadlines changed cards"),
+            Err(error) => tracing::error!(%error, "unable to run the automations of deadlines"),
+        }
+    }
+}

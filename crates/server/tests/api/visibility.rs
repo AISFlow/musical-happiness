@@ -328,6 +328,51 @@ fn board_cases() -> Vec<Case> {
             |h, i| format!("{TEST_WS}/containers/{}/public-link", h.board[i]),
             |_, _| json!({"enabled": false}),
         ),
+        // Its automations: the rules, one of them (a card stands for a rule nobody
+        // sees), and a dry run.
+        case(
+            Method::GET,
+            |h, i| format!("{TEST_WS}/boards/{}/automations", h.board[i]),
+            no_body,
+        ),
+        case(
+            Method::POST,
+            |h, i| format!("{TEST_WS}/boards/{}/automations", h.board[i]),
+            |_, _| {
+                json!({"name": "x", "trigger": {"type": "commentAdded"},
+                          "actions": [{"type": "addComment", "text": "x"}]})
+            },
+        ),
+        case(
+            Method::POST,
+            |h, i| format!("{TEST_WS}/boards/{}/automations/dry-run", h.board[i]),
+            |h, i| json!({"cardId": h.card[i]}),
+        ),
+        case(
+            Method::PATCH,
+            |h, i| format!("{TEST_WS}/boards/{}/automations/{}", h.board[i], h.card[i]),
+            |_, _| json!({"name": "x"}),
+        ),
+        case(
+            Method::POST,
+            |h, i| {
+                format!(
+                    "{TEST_WS}/boards/{}/automations/{}/disable",
+                    h.board[i], h.card[i]
+                )
+            },
+            no_body,
+        ),
+        case(
+            Method::GET,
+            |h, i| {
+                format!(
+                    "{TEST_WS}/boards/{}/automations/{}/runs",
+                    h.board[i], h.card[i]
+                )
+            },
+            no_body,
+        ),
     ]
 }
 
@@ -682,6 +727,12 @@ fn mixed_card_cases() -> Vec<Case> {
             Method::PUT,
             |h, i| reaction_to(&h.own_board, &h.card[i]),
             no_body,
+        ),
+        // A hidden card tried by the rules of the asker's own board.
+        case(
+            Method::POST,
+            |h, _| format!("{TEST_WS}/boards/{}/automations/dry-run", h.own_board),
+            |h, i| json!({"cardId": h.card[i]}),
         ),
         case(
             Method::POST,

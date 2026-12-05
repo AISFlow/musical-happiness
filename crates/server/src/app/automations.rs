@@ -1,7 +1,7 @@
 //! The automations of boards: what a board's admins set ([`App::create_board_automation`]
-//! and the rest), who may run a rule ([`may_run`], the gate the store asks each time a
-//! rule fires), and the sweep of deadlines that fires the rules of `dueReached`
-//! ([`App::fire_due_automations`]).
+//! and the rest), and who may run a rule ([`may_run`], the gate the store asks each time
+//! a rule fires). The sweep of deadlines that fires the rules of `dueReached` is a job of
+//! its own (`due_automations.rs`).
 //!
 //! The rules run in the store, in the transaction of each write of a card; what they
 //! change is answered and told with the write's own changes.
@@ -10,11 +10,9 @@ use fvoci_model::{
     Automation, AutomationDryRun, AutomationDryRunRequest, AutomationPatch, AutomationRun,
     AutomationSettings, new_id,
 };
-use fvoci_store::{DueFired, OwnerStanding};
+use fvoci_store::OwnerStanding;
 
 use super::App;
-use super::changes::Changes;
-use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 use crate::permissions::{self, Actor, ContainerFacts, ContainerPermission, ContainerScope};
 
@@ -23,10 +21,6 @@ const AUTOMATION: &str = "automation";
 
 /// How many runs of a rule its log answers with: all it keeps.
 const RUNS_ANSWERED: i64 = fvoci_model::AUTOMATION_RUNS_KEPT;
-
-/// How long the sweep of deadlines keeps which deadlines a rule fired on: past the two
-/// days it reads, a deadline is not read again.
-const DUE_FIRED_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Whether the owner of a rule may run it, as they stand where it runs now: one who may
 /// manage the automations of the board, which its admins do (who may share it), and
@@ -141,43 +135,5 @@ impl App {
             .dry_run_board_automations(board_id, request)
             .await
             .or_missing("card")
-    }
-
-    /// Fires the rules of `dueReached` on the deadlines reached at `now`, in every
-    /// organization, and tells of what they changed. Forgets first which deadlines
-    /// rules fired on more than 30 days ago. Returns how many cards the rules changed.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the server lock is not held or the deadlines cannot be read.
-    pub async fn fire_due_automations(&self, now: i64) -> Result<usize, AppError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "scheduled automations of deadlines, of every organization"
-        )]
-        let app = self.housekeeping();
-        app.require_server_lock()?;
-        app.store()
-            .forget_due_automations_fired(now.saturating_sub(DUE_FIRED_KEPT_MILLIS))
-            .await?;
-        let fired = app.store().fire_due_automations(now).await?;
-        let count = fired.len();
-        for DueFired {
-            workspace_id,
-            blocks,
-        } in fired
-        {
-            self.tell(Changes::in_workspace(&workspace_id).changed(blocks));
-        }
-        Ok(count)
-    }
-
-    /// [`App::fire_due_automations`] as the upkeep of deadlines runs it, now.
-    pub(super) async fn fire_due_automations_upkeep(&self) {
-        match self.fire_due_automations(now_millis()).await {
-            Ok(0) => {}
-            Ok(count) => tracing::info!(count, "automations of deadlines changed cards"),
-            Err(error) => tracing::error!(%error, "unable to run the automations of deadlines"),
-        }
     }
 }

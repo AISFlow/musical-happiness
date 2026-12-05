@@ -6,6 +6,7 @@
     reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
 )]
 
+mod automations;
 mod batch_last_comments;
 mod block_insert;
 mod common;

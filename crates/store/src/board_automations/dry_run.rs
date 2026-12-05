@@ -8,7 +8,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use super::owner::standing;
+use super::owner::{all_people_of, standing};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
@@ -89,6 +89,17 @@ impl Store {
                         Err(PlanRefusal::Stale) => DryRunVerdict::Paused,
                         Err(PlanRefusal::CompletesRepeating) => DryRunVerdict::CompletesRepeating,
                         Ok(_) if settings.actions.len() > budget => DryRunVerdict::ActionCap,
+                        // Whom it would give the card to left the workspace: it would pause.
+                        Ok(_)
+                            if !all_people_of(
+                                scope,
+                                &board.workspace_id,
+                                &settings.users_given_cards(),
+                            )
+                            .await? =>
+                        {
+                            DryRunVerdict::Paused
+                        }
                         Ok(plan) => {
                             budget -= settings.actions.len();
                             current = with_values(&current, &plan.values);

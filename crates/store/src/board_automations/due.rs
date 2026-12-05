@@ -2,11 +2,12 @@
 //! reminders of deadlines, every quarter of an hour.
 //!
 //! It reads the boards that have such a rule that runs (by a partial index of the
-//! rules), and on each the cards whose deadline is of the last two days, or of
-//! tomorrow in UTC, which is today east of it, and is not done (by the board's index of
-//! deadlines), leaving out those every such rule fired on already. Each card is settled
-//! in a transaction of its own: a rule takes a deadline once it is reached in the
-//! rule's zone, and once (`board_automation_due_fired`).
+//! rules), and on each at most 500 cards whose deadline is of the last three days, is
+//! reached in the zone of one of the rules, and is not done (by the board's index of
+//! deadlines), leaving out those every such rule took already. Each card is settled in
+//! a transaction of its own: a rule takes a deadline once it is reached in the rule's
+//! zone, once (`board_automation_due_fired`), whether the card is then as its
+//! conditions ask or not, so that a card is not asked of again.
 
 use std::str::FromStr as _;
 
@@ -85,20 +86,42 @@ impl Store {
     }
 }
 
+/// The most cards of a board one sweep asks the rules of, the earliest deadlines first;
+/// the others wait for the next sweep.
+const CARDS_PER_SWEEP: i64 = 500;
+
+/// The latest day it is at `now` in the zones of the rules of `dueReached` that run on
+/// the board `board_id`: no deadline of a later day is reached for any of them.
+async fn latest_day(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    now: i64,
+) -> Result<Option<String>, StoreError> {
+    let mut sql = scope.sql("SELECT DISTINCT time_zone FROM board_automations WHERE ");
+    sql.push_bind("container_id = ", Id(board_id))
+        .push(" AND enabled AND paused_reason IS NULL AND trigger ->> 'type' = 'dueReached'");
+    let zones: Vec<String> = scope.all(sql).await?;
+    Ok(zones
+        .iter()
+        .filter_map(|zone| day_at(now, &TimeZone::from_str(zone).unwrap_or_default()))
+        .max())
+}
+
 /// The cards of the board `board_id` whose deadline the sweep at `now` asks the rules
-/// of: of the last two days or of tomorrow in UTC, not done, and not taken yet by every
-/// rule of `dueReached` that runs on the board.
+/// of: not done, of the last three days, reached in the zone of one of its rules (its
+/// time came, or its day began), and not taken yet by every rule of `dueReached` that
+/// runs on the board; at most [`CARDS_PER_SWEEP`].
 async fn candidates(
     scope: &mut Scope<'_>,
     board_id: &str,
     now: i64,
 ) -> Result<Vec<Candidate>, StoreError> {
-    let (Some(from), Some(to)) = (
-        utc_date(now.saturating_sub(3 * DAY_MILLIS)),
-        utc_date(now.saturating_add(DAY_MILLIS)),
-    ) else {
+    let (Some(from), Some(today)) = (utc_date(now.saturating_sub(3 * DAY_MILLIS)), utc_date(now))
+    else {
         return Ok(Vec::new());
     };
+    let latest = latest_day(scope, board_id, now).await?.unwrap_or_default();
+    let to = latest.clone().max(today);
     let mut sql = scope.sql(
         "SELECT b.id, b.due_date, (extract(epoch FROM b.due_at) * 1000)::bigint, \
          c.workspace_id FROM blocks AS b JOIN containers AS c ON c.id = b.container_id \
@@ -110,15 +133,18 @@ async fn candidates(
             from,
         )
         .push_bind(" AND b.due_date <= ", to)
+        .push_bind(" AND (b.due_at <= ", Time(now))
+        .push_bind(" OR (b.due_at IS NULL AND b.due_date <= ", latest)
         .push(
-            " AND EXISTS (SELECT 1 FROM board_automations AS a \
+            ")) AND EXISTS (SELECT 1 FROM board_automations AS a \
              WHERE a.container_id = b.container_id AND a.enabled \
              AND a.paused_reason IS NULL AND a.trigger ->> 'type' = 'dueReached' \
              AND NOT EXISTS (SELECT 1 FROM board_automation_due_fired AS f \
              WHERE f.automation_id = a.id AND f.card_id = b.id AND f.due_key = \
              COALESCE(((extract(epoch FROM b.due_at) * 1000)::bigint)::text, b.due_date))) \
              ORDER BY b.due_date, b.id",
-        );
+        )
+        .push_bind(" LIMIT ", CARDS_PER_SWEEP);
     scope
         .fetch_all(sql)
         .await?

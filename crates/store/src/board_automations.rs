@@ -31,7 +31,7 @@ mod dry_run;
 mod due;
 mod engine;
 mod owner;
-mod rows;
+pub(crate) mod rows;
 
 pub use due::DueFired;
 pub(crate) use engine::{

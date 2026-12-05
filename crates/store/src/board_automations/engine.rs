@@ -213,7 +213,10 @@ pub(crate) async fn settle_written(
 }
 
 /// Settles what a write left unsettled before its transaction commits: written all the
-/// same, but answered by nobody, so its watchers hear of it when they read again.
+/// same, but answered by nobody, so its watchers hear of it when they read again. Every
+/// write a person makes settles its rules itself and tells what they did; under test, a
+/// write that leaves the rules something to change panics, so that a way of writing
+/// that does not is found.
 ///
 /// # Errors
 ///
@@ -221,13 +224,29 @@ pub(crate) async fn settle_written(
 pub(crate) async fn settle_left(scope: &mut Scope<'_>) -> Result<(), StoreError> {
     let settled = settle(scope).await?;
     if !settled.changed.is_empty() || !settled.made.is_empty() {
-        tracing::warn!(
-            changed = settled.changed.len(),
-            made = settled.made.len(),
-            "automations ran on a write that does not answer with what they changed"
-        );
+        untold(&settled);
     }
     Ok(())
+}
+
+/// What the rules changed on a write that does not tell of it, under test: a way of
+/// writing to settle the rules on.
+#[cfg(feature = "test-util")]
+fn untold(settled: &Settled) {
+    panic!(
+        "automations changed {:?} and made {:?} on a write that does not tell of it",
+        settled.changed, settled.made
+    );
+}
+
+/// What the rules changed on a write that does not tell of it: logged.
+#[cfg(not(feature = "test-util"))]
+fn untold(settled: &Settled) {
+    tracing::warn!(
+        changed = settled.changed.len(),
+        made = settled.made.len(),
+        "automations ran on a write that does not answer with what they changed"
+    );
 }
 
 /// The rules of a board that run, and the board, read once a settling.
@@ -304,12 +323,18 @@ impl Run {
                 }
                 continue;
             };
-            if !automation.settings.fires(fired_by, &after, &definitions) {
+            // A deadline is taken by the rule once it is reached, before its conditions
+            // are asked: a card not as they ask is not asked of again.
+            if let Happened::DueReached(due) = &event.happened
+                && (!automation
+                    .settings
+                    .trigger
+                    .fires_on(fired_by, &after, &definitions)
+                    || !due::claim(scope, self.now, &automation, &after.id, due).await?)
+            {
                 continue;
             }
-            if let Happened::DueReached(due) = &event.happened
-                && !due::claim(scope, self.now, &automation, &after.id, due).await?
-            {
+            if !automation.settings.fires(fired_by, &after, &definitions) {
                 continue;
             }
             if self.fire(scope, &board.board, &automation, &after).await? {

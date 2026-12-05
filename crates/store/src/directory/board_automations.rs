@@ -6,9 +6,9 @@ use crate::Store;
 use crate::error::StoreError;
 
 impl Store {
-    /// The boards, with their organizations, that have a rule of `dueReached` that runs:
-    /// boards out of the trash, of workspaces and organizations in use. Read by the
-    /// partial index of such rules.
+    /// The boards, with their organizations, that have a rule of `dueReached` that runs,
+    /// of workspaces and organizations in use (a board in the trash has no rules: they go
+    /// with its row, as its forms do). Read by the partial index of such rules.
     ///
     /// # Errors
     ///
@@ -28,7 +28,7 @@ impl Store {
                      JOIN workspaces AS t ON t.id = c.workspace_id \
                      JOIN organizations AS o ON o.id = t.org_id \
                      WHERE a.enabled AND a.paused_reason IS NULL \
-                     AND a.trigger ->> 'type' = 'dueReached' AND c.deleted_at IS NULL",
+                     AND a.trigger ->> 'type' = 'dueReached'",
                 );
                 sql.push(IN_USE).push(" ORDER BY a.org_id, a.container_id");
                 scope

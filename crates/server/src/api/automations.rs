@@ -12,6 +12,7 @@ use fvoci_model::{
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use super::contract::bodies::NewAutomation;
 use super::contract::params::{AutomationId, BoardId, MemberWorkspaceId};
 use super::contract::tag;
 use super::workspace::InWorkspace;
@@ -92,7 +93,7 @@ async fn handle_list_automations(
     operation_id = "createBoardAutomation",
     tag = tag::AUTOMATIONS,
     params(MemberWorkspaceId, BoardId),
-    request_body = AutomationSettings,
+    request_body = NewAutomation,
     responses((status = 201, description = "The rule.", body = Automation)),
 )]
 async fn handle_create_automation(

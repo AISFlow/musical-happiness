@@ -22,6 +22,8 @@ struct Named {
     view: String,
     /// An intake form of the founder's on the board, which takes no cards.
     form: String,
+    /// A rule of the founder's on the board.
+    automation: String,
     card: String,
     card_comment: String,
     /// An attachment of the founder's on the card.
@@ -254,6 +256,7 @@ impl Named {
             .replace("{boardId}", &self.board)
             .replace("{viewId}", &self.view)
             .replace("{formId}", &self.form)
+            .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
@@ -415,8 +418,14 @@ async fn share_token(founder: &Client, at: &str, container: &str) -> String {
     text(&sharing, "token")
 }
 
-/// A view of the board, and an intake form of it that takes no cards, by the founder.
-async fn view_and_form(founder: &Client, at: &str, board: &str, name: &str) -> (String, String) {
+/// A view of the board, an intake form of it that takes no cards, and a rule of it, by
+/// the founder.
+async fn view_form_and_rule(
+    founder: &Client,
+    at: &str,
+    board: &str,
+    name: &str,
+) -> (String, String, String) {
     let view = founder
         .post(
             &format!("{at}/boards/{board}/views"),
@@ -431,7 +440,19 @@ async fn view_and_form(founder: &Client, at: &str, board: &str, name: &str) -> (
         )
         .await
         .value();
-    (text(&view["view"], "id"), text(&form, "id"))
+    let rule = founder
+        .post(
+            &format!("{at}/boards/{board}/automations"),
+            &json!({"name": format!("{name} rule"), "trigger": {"type": "commentAdded"},
+                    "actions": [{"type": "addComment", "text": "Seen."}]}),
+        )
+        .await
+        .value();
+    (
+        text(&view["view"], "id"),
+        text(&form, "id"),
+        text(&rule, "id"),
+    )
 }
 
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
@@ -450,7 +471,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         .await
         .value();
     let board = text(&board, "id");
-    let (view, form) = view_and_form(&founder, &at, &board, name).await;
+    let (view, form, automation) = view_form_and_rule(&founder, &at, &board, name).await;
     let card = founder
         .post(
             &format!("{at}/boards/{board}/cards"),
@@ -500,6 +521,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         category: text(&categories[0], "id"),
         view,
         form,
+        automation,
         card: card_id,
         card_comment,
         attachment,
