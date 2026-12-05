@@ -6,11 +6,11 @@ use crate::xml::write::{D, Xml};
 mod round_trip;
 
 fn dav(local: &str) -> PropertyName {
-    PropertyName::read(DAV.to_owned(), local.to_owned())
+    PropertyName::read(DAV.into(), local.into())
 }
 
 fn name(namespace: &str, local: &str) -> PropertyName {
-    PropertyName::read(namespace.to_owned(), local.to_owned())
+    PropertyName::read(namespace.into(), local.into())
 }
 
 /// A request body as a client writes it, the prefix of `DAV:` declared on its root.

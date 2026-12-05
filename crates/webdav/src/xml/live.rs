@@ -2,6 +2,7 @@
 //! their values are written.
 
 use std::fmt;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -86,19 +87,21 @@ impl LiveName {
 
     /// The property's name, in WebDAV's namespace.
     pub fn name(self) -> &'static PropertyName {
-        static NAMES: [PropertyName; 11] = [
-            PropertyName::dav("creationdate"),
-            PropertyName::dav("displayname"),
-            PropertyName::dav("getcontentlength"),
-            PropertyName::dav("getcontenttype"),
-            PropertyName::dav("getetag"),
-            PropertyName::dav("getlastmodified"),
-            PropertyName::dav("lockdiscovery"),
-            PropertyName::dav("resourcetype"),
-            PropertyName::dav("supportedlock"),
-            PropertyName::dav("quota-available-bytes"),
-            PropertyName::dav("quota-used-bytes"),
-        ];
+        static NAMES: LazyLock<[PropertyName; 11]> = LazyLock::new(|| {
+            [
+                PropertyName::dav("creationdate"),
+                PropertyName::dav("displayname"),
+                PropertyName::dav("getcontentlength"),
+                PropertyName::dav("getcontenttype"),
+                PropertyName::dav("getetag"),
+                PropertyName::dav("getlastmodified"),
+                PropertyName::dav("lockdiscovery"),
+                PropertyName::dav("resourcetype"),
+                PropertyName::dav("supportedlock"),
+                PropertyName::dav("quota-available-bytes"),
+                PropertyName::dav("quota-used-bytes"),
+            ]
+        });
         let [
             created,
             display,
@@ -111,7 +114,7 @@ impl LiveName {
             supported,
             available,
             used,
-        ] = &NAMES;
+        ] = &*NAMES;
         match self {
             LiveName::CreationDate => created,
             LiveName::DisplayName => display,

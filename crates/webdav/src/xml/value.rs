@@ -2,8 +2,9 @@
 //! character data, kept and written again namespace-exact.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, LazyLock};
 
-use super::name::{PropertyName, XML};
+use super::name::{PropertyName, XML, XML_NAMESPACE};
 use super::read::Reader;
 use super::write::Xml;
 use super::{BodyError, MAX_PROPERTY_BYTES};
@@ -16,12 +17,17 @@ pub(crate) struct Element {
     pub(crate) children: Vec<Node>,
 }
 
-/// An attribute: its name, namespace-exact, and its normalized value.
+/// An attribute: its name, namespace-exact, and its normalized value. The value of an
+/// `xml:lang` is shared by every element that inherits it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attribute {
     pub(crate) name: PropertyName,
-    pub(crate) value: String,
+    pub(crate) value: Arc<str>,
 }
+
+/// `xml:lang`, the name a property is given its inherited language with.
+static XML_LANG: LazyLock<PropertyName> =
+    LazyLock::new(|| PropertyName::read(Arc::clone(&XML_NAMESPACE), Arc::from("lang")));
 
 /// A child of an element. Two texts never stand side by side, and none is empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,7 +56,7 @@ impl Property {
     /// [`MAX_PROPERTY_BYTES`].
     pub(crate) fn new(
         mut element: Element,
-        inherited_lang: Option<String>,
+        inherited_lang: Option<Arc<str>>,
     ) -> Result<Property, PropertyName> {
         let own_lang = element
             .attributes
@@ -58,16 +64,18 @@ impl Property {
             .any(|attribute| is_lang(&attribute.name));
         if let (false, Some(lang)) = (own_lang, inherited_lang) {
             element.attributes.push(Attribute {
-                name: PropertyName::read(XML.to_owned(), "lang".to_owned()),
+                name: XML_LANG.clone(),
                 value: lang,
             });
         }
         let mut xml = Xml::fragment();
         write_element(&mut xml, &element);
-        let bytes = xml.into_bytes();
+        let mut bytes = xml.into_bytes();
         if bytes.len() > MAX_PROPERTY_BYTES {
             return Err(element.name);
         }
+        // Kept as long as the property is: no more than its length.
+        bytes.shrink_to_fit();
         let xml = String::from_utf8(bytes).expect("XML written from strings is UTF-8");
         Ok(Property { element, xml })
     }
@@ -198,7 +206,7 @@ fn write_with(
             attribute_names
                 .iter()
                 .zip(&element.attributes)
-                .map(|(key, attribute)| (key.as_str(), attribute.value.as_str())),
+                .map(|(key, attribute)| (key.as_str(), &*attribute.value)),
         )
         .collect();
     if element.children.is_empty() {

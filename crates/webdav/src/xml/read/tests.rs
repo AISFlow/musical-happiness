@@ -102,8 +102,27 @@ fn what_quick_xml_lets_through_is_refused_here() {
         ("<x:a/>", "a prefix that is not declared"),
         (
             r#"<D:propfind xmlns:D="DAV:"><D:prop><bar:foo xmlns:bar=""/></D:prop></D:propfind>"#,
-            "a prefix that is not declared",
+            "a prefix declared to no namespace",
         ),
+        ("<a xmlns:p=''/>", "a prefix declared to no namespace"),
+        (
+            "<a xmlns:xml='urn:x'/>",
+            "a namespace declared against its rules",
+        ),
+        (
+            "<a xmlns:xmlns='urn:x'/>",
+            "a namespace declared against its rules",
+        ),
+        (
+            "<a xmlns:p='http://www.w3.org/XML/1998/namespace'/>",
+            "a namespace declared against its rules",
+        ),
+        (
+            "<a xmlns='http://www.w3.org/2000/xmlns/'/>",
+            "a namespace declared against its rules",
+        ),
+        ("<xmlns:a/>", "a prefix that is not declared"),
+        ("<a xmlns:p:q='urn:x'/>", "a name that is not a name of XML"),
         ("<a>&nope;</a>", "an entity that is not declared"),
         ("<a>&#1;</a>", "a character XML does not allow"),
         ("<a>\u{1}</a>", "a character XML does not allow"),
@@ -176,6 +195,30 @@ fn comments_instructions_and_data_sections_are_read_as_xml_reads_them() {
 }
 
 #[test]
+fn a_binding_ends_with_the_element_that_made_it() {
+    let body = "<p:a xmlns:p='urn:x' xmlns:xml='http://www.w3.org/XML/1998/namespace'>\
+        <p:b xmlns:p='urn:y' xmlns='urn:d'><c/><e xmlns=''/></p:b><p:f/><g/></p:a>";
+    let mut reader = Reader::new(body.as_bytes()).expect("small");
+    let root = reader.root().expect("a root");
+    let element = reader.element(root).expect("an element");
+    reader.finish().expect("nothing after");
+    let mut names = Vec::new();
+    let mut stack = vec![&element];
+    while let Some(element) = stack.pop() {
+        names.push(element.name.to_string());
+        for child in element.children.iter().rev() {
+            if let Node::Element(child) = child {
+                stack.push(child);
+            }
+        }
+    }
+    assert_eq!(
+        names,
+        ["{urn:x}a", "{urn:y}b", "{urn:d}c", "{}e", "{urn:x}f", "{}g"]
+    );
+}
+
+#[test]
 fn names_are_namespace_exact_and_xml_lang_is_inherited() {
     let body = r#"<r xml:lang="ko" xmlns="urn:default" xmlns:p="urn:p"><p:a p:x="1" y="2"><b xmlns="" xml:lang="en"/><c/></p:a></r>"#;
     let mut reader = Reader::new(body.as_bytes()).expect("small");
@@ -193,16 +236,12 @@ fn names_are_namespace_exact_and_xml_lang_is_inherited() {
         .iter()
         .map(|attribute| {
             let name = &attribute.name;
-            (
-                name.namespace(),
-                name.local_name(),
-                attribute.value.as_str(),
-            )
+            (name.namespace(), name.local_name(), &*attribute.value)
         })
         .collect();
     assert_eq!(attributes, [("urn:p", "x", "1"), ("", "y", "2")]);
     let b = reader.child().expect("read").expect("b");
-    assert_eq!(b.name, PropertyName::read(String::new(), "b".into()));
+    assert_eq!(b.name, PropertyName::read("".into(), "b".into()));
     reader.skip().expect("b is empty");
     let c = reader.child().expect("read").expect("c");
     assert_eq!(c.name.namespace(), "urn:default");
@@ -235,3 +274,5 @@ fn thousands_of_attributes_are_read_once_each() {
         "{refused:?}"
     );
 }
+
+mod memory;

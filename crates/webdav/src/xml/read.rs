@@ -1,22 +1,26 @@
-//! The one reader of request bodies: `quick-xml`'s `NsReader` over a bounded body, with
+//! The one reader of request bodies: `quick-xml`'s `Reader` over a bounded body, with
 //! what XML 1.0 and its namespaces require of a document and `quick-xml` leaves to its
-//! caller. Every parser of this crate reads its body through [`Reader::next`].
+//! caller. Every parser of this crate reads its body through [`Reader::next`], and what
+//! the values it gives hold is counted against [`MAX_HELD_BYTES`].
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use quick_xml::encoding::EncodingError;
-use quick_xml::escape::{resolve_predefined_entity, unescape};
+use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesDecl, BytesStart, Event};
-use quick_xml::name::{NamespaceResolver, ResolveResult};
-use quick_xml::{NsReader, XmlVersion};
+use quick_xml::name::{Prefix, PrefixDeclaration, QName};
+use quick_xml::{Reader as XmlReader, XmlVersion};
 
-use super::name::{self, PropertyName, XML};
+use super::name::{self, PropertyName};
+use super::scope::Scope;
 use super::value::{Attribute, Element, Node};
-use super::{BodyError, MAX_BODY_BYTES, MAX_DEPTH};
+use super::{BodyError, MAX_BODY_BYTES, MAX_DEPTH, MAX_HELD_BYTES};
 
 /// A request body being read.
 pub(crate) struct Reader<'a> {
-    inner: NsReader<&'a [u8]>,
+    inner: XmlReader<&'a [u8]>,
+    /// The namespaces and languages of the elements open.
+    scope: Scope,
     /// How many elements are open.
     depth: usize,
     /// Whether the root element was opened.
@@ -25,8 +29,8 @@ pub(crate) struct Reader<'a> {
     begun: bool,
     /// An empty element was given as its start, and its end comes next.
     empty: bool,
-    /// The `xml:lang` in scope at each open element (RFC 4918 §4.3 keeps it).
-    langs: Vec<Option<String>>,
+    /// The bytes the values read so far hold, at most [`MAX_HELD_BYTES`].
+    held: usize,
 }
 
 /// What a body holds, in order. Comments and processing instructions are passed over.
@@ -43,7 +47,7 @@ pub(crate) struct Start {
     pub(crate) name: PropertyName,
     pub(crate) attributes: Vec<Attribute>,
     /// The `xml:lang` in scope from the element's ancestors.
-    pub(crate) inherited_lang: Option<String>,
+    pub(crate) inherited_lang: Option<Arc<str>>,
 }
 
 impl<'a> Reader<'a> {
@@ -57,13 +61,30 @@ impl<'a> Reader<'a> {
             return Err(BodyError::TooLarge);
         }
         Ok(Reader {
-            inner: NsReader::from_reader(body),
+            inner: XmlReader::from_reader(body),
+            scope: Scope::default(),
             depth: 0,
             rooted: false,
             begun: false,
             empty: false,
-            langs: Vec::new(),
+            held: 0,
         })
+    }
+
+    /// Counts `bytes` more against what one body may hold once read: every name, text,
+    /// attribute, declaration and stored property it makes. A body that would hold more
+    /// is refused, however its bytes are spent.
+    ///
+    /// # Errors
+    ///
+    /// [`BodyError::TooMuchToHold`] past [`MAX_HELD_BYTES`].
+    pub(crate) fn hold(&mut self, bytes: usize) -> Result<(), BodyError> {
+        self.held = self.held.saturating_add(bytes);
+        if self.held > MAX_HELD_BYTES {
+            Err(BodyError::TooMuchToHold)
+        } else {
+            Ok(())
+        }
     }
 
     /// The next item of the body.
@@ -74,9 +95,7 @@ impl<'a> Reader<'a> {
         }
         loop {
             let begun = std::mem::replace(&mut self.begun, true);
-            let (resolved, event) = self.inner.read_resolved_event()?;
-            let namespace = namespace_of(&resolved);
-            match event {
+            match self.inner.read_event()? {
                 Event::Decl(declaration) if !begun => check_declaration(&declaration)?,
                 Event::Decl(_) => {
                     return Err(BodyError::NotWellFormed(
@@ -85,9 +104,9 @@ impl<'a> Reader<'a> {
                 }
                 Event::DocType(_) => return Err(BodyError::DocumentType),
                 Event::PI(_) | Event::Comment(_) => {}
-                Event::Start(start) => return self.open(namespace?, &start),
+                Event::Start(start) => return self.open(&start),
                 Event::Empty(start) => {
-                    let item = self.open(namespace?, &start)?;
+                    let item = self.open(&start)?;
                     self.empty = true;
                     return Ok(item);
                 }
@@ -125,7 +144,9 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn open(&mut self, namespace: String, start: &BytesStart<'_>) -> Result<Item, BodyError> {
+    /// Opens an element: its declarations come into scope first, then its name and
+    /// attributes resolve through them.
+    fn open(&mut self, start: &BytesStart<'_>) -> Result<Item, BodyError> {
         if self.depth == 0 {
             if self.rooted {
                 return Err(BodyError::NotWellFormed("a second root element"));
@@ -136,36 +157,67 @@ impl<'a> Reader<'a> {
         if self.depth > MAX_DEPTH {
             return Err(BodyError::TooDeep);
         }
-        let local = local_name(start, start.local_name().into_inner())?;
-        let attributes = attributes(self.inner.resolver(), start)?;
-        let inherited_lang = self.langs.last().cloned().flatten();
-        let own_lang = attributes
+        let written = Written::read(start)?;
+        let declared: usize = (written.declarations.iter())
+            .map(|(prefix, uri)| prefix.map_or(0, <[u8]>::len) + uri.len())
+            .sum();
+        let declarations = size_of::<Arc<str>>() * written.declarations.len() + declared;
+        let values: usize = written
+            .attributes
             .iter()
-            .find(|attribute| {
-                attribute.name.namespace() == XML && attribute.name.local_name() == "lang"
-            })
-            .map(|attribute| attribute.value.clone());
-        self.langs.push(own_lang.or_else(|| inherited_lang.clone()));
+            .map(|(_, value)| value.len())
+            .sum();
+        let attributes = size_of::<Attribute>() * written.attributes.len() + values;
+        self.hold(size_of::<Node>() + start.name().as_ref().len() + declarations + attributes)?;
+        let inherited_lang = self.scope.enter(&written.declarations(), written.lang())?;
+        let (local, prefix) = start.name().decompose();
+        let namespace = self.scope.element(prefix.map(Prefix::into_inner))?;
+        let name = PropertyName::read(namespace, local_name(start, local.into_inner())?);
+        let attributes = self.attributes(start, written.attributes)?;
         Ok(Item::Start(Start {
-            name: PropertyName::read(namespace, local),
+            name,
             attributes,
             inherited_lang,
         }))
     }
 
+    /// The attributes of an element as names in scope give them, each name once.
+    fn attributes(
+        &self,
+        start: &BytesStart<'_>,
+        written: Vec<(QName<'_>, Arc<str>)>,
+    ) -> Result<Vec<Attribute>, BodyError> {
+        let mut expanded: BTreeSet<PropertyName> = BTreeSet::new();
+        let mut read = Vec::with_capacity(written.len());
+        for (key, value) in written {
+            let (local, prefix) = key.decompose();
+            let namespace = self.scope.attribute(prefix.map(Prefix::into_inner))?;
+            let name = PropertyName::read(namespace, local_name(start, local.into_inner())?);
+            if !expanded.insert(name.clone()) {
+                return Err(BodyError::NotWellFormed("an attribute given twice"));
+            }
+            read.push(Attribute { name, value });
+        }
+        Ok(read)
+    }
+
     fn close(&mut self) -> Item {
         self.depth -= 1;
-        self.langs.pop();
+        self.scope.leave();
         Item::End
     }
 
     /// Character data where it stands: whitespace alone outside the root, passed over.
-    fn text(&self, text: &str) -> Result<Option<Item>, BodyError> {
+    fn text(&mut self, text: &str) -> Result<Option<Item>, BodyError> {
         if !text.chars().all(name::is_xml_character) {
             return Err(BodyError::NotWellFormed("a character XML does not allow"));
         }
         if self.depth > 0 {
-            return Ok((!text.is_empty()).then(|| Item::Text(text.to_owned())));
+            if text.is_empty() {
+                return Ok(None);
+            }
+            self.hold(size_of::<Node>() + text.len())?;
+            return Ok(Some(Item::Text(text.to_owned())));
         }
         if text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) {
             Ok(None)
@@ -246,77 +298,76 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The namespace of an element as resolved: empty for none, refused for a prefix that
-/// is not declared (or that `xmlns:p=""` tried to undeclare, which XML 1.0 forbids).
-fn namespace_of(resolved: &ResolveResult<'_>) -> Result<String, BodyError> {
-    match resolved {
-        ResolveResult::Bound(namespace) => {
-            // The resolver keeps the declaration's value as written; the name is the
-            // value with its references resolved.
-            let written = std::str::from_utf8(namespace.0)
-                .map_err(|error| quick_xml::Error::from(EncodingError::from(error)))?;
-            let uri = unescape(written).map_err(quick_xml::Error::from)?;
-            if uri.chars().all(name::is_xml_character) {
-                Ok(uri.into_owned())
-            } else {
-                Err(BodyError::NotWellFormed("a character XML does not allow"))
-            }
-        }
-        ResolveResult::Unbound => Ok(String::new()),
-        ResolveResult::Unknown(_) => Err(BodyError::NotWellFormed("a prefix that is not declared")),
-    }
-}
-
 /// A local name as UTF-8, refused unless it is a name.
-fn local_name(start: &BytesStart<'_>, bytes: &[u8]) -> Result<String, BodyError> {
+fn local_name(start: &BytesStart<'_>, bytes: &[u8]) -> Result<Arc<str>, BodyError> {
     let local = start
         .decoder()
         .decode(bytes)
         .map_err(quick_xml::Error::from)?;
     if name::is_local_name(&local) {
-        Ok(local.into_owned())
+        Ok(Arc::from(local))
     } else {
         Err(BodyError::NotWellFormed("a name that is not a name of XML"))
     }
 }
 
-/// The attributes of an element, namespace declarations left out, each name once.
-/// Uniqueness is checked here with sets rather than by `quick-xml`, whose check compares
-/// each attribute with every other: a body of thousands of attributes would take a
-/// time that grows with their square.
-fn attributes(
-    resolver: &NamespaceResolver,
-    start: &BytesStart<'_>,
-) -> Result<Vec<Attribute>, BodyError> {
-    let mut written: BTreeSet<&[u8]> = BTreeSet::new();
-    let mut expanded: BTreeSet<PropertyName> = BTreeSet::new();
-    let mut read: Vec<Attribute> = Vec::new();
-    for attribute in start.attributes().with_checks(false) {
-        let attribute = attribute.map_err(quick_xml::Error::from)?;
-        if !written.insert(attribute.key.into_inner()) {
-            return Err(BodyError::NotWellFormed("an attribute given twice"));
+/// The attributes of a start tag as written: its namespace declarations apart from the
+/// rest, every value normalized and checked, each written name once. Uniqueness is
+/// checked here with a set rather than by `quick-xml`, whose check compares each
+/// attribute with every other.
+struct Written<'s> {
+    declarations: Vec<(Option<&'s [u8]>, String)>,
+    attributes: Vec<(QName<'s>, Arc<str>)>,
+}
+
+impl<'s> Written<'s> {
+    fn read(start: &'s BytesStart<'_>) -> Result<Written<'s>, BodyError> {
+        let mut keys: BTreeSet<&[u8]> = BTreeSet::new();
+        let mut written = Written {
+            declarations: Vec::new(),
+            attributes: Vec::new(),
+        };
+        for attribute in start.attributes().with_checks(false) {
+            let attribute = attribute.map_err(quick_xml::Error::from)?;
+            let key = attribute.key;
+            if !keys.insert(key.into_inner()) {
+                return Err(BodyError::NotWellFormed("an attribute given twice"));
+            }
+            let value =
+                attribute.decoded_and_normalized_value(XmlVersion::Implicit1_0, start.decoder())?;
+            if !value.chars().all(name::is_xml_character) {
+                return Err(BodyError::NotWellFormed("a character XML does not allow"));
+            }
+            match key.as_namespace_binding() {
+                Some(PrefixDeclaration::Default) => {
+                    written.declarations.push((None, value.into_owned()));
+                }
+                Some(PrefixDeclaration::Named(prefix)) => {
+                    written
+                        .declarations
+                        .push((Some(prefix), value.into_owned()));
+                }
+                None => written.attributes.push((key, Arc::from(value))),
+            }
         }
-        if attribute.key.as_namespace_binding().is_some() {
-            continue;
-        }
-        let (bound, local) = resolver.resolve_attribute(attribute.key);
-        let namespace = namespace_of(&bound)?;
-        let local = local_name(start, local.into_inner())?;
-        let value =
-            attribute.decoded_and_normalized_value(XmlVersion::Implicit1_0, start.decoder())?;
-        if !value.chars().all(name::is_xml_character) {
-            return Err(BodyError::NotWellFormed("a character XML does not allow"));
-        }
-        let name = PropertyName::read(namespace, local);
-        if !expanded.insert(name.clone()) {
-            return Err(BodyError::NotWellFormed("an attribute given twice"));
-        }
-        read.push(Attribute {
-            name,
-            value: value.into_owned(),
-        });
+        Ok(written)
     }
-    Ok(read)
+
+    fn declarations(&self) -> Vec<(Option<&'s [u8]>, &str)> {
+        self.declarations
+            .iter()
+            .map(|(prefix, value)| (*prefix, value.as_str()))
+            .collect()
+    }
+
+    /// The element's own `xml:lang`: the prefix `xml` is bound to one namespace
+    /// always, so the name as written is the name.
+    fn lang(&self) -> Option<Arc<str>> {
+        self.attributes
+            .iter()
+            .find(|(key, _)| key.as_ref() == b"xml:lang")
+            .map(|(_, value)| Arc::clone(value))
+    }
 }
 
 /// Refuses an XML declaration of another version than 1.0 or another encoding than

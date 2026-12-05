@@ -7,6 +7,7 @@ mod name;
 mod read;
 mod request;
 mod response;
+mod scope;
 mod value;
 mod write;
 
@@ -27,6 +28,12 @@ pub const MAX_BODY_BYTES: usize = 128 * 1024;
 /// The deepest an element of a request body may stand, the root element at 1.
 pub(crate) const MAX_DEPTH: usize = 32;
 
+/// The most bytes the values read from one body may hold: its names, text, attribute
+/// values, namespace declarations and stored dead properties together, each name
+/// counted with the memory of its element. Eight bodies' worth: a body that holds
+/// more is refused, however few bytes it was written in.
+pub(crate) const MAX_HELD_BYTES: usize = 8 * MAX_BODY_BYTES;
+
 /// The most bytes of one dead property as the store keeps it: [`Property::as_xml`],
 /// the property's element included. A lock's owner is held to the same.
 pub const MAX_PROPERTY_BYTES: usize = 16 * 1024;
@@ -41,6 +48,11 @@ pub enum BodyError {
     /// (RFC 4918 §20.6), so neither external entities nor nested internal ones are.
     #[error("the body declares a document type")]
     DocumentType,
+    /// Values that would hold more than eight times [`MAX_BODY_BYTES`] once read: a
+    /// few bytes of a body can make many (a long namespace URI or `xml:lang` that every
+    /// property it applies to is stored with).
+    #[error("the body would hold more than {MAX_HELD_BYTES} bytes once read")]
+    TooMuchToHold,
     /// An element nested deeper than 32 levels, the root at 1.
     #[error("the body nests elements deeper than {MAX_DEPTH}")]
     TooDeep,
@@ -64,7 +76,7 @@ impl BodyError {
     /// The status to answer the request with.
     pub fn status(&self) -> Status {
         match self {
-            BodyError::TooLarge => Status::PayloadTooLarge,
+            BodyError::TooLarge | BodyError::TooMuchToHold => Status::PayloadTooLarge,
             BodyError::PropertyTooLarge(_) => Status::InsufficientStorage,
             BodyError::DocumentType => Status::Forbidden,
             BodyError::TooDeep
@@ -80,6 +92,7 @@ impl BodyError {
         match self {
             BodyError::DocumentType => Some(Precondition::NoExternalEntities),
             BodyError::TooLarge
+            | BodyError::TooMuchToHold
             | BodyError::PropertyTooLarge(_)
             | BodyError::TooDeep
             | BodyError::Syntax(_)

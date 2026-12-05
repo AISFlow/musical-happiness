@@ -1,7 +1,7 @@
 //! Names of XML, namespace-exact: the name of a property and of any element of a body.
 
-use std::borrow::Cow;
 use std::fmt;
+use std::sync::{Arc, LazyLock};
 
 /// The namespace of WebDAV's own elements and properties.
 pub(crate) const DAV: &str = "DAV:";
@@ -9,29 +9,42 @@ pub(crate) const DAV: &str = "DAV:";
 /// The namespace the prefix `xml` is bound to, always and without a declaration.
 pub(crate) const XML: &str = "http://www.w3.org/XML/1998/namespace";
 
+/// The namespace of the attributes that declare namespaces, which nothing may bind.
+pub(crate) const XMLNS: &str = "http://www.w3.org/2000/xmlns/";
+
+/// WebDAV's namespace, shared by the names of this crate.
+pub(crate) static DAV_NAMESPACE: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(DAV));
+
+/// The namespace of `xml:` names, shared by every one a body holds.
+pub(crate) static XML_NAMESPACE: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(XML));
+
+/// No namespace, shared by every name in none.
+pub(crate) static NO_NAMESPACE: LazyLock<Arc<str>> = LazyLock::new(|| Arc::from(""));
+
 /// The name of a property, and of any element or attribute of a body: a namespace URI,
 /// empty for none, and a local name. Prefixes are not part of it: `<D:x xmlns:D="DAV:">`
 /// and `<x xmlns="DAV:">` have one name.
+///
+/// The namespace is shared, not copied: every name a body resolves through one
+/// declaration holds that declaration's URI, so a name costs a pointer and its local
+/// name, however long the URI.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PropertyName {
-    namespace: Cow<'static, str>,
-    local: Cow<'static, str>,
+    namespace: Arc<str>,
+    local: Arc<str>,
 }
 
 impl PropertyName {
     /// A name read from a body, whose local name [`is_local_name`] allows.
-    pub(crate) fn read(namespace: String, local: String) -> PropertyName {
-        PropertyName {
-            namespace: Cow::Owned(namespace),
-            local: Cow::Owned(local),
-        }
+    pub(crate) fn read(namespace: Arc<str>, local: Arc<str>) -> PropertyName {
+        PropertyName { namespace, local }
     }
 
     /// A name of WebDAV's namespace.
-    pub(crate) const fn dav(local: &'static str) -> PropertyName {
+    pub(crate) fn dav(local: &str) -> PropertyName {
         PropertyName {
-            namespace: Cow::Borrowed(DAV),
-            local: Cow::Borrowed(local),
+            namespace: Arc::clone(&DAV_NAMESPACE),
+            local: Arc::from(local),
         }
     }
 
@@ -47,7 +60,7 @@ impl PropertyName {
 
     /// Whether this is WebDAV's element `local`.
     pub(crate) fn is_dav(&self, local: &str) -> bool {
-        self.namespace == DAV && self.local == local
+        &*self.namespace == DAV && &*self.local == local
     }
 }
 

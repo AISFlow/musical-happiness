@@ -179,6 +179,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::mem::replace",
             "std::str::FromStr",
             "std::str::from_utf8",
+            "std::sync::Arc",
+            "std::sync::LazyLock",
             "std::time::Duration",
             "jiff",
             "percent_encoding",

@@ -2,11 +2,11 @@
 //! (RFC 4918 §14, RFC 5689 §5.1), read namespace-exact. An element of another namespace
 //! or name than the method's is passed over where it stands (RFC 4918 §17).
 
-use super::BodyError;
 use super::live::LockScope;
 use super::name::{DAV, PropertyName};
 use super::read::{Reader, Start};
 use super::value::{Node, Property};
+use super::{BodyError, MAX_PROPERTY_BYTES};
 
 /// What a `PROPFIND` asks for (§9.1, §14.20).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,9 +258,7 @@ impl LockRequest {
                     return Err(BodyError::Invalid("a lockinfo with two locktypes"));
                 }
             } else if child.name.is_dav("owner") {
-                let lang = child.inherited_lang.clone();
-                let element = reader.element(child)?;
-                let read = Property::new(element, lang).map_err(BodyError::PropertyTooLarge)?;
+                let read = stored(&mut reader, child)?.map_err(BodyError::PropertyTooLarge)?;
                 if owner.replace(read).is_some() {
                     return Err(BodyError::Invalid("a lockinfo with two owners"));
                 }
@@ -331,11 +329,28 @@ fn names(reader: &mut Reader<'_>) -> Result<Vec<PropertyName>, BodyError> {
     Ok(names)
 }
 
-/// The set of the property element `start` opened.
-fn read_set(reader: &mut Reader<'_>, start: Start) -> Result<PropertyChange, BodyError> {
+/// The property element `start` opened, read whole and made into its stored form,
+/// which counts against what the body may hold: a namespace or language declared once
+/// in a body is written again in every property it applies to. `Err` inside is the
+/// name of one over [`MAX_PROPERTY_BYTES`], counted at that bound.
+fn stored(
+    reader: &mut Reader<'_>,
+    start: Start,
+) -> Result<Result<Property, PropertyName>, BodyError> {
     let lang = start.inherited_lang.clone();
     let element = reader.element(start)?;
-    Ok(match Property::new(element, lang) {
+    let property = Property::new(element, lang);
+    reader.hold(
+        property
+            .as_ref()
+            .map_or(MAX_PROPERTY_BYTES, |kept| kept.as_xml().len()),
+    )?;
+    Ok(property)
+}
+
+/// The set of the property element `start` opened.
+fn read_set(reader: &mut Reader<'_>, start: Start) -> Result<PropertyChange, BodyError> {
+    Ok(match stored(reader, start)? {
         Ok(property) => PropertyChange::Set(property),
         Err(name) => PropertyChange::TooLarge(name),
     })

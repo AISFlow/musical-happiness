@@ -131,7 +131,10 @@ fn random_element(random: &mut Random, depth: usize) -> Element {
         };
         if attributes.iter().all(|attribute| attribute.name != name) {
             let value = random_text(random);
-            attributes.push(Attribute { name, value });
+            attributes.push(Attribute {
+                name,
+                value: value.into(),
+            });
         }
     }
     let mut children: Vec<Node> = Vec::new();
