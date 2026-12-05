@@ -3,7 +3,7 @@
 
 use serde_json::json;
 
-use crate::board_automations::{events, scene, value};
+use crate::board_automations::{events, moves_bugs, scene, value};
 use crate::common;
 
 /// "Give" gives the card to Ann and moves it to doing; "Tell" tells its assignees and
@@ -67,5 +67,64 @@ async fn the_rules_that_fire_on_a_card_write_it_once_each_change_as_its_rule() {
         .expect("the outbox");
     told.sort();
     assert_eq!(told, ["assignment|Give", "automation|Tell"]);
+    scene.test.teardown().await;
+}
+
+/// The rules that logged a run in a write keep their newest hundred runs, whatever
+/// their log held before; a rule that logged nothing is left as it is.
+#[tokio::test]
+async fn the_rules_that_ran_keep_their_newest_hundred_runs() {
+    let scene = scene().await;
+    let moves = scene.make(moves_bugs()).await;
+    let comments = scene
+        .make(json!({
+            "name": "Comment on bugs",
+            "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+            "actions": [{"type": "addComment", "text": "Seen."}],
+        }))
+        .await;
+    let idle = scene
+        .make(json!({
+            "name": "Ideas",
+            "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "idea"},
+            "actions": [{"type": "addComment", "text": "An idea."}],
+        }))
+        .await;
+    let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
+    for (rule, count) in [(&moves, 100), (&comments, 100), (&idle, 120)] {
+        scene
+            .test
+            .execute_unchecked(&format!(
+                "INSERT INTO board_automation_runs (id, automation_id, card_id, outcome, \
+                 effects, created_at) SELECT gen_random_uuid(), '{}', '{}', 'applied', '[]', \
+                 now() - interval '1 day' - g * interval '1 second' \
+                 FROM generate_series(1, {count}) AS g",
+                rule.id, card.id
+            ))
+            .await
+            .expect("an old log");
+    }
+    scene.set(&card.id, json!({"kind": "bug"})).await;
+    // How many runs each rule keeps: all, the new, and the old.
+    let kept = |rule: &str| {
+        format!(
+            "SELECT count(*)::text || ' ' || count(*) FILTER (WHERE created_at > now() - \
+             interval '1 hour')::text || ' ' || count(*) FILTER (WHERE created_at < now() - \
+             interval '1 hour')::text FROM board_automation_runs WHERE automation_id = '{rule}'"
+        )
+    };
+    // The oldest of each log that ran went, to make room for the new run.
+    for (rule, expected) in [
+        (&moves, "100 1 99"),
+        (&comments, "100 1 99"),
+        (&idle, "120 0 120"),
+    ] {
+        let found = scene
+            .test
+            .texts_unchecked(&kept(&rule.id))
+            .await
+            .expect("the log");
+        assert_eq!(found, [expected], "{}", rule.settings.name);
+    }
     scene.test.teardown().await;
 }

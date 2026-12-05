@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use fvoci_model::{
-    AUTOMATION_ACTIONS_PER_CARD, Automation, AutomationEffect, AutomationEvent, AutomationPause,
+    AUTOMATION_ACTIONS_PER_CARD, Automation, AutomationEvent, AutomationPause,
     AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, JsonMap, new_id,
 };
 
@@ -51,7 +51,9 @@ pub(super) struct Run {
     /// The boards read, `None` for one that has no rule that runs.
     boards: HashMap<String, Option<Board>>,
     owners: Owners,
-    pub(super) settled: Settled,
+    /// The lines of the logs of the rules, written once every event is settled.
+    lines: Vec<RunLine>,
+    settled: Settled,
 }
 
 impl Run {
@@ -61,8 +63,16 @@ impl Run {
             now,
             boards: HashMap::new(),
             owners: Owners::new(Some(gate)),
+            lines: Vec::new(),
             settled: Settled::default(),
         }
+    }
+
+    /// Writes the lines of the logs of the rules, and answers with what the rules
+    /// changed.
+    pub(super) async fn finish(self, scope: &mut Scope<'_>) -> Result<Settled, StoreError> {
+        rows::log_runs(scope, &self.lines).await?;
+        Ok(self.settled)
     }
 
     pub(super) async fn event(
@@ -180,8 +190,9 @@ impl Run {
         decision: Decision,
     ) -> Result<Acted, StoreError> {
         let line = |outcome, reason, effects| RunLine {
-            automation_id: &automation.id,
-            card_id: &card.id,
+            id: new_id(),
+            automation_id: automation.id.clone(),
+            card_id: card.id.clone(),
             outcome,
             reason,
             effects,
@@ -191,28 +202,27 @@ impl Run {
             Decision::Pauses(pause) => {
                 rows::pause_rule(scope, &automation.id, pause).await?;
                 let reason = AutomationRunReason::from(pause);
-                let paused = line(AutomationRunOutcome::Paused, Some(reason), &[]);
-                rows::log_run(scope, &new_id(), &paused).await?;
+                let paused = line(AutomationRunOutcome::Paused, Some(reason), Vec::new());
+                self.lines.push(paused);
                 Ok(Acted::Paused)
             }
             Decision::Skips(reason) => {
-                let skipped = line(AutomationRunOutcome::Skipped, Some(reason), &[]);
-                rows::log_run(scope, &new_id(), &skipped).await?;
+                let skipped = line(AutomationRunOutcome::Skipped, Some(reason), Vec::new());
+                self.lines.push(skipped);
                 Ok(Acted::Nothing)
             }
             Decision::Fires { plan, card: left } => {
                 let left_actions = self.budget(&card.id) - automation.settings.actions.len();
                 self.budgets.insert(card.id.clone(), left_actions);
-                let run_id = new_id();
+                // The line is the rule's at the time it ran, before what it writes.
+                let applied = line(AutomationRunOutcome::Applied, None, plan.effects.clone());
                 let rule = super::ActingRule {
                     id: automation.id.clone(),
                     name: automation.settings.name.clone(),
                 };
                 let made = apply::comment_and_tell(scope, &rule, card, &plan).await?;
                 self.settled.made.extend(made);
-                let effects: &[AutomationEffect] = &plan.effects;
-                let applied = line(AutomationRunOutcome::Applied, None, effects);
-                rows::log_run(scope, &run_id, &applied).await?;
+                self.lines.push(applied);
                 Ok(Acted::Fired {
                     card: left,
                     set: plan.values,

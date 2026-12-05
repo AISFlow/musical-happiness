@@ -162,7 +162,10 @@ pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError>
                 break;
             }
         }
-        result.map(|()| run.settled)
+        match result {
+            Ok(()) => run.finish(scope).await,
+            Err(error) => Err(error),
+        }
     };
     automating.from_form = false;
     scope.restore_automating(automating);

@@ -1,11 +1,12 @@
 //! The rows of the rules and of their runs, as the store writes and reads them.
 
+use std::collections::BTreeSet;
+use std::str::FromStr;
+
 use fvoci_model::{
     AUTOMATION_RUNS_KEPT, Automation, AutomationEffect, AutomationPause, AutomationRun,
     AutomationRunOutcome, AutomationRunReason, AutomationSettings, ParseAutomationWordError,
 };
-use std::str::FromStr;
-
 use serde::de::DeserializeOwned;
 
 use crate::db::{Id, OptId, Param, Row, Scope, Sql, Time};
@@ -197,56 +198,70 @@ pub(super) async fn pause_rule(
 }
 
 /// A run of a rule, as its log keeps it.
-pub(super) struct RunLine<'a> {
-    pub(super) automation_id: &'a str,
-    pub(super) card_id: &'a str,
+pub(super) struct RunLine {
+    pub(super) id: String,
+    pub(super) automation_id: String,
+    pub(super) card_id: String,
     pub(super) outcome: AutomationRunOutcome,
     pub(super) reason: Option<AutomationRunReason>,
-    pub(super) effects: &'a [AutomationEffect],
+    pub(super) effects: Vec<AutomationEffect>,
 }
 
-/// Writes a run of a rule as `id`, and takes away the runs of the rule past the
-/// [`AUTOMATION_RUNS_KEPT`] newest.
-pub(super) async fn log_run(
-    scope: &mut Scope<'_>,
-    id: &str,
-    run: &RunLine<'_>,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let mut sql = scope.sql([
-        "INSERT INTO board_automation_runs (",
-        RUN_COLUMNS,
-        ") VALUES (",
-    ]);
-    sql.changing_no_access()
-        .bind(Id(id))
-        .push_bind(", ", Id(run.automation_id))
-        .push_bind(", ", Id(run.card_id))
-        .push_bind(", ", run.outcome.as_str())
-        .push_bind(
-            ", ",
-            Param::OptText(run.reason.map(|reason| reason.as_str().to_owned())),
-        )
-        .push_bind(", ", Param::jsonb(&run.effects)?)
-        .push_bind(", ", Time(now))
-        .push(")");
-    scope.execute(sql).await?;
-    let mut sql =
-        scope.sql("SELECT created_at, id FROM board_automation_runs WHERE automation_id = ");
-    sql.bind(Id(run.automation_id))
-        .push(" ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET ")
-        .bind(AUTOMATION_RUNS_KEPT);
-    let Some(first_gone) = scope.fetch_optional(sql).await? else {
+/// How many runs one statement writes: seven values a line, well within what
+/// PostgreSQL binds in one.
+const RUNS_PER_STATEMENT: usize = 1000;
+
+/// Writes the runs `lines` of a settling, [`RUNS_PER_STATEMENT`] in a statement, and
+/// then takes away the runs of their rules past the [`AUTOMATION_RUNS_KEPT`] newest,
+/// in one statement for all of them.
+pub(super) async fn log_runs(scope: &mut Scope<'_>, lines: &[RunLine]) -> Result<(), StoreError> {
+    if lines.is_empty() {
         return Ok(());
-    };
-    let (at, gone) = (first_gone.time(0)?, first_gone.id(1)?);
-    let mut sql = scope.sql("DELETE FROM board_automation_runs WHERE automation_id = ");
+    }
+    let now = scope.now_millis();
+    for chunk in lines.chunks(RUNS_PER_STATEMENT) {
+        let mut sql = scope.sql([
+            "INSERT INTO board_automation_runs (",
+            RUN_COLUMNS,
+            ") VALUES ",
+        ]);
+        sql.changing_no_access();
+        for (n, run) in chunk.iter().enumerate() {
+            let reason = run.reason.map(|reason| reason.as_str().to_owned());
+            sql.push(if n == 0 { "(" } else { ", (" })
+                .bind(Id(&run.id))
+                .push_bind(", ", Id(&run.automation_id))
+                .push_bind(", ", Id(&run.card_id))
+                .push_bind(", ", run.outcome.as_str())
+                .push_bind(", ", Param::OptText(reason))
+                .push_bind(", ", Param::jsonb(&run.effects)?)
+                .push_bind(", ", Time(now))
+                .push(")");
+        }
+        scope.execute(sql).await?;
+    }
+    let rules: BTreeSet<&str> = lines.iter().map(|run| run.automation_id.as_str()).collect();
+    trim_runs(scope, &rules).await
+}
+
+/// Takes away the runs of each rule of `rules` past its [`AUTOMATION_RUNS_KEPT`]
+/// newest, in one statement: the oldest run each keeps is found by the rule's index of
+/// runs, newest first, and every run of the rule before it goes.
+async fn trim_runs(scope: &mut Scope<'_>, rules: &BTreeSet<&str>) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "DELETE FROM board_automation_runs AS r USING (SELECT a.id, kept.created_at, \
+         kept.id AS run_id FROM board_automations AS a CROSS JOIN LATERAL (SELECT \
+         created_at, id FROM board_automation_runs WHERE automation_id = a.id \
+         ORDER BY created_at DESC, id DESC OFFSET ",
+    );
     sql.changing_no_access()
-        .bind(Id(run.automation_id))
-        .push_bind(" AND (created_at < ", Time(at))
-        .push_bind(" OR (created_at = ", Time(at))
-        .push_bind(" AND id <= ", Id(&gone))
-        .push("))");
+        .bind(AUTOMATION_RUNS_KEPT - 1)
+        .push(" LIMIT 1) AS kept WHERE a.id IN (")
+        .bind_list(rules.iter().map(|rule| Id(rule)))
+        .push(
+            ")) AS edge WHERE r.automation_id = edge.id \
+             AND (r.created_at, r.id) < (edge.created_at, edge.run_id)",
+        );
     scope.execute(sql).await?;
     Ok(())
 }
