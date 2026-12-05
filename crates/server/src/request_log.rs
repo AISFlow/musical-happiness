@@ -422,6 +422,59 @@ mod tests {
         )
     }
 
+    /// The time `log_request` adds to a request, with a subscriber that writes each
+    /// line (at `INFO`) to nowhere: the median of [`OVERHEAD_ROUNDS`] rounds of
+    /// [`OVERHEAD_REQUESTS`] requests each, through the same router with and without it.
+    #[tokio::test]
+    #[ignore = "a measurement: run alone with --ignored --nocapture"]
+    async fn the_request_log_costs_little_per_request() {
+        const OVERHEAD_REQUESTS: u32 = 20_000;
+        const OVERHEAD_ROUNDS: usize = 9;
+        async fn round(router: &Router) -> f64 {
+            let started = Instant::now();
+            for _ in 0..OVERHEAD_REQUESTS {
+                let mut request = Request::get("/api/v1/boards/b1")
+                    .body(Body::empty())
+                    .expect("a valid request");
+                request.extensions_mut().insert(ConnectInfo(Connection {
+                    peer: socket_peer(),
+                    breaker: None,
+                }));
+                let response = router.clone().oneshot(request).await.expect("answered");
+                assert_eq!(response.status(), StatusCode::OK);
+            }
+            started.elapsed().as_secs_f64() * 1e9 / f64::from(OVERHEAD_REQUESTS)
+        }
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::INFO)
+            .with_writer(io::sink)
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let bare = Router::new()
+            .route("/api/v1/boards/{board_id}", get(|| async { "fine" }))
+            .layer(middleware::from_fn(contain_panics));
+        let logged = bare.clone().layer(middleware::from_fn_with_state(
+            Arc::new(Served {
+                proxies: proxies(&[]),
+                base_path: String::new(),
+            }),
+            log_request,
+        ));
+        let mut added = Vec::with_capacity(OVERHEAD_ROUNDS);
+        for _ in 0..OVERHEAD_ROUNDS {
+            let without = round(&bare).await;
+            let with = round(&logged).await;
+            added.push(with - without);
+        }
+        added.sort_by(f64::total_cmp);
+        println!(
+            "REQUEST_LOG_OVERHEAD median {:.0} ns a request over {OVERHEAD_ROUNDS} rounds of \
+             {OVERHEAD_REQUESTS}",
+            added[OVERHEAD_ROUNDS / 2]
+        );
+    }
+
     #[tokio::test]
     async fn request_log_has_no_query_string_and_no_credentials() {
         let mut request =
