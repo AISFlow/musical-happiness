@@ -60,45 +60,12 @@ pub(crate) fn parse_query_map(query: Option<&str>) -> Map<String, Value> {
     let Some(query) = query.filter(|q| !q.is_empty()) else {
         return map;
     };
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let (raw_key, raw_val) = pair.split_once('=').unwrap_or((pair, ""));
-        let key = percent_decode_query(raw_key);
-        if !key.is_empty() && !map.contains_key(&key) {
-            map.insert(key, Value::String(percent_decode_query(raw_val)));
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        if !key.is_empty() && !map.contains_key(key.as_ref()) {
+            map.insert(key.into_owned(), Value::String(value.into_owned()));
         }
     }
     map
-}
-
-fn percent_decode_query(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while let Some(&byte) = bytes.get(index) {
-        let escaped = (byte == b'%')
-            .then(|| bytes.get(index + 1..index + 3))
-            .flatten()
-            .and_then(|hex| std::str::from_utf8(hex).ok())
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match (byte, escaped) {
-            (_, Some(value)) => {
-                decoded.push(value);
-                index += 3;
-            }
-            (b'+', None) => {
-                decoded.push(b' ');
-                index += 1;
-            }
-            (other, None) => {
-                decoded.push(other);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&decoded).into_owned()
 }
 
 /// Standard `page` and `perPage` query parameters.
