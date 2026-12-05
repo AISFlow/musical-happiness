@@ -133,36 +133,43 @@ fn is_lang(name: &PropertyName) -> bool {
 /// `p0`, `p1`, … in the order they are first used, `xml` as always bound, and no
 /// default namespace, so a name without a prefix is in no namespace.
 pub(crate) fn write_element(xml: &mut Xml, element: &Element) {
-    let mut prefixes = Prefixes::default();
+    let mut prefixes = Prefixes::new("p");
     prefixes.gather(element);
-    let declarations: Vec<(String, &str)> = prefixes
-        .order
-        .iter()
-        .enumerate()
-        .map(|(index, namespace)| (format!("xmlns:p{index}"), *namespace))
-        .collect();
+    let declarations = prefixes.declarations();
     write_with(xml, element, &prefixes, &declarations);
 }
 
-/// The namespaces an element uses, each with the number of its prefix. Found in a map:
-/// a value may use thousands, and a search of a list for each name would take a time
-/// that grows with their square.
-#[derive(Default)]
-struct Prefixes<'e> {
+/// The namespaces names use, each with the number of its prefix, `p0` or `n0` and so
+/// on as the letter given. Found in a map: a value may use thousands, and a search of
+/// a list for each name would take a time that grows with their square.
+pub(crate) struct Prefixes<'e> {
+    letter: &'static str,
     order: Vec<&'e str>,
     index: BTreeMap<&'e str, usize>,
 }
 
 impl<'e> Prefixes<'e> {
+    pub(crate) fn new(letter: &'static str) -> Prefixes<'e> {
+        Prefixes {
+            letter,
+            order: Vec::new(),
+            index: BTreeMap::new(),
+        }
+    }
+
+    /// Gives the namespace of `name` a prefix, unless it has one or needs none.
+    pub(crate) fn add(&mut self, name: &'e PropertyName) {
+        let namespace = name.namespace();
+        if !namespace.is_empty() && namespace != XML && !self.index.contains_key(namespace) {
+            self.index.insert(namespace, self.order.len());
+            self.order.push(namespace);
+        }
+    }
+
     fn gather(&mut self, element: &'e Element) {
-        let names = std::iter::once(&element.name)
-            .chain(element.attributes.iter().map(|attribute| &attribute.name));
-        for name in names {
-            let namespace = name.namespace();
-            if !namespace.is_empty() && namespace != XML && !self.index.contains_key(namespace) {
-                self.index.insert(namespace, self.order.len());
-                self.order.push(namespace);
-            }
+        self.add(&element.name);
+        for attribute in &element.attributes {
+            self.add(&attribute.name);
         }
         for child in &element.children {
             if let Node::Element(child) = child {
@@ -171,7 +178,15 @@ impl<'e> Prefixes<'e> {
         }
     }
 
-    fn qualified(&self, name: &PropertyName) -> String {
+    /// `xmlns:p0="…"` and the rest, one for each namespace in the order it was added.
+    pub(crate) fn declarations(&self) -> Vec<(String, &'e str)> {
+        (self.order.iter().enumerate())
+            .map(|(index, namespace)| (format!("xmlns:{}{index}", self.letter), *namespace))
+            .collect()
+    }
+
+    /// `name` as written: its prefix, if its namespace needs one, and its local name.
+    pub(crate) fn qualified(&self, name: &PropertyName) -> String {
         let namespace = name.namespace();
         if namespace.is_empty() {
             return name.local_name().to_owned();
@@ -182,8 +197,8 @@ impl<'e> Prefixes<'e> {
         let index = self
             .index
             .get(namespace)
-            .expect("every namespace of the element was gathered before it is written");
-        format!("p{index}:{}", name.local_name())
+            .expect("every namespace of what is written was added before it is written");
+        format!("{}{index}:{}", self.letter, name.local_name())
     }
 }
 

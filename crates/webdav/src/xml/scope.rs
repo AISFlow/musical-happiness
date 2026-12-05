@@ -102,9 +102,13 @@ impl Scope {
         }
     }
 
+    /// The namespace of a prefix written: never the default namespace, which is kept
+    /// under the empty prefix and which `:name` is not.
     fn prefixed(&self, prefix: &[u8]) -> Result<Arc<str>, BodyError> {
-        if prefix == b"xml" {
-            return Ok(Arc::clone(&XML_NAMESPACE));
+        match prefix {
+            b"" => return Err(BodyError::NotWellFormed("a name that is not a name of XML")),
+            b"xml" => return Ok(Arc::clone(&XML_NAMESPACE)),
+            _ => {}
         }
         self.bound_to(prefix)
             .ok_or(BodyError::NotWellFormed("a prefix that is not declared"))

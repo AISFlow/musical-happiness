@@ -7,6 +7,7 @@ use crate::header::Depth;
 use crate::token::{EntityTag, LockToken};
 use crate::xml::live::{HttpTime, LiveName, ResourceKind, TimeError};
 use crate::xml::read::{Item, Reader};
+use crate::xml::value::Node;
 use crate::{LockRequest, PropertyUpdate};
 
 const HEAD: &str = r#"<?xml version="1.0" encoding="utf-8"?>"#;
@@ -52,16 +53,19 @@ fn propstats_are_grouped_by_status_in_the_order_of_their_codes() {
         found(Prop::Live(LiveProperty::QuotaUsedBytes(42))),
     ];
     let mut multistatus = MultiStatus::new();
-    multistatus.properties(&Href::collection(["dav", "a b"]).expect("names"), &results);
+    multistatus
+        .properties(&Href::collection(["dav", "a b"]).expect("names"), &results)
+        .expect("within the bound");
     assert_eq!(
         text(multistatus.finish()),
         concat!(
-            r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/dav/a%20b/</D:href>"#,
+            r#"<D:multistatus xmlns:D="DAV:"><D:response xmlns:n0="urn:x">"#,
+            r#"<D:href>/dav/a%20b/</D:href>"#,
             r#"<D:propstat><D:prop><D:getetag>"v1"</D:getetag>"#,
             r#"<D:resourcetype><D:collection/></D:resourcetype>"#,
             r#"<D:quota-used-bytes>42</D:quota-used-bytes></D:prop>"#,
             r#"<D:status>HTTP/1.1 200 OK</D:status></D:propstat>"#,
-            r#"<D:propstat><D:prop><p0:missing xmlns:p0="urn:x"/></D:prop>"#,
+            r#"<D:propstat><D:prop><n0:missing/></D:prop>"#,
             r#"<D:status>HTTP/1.1 404 Not Found</D:status></D:propstat>"#,
             r#"</D:response></D:multistatus>"#,
         )
@@ -89,7 +93,9 @@ fn a_failed_proppatch_carries_its_condition_and_424_for_the_rest() {
         })
         .collect();
     let mut multistatus = MultiStatus::new();
-    multistatus.properties(&href(&["f"]), &results);
+    multistatus
+        .properties(&href(&["f"]), &results)
+        .expect("within the bound");
     assert_eq!(
         text(multistatus.finish()),
         concat!(
@@ -106,12 +112,16 @@ fn a_failed_proppatch_carries_its_condition_and_424_for_the_rest() {
 fn a_member_that_failed_as_a_whole_gets_its_status_and_condition() {
     let mut multistatus = MultiStatus::default();
     let locked = href(&["c", "locked.txt"]);
-    multistatus.status(
-        &locked,
-        Status::Locked,
-        Some(&Precondition::LockTokenSubmitted(locked.clone())),
-    );
-    multistatus.properties(&href(&["c", "x"]), &[]);
+    multistatus
+        .status(
+            &locked,
+            Status::Locked,
+            Some(&Precondition::LockTokenSubmitted(locked.clone())),
+        )
+        .expect("within the bound");
+    multistatus
+        .properties(&href(&["c", "x"]), &[])
+        .expect("within the bound");
     assert_eq!(
         text(multistatus.finish()),
         concat!(
@@ -278,6 +288,38 @@ fn live_values_are_written_as_their_definitions_say() {
 }
 
 #[test]
+fn a_character_xml_cannot_hold_is_written_as_the_replacement_character() {
+    let mut multistatus = MultiStatus::new();
+    let results = [PropResult {
+        prop: Prop::Live(LiveProperty::DisplayName("a\u{fffe}b\u{1}c\rd")),
+        status: Status::Ok,
+        error: None,
+    }];
+    (multistatus.properties(&href(&["f"]), &results)).expect("within the bound");
+    let answer = multistatus.finish();
+    let mut reader = Reader::new(&answer).expect("small");
+    let root = reader.root().expect("a root");
+    let mut texts = Vec::new();
+    let mut stack = vec![reader.element(root).expect("XML a reader takes")];
+    while let Some(element) = stack.pop() {
+        for child in element.children {
+            match child {
+                Node::Element(child) => stack.push(child),
+                Node::Text(text) => texts.push(text),
+            }
+        }
+    }
+    assert!(
+        texts.iter().any(|text| text == "a\u{fffd}b\u{fffd}c\rd"),
+        "{texts:?}"
+    );
+    let mut xml = Xml::fragment();
+    xml.empty("a", &[("b", "x\u{ffff}y")]);
+    let written = String::from_utf8(xml.into_bytes()).expect("UTF-8");
+    assert_eq!(written, "<a b=\"x\u{fffd}y\"/>");
+}
+
+#[test]
 fn live_names_read_back_and_quota_stays_out_of_allprop() {
     for live in LiveName::ALL {
         assert_eq!(live.name().live(), Some(live), "{live:?}");
@@ -295,13 +337,15 @@ fn live_names_read_back_and_quota_stays_out_of_allprop() {
     );
     let dead = Property::from_xml(r#"<p0:x xmlns:p0="urn:x">v</p0:x>"#).expect("reads");
     let mut multistatus = MultiStatus::new();
-    multistatus.properties(
-        &href(&["d"]),
-        &[PropResult {
-            prop: Prop::Dead(&dead),
-            status: Status::Ok,
-            error: None,
-        }],
-    );
+    multistatus
+        .properties(
+            &href(&["d"]),
+            &[PropResult {
+                prop: Prop::Dead(&dead),
+                status: Status::Ok,
+                error: None,
+            }],
+        )
+        .expect("within the bound");
     assert!(text(multistatus.finish()).contains(dead.as_xml()));
 }

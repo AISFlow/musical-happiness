@@ -3,7 +3,7 @@
 //! or name than the method's is passed over where it stands (RFC 4918 §17).
 
 use super::live::LockScope;
-use super::name::{DAV, PropertyName};
+use super::name::PropertyName;
 use super::read::{Reader, Start};
 use super::value::{Node, Property};
 use super::{BodyError, MAX_PROPERTY_BYTES};
@@ -296,17 +296,17 @@ fn lock_scope(reader: &mut Reader<'_>) -> Result<LockScope, BodyError> {
     ))
 }
 
-/// Whether a `DAV:locktype` is `<D:write/>`: one type of WebDAV's, and it `write`.
-/// An element of another namespace is passed over (§17).
+/// Whether a `DAV:locktype` holds `<D:write/>` once. Any other element, of WebDAV's
+/// namespace or another, is passed over (§17).
 fn is_write(reader: &mut Reader<'_>) -> Result<bool, BodyError> {
-    let mut types = Vec::new();
+    let mut writes = 0;
     while let Some(child) = reader.child()? {
-        if child.name.namespace() == DAV {
-            types.push(child.name.local_name() == "write");
+        if child.name.is_dav("write") {
+            writes += 1;
         }
         reader.skip()?;
     }
-    Ok(types == [true])
+    Ok(writes == 1)
 }
 
 /// Reads past the root, which must be WebDAV's element `local`.
@@ -381,10 +381,15 @@ fn instructions(
             return Err(BodyError::Invalid("a remove where only set is taken"));
         }
         seen = true;
+        let mut props = 0;
         while let Some(prop) = reader.child()? {
             if !prop.name.is_dav("prop") {
                 reader.skip()?;
                 continue;
+            }
+            props += 1;
+            if props > 1 {
+                return Err(BodyError::Invalid("a set or remove with two props"));
             }
             while let Some(start) = reader.child()? {
                 changes.push(if set {
@@ -394,6 +399,9 @@ fn instructions(
                     PropertyChange::Remove(start.name)
                 });
             }
+        }
+        if props == 0 {
+            return Err(BodyError::Invalid("a set or remove without a prop"));
         }
     }
     reader.finish()?;

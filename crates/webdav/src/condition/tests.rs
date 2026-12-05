@@ -153,6 +153,10 @@ fn what_the_grammar_refuses_is_malformed() {
         "([1])",
         "([w/\"1\"])",
         "([\"a\u{1}b\"])",
+        "([\"a\\\rb\"])",
+        "([\"a\\\nb\"])",
+        "([\"a\\\u{0}b\"])",
+        "([\"a\\\u{7f}b\"])",
         "<//host/a> ([\"1\"])",
         "<a> ([\"1\"])",
         "([\"1\"]) x",
@@ -165,6 +169,20 @@ fn what_the_grammar_refuses_is_malformed() {
             "{case:?}"
         );
     }
+}
+
+#[test]
+fn a_tag_is_kept_once_for_every_list_after_it() {
+    let tag = format!("/{}", "a".repeat(6_000));
+    let header = parse(&format!("<{tag}>{}", "([\"x\"])".repeat(256))).expect("reads");
+    assert_eq!(header.lists.len(), 256);
+    let first = header.lists[0].resource.as_ref().expect("tagged").as_str();
+    assert_eq!(first, tag);
+    assert!((header.lists.iter()).all(|list| {
+        list.resource
+            .as_ref()
+            .is_some_and(|resource| std::ptr::eq(resource.as_str(), first))
+    }));
 }
 
 #[test]

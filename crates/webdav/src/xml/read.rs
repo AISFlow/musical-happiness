@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use quick_xml::encoding::EncodingError;
 use quick_xml::escape::resolve_predefined_entity;
 use quick_xml::events::{BytesDecl, BytesStart, Event};
 use quick_xml::name::{Prefix, PrefixDeclaration, QName};
@@ -27,10 +28,21 @@ pub(crate) struct Reader<'a> {
     rooted: bool,
     /// Whether anything was read: the XML declaration comes first or not at all.
     begun: bool,
-    /// An empty element was given as its start, and its end comes next.
-    empty: bool,
+    /// What the item given last leaves for the next.
+    after: After,
     /// The bytes the values read so far hold, at most [`MAX_HELD_BYTES`].
     held: usize,
+}
+
+/// What the item a reader gave last leaves for the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum After {
+    /// Nothing: the next item is read.
+    Nothing,
+    /// An empty element was given as its start: its end comes next.
+    EmptyStart,
+    /// Text: text next joins its node, which is counted once.
+    Text,
 }
 
 /// What a body holds, in order. Comments and processing instructions are passed over.
@@ -60,14 +72,16 @@ impl<'a> Reader<'a> {
         if body.len() > MAX_BODY_BYTES {
             return Err(BodyError::TooLarge);
         }
+        let mut inner = XmlReader::from_reader(body);
+        inner.config_mut().check_comments = true;
         Ok(Reader {
-            inner: XmlReader::from_reader(body),
+            inner,
             scope: Scope::default(),
             depth: 0,
             rooted: false,
             begun: false,
-            empty: false,
             held: 0,
+            after: After::Nothing,
         })
     }
 
@@ -89,8 +103,7 @@ impl<'a> Reader<'a> {
 
     /// The next item of the body.
     pub(crate) fn next(&mut self) -> Result<Item, BodyError> {
-        if self.empty {
-            self.empty = false;
+        if self.after == After::EmptyStart {
             return Ok(self.close());
         }
         loop {
@@ -103,11 +116,15 @@ impl<'a> Reader<'a> {
                     ));
                 }
                 Event::DocType(_) => return Err(BodyError::DocumentType),
-                Event::PI(_) | Event::Comment(_) => {}
+                Event::Comment(passed) => passed_over(&passed)?,
+                Event::PI(passed) => passed_over(&passed)?,
+                Event::CData(_) | Event::GeneralRef(_) if self.depth == 0 => {
+                    return Err(BodyError::NotWellFormed("text outside the root element"));
+                }
                 Event::Start(start) => return self.open(&start),
                 Event::Empty(start) => {
                     let item = self.open(&start)?;
-                    self.empty = true;
+                    self.after = After::EmptyStart;
                     return Ok(item);
                 }
                 Event::End(_) => return Ok(self.close()),
@@ -147,6 +164,7 @@ impl<'a> Reader<'a> {
     /// Opens an element: its declarations come into scope first, then its name and
     /// attributes resolve through them.
     fn open(&mut self, start: &BytesStart<'_>) -> Result<Item, BodyError> {
+        self.after = After::Nothing;
         if self.depth == 0 {
             if self.rooted {
                 return Err(BodyError::NotWellFormed("a second root element"));
@@ -202,6 +220,7 @@ impl<'a> Reader<'a> {
     }
 
     fn close(&mut self) -> Item {
+        self.after = After::Nothing;
         self.depth -= 1;
         self.scope.leave();
         Item::End
@@ -216,7 +235,14 @@ impl<'a> Reader<'a> {
             if text.is_empty() {
                 return Ok(None);
             }
-            self.hold(size_of::<Node>() + text.len())?;
+            // References split text into pieces that make one node.
+            let node = if self.after == After::Text {
+                0
+            } else {
+                size_of::<Node>()
+            };
+            self.after = After::Text;
+            self.hold(node + text.len())?;
             return Ok(Some(Item::Text(text.to_owned())));
         }
         if text.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n')) {
@@ -370,19 +396,50 @@ impl<'s> Written<'s> {
     }
 }
 
-/// Refuses an XML declaration of another version than 1.0 or another encoding than
-/// UTF-8: the body is read as UTF-8 alone.
+/// Refuses an XML declaration against its grammar (XML 1.0 §2.8: `version`, then
+/// `encoding` and `standalone` if they are there, each once, `standalone` `yes` or `no`),
+/// and one of another version than 1.0 or another encoding than UTF-8: the body is
+/// read as UTF-8 alone.
 fn check_declaration(declaration: &BytesDecl<'_>) -> Result<(), BodyError> {
-    if declaration.version()?.as_ref() != b"1.0" {
-        return Err(BodyError::Invalid("an XML version other than 1.0"));
-    }
-    if let Some(encoding) = declaration.encoding() {
-        let encoding = encoding.map_err(quick_xml::Error::from)?;
-        if !encoding.eq_ignore_ascii_case(b"utf-8") {
-            return Err(BodyError::Invalid("an encoding other than UTF-8"));
+    const AGAINST: BodyError = BodyError::NotWellFormed("an XML declaration against its grammar");
+    let content = std::str::from_utf8(declaration)
+        .map_err(|error| quick_xml::Error::from(EncodingError::from(error)))?;
+    let content = BytesStart::from_content(content, "xml".len());
+    let mut fields = ["version", "encoding", "standalone"].into_iter();
+    let mut versioned = false;
+    for field in content.attributes() {
+        let field = field.map_err(quick_xml::Error::from)?;
+        let key = field.key.as_ref();
+        if !fields.any(|name| name.as_bytes() == key) {
+            return Err(AGAINST);
+        }
+        let value = field.value.as_ref();
+        match key {
+            b"version" if value == b"1.0" => versioned = true,
+            b"version" => return Err(BodyError::Invalid("an XML version other than 1.0")),
+            b"encoding" if !versioned => return Err(AGAINST),
+            b"encoding" if !value.eq_ignore_ascii_case(b"utf-8") => {
+                return Err(BodyError::Invalid("an encoding other than UTF-8"));
+            }
+            b"standalone" if !versioned || (value != b"yes" && value != b"no") => {
+                return Err(AGAINST);
+            }
+            _ => {}
         }
     }
-    Ok(())
+    if versioned { Ok(()) } else { Err(AGAINST) }
+}
+
+/// A comment or processing instruction, passed over once it is checked: UTF-8 of the
+/// characters XML allows (and, for a comment, no `--`, which `quick-xml` checks).
+fn passed_over(bytes: &[u8]) -> Result<(), BodyError> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|error| quick_xml::Error::from(EncodingError::from(error)))?;
+    if text.chars().all(name::is_xml_character) {
+        Ok(())
+    } else {
+        Err(BodyError::NotWellFormed("a character XML does not allow"))
+    }
 }
 
 #[cfg(test)]

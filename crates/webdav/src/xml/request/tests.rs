@@ -169,6 +169,28 @@ fn a_propertyupdate_without_an_instruction_is_invalid() {
     }
     let empty_set = PropertyUpdate::parse(&body("propertyupdate", "<D:set><D:prop/></D:set>"));
     assert_eq!(empty_set.expect("reads").changes().len(), 0);
+    let two = "<D:prop><a xmlns='urn:x'>1</a></D:prop><D:prop><b xmlns='urn:x'>2</b></D:prop>";
+    for (inside, why) in [
+        ("<D:set/>".to_owned(), "a set or remove without a prop"),
+        (
+            "<D:remove><x:prop xmlns:x='urn:x'/></D:remove>".to_owned(),
+            "a set or remove without a prop",
+        ),
+        (
+            format!("<D:set>{two}</D:set>"),
+            "a set or remove with two props",
+        ),
+        (
+            format!("<D:remove>{two}</D:remove>"),
+            "a set or remove with two props",
+        ),
+    ] {
+        let read = PropertyUpdate::parse(&body("propertyupdate", &inside));
+        assert!(
+            matches!(read, Err(BodyError::Invalid(reason)) if reason == why),
+            "{inside:?}: {read:?}"
+        );
+    }
     assert!(matches!(
         PropertyUpdate::parse(b""),
         Err(BodyError::NotWellFormed(_))
@@ -188,7 +210,7 @@ fn lockinfo_reads_its_scope_and_keeps_its_owner() {
         info.owner().map(Property::as_xml),
         Some(r#"<p0:owner xmlns:p0="DAV:"><p0:href>mailto:a@example.com</p0:href></p0:owner>"#)
     );
-    let shared = "<D:locktype><D:write/><x:y xmlns:x='urn:x'/></D:locktype>\
+    let shared = "<D:locktype><D:future/><D:write/><x:y xmlns:x='urn:x'/></D:locktype>\
         <D:lockscope><D:shared/></D:lockscope>";
     let read = LockRequest::parse(&body("lockinfo", shared)).expect("reads");
     assert!(
@@ -210,6 +232,7 @@ fn a_lockinfo_without_one_scope_and_a_write_type_is_invalid() {
         scope.to_owned(),
         format!("{scope}<D:locktype><D:read/></D:locktype>"),
         format!("{scope}<D:locktype/>"),
+        format!("{scope}<D:locktype><D:write/><D:write/></D:locktype>"),
         format!("{scope}{write}{write}"),
         format!("{scope}{scope}{write}"),
         format!("<D:lockscope><D:exclusive/><D:shared/></D:lockscope>{write}"),
@@ -283,6 +306,10 @@ fn mkcol_takes_sets_alone() {
     assert!(matches!(
         Mkcol::parse(&body("mkcol", "")),
         Err(BodyError::Invalid(_))
+    ));
+    assert!(matches!(
+        Mkcol::parse(&body("mkcol", "<D:set/>")),
+        Err(BodyError::Invalid("a set or remove without a prop"))
     ));
     let other_root = Mkcol::parse(&body("propertyupdate", "<D:set><D:prop/></D:set>"));
     assert!(matches!(other_root, Err(BodyError::Invalid(_))));

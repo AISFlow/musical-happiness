@@ -2,9 +2,10 @@
 //! `<D:error>` preconditions (§16, RFC 4331 §6, RFC 5689 §3.3), and the bodies of
 //! extended `MKCOL` and of `LOCK`.
 
+use super::MAX_MULTISTATUS_BYTES;
 use super::live::{ActiveLock, LiveProperty};
 use super::name::{DAV, PropertyName};
-use super::value::{Element, Property, write_element};
+use super::value::{Prefixes, Property};
 use super::write::{D, Xml};
 use crate::href::Href;
 
@@ -152,20 +153,44 @@ pub enum Prop<'a> {
 }
 
 impl Prop<'_> {
-    fn write(&self, xml: &mut Xml) {
+    /// Writes the property. A name alone is written with the prefix `names` gives its
+    /// namespace, declared once on the element that holds the `propstat`s: a body that
+    /// asks for thousands of names in one long namespace gets it back once. A value is
+    /// written as the store keeps it, its namespaces declared on it.
+    fn write(&self, xml: &mut Xml, names: &Prefixes<'_>) {
         match self {
             Prop::Live(live) => live.write(xml),
             Prop::Dead(property) => property.write(xml),
             Prop::Name(name) if name.namespace() == DAV => xml.dav_empty(name.local_name()),
-            Prop::Name(name) => write_element(
-                xml,
-                &Element {
-                    name: (*name).clone(),
-                    attributes: Vec::new(),
-                    children: Vec::new(),
-                },
-            ),
+            Prop::Name(name) => xml.empty(&names.qualified(name), &[]),
         }
+    }
+}
+
+/// The prefixes `n0`, `n1`, … of the namespaces of the names alone in `results`.
+fn names<'a>(results: &[PropResult<'a>]) -> Prefixes<'a> {
+    let mut names = Prefixes::new("n");
+    for result in results {
+        if let Prop::Name(name) = result.prop
+            && name.namespace() != DAV
+        {
+            names.add(name);
+        }
+    }
+    names
+}
+
+/// A `207` longer than [`MAX_MULTISTATUS_BYTES`]: what one request asks of the store is
+/// more than one answer holds. Answered as its [`status`](Self::status), 507, and the
+/// body written is not sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the multi-status body would be longer than {MAX_MULTISTATUS_BYTES} bytes")]
+pub struct MultiStatusTooLarge;
+
+impl MultiStatusTooLarge {
+    /// 507: the server cannot hold the answer (RFC 4918 §11.5).
+    pub fn status(self) -> Status {
+        Status::InsufficientStorage
     }
 }
 
@@ -204,17 +229,39 @@ impl MultiStatus {
     /// error, in the order of their codes, each property in the order given. A
     /// resource with no result gets one empty `propstat` of 200 (`PROPFIND` of an empty
     /// `prop`).
-    pub fn properties(&mut self, href: &Href, results: &[PropResult<'_>]) {
+    ///
+    /// The namespaces of the names alone are declared once, on the `response`.
+    ///
+    /// # Errors
+    ///
+    /// [`MultiStatusTooLarge`] once the body is longer than [`MAX_MULTISTATUS_BYTES`].
+    pub fn properties(
+        &mut self,
+        href: &Href,
+        results: &[PropResult<'_>],
+    ) -> Result<(), MultiStatusTooLarge> {
         let name = format!("{D}:response");
-        self.xml.start(&name, &[]);
+        let names = names(results);
+        let declarations = names.declarations();
+        self.xml.start(&name, &attributes(&declarations));
         self.xml.dav_text("href", href.as_str());
-        write_propstats(&mut self.xml, results);
+        write_propstats(&mut self.xml, results, &names);
         self.xml.end(&name);
+        self.within_bound()
     }
 
     /// The `response` of a resource that has a status as a whole: a member that could
     /// not be deleted, copied, moved or locked (§9.6.1, §9.8.5, §9.10.6).
-    pub fn status(&mut self, href: &Href, status: Status, error: Option<&Precondition>) {
+    ///
+    /// # Errors
+    ///
+    /// [`MultiStatusTooLarge`] once the body is longer than [`MAX_MULTISTATUS_BYTES`].
+    pub fn status(
+        &mut self,
+        href: &Href,
+        status: Status,
+        error: Option<&Precondition>,
+    ) -> Result<(), MultiStatusTooLarge> {
         let name = format!("{D}:response");
         self.xml.start(&name, &[]);
         self.xml.dav_text("href", href.as_str());
@@ -223,6 +270,18 @@ impl MultiStatus {
             error.write(&mut self.xml);
         }
         self.xml.end(&name);
+        self.within_bound()
+    }
+
+    /// Checked after each `response`: one goes past the bound by no more than itself,
+    /// which is as long as what the store holds of one resource and the names the
+    /// request asked for, each written once.
+    fn within_bound(&self) -> Result<(), MultiStatusTooLarge> {
+        if self.xml.len() > MAX_MULTISTATUS_BYTES {
+            Err(MultiStatusTooLarge)
+        } else {
+            Ok(())
+        }
     }
 
     /// The body, closed.
@@ -236,9 +295,12 @@ impl MultiStatus {
 /// and says so for each (RFC 5689 §3, §5.2).
 pub fn mkcol_response(results: &[PropResult<'_>]) -> Vec<u8> {
     let name = format!("{D}:mkcol-response");
+    let names = names(results);
+    let mut declarations = vec![(format!("xmlns:{D}"), DAV)];
+    declarations.extend(names.declarations());
     let mut xml = Xml::document();
-    xml.start(&name, &[(&format!("xmlns:{D}"), DAV)]);
-    write_propstats(&mut xml, results);
+    xml.start(&name, &attributes(&declarations));
+    write_propstats(&mut xml, results, &names);
     xml.end(&name);
     xml.into_bytes()
 }
@@ -254,8 +316,16 @@ pub fn lock_response(locks: &[ActiveLock<'_>]) -> Vec<u8> {
     xml.into_bytes()
 }
 
-/// The `propstat`s of `results`, grouped by status and error.
-fn write_propstats(xml: &mut Xml, results: &[PropResult<'_>]) {
+/// Declarations as the attributes of a start tag.
+fn attributes<'d>(declarations: &'d [(String, &'d str)]) -> Vec<(&'d str, &'d str)> {
+    (declarations.iter())
+        .map(|(key, namespace)| (key.as_str(), *namespace))
+        .collect()
+}
+
+/// The `propstat`s of `results`, grouped by status and error, each name alone written
+/// with its prefix in `names`.
+fn write_propstats(xml: &mut Xml, results: &[PropResult<'_>], names: &Prefixes<'_>) {
     let mut groups: Vec<(Status, Option<&Precondition>, Vec<&Prop<'_>>)> = Vec::new();
     for result in results {
         let key = (result.status, result.error.as_ref());
@@ -280,7 +350,7 @@ fn write_propstats(xml: &mut Xml, results: &[PropResult<'_>]) {
         } else {
             xml.start(&prop, &[]);
             for each in props {
-                each.write(xml);
+                each.write(xml, names);
             }
             xml.end(&prop);
         }

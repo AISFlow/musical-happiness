@@ -21,6 +21,7 @@
 //! | [`PropertyName`] | the key the store keeps a dead property under ([`PropertyName::namespace`], [`PropertyName::local_name`]), and which names are live ([`PropertyName::live`]) |
 //! | [`Property`] | a dead property, as `PROPPATCH` sets it, the store keeps it ([`Property::as_xml`], [`Property::from_xml`]) and `PROPFIND` gives it back; also the owner of a lock |
 //! | [`MultiStatus`], [`PropResult`], [`Prop`] | the `207` of `PROPFIND`, `PROPPATCH`, `DELETE`, `COPY`, `MOVE` and `LOCK` |
+//! | [`MultiStatusTooLarge`], [`MAX_MULTISTATUS_BYTES`] | a `207` the route stops writing: [`MultiStatusTooLarge::status`], 507, is the answer instead |
 //! | [`LiveProperty`], [`LiveName`], [`ActiveLock`], [`ResourceKind`] | the properties the server computes, RFC 4331's quota among them |
 //! | [`HttpTime`], [`TimeError`] | `DAV:creationdate`, `DAV:getlastmodified` and `Last-Modified`, from the store's times |
 //! | [`mkcol_response`], [`lock_response`] | the bodies of extended `MKCOL` and of `LOCK` |
@@ -46,7 +47,7 @@ pub use method::{Method, UnknownMethod};
 pub use token::{EntityTag, EntityTagError, LockToken, StateToken};
 pub use xml::{
     ActiveLock, BodyError, HttpTime, LiveName, LiveProperty, LockInfo, LockRequest, LockScope,
-    MAX_BODY_BYTES, MAX_PROPERTY_BYTES, Mkcol, MkcolType, MultiStatus, Precondition, Prop,
-    PropResult, Property, PropertyChange, PropertyName, PropertyUpdate, Propfind, ResourceKind,
-    Status, TimeError, lock_response, mkcol_response,
+    MAX_BODY_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Mkcol, MkcolType, MultiStatus,
+    MultiStatusTooLarge, Precondition, Prop, PropResult, Property, PropertyChange, PropertyName,
+    PropertyUpdate, Propfind, ResourceKind, Status, TimeError, lock_response, mkcol_response,
 };

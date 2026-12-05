@@ -108,7 +108,7 @@ fn made(random: &mut Random) -> (String, IfHeader) {
             let tag = random.pick(&["/a", "/a/b%20c/", "/x?y=1", "http://h/d/", "urn:z"]);
             text.push_str(space(random));
             write!(text, "<{tag}>").expect("writing into a String");
-            ResourceTag(tag.to_owned())
+            ResourceTag(tag.into())
         });
         for _ in 0..=random.below(3) {
             text.push_str(space(random));

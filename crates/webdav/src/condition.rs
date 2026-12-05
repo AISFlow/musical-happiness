@@ -1,6 +1,8 @@
 //! The `If` header (RFC 4918 §10.4): lists of conditions on resources, read by a state
 //! machine, with the lock tokens it submits and whether it holds.
 
+use std::sync::Arc;
+
 use crate::header::{Header, HeaderError};
 use crate::token::{self, EntityTag, LockToken, StateToken, Strength};
 
@@ -12,9 +14,10 @@ const MAX_CONDITIONS: usize = 256;
 
 /// A Resource-Tag of a tagged list: the URI it is written with, absolute or an absolute
 /// path (RFC 4918 §8.3), still percent-encoded. Which resource it names is the server's
-/// to resolve, as it resolves a request path.
+/// to resolve, as it resolves a request path. Shared by every list it tags: a long tag
+/// before many lists is kept once.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ResourceTag(String);
+pub struct ResourceTag(Arc<str>);
 
 impl ResourceTag {
     /// The URI as written.
@@ -253,9 +256,8 @@ impl Scanner<'_> {
             .strip_prefix(b"/")
             .is_some_and(|rest| !rest.starts_with(b"/") && token::is_uri_part(rest));
         if path || token::is_absolute_uri(inside) {
-            Ok(ResourceTag(
-                inside.iter().copied().map(char::from).collect(),
-            ))
+            let tag: String = inside.iter().copied().map(char::from).collect();
+            Ok(ResourceTag(Arc::from(tag)))
         } else {
             Err(malformed())
         }
@@ -301,8 +303,10 @@ impl Scanner<'_> {
             match byte {
                 b'"' => break,
                 b'\\' => {
+                    // RFC 9110 §5.6.4: a quoted-pair quotes HTAB, SP or a visible
+                    // character, never CR, LF or another control.
                     let quoted = *self.bytes.get(self.at).ok_or_else(malformed)?;
-                    if !quoted.is_ascii() {
+                    if quoted != b'\t' && !(b' '..=b'~').contains(&quoted) {
                         return Err(malformed());
                     }
                     opaque.push(char::from(quoted));

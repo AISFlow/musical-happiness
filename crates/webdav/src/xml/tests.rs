@@ -1,11 +1,13 @@
-//! The most memory a parse takes, counted by the allocator of this test binary on the
-//! thread that parses: bodies whose few bytes a reader could multiply.
+//! The most memory a body takes to read or to answer, counted by the allocator of this
+//! test binary on the thread that does it: bodies whose few bytes could be multiplied.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use crate::xml::{BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, Status};
-use crate::{PropertyUpdate, Propfind};
+use crate::xml::{BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, MAX_MULTISTATUS_BYTES, Status};
+use crate::{
+    Href, MultiStatus, Prop, PropResult, PropertyName, PropertyUpdate, Propfind, mkcol_response,
+};
 
 thread_local! {
     static NOW: Cell<usize> = const { Cell::new(0) };
@@ -162,4 +164,112 @@ fn a_body_over_the_budget_is_too_large_to_take() {
     assert!(matches!(refused, BodyError::TooMuchToHold), "{refused:?}");
     assert_eq!(refused.status(), Status::PayloadTooLarge);
     assert_eq!(refused.precondition(), None);
+}
+
+#[test]
+fn text_split_by_references_is_counted_as_the_one_node_it_makes() {
+    let value = "a&amp;".repeat(2_500);
+    let props = (0..8)
+        .map(|n| format!("<p{n}>{value}</p{n}>"))
+        .collect::<Vec<_>>()
+        .concat();
+    let body = format!(
+        r#"<D:propertyupdate xmlns:D="DAV:"><D:set><D:prop>{props}</D:prop></D:set></D:propertyupdate>"#
+    );
+    assert!(body.len() <= MAX_BODY_BYTES);
+    let (most, read) = most_during(|| parse(&body));
+    assert_eq!(read.expect("eight values of 15 KB, as stored"), 8);
+    assert!(most <= BOUND, "{most} bytes");
+}
+
+/// Codex's `PROPFIND` of the writer: one 60,000-byte namespace and `count` names in it,
+/// each different.
+fn distinct_names(count: usize) -> String {
+    let props = (0..count)
+        .map(|n| format!("<p:x{n}/>"))
+        .collect::<Vec<_>>()
+        .concat();
+    format!(
+        r#"<D:propfind xmlns:D="DAV:" xmlns:p="{}"><D:prop>{props}</D:prop></D:propfind>"#,
+        uri(60_000)
+    )
+}
+
+/// The names a `PROPFIND` asks for.
+fn asked(body: &str) -> Vec<PropertyName> {
+    match Propfind::parse(body.as_bytes()).expect("within the bounds of a body") {
+        Propfind::Prop(names) => names,
+        Propfind::AllProp { .. } | Propfind::PropName => panic!("a prop"),
+    }
+}
+
+/// Each of `names` not found.
+fn missing(names: &[PropertyName]) -> Vec<PropResult<'_>> {
+    (names.iter())
+        .map(|name| PropResult {
+            prop: Prop::Name(name),
+            status: Status::NotFound,
+            error: None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_names_an_answer_gives_back_declare_their_namespace_once() {
+    let href = Href::resource(["f"]).expect("a name");
+    let long = uri(60_000);
+    let mut written = Vec::new();
+    for count in [1_000, 2_500, 5_000] {
+        let body = distinct_names(count);
+        assert!(body.len() <= MAX_BODY_BYTES);
+        let names = asked(&body);
+        let results = missing(&names);
+        let (most, answer) = most_during(|| {
+            let mut multistatus = MultiStatus::new();
+            (multistatus.properties(&href, &results)).map(|()| multistatus.finish())
+        });
+        let answer = String::from_utf8(answer.expect("within the bound")).expect("UTF-8");
+        println!(
+            "| {count} names | {} bytes | {} KiB most |",
+            answer.len(),
+            most / 1024
+        );
+        assert_eq!(answer.matches(&long).count(), 1);
+        assert!(
+            most <= 8 * body.len(),
+            "{most} bytes to answer {}",
+            body.len()
+        );
+        let mkcol = String::from_utf8(mkcol_response(&results)).expect("UTF-8");
+        assert_eq!(mkcol.matches(&long).count(), 1);
+        written.push((count, answer.len()));
+    }
+    let [(fewest, shortest), _, (most_names, longest)] = written[..] else {
+        panic!("three answers");
+    };
+    let per_name = (longest - shortest) / (most_names - fewest);
+    assert!(per_name < 32, "{per_name} bytes a name");
+}
+
+#[test]
+fn an_answer_stops_at_its_bound() {
+    let names = asked(&distinct_names(5_000));
+    let results = missing(&names);
+    let href = Href::resource(["f"]).expect("a name");
+    let (most, stopped) = most_during(|| {
+        let mut multistatus = MultiStatus::new();
+        (1..=1_000).find_map(|responses| {
+            (multistatus.properties(&href, &results))
+                .err()
+                .map(|error| (responses, error))
+        })
+    });
+    let (responses, error) = stopped.expect("stopped before a thousand responses");
+    println!(
+        "| stopped at response {responses} | {} KiB most |",
+        most / 1024
+    );
+    assert_eq!(error.status(), Status::InsufficientStorage);
+    assert!(responses > 1);
+    assert!(most <= 4 * MAX_MULTISTATUS_BYTES, "{most} bytes");
 }

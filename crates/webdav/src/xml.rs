@@ -17,7 +17,8 @@ pub use request::{
     LockInfo, LockRequest, Mkcol, MkcolType, PropertyChange, PropertyUpdate, Propfind,
 };
 pub use response::{
-    MultiStatus, Precondition, Prop, PropResult, Status, lock_response, mkcol_response,
+    MultiStatus, MultiStatusTooLarge, Precondition, Prop, PropResult, Status, lock_response,
+    mkcol_response,
 };
 pub use value::Property;
 
@@ -33,6 +34,13 @@ pub(crate) const MAX_DEPTH: usize = 32;
 /// counted with the memory of its element. Eight bodies' worth: a body that holds
 /// more is refused, however few bytes it was written in.
 pub(crate) const MAX_HELD_BYTES: usize = 8 * MAX_BODY_BYTES;
+
+/// The most bytes of one `207 Multi-Status` body: 256 request bodies' worth, 32 MiB.
+/// A request is bounded and so is its answer, however many resources and names it
+/// asks about; past this a [`MultiStatus`] gives [`MultiStatusTooLarge`], 507. The
+/// buffer it is written in doubles as it grows, so writing up to it takes as much as
+/// three times this for a moment.
+pub const MAX_MULTISTATUS_BYTES: usize = 256 * MAX_BODY_BYTES;
 
 /// The most bytes of one dead property as the store keeps it: [`Property::as_xml`],
 /// the property's element included. A lock's owner is held to the same.
@@ -101,3 +109,6 @@ impl BodyError {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

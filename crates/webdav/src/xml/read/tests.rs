@@ -123,6 +123,40 @@ fn what_quick_xml_lets_through_is_refused_here() {
         ),
         ("<xmlns:a/>", "a prefix that is not declared"),
         ("<a xmlns:p:q='urn:x'/>", "a name that is not a name of XML"),
+        ("<:a xmlns='urn:d'/>", "a name that is not a name of XML"),
+        (
+            "<a xmlns='urn:d' :b='1'/>",
+            "a name that is not a name of XML",
+        ),
+        ("<a xmlns:='urn:d'/>", "a name that is not a name of XML"),
+        (
+            r#"<D:propfind xmlns:D="DAV:" xmlns="urn:x"><D:prop><:a/></D:prop></D:propfind>"#,
+            "a name that is not a name of XML",
+        ),
+        ("&#32;<a/>", "text outside the root element"),
+        ("<a/>&#32;", "text outside the root element"),
+        ("&amp;<a/>", "text outside the root element"),
+        ("<![CDATA[ ]]><a/>", "text outside the root element"),
+        ("<a/><![CDATA[]]>", "text outside the root element"),
+        ("<a><!-- \u{1} --></a>", "a character XML does not allow"),
+        ("<?pi \u{fffe}?><a/>", "a character XML does not allow"),
+        (
+            "<?xml version='1.0' standalone='wat'?><a/>",
+            "an XML declaration against its grammar",
+        ),
+        (
+            "<?xml version='1.0' x='y'?><a/>",
+            "an XML declaration against its grammar",
+        ),
+        (
+            "<?xml encoding='UTF-8' version='1.0'?><a/>",
+            "an XML declaration against its grammar",
+        ),
+        (
+            "<?xml version='1.0' standalone='yes' encoding='UTF-8'?><a/>",
+            "an XML declaration against its grammar",
+        ),
+        ("<?xml?><a/>", "an XML declaration against its grammar"),
         ("<a>&nope;</a>", "an entity that is not declared"),
         ("<a>&#1;</a>", "a character XML does not allow"),
         ("<a>\u{1}</a>", "a character XML does not allow"),
@@ -158,7 +192,18 @@ fn what_quick_xml_lets_through_is_refused_here() {
 
 #[test]
 fn what_quick_xml_refuses_is_a_syntax_error() {
-    for body in ["<a></b>", "<a b=c/>", "<a><!foo></a>", "<"] {
+    let bodies = [
+        "<a></b>",
+        "<a b=c/>",
+        "<a><!foo></a>",
+        "<",
+        "<a><!--bad--comment--></a>",
+        "<!-- a -- b --><a/>",
+        "<a><!---></a>",
+        "<a><!-- x ---></a>",
+        "<?xml version='1.0' version='1.0'?><a/>",
+    ];
+    for body in bodies {
         let refused = walk(body);
         assert!(
             matches!(refused, Err(BodyError::Syntax(_))),
@@ -179,9 +224,26 @@ fn only_xml_1_0_in_utf_8_is_read() {
         walk("<a>\u{0}</a>"),
         Err(BodyError::NotWellFormed(_))
     ));
-    let invalid = Reader::new(b"<a>\xff</a>")
-        .and_then(|mut reader| (0..3).try_for_each(|_| reader.next().map(drop)));
-    assert!(matches!(invalid, Err(BodyError::Syntax(_))), "{invalid:?}");
+    for bytes in [
+        &b"<a>\xff</a>"[..],
+        b"<a><!--\xff--></a>",
+        b"<?pi \xff?><a/>",
+    ] {
+        let invalid = Reader::new(bytes)
+            .and_then(|mut reader| (0..3).try_for_each(|_| reader.next().map(drop)));
+        assert!(matches!(invalid, Err(BodyError::Syntax(_))), "{invalid:?}");
+    }
+    assert_eq!(
+        walk("<!----><a><!-- - --></a>").expect("comments XML allows"),
+        2
+    );
+    for declared in [
+        r#"<?xml version="1.0" encoding="utf-8" standalone="yes"?><a/>"#,
+        "<?xml version='1.0' standalone='no'?><a/>",
+        "<?xml version = '1.0'  encoding = 'UTF-8' ?><a/>",
+    ] {
+        assert_eq!(walk(declared).expect(declared), 2);
+    }
 }
 
 #[test]
@@ -274,5 +336,3 @@ fn thousands_of_attributes_are_read_once_each() {
         "{refused:?}"
     );
 }
-
-mod memory;

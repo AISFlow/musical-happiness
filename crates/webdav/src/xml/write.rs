@@ -9,6 +9,8 @@ use quick_xml::events::attributes::Attribute;
 use quick_xml::events::{BytesDecl, BytesEnd, BytesRef, BytesStart, BytesText, Event};
 use quick_xml::name::QName;
 
+use super::name::is_xml_character;
+
 /// The prefix of WebDAV's namespace in the bodies of answers, declared on their root.
 pub(crate) const D: &str = "D";
 
@@ -60,8 +62,10 @@ impl Xml {
     }
 
     /// Character data, `<`, `>` and `&` escaped. A carriage return is written as a
-    /// reference: a reader would make a line feed of it (XML 1.0 §2.11).
+    /// reference: a reader would make a line feed of it (XML 1.0 §2.11). A character
+    /// XML cannot hold is written as U+FFFD.
     pub(crate) fn text(&mut self, text: &str) {
+        let text = xml_characters(text);
         for (index, piece) in text.split('\r').enumerate() {
             if index > 0 {
                 self.event(Event::GeneralRef(BytesRef::new("#13")));
@@ -85,6 +89,11 @@ impl Xml {
         self.empty(&format!("{D}:{local}"), &[]);
     }
 
+    /// How many bytes are written.
+    pub(crate) fn len(&self) -> usize {
+        self.writer.get_ref().len()
+    }
+
     pub(crate) fn into_bytes(self) -> Vec<u8> {
         self.writer.into_inner()
     }
@@ -101,13 +110,33 @@ fn tag<'n>(name: &'n str, attributes: &[(&str, &str)]) -> BytesStart<'n> {
     tag
 }
 
+/// `text` with each character XML 1.0 cannot hold (§2.2: controls other than tab, line
+/// feed and carriage return, U+FFFE, U+FFFF) as U+FFFD, the replacement character. No
+/// reference can write them either, and a value the server keeps, the name of a file
+/// as `DAV:displayname`, must not make a whole answer one no client can read.
+fn xml_characters(text: &str) -> Cow<'_, str> {
+    if text.chars().all(is_xml_character) {
+        Cow::Borrowed(text)
+    } else {
+        let replaced = text.chars().map(|character| {
+            if is_xml_character(character) {
+                character
+            } else {
+                char::REPLACEMENT_CHARACTER
+            }
+        });
+        Cow::Owned(replaced.collect())
+    }
+}
+
 /// `value` escaped for a quoted attribute. Tab, line feed and carriage return are
 /// written as references, which a reader's normalization of attribute values leaves as
-/// they are (XML 1.0 §3.3.3); the rest goes through `quick-xml`'s escaper.
+/// they are (XML 1.0 §3.3.3); the rest goes through `quick-xml`'s escaper, and a
+/// character XML cannot hold is written as U+FFFD.
 fn attribute_value(value: &str) -> Vec<u8> {
     let mut escaped = Vec::with_capacity(value.len());
     let mut plain = String::new();
-    for character in value.chars() {
+    for character in xml_characters(value).chars() {
         let reference: &[u8] = match character {
             '\t' => b"&#9;",
             '\n' => b"&#10;",
