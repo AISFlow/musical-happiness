@@ -23,13 +23,14 @@ const MANIFEST: &str = "package.json";
 /// The words that, after a script's generator, name the file it writes.
 const OUTPUT_FLAGS: [&str; 2] = ["-o", "--output"];
 
-/// The keywords after which a `/` starts a regular expression, not a division.
-const REGEX_AFTER: [&str; 14] = [
+/// The keywords after which a `/` starts a regular expression, not a division. `of` is
+/// not one: it is also a variable's name (`of / 2`), more often than a `for (x of /re/)`;
+/// `await` and `yield` are reserved in the modules of `src`.
+const REGEX_AFTER: [&str; 13] = [
     "return",
     "typeof",
     "instanceof",
     "in",
-    "of",
     "new",
     "delete",
     "void",
@@ -464,7 +465,8 @@ mod tests {
     #[test]
     fn a_slash_after_a_keyword_starts_a_regular_expression() {
         let code = "function f(s) {\n  if (typeof /`/.test(s)) return /'/.test(s);\n  \
-                    return returned / 2 / x.in / 3;\n}\n// after\n";
+                    return returned / 2 / x.in / 3;\n}\nconst half = of / 2; // Now halves\n\
+                    // after\n";
         let lexed = lex(code);
         assert_eq!(lexed.regexes.len(), 2, "{lexed:?}");
         let comments: Vec<(usize, &str)> = lexed
@@ -472,7 +474,7 @@ mod tests {
             .iter()
             .map(|comment| (comment.line, comment.text.as_str()))
             .collect();
-        assert_eq!(comments, [(5, " after")]);
+        assert_eq!(comments, [(5, " Now halves"), (6, " after")]);
     }
 
     #[test]
