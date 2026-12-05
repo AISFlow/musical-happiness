@@ -309,9 +309,9 @@ REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 -- A notice record may be deleted after three years (nothing in the server does) or
 -- with a user row that is deleted. It is changed in three ways only: its delivery's
 -- outcome is written once, with the outcome of its message in the outbox; a claim whose
--- message ended unsent (given up, withdrawn) is claimed again, later; and when its
--- account is erased, its user becomes the digest the privacy destruction log names the
--- account by.
+-- message ended unsent (given up, withdrawn) is claimed again, a day after it was made
+-- at the soonest; and when its account is erased, its user becomes the digest the
+-- privacy destruction log names the account by.
 CREATE FUNCTION user_privacy_notice_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -344,7 +344,7 @@ BEGIN
                 RETURN NEW;
             END IF;
             IF NEW.delivered_at IS NULL AND NEW.refused_at IS NULL
-               AND NEW.claimed_at > OLD.claimed_at THEN
+               AND NEW.claimed_at >= OLD.claimed_at + INTERVAL '24 hours' THEN
                 RETURN NEW;
             END IF;
         END IF;
