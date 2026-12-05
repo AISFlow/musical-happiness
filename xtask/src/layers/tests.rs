@@ -1040,6 +1040,8 @@ fn planted_workspace(name: &str) -> std::path::PathBuf {
     write(&root, "crates/collab/src/lib.rs", "use fvoci_model::Board;");
     write(&root, "crates/webdav/src/lib.rs", "use fvoci_model::Board;");
     write(&root, "crates/model/src/lib.rs", "");
+    write(&root, "crates/analyzer/src/lib.rs", "");
+    write(&root, "crates/pdf-text/src/lib.rs", "");
     root
 }
 
@@ -1074,6 +1076,8 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         ("collab", "yrs.workspace = true"),
         ("webdav", "quick-xml.workspace = true"),
         ("model", ""),
+        ("analyzer", "lindera.workspace = true"),
+        ("pdf-text", "pdf_oxide.workspace = true"),
     ] {
         write(
             &root,
