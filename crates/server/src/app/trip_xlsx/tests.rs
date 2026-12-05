@@ -214,8 +214,11 @@ fn a_shared_string_table_of_millions_of_empty_entries_is_refused() {
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut zw = ZipWriter::new(&mut cursor);
-        let opts =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        // The best level: at the default level the backend of `flate2` decides how
+        // small 33 MB of repetition gets (miniz_oxide 48 KB, zlib-rs 160 KB).
+        let opts = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .compression_level(Some(9));
         for (name, body) in [
             ("xl/workbook.xml", book.as_bytes()),
             ("xl/_rels/workbook.xml.rels", rels.as_bytes()),

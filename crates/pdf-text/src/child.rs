@@ -16,7 +16,7 @@ use thiserror::Error;
 use crate::wire::{self, REQUEST_BYTES, Refusal, Request};
 
 /// The first argument that starts the executable as the child.
-pub const CHILD_ARGUMENT: &str = "pdf-text-child";
+pub(crate) const CHILD_ARGUMENT: &str = "pdf-text-child";
 
 /// Why the child ended without an answer. The parent sees only that it ended, with a
 /// code that is not 0.
@@ -30,8 +30,9 @@ pub enum ChildError {
     Pipe(#[from] io::Error),
 }
 
-/// Runs the executable as the child if its first argument is [`CHILD_ARGUMENT`]:
-/// `None` if it is not, else how the child ended. `main` calls it before anything
+/// Runs the executable as the child if its first argument is `pdf-text-child`, the
+/// argument [`ChildCommand`](crate::ChildCommand) starts it with: `None` if it is not,
+/// else how the child ended. `main` calls it before anything
 /// else: before a runtime, a configuration or a log.
 #[must_use]
 pub fn run_if_child() -> Option<Result<(), ChildError>> {

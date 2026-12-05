@@ -38,7 +38,7 @@ mod parent;
 mod text;
 mod wire;
 
-pub use child::{CHILD_ARGUMENT, ChildError, run_if_child};
+pub use child::{ChildError, run_if_child};
 pub use error::{Death, ExtractError, ProtocolError};
 pub use limits::Limits;
 pub use page::{Extraction, PageNumber, PageText, Truncation};

@@ -81,7 +81,10 @@ ctrlc = { version = "3", features = ["termination"] }
 # OCR or threads; `legacy-crypto` (MD5, RC4) opens a file whose user password is empty,
 # as every viewer does. License: MIT OR Apache-2.0; the CID-to-Unicode tables of Adobe's
 # CMap resources and the Adobe Glyph List compiled into it are BSD-3-Clause (their
-# notice is in about.hbs, as cargo-about sees the crate's own license only).
+# notice is in about.hbs, as cargo-about sees the crate's own license only). It turns on
+# the zlib-rs backend of `flate2`, which then serves every user of `flate2` in the server
+# (zip, gzip) in place of miniz_oxide: the same streams inflate the same, and deflating
+# gives other sizes at the same level.
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 # The metrics: a registry per server, the Prometheus text format and the process
 # metrics (procfs, Linux). License: Apache-2.0.

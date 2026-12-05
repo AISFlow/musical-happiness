@@ -72,7 +72,7 @@ impl Layer {
 ///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It
 ///   reads the dictionary once, then names no file, socket, process, thread or clock;
 ///   the store and the logic name it once they do, outside a write's transaction.
-/// * **pdf_text** is the text of a PDF page by page, and only it names `pdf_oxide`.
+/// * **`pdf_text`** is the text of a PDF page by page, and only it names `pdf_oxide`.
 ///   It reads a PDF only in a child process it starts and holds to limits, and names
 ///   of the rest only what its entry lists: the process, its pipes and the clock, no
 ///   file, socket or database. The server's `main` runs the child; the logic is to
@@ -209,9 +209,11 @@ pub(crate) const LAYERS: &[Layer] = &[
         handles: &[],
         // The parent starts the child and speaks to it through pipes under a clock; the
         // child reads its standard input, writes its standard output and sets its own
-        // limits (`libc`). Neither opens a file or a socket.
+        // limits (`libc`). Neither opens a file or a socket. The parent names the
+        // server's own executable, which it starts as the child.
         unlayered: Some(&[
             "std::env::args_os",
+            "std::env::current_exe",
             "std::ffi::OsString",
             "std::fmt",
             "std::io",
