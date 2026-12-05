@@ -41,6 +41,7 @@ impl ErasureInitiator {
 
     /// Initiator metadata for an immediate erasure requested by a web administrator.
     #[must_use]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn operator_web(actor_user_id: impl Into<String>) -> Self {
         Self {
             kind: PrivacyDestructionKind::AccountErasedOperator,

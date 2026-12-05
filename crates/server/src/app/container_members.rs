@@ -19,6 +19,7 @@ impl App {
     /// # Errors
     ///
     /// Returns the store's error if the query fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn members_for_container(
         &self,
         container_id: &str,

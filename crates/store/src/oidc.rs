@@ -253,6 +253,7 @@ impl Store {
     ///
     /// Returns [`StoreError::NoOrganization`] if the handle names none, and
     /// [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn release_sso_by_operator(&self) -> Result<Option<StoredProvider>, StoreError> {
         self.release_sso_by_operator_with_audit(None).await
     }

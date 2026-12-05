@@ -540,6 +540,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn plans_of_diary_reads(
         &self,
         diary_id: &str,

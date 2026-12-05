@@ -148,10 +148,7 @@ async fn handle_admin_set_password(
 /// the log.
 async fn handle_verify_email(State(app): State<App>, Path(username): Path<String>) -> ApiResult {
     let audit = App::unix_operator_audit_entry("verify_email", None, None, 204);
-    let (user_id, result) = match app
-        .confirm_signup_by_operator_with_audit(&username, Some(&audit))
-        .await
-    {
+    let (user_id, result) = match app.confirm_signup_by_operator(&username, &audit).await {
         Ok(user_id) => (Some(user_id), Ok(no_content())),
         Err(error) => (None, Err(error)),
     };
@@ -172,10 +169,7 @@ async fn handle_admin_make_admin(
     Path(username): Path<String>,
 ) -> ApiResult {
     let audit = App::unix_operator_audit_entry("make_admin", None, None, 204);
-    let (user_id, result) = match app
-        .make_admin_by_username_with_audit(&username, Some(&audit))
-        .await
-    {
+    let (user_id, result) = match app.make_admin_by_username(&username, &audit).await {
         Ok(user) => (Some(user.id), Ok(no_content())),
         Err(error) => (app.operator_user_id(&username).await, Err(error)),
     };

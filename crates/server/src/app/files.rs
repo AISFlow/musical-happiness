@@ -159,6 +159,7 @@ impl App {
     /// Returns a server error if the place cannot be marked, if the file cannot be
     /// written within a day or its record cannot be written, and if the housekeeping
     /// gave the write up meanwhile.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn save_file(
         &self,
         reader: &mut (dyn AsyncRead + Send + Unpin),

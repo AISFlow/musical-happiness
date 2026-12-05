@@ -6,9 +6,9 @@ use std::path::Path;
 use fvoci_model::{Upload, UploadPart, UploadPurpose};
 use tokio::fs;
 
+use super::super::App;
 use super::super::doomed::Doomed;
 use super::super::files::FilePlace;
-use super::super::{App, Imported};
 use super::{closed, join_parts, part_error, parts_reader, remove_dir_quietly};
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
@@ -163,11 +163,12 @@ impl App {
     /// Returns a bad request for an upload of a file, or one that misses parts (left as
     /// it is); a conflict if it is being completed or thrown away already; and the
     /// errors of the import, with the upload thrown away.
-    pub async fn import_upload(&self, upload: &Upload) -> Result<Imported, AppError> {
+    #[cfg(any(test, feature = "test-util"))]
+    pub async fn import_upload(&self, upload: &Upload) -> Result<super::super::Imported, AppError> {
         let summary = self
             .import_upload_with_format(upload, super::super::ImportFormat::Fvoci)
             .await?;
-        Ok(Imported {
+        Ok(super::super::Imported {
             members_left_out: summary.members_left_out,
         })
     }

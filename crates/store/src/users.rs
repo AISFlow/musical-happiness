@@ -266,6 +266,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn make_admin_by_operator(&self, user_id: &str) -> Result<AdminChange, StoreError> {
         self.make_admin_by_operator_with_audit(user_id, None).await
     }

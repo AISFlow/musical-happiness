@@ -78,6 +78,7 @@ impl Webhook {
     ///
     /// Returns an error if the HTTP client cannot be initialized.
     #[doc(hidden)]
+    #[cfg(any(test, feature = "test-util"))]
     pub fn for_testing(urls: Vec<String>) -> Result<Self, reqwest::Error> {
         Self::with_addresses(urls, Addresses::Any)
     }

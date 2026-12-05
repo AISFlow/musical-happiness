@@ -334,6 +334,7 @@ impl App {
     ///
     /// Returns 404 for an organization that is not there, not in use, or the
     /// system's, and the store's error.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn release_sso_as_operator(&self, org_id: &str) -> Result<(), AppError> {
         self.release_sso_as_operator_with_audit(org_id, None).await
     }

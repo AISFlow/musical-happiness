@@ -77,6 +77,7 @@ impl App {
 
     /// Whether the built-in templates are owed: a start did not store them, and no
     /// attempt since has.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn owes_templates(&self) -> bool {
         self.inner.template_stock.is_owed()
     }

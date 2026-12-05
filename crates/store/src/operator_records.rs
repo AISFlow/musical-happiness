@@ -80,6 +80,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails; nothing is stored then.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn create_password_reset_by_operator(
         &self,
         user_id: &str,

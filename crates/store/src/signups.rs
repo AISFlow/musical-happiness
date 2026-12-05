@@ -323,6 +323,7 @@ impl Store {
     ///
     /// As [`Store::sign_up_alone`], and the registration stays;
     /// [`StoreError::NotFound`] for a registration that starts something.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn confirm_signup_alone(
         &self,
         signup: &Signup,

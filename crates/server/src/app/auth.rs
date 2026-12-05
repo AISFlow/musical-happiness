@@ -279,6 +279,7 @@ impl App {
     /// # Errors
     ///
     /// Returns the store's error if the count cannot be read.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn registered_user_count(&self) -> Result<i64, AppError> {
         Ok(self.store().get_registered_user_count().await?)
     }
