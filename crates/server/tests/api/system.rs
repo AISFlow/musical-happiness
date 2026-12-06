@@ -49,7 +49,7 @@ async fn ping_returns_metadata_on_success() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["buildDate", "commit", "dbVersion", "version"],
+        ["buildDate", "commit", "dbVersion", "mapBasePath", "version"],
         "expected ping metadata keys"
     );
     th.teardown().await;
@@ -88,6 +88,8 @@ async fn get_client_config() {
             "privacyVersion": "",
             "allowHwpViewer": true,
             "formBadgeUrl": "https://fvoci.com",
+            "mapBasePath": "/api/geo",
+            "mapBasemapAvailable": false,
         }),
         "the client configuration"
     );

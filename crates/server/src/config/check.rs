@@ -68,6 +68,12 @@ impl Configuration {
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
+        let map_tiles = self.map_tiles.check(
+            &self.file_storage,
+            &self.file_storage_path,
+            &self.tmp_dir(),
+            &self.file_storage_s3,
+        )?;
         self.webhooks.check()?;
         let edu = self.edu.check()?;
         self.wiki.check()?;
@@ -94,6 +100,7 @@ impl Configuration {
             largest_import: largest.import,
             legal,
             edu,
+            map_tiles,
         };
         Ok((Settings::new(self, read), warnings))
     }

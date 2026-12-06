@@ -31,7 +31,7 @@
 //! of an endpoint that is off are due at no time until it is on again
 //! ([`crate::webhook_endpoints`]).
 
-use fvoci_model::{WebhookDelivery, WebhookDeliveryError, WebhookEvent};
+use fvoci_model::{WebhookDelivery, WebhookDeliveryError, WebhookEvent, WebhookPayloadFormat};
 
 use crate::Store;
 use crate::db::{Id, Scope, Time};
@@ -63,6 +63,8 @@ pub struct ClaimedDelivery {
     pub endpoint_id: String,
     /// Where to post.
     pub url: String,
+    /// How the posted JSON body is formatted (`fvoci`, `slack`, or `discord`).
+    pub payload_format: WebhookPayloadFormat,
     /// The endpoint's secret, sealed.
     pub secret_sealed: String,
     /// The secret it had before its last rotation, sealed, for

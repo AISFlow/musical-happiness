@@ -13,7 +13,8 @@
 
 use std::time::Duration;
 
-use fvoci_model::{Container, OrgRole, UtcDay, Workspace, WorkspaceRole, new_id};
+use fvoci_model::product_stats::UtcDay;
+use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
 use reqwest::Method;
 use serde_json::{Value, json};
 

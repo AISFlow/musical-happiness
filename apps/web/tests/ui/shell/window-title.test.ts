@@ -174,6 +174,7 @@ describe('the window title', () => {
         Promise.resolve([{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }]),
       records: () => Promise.resolve([]),
       oidcProvider: () => Promise.resolve(undefined),
+      oidcDomains: () => Promise.resolve([]),
     } as unknown as Organizations;
     const admin = new OrgAdmin(orgApi, 'o1');
     await admin.load();

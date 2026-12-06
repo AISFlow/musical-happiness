@@ -41,18 +41,17 @@ pub(crate) async fn admin(test: &TestStore, username: &str) -> String {
 /// Registers an endpoint of `store`'s organization hearing of `events`.
 pub(crate) async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> String {
     let id = new_id();
+    let row = NewEndpointRow {
+        id: &id,
+        workspace_id: None,
+        url: "https://hooks.example.com/in",
+        description: "",
+        events,
+        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
+        secret_sealed: "sealed",
+    };
     let made = store
-        .create_webhook_endpoint(
-            NewEndpointRow {
-                id: &id,
-                workspace_id: None,
-                url: "https://hooks.example.com/in",
-                description: "",
-                events,
-                secret_sealed: "sealed",
-            },
-            actor,
-        )
+        .create_webhook_endpoint(row, actor)
         .await
         .expect("registered");
     assert!(matches!(made, EndpointMade::Made(_)), "{made:?}");

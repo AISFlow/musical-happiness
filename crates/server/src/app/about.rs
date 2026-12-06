@@ -20,6 +20,9 @@ pub struct ServerMetadata {
     pub build_date: String,
     /// The version string of the PostgreSQL the server runs on.
     pub db_version: String,
+    /// Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),
+    /// such as `"/api/geo"` or `"/tiles"`, or empty when disabled.
+    pub map_base_path: String,
 }
 
 impl App {
@@ -45,6 +48,8 @@ impl App {
             privacy_version: String::new(),
             allow_hwp_viewer: config.legal.allow_hwp_viewer,
             form_badge_url: self.settings().form_badge_url().as_str().to_owned(),
+            map_base_path: self.settings().map_tiles().base_path.clone(),
+            map_basemap_available: self.settings().map_tiles().basemap_available(),
         }
     }
 
@@ -80,6 +85,7 @@ impl App {
                 .unwrap_or_default()
                 .to_owned(),
             db_version,
+            map_base_path: self.settings().map_tiles().base_path.clone(),
         }
     }
 }

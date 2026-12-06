@@ -177,3 +177,80 @@ test('an administrator registers a webhook and its receiver is posted signed eve
     }
   }
 });
+
+test('selects Slack and Discord payload presets and delivers signed formatted test payloads', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  await invitation(base);
+  const { url, heard, server } = await receiver();
+  const api = await signedIn(base, ADMIN);
+  try {
+    const errors = watchErrors(page);
+    await page.goto('/');
+    await signInOnPage(page, ADMIN);
+    await sidebar(page).getByTestId('open-organization').click();
+    const screen = page.getByTestId('org-page');
+    await screen.getByTestId('org-webhooks-open').click();
+    const section = screen.getByTestId('org-webhooks');
+
+    await section.getByTestId('org-webhook-add').click();
+    await section.getByTestId('org-webhook-url').fill(url);
+    await section.getByTestId('org-webhook-description').fill('Preset receiver');
+    await section.getByTestId('org-webhook-format').selectOption('slack');
+    await section.getByTestId('org-webhook-submit').click();
+
+    const shown = section.getByTestId('org-webhook-secret-value');
+    await expect(shown).toHaveValue(/^whsec_[A-Za-z0-9_-]{43}$/);
+    const secret = await shown.inputValue();
+    await section.getByRole('button', { name: 'I stored it' }).click();
+
+    const endpoint = section.getByTestId('org-webhook').filter({ hasText: url });
+    await expect(endpoint.getByTestId('org-webhook-format-label')).toHaveText('Slack (Block Kit)');
+    await endpoint.getByTestId('org-webhook-test').click();
+
+    await expect.poll(() => heard.length, { timeout: 20_000 }).toBeGreaterThanOrEqual(1);
+    const slackPost = heard[0];
+    if (!slackPost) throw new Error('expected Slack delivery');
+    expect(signedWith(slackPost, secret)).toBe(true);
+    const slackBody = JSON.parse(slackPost.raw.toString()) as {
+      text: string;
+      blocks: { type: string }[];
+    };
+    expect(slackBody.text).toContain('Webhook test');
+    expect(slackBody.blocks.map((b) => b.type)).toEqual(['header', 'section', 'context']);
+
+    // Switch preset to Discord via Edit and verify signed Discord Embed delivery.
+    await endpoint.getByTestId('org-webhook-edit').click();
+    await section.getByTestId('org-webhook-format').selectOption('discord');
+    await section.getByTestId('org-webhook-submit').click();
+    await expect(endpoint.getByTestId('org-webhook-format-label')).toHaveText('Discord (Embed)');
+
+    const countBefore = heard.length;
+    await endpoint.getByTestId('org-webhook-test').click();
+    await expect.poll(() => heard.length, { timeout: 20_000 }).toBeGreaterThan(countBefore);
+    const discordPost = heard[countBefore];
+    if (!discordPost) throw new Error('expected Discord delivery');
+    expect(signedWith(discordPost, secret)).toBe(true);
+    const discordBody = JSON.parse(discordPost.raw.toString()) as {
+      content: string;
+      allowed_mentions: { parse: string[] };
+      embeds: { title: string; timestamp?: string }[];
+    };
+    expect(discordBody.allowed_mentions.parse).toEqual([]);
+    expect(discordBody.embeds[0]?.title).toBe('fvoci: Webhook test');
+    expect(discordBody.embeds[0]?.timestamp).toBeTruthy();
+
+    await endpoint.getByRole('button', { name: 'Delete' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+    await expect(endpoint).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally {
+    try {
+      await forget(api, url);
+    } finally {
+      await close(server);
+    }
+  }
+});

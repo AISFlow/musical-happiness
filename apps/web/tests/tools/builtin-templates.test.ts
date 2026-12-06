@@ -455,6 +455,7 @@ describe('the built-in templates', () => {
 const NOT_SHOWN: Record<'views' | 'properties' | 'nodes' | 'marks', Record<string, string>> = {
   views: {
     canvas: 'places cards by hand: a copied board has no places of its own to show yet',
+    map: 'plots parsed card coordinates on a self-hosted vector basemap: built-in templates hold no geographic places',
   },
   properties: {
     file: 'has no editor and no value of its own yet: it is shown as an unknown kind',

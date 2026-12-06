@@ -48,7 +48,7 @@ import {
   type Schemas,
 } from './convert.ts';
 import { unitDetailOf, unitOf } from './courses.ts';
-import { ClientConfig } from './content-search.ts';
+import { ClientConfig, mapBasemapOf } from './content-search.ts';
 import { pagesInTurn } from './pages-in-turn.ts';
 import { done, nothing, READER, refused, unwatched } from './shared-nothing.ts';
 import { Http, type ApiPath } from './http.ts';
@@ -212,6 +212,7 @@ export class SharedBackend implements Backend {
       setResultsPublished: refused,
     },
   };
+  readonly #basePath: string;
   readonly #http: Http;
   /** The server's settings for clients, which it gives to anybody (`getClientConfig`). */
   readonly #config: ClientConfig;
@@ -232,6 +233,7 @@ export class SharedBackend implements Backend {
     readToken: string,
     settings: AccountSettings = DEFAULT_ACCOUNT_SETTINGS,
   ) {
+    this.#basePath = basePath;
     this.#http = new Http(basePath, 'omit');
     this.#config = new ClientConfig(this.#http);
     this.presence = new SharedPresence(basePath, containerId, readToken);
@@ -249,6 +251,14 @@ export class SharedBackend implements Backend {
   /** Whether Hangul documents are opened (`allowHwpViewer`), for a reader by the link too. */
   async allowsHwpViewer(): Promise<boolean> {
     return (await this.#config.read()).allowHwpViewer;
+  }
+
+  /** Self-hosted same-origin vector basemap routing metadata, carrying this link's read token. */
+  async mapBasemap() {
+    return mapBasemapOf(this.#basePath, await this.#config.read(), {
+      containerId: this.#containerId,
+      readToken: this.#readToken,
+    });
   }
 
   /** Every address of the reader's is made here: the board's, with the token. */

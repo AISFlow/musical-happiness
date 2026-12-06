@@ -84,7 +84,7 @@ impl Store {
     ) -> Result<Organization, StoreError> {
         self.transaction(async |scope| {
             let (before, _) = held_by_admin(scope, actor_id).await?;
-            if patch.hide_form_badge == Some(true) {
+            if patch.hide_form_badge == Some(true) && !before.hide_form_badge {
                 crate::entitlements::require_hide_form_badge(scope).await?;
             }
             let changes_access = patch

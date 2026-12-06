@@ -9,9 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use fvoci_model::{
-    OrgActivitySurface, PeriodYm, ProductDailyStat, ProductStatBucket, ProductStatMetric, UtcDay,
-    suppress_partition,
+use fvoci_model::PeriodYm;
+use fvoci_model::product_stats::{
+    OrgActivitySurface, ParseProductStatBucketError, ParseProductStatMetricError, ParseUtcDayError,
+    ProductDailyStat, ProductStatBucket, ProductStatMetric, UtcDay, suppress_partition,
 };
 
 use crate::Store;
@@ -160,27 +161,26 @@ impl Store {
                 .await?
                 .iter()
                 .map(|row| {
-                    let day: UtcDay =
-                        row.text(0)?
+                    let day: UtcDay = row.text(0)?.parse().map_err(|error: ParseUtcDayError| {
+                        StoreError::Corrupt {
+                            column: "day",
+                            reason: error.to_string(),
+                        }
+                    })?;
+                    let metric: ProductStatMetric =
+                        row.text(1)?
                             .parse()
-                            .map_err(|error: fvoci_model::ParseUtcDayError| {
-                                StoreError::Corrupt {
-                                    column: "day",
-                                    reason: error.to_string(),
-                                }
+                            .map_err(|error: ParseProductStatMetricError| StoreError::Corrupt {
+                                column: "metric",
+                                reason: error.to_string(),
                             })?;
-                    let metric: ProductStatMetric = row.text(1)?.parse().map_err(
-                        |error: fvoci_model::ParseProductStatMetricError| StoreError::Corrupt {
-                            column: "metric",
-                            reason: error.to_string(),
-                        },
-                    )?;
-                    let bucket: ProductStatBucket = row.text(2)?.parse().map_err(
-                        |error: fvoci_model::ParseProductStatBucketError| StoreError::Corrupt {
-                            column: "bucket",
-                            reason: error.to_string(),
-                        },
-                    )?;
+                    let bucket: ProductStatBucket =
+                        row.text(2)?
+                            .parse()
+                            .map_err(|error: ParseProductStatBucketError| StoreError::Corrupt {
+                                column: "bucket",
+                                reason: error.to_string(),
+                            })?;
                     Ok(ProductDailyStat {
                         day,
                         metric,
@@ -208,12 +208,10 @@ async fn count_orgs_by_tier(
         let bucket: ProductStatBucket =
             row.text(0)?
                 .parse()
-                .map_err(
-                    |error: fvoci_model::ParseProductStatBucketError| StoreError::Corrupt {
-                        column: "tier",
-                        reason: error.to_string(),
-                    },
-                )?;
+                .map_err(|error: ParseProductStatBucketError| StoreError::Corrupt {
+                    column: "tier",
+                    reason: error.to_string(),
+                })?;
         counts.insert((ProductStatMetric::OrgsByTier, bucket), row.int(1)?);
     }
     Ok(())

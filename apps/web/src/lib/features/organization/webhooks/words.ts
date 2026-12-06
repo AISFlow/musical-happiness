@@ -5,6 +5,7 @@ import type {
   WebhookDeliveryError,
   WebhookDeliveryState,
   WebhookEventType,
+  WebhookPayloadFormat,
 } from '$lib/state/org-webhooks.ts';
 
 const EVENTS: Record<WebhookEventType | 'webhook.test', () => string> = {
@@ -21,6 +22,26 @@ const EVENTS: Record<WebhookEventType | 'webhook.test', () => string> = {
 /** An event's name; one the app does not know by its wire name. */
 export function eventLabel(type: string): string {
   return type in EVENTS ? EVENTS[type as keyof typeof EVENTS]() : type;
+}
+
+const FORMATS: Record<WebhookPayloadFormat, () => string> = {
+  fvoci: m.org_webhooks_format_fvoci,
+  slack: m.org_webhooks_format_slack,
+  discord: m.org_webhooks_format_discord,
+};
+
+export function formatLabel(format: WebhookPayloadFormat): string {
+  return FORMATS[format]();
+}
+
+const FORMAT_HINTS: Record<WebhookPayloadFormat, () => string> = {
+  fvoci: m.org_webhooks_format_hint_fvoci,
+  slack: m.org_webhooks_format_hint_slack,
+  discord: m.org_webhooks_format_hint_discord,
+};
+
+export function formatHint(format: WebhookPayloadFormat): string {
+  return FORMAT_HINTS[format]();
 }
 
 const STATES: Record<WebhookDeliveryState, () => string> = {

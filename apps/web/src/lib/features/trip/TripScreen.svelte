@@ -13,6 +13,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
+  import type { MapBasemapConfig } from '$lib/state/backend.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
   import BookingsTab from './BookingsTab.svelte';
@@ -39,6 +40,8 @@
     tools?: Snippet | undefined;
     /** A word from the page under the bar: what an import read. */
     notice?: Snippet | undefined;
+    /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
+    basemap?: MapBasemapConfig | undefined;
   }
 
   let {
@@ -51,6 +54,7 @@
     own = false,
     tools: pageTools,
     notice,
+    basemap,
   }: Props = $props();
 
   let settingsOpen = $state(false);
@@ -148,7 +152,7 @@
     data-tab={tab}
   >
     {#if tab === 'plan'}
-      <ItineraryTab {trip} {edit} {files} />
+      <ItineraryTab {trip} {edit} {files} {basemap} />
     {:else if tab === 'bookings'}
       <BookingsTab {trip} {edit} {files} {locale} />
     {:else if tab === 'expenses'}

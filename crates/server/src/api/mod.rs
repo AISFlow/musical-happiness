@@ -46,6 +46,7 @@ mod file_leases;
 mod file_part;
 mod file_versions;
 mod files;
+pub(crate) mod geo_tiles;
 mod graph;
 mod invitation_mail;
 mod invitations;
@@ -65,6 +66,7 @@ mod org;
 mod org_admin;
 mod org_ai;
 mod org_geo;
+mod org_oidc_domains;
 mod org_webhooks;
 mod organizations;
 mod overview;
@@ -217,6 +219,7 @@ fn routes() -> Routes {
         .merge(org_admin::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
+        .merge(org_oidc_domains::routes())
         .merge(org_webhooks::routes())
         .merge(ai::routes())
         .merge(trips::routes())
@@ -245,15 +248,7 @@ fn routes() -> Routes {
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes());
     // What asks whether the server is there needs no session either.
-    let unauthenticated = OpenApiRouter::new()
-        .merge(auth::unauthenticated_routes())
-        .merge(password_reset::routes())
-        .merge(email_verification::routes())
-        .merge(email_change::routes())
-        .merge(edu::unauthenticated_routes())
-        .merge(invitations::unauthenticated_routes())
-        .merge(oidc::unauthenticated_routes())
-        .merge(system::routes());
+    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
         unauthenticated,
@@ -263,6 +258,18 @@ fn routes() -> Routes {
             .merge(board_forms::public_routes()),
         mail_events: mail_events::routes(),
     }
+}
+
+fn unauthenticated_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(auth::unauthenticated_routes())
+        .merge(password_reset::routes())
+        .merge(email_verification::routes())
+        .merge(email_change::routes())
+        .merge(edu::unauthenticated_routes())
+        .merge(invitations::unauthenticated_routes())
+        .merge(oidc::unauthenticated_routes())
+        .merge(system::routes())
 }
 
 /// The routes under `/api/v1`.

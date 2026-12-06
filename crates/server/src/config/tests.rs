@@ -833,20 +833,8 @@ fn the_configuration_document_lists_every_key() {
             "the default of {key} in docs/configuration.md"
         );
     }
-    let env: BTreeMap<String, String> = ENV_KEYS
-        .iter()
-        .chain(&super::collab::ENV_KEYS)
-        .chain(&super::smtp::ENV_KEYS)
-        .chain(&super::mail::ENV_KEYS)
-        .chain(&super::mail_events::ENV_KEYS)
-        .chain(&super::search::ENV_KEYS)
-        .chain(&super::wiki::ENV_KEYS)
-        .chain(&super::legal::ENV_KEYS)
-        .chain(&super::ai::ENV_KEYS)
-        .chain(&super::geo::ENV_KEYS)
-        .chain(&super::webhooks::ENV_KEYS)
-        .chain(&super::edu::ENV_KEYS)
-        .map(|(key, _)| ((*key).to_owned(), env_name(key)))
+    let env: BTreeMap<String, String> = super::defaults::all_env_keys()
+        .map(|(key, _)| (key.to_owned(), env_name(key)))
         .collect();
     assert_eq!(
         documented.env, env,
@@ -1101,10 +1089,7 @@ fn http_server_url_with_https_allowed_origin_warns_about_insecure_cookies() {
     );
 
     let all_http = Configuration::parse(
-        r#"{
-            "server_url": "http://localhost:8000",
-            "allowed_origins": ["http://localhost:5173"]
-        }"#,
+        r#"{"server_url":"http://localhost:8000","allowed_origins":["http://localhost:5173"]}"#,
         no_env,
     )
     .expect("parsed");

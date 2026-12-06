@@ -584,6 +584,11 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key says a row stays what it was: an organization keeps its kind and
     // the account whose space it is.
     ("organizations", "organizations_keep_their_kind"),
+    // No key says a domain claim belongs to a shared organization.
+    (
+        "org_verified_domains",
+        "org_verified_domains_of_shared_organizations",
+    ),
     // No key: statutory 3-year immutability of PII-free privacy destruction rows.
     ("privacy_destruction_log", "privacy_destruction_log_is_kept"),
     // Nor that no link leads into a diary.
@@ -682,6 +687,12 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("oidc_login_flows", "(state_hash)"),
             // An identifier the server makes; a sign-in names it with the organization.
             ("oidc_providers", "(id)"),
+            // At most one organization holds a verified claim on a domain; whoever
+            // claims learns that the domain is taken, and nothing else.
+            (
+                "org_verified_domains",
+                "(domain) WHERE (verified_at IS NOT NULL)",
+            ),
             ("organizations", "(id)"),
             // One system organization over them all.
             ("organizations", "(is_system) WHERE is_system"),

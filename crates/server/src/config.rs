@@ -37,6 +37,7 @@ mod keys;
 pub mod legal;
 pub mod mail;
 pub mod mail_events;
+pub mod map_tiles;
 mod oidc_trust;
 mod outbound;
 mod redacted;
@@ -344,6 +345,9 @@ pub struct Configuration {
     /// The keys `google_maps_*`, `google_*_api_url`, and `geo_*` (Trip geo proxy).
     #[serde(flatten)]
     pub geo: geo::GeoSettings,
+    /// The keys `map_base_path` and `map_tiles_*` (self-hosted `PMTiles` vector basemap).
+    #[serde(flatten)]
+    pub map_tiles: map_tiles::MapTilesSettings,
     /// The keys `webhook_*`: the delivery of the organizations' webhooks.
     #[serde(flatten)]
     pub webhooks: webhooks::WebhookSettings,
@@ -432,20 +436,7 @@ impl Configuration {
             Some(_) => bail!("{NESTED} must be a JSON object"),
         }
 
-        for (key, kind) in ENV_KEYS
-            .into_iter()
-            .chain(collab::ENV_KEYS)
-            .chain(smtp::ENV_KEYS)
-            .chain(mail::ENV_KEYS)
-            .chain(mail_events::ENV_KEYS)
-            .chain(search::ENV_KEYS)
-            .chain(wiki::ENV_KEYS)
-            .chain(legal::ENV_KEYS)
-            .chain(ai::ENV_KEYS)
-            .chain(geo::ENV_KEYS)
-            .chain(webhooks::ENV_KEYS)
-            .chain(edu::ENV_KEYS)
-        {
+        for (key, kind) in defaults::all_env_keys() {
             let name = env_name(key);
             if let Some(text) = env(&name)
                 && !scrapes::is_unset_token(key, &text)
@@ -462,6 +453,7 @@ impl Configuration {
             &search::SECRET_KEYS,
             &ai::SECRET_KEYS,
             &geo::SECRET_KEYS,
+            &map_tiles::SECRET_KEYS,
         ];
         outbound::check_secrets_are_text(&keys, &secrets.concat())?;
         let secret_key = secret_key::read(&keys, &env, is_unset)?;

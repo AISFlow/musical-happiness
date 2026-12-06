@@ -1,10 +1,6 @@
 <!--
-  The plan of the days. Beside a wide pane, two columns: the days on the left
-  (their pills at the top, then each day's bookings, stops and legs) and the
-  route map on the right, which can be folded away. In a narrow pane the map
-  is a sheet over the plan (`지도 보기`), closed with the back button. A pin and
-  a card select each other. `하루 한 줄 요약` folds each day to one line; Plan B
-  keeps places in reserve.
+  The plan of the days: day pills, bookings, stops, and route map (two columns
+  on wide panes, sheet on narrow panes). Pins and cards select each other.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -31,6 +27,7 @@
     tripDayDates,
     type AskedLeg,
   } from '$lib/logic/trip-timeline.ts';
+  import type { MapBasemapConfig } from '$lib/state/backend.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripStop } from '$lib/state/trip-types.ts';
   import { Switch } from '$lib/ui/switch/index.js';
@@ -49,9 +46,10 @@
     trip: TripShown;
     edit?: TripStore | undefined;
     files: TripFiles;
+    basemap?: MapBasemapConfig | undefined;
   }
 
-  let { trip, edit, files }: Props = $props();
+  let { trip, edit, files, basemap }: Props = $props();
 
   const uid = $props.id();
   let shownDay = $state<string>();
@@ -334,6 +332,7 @@
             onSelect={select}
             fitKey={shownDay ?? 'all'}
             {picture}
+            {basemap}
           />
         {:else}
           <p

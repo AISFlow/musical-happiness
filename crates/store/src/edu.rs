@@ -10,7 +10,7 @@ use fvoci_model::{AuditAction, MailKind, MailOutcome, OrgRole};
 
 use crate::Store;
 use crate::audit::{self, AuditEntry};
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::entitlements::{
     can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
     upgrade_free_to_edu,
@@ -183,6 +183,7 @@ impl Store {
                 mail_outbox::push_link_maker(&mut sql, mail);
                 sql.push_bind(" WHERE org_id = ", Id(org_id))
                     .push_bind(" AND user_id = ", Id(user_id))
+                    .push_bind(" AND token_mail_id = ", Id(&mail.id))
                     .push_bind(" AND expires_at > ", Time(now))
                     .push(
                         " AND EXISTS (SELECT 1 FROM users AS u \
@@ -241,8 +242,12 @@ impl Store {
                 let Some(pending) = find_pending_by_token(scope, digest, now).await? else {
                     return Ok(EduConfirmOutcome::Invalid);
                 };
-                if !is_live_shared_org_admin(scope, &pending.org_id, &pending.user_id).await?
-                    || !account_email_verified(scope, &pending.user_id).await?
+                // Hold organizations + organization_members (Organization) and users (Users)
+                // BEFORE acquiring the organization plan lock (OrgPlan) so admin standing and
+                // email verification cannot be revoked mid-commit and lock ordering matches
+                // `issue_api_token` / `grant_plan` (Users < OrgPlan).
+                if !lock_live_shared_org_admin(scope, &pending.org_id, &pending.user_id).await?
+                    || !lock_verified_user(scope, &pending.user_id).await?
                 {
                     return Ok(EduConfirmOutcome::Invalid);
                 }
@@ -316,13 +321,48 @@ async fn account_email_verified(scope: &mut Scope<'_>, user_id: &str) -> Result<
     scope.exists(sql).await
 }
 
+/// Locks the live shared organization row and the requester's admin membership row (`FOR SHARE`,
+/// both at [`LockRank::Organization`]) so admin standing cannot be revoked mid-commit.
+async fn lock_live_shared_org_admin(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let mut org_sql = scope.sql("SELECT 1 FROM organizations WHERE id = ");
+    org_sql
+        .bind(Id(org_id))
+        .push(" AND deleted_at IS NULL AND kind = 'shared' AND NOT is_system");
+    org_sql.push_lock(scope.row_lock(LockRank::Organization, org_id, RowLock::Share));
+    if !scope.exists(org_sql).await? {
+        return Ok(false);
+    }
+    let mut member_sql = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
+    member_sql
+        .bind(Id(org_id))
+        .push_bind(" AND user_id = ", Id(user_id))
+        .push_bind(" AND role = ", OrgRole::Admin.as_str());
+    member_sql.push_lock(scope.row_lock(LockRank::Organization, org_id, RowLock::Share));
+    scope.exists(member_sql).await
+}
+
+/// Locks the requester's `users` row (`FOR SHARE`, [`LockRank::Users`]) before acquiring
+/// `OrgPlan`, preventing email-verification/deletion races and deadlocks with `issue_api_token`.
+async fn lock_verified_user(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("SELECT 1 FROM users WHERE id = ");
+    sql.bind(Id(user_id))
+        .push(" AND deleted_at IS NULL AND email_verified_at IS NOT NULL");
+    sql.push_lock(scope.row_lock(LockRank::Users, user_id, RowLock::Share));
+    scope.exists(sql).await
+}
+
 async fn upsert_request(
     scope: &mut Scope<'_>,
     request: &EduVerificationRequest<'_>,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql(
         "INSERT INTO edu_verification_requests \
-         (org_id, user_id, address_digest, created_at, expires_at) VALUES (",
+         (org_id, user_id, address_digest, created_at, expires_at, \
+          token_mail_queued_at, token_mail_id) VALUES (",
     );
     sql.bind(Id(request.org_id))
         .push_bind(", ", Id(request.user_id))
@@ -332,14 +372,16 @@ async fn upsert_request(
             ", ",
             Time(request.now.saturating_add(EDU_REQUEST_LIFETIME_MILLIS)),
         )
+        .push_bind(", ", Time(request.mail.now))
+        .push_bind(", ", Id(request.mail.id))
         .push(
             ") ON CONFLICT (org_id) DO UPDATE SET \
              user_id = EXCLUDED.user_id, \
              address_digest = EXCLUDED.address_digest, \
              token_hash = NULL, \
              token_expires_at = NULL, \
-             token_mail_queued_at = NULL, \
-             token_mail_id = NULL, \
+             token_mail_queued_at = EXCLUDED.token_mail_queued_at, \
+             token_mail_id = EXCLUDED.token_mail_id, \
              created_at = EXCLUDED.created_at, \
              expires_at = EXCLUDED.expires_at",
         );

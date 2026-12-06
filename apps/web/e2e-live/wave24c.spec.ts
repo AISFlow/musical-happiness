@@ -9,8 +9,6 @@
  * - Org audit-log NDJSON export button downloads valid JSON Lines and records `org_audit_exported`
  * - `/admin` Product Stats tab renders the de-identified 30-day statistics table cleanly
  */
-import { readFileSync } from 'node:fs';
-
 import { expect, test } from '@playwright/test';
 
 import {
@@ -201,9 +199,11 @@ test('Wave 24C: usage, EDU self-service, form badge, audit export, and operator 
       page.getByTestId('org-audit-export').click(),
     ]);
     expect(download.suggestedFilename()).toMatch(/^audit-log-.*\.jsonl$/);
-    const savedPath = await download.path();
-    if (!savedPath) throw new Error('expected downloaded NDJSON file path');
-    const exportedLines = readFileSync(savedPath, 'utf8')
+    const stream = await download.createReadStream();
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(chunk as Buffer);
+    const exportedLines = Buffer.concat(chunks)
+      .toString('utf8')
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line) as { action: string });

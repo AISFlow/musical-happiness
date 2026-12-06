@@ -74,17 +74,20 @@ pub enum ViewType {
     Gantt,
     /// Infinite canvas the cards are placed on freely, with relation arrows.
     Canvas,
+    /// Self-hosted vector map placing cards with parsed coordinates and routes.
+    Map,
 }
 
 impl ViewType {
     /// Every layout kind in wire order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Board,
         Self::Table,
         Self::Gallery,
         Self::Calendar,
         Self::Gantt,
         Self::Canvas,
+        Self::Map,
     ];
 
     /// Wire spelling of the view layout kind.
@@ -97,6 +100,7 @@ impl ViewType {
             Self::Calendar => "calendar",
             Self::Gantt => "gantt",
             Self::Canvas => "canvas",
+            Self::Map => "map",
         }
     }
 }
@@ -109,7 +113,7 @@ impl fmt::Display for ViewType {
 
 /// Unrecognized [`ViewType`] wire string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error("viewType must be one of board, table, gallery, calendar, gantt or canvas")]
+#[error("viewType must be one of board, table, gallery, calendar, gantt, canvas or map")]
 pub struct ParseViewTypeError;
 
 impl FromStr for ViewType {
@@ -246,7 +250,7 @@ fn check_view_member(name: &str, value: &Value) -> Result<(), ViewFieldsError> {
             Some(_) => Ok(()),
             None => bad(
                 "viewType",
-                "one of board, table, gallery, calendar, gantt or canvas",
+                "one of board, table, gallery, calendar, gantt, canvas or map",
             ),
         },
         "sort" => match value.as_array() {
@@ -643,7 +647,7 @@ pub fn spread_view_orders(count: usize) -> Vec<String> {
 pub struct NewBoardView {
     /// Display title of the view.
     pub title: String,
-    /// Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`).
+    /// Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`, `map`).
     pub view_type: ViewType,
     /// Optional sibling view ID to place the new view immediately after (`""` for first,
     /// omitted or `null` for last).
@@ -719,6 +723,10 @@ mod tests {
         ]
     }
 
+    fn check_date(cond: &str, val: &str) -> Result<(), ViewFieldsError> {
+        validate_view_filter_values(&date_clause(cond, val), &definitions())
+    }
+
     #[test]
     fn is_within_is_a_condition_of_a_clause() {
         assert_eq!(
@@ -731,45 +739,33 @@ mod tests {
     #[test]
     fn every_relative_period_is_a_date_value() {
         for period in FILTER_DATE_PERIODS {
-            assert_eq!(
-                validate_view_filter_values(&date_clause("isWithin", period), &definitions()),
-                Ok(()),
-                "{period}",
-            );
+            assert_eq!(check_date("isWithin", period), Ok(()), "{period}");
         }
     }
 
     #[test]
     fn a_date_clause_keeps_a_day_or_a_period_whatever_its_condition() {
-        for (condition, value) in [
+        for (cond, val) in [
             ("isWithin", "2026-11-27"),
             ("isWithin", "today"),
             ("is", "nextWeek"),
             ("isBefore", "last30Days"),
         ] {
-            assert_eq!(
-                validate_view_filter_values(&date_clause(condition, value), &definitions()),
-                Ok(()),
-                "{condition} {value}",
-            );
+            assert_eq!(check_date(cond, val), Ok(()), "{cond} {val}");
         }
     }
 
     #[test]
     fn a_period_outside_the_closed_list_is_refused() {
         for value in ["thisYear", "ThisWeek", "next14Days", "this week"] {
-            let refused =
-                validate_view_filter_values(&date_clause("isWithin", value), &definitions());
-            assert!(
-                matches!(
-                    refused,
-                    Err(ViewFieldsError::InvalidField {
-                        field: "filter",
-                        ..
-                    })
-                ),
-                "{value}: {refused:?}",
-            );
+            let err = check_date("isWithin", value).expect_err(value);
+            assert!(matches!(
+                err,
+                ViewFieldsError::InvalidField {
+                    field: "filter",
+                    ..
+                }
+            ));
         }
     }
 

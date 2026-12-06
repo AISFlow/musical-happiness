@@ -4,11 +4,11 @@
 //! in `audit_log`, and uses that record's `(created_at, id)` as an immutable upper
 //! bound so subsequent cursor pages terminate deterministically in bounded memory.
 
-use fvoci_model::{AuditAction, AuditRecord, new_id};
+use fvoci_model::{AuditAction, AuditRecord, OrgRole, new_id};
 
 use crate::Store;
 use crate::audit::{AuditEntry, INSERT_ENTRY, Identities, push_entry_with_id, record};
-use crate::db::{Id, Time};
+use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
 /// Composite cursor bounding a streamed organization audit-log export.
@@ -53,19 +53,25 @@ impl Store {
     }
 
     /// Reads one cursor page (oldest first, at most `limit` rows) of the organization's
-    /// audit log up to `cutoff`, strictly after `after` when given.
+    /// audit log up to `cutoff`, strictly after `after` when given, re-verifying that
+    /// `actor_id` is still a live administrator and `can_export_audit_log` still holds.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
-    /// if a stored action cannot be decoded.
+    /// Returns [`StoreError::NotFound`] if `actor_id` no longer administers the live
+    /// organization, [`StoreError::OverPlan`] if `can_export_audit_log` is denied,
+    /// [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`] if a
+    /// stored action cannot be decoded.
     pub async fn org_audit_export_page(
         &self,
+        actor_id: &str,
         cutoff: &AuditExportCutoff,
         after: Option<&AuditExportCutoff>,
         limit: i64,
     ) -> Result<Vec<AuditRecord>, StoreError> {
         self.with_conn(async |scope| {
+            ensure_live_org_admin(scope, actor_id).await?;
+            crate::entitlements::check_audit_export(scope).await?;
             let mut sql = scope.sql(
                 "SELECT a.id, a.action, a.actor_id, actor.username, actor.display_name, \
                  a.subject_id, subject.username, subject.display_name, a.target_id, w.name, \
@@ -96,5 +102,26 @@ impl Store {
                 .collect()
         })
         .await
+    }
+}
+
+/// Ensures `actor_id` is still a live administrator of the handle's live shared
+/// organization on each streamed export page.
+async fn ensure_live_org_admin(scope: &mut Scope<'_>, actor_id: &str) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "SELECT 1 FROM organizations AS o \
+         JOIN organization_members AS om ON om.org_id = o.id \
+         JOIN users AS u ON u.id = om.user_id \
+         WHERE o.id = ",
+    );
+    sql.bind(scope.org()?)
+        .push(" AND o.deleted_at IS NULL AND o.kind = 'shared' AND NOT o.is_system")
+        .push_bind(" AND om.user_id = ", Id(actor_id))
+        .push_bind(" AND om.role = ", OrgRole::Admin.as_str())
+        .push(" AND u.deleted_at IS NULL");
+    if scope.exists(sql).await? {
+        Ok(())
+    } else {
+        Err(StoreError::not_found("organization"))
     }
 }

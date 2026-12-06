@@ -126,6 +126,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "org_entitlements",
     "org_geo_settings",
     "org_usage",
+    "org_verified_domains",
     "organization_members",
     "organizations",
     "public_links",

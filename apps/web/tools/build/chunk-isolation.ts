@@ -156,6 +156,7 @@ export const LAZY_SPLIT_MODULES = [
   'src/app/DocumentStudioPage.svelte',
   'src/lib/features/document-studio/DocumentStudio.svelte',
   'src/lib/features/document-studio/studio-package.ts',
+  'src/lib/features/card/CardLocationMap.svelte',
 ] as const;
 
 /** Strips `static/` and `-[hash].js` from an emitted chunk path (`static/App-0123456789abcdef.js` -> `App`). */
@@ -298,10 +299,16 @@ export const LAZY_FEATURES: readonly {
     opens: [],
     elsewhere: ['src/lib/state/org-webhooks.ts'],
   },
+  // Self-hosted vector maps (MapLibre GL + PMTiles): dynamically imported only when a
+  // Map board view, card location/route map, or TripRouteMap vector mode is opened.
+  { directory: 'src/lib/components/vector-map/', opens: [] },
+  { directory: 'src/lib/features/views/map/', opens: [] },
+  { directory: 'node_modules/maplibre-gl/', opens: [] },
+  { directory: 'node_modules/pmtiles/', opens: [] },
 ];
 
 /** The chunk stems whose closures hold no module of a lazy feature. */
-const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost'] as const;
+const WITHOUT_LAZY_FEATURES = [...PREAUTH_ENTRIES, 'WorkspaceShellHost', 'Kanban'] as const;
 /** The chunk stems whose closures hold only what opens a lazy feature. */
 const OPENING_LAZY_FEATURES = ['BoardPage', 'WikiPage', 'FileViewer', 'OrgHost'] as const;
 
