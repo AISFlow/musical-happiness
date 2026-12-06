@@ -35,6 +35,7 @@ mod production;
 mod steps;
 mod swallowed;
 mod test;
+mod tiers;
 mod times;
 mod trailers;
 mod web_sources;
