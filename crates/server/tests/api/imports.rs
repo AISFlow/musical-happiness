@@ -21,9 +21,9 @@ const PART: usize = 5 * 1024 * 1024;
 /// The largest `container.jsonl` an import reads.
 const JSONL_LIMIT: usize = 64 * 1024 * 1024;
 
-/// The directory under which the parts of uploads are kept.
+/// The directory under which staged TUS archive imports are kept.
 fn uploads_dir(ts: &TestServer) -> PathBuf {
-    ts.app.config().tmp_dir().join("uploads")
+    ts.app.config().tmp_dir().join("tus-imports")
 }
 
 /// What is in a directory, by name; nothing if it is not there.
@@ -40,27 +40,19 @@ fn entries(directory: &std::path::Path) -> Vec<String> {
     })
 }
 
-/// Opens an upload of an archive of `size` bytes into `workspace_id`.
+/// Opens a TUS upload of an archive of `size` bytes into `workspace_id`.
 async fn open_import(
     client: &Client,
     workspace_id: &str,
     size: usize,
 ) -> crate::common::ApiResponse {
-    client
-        .post(
-            &format!("/w/{workspace_id}/archive/uploads"),
-            &json!({"name": "archive.fvoci", "size": size}),
-        )
-        .await
+    crate::uploads::tus_create_import(client, workspace_id, "archive.fvoci", size).await
 }
 
 /// The identifier of an upload that was opened.
 fn upload_id(response: &crate::common::ApiResponse) -> String {
     response.check_created();
-    response.value()["uploadId"]
-        .as_str()
-        .expect("an upload has an identifier")
-        .to_owned()
+    response.header("fvoci-upload-id")
 }
 
 /// Bytes that do not compress, so that an archive holding them is as large as they are.
@@ -326,23 +318,17 @@ async fn an_upload_of_an_archive_is_kept_to_its_purpose() {
 
     let archive = archive_with(&[], zip::CompressionMethod::Stored);
     let id = upload_id(&open_import(&ts.client, TEST_WORKSPACE_ID, archive.len()).await);
-    let state = ts.client.get(&format!("{TEST_WS}/uploads/{id}")).await;
-    assert_eq!(state.value()["purpose"], json!("import"));
-    assert_eq!(state.value()["workspaceId"], json!(TEST_WORKSPACE_ID));
-    assert_eq!(state.value()["containerId"], json!(""));
+    let head = crate::uploads::tus_head(&ts.client, TEST_WORKSPACE_ID, &id).await;
+    head.check_ok();
+    assert_eq!(head.header("upload-offset"), "0");
+    assert_eq!(head.header("upload-length"), archive.len().to_string());
 
-    // A part missing: refused, and the upload stays open for it.
+    // Incomplete import: refused, and the upload stays open for the missing bytes.
     let response = import_upload(&ts.client, TEST_WORKSPACE_ID, &id).await;
     response.check_bad_request();
     put_part(&ts.client, TEST_WORKSPACE_ID, &id, 1, &archive)
         .await
         .check_status(StatusCode::NO_CONTENT);
-    let response = ts
-        .client
-        .post(&format!("{TEST_WS}/uploads/{id}/complete"), &json!({}))
-        .await;
-    response.check_bad_request();
-    assert_eq!(response.refused_at(), "parameter uploadId", "of the path");
     // Under another workspace the upload is not there, as one that does not exist.
     let response = import_upload(&ts.client, ROOT_WORKSPACE_ID, &id).await;
     response.check_not_found();
@@ -362,13 +348,8 @@ async fn an_upload_of_an_archive_is_kept_to_its_purpose() {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let response = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/containers/{}/uploads", board.id),
-            &json!({"name": "a.bin", "size": 3}),
-        )
-        .await;
+    let response =
+        crate::uploads::tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "a.bin", 3).await;
     let file_upload = upload_id(&response);
     let response = import_upload(&ts.client, TEST_WORKSPACE_ID, &file_upload).await;
     response.check_bad_request();
@@ -544,11 +525,10 @@ async fn the_share_of_a_user_is_twice_the_larger_limit() {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let open_file = |size: usize| {
-        let path = format!("{TEST_WS}/containers/{}/uploads", board.id);
+        let board_id = board.id.clone();
         let client = &ts.client;
         async move {
-            client
-                .post(&path, &json!({"name": "a.bin", "size": size}))
+            crate::uploads::tus_create_file(client, TEST_WORKSPACE_ID, &board_id, "a.bin", size)
                 .await
         }
     };
@@ -620,10 +600,9 @@ async fn with_s3_an_archive_is_received_on_the_disk() {
     put_part(&ts.client, TEST_WORKSPACE_ID, &id, 1, &archive)
         .await
         .check_status(StatusCode::NO_CONTENT);
-    assert_eq!(
-        entries(&uploads_dir(&ts).join(&id)).len(),
-        1,
-        "the part is on the disk"
+    assert!(
+        uploads_dir(&ts).join(format!("{id}.archive")).exists(),
+        "the staged archive is on the disk"
     );
 
     let before = boards_of(&ts).await.len();
@@ -837,12 +816,14 @@ async fn body_exceeding_max_bytes_after_file_rename_is_rejected_and_rolled_back(
     let importer_id = ts.client.me().await.id;
     let upload = ts
         .app
-        .create_import_upload(
+        .create_tus_upload(
             &importer_id,
-            TEST_WORKSPACE_ID,
-            fvoci_server::app::FileToUpload {
-                name: "notion.zip".to_owned(),
-                size: i64::try_from(notion_zip.len()).expect("size"),
+            fvoci_server::app::TusCreateRequest {
+                purpose: fvoci_model::UploadPurpose::Import,
+                container_id: String::new(),
+                workspace_id: TEST_WORKSPACE_ID.to_owned(),
+                filename: fvoci_model::CleanFilename::parse("notion.zip").expect("name"),
+                size: u64::try_from(notion_zip.len()).expect("size"),
                 content_type: "application/zip".to_owned(),
             },
         )
@@ -851,9 +832,19 @@ async fn body_exceeding_max_bytes_after_file_rename_is_rejected_and_rolled_back(
     put_part(&ts.client, TEST_WORKSPACE_ID, &upload.id, 1, &notion_zip)
         .await
         .check_status(StatusCode::NO_CONTENT);
+    let archive_path = ts
+        .app
+        .config()
+        .tmp_dir()
+        .join("tus-imports")
+        .join(format!("{}.archive", upload.id));
     let err = ts
         .app
-        .import_upload_with_format(&upload, fvoci_server::app::ImportFormat::Notion)
+        .import_upload_with_format(
+            &upload,
+            &archive_path,
+            fvoci_server::app::ImportFormat::Notion,
+        )
         .await
         .expect_err("staged Notion import exceeding BODY_MAX_BYTES after rename rejected");
     assert_eq!(err.kind(), fvoci_server::error::ErrorKind::BadRequest);

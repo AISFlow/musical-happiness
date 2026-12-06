@@ -6,9 +6,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerKinds, Session, UploadPurpose,
-};
+use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerKinds, Problem};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -26,12 +24,12 @@ use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
-/// An archive or external export to import: sent in parts with `createImportUpload`.
+/// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportRequest {
-    /// The upload of the archive, every part of it received. It is thrown away by the
-    /// import, whether the import succeeds or not.
+    /// The TUS upload identifier of the archive, once every byte has been uploaded. It is
+    /// removed by the import, whether the import succeeds or not.
     upload_id: String,
     /// Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
     /// default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
@@ -46,21 +44,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
         .routes(routes!(handle_import))
-}
-
-/// Enters the named workspace for a member who may import into it.
-///
-/// # Errors
-///
-/// Returns 404 when the user is not a member or is a guest of the workspace.
-pub(super) async fn require_import_access(
-    app: &App,
-    session: Session,
-    workspace_id: String,
-) -> Result<InWorkspace, AppError> {
-    InWorkspace::enter_as(app, session.into(), workspace_id)
-        .await?
-        .require_no_guest()
 }
 
 /// Export a board or a wiki
@@ -351,24 +334,29 @@ async fn handle_export_workspace(
     tag = tag::ARCHIVES,
     params(WorkspaceId),
     request_body = ImportRequest,
-    responses((
-        status = 200,
-        description = "Summary of the boards, wikis, blocks, and files created by the import.",
-        body = ImportSummary,
-    )),
+    responses(
+        (
+            status = 200,
+            description = "Summary of the boards, wikis, blocks, and files created by the import.",
+            body = ImportSummary,
+        ),
+        (
+            status = 507,
+            description = "Organization storage quota is full (`reason` is `storage_full`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
 )]
 async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
     let ImportRequest { upload_id, format } = decode_object(&body)?;
-    let (upload, _) = ws.app.workspace_upload(&upload_id, &user_id).await?;
-    if upload.purpose != UploadPurpose::Import {
-        return Err(AppError::bad_request(
-            "the upload is of a file; complete it with completeUpload",
-        )
-        .with_field("uploadId"));
-    }
+    let (upload, archive_path) = ws
+        .app
+        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
+        .await?;
     // Refused, the upload stays: the import can be asked for again.
     let slot = ws.app.start_import(&user_id)?;
     let app = ws.app.clone();
@@ -378,7 +366,8 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_with_format(&upload, format).await
+            app.import_upload_with_format(&upload, &archive_path, format)
+                .await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?

@@ -810,15 +810,11 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
     .await
     .value();
     let file_id = uploaded["fileId"].as_str().expect("a file").to_owned();
-    let upload = ts
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/containers/{}/uploads", board.id),
-            &json!({ "name": "later.bin", "size": 1 }),
-        )
-        .await
-        .value();
-    let upload_id = upload["uploadId"].as_str().expect("an upload").to_owned();
+    let upload =
+        crate::uploads::tus_create_file(&ts.client, ROOT_WORKSPACE_ID, &board.id, "later.bin", 1)
+            .await;
+    upload.check_created();
+    let upload_id = upload.header("fvoci-upload-id");
     // The category every user has, made when the sidebar is first read.
     let categories = ts
         .client
@@ -1188,18 +1184,10 @@ async fn an_import_looks_at_no_upload_for_a_session_that_opens_nothing() {
     let ts = server_for(&fake).await;
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &fake).await;
-    let upload = ts
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/archive/uploads"),
-            &json!({ "name": "archive.zip", "size": 1 }),
-        )
-        .await;
+    let upload =
+        crate::uploads::tus_create_import(&ts.client, ROOT_WORKSPACE_ID, "archive.zip", 1).await;
     upload.check_created();
-    let upload_id = upload.value()["uploadId"]
-        .as_str()
-        .expect("an upload")
-        .to_owned();
+    let upload_id = upload.header("fvoci-upload-id");
     let admin = admin_through_provider(&ts, &fake, &org_id).await;
     require_sso(&admin, &org_id, &fake, Passwords::Refused)
         .await
@@ -1218,8 +1206,7 @@ async fn an_import_looks_at_no_upload_for_a_session_that_opens_nothing() {
     }
     import(&new_id(), &upload_id).await.check_not_found();
     // The upload is there as it was: its owner finds it open.
-    admin
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/uploads/{upload_id}"))
+    crate::uploads::tus_head(&admin, ROOT_WORKSPACE_ID, &upload_id)
         .await
         .check_ok();
     ts.teardown().await;

@@ -88,7 +88,7 @@ pub(crate) struct FilePlace {
     /// The name the client gave ([`CleanFilename`]).
     name: String,
     /// The extension of the stored name, with its dot, or empty.
-    pub(super) extension: String,
+    extension: String,
 }
 
 impl FilePlace {
@@ -339,7 +339,7 @@ impl App {
     }
 
     /// The organization of a board, which the keys of its files begin with.
-    pub(super) async fn org_of_container(&self, container_id: &str) -> Result<String, AppError> {
+    async fn org_of_container(&self, container_id: &str) -> Result<String, AppError> {
         self.store()
             .org_of_container(container_id)
             .await

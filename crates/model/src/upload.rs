@@ -1,12 +1,16 @@
-//! Uploads in parts: the session a client opens to send one file in numbered parts.
+//! Unified TUS v1.0.0 resumable upload sessions.
 
-/// The largest number of parts an upload has: what an S3 multipart upload takes.
+use serde::{Deserialize, Serialize};
+
+use crate::BLOB_PART_BYTES;
+
+/// The largest number of parts an S3 multipart upload may have.
 pub const MAX_UPLOAD_PARTS: i64 = 10_000;
 
 /// What an upload is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UploadPurpose {
-    /// A file of a board.
+    /// A file attached to a board or wiki container.
     #[default]
     File,
     /// An archive to import into a workspace.
@@ -14,16 +18,16 @@ pub enum UploadPurpose {
 }
 
 impl UploadPurpose {
-    /// The name the store and the contract give it.
+    /// The wire and database spelling of the purpose.
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub const fn as_str(self) -> &'static str {
         match self {
             Self::File => "file",
             Self::Import => "import",
         }
     }
 
-    /// The purpose of a name, if it is one.
+    /// Parses a purpose string, returning `None` for any unknown name.
     #[must_use]
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
@@ -34,98 +38,106 @@ impl UploadPurpose {
     }
 }
 
-/// An upload session as it is stored.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// One flushed S3 multipart upload part recorded on a TUS upload session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UploadPartEtag {
+    /// 1-based S3 part number.
+    pub part_number: usize,
+    /// `ETag` returned by `UploadPart`.
+    pub etag: String,
+    /// Byte length flushed for this part (`BLOB_PART_BYTES` for all non-trailing parts).
+    pub size: u64,
+}
+
+/// A TUS v1.0.0 resumable upload session as stored in PostgreSQL.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upload {
-    /// 256 random bits, URL-safe base64.
+    /// UUID identifier of the TUS session.
     pub id: String,
-    /// The user who opened the session; nobody else may use it.
+    /// The user who created the session; no other user may read or patch it.
     pub user_id: String,
-    /// What the upload is for.
+    /// Whether this upload produces a container file or a staged workspace archive.
     pub purpose: UploadPurpose,
-    /// The board the file is for; empty for an import.
+    /// Target container identifier for [`UploadPurpose::File`]; empty for imports.
     pub container_id: String,
-    /// The workspace an archive is imported into; empty for a file.
+    /// Target workspace identifier for [`UploadPurpose::Import`]; empty for files.
     pub workspace_id: String,
-    /// The name of the file as the client gave it.
+    /// Validated filename (`CleanFilename`).
     pub name: String,
-    /// The size of the file in bytes.
+    /// Declared total byte length (`Upload-Length`).
     pub size: i64,
-    /// The content type the client gave, or empty.
+    /// Current committed TUS byte offset (`Upload-Offset`).
+    pub offset: i64,
+    /// Optional content type supplied in `Upload-Metadata`, or empty.
     pub content_type: String,
-    /// The size of every part but the last.
+    /// Fixed non-trailing S3 part size (`BLOB_PART_BYTES`).
     pub part_size: i64,
-    /// When the session was opened, in milliseconds since the Unix epoch.
+    /// Creation timestamp in milliseconds since the Unix epoch.
     pub created_at: i64,
-    /// When the session ends, in milliseconds since the Unix epoch.
+    /// Expiration timestamp (`Upload-Expires`) in milliseconds since the Unix epoch.
     pub expires_at: i64,
-    /// When the session was closed to new parts; `None` while it is open.
+    /// When the session was closed (ready for import or awaiting cleanup); `None` while open.
     pub closed_at: Option<i64>,
-    /// The object store's identifier of the multipart upload, or empty.
+    /// Active S3 multipart upload identifier, or empty while single-part / not yet started.
     pub multipart_id: String,
-    /// Where the file goes in the object store, for a multipart upload; empty where the
-    /// parts are kept on the local disk.
+    /// Target object storage path (`blobs/{blob_id}` for files, empty for local imports).
     pub path: String,
+    /// Pre-allocated UUID for `blobs/{blob_id}` when uploading a file, or `None` for imports.
+    pub blob_id: Option<String>,
+    /// Active `storage_reservations.id` holding the organization's quota for this session.
+    pub reservation_id: Option<String>,
+    /// Serialized incremental `Sha256` core state persisted across sequential `PATCH` calls.
+    pub sha256_state: Option<Vec<u8>>,
+    /// Completed S3 multipart parts (`1..=N`) flushed so far.
+    pub part_etags: Vec<UploadPartEtag>,
+    /// Bytes currently held in the session's residual `< 10 MiB` staged tail file.
+    pub staged_tail_bytes: i64,
+    /// True while a `PATCH` request actively owns the session's stream.
+    pub patching: bool,
+    /// When the active `PATCH` acquired the lease, in milliseconds since the Unix epoch.
+    pub patching_since: Option<i64>,
 }
 
-impl Upload {
-    /// The number of parts the file comes in: none for an empty file.
-    #[must_use]
-    pub fn part_count(&self) -> i64 {
-        if self.part_size <= 0 {
-            return 0;
+impl Default for Upload {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            user_id: String::new(),
+            purpose: UploadPurpose::File,
+            container_id: String::new(),
+            workspace_id: String::new(),
+            name: String::new(),
+            size: 0,
+            offset: 0,
+            content_type: String::new(),
+            part_size: i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024),
+            created_at: 0,
+            expires_at: 0,
+            closed_at: None,
+            multipart_id: String::new(),
+            path: String::new(),
+            blob_id: None,
+            reservation_id: None,
+            sha256_state: None,
+            part_etags: Vec::new(),
+            staged_tail_bytes: 0,
+            patching: false,
+            patching_since: None,
         }
-        self.size.div_euclid(self.part_size) + i64::from(self.size.rem_euclid(self.part_size) > 0)
     }
-
-    /// The size of part `number` (from 1), or `None` for a number the upload has no part
-    /// of.
-    #[must_use]
-    pub fn part_len(&self, number: i64) -> Option<i64> {
-        if number < 1 || number > self.part_count() {
-            return None;
-        }
-        Some((self.size - (number - 1) * self.part_size).min(self.part_size))
-    }
-}
-
-/// A part of an upload that was received.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct UploadPart {
-    /// The part's number, from 1.
-    pub number: i64,
-    /// Its size in bytes.
-    pub size: i64,
-    /// The object store's identifier of the part, or empty.
-    pub part_id: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn upload(size: i64, part_size: i64) -> Upload {
-        Upload {
-            size,
-            part_size,
-            ..Upload::default()
-        }
-    }
-
     #[test]
-    fn parts_are_of_the_part_size_but_the_last() {
-        assert_eq!(upload(0, 8).part_count(), 0, "an empty file has no part");
-        assert_eq!(upload(8, 8).part_count(), 1);
-        assert_eq!(upload(9, 8).part_count(), 2);
-        assert_eq!(upload(16, 8).part_count(), 2);
-        let odd = upload(20, 8);
-        let lens: Vec<_> = (0..=4).map(|number| odd.part_len(number)).collect();
-        assert_eq!(lens, [None, Some(8), Some(8), Some(4), None]);
+    fn purpose_round_trips() {
+        assert_eq!(UploadPurpose::from_name("file"), Some(UploadPurpose::File));
         assert_eq!(
-            upload(16, 8).part_len(2),
-            Some(8),
-            "a last part that is full"
+            UploadPurpose::from_name("import"),
+            Some(UploadPurpose::Import)
         );
-        assert_eq!(upload(0, 8).part_len(1), None);
+        assert_eq!(UploadPurpose::from_name("other"), None);
     }
 }

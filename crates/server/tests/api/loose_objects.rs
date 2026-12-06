@@ -11,7 +11,7 @@ use fvoci_store::{LooseState, Store};
 use tokio::io::AsyncWriteExt as _;
 
 use crate::common::TEST_WS;
-use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::files::{key_of, upload, uploaded_id};
 use crate::metrics::{sample, scrape};
 use crate::uploads::s3_server;
@@ -231,7 +231,7 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
     };
     ts.app
         .store()
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect("the session is stored");
     upload
@@ -241,10 +241,16 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
 /// board, and checks that the file is still there.
 async fn abandoning_it_keeps_the_file(ts: &TestServer, path: &str) {
     let upload = misbound_upload(ts, path).await;
-    ts.client2
-        .delete(&format!("{TEST_WS}/uploads/{}", upload.id))
-        .await
-        .check_no_content();
+    Client::send(
+        ts.client2
+            .request(
+                reqwest::Method::DELETE,
+                &format!("{TEST_WS}/uploads/{}", upload.id),
+            )
+            .header("Tus-Resumable", "1.0.0"),
+    )
+    .await
+    .check_no_content();
     assert!(
         exists(ts, path).await,
         "the recorded file is still there after the session that named its place went"

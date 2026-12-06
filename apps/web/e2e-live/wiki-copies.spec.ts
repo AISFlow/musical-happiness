@@ -42,23 +42,29 @@ async function answered<T>(answer: Awaited<ReturnType<APIRequestContext['get']>>
   return (await answer.json()) as T;
 }
 
-/** Uploads the picture to the wiki: the file's identifier. */
+/** Uploads the picture to the wiki via TUS creation-with-upload: the file's identifier. */
 async function uploadPicture(api: APIRequestContext, ws: string, wikiId: string): Promise<string> {
-  const opened = await answered<Schemas['UploadOpened']>(
-    await api.post(`/api/v1/w/${ws}/containers/${wikiId}/uploads`, {
-      data: { name: 'pic.png', size: PICTURE.length, contentType: 'image/png' },
-    }),
-  );
-  const digest = `sha-256=:${createHash('sha256').update(PICTURE).digest('base64')}:`;
-  const sent = await api.put(`/api/v1/w/${ws}/uploads/${opened.uploadId}/parts/1`, {
-    headers: { 'Content-Type': 'application/octet-stream', 'Content-Digest': digest },
+  const b64 = (value: string) => Buffer.from(value, 'utf8').toString('base64');
+  const checksum = `sha256 ${createHash('sha256').update(PICTURE).digest('base64')}`;
+  const created = await api.post(`/api/v1/w/${ws}/uploads`, {
+    headers: {
+      'Tus-Resumable': '1.0.0',
+      'Upload-Length': String(PICTURE.length),
+      'Upload-Metadata': [
+        `purpose ${b64('file')}`,
+        `containerId ${b64(wikiId)}`,
+        `filename ${b64('pic.png')}`,
+        `contentType ${b64('image/png')}`,
+      ].join(','),
+      'Content-Type': 'application/offset+octet-stream',
+      'Upload-Checksum': checksum,
+    },
     data: PICTURE,
   });
-  expect(sent.status()).toBe(204);
-  const done = await answered<Schemas['UploadedFile']>(
-    await api.post(`/api/v1/w/${ws}/uploads/${opened.uploadId}/complete`),
-  );
-  return done.fileId;
+  expect(created.status(), `${created.status()} ${await created.text()}`).toBe(201);
+  const fileId = created.headers()['fvoci-file-id'] ?? '';
+  expect(fileId).not.toBe('');
+  return fileId;
 }
 
 /**

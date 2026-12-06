@@ -731,10 +731,11 @@ async fn clean_up_uploads(app: &App) {
     let app = &app.housekeeping();
     let outcome = match app.clean_up_uploads(auth::now_millis()).await {
         Ok(cleaned) => {
-            if cleaned.removed > 0 {
+            if cleaned.removed > 0 || cleaned.orphan_multiparts_aborted > 0 {
                 tracing::info!(
                     removed = cleaned.removed,
-                    "threw away the upload sessions that ended"
+                    orphans = cleaned.orphan_multiparts_aborted,
+                    "swept expired uploads and orphan multiparts"
                 );
             }
             JobOutcome::from_left(cleaned.left)

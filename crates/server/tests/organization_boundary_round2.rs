@@ -5,6 +5,8 @@
     reason = "integration tests use cross-organization helpers to set up and inspect fixtures"
 )]
 
+use base64::Engine as _;
+
 #[path = "api/common.rs"]
 mod common;
 
@@ -145,18 +147,26 @@ async fn former_member(destination: AfterRemoval) -> FormerMember {
         .as_str()
         .expect("a file ID")
         .to_owned();
-    let upload = ts
-        .client2
-        .post(
-            &format!("{ROOT_WS}/containers/{}/uploads", board.id),
-            &json!({
-                "name": "after-removal.txt", "size": 0
-            }),
-        )
-        .await;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let meta = format!(
+        "purpose {},containerId {},filename {}",
+        b64.encode("file"),
+        b64.encode(&board.id),
+        b64.encode("after-removal.txt")
+    );
+    let upload = Client::send(
+        ts.client2
+            .request(Method::POST, &format!("{ROOT_WS}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", "0")
+            .header("Upload-Metadata", meta),
+    )
+    .await;
     upload.check_created();
-    let upload_id = upload.value()["uploadId"]
-        .as_str()
+    let upload_id = upload
+        .headers
+        .get("fvoci-upload-id")
+        .and_then(|v| v.to_str().ok())
         .expect("an upload ID")
         .to_owned();
     for table in ["workspace_members", "organization_members"] {
@@ -291,14 +301,10 @@ async fn id_routes_after_removal(destination: AfterRemoval) {
             format!("{ROOT_WS}/boards/{}/property-order", board.id),
             json!([]),
         ),
+        (Method::POST, format!("{ROOT_WS}/uploads"), json!({})),
         (
-            Method::POST,
-            format!("{ROOT_WS}/containers/{}/uploads", board.id),
-            json!({"name": "new.txt", "size": 0}),
-        ),
-        (
-            Method::POST,
-            format!("{ROOT_WS}/uploads/{upload_id}/complete"),
+            Method::PATCH,
+            format!("{ROOT_WS}/uploads/{upload_id}"),
             json!({}),
         ),
         (
@@ -384,4 +390,55 @@ async fn a_former_workspace_admin_cannot_restore_its_deleted_board() {
         (StatusCode::NOT_FOUND, false),
         "the trash snapshot must not grant a former workspace member access"
     );
+}
+
+pub(crate) fn tus_file_request(board_id: &str, name: &str) -> fvoci_server::app::TusCreateRequest {
+    fvoci_server::app::TusCreateRequest {
+        purpose: fvoci_model::UploadPurpose::File,
+        container_id: board_id.to_owned(),
+        workspace_id: String::new(),
+        filename: fvoci_model::CleanFilename::parse(name).expect("valid filename"),
+        size: 0,
+        content_type: String::new(),
+    }
+}
+
+pub(crate) async fn open_tus_file_http(
+    client: &Client,
+    at: &str,
+    board: &str,
+    name: &str,
+    size: usize,
+) -> String {
+    use base64::Engine as _;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let meta = format!(
+        "purpose {},containerId {},filename {}",
+        b64.encode("file"),
+        b64.encode(board),
+        b64.encode(name)
+    );
+    let resp = Client::send(
+        client
+            .request(reqwest::Method::POST, &format!("{at}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", size.to_string())
+            .header("Upload-Metadata", meta),
+    )
+    .await;
+    resp.check_created();
+    resp.header("fvoci-upload-id")
+}
+
+pub(crate) async fn tus_head_ok(client: &Client, workspace_id: &str, upload_id: &str) {
+    Client::send(
+        client
+            .request(
+                reqwest::Method::HEAD,
+                &format!("/w/{workspace_id}/uploads/{upload_id}"),
+            )
+            .header("Tus-Resumable", "1.0.0"),
+    )
+    .await
+    .check_ok();
 }

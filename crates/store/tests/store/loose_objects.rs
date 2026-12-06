@@ -379,7 +379,7 @@ async fn what_holds_an_object() {
         path: "boards/uploading".to_owned(),
         ..Upload::default()
     };
-    test.create_upload(&upload)
+    test.create_tus_upload(&upload, None)
         .await
         .expect("an upload is opened");
 
@@ -570,7 +570,7 @@ async fn a_place_is_taken_and_compared_in_one_spelling() {
         ..Upload::default()
     };
     let error = test
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect_err("a session of another spelling");
     assert!(is_invalid_path(&error), "{error:?}");

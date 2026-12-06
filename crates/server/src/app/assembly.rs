@@ -12,7 +12,7 @@ use super::reach::Reach;
 use super::{
     App, Audience, FormSubmissions, Inner, SharedReads, file_leases, file_versions, mail,
     mail_events, reactions, readiness, request_wall, server_lock, slots, store_metrics,
-    template_stock, upload_limits, uploads,
+    template_stock, upload_limits,
 };
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
@@ -58,7 +58,6 @@ impl App {
         );
         let files = files.measured(metrics.clone());
         let (webhooks, oidc) = Self::outbound_clients(config)?;
-        let part_memory = uploads::part_memory_kib(config.upload_part_bytes);
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
         let slots =
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
@@ -103,12 +102,8 @@ impl App {
                 metrics,
                 background: TaskTracker::new(),
                 default_category: tokio::sync::Mutex::new(()),
-                opening_upload: tokio::sync::Mutex::new(()),
                 telling: tokio::sync::Mutex::new(()),
                 telling_reactions: reactions::TellingTurns::default(),
-                upload_turns: uploads::UploadTurns::default(),
-                receiving_parts: uploads::ReceivingParts::default(),
-                part_memory: Arc::new(tokio::sync::Semaphore::new(part_memory)),
                 upload_concurrency,
                 file_version_diffs: Arc::new(tokio::sync::Semaphore::new(
                     file_versions::MAX_CONCURRENT_FILE_VERSION_DIFFS,

@@ -373,22 +373,15 @@ async fn an_upload_and_the_sharing_list_everything_they_refuse() {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
 
-    let response = th
-        .client
-        .post(
-            &format!("{TEST_WS}/containers/{}/uploads", board.id),
-            &json!({"name": "", "size": -1, "contentType": "a".repeat(256)}),
-        )
-        .await;
+    let response = crate::common::Client::send(
+        th.client
+            .request(reqwest::Method::POST, &format!("{TEST_WS}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", "-1"),
+    )
+    .await;
     response.check_bad_request();
-    assert_eq!(
-        refused(&response),
-        pairs(&[
-            ("/name", "required"),
-            ("/contentType", "too_long"),
-            ("/size", "invalid"),
-        ])
-    );
+    assert_eq!(response.refused_at(), "header Upload-Length");
 
     let response = th
         .client

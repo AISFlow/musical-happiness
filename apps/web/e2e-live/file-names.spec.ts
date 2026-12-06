@@ -49,7 +49,11 @@ test('a name macOS sends decomposed goes up composed and comes down under one na
   const sent: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/uploads')) {
-      sent.push((request.postDataJSON() as Schemas['NewUpload']).name);
+      const meta = request.headers()['upload-metadata'] ?? '';
+      for (const pair of meta.split(',').map((entry) => entry.trim())) {
+        const [key, b64] = pair.split(' ');
+        if (key === 'filename' && b64) sent.push(Buffer.from(b64, 'base64').toString('utf8'));
+      }
     }
   });
 

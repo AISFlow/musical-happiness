@@ -358,7 +358,14 @@ impl Store {
             .transaction(async |scope| {
                 let mut del =
                     scope.sql("DELETE FROM storage_reservations AS r WHERE r.expires_at <= ");
-                del.bind(Time(now)).push(" RETURNING r.org_id, r.bytes");
+                del.bind(Time(now))
+                    .push(
+                        " AND NOT EXISTS (SELECT 1 FROM uploads AS u \
+                           WHERE u.org_id = r.org_id AND u.reservation_id = r.id \
+                           AND u.closed_at IS NULL AND u.expires_at > ",
+                    )
+                    .bind(Time(now))
+                    .push(") RETURNING r.org_id, r.bytes");
                 let rows = scope.fetch_all(del).await?;
                 if rows.is_empty() {
                     return Ok(ReapedReservations::default());

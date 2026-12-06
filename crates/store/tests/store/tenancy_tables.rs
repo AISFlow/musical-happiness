@@ -265,21 +265,14 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
         container_id: board_id.to_owned(),
         name: "upload.bin".to_owned(),
         size: 1,
-        part_size: 1,
         created_at: 1,
         expires_at: i64::MAX,
         ..Upload::default()
     };
-    store.create_upload(&upload).await.expect("upload");
-    let part = fvoci_model::UploadPart {
-        number: 1,
-        size: 1,
-        part_id: String::new(),
-    };
     store
-        .put_upload_part(&upload.id, &part)
+        .create_tus_upload(&upload, Some(1024))
         .await
-        .expect("part");
+        .expect("tus upload");
     let res = store
         .reserve_storage(16, 1024, i64::MAX)
         .await
@@ -288,21 +281,24 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
     let seed = new_id();
     let sb = seed.as_bytes();
     digest_bytes[..sb.len().min(32)].copy_from_slice(&sb[..sb.len().min(32)]);
-    let digest = fvoci_model::Sha256Digest::from(digest_bytes);
     store
-        .commit_uploaded_blob(&new_id(), digest, 16, &res.id, 1024)
+        .commit_uploaded_blob(
+            &new_id(),
+            fvoci_model::Sha256Digest::from(digest_bytes),
+            16,
+            &res.id,
+            1024,
+        )
         .await
         .expect("blob");
     store
-        .reserve_storage(16, 1024, i64::MAX)
+        .mark_writing(&format!("boards/{username}/being-written"), i64::MAX)
         .await
-        .expect("open reserve");
-    let writing = format!("boards/{username}/being-written");
-    store.mark_writing(&writing, i64::MAX).await.expect("mark");
+        .expect("mark");
     store
         .add_file_version(board_id, "7first.png", 1, "7second.png", user_id)
         .await
-        .expect("ver");
+        .expect("version");
 }
 
 /// Makes the user an administrator of the workspace: a role is recorded as given by a

@@ -221,7 +221,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteTripTask"
         | "deleteTripPackingItem"
         | "deleteTripContact"
-        | "deleteUpload"
+        | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
         | "deleteCalendarFeed"
@@ -397,9 +397,12 @@ impl Named {
             } else {
                 path
             };
-            let request = member
+            let mut request = member
                 .request(method.parse().expect("a method"), &path)
                 .json(&self.body(&operation));
+            if operation == "tusHead" {
+                request = request.header("Tus-Resumable", "1.0.0");
+            }
             let response = Client::send(request).await;
             answers.insert(operation, response.status.as_u16());
         }
@@ -581,13 +584,7 @@ async fn member_card_activity(
         )
         .await
         .check_created();
-    let upload = member
-        .post(
-            &format!("{at}/containers/{board}/uploads"),
-            &json!({"name": "later.bin", "size": 1}),
-        )
-        .await
-        .value();
+    let upload_id = crate::open_tus_file_http(member, at, board, "later.bin", 1).await;
     let started_time = member
         .post(
             "/users/me/time/start",
@@ -595,10 +592,7 @@ async fn member_card_activity(
         )
         .await
         .value();
-    (
-        text(&upload, "uploadId"),
-        text(&started_time["entry"], "id"),
-    )
+    (upload_id, text(&started_time["entry"], "id"))
 }
 
 /// A course of the workspace at `at` for everybody in it, with a unit (two body versions),
@@ -997,7 +991,7 @@ const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getFileVersions",
     "getFileVersion",
     "getFileVersionDiff",
-    "getUpload",
+    "tusHead",
     "getSharedContainer",
     "getSharedCards",
     "getSharedPageTree",

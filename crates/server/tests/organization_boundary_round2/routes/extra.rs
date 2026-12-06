@@ -241,7 +241,7 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
             )
             .await;
             if response.status != StatusCode::NOT_FOUND
-                || response.error_message() != "route not found"
+                || (method != "HEAD" && response.error_message() != "route not found")
             {
                 violations.push(format!(
                     "{operation}: {method} {path}: {:?}",

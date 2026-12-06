@@ -234,12 +234,11 @@ fn routes() -> Routes {
         .merge(subscriptions::routes())
         .merge(templates::routes())
         .merge(time_entries::routes())
-        .merge(uploads::routes())
         .merge(users::routes())
         .merge(workspace::routes());
     let uploads = OpenApiRouter::new()
         .merge(files::upload_routes())
-        .merge(uploads::part_routes())
+        .merge(uploads::routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes());

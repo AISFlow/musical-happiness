@@ -319,7 +319,7 @@ async fn open_upload(store: &Store, workspace_id: &str, user_id: &str, size: i64
         ..Upload::default()
     };
     store
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect("an upload is opened");
 }

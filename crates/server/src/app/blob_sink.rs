@@ -21,6 +21,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
+pub(crate) use self::finalize::finish_blob_outcome;
 use self::finalize::{abort_reason_for, cleanup_aborted_sink};
 use super::App;
 use super::plans::FileLimits;

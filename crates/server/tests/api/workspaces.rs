@@ -450,7 +450,7 @@ async fn a_workspace_the_user_is_not_in_answers_as_one_that_is_not_there() {
         assert_eq!(said(&hidden), said(&absent), "GET /w/<id>{route}");
         hidden.check_error(reqwest::StatusCode::NOT_FOUND, "workspace not found");
     }
-    for route in ["/onboard", "/invitations", "/archive/uploads"] {
+    for route in ["/onboard", "/invitations", "/uploads"] {
         let hidden = ts
             .client
             .post(&format!("/w/{HIDDEN_WORKSPACE_ID}{route}"), &nothing)

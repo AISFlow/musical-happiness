@@ -88,14 +88,16 @@ async fn upload(client: &Client, board_id: &str, bytes: usize) -> ApiResponse {
     .await
 }
 
-/// Opens a legacy multipart upload of `bytes` bytes to the board `board_id`.
+/// Opens a TUS upload of a file of `bytes` bytes to the board `board_id`.
 async fn open_upload(client: &Client, board_id: &str, bytes: u64) -> ApiResponse {
-    client
-        .post(
-            &format!("{TEST_WS}/containers/{board_id}/uploads"),
-            &json!({"name": "plan.txt", "size": bytes}),
-        )
-        .await
+    crate::uploads::tus_create_file(
+        client,
+        TEST_WORKSPACE_ID,
+        board_id,
+        "plan.txt",
+        usize::try_from(bytes).expect("usize"),
+    )
+    .await
 }
 
 /// The third person to join through the link for members, as a new account.
@@ -971,9 +973,6 @@ async fn copying_cards_and_pages_with_files_respects_max_storage_bytes() {
 /// plan is lowered below `upload.size`, and its session is discarded.
 #[tokio::test]
 async fn completing_an_upload_enforces_the_current_file_size_limit() {
-    use base64::Engine as _;
-    use sha2::Digest as _;
-
     let ts = Setup::native()
         .configure(on)
         .start()
@@ -986,24 +985,18 @@ async fn completing_an_upload_enforces_the_current_file_size_limit() {
         .await;
     let op = operator(&ts, &ts.client).await;
 
-    let bytes = vec![b'z'; 20];
-    let opened: Value = open_upload(&op, &board.id, 20).await.created_json();
-    let upload_id = opened["uploadId"].as_str().expect("uploadId");
-    let digest = format!(
-        "sha-256=:{}:",
-        base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&bytes))
+    let bytes = [b'z'; 20];
+    let opened = open_upload(&op, &board.id, 20).await;
+    opened.check_created();
+    let uid = opened.header("fvoci-upload-id");
+    let (p1, p2) = (&bytes[..10], &bytes[10..]);
+    let (cs1, cs2) = (
+        crate::uploads::tus_checksum(p1),
+        crate::uploads::tus_checksum(p2),
     );
-    Client::send(
-        op.request(
-            Method::PUT,
-            &format!("{TEST_WS}/uploads/{upload_id}/parts/1"),
-        )
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Digest", digest)
-        .body(bytes),
-    )
-    .await
-    .check_no_content();
+    crate::uploads::tus_patch(&op, TEST_WORKSPACE_ID, &uid, 0, p1, Some(&cs1))
+        .await
+        .check_no_content();
     grant(
         &op,
         &org_id,
@@ -1011,13 +1004,16 @@ async fn completing_an_upload_enforces_the_current_file_size_limit() {
     )
     .await
     .check_ok();
-    let completed = op
-        .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
-        .await;
-    check_file_too_large(&completed);
-    op.get(&format!("{TEST_WS}/uploads/{upload_id}"))
-        .await
-        .check_not_found();
+    check_file_too_large(
+        &crate::uploads::tus_patch(&op, TEST_WORKSPACE_ID, &uid, 10, p2, Some(&cs2)).await,
+    );
+    assert_eq!(
+        crate::uploads::tus_head(&op, TEST_WORKSPACE_ID, &uid)
+            .await
+            .status,
+        reqwest::StatusCode::NOT_FOUND,
+        "discarded upload is 404"
+    );
     ts.teardown().await;
 }
 

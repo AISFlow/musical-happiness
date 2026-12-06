@@ -66,6 +66,14 @@ impl UploadConcurrency {
             .remove(upload_id);
     }
 
+    /// Returns whether `upload_id` belongs to a live in-process `StreamingBlobSink`.
+    pub(crate) fn is_sink_multipart_active(&self, upload_id: &str) -> bool {
+        self.active_sink_multiparts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(upload_id)
+    }
+
     /// Tries to acquire both a server-wide and a per-organization large-upload slot without
     /// blocking. Returns `429 Too Many Requests` with `Retry-After` if either cap is full.
     pub(crate) fn try_acquire_large(
@@ -154,6 +162,21 @@ impl Drop for OrgPermit {
             map.remove(&self.org_id);
         }
     }
+}
+
+/// Serializes mid-stream `Sha256` state to bytes for persistence on locked TUS rows.
+pub(crate) fn serialize_sha256(hasher: &sha2::Sha256) -> Vec<u8> {
+    use sha2::digest::common::hazmat::SerializableState;
+    SerializableState::serialize(hasher).as_slice().to_vec()
+}
+
+/// Restores a mid-stream `Sha256` hasher previously produced by [`serialize_sha256`].
+pub(crate) fn deserialize_sha256(bytes: &[u8]) -> Result<sha2::Sha256, AppError> {
+    use sha2::digest::common::hazmat::{SerializableState, SerializedState};
+    let arr = SerializedState::<sha2::Sha256>::try_from(bytes)
+        .map_err(|_| AppError::internal("corrupt persisted sha256 state length"))?;
+    SerializableState::deserialize(&arr)
+        .map_err(|_| AppError::internal("corrupt persisted sha256 state"))
 }
 
 /// Removes a local scratch/tail file, logging any unexpected error without panicking.

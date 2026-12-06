@@ -20,7 +20,7 @@ use crate::boards::{duplicate_board, new_board};
 use crate::card_attachments::attachments_of;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::content_search::{search, started as started_opensearch};
-use crate::export::{import, put_part};
+use crate::export::import;
 use crate::fake_meilisearch::FakeMeilisearch;
 use crate::fake_search::FakeSearch;
 use crate::files::{upload, upload_in, uploaded_id};
@@ -615,26 +615,9 @@ async fn import_with_format(
     bytes: &[u8],
     format: &str,
 ) {
-    let opened = client
-        .post(
-            &format!("/w/{workspace_id}/archive/uploads"),
-            &json!({"name": name, "size": bytes.len()}),
-        )
-        .await;
-    opened.check_created();
-    let upload_id = opened.value()["uploadId"]
-        .as_str()
-        .expect("uploadId")
-        .to_owned();
-    let part_size = opened.value()["partSize"]
-        .as_u64()
-        .and_then(|s| usize::try_from(s).ok())
-        .expect("partSize");
-    for (idx, part) in bytes.chunks(part_size).enumerate() {
-        put_part(client, workspace_id, &upload_id, idx + 1, part)
-            .await
-            .check_status(StatusCode::NO_CONTENT);
-    }
+    let upload_id = crate::uploads::tus_upload_import(client, workspace_id, name, bytes)
+        .await
+        .expect("TUS import upload");
     client
         .post(
             &format!("/w/{workspace_id}/archive/import"),

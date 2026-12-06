@@ -14,22 +14,35 @@ use super::common::{Client, ROOT_WORKSPACE_ID};
 use super::media::Scene;
 
 pub(super) async fn import_bytes(client: &Client, workspace: &str, bytes: Vec<u8>) {
-    let opened = client
-        .post(
-            &format!("/w/{workspace}/archive/uploads"),
-            &json!({"name": "transfer.zip", "size": bytes.len()}),
-        )
-        .await;
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let meta = format!(
+        "purpose {},filename {}",
+        b64.encode("import"),
+        b64.encode("transfer.zip")
+    );
+    let opened = Client::send(
+        client
+            .request(Method::POST, &format!("/w/{workspace}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", bytes.len().to_string())
+            .header("Upload-Metadata", meta),
+    )
+    .await;
     opened.check_created();
-    let upload = opened.value()["uploadId"]
-        .as_str()
+    let upload = opened
+        .headers
+        .get("fvoci-upload-id")
+        .and_then(|v| v.to_str().ok())
         .expect("an upload ID")
         .to_owned();
-    let digest = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&bytes));
+    let digest = b64.encode(Sha256::digest(&bytes));
     Client::send(
         client
-            .request(Method::PUT, &format!("{ROOT_WS}/uploads/{upload}/parts/1"))
-            .header("Content-Digest", format!("sha-256=:{digest}:"))
+            .request(Method::PATCH, &format!("{ROOT_WS}/uploads/{upload}"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Content-Type", "application/offset+octet-stream")
+            .header("Upload-Offset", "0")
+            .header("Upload-Checksum", format!("sha256 {digest}"))
             .body(bytes),
     )
     .await

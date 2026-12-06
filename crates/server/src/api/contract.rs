@@ -239,8 +239,8 @@ request that is malformed or asks for what cannot be, 401 without a session, 403
 user may not do, 404 for what is not there for them, 405 for a method the path does not have, \
 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a \
 body that is too large, 416 for a range that is not there, 422 for a document or entity the \
-server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a \
-server that cannot serve for now.";
+server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a \
+failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage.";
 
 /// Paths whose wire form the Axum router cannot express directly: shared parameter
 /// positions with distinct names, or static suffixes on a path segment (`.ics`). The

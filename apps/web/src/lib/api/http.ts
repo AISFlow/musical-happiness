@@ -104,7 +104,7 @@ export async function errorOf(response: Response): Promise<BackendError> {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  method?: 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   /** Query parameters; an undefined one is left out. */
   query?: Record<string, string | number | undefined>;
   /** Sent as JSON. */
@@ -348,9 +348,8 @@ export class Http {
   ): Promise<Response> {
     const method = options.method ?? 'GET';
     const headers: Record<string, string> = { Accept: `application/json, ${PROBLEM}` };
-    // Every request but a reading one needs it; with it, a page of another
-    // origin cannot make the browser send one (contract, "Requests that change something").
-    if (method !== 'GET') headers['X-Requested-With'] = 'XMLHttpRequest';
+    const safe = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
+    if (!safe) headers['X-Requested-With'] = 'XMLHttpRequest';
     // Where the reader's settings leave their time zone to the device, the server
     // reckons the day of what it writes for them (a welcome board, a copy of a template)
     // in this one: before they have set one, only the request can say.
@@ -361,10 +360,10 @@ export class Http {
     if (options.form !== undefined) {
       body = options.form;
     } else if (options.bytes !== undefined) {
-      headers['Content-Type'] = 'application/octet-stream';
+      headers['Content-Type'] ??= 'application/octet-stream';
       body = options.bytes;
     } else if (options.json !== undefined) {
-      headers['Content-Type'] = 'application/json';
+      headers['Content-Type'] ??= 'application/json';
       body = JSON.stringify(options.json);
     }
     const address = this.url(path, params, options.query);
@@ -380,7 +379,7 @@ export class Http {
       });
     // A change goes at once, as one sent as the page goes (`keepalive`) does: held
     // back, it would be lost to a page that goes.
-    const read = (method === 'GET' || options.reads === true) && options.keepalive !== true;
+    const read = (safe || options.reads === true) && options.keepalive !== true;
     return this.#send(
       () => (read ? whenStaying(send, options.signal) : send()),
       `${method} ${path}: no answer`,

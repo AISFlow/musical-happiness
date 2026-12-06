@@ -171,11 +171,6 @@ impl FileLimits {
     pub(crate) fn file_too_large(self) -> AppError {
         AppError::payload_too_large(self.largest_file).with_reason(Reason::FileTooLarge)
     }
-
-    /// Compatibility adapter for legacy chunked upload size refusals until PR 2 switches to TUS.
-    pub(crate) fn file_refused(self, _server: impl FnOnce() -> AppError) -> AppError {
-        self.file_too_large()
-    }
 }
 
 impl App {
@@ -271,65 +266,6 @@ impl App {
             reservation_id: Some(reservation.id),
             max_storage_bytes: limits.max_storage_bytes,
         })
-    }
-
-    /// Checks whether `added_bytes` fits under the organization's storage quota.
-    pub(crate) async fn check_org_storage_room(&self, added_bytes: u64) -> Result<(), AppError> {
-        let limits = self.file_limits().await?;
-        let current = self.store().organization_storage_bytes().await?;
-        let added = i64::try_from(added_bytes).unwrap_or(i64::MAX);
-        if current.saturating_add(added) > limits.max_storage_bytes {
-            return Err(AppError::storage_full(
-                u64::try_from(limits.max_storage_bytes).unwrap_or(0),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Atomically reserves `added_bytes` against the organization's storage cap until commit.
-    pub(crate) async fn lock_org_storage_room(
-        &self,
-        added_bytes: u64,
-    ) -> Result<StorageReservationGuard, AppError> {
-        self.reserve_org_storage(added_bytes).await
-    }
-
-    /// Allocates a legacy file storage place for `container_id`.
-    pub(crate) async fn new_file_place(
-        &self,
-        container_id: &str,
-        name: &fvoci_model::CleanFilename,
-    ) -> Result<super::files::FilePlace, AppError> {
-        let org_id = self.org_of_container(container_id).await?;
-        Ok(super::files::FilePlace::new(&org_id, container_id, name))
-    }
-
-    /// Records a legacy multipart upload whose object is already stored at `place`.
-    pub(crate) async fn record_file(
-        &self,
-        upload: &fvoci_model::Upload,
-        place: super::files::FilePlace,
-        size: u64,
-    ) -> Result<String, AppError> {
-        let extraction = self
-            .extract_stored_file_text(&place.path, &place.extension, size)
-            .await;
-        let mut record =
-            super::files::file_record(&upload.container_id, place, size, &upload.user_id);
-        super::files::apply_text_extraction(&mut record, extraction);
-        self.store().save_file_record(&record).await?;
-        Ok(record.stored_name)
-    }
-
-    /// Stores a legacy part-concatenated upload stream through [`App::save_file_by`].
-    pub(crate) async fn save_upload(
-        &self,
-        reader: &mut (dyn tokio::io::AsyncRead + Send + Unpin),
-        upload: &fvoci_model::Upload,
-    ) -> Result<String, AppError> {
-        let name = super::uploads::upload_name(upload)?;
-        self.save_file_by(reader, &upload.container_id, &name, &upload.user_id)
-            .await
     }
 
     /// The plan of the handle's organization, read anew, and what it used of it: for

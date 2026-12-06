@@ -264,7 +264,7 @@ pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;
-pub use uploads::{OpenUploads, PartRecord, UploadUsage};
+pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use webhook_deliveries::{
