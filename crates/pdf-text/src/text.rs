@@ -265,6 +265,33 @@ mod tests {
     }
 
     #[test]
+    fn every_short_string_of_marks_jamo_and_what_is_left_out_comes_out_in_nfc() {
+        // Letters and marks that compose or reorder, jamo, and what `clean` leaves out
+        // or folds (a soft hyphen, a BOM, a control, U+FFFD, spaces): every string of
+        // up to four of them, cut at every limit, is in NFC.
+        let alphabet = [
+            'e', '\u{0301}', '\u{0327}', '\u{093C}', '\u{05B4}', '\u{1112}', '\u{1161}',
+            '\u{11AB}', '\u{00AD}', '\u{FEFF}', '\u{0007}', '\u{FFFD}', ' ', '\n',
+        ];
+        let size = alphabet.len();
+        let mut text = String::new();
+        for length in 1..=4_u32 {
+            for mut index in 0..size.pow(length) {
+                text.clear();
+                for _ in 0..length {
+                    text.push(alphabet[index % size]);
+                    index /= size;
+                }
+                for limit in 0..=text.len() + 1 {
+                    let out = clean(&text, limit).text;
+                    assert!(is_nfc(&out), "{text:?} at {limit}: {out:?}");
+                    assert!(out.len() <= limit, "{text:?} at {limit}: {out:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_boundary_cut_never_splits_a_character() {
         assert_eq!(cut_at_boundary("한글", 4), "한");
         assert_eq!(cut_at_boundary("한글", 6), "한글");

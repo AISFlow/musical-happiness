@@ -40,6 +40,19 @@ async fn korean_through_a_to_unicode_map_comes_back_in_nfc() {
 }
 
 #[tokio::test]
+async fn a_soft_hyphen_between_a_letter_and_its_accent_leaves_them_composed() {
+    // The child leaves the soft hyphen out; done after NFC, that left `e` and U+0301
+    // apart, not in NFC, and the parent refused the whole answer, page 1 with it.
+    let pdf = document(&[
+        line(72, 700, "first page").into_bytes(),
+        korean_line(72, 600, &[6, 7, 8]).into_bytes(),
+    ])
+    .build();
+    let extraction = extract(&pdf).await.expect("both pages");
+    assert_eq!(texts(&extraction), [(1, "first page"), (2, "\u{00E9}")]);
+}
+
+#[tokio::test]
 async fn two_columns_are_read_one_after_the_other() {
     let mut content = String::new();
     for (row, y) in (0..6).zip((600..=700).rev().step_by(20)) {

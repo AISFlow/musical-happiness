@@ -136,14 +136,16 @@ pub(crate) fn fonts(pdf: &mut Pdf) {
 }
 
 /// The `/ToUnicode` map of `/F2`: glyph 1 is 한 and 2 is 글, as an encoder in NFC
-/// writes them; 3 is 한 and 4 is 국 as jamo, as one in NFD does; 5 is a space.
+/// writes them; 3 is 한 and 4 is 국 as jamo, as one in NFD does; 5 is a space; 6 is
+/// `e`, 7 a soft hyphen (U+00AD) and 8 a combining acute accent (U+0301).
 pub(crate) fn korean_map() -> String {
     "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
      /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
      /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n\
      1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
-     5 beginbfchar\n<0001> <D55C>\n<0002> <AE00>\n<0003> <1112116111AB>\n\
-     <0004> <1100116E11A8>\n<0005> <0020>\nendbfchar\n\
+     8 beginbfchar\n<0001> <D55C>\n<0002> <AE00>\n<0003> <1112116111AB>\n\
+     <0004> <1100116E11A8>\n<0005> <0020>\n<0006> <0065>\n<0007> <00AD>\n\
+     <0008> <0301>\nendbfchar\n\
      endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
         .to_owned()
 }
