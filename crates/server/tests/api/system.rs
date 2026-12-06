@@ -49,7 +49,7 @@ async fn ping_returns_metadata_on_success() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["buildDate", "commit", "dbVersion", "version"],
+        ["buildDate", "commit", "dbVersion", "mapBasePath", "version"],
         "expected ping metadata keys"
     );
     th.teardown().await;
@@ -87,6 +87,8 @@ async fn get_client_config() {
             "termsVersion": "",
             "privacyVersion": "",
             "allowHwpViewer": true,
+            "mapBasePath": "/api/geo",
+            "mapBasemapAvailable": false,
         }),
         "the client configuration"
     );

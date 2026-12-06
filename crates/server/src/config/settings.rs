@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::bail;
 use fvoci_model::EntitlementMode;
 
+use super::map_tiles::MapTilesPlan;
 use super::{
     ClientLog, Configuration, LegalLinks, ORG_CREATION_FIRST_USER_ONLY, ORG_CREATION_OPEN,
     TrustedProxies,
@@ -96,6 +97,7 @@ pub struct Settings {
     largest_file: NonZeroU64,
     largest_import: NonZeroU64,
     legal: LegalLinks,
+    map_tiles: MapTilesPlan,
     websocket_ping: Option<Duration>,
 }
 
@@ -110,6 +112,7 @@ pub(super) struct Read {
     pub(super) largest_file: NonZeroU64,
     pub(super) largest_import: NonZeroU64,
     pub(super) legal: LegalLinks,
+    pub(super) map_tiles: MapTilesPlan,
 }
 
 impl Settings {
@@ -129,6 +132,7 @@ impl Settings {
             largest_file: read.largest_file,
             largest_import: read.largest_import,
             legal: read.legal,
+            map_tiles: read.map_tiles,
             websocket_ping,
         }
     }
@@ -198,6 +202,12 @@ impl Settings {
     #[must_use]
     pub fn legal(&self) -> &LegalLinks {
         &self.legal
+    }
+
+    /// Validated self-hosted vector basemap plan (`map_base_path`, `map_tiles_*`).
+    #[must_use]
+    pub fn map_tiles(&self) -> &MapTilesPlan {
+        &self.map_tiles
     }
 
     /// How often the websockets are pinged (`websocket_ping_seconds`); `None` where they

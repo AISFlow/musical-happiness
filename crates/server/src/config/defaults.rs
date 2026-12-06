@@ -4,9 +4,29 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Configuration, DEFAULT_MAX_REQUEST_BYTES, ORG_CREATION_FIRST_USER_ONLY, S3Config, UnreadKeys,
-    collab, legal, mail, mail_events, search, smtp, wiki,
+    Configuration, DEFAULT_MAX_REQUEST_BYTES, ENV_KEYS, EnvKind, ORG_CREATION_FIRST_USER_ONLY,
+    S3Config, UnreadKeys, ai, collab, geo, legal, mail, mail_events, map_tiles, search, smtp,
+    webhooks, wiki,
 };
+
+/// Every configuration key read from `FVOCI_*` environment variables, across all modules.
+pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
+    const TABLES: &[&[(&str, EnvKind)]] = &[
+        &ENV_KEYS,
+        &collab::ENV_KEYS,
+        &smtp::ENV_KEYS,
+        &mail::ENV_KEYS,
+        &mail_events::ENV_KEYS,
+        &search::ENV_KEYS,
+        &wiki::ENV_KEYS,
+        &legal::ENV_KEYS,
+        &ai::ENV_KEYS,
+        &geo::ENV_KEYS,
+        &map_tiles::ENV_KEYS,
+        &webhooks::ENV_KEYS,
+    ];
+    TABLES.iter().copied().flatten().copied()
+}
 
 /// The largest file, unless the configuration says otherwise: 100 MiB.
 const DEFAULT_MAX_FILE_BYTES: i64 = 100 * 1024 * 1024;
@@ -102,6 +122,7 @@ impl Default for Configuration {
             legal: legal::LegalSettings::default(),
             ai: super::ai::AiSettings::default(),
             geo: super::geo::GeoSettings::default(),
+            map_tiles: super::map_tiles::MapTilesSettings::default(),
             webhooks: super::webhooks::WebhookSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,

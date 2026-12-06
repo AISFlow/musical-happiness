@@ -242,7 +242,7 @@ use crate::config::{Configuration, Settings};
 use crate::metrics::Metrics;
 use crate::realtime::Hub;
 use crate::search::Search;
-use crate::storage::FileBackend;
+use crate::storage::{BasemapStore, FileBackend};
 use crate::webhook::WebhookClient;
 
 /// The shared state of the server. Cloning is cheap; every clone is the same server.
@@ -331,6 +331,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
+    basemap: Option<BasemapStore>,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -440,6 +442,11 @@ impl App {
     /// The file storage.
     pub fn files(&self) -> &FileBackend {
         &self.inner.files
+    }
+
+    /// Isolated read-only basemap object store for `/api/geo/*`, if configured.
+    pub fn basemap(&self) -> Option<&BasemapStore> {
+        self.inner.basemap.as_ref()
     }
 
     /// Waits for the turn to create a user's default category.

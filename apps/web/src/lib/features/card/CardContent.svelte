@@ -12,13 +12,21 @@
   not there (the address is wrong, or somebody deleted it, also while it was
   open) says so and can be closed.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const cardLocationMapChunk = new LazyChunk(() => import('./CardLocationMap.svelte'));
+</script>
+
 <script lang="ts">
+  import MapPinIcon from '@lucide/svelte/icons/map-pin';
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import type { CardFrame } from '$lib/layout/presentation.ts';
+  import { extractCardLocations } from '$lib/logic/board-locations.ts';
   import { ancestorsOf, directChildrenOf } from '$lib/logic/card-hierarchy.ts';
   import type { BoardView } from '$lib/logic/wire.ts';
   import type { CommentVersion } from '$lib/state/backend.ts';
@@ -90,6 +98,10 @@
   });
 
   const summary = $derived(card.summary);
+  const cardLocations = $derived(
+    summary && board.board ? extractCardLocations(summary, board.board.cardProperties) : [],
+  );
+  let locationMapOpen = $state(false);
   const hasParent = $derived(
     summary !== undefined &&
       !summary.fields.isTemplate &&
@@ -227,6 +239,68 @@
         {/snippet}
       </CardTitle>
       <CardProperties {board} {view} card={summary} {onOpenCard} />
+      {#if cardLocations.length > 0}
+        <section
+          class="flex flex-col gap-3 rounded-lg border border-border bg-muted p-3"
+          data-testid="card-location-bar"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="inline-flex items-center gap-1.5 text-sm font-medium">
+              <MapPinIcon class="size-4 text-muted-foreground" />
+              {m.trip_map_card_title()}
+              <span class="text-xs font-normal text-muted-foreground">
+                ({m.trip_map_board_pins({ count: cardLocations.length })})
+              </span>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              aria-expanded={locationMapOpen}
+              data-testid="card-location-map-toggle"
+              onclick={() => {
+                locationMapOpen = !locationMapOpen;
+                if (locationMapOpen) {
+                  if (cardLocationMapChunk.failed) cardLocationMapChunk.retry();
+                  else cardLocationMapChunk.ensure();
+                }
+              }}
+            >
+              {locationMapOpen ? m.trip_map_card_hide() : m.trip_map_card_open()}
+            </Button>
+          </div>
+          {#if locationMapOpen}
+            {#if cardLocationMapChunk.value}
+              {@const CardLocationMap = cardLocationMapChunk.value}
+              <CardLocationMap
+                backend={board.workspace.backend}
+                cardId={summary.id}
+                cardTitle={summary.title}
+                points={cardLocations}
+              />
+            {:else if cardLocationMapChunk.failed}
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 py-4"
+                data-testid="card-location-map-error"
+              >
+                <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onclick={() => {
+                    cardLocationMapChunk.retry();
+                  }}
+                >
+                  {m.app_retry()}
+                </Button>
+              </div>
+            {:else}
+              <p class="py-4 text-center text-sm text-muted-foreground" role="status">
+                {m.trip_map_loading()}
+              </p>
+            {/if}
+          {/if}
+        </section>
+      {/if}
       {#if ready}
         <CardBody
           container={board}

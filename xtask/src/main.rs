@@ -29,6 +29,7 @@ mod json_values;
 mod layers;
 mod lengths;
 mod locks;
+mod map_endpoints;
 mod migrations;
 mod names;
 mod notices;

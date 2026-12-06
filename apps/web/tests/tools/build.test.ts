@@ -922,4 +922,85 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       rmSync(emptyOutDir, { recursive: true, force: true });
     }
   });
+
+  it('rejects any static leak of maplibre-gl, pmtiles, vector-map, or BoardMapView into pre-auth, Kanban, BoardPage, or WikiPage', () => {
+    const baseChunks: ChunkGraphNode[] = [
+      {
+        fileName: 'static/index-0000000000000001.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/main.ts'],
+      },
+      {
+        fileName: 'static/App-0000000000000002.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/App.svelte'],
+      },
+      {
+        fileName: 'static/SignInPage-0000000000000003.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/SignInPage.svelte'],
+      },
+      {
+        fileName: 'static/InvitePage-0000000000000004.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/InvitePage.svelte'],
+      },
+      {
+        fileName: 'static/AccountLeaving-0000000000000005.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/AccountLeaving.svelte'],
+      },
+      {
+        fileName: 'static/WorkspaceShellHost-0000000000000006.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/WorkspaceShellHost.svelte'],
+      },
+      {
+        fileName: 'static/BoardPage-0000000000000007.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/BoardPage.svelte'],
+      },
+      {
+        fileName: 'static/WikiPage-0000000000000008.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/app/WikiPage.svelte'],
+      },
+      {
+        fileName: 'static/FileViewer-0000000000000009.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/lib/components/file-viewer/FileViewer.svelte'],
+      },
+      {
+        fileName: 'static/Kanban-000000000000000a.js',
+        imports: [],
+        moduleIds: ['/repo/apps/web/src/lib/features/views/kanban/Kanban.svelte'],
+      },
+      ...linkPageChunks(0x20),
+    ];
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    const mutations: readonly [string, string][] = [
+      [
+        'SignInPage',
+        '/repo/apps/web/node_modules/.pnpm/maplibre-gl@6.21.0/node_modules/maplibre-gl/dist/maplibre-gl.mjs',
+      ],
+      [
+        'Kanban',
+        '/repo/apps/web/node_modules/.pnpm/pmtiles@4.5.0/node_modules/pmtiles/dist/esm/index.js',
+      ],
+      ['WikiPage', '/repo/apps/web/src/lib/components/vector-map/VectorMap.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/features/views/map/BoardMapView.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/features/card/CardLocationMap.svelte'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
 });
