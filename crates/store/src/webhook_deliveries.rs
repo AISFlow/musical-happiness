@@ -13,10 +13,10 @@
 //! A claim is fair ([`ClaimLimits`]): it goes from endpoint to endpoint, not down one
 //! queue of the whole server, and takes no row of an endpoint, nor of an organization,
 //! that has as many posts under way as it may. An endpoint that answers slowly, or a
-//! long backlog, holds up its own rows, and no one else's. Of the organizations, the one
-//! served the longest ago has its turn first (`webhook_endpoints.served_at`), so that
-//! more of them than a claim takes go in turn. A claim waits for no row: it passes by
-//! one another holds, a delivery or an endpoint.
+//! long backlog, holds up its organization's rows at most, and no other's. Of the
+//! organizations, the one served the longest ago has its turn first
+//! (`webhook_endpoints.served_at`), so that more of them than a claim takes go in turn.
+//! A claim waits for no row: it passes by one another holds, a delivery or an endpoint.
 //!
 //! Settling holds the endpoint's row before the delivery's, in the order a deletion of
 //! the endpoint takes them (its row, then its deliveries with it), so that the two wait
@@ -40,7 +40,7 @@ use crate::webhook_endpoints::turn_off_failing;
 
 mod rows;
 
-use rows::{free_lease, settle_row};
+use rows::{free_lease, hold_endpoint, settle_row};
 
 /// How long after a rotation the secret it replaced still signs beside the new one, in
 /// milliseconds: a day, for the receiver to take the new one.
@@ -274,8 +274,8 @@ impl Store {
     /// event `event_id`, due now, asked for by its administrator `actor_id`. An endpoint
     /// has one test at most still to be posted: asked for another, that one is
     /// answered, due now unless its post is under way. Returns the test; `None` for an
-    /// endpoint that is off, or none. The organization's row is held meanwhile, as a
-    /// test asked for again holds it ([`Store::redeliver_webhook`]).
+    /// endpoint that is off, or none. The organization's row is held meanwhile, and the
+    /// endpoint's, as a test asked for again holds them ([`Store::redeliver_webhook`]).
     ///
     /// # Errors
     ///
@@ -289,6 +289,10 @@ impl Store {
     ) -> Result<Option<NotedTest>, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
+            // The test is one that turning off parks, or none.
+            if hold_endpoint(scope, endpoint_id).await? != Some(true) {
+                return Ok(None);
+            }
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_deliveries AS d (org_id, endpoint_id, event_id, \
@@ -361,17 +365,11 @@ impl Store {
     ) -> Result<Redelivery, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
-            // The endpoint's row is held, as a settling that turns it off holds it: the
-            // row asked for again is one that turning off parks, or none.
-            let mut sql =
-                scope.sql("UPDATE webhook_endpoints SET failures = failures WHERE org_id = ");
-            sql.bind(scope.org()?)
-                .push_bind(" AND id = ", Id(endpoint_id))
-                .push(" RETURNING enabled");
-            match scope.fetch_optional(sql).await? {
+            // The row asked for again is one that turning off parks, or none.
+            match hold_endpoint(scope, endpoint_id).await? {
                 None => return Ok(Redelivery::NotFound),
-                Some(row) if !row.bool(0)? => return Ok(Redelivery::EndpointDisabled),
-                Some(_) => {}
+                Some(false) => return Ok(Redelivery::EndpointDisabled),
+                Some(true) => {}
             }
             // One test at most is still to be posted (`webhook_deliveries_pending_test_key`).
             let mut sql = scope.sql(
@@ -390,10 +388,12 @@ impl Store {
                 Some(_) => {}
             }
             // Asked for again, a row has had more claims than attempts until it settles
-            // (`webhook_deliveries_redelivered_idx`).
+            // (`webhook_deliveries_redelivered_idx`); one parked, its endpoint off, waits
+            // for no post.
             let mut sql = scope.sql("SELECT count(*) FROM webhook_deliveries WHERE org_id = ");
             sql.bind(scope.org()?)
-                .push(" AND state = 'pending' AND claim > attempts AND NOT (endpoint_id = ")
+                .push(" AND state = 'pending' AND claim > attempts AND due_at IS NOT NULL")
+                .push(" AND NOT (endpoint_id = ")
                 .bind(Id(endpoint_id))
                 .push_bind(" AND event_id = ", Id(event_id))
                 .push(")");

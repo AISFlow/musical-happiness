@@ -1460,3 +1460,39 @@ async fn an_organization_is_served_by_every_endpoint_of_it_not_only_those_that_o
         "the organization never served"
     );
 }
+
+/// A delivery asked for again whose endpoint is turned off before it is posted waits
+/// for no post: it takes no place of those the organization asked for again.
+#[tokio::test]
+async fn a_delivery_asked_for_again_and_parked_takes_no_place_of_those_asked_again() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let parked = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let other = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    test.insert_block(&mut card(&board_id, "c"), &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let system = test.system();
+    let claimed = claim(&test, now).await;
+    assert_eq!(claimed.len(), 2, "one post to each endpoint");
+    for one in &claimed {
+        let went = system.settle_webhook_delivery(one, delivered(now), now, LIMITS);
+        assert_eq!(went.await.expect("settled"), Settled::Done);
+    }
+    let event = claimed[0].event.id.clone();
+    let ask = async |endpoint_id: &str| {
+        test.redeliver_webhook(endpoint_id, &event, 1, &alice)
+            .await
+            .expect("asked")
+    };
+    assert_eq!(ask(&parked).await, Redelivery::Queued);
+    turn(&test, &parked, Turned::Off, &alice).await;
+    assert_eq!(due_at_no_time(&test).await, ["1"], "parked");
+    assert_eq!(
+        ask(&other).await,
+        Redelivery::Queued,
+        "the parked one is not counted"
+    );
+}

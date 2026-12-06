@@ -2002,9 +2002,10 @@ CREATE INDEX webhook_deliveries_due_idx
 CREATE INDEX webhook_deliveries_leased_idx
     ON webhook_deliveries (leased_until, org_id, endpoint_id)
     WHERE leased_until IS NOT NULL;
--- The rows asked for again and not yet settled, an organization's together.
+-- The rows asked for again and not yet settled, an organization's together: those
+-- parked under an endpoint that is off wait for no post, and are not among them.
 CREATE INDEX webhook_deliveries_redelivered_idx ON webhook_deliveries (org_id)
-    WHERE state = 'pending' AND claim > attempts;
+    WHERE state = 'pending' AND claim > attempts AND due_at IS NOT NULL;
 -- An endpoint's log, the newest first.
 CREATE INDEX webhook_deliveries_log_idx
     ON webhook_deliveries (org_id, endpoint_id, created_at DESC, event_id DESC);

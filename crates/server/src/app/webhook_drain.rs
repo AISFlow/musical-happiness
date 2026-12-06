@@ -8,7 +8,7 @@
 //! slow post: up to [`POSTS_A_RUN`] posts, before the next run takes over. The claim is
 //! fair: no more than [`POSTS_PER_ENDPOINT`] posts are under way to one endpoint, nor
 //! [`POSTS_PER_ORG`] to one organization's. An endpoint that answers slowly, but in
-//! time, is never counted as failing; it holds up its own deliveries alone.
+//! time, is never counted as failing; it holds up its organization's deliveries alone.
 //!
 //! A delivery that fails is tried again after a wait that doubles from
 //! [`FIRST_RETRY_MILLIS`] up to [`LONGEST_RETRY_MILLIS`], less up to a fifth of it at

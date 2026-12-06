@@ -176,6 +176,23 @@ pub(super) async fn settle_row(
     Ok(scope.execute(sql).await? > 0)
 }
 
+/// Holds the row of the endpoint `endpoint_id` of the scope's organization, as a
+/// settling that turns it off holds it, and says whether it is on: `None` for none.
+/// What the caller writes of it after is what turning it off parks, or none.
+pub(super) async fn hold_endpoint(
+    scope: &mut Scope<'_>,
+    endpoint_id: &str,
+) -> Result<Option<bool>, StoreError> {
+    let mut sql = scope.sql("UPDATE webhook_endpoints SET failures = failures WHERE org_id = ");
+    sql.bind(scope.org()?)
+        .push_bind(" AND id = ", Id(endpoint_id))
+        .push(" RETURNING enabled");
+    match scope.fetch_optional(sql).await? {
+        Some(row) => Ok(Some(row.bool(0)?)),
+        None => Ok(None),
+    }
+}
+
 /// Ends the lease of a post that settles after its row was asked for again and not
 /// claimed since (`attempts` is 0 until it is): the post has ended, and its place is
 /// free. The endpoint's row is held first, as a settling holds it, and the row is
