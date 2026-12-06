@@ -181,6 +181,23 @@ impl<'c> Scope<'c> {
             .is_some_and(|kept| kept.load(Ordering::Relaxed))
     }
 
+    /// The same scope, whose growth the plans bound while `on` says so.
+    pub(crate) fn bounded_by_plans(self, on: &'c AtomicBool) -> Self {
+        Self {
+            plans: Some(on),
+            ..self
+        }
+    }
+
+    /// Whether the plans bound what this scope lets an organization grow by.
+    pub(crate) fn entitlement_mode(&self) -> fvoci_model::EntitlementMode {
+        if self.plans.is_some_and(|on| on.load(Ordering::Relaxed)) {
+            fvoci_model::EntitlementMode::On
+        } else {
+            fvoci_model::EntitlementMode::Off
+        }
+    }
+
     /// The same scope, which also sets `writes` when a statement that may write starts.
     pub(crate) fn reporting_writes_to(self, writes: Option<&'c AtomicBool>) -> Self {
         Self { writes, ..self }

@@ -63,6 +63,10 @@ export function notificationText(
       return m.notifications_due_today({ title });
     case 'added_to_container':
       return m.notifications_added_to_container({ who, title });
+    case 'form_quota_reached':
+      return subject.blockId
+        ? m.notifications_form_quota_reached({ title })
+        : m.notifications_form_quota_reached_org();
     case 'automation':
       return subject.times > 1
         ? m.notifications_automation_times({ name: subject.automationName ?? '', title, times })

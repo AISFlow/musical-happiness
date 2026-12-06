@@ -321,9 +321,10 @@ pub(super) async fn exercise(
     case.record("revertEmailChange", &reverted);
 }
 
-/// Exercises all 12 SaaS operator compliance endpoints: Founder 1 (instance admin after
-/// `confirmPassword`) succeeds on every operation, whereas Founder 2 (organization owner
-/// without instance authority) receives `403 Forbidden` (`admin_required`) on every one.
+/// Exercises the 12 SaaS operator compliance endpoints and the 2 of the organizations'
+/// plans: Founder 1 (instance admin after `confirmPassword`) succeeds on every operation,
+/// whereas Founder 2 (organization owner without instance authority) receives
+/// `403 Forbidden` (`admin_required`) on every one.
 async fn operator_compliance(case: &mut Case, server: &TestServer) {
     type OperatorCase<'a> = (&'static str, Vec<(&'a str, &'a str)>, serde_json::Value);
     let mut disposable = fvoci_model::User {
@@ -344,7 +345,7 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
     let org = case.org.clone();
     let reason = json!({"reason": "parity compliance check"});
 
-    let cases: [OperatorCase<'_>; 11] = [
+    let cases: [OperatorCase<'_>; 13] = [
         ("operatorOverview", vec![], json!({})),
         (
             "operatorUpdatePolicies",
@@ -375,6 +376,16 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
             "operatorEraseUser",
             vec![("userId", target.as_str())],
             reason.clone(),
+        ),
+        (
+            "operatorGetOrgEntitlements",
+            vec![("orgId", org.as_str())],
+            json!({}),
+        ),
+        (
+            "operatorSetOrgEntitlements",
+            vec![("orgId", org.as_str())],
+            json!({"tier": "free", "alphaEarlyAdopter": false, "reason": "parity plan"}),
         ),
         (
             "operatorReleaseOrgSso",
@@ -649,6 +660,7 @@ async fn organization(case: &mut Case) {
     assert_eq!(restored.get("deletedAt"), None, "workspace is restored");
     case.present("getOrgWorkspaces", &[], &workspace).await;
     case.present("getOrgAudit", &[], &workspace).await;
+    case.present("getOrgUsage", &[], "\"tier\":\"free\"").await;
 }
 
 async fn invitation(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {

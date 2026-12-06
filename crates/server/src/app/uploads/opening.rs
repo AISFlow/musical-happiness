@@ -61,13 +61,23 @@ impl App {
         // Composed before it is cut or stored: a name macOS sends decomposed (NFD) is
         // kept as Windows and the web send it.
         let name = new.check()?;
-        let limit = match purpose {
-            UploadPurpose::File => self.limits().largest_file,
+        let files = self.file_limits().await?;
+        // The server's limit, which a refusal of the server names; the plan's may be less.
+        let server_limit = match purpose {
+            UploadPurpose::File => self.settings().largest_file(),
             UploadPurpose::Import => self.limits().largest_import,
         };
+        let limit = match purpose {
+            UploadPurpose::File => files.largest_file,
+            UploadPurpose::Import => server_limit.get(),
+        };
         // Checked above: the size is no less than zero.
-        if new.size.unsigned_abs() > limit.get() {
-            return Err(file_to_upload::too_large(purpose, limit));
+        if new.size.unsigned_abs() > limit {
+            let too_large = || file_to_upload::too_large(purpose, server_limit);
+            return Err(match purpose {
+                UploadPurpose::File => files.file_refused(too_large),
+                UploadPurpose::Import => too_large(),
+            });
         }
 
         // One server serves a database (`docs/configuration.md`): a lock in it is
@@ -85,7 +95,7 @@ impl App {
                 Reason::TooManyUploads,
             ));
         }
-        let user_share = self.limits().open_upload_bytes_of_a_user();
+        let user_share = self.limits().open_upload_bytes_of_a_user;
         if usage.user_bytes.saturating_add(new.size) > user_share {
             return Err(AppError::limited(
                 format_args!(

@@ -632,12 +632,11 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "listTimeEntries",
     "login",
     "logout",
-    // Instance SaaS operator compliance endpoints require `users.is_admin` + recent
-    // `confirmPassword` step-up, read only global account metadata and immutable PIPA
-    // registers (zero customer content or personal spaces), and include emergency SSO
-    // recovery (`operatorReleaseOrgSso`). The instance's suppression list of outgoing
-    // mail is no organization's: it names addresses by their digests only.
+    // The server's operator (`users.is_admin` and a recent `confirmPassword`): account
+    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests) and
+    // the organizations' plans, never an organization's content or a personal space.
     "operatorEraseUser",
+    "operatorGetOrgEntitlements",
     "operatorGetPersonalDataPackage",
     "operatorInspectAuditRegister",
     "operatorLiftMailSuppression",
@@ -649,6 +648,7 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorOverview",
     "operatorReleaseOrgSso",
     "operatorSearchUsers",
+    "operatorSetOrgEntitlements",
     "operatorSetUserSuspension",
     "operatorSuppressMailAddress",
     "operatorUpdatePolicies",

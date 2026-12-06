@@ -760,6 +760,7 @@ fn config_error_and_request_json_members() {
             retry_after: Some(30),
             request_id: Some("id".to_owned()),
             org_id: Some("org".to_owned()),
+            capability: Some(fvoci_model::Capability::MaxMembers),
         }),
         json!({
             "type": "/problems/r",
@@ -776,6 +777,7 @@ fn config_error_and_request_json_members() {
             "retryAfter": 30,
             "requestId": "id",
             "orgId": "org",
+            "capability": "max_members",
         })
     );
 

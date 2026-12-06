@@ -1707,7 +1707,7 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container', 'automation', 'webhook_disabled'))
+        'due_today', 'added_to_container', 'form_quota_reached', 'automation', 'webhook_disabled'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
@@ -2044,15 +2044,15 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice')),
+        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
-        WHEN kind IN ('invitation', 'due_reminder') THEN 1
+        WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
         WHEN kind = 'privacy_notice' THEN 2
         ELSE 0 END),
     CONSTRAINT mail_outbox_recipient_check
         CHECK (length(recipient) BETWEEN 3 AND 320 AND recipient !~ '[[:space:][:cntrl:]]'),
     CONSTRAINT mail_outbox_org_check
-        CHECK ((kind IN ('invitation', 'due_reminder')) = (org_id IS NOT NULL)),
+        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota')) = (org_id IS NOT NULL)),
     CONSTRAINT mail_outbox_notice_year_check
         CHECK ((kind = 'privacy_notice') = (notice_year IS NOT NULL)
                AND (notice_year IS NULL OR notice_year BETWEEN 2000 AND 9999)),
@@ -2061,7 +2061,7 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_last_error_check CHECK (last_error IS NULL OR last_error IN (
         'deferred', 'way_closed', 'refused', 'unreadable', 'failed')),
     CONSTRAINT mail_outbox_outcome_check CHECK (outcome IS NULL OR outcome IN (
-        'sent', 'refused', 'suppressed', 'given_up', 'withdrawn')),
+        'sent', 'refused', 'suppressed', 'given_up', 'withdrawn', 'over_quota')),
     CONSTRAINT mail_outbox_outcome_at_check CHECK ((outcome IS NULL) = (outcome_at IS NULL)),
     CONSTRAINT mail_outbox_lease_check CHECK ((leased_by IS NULL) = (leased_until IS NULL)
                                               AND (outcome IS NULL OR leased_until IS NULL)),
@@ -3177,6 +3177,113 @@ CREATE TABLE mail_events (
         CHECK (length(event_id) BETWEEN 1 AND 200 AND event_id !~ '[[:cntrl:]]')
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX mail_events_received_at_idx ON mail_events (received_at);
+
+-- The plans an organization may be on and what each grants (`fvoci_model::Tier`,
+-- `Capability`): a row a tier, a column a capability; a number that is NULL is no limit.
+-- Global: an organization reads the row its own names. The server's configuration bounds
+-- storage and the size of a file apart from these, whatever the tier. Bytes are binary
+-- units: 2 GB is 2 GiB.
+CREATE TABLE entitlement_tiers (
+    tier text NOT NULL,
+    max_members bigint,
+    max_storage_bytes bigint,
+    max_file_bytes bigint,
+    form_submissions_per_month bigint,
+    workspace_mail_per_month bigint,
+    can_require_sso boolean NOT NULL,
+    max_api_tokens_per_member bigint,
+    max_org_webhooks bigint,
+    CONSTRAINT entitlement_tiers_pkey PRIMARY KEY (tier),
+    CONSTRAINT entitlement_tiers_tier_check
+        CHECK (tier IN ('free', 'edu', 'team', 'enterprise')),
+    CONSTRAINT entitlement_tiers_numbers_check CHECK (max_members >= 1
+        AND max_storage_bytes >= 0 AND max_file_bytes >= 0
+        AND form_submissions_per_month >= 0 AND workspace_mail_per_month >= 0
+        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0)
+);
+INSERT INTO entitlement_tiers (tier, max_members, max_storage_bytes, max_file_bytes,
+                               form_submissions_per_month, workspace_mail_per_month,
+                               can_require_sso, max_api_tokens_per_member, max_org_webhooks)
+    VALUES
+        -- 2 GiB, 100 MiB
+        ('free', 7, 2147483648, 104857600, 100, 200, false, 1, 1),
+        -- 20 GiB, 500 MiB
+        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, 2, 2),
+        -- 100 GiB, 1 GiB
+        ('team', 50, 107374182400, 1073741824, 10000, 15000, false, NULL, NULL),
+        -- 500 GiB, 5 GiB: defaults, which an organization's override raises
+        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, NULL, NULL);
+
+-- The plan of each organization: its tier, who set it (an operator, `granted_by`), when
+-- and why, and for each capability an override that takes the tier's value's place,
+-- raising it or lowering it (NULL: the tier's). An organization has its row from when
+-- it is made, on FREE with no reason; a space (`personal`) stays so. Each change an
+-- operator makes is recorded in `operator_audit_log` in its transaction. A member, a
+-- token or a webhook counted against the plan holds the row (`FOR UPDATE`), so that two
+-- at once are counted one after the other.
+CREATE TABLE org_entitlements (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    tier text NOT NULL DEFAULT 'free',
+    alpha_early_adopter boolean NOT NULL DEFAULT false,
+    granted_by uuid,
+    granted_at timestamptz NOT NULL,
+    reason text NOT NULL DEFAULT '',
+    max_members bigint,
+    max_storage_bytes bigint,
+    max_file_bytes bigint,
+    form_submissions_per_month bigint,
+    workspace_mail_per_month bigint,
+    can_require_sso boolean,
+    max_api_tokens_per_member bigint,
+    max_org_webhooks bigint,
+    CONSTRAINT org_entitlements_pkey PRIMARY KEY (org_id),
+    CONSTRAINT org_entitlements_alpha_check CHECK (NOT alpha_early_adopter OR tier = 'team'),
+    CONSTRAINT org_entitlements_reason_check CHECK (length(reason) <= 500),
+    CONSTRAINT org_entitlements_numbers_check CHECK (max_members >= 1
+        AND max_storage_bytes >= 0 AND max_file_bytes >= 0
+        AND form_submissions_per_month >= 0 AND workspace_mail_per_month >= 0
+        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0),
+    CONSTRAINT org_entitlements_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT org_entitlements_tier_fkey FOREIGN KEY (tier) REFERENCES entitlement_tiers (tier),
+    CONSTRAINT org_entitlements_granted_by_fkey
+        FOREIGN KEY (granted_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX org_entitlements_tier_idx ON org_entitlements (tier);
+CREATE INDEX org_entitlements_granted_by_idx ON org_entitlements (granted_by)
+    WHERE granted_by IS NOT NULL;
+ALTER TABLE org_entitlements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_entitlements FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_entitlements USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+INSERT INTO org_entitlements (org_id, granted_at)
+    VALUES ('00000000-0000-7000-8000-00000000a000', to_timestamp(0));
+
+-- What each organization used of its monthly entitlements, a row a calendar month in
+-- UTC (`period_ym`, `YYYY-MM`, `fvoci_model::PeriodYm`): the cards its forms took and the
+-- messages of its workspaces' mail. Counted in the transaction of what it counts by one
+-- upsert that counts nothing past the cap (`INSERT ... ON CONFLICT ... DO UPDATE ...
+-- WHERE`), whose row lock has two at once counted one after the other; a new month is a
+-- new row, so nothing resets a count. `forms_alerted_at` is when the organization's
+-- administrators were told its forms took the month's cap: once a month.
+CREATE TABLE org_usage (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    period_ym text NOT NULL,
+    form_submissions bigint NOT NULL DEFAULT 0,
+    workspace_mail bigint NOT NULL DEFAULT 0,
+    forms_alerted_at timestamptz,
+    CONSTRAINT org_usage_pkey PRIMARY KEY (org_id, period_ym),
+    CONSTRAINT org_usage_period_ym_check CHECK (period_ym ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
+    CONSTRAINT org_usage_counts_check CHECK (form_submissions >= 0 AND workspace_mail >= 0),
+    CONSTRAINT org_usage_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+);
+ALTER TABLE org_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_usage FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_usage USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another

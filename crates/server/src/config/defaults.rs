@@ -65,6 +65,7 @@ impl Default for Configuration {
             secret_key: None,
             oidc_extra_root_certificates: Vec::new(),
             org_creation: ORG_CREATION_FIRST_USER_ONLY.to_owned(),
+            entitlements: "off".to_owned(),
             websocket_ping_seconds: 30,
             public_link_connections_per_container: 200,
             public_link_connections_per_address: 10,

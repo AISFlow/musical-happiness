@@ -5,7 +5,7 @@
 //! it is, its secret sealed in the message's payload; a guest's link is made for the
 //! recipient by the sender at each attempt, and revoked unless the way took it.
 
-use fvoci_model::{Invitation, InvitationMail, MailKind, WorkspaceRole, new_id};
+use fvoci_model::{Invitation, InvitationMail, MailKind, MailOutcome, WorkspaceRole, new_id};
 use fvoci_store::{ClaimedMail, MailPayload, MailedTo, NewMail};
 use serde::{Deserialize, Serialize};
 
@@ -103,9 +103,16 @@ impl App {
                 now,
             })
             .collect();
-        if let Err(error) = self.store().queue_mail(&mails).await {
-            refund_quotas();
-            return Err(error.into());
+        let held_list = match self.store().queue_mail(&mails).await {
+            Ok(held_list) => held_list,
+            Err(error) => {
+                refund_quotas();
+                return Err(error.into());
+            }
+        };
+        for held in held_list {
+            let outcome = MailOutcome::OverQuota.as_str();
+            self.metrics().mail_outcome(held.as_str(), outcome);
         }
         // Only spawn pace-parity pass turns for throttled recipients once queuing commits.
         for allowed in &admitted {

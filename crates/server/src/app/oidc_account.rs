@@ -7,7 +7,7 @@ use fvoci_model::{PersonName, Session, User, is_email_valid, new_id};
 use fvoci_store::{Identity, OidcAccount, StoreError, StoredProvider, Taken};
 
 use super::App;
-use super::oidc::{Ended, Ending, LoginFailure, logged, refused};
+use super::oidc::{Ended, Ending, LoginFailure, refused};
 use crate::auth::oidc::provider::IdClaims;
 use crate::auth::secret::new_secret;
 use crate::error::Reason;
@@ -99,6 +99,18 @@ impl App {
         tracing::warn!("no free user name was found for a new account");
         Err(Reason::OidcUnavailable.into())
     }
+}
+
+/// The failure of a sign-in that the server is to blame for, logged; or, for an
+/// organization whose plan takes no more members (`plan_limit`), not the server's, which
+/// the login page names.
+pub(super) fn logged(error: &StoreError, doing: &str) -> LoginFailure {
+    if let StoreError::OverPlan(over) = error {
+        tracing::info!(%over, doing, "a sign-in through a provider was refused by the plan");
+        return Reason::PlanLimit.into();
+    }
+    tracing::error!(%error, doing, "a sign-in through a provider failed");
+    Reason::OidcUnavailable.into()
 }
 
 /// Who signs in through a provider for the first time, and has no account yet.

@@ -118,6 +118,14 @@ pub(crate) async fn a_form_of(store: &Store, board_id: &str, user_id: &str) {
         .expect("a card is sent agreeing to the form's words");
 }
 
+/// [`a_form_of`] where the plans bound the organizations, as only there is its month's
+/// use counted (`org_usage`): bound for the while.
+pub(crate) async fn a_form_counted(store: &Store, board_id: &str, user_id: &str) {
+    store.set_entitlement_mode(fvoci_model::EntitlementMode::On);
+    a_form_of(store, board_id, user_id).await;
+    store.set_entitlement_mode(fvoci_model::EntitlementMode::Off);
+}
+
 async fn submit(
     store: &Store,
     form: &BoardForm,
@@ -149,6 +157,8 @@ pub(crate) async fn send(
             card_id: &new_id(),
             at: 1_700_000_000_000,
             rolls: std::iter::repeat(roll),
+            most_notifications: 200,
+            mail: true,
         })
         .await
         .map(|taken| taken.card)

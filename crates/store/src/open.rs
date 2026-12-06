@@ -134,6 +134,7 @@ impl Store {
                 file_versions_kept: std::sync::atomic::AtomicU32::new(
                     file_versions::DEFAULT_FILE_VERSIONS_KEPT,
                 ),
+                entitlements_on: std::sync::atomic::AtomicBool::new(false),
                 observer: std::sync::OnceLock::new(),
                 visibility: visibility::Visibility::settling_for(visibility::SETTLE),
                 revisions: crate::revisions::Revisions::settling_for(visibility::SETTLE),

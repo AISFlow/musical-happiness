@@ -40,7 +40,7 @@ const HOUR_MILLIS: i64 = 60 * 60 * 1000;
 /// and put back, a card given again, the comments of a busy card); a hundred new ones
 /// from one person to another within the hour, the rest joining only those; and ten
 /// thousand to a person.
-const LIMITS: NotificationLimits = NotificationLimits {
+pub(super) const LIMITS: NotificationLimits = NotificationLimits {
     same_within_millis: HOUR_MILLIS,
     most_made_by_one: 100,
     made_within_millis: HOUR_MILLIS,
@@ -63,21 +63,21 @@ const LONGEST_RETRY_MILLIS: i64 = 10 * 60 * 1000;
 
 /// What a notification, or a row of the list, names.
 #[derive(Debug, Clone, Copy)]
-struct Named<'a> {
+pub(super) struct Named<'a> {
     /// The card or the page it is about.
-    block_id: &'a str,
+    pub(super) block_id: &'a str,
     /// Where it happened: that block, or a comment on it.
-    source_id: &'a str,
+    pub(super) source_id: &'a str,
 }
 
 /// What a reader reads of what a notification names, now.
 #[derive(Debug, Clone)]
-struct Seen {
+pub(super) struct Seen {
     /// Where the card or the page is, and what it is called.
-    place: NotificationPlace,
+    pub(super) place: NotificationPlace,
     /// The comment it happened in, where that is there on the card or the page; empty
     /// where it happened in the card or the page itself, or the comment went.
-    comment_id: String,
+    pub(super) comment_id: String,
 }
 
 impl Seen {
@@ -90,7 +90,7 @@ impl Seen {
 
 /// On whose word a person is let to what is an organization's.
 #[derive(Debug, Clone, Copy)]
-enum Entry<'a> {
+pub(super) enum Entry<'a> {
     /// A session's: its user enters each workspace as any request of it does, and one
     /// its sign-in does not open is closed to it.
     Session(Asker<'a>),
@@ -110,7 +110,7 @@ impl App {
     /// whose title and way to join they are shown), as [`App::container_access`] says,
     /// asked once a container. Where it happened in a comment, [`Seen::comment_id`]
     /// says whether that is there, on that card or page.
-    async fn places_read_by(
+    pub(super) async fn places_read_by(
         &self,
         user_id: &str,
         entry: Entry<'_>,
@@ -355,6 +355,7 @@ impl App {
                             told.kind,
                             NotificationKind::MeetingUpcoming
                                 | NotificationKind::AddedToContainer
+                                | NotificationKind::FormQuotaReached
                                 | NotificationKind::WebhookDisabled
                         )
                 })
@@ -370,56 +371,39 @@ impl App {
                 let read = org_app
                     .places_read_by(user_id, Entry::Session(session.into()), &named)
                     .await?;
-                for (told, place) in of_blocks.into_iter().zip(read) {
-                    if let Some(place) = place {
-                        places.insert(told.id.as_str(), place);
-                    }
-                }
+                add_seen(&mut places, of_blocks, read);
             }
-            let of_meetings: Vec<&StoredNotification> = stored
+            let of_meetings = stored
                 .iter()
                 .filter(|told| {
                     told.org_id == org_id && told.kind == NotificationKind::MeetingUpcoming
                 })
-                .collect();
+                .collect::<Vec<_>>();
             if !of_meetings.is_empty() {
-                let meeting_ids: Vec<&str> = of_meetings
-                    .iter()
-                    .map(|told| told.block_id.as_str())
-                    .collect();
+                let ids: Vec<&str> = of_meetings.iter().map(|t| t.block_id.as_str()).collect();
                 let read = org_app
-                    .meeting_places_read_by(user_id, Entry::Session(session.into()), &meeting_ids)
+                    .meeting_places_read_by(user_id, Entry::Session(session.into()), &ids)
                     .await?;
-                for (told, place) in of_meetings.into_iter().zip(read) {
-                    if let Some(place) = place {
-                        places.insert(told.id.as_str(), place);
-                    }
-                }
+                add_seen(&mut places, of_meetings, read);
             }
-            let of_containers: Vec<&StoredNotification> = stored
+            let of_containers = stored
                 .iter()
                 .filter(|told| {
                     told.org_id == org_id && told.kind == NotificationKind::AddedToContainer
                 })
-                .collect();
+                .collect::<Vec<_>>();
             if !of_containers.is_empty() {
-                let container_ids: Vec<&str> = of_containers
+                let ids: Vec<&str> = of_containers
                     .iter()
-                    .map(|told| told.container_id.as_str())
+                    .map(|t| t.container_id.as_str())
                     .collect();
                 let read = org_app
-                    .container_places_read_by(
-                        user_id,
-                        Entry::Session(session.into()),
-                        &container_ids,
-                    )
+                    .container_places_read_by(user_id, Entry::Session(session.into()), &ids)
                     .await?;
-                for (told, place) in of_containers.into_iter().zip(read) {
-                    if let Some(place) = place {
-                        places.insert(told.id.as_str(), place);
-                    }
-                }
+                add_seen(&mut places, of_containers, read);
             }
+            self.place_form_quota_notifications(session, org_id, &org_app, &stored, &mut places)
+                .await?;
             self.place_webhook_notifications(session, org_id, &stored, &mut places)
                 .await?;
         }
@@ -497,6 +481,18 @@ impl App {
             Ok(0) => {}
             Ok(forgotten) => tracing::info!(forgotten, "forgot notifications read long ago"),
             Err(error) => tracing::error!(%error, "unable to forget notifications read long ago"),
+        }
+    }
+}
+
+fn add_seen<'a>(
+    places: &mut HashMap<&'a str, Seen>,
+    list: Vec<&'a StoredNotification>,
+    read: Vec<Option<Seen>>,
+) {
+    for (told, place) in list.into_iter().zip(read) {
+        if let Some(place) = place {
+            places.insert(told.id.as_str(), place);
         }
     }
 }

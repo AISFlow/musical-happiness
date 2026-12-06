@@ -47,6 +47,10 @@ impl App {
                 return Err(error);
             }
         };
+        if let Err(error) = self.check_file_size(upload).await {
+            self.discard_in_turn(upload).await;
+            return Err(error);
+        }
         if !upload.multipart_id.is_empty() {
             return self.complete_multipart(upload, &parts).await;
         }
@@ -68,6 +72,20 @@ impl App {
         saved
     }
 
+    /// Checks `upload.size` against the organization's current file-size limit, so an
+    /// upload opened before a plan was lowered cannot complete past the new limit.
+    async fn check_file_size(&self, upload: &Upload) -> Result<(), AppError> {
+        let size = u64::try_from(upload.size).unwrap_or_default();
+        let limits = self.file_limits().await?;
+        if size > limits.largest_file {
+            let server_limit = self.settings().largest_file();
+            return Err(limits.file_refused(|| {
+                super::file_to_upload::too_large(UploadPurpose::File, server_limit)
+            }));
+        }
+        Ok(())
+    }
+
     /// Completes the multipart upload of a closed session in the object store, which
     /// makes the file at its place, and records the file.
     async fn complete_multipart(
@@ -76,18 +94,22 @@ impl App {
         parts: &[UploadPart],
     ) -> Result<String, AppError> {
         let size = u64::try_from(upload.size).unwrap_or_default();
-        let checked = match self.check_org_storage_room(size).await {
-            Ok(()) => upload_name(upload),
-            Err(error) => Err(error),
-        };
-        let name = match checked {
+        let name = match upload_name(upload) {
             Ok(name) => name,
             Err(error) => {
                 self.discard_in_turn(upload).await;
                 return Err(error);
             }
         };
+        let storage_turn = match self.lock_org_storage_room(size).await {
+            Ok(turn) => turn,
+            Err(error) => {
+                self.discard_in_turn(upload).await;
+                return Err(error);
+            }
+        };
         let Some(files) = self.files().multipart() else {
+            drop(storage_turn);
             self.discard_in_turn(upload).await;
             return Err(AppError::internal(
                 "the upload is in an object store that is not configured",
@@ -98,6 +120,7 @@ impl App {
             .complete_multipart(&upload.path, &upload.multipart_id, part_ids)
             .await
         {
+            drop(storage_turn);
             // The completion may have taken effect with its answer lost: the object, which
             // has no record, goes with the session.
             self.discard_in_turn(upload).await;
@@ -110,6 +133,7 @@ impl App {
         // record.
         let place = FilePlace::at(&upload.path, &name);
         let recorded = self.record_file(upload, place, size).await;
+        drop(storage_turn);
         // A record whose answer was lost may be there all the same.
         if recorded.is_err() && self.remove_if_unrecorded(upload).await.is_none() {
             // Left closed for the clean-up to look at again.

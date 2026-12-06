@@ -17,7 +17,9 @@ import type { Paging } from './trash-reads.ts';
 
 /**
  * What a notification tells of, including personal due-review, due-day, course meeting,
- * container-add notifications, and what a board's automation told the reader of.
+ * container-add notifications, what a board's automation told the reader of, and an
+ * organization's forms reaching the month's answers of its plan (`form_quota_reached`,
+ * to its administrators).
  */
 export type NotificationKind =
   | NotifySettingKind
@@ -25,6 +27,7 @@ export type NotificationKind =
   | 'review_due'
   | 'meeting_upcoming'
   | 'added_to_container'
+  | 'form_quota_reached'
   /** An endpoint of an organization the reader administers kept failing: its title is the endpoint's, `containerId` the organization. */
   | 'webhook_disabled';
 

@@ -1,0 +1,115 @@
+//! The plans of the organizations over the API: what an organization's administrators
+//! see of its plan and of what it used (`GET /api/v1/org/{orgId}/usage`), and the
+//! operator's reading and setting of an organization's plan
+//! (`/api/v1/operator/orgs/{orgId}/entitlements`), behind the operator's step-up as
+//! every operator endpoint is.
+
+use axum::body::Bytes;
+use axum::extract::{Extension, Path, State};
+use axum::http::HeaderMap;
+use fvoci_model::{EntitlementGrantRequest, OperatorOrgEntitlements, OrgUsage};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
+
+use super::auth::user_agent;
+use super::contract::params::{OperatorOrgId, OrgId};
+use super::contract::tag;
+use super::operator::client_ip_text;
+use super::org::OrgAdmin;
+use super::{ApiResult, RequiredSession, decode_object, json_response};
+use crate::app::{App, OperatorContext};
+use crate::client_address::ClientAddress;
+
+pub(super) fn routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .routes(routes!(handle_get_org_usage))
+        .routes(routes!(
+            handle_get_operator_org_entitlements,
+            handle_put_operator_org_entitlements
+        ))
+}
+
+/// The plan of an organization and what it used
+///
+/// What the organization may use, resolved within the server's limits (every
+/// capability without a limit but the server's where the server bounds no organization
+/// by a plan, `enforced` false), what it used of each, the month (UTC) the monthly
+/// meters count, and when they start anew (`resetsAt`). For its administrators.
+///
+/// Where its plan bounds them, the organization's forms take this month's answers of the
+/// plan and a tenth more: then `submitPublicForm` answers 429 with the reason
+/// `form_quota` until the month is over, and its administrators were told once, as the
+/// forms reached the plan's.
+#[utoipa::path(
+    get,
+    path = "/org/{orgId}/usage",
+    operation_id = "getOrgUsage",
+    tag = tag::ORGANIZATION,
+    params(OrgId),
+    responses((status = 200, description = "The plan and what was used of it.", body = OrgUsage)),
+)]
+async fn handle_get_org_usage(org: OrgAdmin) -> ApiResult {
+    Ok(json_response(&org.app.org_usage().await?))
+}
+
+/// An organization's plan
+///
+/// The tier, the overrides and who set them last, when and why, and what the
+/// organization may use with them were the plans enforced, within the server's limits.
+/// Of a live shared organization alone: the system's and personal spaces are 404.
+#[utoipa::path(
+    get,
+    path = "/operator/orgs/{orgId}/entitlements",
+    operation_id = "operatorGetOrgEntitlements",
+    tag = tag::OPERATOR,
+    params(OperatorOrgId),
+    responses((status = 200, description = "The organization's plan.", body = OperatorOrgEntitlements)),
+)]
+async fn handle_get_operator_org_entitlements(
+    State(app): State<App>,
+    RequiredSession(session): RequiredSession,
+    Path(org_id): Path<String>,
+) -> ApiResult {
+    app.require_operator_step_up(&session).await?;
+    Ok(json_response(
+        &app.operator_org_entitlements(&org_id).await?,
+    ))
+}
+
+/// Set an organization's plan
+///
+/// Sets the tier and every override (one left out is taken away), with a `reason`
+/// (1-500 characters) recorded in `operator_audit_log` in the same transaction; a
+/// refused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization
+/// on TEAM, and goes with no other tier (400). An override takes its tier's value's
+/// place, raising it as well as lowering it; none (`null`) keeps the tier's. No tier
+/// or override lifts the server's own limits. Answers the plan as set.
+#[utoipa::path(
+    put,
+    path = "/operator/orgs/{orgId}/entitlements",
+    operation_id = "operatorSetOrgEntitlements",
+    tag = tag::OPERATOR,
+    params(OperatorOrgId),
+    request_body = EntitlementGrantRequest,
+    responses((status = 200, description = "The organization's plan, as set.", body = OperatorOrgEntitlements)),
+)]
+async fn handle_put_operator_org_entitlements(
+    State(app): State<App>,
+    RequiredSession(session): RequiredSession,
+    Path(org_id): Path<String>,
+    client: Option<Extension<ClientAddress>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> ApiResult {
+    app.require_operator_step_up(&session).await?;
+    let request: EntitlementGrantRequest = decode_object(&body)?;
+    let (ip, ua) = (client_ip_text(client), user_agent(&headers));
+    let ctx = OperatorContext {
+        actor_user_id: &session.user_id,
+        client_ip: &ip,
+        user_agent: &ua,
+    };
+    Ok(json_response(
+        &app.operator_grant_plan(&ctx, &org_id, request).await?,
+    ))
+}

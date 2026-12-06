@@ -372,8 +372,7 @@ pub struct UserSettings {
 }
 
 impl UserSettings {
-    /// Whether the user is told of what is of `kind`. What is off is not made at
-    /// all: switched on again, nothing of the time between comes.
+    /// Whether the user is told of `kind`: what is off is not made, nor made once it is on again.
     #[must_use]
     pub const fn notifies(&self, kind: crate::NotificationKind) -> bool {
         match kind {
@@ -385,6 +384,7 @@ impl UserSettings {
             crate::NotificationKind::ReviewDue
             | crate::NotificationKind::MeetingUpcoming
             | crate::NotificationKind::AddedToContainer
+            | crate::NotificationKind::FormQuotaReached
             | crate::NotificationKind::WebhookDisabled => true,
         }
     }

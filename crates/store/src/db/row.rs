@@ -109,6 +109,11 @@ impl Row {
         Ok(value.unwrap_or_default())
     }
 
+    /// Reads a boolean column that may be `NULL`, as `None`.
+    pub(crate) fn opt_bool(&self, index: usize) -> Result<Option<bool>, StoreError> {
+        Ok(self.0.try_get(index)?)
+    }
+
     /// Reads a JSON column: `jsonb`, or a `json` value a statement makes.
     ///
     /// `NULL` reads as JSON `null`.

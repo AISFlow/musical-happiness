@@ -36,7 +36,7 @@ impl App {
     pub fn new(settings: Settings, store: Store, files: FileBackend) -> anyhow::Result<Self> {
         let config = settings.config();
         let metrics = store_metrics::set_up(config, &store)?;
-        Self::set_up_store(config, &store);
+        Self::configure_store(&store, &settings);
         // The authenticator reads what is no organization's (sessions), and asks the
         // directory whose a shared board is: it is given no organization to reach.
         let unscoped_store = store.scoped(Tenant::Unset);
@@ -119,6 +119,8 @@ impl App {
                 server_lock: server_lock::Holder::default(),
                 shared_reads: SharedReads::default(),
                 form_submissions: FormSubmissions::default(),
+                plans: super::plans::PlanCache::default(),
+                storage_turns: super::plans::StorageTurns::default(),
                 request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,
@@ -130,14 +132,17 @@ impl App {
         })
     }
 
-    /// Tells the store what the configuration keeps of the versions of comments, bodies and
-    /// files, and lets the writes of cards run the rules of their boards, each with its
+    /// Hands the store what the configuration sets of it: how many versions of a
+    /// comment, a body and a file it keeps, whether plans bound the organizations, and
+    /// the gate by which writes of cards run the rules of their boards, each with its
     /// owner's rights (a store opened before, in a test, keeps the gate it was given).
-    fn set_up_store(config: &Configuration, store: &Store) {
+    fn configure_store(store: &Store, settings: &Settings) {
+        let config = settings.config();
         store.set_comment_versions_kept(config.max_comment_versions);
         store.set_body_versions_kept(config.collab.collab_body_versions);
         store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
         store.set_file_versions_kept(config.max_file_versions);
+        store.set_entitlement_mode(settings.entitlements());
         store.run_automations(automations::GATE);
     }
 

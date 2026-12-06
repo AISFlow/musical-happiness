@@ -450,7 +450,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .set_public_link(&board_id, PublicLinkChange::On, &new_id(), &user_id)
         .await
         .expect("the board is shared");
-    crate::board_forms::a_form_of(store, &board_id, &user_id).await;
+    crate::board_forms::a_form_counted(store, &board_id, &user_id).await;
     crate::board_automations::a_rule_of(store, &board_id, &comment.parent_id, &user_id).await;
     watched_and_reacted(store, &comment, &user_id).await;
     filed_and_starred(store, &board.workspace_id, &user_id, &board_id).await;
@@ -802,17 +802,15 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             continue;
         }
         assert!(our_rows > 0, "{table}: the test stores a row of ours");
-        // An organization, its provider of sign-ins, the one it moved away from, its
-        // pending settings and its settings of the AI assistant are one of each.
+        // An organization, its provider, the one it moved away from, its pending settings
+        // and each row of its own (`org_*`: settings, its plan, a month's usage) are one of each.
         let one_of_each = [
             "organizations",
             "oidc_providers",
             "oidc_former_providers",
             "oidc_pending_providers",
-            "org_ai_settings",
-            "org_geo_settings",
         ];
-        if one_of_each.contains(&table.as_str()) {
+        if one_of_each.contains(&table.as_str()) || table.starts_with("org_") {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");
         } else {
             assert!(

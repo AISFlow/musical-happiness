@@ -21,6 +21,7 @@ use fvoci_store::{
 };
 
 use super::App;
+pub(super) use super::oidc_account::logged;
 use super::oidc_account::{FoundAccount, Newcomer, proved_address};
 use super::oidc_purpose::Purpose as _;
 use super::oidc_settings::secret_context;
@@ -790,12 +791,6 @@ fn pkce_challenge(verifier: &str) -> String {
     use base64::Engine as _;
     use sha2::{Digest as _, Sha256};
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
-}
-
-/// The failure of a sign-in that the server is to blame for, logged.
-pub(super) fn logged(error: &StoreError, doing: &str) -> LoginFailure {
-    tracing::error!(%error, doing, "a sign-in through a provider failed");
-    Reason::OidcUnavailable.into()
 }
 
 /// The failure of a sign-in that the provider's answer is to blame for, logged in the

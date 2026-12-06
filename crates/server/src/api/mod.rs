@@ -70,6 +70,7 @@ mod overview;
 mod page_comments;
 mod page_versions;
 mod password_reset;
+mod plans;
 mod public_links;
 mod query;
 mod reactions;
@@ -167,6 +168,7 @@ fn routes() -> Routes {
         .merge(account_deletion::routes())
         .merge(operator::routes())
         .merge(operator_mail::routes())
+        .merge(plans::routes())
         .merge(api_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())

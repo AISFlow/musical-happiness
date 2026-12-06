@@ -190,7 +190,7 @@ pub(crate) async fn record_outcome(
     let column = match outcome {
         MailOutcome::Sent => "delivered_at",
         MailOutcome::Refused | MailOutcome::Suppressed => "refused_at",
-        MailOutcome::GivenUp | MailOutcome::Withdrawn => return Ok(()),
+        MailOutcome::GivenUp | MailOutcome::Withdrawn | MailOutcome::OverQuota => return Ok(()),
     };
     let mut sql = scope.sql("UPDATE user_privacy_notice_log SET ");
     sql.push(column)

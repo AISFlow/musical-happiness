@@ -283,6 +283,26 @@ fn a_write_of_a_teams_people_or_roles_moves_the_revision() {
     }
 }
 
+/// An organization's plan and its month's counts let nobody see anything: their writes,
+/// on every member who joins and every card a form takes, keep the caches.
+#[test]
+fn a_plan_or_a_months_count_moves_no_revision() {
+    for statement in [
+        "INSERT INTO org_entitlements (org_id, granted_at) VALUES ($1, $2)",
+        "UPDATE org_entitlements SET tier = $1, alpha_early_adopter = $2, granted_by = $3, \
+         granted_at = $4, reason = $5, max_members = $6, can_require_sso = $7 WHERE org_id = $8",
+        "INSERT INTO org_usage (org_id, period_ym, form_submissions) VALUES ($1, $2, 1) \
+         ON CONFLICT (org_id, period_ym) DO UPDATE SET form_submissions = \
+         org_usage.form_submissions + 1 WHERE $3::bigint IS NULL OR \
+         org_usage.form_submissions < $4::bigint RETURNING form_submissions, \
+         forms_alerted_at IS NOT NULL",
+        "UPDATE org_usage SET forms_alerted_at = $1 WHERE org_id = $2 AND period_ym = $3",
+    ] {
+        assert!(!affects_visibility(statement), "{statement}");
+        assert!(!writes_access(statement), "{statement}");
+    }
+}
+
 #[test]
 fn a_users_row_moves_the_revision_only_as_it_goes() {
     assert!(!affects_visibility(

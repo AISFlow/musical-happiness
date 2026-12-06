@@ -354,6 +354,8 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         ("operatorSetUserSuspension", 200),
         ("operatorVerifyUserEmail", 204),
         ("operatorEraseUser", 204),
+        ("operatorGetOrgEntitlements", 200),
+        ("operatorSetOrgEntitlements", 200),
         ("operatorReleaseOrgSso", 204),
         ("operatorListAuditRegister", 200),
         ("operatorInspectAuditRegister", 200),

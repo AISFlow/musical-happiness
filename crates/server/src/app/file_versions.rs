@@ -301,10 +301,38 @@ impl App {
         upload: &str,
         user_id: &str,
     ) -> Result<FileVersion, AppError> {
+        let head = self
+            .file_record(container_id, file_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(FILE))?;
+        if head.version != base {
+            return Err(stale(base, head.version));
+        }
+        let added_bytes = if upload != file_id
+            && let Some(source) = self.file_record(container_id, upload).await?
+        {
+            // `organization_storage_bytes` sums `files.size` and `file_versions.size`:
+            // the first version also records the v1 head in `file_versions` when kept > 1,
+            // while later versions grow the total at most by the head size increase.
+            let growth = if head.version == 1 && self.config().max_file_versions > 1 {
+                source.size
+            } else {
+                source.size.saturating_sub(head.size)
+            };
+            u64::try_from(growth).unwrap_or(0)
+        } else {
+            0
+        };
+        let storage_turn = if added_bytes > 0 {
+            Some(self.lock_org_storage_room(added_bytes).await?)
+        } else {
+            None
+        };
         let added = self
             .store()
             .add_file_version(container_id, file_id, base, upload, user_id)
             .await;
+        drop(storage_turn);
         match added.or_missing(FILE)? {
             VersionAdded::Written(kept) => {
                 self.resize_attachments(container_id, file_id, user_id)
@@ -352,7 +380,11 @@ impl App {
             return Ok(described(source.clone()));
         }
         let size = u64::try_from(source.size).unwrap_or(0);
-        self.check_org_storage_room(size).await?;
+        // `organization_storage_bytes` sums both `files.size` and `file_versions.size`, so
+        // restoring a larger older version grows the total by its size plus the head delta.
+        let added = size
+            .saturating_add(u64::try_from(source.size.saturating_sub(current.size)).unwrap_or(0));
+        let storage_turn = self.lock_org_storage_room(added).await?;
         let path = self.new_version_place(container_id).await?;
         let written = self
             .mark_place(&path)
@@ -380,6 +412,7 @@ impl App {
             .store()
             .restore_file_version(container_id, file_id, base, copy)
             .await;
+        drop(storage_turn);
         match restored {
             Ok(VersionRestored::Written(kept)) => {
                 written.settled_in_transaction();

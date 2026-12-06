@@ -18,6 +18,7 @@ use fvoci_model::FileRecord;
 use tokio::io::AsyncRead;
 
 use super::App;
+use super::plans::StorageTurn;
 use super::uploads::UPLOAD_LIFETIME_MILLIS;
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -57,13 +58,6 @@ pub struct RemovedObjects {
     pub kept: usize,
 }
 
-/// A doomed object to remove: its place, and how many of its removals failed.
-#[derive(Debug, Clone, Copy)]
-struct Doomed<'a> {
-    path: &'a str,
-    attempts: i64,
-}
-
 /// How far a write that is given up got: whether its object may yet appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Written {
@@ -98,6 +92,7 @@ pub(crate) struct WrittenPlace {
     app: App,
     path: String,
     size: u64,
+    turn: Option<StorageTurn>,
 }
 
 impl MarkedPlace {
@@ -109,7 +104,7 @@ impl MarkedPlace {
     ) -> Result<WrittenPlace, AppError> {
         let Self { app, path } = self;
         match tokio::time::timeout(WRITE_TIMEOUT, app.files().write(&path, reader)).await {
-            Ok(Ok(size)) => Ok(WrittenPlace { app, path, size }),
+            Ok(Ok(size)) => Ok(WrittenPlace::unheld(app, path, size)),
             failed => {
                 app.give_up_writing(&path, Written::Unsettled).await;
                 let error = match failed {
@@ -133,7 +128,7 @@ impl MarkedPlace {
     ) -> Result<WrittenPlace, Option<StorageError>> {
         let Self { app, path } = self;
         match tokio::time::timeout(timeout, app.files().write(&path, reader)).await {
-            Ok(Ok(size)) => Ok(WrittenPlace { app, path, size }),
+            Ok(Ok(size)) => Ok(WrittenPlace::unheld(app, path, size)),
             Ok(Err(error)) => {
                 app.give_up_writing(&path, Written::Unsettled).await;
                 Err(Some(error))
@@ -157,7 +152,7 @@ impl MarkedPlace {
             .await
             .unwrap_or_else(|_| Err(StorageError::Io(std::io::ErrorKind::TimedOut.into())));
         match copied {
-            Ok(()) => Ok(WrittenPlace { app, path, size }),
+            Ok(()) => Ok(WrittenPlace::unheld(app, path, size)),
             Err(error) => {
                 app.give_up_writing(&path, Written::Unsettled).await;
                 Err(error)
@@ -172,6 +167,21 @@ impl MarkedPlace {
 }
 
 impl WrittenPlace {
+    fn unheld(app: App, path: String, size: u64) -> Self {
+        Self {
+            app,
+            path,
+            size,
+            turn: None,
+        }
+    }
+
+    /// Attaches an organization storage turn held until this place settles or is given up.
+    pub(crate) fn holding(mut self, turn: StorageTurn) -> Self {
+        self.turn = Some(turn);
+        self
+    }
+
     /// Number of bytes written to storage.
     #[must_use]
     pub(crate) fn size(&self) -> u64 {
@@ -187,14 +197,15 @@ impl WrittenPlace {
     /// Commits `record` via `Store::record_written_file`; if the DB write fails, dooms
     /// and cleans up the written object immediately.
     pub(crate) async fn record(self, record: &FileRecord) -> Result<(), AppError> {
-        let Self { app, path, .. } = self;
-        match app.store().record_written_file(record).await {
+        let outcome = self.app.store().record_written_file(record).await;
+        drop(self.turn);
+        match outcome {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::internal(
                 "the file was given up while it was written",
             )),
             Err(error) => {
-                app.give_up_writing(&path, Written::Settled).await;
+                self.app.give_up_writing(&self.path, Written::Settled).await;
                 Err(error.into())
             }
         }
@@ -203,17 +214,19 @@ impl WrittenPlace {
     /// Dooms and cleans up the written object when validation or a batch transaction
     /// rolls back.
     pub(crate) async fn give_up(self) {
+        drop(self.turn);
         self.app.give_up_writing(&self.path, Written::Settled).await;
     }
 
     /// Consumes the witness after a multi-file database transaction atomically recorded
     /// the file and cleared its `writing` mark (`loose_objects::record_written`).
     pub(crate) fn settled_in_transaction(self) {
-        let _ = self.path;
+        drop(self);
     }
 }
 
 /// What became of one doomed object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Removal {
     Removed,
     Failed,
@@ -285,11 +298,8 @@ impl App {
                 let removal = if held.contains(&object.path) {
                     self.keep_held(&object.path, now).await
                 } else {
-                    let doomed = Doomed {
-                        path: &object.path,
-                        attempts: object.attempts,
-                    };
-                    self.remove_doomed_object(doomed, now).await
+                    self.remove_doomed_object(&object.path, object.attempts, now)
+                        .await
                 };
                 match removal {
                     Removal::Removed => done.removed += 1,
@@ -345,8 +355,7 @@ impl App {
 
     /// Removes one doomed object that nothing holds and takes it off the list. If it
     /// cannot go, the failure is noted on its row, or the row is left as it is.
-    async fn remove_doomed_object(&self, doomed: Doomed<'_>, now: i64) -> Removal {
-        let Doomed { path, attempts } = doomed;
+    async fn remove_doomed_object(&self, path: &str, attempts: i64, now: i64) -> Removal {
         // The last look before the object goes: a process that knows it lost or let go
         // the lock of the server removes nothing more, and leaves the row to the next.
         if !self.holds_server_lock() {
@@ -356,50 +365,37 @@ impl App {
             );
             return Removal::Failed;
         }
-        let error_kind = match self.files().delete(path).await {
-            // Gone already is removed: a run cut off after the removal comes here.
-            Ok(()) => {
-                return if self.forget(path, now).await {
-                    Removal::Removed
-                } else {
-                    Removal::Failed
-                };
-            }
-            // A place no storage takes is none to remove: tried again, it would fail
-            // for ever.
+        match self.files().delete(path).await {
+            // Gone already, or a place no storage takes: take it off the list.
+            Ok(()) => {}
             Err(error @ StorageError::InvalidPath(_)) => {
                 tracing::error!(%error, "a doomed object has a place no storage takes; it is taken off the list");
-                return if self.forget(path, now).await {
-                    Removal::Removed
-                } else {
-                    Removal::Failed
-                };
             }
             Err(error) => {
                 tracing::warn!(%error, attempts = attempts + 1, "a doomed object could not be removed");
-                error_kind(&error)
+                let retry_at = now.saturating_add(retry_delay(attempts + 1));
+                if let Err(err) = self
+                    .store()
+                    .doomed_object_failed(path, now, error_kind(&error), retry_at)
+                    .await
+                {
+                    tracing::warn!(error = %err, "a failed removal could not be noted");
+                }
+                return Removal::Failed;
             }
-        };
-        let retry_at = now.saturating_add(retry_delay(attempts + 1));
-        if let Err(error) = self
-            .store()
-            .doomed_object_failed(path, now, error_kind, retry_at)
-            .await
-        {
-            tracing::warn!(%error, "a failed removal could not be noted");
         }
-        Removal::Failed
+        if self.forget(path, now).await {
+            Removal::Removed
+        } else {
+            Removal::Failed
+        }
     }
 
     /// Removes now an object just doomed at `path`, which nothing holds, and takes it
     /// off the list. Returns whether it went; if not, it stays doomed for the
     /// housekeeping.
     pub(crate) async fn remove_doomed_now(&self, path: &str) -> bool {
-        let doomed = Doomed { path, attempts: 0 };
-        matches!(
-            self.remove_doomed_object(doomed, now_millis()).await,
-            Removal::Removed
-        )
+        self.remove_doomed_object(path, 0, now_millis()).await == Removal::Removed
     }
 
     /// Marks the object about to be written at `path` and returns a [`MarkedPlace`]
@@ -413,17 +409,12 @@ impl App {
         path: impl Into<String>,
     ) -> Result<MarkedPlace, AppError> {
         let path = path.into();
-        self.mark_writing(&path).await?;
+        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
+        self.store().mark_writing(&path, doom_at).await?;
         Ok(MarkedPlace {
             app: self.clone(),
             path,
         })
-    }
-
-    /// Marks the object about to be written at `path`.
-    async fn mark_writing(&self, path: &str) -> Result<(), AppError> {
-        let doom_at = now_millis().saturating_add(WRITING_GRACE_MILLIS);
-        Ok(self.store().mark_writing(path, doom_at).await?)
     }
 
     /// Gives up the object being written at `path`, which will not be recorded, and
@@ -438,8 +429,7 @@ impl App {
             Ok(true) if written == Written::Settled => {
                 match self.store().held_objects(&[path], None).await {
                     Ok(held) if held.is_empty() => {
-                        let doomed = Doomed { path, attempts: 0 };
-                        self.remove_doomed_object(doomed, now).await;
+                        self.remove_doomed_object(path, 0, now).await;
                     }
                     // Held for an unknown spelling: left doomed, as the housekeeping
                     // leaves it.

@@ -10,7 +10,39 @@ use std::time::Duration;
 
 use sqlx::postgres::{PgConnectOptions, PgSslMode};
 
+use crate::Store;
 use crate::error::StoreError;
+
+/// How the connection pool of a [`Store`] stands, as [`Store::pool_status`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PoolStatus {
+    /// The connections the pool holds, in use or idle.
+    pub connections: u32,
+    /// The connections the pool holds that are idle.
+    pub idle: u32,
+    /// The most connections the pool may hold.
+    pub max_connections: u32,
+}
+
+impl Store {
+    /// Returns how the connection pool stands: the connections it holds, those of them
+    /// that are idle, and how many it may hold.
+    pub fn pool_status(&self) -> PoolStatus {
+        let pool = &self.inner.pool;
+        let (size, idle, max) = (
+            pool.size(),
+            pool.num_idle(),
+            pool.options().get_max_connections(),
+        );
+        // Read one after the other, the two can pass each other: no more are idle than
+        // there are.
+        PoolStatus {
+            connections: size,
+            idle: u32::try_from(idle).unwrap_or(u32::MAX).min(size),
+            max_connections: max,
+        }
+    }
+}
 
 /// The oldest PostgreSQL the store runs on, as `server_version_num` gives it: 17.0. The
 /// schema is written for 18 and runs unchanged on 17, 18 and 19, which the tests cover;

@@ -189,6 +189,11 @@ pub enum StoreError {
         block_id: String,
     },
 
+    /// The plan of the organization refused what it was asked to grow by
+    /// ([`crate::OverPlan`]): nothing of it was written.
+    #[error(transparent)]
+    OverPlan(#[from] crate::OverPlan),
+
     /// The operation is about one organization and the store's handle names none
     /// ([`Tenant`](crate::Tenant)). A mistake of the caller: the HTTP layer answers it
     /// as a server error.

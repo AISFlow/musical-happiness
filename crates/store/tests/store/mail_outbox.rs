@@ -18,7 +18,8 @@ pub(crate) const NOW: i64 = 1_780_272_000_000;
 const HOUR: i64 = 3_600_000;
 const ALL: [MailLane; 3] = [MailLane::Recovery, MailLane::Invitations, MailLane::Notices];
 
-/// Queues a message of `kind` to `recipient` at `now`, of `org_id` if given; its id.
+/// Queues a message of `kind` to `recipient` at `now`, of `org_id` if given, through
+/// that organization's handle as the server queues it; its id.
 pub(crate) async fn queue(
     store: &Store,
     kind: MailKind,
@@ -28,7 +29,11 @@ pub(crate) async fn queue(
 ) -> String {
     let id = new_id();
     let payload = MailPayload::new("{}".to_owned());
-    store
+    let handle = match org_id {
+        Some(org_id) => store.for_org(org_id).expect("an identifier"),
+        None => store.clone(),
+    };
+    handle
         .queue_mail(&[NewMail {
             id: &id,
             kind,

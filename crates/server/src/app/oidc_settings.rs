@@ -6,8 +6,8 @@
 //! time.
 
 use fvoci_model::{
-    OidcFormerProvider, OidcPendingProvider, OidcProvider, OidcProviderSettings, RefusalReason,
-    Refusals, Session,
+    Capability, OidcFormerProvider, OidcPendingProvider, OidcProvider, OidcProviderSettings,
+    RefusalReason, Refusals, Session,
 };
 use fvoci_store::{FormerEnd, FormerProvider, PendingProvider, Removal, StoredProvider};
 
@@ -41,8 +41,9 @@ impl App {
     /// Returns 400 for settings that are refused or an issuer that is not verified,
     /// 409 (`secret_key_required`) if the server has no key to seal the secret with,
     /// 409 (`sso_unproven`, `sso_enforced`) for what the organization's taking no
-    /// password does not let `session` do (`sso::check_change`), and the store's
-    /// error.
+    /// password does not let `session` do (`sso::check_change`), 403 (`plan_limit`,
+    /// `can_require_sso`) for taking no password where the plan does not let it, and
+    /// the store's error.
     pub async fn put_oidc_provider(
         &self,
         org_id: &str,
@@ -83,6 +84,12 @@ impl App {
             && !is_same_sign_in(enforced, &next)
         {
             return self.save_pending(session, enforced, next).await;
+        }
+        // Taking only sessions made through the provider is begun only where the plan
+        // lets it; once on, it stays on whatever the plan says later, and goes off.
+        let begins_sso = next.sso_required && !existing.as_ref().is_some_and(|e| e.sso_required);
+        if begins_sso && !self.entitlements().await?.can_require_sso {
+            return Err(AppError::plan_limit(Capability::CanRequireSso));
         }
         // Decided from the provider as it was read; the store takes the change only if
         // that is still the provider, so no other change slips between the two.

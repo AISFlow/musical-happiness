@@ -58,6 +58,8 @@ mod diaries;
 mod diary_schema;
 mod email_change;
 mod email_revert;
+mod entitlement_gates;
+mod entitlement_ledger;
 mod favorites;
 mod files;
 mod foreign_key_indexes;

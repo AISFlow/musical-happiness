@@ -75,11 +75,13 @@ mod oidc_settings;
 mod onboarding;
 mod operator_compliance;
 mod operator_mail;
+mod operator_plans;
 mod org_admin;
 mod organizations;
 mod overview;
 mod pages;
 mod password_reset;
+mod plans;
 mod presence;
 mod privacy_notice;
 mod reach;
@@ -203,6 +205,7 @@ pub use pages::{
     CREATE_PAGE_DENIED, DELETE_PAGE_DENIED, DUPLICATE_PAGE_DENIED, MOVE_PAGE_DENIED,
     PAGE_TRASH_DENIED, PATCH_PAGE_DENIED, UNDELETE_PAGE_DENIED,
 };
+pub use plans::{FileLimits, SetBy};
 pub use reached::{BlockAction, Reached};
 pub(crate) use reached::{refusal, require_granted};
 pub use readiness::{Readiness, ReadinessCheck};
@@ -314,6 +317,10 @@ struct Inner {
     shared_reads: SharedReads,
     /// The limit on what the intake forms take from one address.
     form_submissions: FormSubmissions,
+    /// The plans of the organizations read, kept (`plans::PlanCache`).
+    plans: plans::PlanCache,
+    /// Per-organization serialization turns for storage-cap checks and file commits.
+    storage_turns: plans::StorageTurns,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).

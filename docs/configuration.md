@@ -1,6 +1,6 @@
 # 서버의 설정
 
-적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-11-29 18:46 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
+적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-12-06 07:42 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
 
 키를 더하거나 바꾸면 같은 커밋에서 이 문서를 고친다. 이 문서는 코드와 함께 검사된다. `config.rs`의 테스트 `the_configuration_document_lists_every_key`가 다음을 견준다.
 
@@ -396,6 +396,32 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `google_static_maps_api_url` | `FVOCI_GOOGLE_STATIC_MAPS_API_URL` | 문자열 | `"https://maps.googleapis.com"` | Google Maps Static API 기준 주소(`https://호스트[:포트]`, `http`는 루프백 IP만 허용) |
 | `geo_requests_per_user_hour` | `FVOCI_GEO_REQUESTS_PER_USER_HOUR` | 정수 | `60` | 운영자 키 사용 시 한 사람이 한 시간에 할 수 있는 지리 프록시 요청 수. 넘으면 429와 `Retry-After`. `0`이면 한도가 없다 |
 | `geo_requests_per_org_hour` | `FVOCI_GEO_REQUESTS_PER_ORG_HOUR` | 정수 | `300` | 운영자 키 사용 시 한 조직이 함께 한 시간에 할 수 있는 지리 프록시 요청 수. `0`이면 한도가 없다 |
+
+## 키: 조직의 요금제
+
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
+|---|---|---|---|---|
+| `entitlements` | `FVOCI_ENTITLEMENTS` | 문자열 | `"off"` | 조직을 요금제(`org_entitlements`의 등급과 재정의)로 묶는가. `off`면 어느 조직도 요금제로 거절하지 않는다: 모든 수가 무제한이고 모든 `can_*`이 참이며 이 표 밖의 서버 한도(`max_file_bytes`, `max_org_storage_bytes` 등)만 건다. `on`이면 조직마다 제 요금제가 서버 한도 안에서 건다. 그 밖의 값은 시작 오류다 |
+
+요금제는 데이터다. 등급 넷(`free`, `edu`, `team`, `enterprise`)의 값은 `entitlement_tiers`에 있고(기준 SQL이 채운다), 조직마다 `org_entitlements`의 행 하나가 등급과 재정의를 든다. 조직이 쓸 수 있는 것은 서버 한도와 요금제 가운데 작은 쪽이다. 등급이 서버 한도를 넘어 올리지는 않는다.
+
+| 기능 | FREE | EDU | TEAM | ENTERPRISE |
+|---|---|---|---|---|
+| 멤버(`max_members`) | 7 | 50 | 50 | 1000 |
+| 저장 용량(`max_storage_bytes`) | 2 GiB | 20 GiB | 100 GiB | 500 GiB |
+| 파일 하나(`max_file_bytes`) | 100 MiB | 500 MiB | 1 GiB | 5 GiB |
+| 양식이 받는 카드/월(`form_submissions_per_month`) | 100 | 2000 | 10000 | 100000 |
+| 워크스페이스 메일/월(`workspace_mail_per_month`) | 200 | 2000 | 15000 | 100000 |
+| SSO 강제(`can_require_sso`) | 아니오 | 아니오 | 아니오 | 예 |
+| 멤버 한 명의 API 토큰(`max_api_tokens_per_member`) | 1 | 2 | 무제한 | 무제한 |
+
+- **켜고 끄기.** `on`으로 바꿔도 지우거나 숨기는 것은 없다. 한도를 넘은 조직의 것(멤버, 파일, 토큰)은 그대로 남고, 늘어나는 것만 거절한다. 다시 `off`로 바꾸면 거절이 그친다. 달마다 세는 수는 `off`에서 세지 않는다: `org_usage`를 건드리지 않아 그 행의 잠금이 조직의 양식과 메일을 줄 세우지 않는다. `on`으로 바꾼 달은 그때부터 센다.
+- **시작하는 요금제.** 새 공유 조직은 FREE에서 시작한다. 사용자의 개인 공간은 `on`에서 FREE의 저장 용량과 파일 하나의 크기만 따르고 나머지는 무제한이다. 운영자가 `/admin`의 "요금제" 탭(`operatorSetOrgEntitlements`)에서 등급과 재정의를 바꾼다. 이유는 필수이고 `operator_audit_log`에 남는다. "알파 얼리 어답터"는 TEAM이다. 결제는 없다. ENTERPRISE의 수는 기본값이고 재정의가 올린다.
+- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. SSO: 켜기). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
+- **SSO.** `sso_required`를 켜려면 `can_require_sso`가 필요하다. 켠 뒤에 요금제가 그 기능을 잃어도 강제는 그대로 남고, 끄기만 할 수 있다(켜 둔 조직을 잠그지 않는다).
+- **달마다 세는 수.** 양식의 카드와 워크스페이스의 메일은 `org_usage`의 (조직, UTC의 달) 행에 센 것과 같은 트랜잭션에서 센다. 달이 바뀌면 새 행이라 초기화 작업은 없다. 관리자는 `getOrgUsage`로 쓴 양과 다음 초기화 시각을 본다.
+  - 양식: 상한에 이르면 쓰고 있는 조직 관리자에게 그 달에 한 번 알린다(앱 알림, 그리고 서버가 메일을 보내고 관리자에게 제 주소가 있으면 메일 `form_quota`. 그 달이 지난 알림 메일은 보내지 않는다). 상한의 10%(내림)까지 더 받고, 그 뒤로는 429 `form_quota`로 거절한다. 응답자에게 요금제는 말하지 않는다. 주소마다의 속도 제한은 따로다.
+  - 메일: 워크스페이스의 일(`invitation`, `due_reminder`)만 센다. 상한을 넘은 메일은 보내지 않고 `over_quota`로 끝낸다. 법이 정한 것과 계정의 안전(비밀번호 재설정, 주소 확인·변경, 개인정보 이용 내역 통지, `form_quota`)은 세지도 막지도 않는다. 수신 거부, 속도, 주소마다의 한도는 모든 메일에 걸린다.
 
 ## 키: 조직의 웹훅
 

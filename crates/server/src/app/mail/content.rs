@@ -252,7 +252,7 @@ impl Content {
     /// A message that leads with `lead`, if it has one (what the message is about,
     /// before the link that it brings), then says `intro`, gives `link`, and ends with
     /// `ending`.
-    fn letter(
+    pub(super) fn letter(
         subject: String,
         lead: Option<&str>,
         intro: &str,
