@@ -10,7 +10,7 @@
 //! record without its object: what to do with those is not the server's to say.
 
 use futures_util::{StreamExt as _, TryStreamExt as _};
-use fvoci_model::FileKey;
+use fvoci_model::{BlobKey, FileKey};
 use serde::Serialize;
 
 use super::App;
@@ -105,7 +105,8 @@ impl App {
             let held = self.store().held_objects(&paths, None).await?;
             let mut doomed = Vec::new();
             for object in page.iter().filter(|object| !held.contains(&object.path)) {
-                if FileKey::parse(&object.path).is_none() {
+                if FileKey::parse(&object.path).is_none() && BlobKey::parse(&object.path).is_none()
+                {
                     report.foreign.note(&object.path);
                     continue;
                 }

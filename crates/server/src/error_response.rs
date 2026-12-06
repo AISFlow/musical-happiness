@@ -189,6 +189,12 @@ mod tests {
                 "too many attempts; try again later",
             ),
             (
+                AppError::checksum_mismatch("digest mismatch"),
+                460,
+                "checksum-mismatch",
+                "digest mismatch",
+            ),
+            (
                 AppError::internal("the disk is on fire at /var/lib"),
                 500,
                 "internal",
@@ -199,6 +205,12 @@ mod tests {
                 503,
                 "service-unavailable",
                 "not ready: database",
+            ),
+            (
+                AppError::insufficient_storage("storage full"),
+                507,
+                "insufficient-storage",
+                "storage full",
             ),
         ];
         assert_eq!(cases.len(), ErrorKind::ALL.len(), "a case for every kind");

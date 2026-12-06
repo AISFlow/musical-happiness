@@ -1,17 +1,8 @@
-//! Row locks: how a statement holds what it reads, the rank each lock is taken at, and
-//! compile-time witnesses of what a transaction holds.
+//! Row locks, lock-rank verification (`LockRank`), and compile-time hold witnesses.
 //!
-//! A statement holds rows only through [`Scope::row_lock`], [`Scope::rows_lock`],
-//! [`Scope::hold`] and [`Scope::first_held`], which record the lock at its rank as they
-//! take it: a debug build asserts that a transaction takes its locks in the order of
-//! [`LockRank`]. A statement that skips what others hold ([`Scope::skipping_held`])
-//! waits for nobody and is not recorded, nor are the locks no rank fits
-//! ([`Scope::unranked_row_lock`], [`Unranked`]). Their clause is a [`LockClause`], which
-//! only [`Sql::push_lock`] takes.
-//!
-//! No other module of the crate writes a locking clause: `cargo xtask check` refuses one
-//! in a literal ("layers"), and a debug build one in a statement that no
-//! [`Sql::push_lock`] ended ([`check_clause`]), however its text was put together.
+//! Statements take locks only via [`Scope::row_lock`], [`Scope::rows_lock`], [`Scope::hold`],
+//! [`Scope::first_held`], [`Scope::skipping_held`], or [`Scope::unranked_row_lock`], ending
+//! the query with [`Sql::push_lock`]; `cargo xtask check` rejects raw locking clauses.
 
 mod clause;
 
@@ -319,10 +310,13 @@ pub(crate) enum LockRank {
     /// The plan of an organization (`org_entitlements`), held by what is counted against
     /// it last, after the account, the session and the links that let a member in.
     OrgPlan,
+    /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
+    Blob,
+    /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).
+    OrgStorage,
 }
 
-/// Compile-time witness that [`crate::users::lock_instance`] holds the instance row in
-/// this transaction scope.
+/// Compile-time witness that [`crate::users::lock_instance`] holds the instance row.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct InstanceHeld<'c>(PhantomData<fn(&'c ()) -> &'c ()>);
 
@@ -332,7 +326,7 @@ impl InstanceHeld<'_> {
     }
 }
 
-/// Compile-time witness that an organization row is held in this transaction scope.
+/// Compile-time witness that an organization row is held.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OrganizationHeld<'c>(PhantomData<fn(&'c ()) -> &'c ()>);
 

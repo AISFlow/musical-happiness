@@ -103,6 +103,7 @@ impl Default for Configuration {
             ai: super::ai::AiSettings::default(),
             geo: super::geo::GeoSettings::default(),
             webhooks: super::webhooks::WebhookSettings::default(),
+            uploads: super::upload_limits::UploadSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
             notifications_by_hand: false,

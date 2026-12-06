@@ -1,6 +1,4 @@
-//! Integration tests for attachment `search_text`, `file_refs.in_block` GC/search
-//! separation, version-update `search_outbox` enqueueing, and DB `search_text` matching.
-
+//! Attachment `search_text`, `file_refs.in_block` GC/search, and version outbox tests.
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
@@ -349,6 +347,7 @@ async fn attachment_search_indexes_documents_and_enqueues_outbox_on_version_chan
                     text: "복원된초판특약",
                     truncated: false,
                 }),
+                blob_id: None,
             },
         )
         .await
@@ -1031,6 +1030,7 @@ async fn file_versions_preserve_search_text_across_add_and_restore() {
             text: "제1조 목적\n초판 조항",
             truncated: true,
         }),
+        blob_id: None,
     };
     let restored = store
         .restore_file_version(&fx.board_id, &v1_name, 2, copy)

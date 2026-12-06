@@ -520,7 +520,7 @@ async fn an_import_whose_second_file_fails_leaves_nothing() {
         zip::CompressionMethod::Stored,
     );
     let response = import(&ts.client, TEST_WORKSPACE_ID, &past_the_room).await;
-    response.check_status(StatusCode::PAYLOAD_TOO_LARGE);
+    response.check_status(StatusCode::INSUFFICIENT_STORAGE);
     assert_eq!(response.check_problem()["reason"], json!("storage_full"));
     assert_given_up(&ts, before, "past the storage").await;
     ts.teardown().await;

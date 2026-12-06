@@ -3285,6 +3285,86 @@ CREATE POLICY org_wall ON org_usage USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Per-organization logical storage byte counters (`used_bytes`, `reserved_bytes`),
+-- updated inside the same transactions that create or delete files and versions or
+-- open, settle, or release upload reservations.
+CREATE TABLE org_storage (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    used_bytes bigint NOT NULL DEFAULT 0,
+    reserved_bytes bigint NOT NULL DEFAULT 0,
+    updated_at timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT org_storage_pkey PRIMARY KEY (org_id),
+    CONSTRAINT org_storage_non_negative_check CHECK (used_bytes >= 0 AND reserved_bytes >= 0),
+    CONSTRAINT org_storage_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+ALTER TABLE org_storage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_storage FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_storage USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+INSERT INTO org_storage (org_id, used_bytes, reserved_bytes, updated_at)
+VALUES ('00000000-0000-7000-8000-00000000a000', 0, 0, CURRENT_TIMESTAMP);
+
+-- Active logical-byte reservations held by in-flight uploads, TUS sessions, WebDAV
+-- PUTs, and file copies. Each row matches its share of `org_storage.reserved_bytes` so
+-- crashes and timeouts can be reaped cleanly and drift reconciliation stays exact.
+CREATE TABLE storage_reservations (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    id uuid NOT NULL,
+    bytes bigint NOT NULL,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    CONSTRAINT storage_reservations_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT storage_reservations_bytes_check CHECK (bytes >= 0),
+    CONSTRAINT storage_reservations_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX storage_reservations_expires_at_idx ON storage_reservations (expires_at);
+ALTER TABLE storage_reservations ENABLE ROW LEVEL SECURITY;
+ALTER TABLE storage_reservations FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON storage_reservations USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Organization-scoped content-addressed blob catalog. Every stored object is keyed by
+-- UUID (`blobs/{blob_id}`), never by digest. `ref_count` is updated under
+-- `SELECT ... FOR UPDATE` on `(org_id, sha256)`.
+CREATE TABLE blobs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    blob_id uuid NOT NULL,
+    sha256 bytea NOT NULL,
+    size bigint NOT NULL,
+    ref_count bigint NOT NULL DEFAULT 1,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT blobs_pkey PRIMARY KEY (org_id, blob_id),
+    CONSTRAINT blobs_org_sha256_key UNIQUE (org_id, sha256),
+    CONSTRAINT blobs_sha256_len_check CHECK (octet_length(sha256) = 32),
+    CONSTRAINT blobs_size_check CHECK (size >= 0),
+    CONSTRAINT blobs_ref_count_check CHECK (ref_count >= 0),
+    CONSTRAINT blobs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX blobs_zero_ref_idx ON blobs (created_at) WHERE ref_count = 0;
+ALTER TABLE blobs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE blobs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON blobs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+ALTER TABLE files
+    ADD COLUMN blob_id uuid,
+    ADD CONSTRAINT files_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
+CREATE INDEX files_blob_id_idx ON files (org_id, blob_id) WHERE blob_id IS NOT NULL;
+
+ALTER TABLE file_versions
+    ADD COLUMN blob_id uuid,
+    ADD CONSTRAINT file_versions_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
+CREATE INDEX file_versions_blob_id_idx ON file_versions (org_id, blob_id) WHERE blob_id IS NOT NULL;
+
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

@@ -22,6 +22,15 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
              more. The answer was not stored; the form takes answers again in the next \
              month. It names nothing of the organization's plan."
         }
+        Reason::UploadsBusy => {
+            "Status 429. Concurrent large uploads hit the server or organization cap. Wait \
+             `retryAfter` (`Retry-After`) seconds before trying again."
+        }
+        Reason::StorageFull => {
+            "Status 507. Storing the upload, copy, or archive would take the organization's \
+             logical storage past its quota (`limit`, in bytes). Delete unused files or purge \
+             the trash first."
+        }
         _ => return None,
     })
 }

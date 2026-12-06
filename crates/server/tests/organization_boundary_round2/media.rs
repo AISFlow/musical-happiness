@@ -216,19 +216,21 @@ impl Scene {
             .await
             .expect("A's organization");
         assert_ne!(org_a, self.b_org, "two organizations");
-        for (app, org, board, name) in [
-            (&ts.app, org_a.as_str(), &a.id, name_a),
-            (b_app, self.b_org.as_str(), &b.id, name_b),
-        ] {
+        let mut seen_paths = std::collections::HashSet::new();
+        for (app, board, name) in [(&ts.app, &a.id, name_a), (b_app, &b.id, name_b)] {
             let info = app
                 .store()
                 .get_file_record(board, name)
                 .await
                 .expect("the file's record");
             assert!(
-                info.path.starts_with(&format!("{org}/{board}/")),
-                "{} begins with its organization and board",
+                fvoci_model::BlobKey::parse(&info.path).is_some(),
+                "{} is a UUID blob key",
                 info.path
+            );
+            assert!(
+                seen_paths.insert(info.path.clone()),
+                "distinct per-org keys"
             );
             assert!(
                 !info.path.contains('.'),
@@ -359,8 +361,9 @@ impl Scene {
             "keys differ between organizations"
         );
         assert!(
-            info_a.path.contains(&a.id) && info_b.path.contains(&b.id),
-            "each key includes its board UUID"
+            fvoci_model::BlobKey::parse(&info_a.path).is_some()
+                && fvoci_model::BlobKey::parse(&info_b.path).is_some(),
+            "each organization holds its own UUID blob key"
         );
 
         let live_a = upload(&ts.app, user, &a.id, b"live A part").await;

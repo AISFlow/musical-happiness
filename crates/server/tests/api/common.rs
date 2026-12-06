@@ -1397,16 +1397,16 @@ impl ApiResponse {
             416 => "range-not-satisfiable",
             422 => "unprocessable-entity",
             429 => "rate-limited",
+            460 => "checksum-mismatch",
             500 => "internal",
             503 => "service-unavailable",
+            507 => "insufficient-storage",
             other => panic!("status {other} is no error status of the API"),
         };
-        let name = match body.get("reason") {
-            Some(reason) => reason.as_str().expect("a reason is text").replace('_', "-"),
-            None => of_status.to_owned(),
-        };
-        // Under the path the server is served at, which a test may have set: what
-        // comes before the API's prefix, or the pages of the problems, in the path asked.
+        let name = body.get("reason").map_or_else(
+            || of_status.to_owned(),
+            |r| r.as_str().expect("reason").replace('_', "-"),
+        );
         let base_path = ["/api/v1", "/problems"]
             .iter()
             .find_map(|marker| self.path.find(marker))

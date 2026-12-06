@@ -58,6 +58,7 @@ pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
 pub use security::SecurityContact;
 pub use settings::{OrgCreation, ServerUrl, Settings};
 pub use trusted_proxies::TrustedProxies;
+pub use upload_limits::UploadSettings;
 
 use crate::auth::sealed::SecretKey;
 
@@ -345,20 +346,16 @@ pub struct Configuration {
     /// The keys `webhook_*`: the delivery of the organizations' webhooks.
     #[serde(flatten)]
     pub webhooks: webhooks::WebhookSettings,
-    /// Whether to skip importing the built-in templates at startup. Not a configuration
-    /// file key; the test harness sets it so a server that does not need templates
-    /// starts quickly.
+    /// Streaming upload memory, concurrency, and expiration settings.
+    #[serde(flatten)]
+    pub uploads: upload_limits::UploadSettings,
+    /// Skip built-in template seeding (test-only).
     #[serde(skip)]
     pub skip_template_init: bool,
-    /// Whether the websockets go unpinged, whatever `websocket_ping_seconds` says. Not a
-    /// configuration file key; the test harness sets it where pings would only be noise,
-    /// as it sets `skip_template_init`.
+    /// Skip websocket keepalive pings (test-only).
     #[serde(skip)]
     pub skip_websocket_pings: bool,
-    /// Whether whom to tell of a change is worked off only when it is called
-    /// (`app::tend_notifications`), and no task does it every second. Not a
-    /// configuration file key: the tests set it, to say when people are told, as they
-    /// set `upkeep_by_hand` of the search.
+    /// Disable background notification dispatch (test-only).
     #[serde(skip)]
     pub notifications_by_hand: bool,
     /// The keys of the file that no setting reads. Last: it takes what the others,

@@ -6,7 +6,7 @@ use axum::http::HeaderMap;
 use fvoci_model::{
     Container, ContainerKind, ContainerPatch, ContainerPermissions, ContainerVisibility,
     ContainersAndBlocks, CopiedContainerResult, CopyContainerToWorkspaceRequest, DuplicateAs,
-    JsonMap, MinimumRole, NewBoardView,
+    JsonMap, MinimumRole, NewBoardView, Problem,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -424,11 +424,10 @@ async fn handle_delete_container(
     operation_id = "duplicateContainer",
     tag = tag::CONTAINERS,
     params(MemberWorkspaceId, CopiedContainerId, AsTemplate, ToWorkspace, AcceptLanguage, DeviceTimeZone),
-    responses((
-        status = 201,
-        description = "The copy: one board and its blocks. The blocks are in the order of the source board's, oldest first.",
-        body = ContainersAndBlocks,
-    )),
+    responses(
+        (status = 201, description = "The copy: one board and its blocks. The blocks are in the order of the source board's, oldest first.", body = ContainersAndBlocks),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
+    ),
 )]
 async fn handle_duplicate_container(
     InCopied(ws): InCopied,
@@ -476,18 +475,19 @@ async fn handle_duplicate_container(
 /// another organization opened by the session, including the caller's personal space),
 /// stripping absent-member assignments/mentions, converting external `[[` references to
 /// plain text, enforcing `allowCopyOut` (403 with the reason `copy_out_disabled`) and
-/// target storage limits (413 with the reason `storage_full`), and recording
+/// target storage limits (507 with the reason `storage_full`), and recording
 /// `container_copied_out` in the source organization's audit log when copying across
 /// organizations. A trip is not copied (404, as for nothing): its plan is not blocks, and
 /// it is duplicated in its own workspace by `duplicateContainer`.
 #[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/containers/{containerId}/copy-to-workspace",
-    operation_id = "copyContainerToWorkspace",
-    tag = tag::CONTAINERS,
+    post, path = "/w/{workspaceId}/containers/{containerId}/copy-to-workspace",
+    operation_id = "copyContainerToWorkspace", tag = tag::CONTAINERS,
     params(MemberWorkspaceId, PeopleContainerId, AcceptLanguage, DeviceTimeZone),
     request_body = CopyContainerToWorkspaceRequest,
-    responses((status = 201, description = "The copied container and missing source file count.", body = CopiedContainerResult)),
+    responses(
+        (status = 201, description = "The copied container and missing source file count.", body = CopiedContainerResult),
+        (status = 507, description = "Target organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
+    ),
 )]
 async fn handle_copy_container_to_workspace(
     State(app): State<App>,

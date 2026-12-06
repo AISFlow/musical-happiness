@@ -27,7 +27,7 @@ use std::fmt;
 use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
-pub(crate) use capture::{CaptureReader, CapturedUpload};
+pub(crate) use capture::{CaptureReader, CaptureSpill, CapturedUpload, TempSpillFile};
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
     MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
@@ -219,6 +219,66 @@ pub(crate) async fn extract_file_text_async_with_status(
         });
     }
     tokio::task::spawn_blocking(move || extract_file_text_with_status(&bytes)).await
+}
+
+/// Extracts searchable plain text directly from a spilled temporary file on a blocking
+/// worker thread, keeping ZIP extraction O(1) in memory and unlinking the temp file on drop.
+///
+/// # Errors
+///
+/// Returns `Err` only if the blocking worker task panicked or was cancelled.
+pub(crate) async fn extract_file_text_from_spill_async(
+    spill: TempSpillFile,
+) -> Result<ExtractedText, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || extract_from_spill_sync(&spill)).await
+}
+
+fn extract_from_spill_sync(spill: &TempSpillFile) -> ExtractedText {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    if spill.len() < 4 {
+        return ExtractedText::EMPTY;
+    }
+    if spill.len() > MAX_EXTRACT_INPUT_BYTES {
+        return ExtractedText {
+            text: String::new(),
+            truncated: true,
+        };
+    }
+    let Ok(mut file) = std::fs::File::open(spill.path()) else {
+        return ExtractedText::EMPTY;
+    };
+    let mut head = [0_u8; MAGIC_PREFIX_LEN];
+    let mut head_len = 0;
+    while head_len < MAGIC_PREFIX_LEN {
+        match file.read(&mut head[head_len..]) {
+            Ok(0) => break,
+            Ok(n) => head_len += n,
+            Err(_) => return ExtractedText::EMPTY,
+        }
+    }
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return ExtractedText::EMPTY;
+    }
+    if head_len >= 4 && (head[..4] == ZIP_LOCAL_HEADER || head[..4] == ZIP_EMPTY_ARCHIVE) {
+        let mut budget = MAX_UNPACKED_BYTES;
+        let mut out = TextCollector::new();
+        if zip_docs::extract_zip_reader(file, &mut budget, &mut out) {
+            return finished(out, budget);
+        }
+        return ExtractedText::EMPTY;
+    }
+    if head_len >= CFB_SIGNATURE.len() && head[..8] == CFB_SIGNATURE {
+        let mut bytes = Vec::with_capacity(spill.len().min(MAX_EXTRACT_INPUT_BYTES));
+        if file
+            .take(u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX))
+            .read_to_end(&mut bytes)
+            .is_ok()
+        {
+            return extract_file_text_with_status(&bytes);
+        }
+    }
+    ExtractedText::EMPTY
 }
 
 #[cfg(test)]

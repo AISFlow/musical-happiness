@@ -5417,7 +5417,7 @@ export interface paths {
          *     another organization opened by the session, including the caller's personal space),
          *     stripping absent-member assignments/mentions, converting external `[` references to
          *     plain text, enforcing `allowCopyOut` (403 with the reason `copy_out_disabled`) and
-         *     target storage limits (413 with the reason `storage_full`), and recording
+         *     target storage limits (507 with the reason `storage_full`), and recording
          *     `container_copied_out` in the source organization's audit log when copying across
          *     organizations. A trip is not copied (404, as for nothing): its plan is not blocks, and
          *     it is duplicated in its own workspace by `duplicateContainer`.
@@ -5496,21 +5496,13 @@ export interface paths {
         put?: never;
         /**
          * Upload a file
-         * @description Stores a file with the board. The request is a `multipart/form-data` form whose
-         *     part `file` carries the file and its name, of which what follows its last `/` or `\`
-         *     is kept, composed (NFC), and cut to 255 bytes of UTF-8 between its characters before its
-         *     extension. A name with a control character in it, or one that shows nothing or turns
-         *     the text around (a bidirectional override or isolate, a zero-width mark, a soft hyphen),
-         *     is 400, as is one whose last segment is blank (`dir/`), `.` or `..`, and one longer
-         *     than 4096 bytes. The file is limited to one part of an
-         *     upload in parts (8 MiB unless the server is configured otherwise), and to the
-         *     `maxFileBytes` of `getClientConfig` where that is less; a larger one is 413. Where
-         *     the limit is the part, the refusal has the reason `upload_in_parts`: a file within
-         *     `maxFileBytes` can be sent with `createUpload`. Where it is `maxFileBytes`, the
-         *     reason is `file_too_large`; where storing the file would exceed the organization's
-         *     storage limit, the refusal is 413 with the reason `storage_full`. A file that is refused or cut off is not kept. The `fileId` of the answer ends in the extension of the file name, in lower
-         *     case, with `.jpeg` written `.jpg`; an extension of more than 17 bytes, or with
-         *     anything but letters and digits in it, is left off. For editors.
+         * @description Stores a file with the board via constant-memory streaming (`StreamingBlobSink`).
+         *     The request is a `multipart/form-data` form whose part `file` carries the file and its
+         *     name (`CleanFilename`). A file over the effective `maxFileBytes` is refused with `413`
+         *     (`file_too_large`) before reading when declared, or mid-stream at the first byte over
+         *     the ceiling. Storing over the organization's storage quota is refused with `507`
+         *     (`storage_full`). Concurrent large uploads over the server or organization cap return
+         *     `429` (`uploads_busy`) with `Retry-After`. For editors.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -26960,6 +26952,15 @@ export interface operations {
                     "application/json": components["schemas"]["CopiedContainerResult"];
                 };
             };
+            /** @description Target organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {
                 headers: {
@@ -27002,6 +27003,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ContainersAndBlocks"];
+                };
+            };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -27074,6 +27084,24 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UploadedFile"];
+                };
+            };
+            /** @description The file exceeds effective `maxFileBytes` (`reason` is `file_too_large`). */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
@@ -27388,6 +27416,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {
                 headers: {
@@ -27544,6 +27581,15 @@ export interface operations {
             };
             /** @description The file has a newer version than `baseVersion`: `reason` is `file_version_stale`. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Organization storage quota is full (`reason` is `storage_full`). */
+            507: {
                 headers: {
                     [name: string]: unknown;
                 };

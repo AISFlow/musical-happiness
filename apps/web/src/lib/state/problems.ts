@@ -5,7 +5,7 @@
  */
 /** The statuses the server answers an error with, as the contract lists them. */
 export const ERROR_STATUSES = [
-  400, 401, 403, 404, 405, 409, 412, 413, 416, 422, 429, 500, 503,
+  400, 401, 403, 404, 405, 409, 412, 413, 416, 422, 429, 460, 500, 503, 507,
 ] as const;
 
 export type ErrorStatus = (typeof ERROR_STATUSES)[number];
@@ -61,8 +61,10 @@ const STATUS_PROBLEMS: Record<ErrorStatus, readonly [name: string, title: string
   416: ['range-not-satisfiable', 'Range not satisfiable'],
   422: ['unprocessable-entity', 'Unprocessable entity'],
   429: ['rate-limited', 'Too many requests'],
+  460: ['checksum-mismatch', 'Checksum mismatch'],
   500: ['internal', 'Internal server error'],
   503: ['service-unavailable', 'Service unavailable'],
+  507: ['insufficient-storage', 'Insufficient storage'],
 };
 
 /** The problem the server answers with for a status that has no `reason`. */

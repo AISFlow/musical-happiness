@@ -733,17 +733,14 @@ impl Store {
                 for row in scope.fetch_all(sql).await? {
                     held.insert(row.text(0)?);
                 }
+                held.extend(crate::blobs::held_blob_paths(scope, &paths).await?);
                 Ok(held)
             })
             .await
     }
 
     /// The user's memberships of boards of `kinds` in live workspaces of every
-    /// organization, direct and through a team (`inherited_role`), ordered by board
-    /// identifier. Only the named user's memberships are returned, and only of the
-    /// workspaces a session of that `making` opens ([`SessionTaken::opened_by`]): those
-    /// of an organization that takes only sessions of another provider are left out,
-    /// and those of the user's own space that such a session does not open.
+    /// organization, ordered by board identifier.
     ///
     /// # Errors
     ///

@@ -22,10 +22,21 @@ use crate::common::{ROOT_WS, TEST_WS};
 /// The smallest part size, which the tests use so that a file of two parts stays small.
 const PART: usize = 5 * 1024 * 1024;
 
-/// A server whose uploads come in parts of [`PART`] bytes.
 async fn server() -> TestServer {
     Setup::native()
-        .configure(|config| config.upload_part_bytes = 5 * 1024 * 1024)
+        .configure(|c| c.upload_part_bytes = 5 * 1024 * 1024)
+        .start()
+        .await
+        .init_basic()
+        .await
+}
+
+async fn capped_server() -> TestServer {
+    Setup::native()
+        .configure(|c| {
+            c.upload_part_bytes = 5 * 1024 * 1024;
+            c.max_file_bytes = 5 * 1024 * 1024;
+        })
         .start()
         .await
         .init_basic()
@@ -834,36 +845,25 @@ async fn the_sweep_removes_what_no_upload_owns() {
     assert_eq!(part_numbers(&parts_dir(&ts, &live)), ["1"]);
 }
 
-/// `uploadFile` takes one part's worth; a larger file is refused with the reason to send
-/// it in parts, whether the request declares it or not, and nothing of it is kept.
 #[tokio::test]
 async fn a_single_upload_takes_one_part() {
-    let ts = server().await;
+    let ts = capped_server().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let files = Path::new(&ts.app.config().file_storage_path).to_path_buf();
-
     let response = crate::files::upload(&ts.client, &board.id, "a.bin", &file_of(PART)).await;
     response.check_created();
     let stored = stored_files(&files);
     assert_eq!(stored.len(), 1);
-
-    // Within the allowance for the form, so the file is cut off as it is read; and far
-    // over it, so the request is refused for what it declares.
     for size in [PART + 1, PART + 1024 * 1024] {
         let response = crate::files::upload(&ts.client, &board.id, "a.bin", &file_of(size)).await;
         response.check_request_entity_too_large();
-        assert_eq!(response.error_reason(), "upload_in_parts", "{size} bytes");
-        assert_eq!(
-            stored_files(&files),
-            stored,
-            "nothing of {size} bytes is kept"
-        );
-        assert_eq!(
-            files_in(&files.join(".tmp/writing")),
-            Vec::<String>::new(),
-            "no partial file of {size} bytes is left"
+        assert_eq!(response.error_reason(), "file_too_large", "{size} bytes");
+        assert_eq!(stored_files(&files), stored, "nothing of {size} bytes kept");
+        assert!(
+            files_in(&files.join(".tmp/writing")).is_empty(),
+            "no partial"
         );
     }
 }
@@ -961,7 +961,7 @@ async fn an_upload_closed_just_before_its_end_gets_the_grace() {
 async fn a_single_upload_declared_too_large_is_refused_before_it_is_sent() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-    let ts = server().await;
+    let ts = capped_server().await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -996,7 +996,7 @@ async fn a_single_upload_declared_too_large_is_refused_before_it_is_sent() {
         answer.starts_with("HTTP/1.1 413"),
         "refused, not asked to continue: {answer}"
     );
-    assert!(answer.contains("upload_in_parts"), "{answer}");
+    assert!(answer.contains("file_too_large"), "{answer}");
 }
 
 /// Files go to the S3-compatible server of `FVOCI_S3_TEST_ENDPOINT`, into `bucket`, as

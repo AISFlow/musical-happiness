@@ -13,20 +13,21 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use futures_util::StreamExt as _;
 use fvoci_model::{
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, CleanFilename, Container,
-    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, is_portable_path,
-    new_id,
+    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, is_portable_path, new_id,
 };
-use tokio::io::AsyncRead;
+use tokio::io::{AsyncRead, AsyncReadExt as _};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
+use super::blob_sink::{BlobCapture, SinkOutcome, StreamingBlobSink};
 use super::loose_objects::WrittenPlace;
+use super::plans::StorageReservationGuard;
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing};
 use crate::file_text::{
-    CaptureReader, CapturedUpload, ExtractedText, ExtractionClass, MAGIC_PREFIX_LEN,
-    MAX_EXTRACT_INPUT_BYTES, extract_file_text_async_with_status, extraction_class,
+    CapturedUpload, ExtractedText, ExtractionClass, MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES,
+    extract_file_text_async_with_status, extract_file_text_from_spill_async, extraction_class,
     may_have_extractable_text,
 };
 use crate::storage::{FileStream, StorageError};
@@ -42,7 +43,7 @@ pub(super) enum StoredTextExtraction {
 /// Extracts searchable plain text and truncation state from a streaming upload capture.
 pub(super) async fn extract_captured_upload(captured: CapturedUpload) -> StoredTextExtraction {
     match captured {
-        CapturedUpload::Bytes(bytes) => match extract_file_text_async_with_status(bytes).await {
+        CapturedUpload::Spilled(spill) => match extract_file_text_from_spill_async(spill).await {
             Ok(extracted) => StoredTextExtraction::Completed(extracted),
             Err(error) => {
                 tracing::warn!(%error, "attachment text extraction task failed; leaving unextracted");
@@ -87,7 +88,7 @@ pub(crate) struct FilePlace {
     /// The name the client gave ([`CleanFilename`]).
     name: String,
     /// The extension of the stored name, with its dot, or empty.
-    extension: String,
+    pub(super) extension: String,
 }
 
 impl FilePlace {
@@ -163,24 +164,13 @@ impl App {
         self.save_file_by(reader, container_id, &filename, "").await
     }
 
-    /// Stores an uploaded file for a board and returns the name it is stored under,
-    /// which is what blocks refer to it by. `user_id` is who uploads it, who its first
-    /// version is by; empty where nobody is known to.
-    ///
-    /// The stored name is a new secret followed by the lower-cased extension of
-    /// `filename` (`.jpeg` becomes `.jpg`). Nothing of the client's name ends up in a
-    /// path: it is kept in the record only.
-    ///
-    /// The place is marked as being written before anything is written there, and the
-    /// record takes the mark away in its transaction: a write or a record that fails,
-    /// or a server that stops in between, leaves a mark that is doomed and removed,
-    /// now or by the housekeeping, and no object that nothing names.
+    /// Stores an uploaded file via [`StreamingBlobSink`] with O(1) memory, atomic storage
+    /// reservation, disk-spilled text capture, and blob deduplication.
     ///
     /// # Errors
     ///
-    /// Returns a server error if the place cannot be marked, if the file cannot be
-    /// written within a day or its record cannot be written, and if the housekeeping
-    /// gave the write up meanwhile.
+    /// Returns `413` (`file_too_large`), `429` (`uploads_busy`), `507` (`storage_full`),
+    /// or storage/database errors.
     pub async fn save_file_by(
         &self,
         reader: &mut (dyn AsyncRead + Send + Unpin),
@@ -188,36 +178,71 @@ impl App {
         filename: &CleanFilename,
         user_id: &str,
     ) -> Result<String, AppError> {
-        self.check_org_storage_room(0).await?;
-        let place = self.new_file_place(container_id, filename).await?;
-        let mut capture = CaptureReader::new(reader);
-        let written = self
-            .mark_place(&place.path)
-            .await?
-            .write(&mut capture)
-            .await?;
-        let size = written.size();
-        let extraction = extract_captured_upload(capture.into_captured()).await;
-        let turn = match self.lock_org_storage_room(size).await {
-            Ok(turn) => turn,
-            Err(error) => {
-                written.give_up().await;
-                return Err(error);
+        let mut sink = StreamingBlobSink::begin(self.clone(), None, BlobCapture::Enabled).await?;
+        let mut buf = vec![0_u8; 64 * 1024];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => sink.write(&buf[..n]).await?,
+                Err(error) => {
+                    sink.abort().await;
+                    return Err(AppError::internal(format_args!(
+                        "unable to read upload stream: {error}"
+                    )));
+                }
             }
+        }
+        let outcome = sink.finish().await?;
+        self.record_sink_file(outcome, container_id, filename, user_id)
+            .await
+    }
+
+    /// Attaches a finalized [`SinkOutcome`] to `container_id` as a new `files` record.
+    pub(crate) async fn record_sink_file(
+        &self,
+        outcome: SinkOutcome,
+        container_id: &str,
+        filename: &CleanFilename,
+        user_id: &str,
+    ) -> Result<String, AppError> {
+        let extension = stored_extension(filename.as_str());
+        let stored_name = format!("{}{extension}", new_secret());
+        let extraction = extract_captured_upload(outcome.captured).await;
+        let mut record = FileRecord {
+            id: new_id(),
+            container_id: container_id.to_owned(),
+            stored_name: stored_name.clone(),
+            name: filename.as_str().to_owned(),
+            extension,
+            size: outcome.blob.size,
+            path: outcome.blob.path(),
+            created_at: now_millis(),
+            updated_at: None,
+            version: 1,
+            created_by: user_id.to_owned(),
+            search_text: String::new(),
+            search_text_extracted: false,
+            search_text_truncated: false,
+            blob_id: Some(outcome.blob.blob_id.clone()),
         };
-        let mut record = file_record(container_id, place, size, user_id);
         apply_text_extraction(&mut record, extraction);
-        written.holding(turn).record(&record).await?;
-        Ok(record.stored_name)
+        if let Err(error) = self.store().record_blob_file(&record, None).await {
+            if let Ok(Some(path)) = self
+                .store()
+                .release_unattached_blob(&outcome.blob.blob_id, outcome.blob.size)
+                .await
+                && let Err(del_err) = self.files().delete(&path).await
+            {
+                tracing::warn!(%del_err, path, "failed to delete released unattached blob");
+            }
+            return Err(error.into());
+        }
+        Ok(stored_name)
     }
 
     /// Pre-copies storage objects for `file_ids` from `source_app`'s `source_container_id`
-    /// into `target_container_id` of `target_org_id` under `loose_objects` marks without
-    /// writing any `files` rows yet.
-    ///
-    /// Checks `self.check_org_storage_room` before copying, and if any storage copy
-    /// fails, gives up all already-copied objects and returns a 500 error so no partial
-    /// state remains.
+    /// into `target_container_id` of `target_org_id`. Same-org blob-backed files share
+    /// `blob_id` without S3 `CopyObject`; cross-org copies duplicate into a new `FileKey`.
     pub(crate) async fn pre_copy_files_to_container(
         &self,
         source_app: &Self,
@@ -226,7 +251,15 @@ impl App {
         target_container_id: &str,
         file_ids: &[String],
         created_by: &str,
-    ) -> Result<(HashMap<String, String>, Vec<FileRecord>, Vec<WrittenPlace>), AppError> {
+    ) -> Result<
+        (
+            HashMap<String, String>,
+            Vec<FileRecord>,
+            Vec<WrittenPlace>,
+            Option<StorageReservationGuard>,
+        ),
+        AppError,
+    > {
         let mut unique_ids = Vec::with_capacity(file_ids.len());
         let mut seen = HashSet::with_capacity(file_ids.len());
         for file_id in file_ids {
@@ -235,9 +268,8 @@ impl App {
             }
         }
         if unique_ids.is_empty() {
-            return Ok((HashMap::new(), Vec::new(), Vec::new()));
+            return Ok((HashMap::new(), Vec::new(), Vec::new(), None));
         }
-
         let mut sources = Vec::with_capacity(unique_ids.len());
         let mut total_bytes = 0_u64;
         for file_id in unique_ids {
@@ -246,8 +278,8 @@ impl App {
                 sources.push((file_id.to_owned(), source));
             }
         }
-        let mut storage_turn = Some(self.lock_org_storage_room(total_bytes).await?);
-
+        let reservation = self.reserve_org_storage(total_bytes).await?;
+        let same_org = source_app.store().tenant().org_id().as_deref() == Some(target_org_id);
         let mut file_map = HashMap::with_capacity(sources.len());
         let mut records = Vec::with_capacity(sources.len());
         let mut written_places: Vec<WrittenPlace> = Vec::with_capacity(sources.len());
@@ -255,40 +287,42 @@ impl App {
 
         for (old_stored_name, source) in sources {
             let secret = new_secret();
-            let key = FileKey {
-                org_id: target_org_id,
-                container_id: target_container_id,
-                secret: &secret,
-            };
-            let copy = FileRecord {
+            let stored_name = format!("{secret}{}", source.extension);
+            let mut copy = FileRecord {
                 id: new_id(),
                 container_id: target_container_id.to_owned(),
-                stored_name: format!("{secret}{}", source.extension),
-                path: key.to_string(),
+                stored_name: stored_name.clone(),
+                path: source.path.clone(),
                 name: source.name.nfc().collect(),
                 created_at: now,
                 updated_at: None,
                 version: 1,
                 created_by: created_by.to_owned(),
+                blob_id: None,
                 ..source.clone()
             };
-            let marked = match self.mark_place(&copy.path).await {
-                Ok(marked) => marked,
-                Err(error) => {
-                    for place in written_places {
-                        place.give_up().await;
-                    }
-                    return Err(error);
-                }
-            };
+            if same_org && source.blob_id.is_some() {
+                copy.blob_id = source.blob_id;
+                file_map.insert(old_stored_name, stored_name);
+                records.push(copy);
+                continue;
+            }
+            copy.path = FileKey {
+                org_id: target_org_id,
+                container_id: target_container_id,
+                secret: &secret,
+            }
+            .to_string();
             let size = u64::try_from(source.size).unwrap_or(0);
-            match marked.copy_from(&source.path, size).await {
+            let copied = match self.mark_place(&copy.path).await {
+                Ok(marked) => marked.copy_from(&source.path, size).await.map_err(|e| {
+                    AppError::internal(format_args!("unable to copy file in storage: {e}"))
+                }),
+                Err(error) => Err(error),
+            };
+            match copied {
                 Ok(written) => {
-                    let written = match storage_turn.take() {
-                        Some(turn) => written.holding(turn),
-                        None => written,
-                    };
-                    file_map.insert(old_stored_name, copy.stored_name.clone());
+                    file_map.insert(old_stored_name, stored_name);
                     records.push(copy);
                     written_places.push(written);
                 }
@@ -296,34 +330,16 @@ impl App {
                     for place in written_places {
                         place.give_up().await;
                     }
-                    return Err(AppError::internal(format_args!(
-                        "unable to copy file in storage: {error}"
-                    )));
+                    reservation.release().await;
+                    return Err(error);
                 }
             }
         }
-
-        Ok((file_map, records, written_places))
-    }
-
-    /// A new place for a file of `container_id` that the client calls `filename`
-    /// ([`FilePlace::new`]), under the organization of the board's record.
-    ///
-    /// # Errors
-    ///
-    /// Returns a not-found error if the handle reaches no such board, and the store's
-    /// error if the lookup fails.
-    pub(crate) async fn new_file_place(
-        &self,
-        container_id: &str,
-        filename: &CleanFilename,
-    ) -> Result<FilePlace, AppError> {
-        let org_id = self.org_of_container(container_id).await?;
-        Ok(FilePlace::new(&org_id, container_id, filename))
+        Ok((file_map, records, written_places, Some(reservation)))
     }
 
     /// The organization of a board, which the keys of its files begin with.
-    async fn org_of_container(&self, container_id: &str) -> Result<String, AppError> {
+    pub(super) async fn org_of_container(&self, container_id: &str) -> Result<String, AppError> {
         self.store()
             .org_of_container(container_id)
             .await
@@ -339,10 +355,6 @@ impl App {
     /// A new key in the file storage for bytes of a file of `container_id`: where a
     /// version made by going back to an older one goes. A key says nothing of the
     /// file's name or extension.
-    ///
-    /// # Errors
-    ///
-    /// As [`App::new_file_place`].
     pub(super) async fn new_version_place(&self, container_id: &str) -> Result<String, AppError> {
         let org_id = self.org_of_container(container_id).await?;
         let secret = new_secret();
@@ -352,29 +364,6 @@ impl App {
             secret: &secret,
         };
         Ok(key.to_string())
-    }
-
-    /// Records the file of `size` bytes stored at `place` as the file of `upload`: of
-    /// its board or wiki, by who opened it. Returns its stored name. For an object whose
-    /// place the upload session holds, which is its mark: the place is not marked as
-    /// being written.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error if the record cannot be written.
-    pub(crate) async fn record_file(
-        &self,
-        upload: &Upload,
-        place: FilePlace,
-        size: u64,
-    ) -> Result<String, AppError> {
-        let extraction = self
-            .extract_stored_file_text(&place.path, &place.extension, size)
-            .await;
-        let mut record = file_record(&upload.container_id, place, size, &upload.user_id);
-        apply_text_extraction(&mut record, extraction);
-        self.store().save_file_record(&record).await?;
-        Ok(record.stored_name)
     }
 
     /// Extracts searchable plain text from a stored object at `path` within
@@ -437,22 +426,6 @@ impl App {
             }),
             ReadBounded::IoError => StoredTextExtraction::TransientFailure,
         }
-    }
-
-    /// Stores the bytes of `upload`, read from `reader`, as [`App::save_file_by`] stores
-    /// a file: of its board or wiki, under its name, by who opened it.
-    ///
-    /// # Errors
-    ///
-    /// As [`App::save_file`].
-    pub(crate) async fn save_upload(
-        &self,
-        reader: &mut (dyn AsyncRead + Send + Unpin),
-        upload: &Upload,
-    ) -> Result<String, AppError> {
-        let name = super::uploads::upload_name(upload)?;
-        self.save_file_by(reader, &upload.container_id, &name, &upload.user_id)
-            .await
     }
 
     /// Returns the record of the file a board has under a stored name, or `None` if the
@@ -791,58 +764,65 @@ impl App {
         container_id: &str,
     ) -> Option<String> {
         let secret = new_secret();
-        let key = FileKey {
-            org_id,
-            container_id,
-            secret: &secret,
-        };
-        let now = now_millis();
-        let copy = FileRecord {
-            id: new_id(),
-            container_id: container_id.to_owned(),
-            stored_name: format!("{secret}{}", source.extension),
-            path: key.to_string(),
-            name: source.name.nfc().collect(),
-            created_at: now,
-            updated_at: None,
-            // A file of its own, with the newest bytes of the one it copies as its
-            // only version, by nobody.
-            version: 1,
-            created_by: String::new(),
-            ..source.clone()
-        };
+        let stored_name = format!("{secret}{}", source.extension);
         let size = u64::try_from(source.size).unwrap_or(0);
-        let turn = match self.lock_org_storage_room(size).await {
-            Ok(turn) => turn,
+        let reservation = match self.reserve_org_storage(size).await {
+            Ok(res) => res,
             Err(error) => {
                 tracing::warn!(%error, "card file copy refused by storage limit");
                 return None;
             }
         };
-        let marked = match self.mark_place(&copy.path).await {
-            Ok(marked) => marked,
-            Err(error) => {
-                tracing::error!(%error, "card file copy could not mark destination");
-                return None;
-            }
+        let mut copy = FileRecord {
+            id: new_id(),
+            container_id: container_id.to_owned(),
+            stored_name: stored_name.clone(),
+            path: source.path.clone(),
+            name: source.name.nfc().collect(),
+            created_at: now_millis(),
+            updated_at: None,
+            version: 1,
+            created_by: String::new(),
+            blob_id: None,
+            ..source.clone()
         };
-        let written = match marked.copy_from(&source.path, size).await {
-            Ok(written) => written,
-            Err(error) => {
-                tracing::error!(
-                    %error,
-                    source_path = source.path,
-                    destination_path = copy.path,
-                    "card file copy failed to copy file"
-                );
-                return None;
-            }
+        let same_org = self.store().tenant().org_id().as_deref() == Some(org_id);
+        if same_org && source.blob_id.is_some() {
+            copy.blob_id = source.blob_id.clone();
+            let recorded = self.store().record_written_file(&copy).await;
+            reservation.release().await;
+            return match recorded {
+                Ok(true) => Some(stored_name),
+                Ok(false) => None,
+                Err(error) => {
+                    tracing::error!(%error, "card file blob copy could not record destination");
+                    None
+                }
+            };
+        }
+        copy.path = FileKey {
+            org_id,
+            container_id,
+            secret: &secret,
+        }
+        .to_string();
+        let copied = match self.mark_place(&copy.path).await {
+            Ok(marked) => marked
+                .copy_from(&source.path, size)
+                .await
+                .map_err(AppError::from),
+            Err(error) => Err(error),
         };
-        if let Err(error) = written.holding(turn).record(&copy).await {
-            tracing::error!(%error, "card file copy could not record destination");
+        let result = match copied {
+            Ok(written) => written.record(&copy).await,
+            Err(error) => Err(error),
+        };
+        reservation.release().await;
+        if let Err(error) = result {
+            tracing::error!(%error, source_path = source.path, "card file copy failed");
             return None;
         }
-        Some(copy.stored_name)
+        Some(stored_name)
     }
 }
 
@@ -870,6 +850,7 @@ pub(super) fn file_record(
         search_text: String::new(),
         search_text_extracted: false,
         search_text_truncated: false,
+        blob_id: None,
     }
 }
 

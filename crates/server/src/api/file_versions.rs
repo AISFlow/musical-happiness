@@ -172,6 +172,7 @@ async fn handle_get_file_version_diff(
     responses(
         (status = 201, description = "The new version, the file's newest.", body = FileVersion),
         (status = 409, description = "The file has a newer version than `baseVersion`: `reason` is `file_version_stale`.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_add_file_version(
@@ -220,6 +221,7 @@ async fn handle_add_file_version(
     responses(
         (status = 200, description = "The file's newest version as it is now.", body = FileVersion),
         (status = 409, description = "The file has a newer version than `baseVersion`: `reason` is `file_version_stale`.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_restore_file_version(

@@ -1,12 +1,4 @@
-//! File storage: where uploaded images and attachments live.
-//!
-//! Two backends exist, selected by the `file_storage` setting: a directory on the local
-//! disk and an S3-compatible object store. Both use the same relative key layout so data
-//! can be migrated between a local directory and an object bucket.
-//!
-//! A backend given the metrics (`FileBackend::measured`) measures every operation, by
-//! the backend and the operation, at this boundary; but the listing, which is no
-//! operation of a request's.
+//! File storage (local directory or S3-compatible object store with shared relative keys).
 
 #[cfg(feature = "test-util")]
 mod faults;
@@ -26,7 +18,7 @@ use tokio::io::AsyncRead;
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp};
 pub use local::{LocalFiles, WRITING_DIR};
-pub use s3::S3Files;
+pub use s3::{OpenMultipartUpload, S3Files, validate_r2_part_sizes};
 
 use crate::config::Configuration;
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
@@ -50,6 +42,9 @@ pub enum StorageError {
     /// The object store reported an error.
     #[error("object store error: {0}")]
     ObjectStore(#[source] object_store::Error),
+    /// Cloudflare R2 strict equal non-trailing part-length invariant violation (`400 InvalidPart`).
+    #[error("{0}")]
+    InvalidPart(String),
 }
 
 /// Whether `error` represents a real storage or transport failure rather than an expected
@@ -253,13 +248,35 @@ impl FileBackend {
         self.multipart().map(S3Files::failure_epoch)
     }
 
-    /// Stores everything `reader` yields at `path`, replacing any existing file, and
-    /// returns the number of bytes written.
+    /// Writes an exact in-memory payload at `path` via one `PutObject` (or local write).
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
-    /// storage, or the backend's error if reading or writing fails.
+    /// Returns [`StorageError::InvalidPath`] or the backend's error.
+    pub async fn put_bytes(&self, path: &str, bytes: Bytes) -> Result<(), StorageError> {
+        let result = self
+            .measure(FilesOperation::Put, async {
+                match self {
+                    Self::Local(files) => files.put_bytes(path, bytes).await,
+                    Self::S3(files) => files.put_bytes(path, bytes).await,
+                    #[cfg(feature = "test-util")]
+                    Self::Faulty(inner, faults, _) => {
+                        faults.check(FaultyOp::Write, path)?;
+                        Box::pin(inner.put_bytes(path, bytes)).await?;
+                        faults.check(FaultyOp::WriteAnswerLost, path)
+                    }
+                }
+            })
+            .await;
+        self.observe_s3_result(&result);
+        result
+    }
+
+    /// Stores everything `reader` yields at `path` and returns the bytes written.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError::InvalidPath`] or the backend's error.
     pub async fn write(
         &self,
         path: &str,
@@ -298,12 +315,11 @@ impl FileBackend {
         }
     }
 
-    /// Returns the size in bytes of the file at `path`, or `None` if there is none.
+    /// Returns the size in bytes of the file at `path`, or `None` if missing.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
-    /// storage, or the backend's error if the lookup fails.
+    /// Returns [`StorageError::InvalidPath`] or the backend's error.
     pub async fn size(&self, path: &str) -> Result<Option<u64>, StorageError> {
         let result = self
             .measure(FilesOperation::Head, async {
@@ -478,11 +494,7 @@ impl FileBackend {
         }
     }
 
-    /// Lists every stored file: on the local disk, the files under the root but for
-    /// those in a directory at the root whose name starts with a dot (the files being
-    /// written, the temporary files), in a directory the server may not read, or whose
-    /// name is no text; in the object store, the objects under the path prefix, by
-    /// their keys as the object store encodes them.
+    /// Lists every stored file across local disk or the object store under the prefix.
     pub fn list(&self) -> ObjectListing {
         match self {
             Self::Local(files) => files.list(),
@@ -492,8 +504,7 @@ impl FileBackend {
         }
     }
 
-    /// The object store that takes uploads part by part across requests, if the backend
-    /// is one: the local disk is not.
+    /// The object store multipart handle, if the backend is S3-backed.
     pub fn multipart(&self) -> Option<&S3Files> {
         match self {
             Self::Local(_) => None,
@@ -507,40 +518,29 @@ impl FileBackend {
 #[cfg(test)]
 mod tests {
     use super::{StorageError, is_storage_failure};
-
     #[test]
     fn storage_failure_excludes_not_found_and_invalid_path() {
-        assert!(
-            !is_storage_failure(&StorageError::NotFound("a/b".to_owned())),
-            "NotFound is an expected miss, not a storage failure"
-        );
-        assert!(
-            !is_storage_failure(&StorageError::InvalidPath("../x".to_owned())),
-            "InvalidPath is a caller/record path bug, not a storage failure"
-        );
-        assert!(
-            is_storage_failure(&StorageError::Config("bad".to_owned())),
-            "Config error is a storage failure"
-        );
-        assert!(
-            is_storage_failure(&StorageError::Io(std::io::Error::other("io"))),
-            "I/O error is a storage failure"
-        );
-        let missing = object_store::Error::NotFound {
-            path: "a/b".to_owned(),
-            source: "NoSuchUpload".into(),
-        };
-        assert!(
-            !is_storage_failure(&StorageError::ObjectStore(missing)),
-            "a missing object or upload as the object store says it is no storage failure"
-        );
-        let denied = object_store::Error::PermissionDenied {
-            path: "a/b".to_owned(),
-            source: "AccessDenied".into(),
-        };
-        assert!(
-            is_storage_failure(&StorageError::ObjectStore(denied)),
-            "a refusal of the object store is a storage failure"
-        );
+        for (err, expected) in [
+            (StorageError::NotFound("a/b".into()), false),
+            (StorageError::InvalidPath("../x".into()), false),
+            (StorageError::Config("bad".into()), true),
+            (StorageError::Io(std::io::Error::other("io")), true),
+            (
+                StorageError::ObjectStore(object_store::Error::NotFound {
+                    path: "a/b".into(),
+                    source: "NoSuchUpload".into(),
+                }),
+                false,
+            ),
+            (
+                StorageError::ObjectStore(object_store::Error::PermissionDenied {
+                    path: "a/b".into(),
+                    source: "AccessDenied".into(),
+                }),
+                true,
+            ),
+        ] {
+            assert_eq!(is_storage_failure(&err), expected);
+        }
     }
 }

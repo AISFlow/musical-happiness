@@ -16,7 +16,7 @@ use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
 use crate::app::files::{StoredTextExtraction, extract_captured_upload};
 use crate::app::loose_objects::WrittenPlace;
-use crate::app::plans::StorageTurn;
+use crate::app::plans::StorageReservationGuard;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
 use crate::file_text::CaptureReader;
@@ -38,10 +38,10 @@ pub(super) struct StagedFiles {
     /// Made with the first file to unpack.
     dir: Option<Doomed>,
     written: Vec<WrittenPlace>,
-    bytes: u64,
-    /// Per-organization storage turn held from the first staged file until the import
-    /// commits or is given up.
-    turn: Option<StorageTurn>,
+    /// Atomic organization storage reservation held until the import commits or rolls back.
+    reservation: Option<StorageReservationGuard>,
+    /// True when the caller pre-reserved the total staged bytes up front.
+    pre_reserved: bool,
 }
 
 impl StagedFiles {
@@ -51,8 +51,19 @@ impl StagedFiles {
             app: app.clone(),
             dir: None,
             written: Vec::new(),
-            bytes: 0,
-            turn: None,
+            reservation: None,
+            pre_reserved: false,
+        }
+    }
+
+    /// Starts staging with an already-acquired organization storage reservation.
+    pub(super) fn with_reservation(app: &App, reservation: StorageReservationGuard) -> Self {
+        Self {
+            app: app.clone(),
+            dir: None,
+            written: Vec::new(),
+            reservation: Some(reservation),
+            pre_reserved: true,
         }
     }
 
@@ -108,17 +119,18 @@ impl StagedFiles {
                 )));
             }
         };
-        let mut capture = CaptureReader::new(&mut file);
+        let mut capture = CaptureReader::new(&mut file, self.app.config().tmp_dir());
         let written = marked.write(&mut capture).await;
         remove_unpacked(&unpacked).await;
         let written = written?;
         let size = written.size();
         self.written.push(written);
-        self.bytes = self.bytes.saturating_add(size);
-        if self.turn.is_none() {
-            self.turn = Some(self.app.lock_org_storage_room(self.bytes).await?);
-        } else {
-            self.app.check_org_storage_room(self.bytes).await?;
+        if !self.pre_reserved {
+            if let Some(res) = &mut self.reservation {
+                res.grow(size).await?;
+            } else {
+                self.reservation = Some(self.app.reserve_org_storage(size).await?);
+            }
         }
         let extraction = extract_captured_upload(capture.into_captured()).await;
         Ok(StoredStagedFile { size, extraction })
@@ -126,7 +138,9 @@ impl StagedFiles {
 
     /// Takes back every file written: the import is given up.
     pub(super) async fn give_up(self) {
-        drop(self.turn);
+        if let Some(res) = self.reservation {
+            res.release().await;
+        }
         for place in self.written {
             place.give_up().await;
         }
@@ -141,7 +155,9 @@ impl StagedFiles {
         for place in self.written {
             place.settled_in_transaction();
         }
-        drop(self.turn);
+        if let Some(res) = self.reservation {
+            res.release().await;
+        }
         if let Some(dir) = self.dir {
             dir.remove().await;
         }

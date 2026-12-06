@@ -162,6 +162,9 @@ fn describe_kind(kind: ErrorKind) -> &'static str {
             "Too many attempts. `retryAfter`, and the `Retry-After` header, say how many \
              seconds to wait before trying again."
         }
+        ErrorKind::ChecksumMismatch => {
+            "The uploaded TUS PATCH body did not match its `Upload-Checksum` SHA-256 header."
+        }
         ErrorKind::Internal => {
             "The server failed. The answer does not say how; `requestId` is the name of the \
              request in the server's log."
@@ -170,6 +173,9 @@ fn describe_kind(kind: ErrorKind) -> &'static str {
             "The server cannot serve for now: what it depends on does not answer. The \
              readiness check (`GET /api/v1/ready`) answers so while the database or the \
              file storage cannot be used; `detail` names which."
+        }
+        ErrorKind::InsufficientStorage => {
+            "The organization's logical storage quota is full (`limit`, in bytes)."
         }
     }
 }
@@ -483,10 +489,6 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
             "Status 429. The open uploads in parts of all users hold back as many bytes as the \
              server lets them. Try again later."
         }
-        Reason::UploadInParts => {
-            "Status 413. The file is larger than one request takes (`limit`): send it as an \
-             upload in parts, which takes a file up to the largest the server stores."
-        }
         Reason::FileVersionStale => {
             "Status 409. A version of a file was written from a version (`baseVersion`) that \
              is the file's newest no more: somebody wrote one meanwhile. Nothing is changed, \
@@ -519,11 +521,6 @@ fn describe_transfer(reason: Reason) -> Option<&'static str> {
         Reason::FileTooLarge => {
             "Status 413. The file is larger than the largest the server stores (`limit`, the \
              `maxFileBytes` of `getClientConfig`), sent in one request or in parts."
-        }
-        Reason::StorageFull => {
-            "Status 413. Storing the upload or the archive would take the organization's \
-             stored files and open uploads past its storage quota (`limit`, in bytes; \
-             `max_org_storage_bytes`). Delete unused files or purge the trash first."
         }
         Reason::DocumentEncrypted => {
             "Status 422. The uploaded document (`.hwp`, `.hwpx`, or `.docx`) is encrypted, \

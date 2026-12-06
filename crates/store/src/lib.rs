@@ -18,6 +18,7 @@ mod account_origin;
 mod accounts;
 mod api_tokens;
 mod audit;
+mod blobs;
 mod block_derived;
 mod blocks;
 mod board_automations;
@@ -116,6 +117,7 @@ mod sessions;
 mod signups;
 mod snapshot;
 mod sql_writes;
+mod storage_quota;
 mod subscriptions;
 mod teams;
 #[cfg(feature = "test-util")]
@@ -152,6 +154,7 @@ pub use account_erasure::{
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
+pub use blobs::BlobCommitOutcome;
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
@@ -251,6 +254,9 @@ pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPu
 pub use signups::{
     Confirmed, Proof, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS, Signup, SignupLookup,
     SignupStart, Started,
+};
+pub use storage_quota::{
+    OrgStorageCounters, ReapedReservations, StorageDriftReport, StorageReservation,
 };
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
@@ -821,40 +827,29 @@ async fn finish<T>(
 mod tests {
     use super::*;
 
-    /// What PostgreSQL is told at the start of a transaction, for each kind of handle:
-    /// both settings every time, for the transaction only.
     #[test]
     fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
-        let begin = |tenant: Tenant| tenant.begin_on_postgres().0;
-        let limits = "set_config('lock_timeout', '60000ms', true), \
-             set_config('idle_in_transaction_session_timeout', '60000ms', true)";
-        assert_eq!(
-            begin(Tenant::Unset),
-            format!(
-                "BEGIN; SELECT set_config('fvoci.org', '', true), \
-                 set_config('fvoci.system', 'off', true), {limits}"
-            )
-        );
-        assert_eq!(
-            begin(Tenant::org("01890000-0000-7000-8000-000000000001").expect("an identifier")),
-            format!(
-                "BEGIN; SELECT set_config('fvoci.org', '01890000-0000-7000-8000-000000000001', \
-                 true), set_config('fvoci.system', 'off', true), {limits}"
-            )
-        );
-        assert_eq!(
-            begin(Tenant::System),
-            format!(
-                "BEGIN; SELECT set_config('fvoci.org', '', true), \
-                 set_config('fvoci.system', 'on', true), {limits}"
-            )
-        );
+        let limits = "set_config('lock_timeout', '60000ms', true), set_config('idle_in_transaction_session_timeout', '60000ms', true)";
+        for (tenant, org, sys) in [
+            (Tenant::Unset, "", "off"),
+            (
+                Tenant::org("01890000-0000-7000-8000-000000000001").expect("id"),
+                "01890000-0000-7000-8000-000000000001",
+                "off",
+            ),
+            (Tenant::System, "", "on"),
+        ] {
+            assert_eq!(
+                tenant.begin_on_postgres().0,
+                format!(
+                    "BEGIN; SELECT set_config('fvoci.org', '{org}', true), set_config('fvoci.system', '{sys}', true), {limits}"
+                )
+            );
+        }
         assert_eq!(
             Tenant::System.begin_read_snapshot_on_postgres().0,
             format!(
-                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT \
-                 set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), \
-                 {limits}"
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), {limits}"
             ),
             "a snapshot is held to the same limits"
         );

@@ -4,8 +4,9 @@ use std::fmt;
 
 use super::{Head, KeptFileVersion, no_file};
 use crate::Store;
-use crate::db::{Id, Scope};
+use crate::db::{Id, OptId, Scope, Time};
 use crate::error::StoreError;
+use crate::loose_objects;
 
 /// Maximum UTF-8 bytes of `search_text` stored per file version (128 KiB).
 pub const MAX_VERSION_SEARCH_TEXT_BYTES: usize = 128 * 1024;
@@ -174,6 +175,7 @@ impl Store {
                             created_by: file.created_by,
                             restored_from: None,
                             is_current: true,
+                            blob_id: file.blob_id,
                         },
                         search_text: stored.search_text,
                         search_text_truncated: stored.search_text_truncated,
@@ -194,7 +196,7 @@ impl Store {
             let same_org = scope.same_organization(&[("fv", "f")]);
             let mut sql = scope.sql(
                 "SELECT fv.version, fv.path, fv.size, fv.created_at, fv.created_by, \
-                 fv.restored_from, fv.search_text, fv.search_text_truncated \
+                 fv.restored_from, fv.search_text, fv.search_text_truncated, fv.blob_id \
                  FROM file_versions AS fv \
                  JOIN files AS f ON f.id = fv.file_id",
             );
@@ -218,6 +220,7 @@ impl Store {
                         created_by: row.id(4)?,
                         restored_from: row.opt_int(5)?,
                         is_current: version == newest,
+                        blob_id: row.opt_id(8)?,
                     },
                     search_text: row.opt_text(6)?,
                     search_text_truncated: row.bool(7)?,
@@ -298,4 +301,67 @@ impl Store {
         })
         .await
     }
+}
+
+/// Deletes versions `<= cutoff` of `file_id`, dooming legacy objects and recording `-1`
+/// blob reference deltas into `blob_deltas`, returning the pruned byte total.
+pub(super) async fn prune_old_versions(
+    scope: &mut Scope<'_>,
+    file_id: &str,
+    org_id: Option<&str>,
+    cutoff: i64,
+    blob_deltas: &mut Vec<(String, Option<String>, i64)>,
+) -> Result<i64, StoreError> {
+    let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
+    sql.bind(Id(file_id))
+        .push_bind(" AND version <= ", cutoff)
+        .push(" RETURNING path, size, blob_id");
+    let mut doomed = Vec::new();
+    let mut pruned_bytes = 0_i64;
+    for row in scope.fetch_all(sql).await? {
+        pruned_bytes = pruned_bytes.saturating_add(row.int(1)?);
+        let row_org = org_id.map(str::to_owned);
+        if let Some(blob_id) = row.opt_id(2)? {
+            blob_deltas.push((blob_id, row_org, -1));
+        } else {
+            doomed.push((row.text(0)?, row_org));
+        }
+    }
+    loose_objects::doom(scope, &doomed).await?;
+    Ok(pruned_bytes)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal files head-version update"
+)]
+pub(super) async fn update_file_head(
+    scope: &mut Scope<'_>,
+    file_id: &str,
+    prev_version: i64,
+    next_version: i64,
+    path: &str,
+    size: i64,
+    updated_at: i64,
+    (text, extracted, truncated): (&str, bool, bool),
+    blob_id: Option<&str>,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("UPDATE files SET version = ");
+    sql.bind(next_version)
+        .push_bind(", path = ", path)
+        .push_bind(", size = ", size)
+        .push_bind(", updated_at = ", Time(updated_at))
+        .push_bind(", search_text = ", text)
+        .push_bind(", search_text_extracted = ", extracted)
+        .push_bind(", search_text_truncated = ", truncated)
+        .push_bind(", blob_id = ", OptId(blob_id.unwrap_or_default()))
+        .push_bind(" WHERE id = ", Id(file_id))
+        .push_bind(" AND version = ", prev_version);
+    if scope.execute(sql).await? != 1 {
+        return Err(StoreError::Corrupt {
+            column: "version",
+            reason: format!("the record of file {file_id} changed while it was held"),
+        });
+    }
+    Ok(())
 }

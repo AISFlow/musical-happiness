@@ -376,13 +376,20 @@ pub(crate) async fn record_written(
     scope: &mut Scope<'_>,
     file: &FileRecord,
 ) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
-    sql.bind(&file.path)
-        .push_bind(" AND state = ", LooseState::Writing.as_str());
-    if scope.execute(sql).await? == 0 {
-        return Ok(false);
+    if let Some(blob_id) = file.blob_id.as_deref() {
+        if !crate::blobs::inc_refs_in_tx(scope, &[blob_id]).await? {
+            return Ok(false);
+        }
+    } else {
+        let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
+        sql.bind(&file.path)
+            .push_bind(" AND state = ", LooseState::Writing.as_str());
+        if scope.execute(sql).await? == 0 {
+            return Ok(false);
+        }
     }
     files::save_file_record(scope, file).await?;
+    crate::storage_quota::adjust_used_bytes_in_tx(scope, None, file.size).await?;
     Ok(true)
 }
 

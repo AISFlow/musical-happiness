@@ -121,6 +121,9 @@ impl Outcome {
             | StoreError::Conflict(_)
             | StoreError::NoLongerWorksIn(_)
             | StoreError::OverPlan(_)
+            | StoreError::StorageFull { .. }
+            | StoreError::UploadOffsetConflict { .. }
+            | StoreError::UploadBusy
             | StoreError::NotRestorable { .. }
             | StoreError::Stale { .. }
             | StoreError::DocumentWritten { .. } => Self::Refused,

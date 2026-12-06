@@ -16,7 +16,9 @@ import { isBackendError } from './problems.ts';
 export function versionRefusal(error: unknown): WriteRefusal {
   if (!isBackendError(error)) return 'failed';
   if (error.reason === FILE_VERSION_STALE) return 'stale';
-  if (error.reason === 'plan_limit') return 'plan';
+  if (error.reason === 'plan_limit' || error.status === 507 || error.reason === 'storage_full') {
+    return 'plan';
+  }
   if (error.status === 404) return 'gone';
   return error.status === 400 ? 'unusable' : 'failed';
 }

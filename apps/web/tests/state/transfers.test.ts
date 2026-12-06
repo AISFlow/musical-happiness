@@ -328,8 +328,10 @@ describe('why an upload failed', () => {
     [new BackendError(413, { limit: 5 }), { failure: 'too-large', limit: 5 }],
     [new BackendError(413, { detail: 'big' }), { failure: 'too-large' }],
     [new BackendError(429, { reason: 'too_many_uploads' }), { failure: 'busy' }],
+    [new BackendError(429, { reason: 'uploads_busy' }), { failure: 'busy' }],
     [new BackendError(429, { reason: 'uploads_pending' }), { failure: 'room' }],
     [new BackendError(429, { reason: 'server_uploads_pending' }), { failure: 'room' }],
+    [new BackendError(507, { reason: 'storage_full' }), { failure: 'storage-full' }],
     [new BackendError(500, { detail: 'oops' }), { failure: 'failed' }],
     [new Error('a bug'), { failure: 'failed' }],
   ])('%s', (error, expected) => {

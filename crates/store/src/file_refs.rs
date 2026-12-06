@@ -69,15 +69,32 @@ impl Store {
             let rows = scope.fetch_all(sql).await?;
             let mut files = Vec::with_capacity(rows.len());
             let mut doomed = Vec::with_capacity(rows.len());
+            let mut blob_refs = Vec::new();
+            let mut orgs = Vec::with_capacity(rows.len());
             for row in &rows {
                 let file = FileRecord::from_row(row)?;
                 let org_id = org.map(|_| row.id(FILE_COLUMN_COUNT)).transpose()?;
-                doomed.push((file.path.clone(), org_id));
+                if let Some(blob_id) = &file.blob_id {
+                    blob_refs.push((blob_id.clone(), org_id.clone()));
+                } else {
+                    doomed.push((file.path.clone(), org_id.clone()));
+                }
+                orgs.push(org_id);
                 files.push(file);
             }
             loose_objects::doom(scope, &doomed).await?;
             let gone: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
-            crate::file_versions::forget(scope, &gone).await?;
+            let fv_bytes = crate::file_versions::forget(scope, &gone).await?;
+            crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
+            let mut freed_by_org: BTreeMap<Option<String>, i64> = BTreeMap::new();
+            for (file, org_id) in files.iter().zip(orgs) {
+                let bytes = fv_bytes.get(&file.id).copied().unwrap_or(file.size);
+                *freed_by_org.entry(org_id).or_default() += bytes;
+            }
+            for (org_id, bytes) in freed_by_org {
+                crate::storage_quota::adjust_used_bytes_in_tx(scope, org_id.as_deref(), -bytes)
+                    .await?;
+            }
             Ok(files)
         })
         .await

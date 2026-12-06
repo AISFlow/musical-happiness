@@ -1,0 +1,277 @@
+//! Integration tests for atomic per-organization logical storage reservation (`org_storage`,
+//! `storage_reservations`), drift reconciliation, and content-addressed blob deduplication
+//! (`blobs` `ref_count` under `SELECT ... FOR UPDATE`).
+
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use fvoci_model::{BlobKey, FileRecord, Sha256Digest, new_id};
+use fvoci_store::{BlobCommitOutcome, StoreError};
+use tokio::sync::Barrier;
+
+use crate::common;
+
+fn now_millis() -> i64 {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock past epoch")
+        .as_millis();
+    i64::try_from(millis).expect("millis fits in i64")
+}
+
+/// Two connections racing for the last room in `org_storage` serialize on the conditional
+/// `UPDATE`: strictly one wins and the loser receives `StoreError::StorageFull`.
+#[tokio::test]
+async fn two_connections_racing_for_last_quota_room_allow_only_one() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "race-user").await;
+    let ws = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &ws, &user_id, 1).await[0];
+
+    // Seed 400 committed logical bytes so only 600 bytes remain under cap = 1000.
+    let existing = FileRecord {
+        id: new_id(),
+        container_id: board.id.clone(),
+        stored_name: "seed.bin".to_owned(),
+        path: format!("blobs/{}", new_id()),
+        name: "seed.bin".to_owned(),
+        extension: ".bin".to_owned(),
+        size: 400,
+        created_at: now_millis(),
+        created_by: user_id.clone(),
+        ..FileRecord::default()
+    };
+    store.save_file_record(&existing).await.unwrap();
+    let initial = store.org_storage_counters().await.unwrap();
+    assert_eq!((initial.used_bytes, initial.reserved_bytes), (400, 0));
+
+    let barrier = Arc::new(Barrier::new(2));
+    let expires = now_millis() + 60_000;
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let s = store.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(tokio::spawn(async move {
+            b.wait().await;
+            s.reserve_storage(500, 1_000, expires).await
+        }));
+    }
+    let mut winners = Vec::new();
+    let mut full_errors = 0_usize;
+    for handle in handles {
+        match handle.await.unwrap() {
+            Ok(res) => winners.push(res),
+            Err(StoreError::StorageFull { limit }) => {
+                assert_eq!(limit, 1_000);
+                full_errors += 1;
+            }
+            Err(other) => panic!("unexpected error in quota race: {other:?}"),
+        }
+    }
+    assert_eq!(winners.len(), 1, "strictly one racing reservation must win");
+    assert_eq!(
+        full_errors, 1,
+        "strictly one racing reservation must fail with StorageFull"
+    );
+
+    let during = store.org_storage_counters().await.unwrap();
+    assert_eq!((during.used_bytes, during.reserved_bytes), (400, 500));
+
+    // Settle converts 500 reserved into 450 actual used bytes.
+    store
+        .settle_storage_reservation(&winners[0].id, 450, 1_000)
+        .await
+        .unwrap();
+    let settled = store.org_storage_counters().await.unwrap();
+    assert_eq!((settled.used_bytes, settled.reserved_bytes), (850, 0));
+
+    // Reserve remaining 150, then release idempotently twice.
+    let tail = store.reserve_storage(150, 1_000, expires).await.unwrap();
+    assert_eq!(
+        store.org_storage_counters().await.unwrap().reserved_bytes,
+        150
+    );
+    assert!(store.release_storage_reservation(&tail.id).await.unwrap());
+    assert!(!store.release_storage_reservation(&tail.id).await.unwrap());
+    assert_eq!(
+        store.org_storage_counters().await.unwrap().reserved_bytes,
+        0
+    );
+
+    test.teardown().await;
+}
+
+/// Concurrent identical blob uploads serialize cleanly under `blobs` (`org_id`, `sha256`):
+/// one inserts, the others increment `ref_count` and doom their duplicate UUID objects;
+/// releasing references down to zero deletes the `blobs` row and dooms the canonical key.
+#[tokio::test]
+async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let digest = Sha256Digest::from([0xAB; 32]);
+    let size = 12_345_i64;
+    let cap = 10_000_000_i64;
+    let expires = now_millis() + 60_000;
+
+    let barrier = Arc::new(Barrier::new(4));
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let s = store.clone();
+        let b = Arc::clone(&barrier);
+        handles.push(tokio::spawn(async move {
+            let res = s.reserve_storage(size, cap, expires).await.unwrap();
+            let blob_id = new_id();
+            let path = BlobKey::for_id(&blob_id);
+            s.mark_writing(&path, expires).await.unwrap();
+            b.wait().await;
+            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap)
+                .await
+                .unwrap()
+        }));
+    }
+
+    let mut inserted = 0_usize;
+    let mut deduplicated = Vec::new();
+    let mut canonical_id = None;
+    for handle in handles {
+        let outcome = handle.await.unwrap();
+        let blob = outcome.blob_ref().clone();
+        match &canonical_id {
+            None => canonical_id = Some(blob.blob_id),
+            Some(expected) => assert_eq!(&blob.blob_id, expected, "all share one canonical blob"),
+        }
+        match outcome {
+            BlobCommitOutcome::Inserted(_) => inserted += 1,
+            BlobCommitOutcome::Deduplicated { discard_path, .. } => deduplicated.push(discard_path),
+        }
+    }
+    assert_eq!(inserted, 1, "exactly one racer inserts the canonical blob");
+    assert_eq!(
+        deduplicated.len(),
+        3,
+        "other three racers deduplicate onto it"
+    );
+
+    // Logical bytes reflect 4 references (not 1 physical copy).
+    let counters = store.org_storage_counters().await.unwrap();
+    assert_eq!(
+        (counters.used_bytes, counters.reserved_bytes),
+        (size * 4, 0)
+    );
+
+    // All three duplicate UUID paths are doomed in loose_objects.
+    let loose: Vec<String> = store
+        .system()
+        .loose_objects()
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.path)
+        .collect();
+    for dup in &deduplicated {
+        assert!(
+            loose.contains(dup),
+            "duplicate {dup} doomed in loose_objects"
+        );
+    }
+
+    // Releasing 3 of 4 references keeps the canonical blob alive; the 4th dooms it.
+    let cid = canonical_id.unwrap();
+    for _ in 0..3 {
+        let zeroed = store.release_unattached_blob(&cid, size).await.unwrap();
+        assert_eq!(zeroed, None, "ref_count still > 0");
+    }
+    let zeroed = store.release_unattached_blob(&cid, size).await.unwrap();
+    assert_eq!(
+        zeroed.as_deref(),
+        Some(BlobKey::for_id(&cid).as_str()),
+        "hitting ref_count 0 returns canonical blob path for post-commit delete"
+    );
+    assert_eq!(store.org_storage_counters().await.unwrap().used_bytes, 0);
+
+    test.teardown().await;
+}
+
+/// Housekeeping drift reconciliation recomputes `org_storage` from source tables, repairs
+/// injected drift, and reports exact deltas (then reports zero drift on the next pass).
+#[tokio::test]
+async fn recompute_all_org_storage_fixes_injected_drift_and_reports_delta() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "drift-user").await;
+    let ws = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &ws, &user_id, 1).await[0];
+
+    let file = FileRecord {
+        id: new_id(),
+        container_id: board.id.clone(),
+        stored_name: "f.bin".to_owned(),
+        path: format!("blobs/{}", new_id()),
+        name: "f.bin".to_owned(),
+        extension: ".bin".to_owned(),
+        size: 1_234,
+        created_at: now_millis(),
+        created_by: user_id,
+        ..FileRecord::default()
+    };
+    store.save_file_record(&file).await.unwrap();
+    let _res = store
+        .reserve_storage(567, 100_000, now_millis() + 60_000)
+        .await
+        .unwrap();
+
+    // Inject deliberate drift into org_storage.
+    store
+        .system()
+        .execute_unchecked("UPDATE org_storage SET used_bytes = 999999, reserved_bytes = 888888")
+        .await
+        .unwrap();
+
+    let report = store.system().recompute_all_org_storage().await.unwrap();
+    assert!(report.orgs_fixed >= 1, "drift must be repaired: {report:?}");
+    assert!(
+        report.total_abs_drift_bytes > 0,
+        "drift bytes reported: {report:?}"
+    );
+
+    let fixed = store.org_storage_counters().await.unwrap();
+    assert_eq!((fixed.used_bytes, fixed.reserved_bytes), (1_234, 567));
+
+    let clean = store.system().recompute_all_org_storage().await.unwrap();
+    assert_eq!(clean.orgs_fixed, 0, "second pass has zero drift: {clean:?}");
+    assert_eq!(clean.total_abs_drift_bytes, 0);
+
+    test.teardown().await;
+}
+
+/// Reaping expired reservations deletes past-due rows and returns their reserved bytes
+/// while leaving active reservations intact.
+#[tokio::test]
+async fn reap_expired_reservations_returns_bytes_to_org_storage() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let now = now_millis();
+
+    let _expired = store
+        .reserve_storage(300, 10_000, now - 5_000)
+        .await
+        .unwrap();
+    let _live = store
+        .reserve_storage(200, 10_000, now + 60_000)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.org_storage_counters().await.unwrap().reserved_bytes,
+        500
+    );
+
+    let reaped = store.system().reap_expired_reservations(now).await.unwrap();
+    assert_eq!((reaped.count, reaped.bytes), (1, 300));
+    assert_eq!(
+        store.org_storage_counters().await.unwrap().reserved_bytes,
+        200
+    );
+
+    test.teardown().await;
+}

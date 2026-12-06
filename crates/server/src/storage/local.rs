@@ -102,6 +102,16 @@ impl LocalFiles {
         Ok(read)
     }
 
+    pub(super) async fn put_bytes(
+        &self,
+        path: &str,
+        bytes: bytes::Bytes,
+    ) -> Result<(), StorageError> {
+        let mut cursor = std::io::Cursor::new(bytes);
+        self.write(path, &mut cursor).await?;
+        Ok(())
+    }
+
     pub(super) async fn write(
         &self,
         path: &str,

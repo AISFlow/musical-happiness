@@ -1,6 +1,6 @@
 //! Streaming text extraction for ZIP-packaged documents (`.docx` OOXML and `.hwpx` OWPML).
 
-use std::io::{Cursor, Read};
+use std::io::{Cursor, Read, Seek};
 
 use zip::ZipArchive;
 
@@ -19,16 +19,23 @@ pub(crate) const HWPX_PACKAGE: &str = "Contents/content.hpf";
 /// Upper bound on bytes read from the `mimetype` entry during HWPX detection.
 pub(crate) const MIMETYPE_PEEK: u64 = 64;
 
-/// Detects and extracts text from a `.docx` or `.hwpx` ZIP archive.
-///
-/// Returns `true` if `bytes` was recognized as `.docx` or `.hwpx` (even if no text was
-/// extracted), or `false` if not a supported ZIP document.
+/// Detects and extracts text from a `.docx` or `.hwpx` ZIP archive in memory.
 pub(crate) fn extract_zip_document(
     bytes: &[u8],
     budget: &mut u64,
     out: &mut TextCollector,
 ) -> bool {
-    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
+    extract_zip_reader(Cursor::new(bytes), budget, out)
+}
+
+/// Detects and extracts text from any seekable `.docx` or `.hwpx` ZIP reader (such as a
+/// spilled temp file) without loading the entire archive into RAM.
+pub(crate) fn extract_zip_reader<R: Read + Seek>(
+    reader: R,
+    budget: &mut u64,
+    out: &mut TextCollector,
+) -> bool {
+    let Ok(mut archive) = ZipArchive::new(reader) else {
         return false;
     };
     if archive.len() > MAX_ZIP_ENTRIES {
@@ -50,7 +57,7 @@ pub(crate) fn extract_zip_document(
     false
 }
 
-fn is_hwpx(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &[String]) -> bool {
+fn is_hwpx<R: Read + Seek>(archive: &mut ZipArchive<R>, names: &[String]) -> bool {
     if names.iter().any(|name| name == HWPX_PACKAGE) {
         return true;
     }
@@ -64,8 +71,8 @@ fn is_hwpx(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &[String]) -> bool {
     buf.trim_ascii() == HWPX_MIME_TYPE
 }
 
-fn extract_docx(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
+fn extract_docx<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     names: &[String],
     budget: &mut u64,
     out: &mut TextCollector,
@@ -91,8 +98,8 @@ fn extract_docx(
     }
 }
 
-fn extract_hwpx(
-    archive: &mut ZipArchive<Cursor<&[u8]>>,
+fn extract_hwpx<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
     names: &[String],
     budget: &mut u64,
     out: &mut TextCollector,

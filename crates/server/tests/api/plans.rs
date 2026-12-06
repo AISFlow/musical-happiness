@@ -1,9 +1,4 @@
-//! The plans of the organizations over the API (`entitlements`): with them on, what an
-//! organization's plan does not let it have is refused with 403 `plan_limit` naming the
-//! capability, and a form past its month's cards with 429 `form_quota`, which names
-//! nothing of the plan, and its workspaces' mail past the month's is held unsent; with them
-//! off nothing is. Its administrators read what it used;
-//! an operator sets its plan, with a reason, and the server checks the new plan at once.
+//! Organization plan entitlements (`403 plan_limit`, `429 form_quota`, `507 storage_full`, `413`).
 
 use std::time::Duration;
 
@@ -38,6 +33,35 @@ pub(crate) async fn set_plan(ts: &TestServer, column: &str, value: &str) {
         .expect("the plan is set");
 }
 
+/// Checks `507 storage_full` refusal.
+#[track_caller]
+fn check_storage_full(response: &ApiResponse) {
+    response.check_status(reqwest::StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(
+        response.error_reason(),
+        "storage_full",
+        "expected storage_full"
+    );
+}
+
+/// Checks `413 file_too_large` refusal.
+#[track_caller]
+fn check_file_too_large(response: &ApiResponse) {
+    response.check_status(reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(
+        response.error_reason(),
+        "file_too_large",
+        "expected file_too_large"
+    );
+}
+
+async fn storage_bytes(client: &Client, org_id: &str) -> u64 {
+    let usage: Value = client.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    usage["usage"]["storageBytes"]
+        .as_u64()
+        .expect("storageBytes")
+}
+
 /// Checks a refusal for the plan: 403 `plan_limit`, naming `capability`.
 #[track_caller]
 pub(crate) fn check_plan_limit(response: &ApiResponse, capability: &str) {
@@ -64,7 +88,7 @@ async fn upload(client: &Client, board_id: &str, bytes: usize) -> ApiResponse {
     .await
 }
 
-/// Opens an upload in parts of a file of `bytes` bytes to the board `board_id`.
+/// Opens a legacy multipart upload of `bytes` bytes to the board `board_id`.
 async fn open_upload(client: &Client, board_id: &str, bytes: u64) -> ApiResponse {
     client
         .post(
@@ -144,13 +168,16 @@ async fn a_file_past_the_plan_is_refused_with_plan_limit() {
         .await;
 
     upload(&ts.client, &board.id, 10).await.check_created();
-    check_plan_limit(&upload(&ts.client, &board.id, 11).await, "max_file_bytes");
-    check_plan_limit(
-        &open_upload(&ts.client, &board.id, 11).await,
-        "max_file_bytes",
-    );
+    let too_large_form = upload(&ts.client, &board.id, 11).await;
+    too_large_form.check_status(reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large_form.error_reason(), "file_too_large");
+    let too_large_tus = open_upload(&ts.client, &board.id, 11).await;
+    too_large_tus.check_status(reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(too_large_tus.error_reason(), "file_too_large");
     upload(&ts.client, &board.id, 10).await.check_created();
-    check_plan_limit(&upload(&ts.client, &board.id, 6).await, "max_storage_bytes");
+    let full = upload(&ts.client, &board.id, 6).await;
+    full.check_status(reqwest::StatusCode::INSUFFICIENT_STORAGE);
+    assert_eq!(full.error_reason(), "storage_full");
     upload(&ts.client, &board.id, 5).await.check_created();
 
     ts.teardown().await;
@@ -459,11 +486,8 @@ async fn a_plan_of_no_bytes_a_file_refuses_one_byte() {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
 
-    check_plan_limit(&upload(&ts.client, &board.id, 1).await, "max_file_bytes");
-    check_plan_limit(
-        &open_upload(&ts.client, &board.id, 1).await,
-        "max_file_bytes",
-    );
+    check_file_too_large(&upload(&ts.client, &board.id, 1).await);
+    check_file_too_large(&open_upload(&ts.client, &board.id, 1).await);
 
     ts.teardown().await;
 }
@@ -562,7 +586,7 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
         json!(50),
         "TEAM's: {set}"
     );
-    check_plan_limit(&upload(&operator, &board.id, 11).await, "max_file_bytes");
+    check_file_too_large(&upload(&operator, &board.id, 11).await);
     let read: Value = operator
         .get(&format!("/operator/orgs/{org_id}/entitlements"))
         .await
@@ -697,7 +721,7 @@ async fn concurrent_uploads_stay_within_the_plans_storage_cap() {
         if response.status == reqwest::StatusCode::CREATED {
             created += 1;
         } else {
-            check_plan_limit(&response, "max_storage_bytes");
+            check_storage_full(&response);
             refused += 1;
         }
     }
@@ -788,31 +812,17 @@ async fn concurrent_file_version_restores_stay_within_the_plans_storage_cap() {
         if response.status == reqwest::StatusCode::OK {
             restored += 1;
         } else {
-            check_plan_limit(&response, "max_storage_bytes");
+            check_storage_full(&response);
             refused += 1;
         }
     }
 
-    let after: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    let stored = after["usage"]["storageBytes"]
-        .as_u64()
-        .expect("storageBytes");
-    assert!(
-        restored <= 5 && restored > 0,
-        "restored={restored} refused={refused} stored={stored} cap={cap}"
-    );
-    assert_eq!(restored + refused, 12);
-    assert!(
-        stored <= cap,
-        "stored={stored} exceeded cap {cap} (restored={restored})"
-    );
-
+    let stored = storage_bytes(&op, &org_id).await;
+    assert!(restored <= 5 && restored > 0 && restored + refused == 12 && stored <= cap);
     ts.teardown().await;
 }
 
-/// Replacing a smaller head version with a larger upload cannot exceed `max_storage_bytes`,
-/// either on the first version (which also stores v1 in `file_versions`) or on later
-/// versions (which grow the total by the head size increase).
+/// Adding a version from an upload does not double-count bytes; restore enforces `507`.
 #[tokio::test]
 async fn adding_a_larger_file_version_respects_max_storage_bytes() {
     let ts = Setup::native()
@@ -827,63 +837,43 @@ async fn adding_a_larger_file_version_respects_max_storage_bytes() {
         .await;
     let op = operator(&ts, &ts.client).await;
 
-    // Seed v1 (20 bytes) -> v2 (10 bytes) so the file already has `file_versions` rows.
-    let v1: Value = upload(&op, &board.id, 20).await.created_json();
-    let file_id = v1["fileId"].as_str().expect("fileId").to_owned();
-    let v2: Value = upload(&op, &board.id, 10).await.created_json();
-    let v2_id = v2["fileId"].as_str().expect("fileId").to_owned();
-    op.post(
-        &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
-        &json!({"baseVersion": 1, "fileId": v2_id}),
-    )
-    .await
-    .check_created();
+    let fid = |v: Value| v["fileId"].as_str().expect("fileId").to_owned();
+    let file_id = fid(upload(&op, &board.id, 20).await.created_json());
+    let v2_id = fid(upload(&op, &board.id, 10).await.created_json());
+    let vers = format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id);
+    op.post(&vers, &json!({"baseVersion": 1, "fileId": v2_id}))
+        .await
+        .check_created();
+    let v3_id = fid(upload(&op, &board.id, 20).await.created_json());
+    let base_bytes = storage_bytes(&op, &org_id).await;
+    assert_eq!(base_bytes, 50);
 
-    // Upload a 20-byte candidate for v3 while storage is still open, then tighten the cap
-    // below the +10 byte head growth (`20 - 10`).
-    let v3: Value = upload(&op, &board.id, 20).await.created_json();
-    let v3_id = v3["fileId"].as_str().expect("fileId").to_owned();
-    let before: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    let base_bytes = before["usage"]["storageBytes"]
-        .as_u64()
-        .expect("storageBytes");
-    let tight_cap = base_bytes + 5;
     grant(
         &op,
         &org_id,
-        &json!({"overrides": {"maxStorageBytes": tight_cap}, "reason": "tight cap for version add"}),
+        &json!({"overrides": {"maxStorageBytes": base_bytes + 5}, "reason": "tight"}),
     )
     .await
     .check_ok();
+    op.post(&vers, &json!({"baseVersion": 2, "fileId": v3_id}))
+        .await
+        .check_created();
+    assert_eq!(storage_bytes(&op, &org_id).await, base_bytes);
 
-    let refused = op
-        .post(
-            &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
-            &json!({"baseVersion": 2, "fileId": v3_id}),
-        )
-        .await;
-    check_plan_limit(&refused, "max_storage_bytes");
-    let after_refusal: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    assert_eq!(after_refusal["usage"]["storageBytes"], json!(base_bytes));
+    let restore = format!("{vers}/1/restore");
+    check_storage_full(&op.post(&restore, &json!({"baseVersion": 3})).await);
 
-    // Grant exact room for the +10 byte net growth: add_file_version now succeeds at cap.
-    let exact_cap = base_bytes + 10;
     grant(
         &op,
         &org_id,
-        &json!({"overrides": {"maxStorageBytes": exact_cap}, "reason": "exact room for version add"}),
+        &json!({"overrides": {"maxStorageBytes": base_bytes + 20}, "reason": "room"}),
     )
     .await
     .check_ok();
-    op.post(
-        &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
-        &json!({"baseVersion": 2, "fileId": v3_id}),
-    )
-    .await
-    .check_created();
-    let after_ok: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
-    assert_eq!(after_ok["usage"]["storageBytes"], json!(exact_cap));
-
+    op.post(&restore, &json!({"baseVersion": 3}))
+        .await
+        .check_ok();
+    assert_eq!(storage_bytes(&op, &org_id).await, base_bytes + 20);
     ts.teardown().await;
 }
 
@@ -960,7 +950,7 @@ async fn copying_cards_and_pages_with_files_respects_max_storage_bytes() {
             &json!({}),
         )
         .await;
-    check_plan_limit(&card_dup, "max_storage_bytes");
+    check_storage_full(&card_dup);
 
     // Repeated wiki page duplicates exercise `copy_file` directly and must never exceed 15 bytes.
     for _ in 0..2 {
@@ -982,7 +972,7 @@ async fn copying_cards_and_pages_with_files_respects_max_storage_bytes() {
 #[tokio::test]
 async fn completing_an_upload_enforces_the_current_file_size_limit() {
     use base64::Engine as _;
-    use sha2::{Digest as _, Sha256};
+    use sha2::Digest as _;
 
     let ts = Setup::native()
         .configure(on)
@@ -1001,7 +991,7 @@ async fn completing_an_upload_enforces_the_current_file_size_limit() {
     let upload_id = opened["uploadId"].as_str().expect("uploadId");
     let digest = format!(
         "sha-256=:{}:",
-        base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&bytes))
+        base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(&bytes))
     );
     Client::send(
         op.request(
@@ -1014,23 +1004,20 @@ async fn completing_an_upload_enforces_the_current_file_size_limit() {
     )
     .await
     .check_no_content();
-
     grant(
         &op,
         &org_id,
-        &json!({"overrides": {"maxFileBytes": 10}, "reason": "lower max file size mid-upload"}),
+        &json!({"overrides": {"maxFileBytes": 10}, "reason": "lower max"}),
     )
     .await
     .check_ok();
-
     let completed = op
         .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
         .await;
-    check_plan_limit(&completed, "max_file_bytes");
+    check_file_too_large(&completed);
     op.get(&format!("{TEST_WS}/uploads/{upload_id}"))
         .await
         .check_not_found();
-
     ts.teardown().await;
 }
 

@@ -40,21 +40,14 @@ pub const DELETE_CARDS_DENIED: &str = "access denied to delete cards";
 pub const RESTORE_CARDS_DENIED: &str = "access denied to restore cards";
 
 impl App {
-    /// Atomically duplicates `card_id` on the board `on` reached, for its editors,
-    /// pre-copying referenced storage files under `loose_objects` marks first and then
-    /// committing `files` records, cloned blocks (with remapped file IDs), and initial
-    /// `body_versions` in a single database transaction.
-    ///
-    /// The card is found on the board before any of its documents is written: one of
-    /// another board, or a block of another type, is not there, and nothing of it is
-    /// touched. If copying any file in storage fails, all newly written objects are
-    /// given up and an error is returned without committing any block rows.
+    /// Atomically duplicates `card_id` on the board `on` reached, pre-copying referenced
+    /// storage files under `loose_objects` marks first and committing `files`, cloned
+    /// blocks, and initial `body_versions` in one transaction.
     ///
     /// # Errors
     ///
-    /// Returns [`DUPLICATE_CARD_DENIED`] as [`Reached::require`] does, 404 if the card is
-    /// not a card of the board, 413 (`storage_full`) if copying files would exceed
-    /// `max_org_storage_bytes`, and 500 if storage copy fails.
+    /// Returns [`DUPLICATE_CARD_DENIED`], 404 if not a card of the board, 507 (`storage_full`),
+    /// or 500 if storage copy fails.
     pub async fn duplicate_card(
         &self,
         on: &Reached,
@@ -85,9 +78,9 @@ impl App {
         let file_ids: Vec<String> = prepared
             .source_files
             .iter()
-            .map(|file| file.stored_name.clone())
+            .map(|f| f.stored_name.clone())
             .collect();
-        let (file_map, staged_files, written_places) = self
+        let (file_map, staged_files, written_places, reservation) = self
             .pre_copy_files_to_container(
                 self,
                 board_id,
@@ -99,19 +92,20 @@ impl App {
             .await?;
 
         let mut blocks = prepared.blocks;
-        if let Err(error) = remap_copied_block_files(&mut blocks, &file_map) {
-            for place in written_places {
-                place.give_up().await;
+        let remapped = remap_copied_block_files(&mut blocks, &file_map);
+        let committed = match remapped {
+            Ok(()) => {
+                let _structure = self.collab().changing_structure(self, board_id).await;
+                self.store()
+                    .commit_card_duplicate(board_id, card_id, blocks, &staged_files, user_id)
+                    .await
+                    .map_err(AppError::from)
             }
-            return Err(error);
-        }
-
-        let committed = {
-            let _structure = self.collab().changing_structure(self, board_id).await;
-            self.store()
-                .commit_card_duplicate(board_id, card_id, blocks, &staged_files, user_id)
-                .await
+            Err(error) => Err(error),
         };
+        if let Some(res) = reservation {
+            res.release().await;
+        }
         let stored = match committed {
             Ok(stored) => {
                 for place in written_places {
@@ -123,7 +117,7 @@ impl App {
                 for place in written_places {
                     place.give_up().await;
                 }
-                return Err(error.into());
+                return Err(error);
             }
         };
         let root = stored

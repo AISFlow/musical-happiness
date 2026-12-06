@@ -1,9 +1,4 @@
 //! Cross-workspace and cross-organization container copy (`copy-to-workspace`).
-//!
-//! Copies a live `Board`, `Wiki`, or `Course` into another workspace opened by the
-//! caller's session (including across organizations or into the caller's personal space),
-//! respecting `organizations.allow_copy_out`, PostgreSQL RLS handle boundaries, and
-//! target organization storage limits.
 
 use std::collections::{HashMap, HashSet};
 
@@ -20,6 +15,7 @@ use super::accept_language::{Device, Reader};
 use super::container_copies::{counted_as, titles_in};
 use super::loose_objects::WrittenPlace;
 use super::pages::refused_without_member;
+use super::plans::StorageReservationGuard;
 use super::templates::{TEMPLATE_MARKS, changes_of_copy};
 use super::{App, Changes, MAX_REFERENCE_IDS};
 use crate::auth::now_millis;
@@ -305,7 +301,7 @@ impl App {
         let referenced_files = collect_referenced_files(&blocks);
         // Read before any file is written: nothing written is left to the housekeeping.
         let present_users = target_present_users(target_app, target_ws_id, user_id).await?;
-        let (file_map, staged_files, written_places) = target_app
+        let (file_map, staged_files, written_places, reservation) = target_app
             .pre_copy_files_to_container(
                 source_app,
                 &source_id,
@@ -319,7 +315,6 @@ impl App {
             .iter()
             .filter(|fid| !file_map.contains_key(fid.as_str()))
             .count();
-        // The bodies name the copies already: renewing the identifiers renamed them.
         let copies: HashSet<String> = all_copies.into_values().collect();
         if let Err(error) = sanitize_copied_blocks(
             &mut blocks,
@@ -333,7 +328,7 @@ impl App {
             user_id,
             now,
         ) {
-            release_written_places(written_places).await;
+            release_written_places(written_places, reservation).await;
             return Err(error);
         }
         let ordered_blocks = order_parents_before_children(blocks, &new_container_id);
@@ -345,7 +340,7 @@ impl App {
             &schedules,
             user_id,
             ordered_blocks,
-            written_places,
+            (written_places, reservation),
         )
         .await?;
         let course_source = if source_is_template {
@@ -609,7 +604,7 @@ async fn commit_copied_stream(
     schedules: &[(usize, ValidatedCourseSchedule)],
     user_id: &str,
     ordered_blocks: Vec<Block>,
-    written_places: Vec<WrittenPlace>,
+    (written_places, reservation): (Vec<WrittenPlace>, Option<StorageReservationGuard>),
 ) -> Result<Vec<ContainerMember>, AppError> {
     let (tx, rx) = mpsc::channel(2);
     let producer = tokio::spawn(async move {
@@ -620,7 +615,6 @@ async fn commit_copied_stream(
         }
         let _ = tx.send(StreamBatch::Done).await;
     });
-
     let write_res = target_app
         .store()
         .create_containers(
@@ -631,7 +625,9 @@ async fn commit_copied_stream(
         )
         .await;
     let _ = producer.await;
-
+    if let Some(res) = reservation {
+        res.release().await;
+    }
     match write_res {
         Ok(members) => {
             for place in written_places {
@@ -640,20 +636,24 @@ async fn commit_copied_stream(
             Ok(members)
         }
         Err(error) => {
-            release_written_places(written_places).await;
+            release_written_places(written_places, None).await;
             Err(match error {
                 StreamCreateError::Producer(err) => err,
-                StreamCreateError::Incomplete => {
-                    AppError::internal("container copy stream ended before completion")
-                }
+                StreamCreateError::Incomplete => AppError::internal("copy stream incomplete"),
                 StreamCreateError::Store(err) => AppError::from(err),
             })
         }
     }
 }
 
-async fn release_written_places(places: Vec<WrittenPlace>) {
+async fn release_written_places(
+    places: Vec<WrittenPlace>,
+    reservation: Option<StorageReservationGuard>,
+) {
     for place in places {
         place.give_up().await;
+    }
+    if let Some(res) = reservation {
+        res.release().await;
     }
 }

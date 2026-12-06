@@ -37,4 +37,38 @@ impl AppError {
         )
         .with_reason(Reason::FormQuota)
     }
+
+    /// A bare 507 Insufficient Storage error without a specific `reason`.
+    pub fn insufficient_storage(message: impl std::fmt::Display) -> Self {
+        Self::new(ErrorKind::InsufficientStorage, message)
+    }
+
+    /// A 507 `storage_full` error naming the organization's storage ceiling in bytes.
+    pub fn storage_full(limit: u64) -> Self {
+        let mut error = Self::new(
+            ErrorKind::InsufficientStorage,
+            format_args!(
+                "storing the file would exceed the organization's storage limit of {limit} bytes"
+            ),
+        )
+        .with_reason(Reason::StorageFull);
+        error.more().limit = Some(limit);
+        error
+    }
+
+    /// A 460 Checksum Mismatch error for TUS v1.0.0 `Upload-Checksum` verification.
+    pub fn checksum_mismatch(message: impl std::fmt::Display) -> Self {
+        Self::new(ErrorKind::ChecksumMismatch, message)
+    }
+
+    /// A 429 error with `Retry-After` when concurrent large uploads hit the configured cap.
+    pub fn uploads_busy(retry_after_seconds: u64) -> Self {
+        let mut error = Self::new(
+            ErrorKind::RateLimited,
+            "too many concurrent large uploads; retry later",
+        )
+        .with_reason(Reason::UploadsBusy);
+        error.more().retry_after = Some(retry_after_seconds.max(1));
+        error
+    }
 }

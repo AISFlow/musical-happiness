@@ -1656,9 +1656,8 @@ async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
             updated_at: None,
             version: 1,
             created_by: ts.client.me().await.id,
-            search_text: String::new(),
             search_text_extracted: true,
-            search_text_truncated: false,
+            ..Default::default()
         })
         .await
         .expect("save legacy NFD record");

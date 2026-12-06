@@ -44,19 +44,35 @@ pub(crate) async fn remove_containers(
     let mut gone = Vec::with_capacity(containers.len());
     let mut files = Vec::new();
     let mut doomed = Vec::new();
+    let mut blob_refs = Vec::new();
+    let mut file_orgs = Vec::new();
     for row in &containers {
         gone.push(row.id(0)?);
         let of_container: StoredFiles = from_json(row, 1, "files")?;
         let org_id = org.map(|_| row.id(2)).transpose()?;
         for file in Vec::<FileRecord>::from(of_container) {
-            // Nothing else says where the file is once the board is gone.
-            doomed.push((file.path.clone(), org_id.clone()));
+            if let Some(blob_id) = &file.blob_id {
+                blob_refs.push((blob_id.clone(), org_id.clone()));
+            } else {
+                doomed.push((file.path.clone(), org_id.clone()));
+            }
+            file_orgs.push(org_id.clone());
             files.push(file);
         }
     }
     loose_objects::doom(scope, &doomed).await?;
     let gone_files: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
-    crate::file_versions::forget(scope, &gone_files).await?;
+    let fv_bytes = crate::file_versions::forget(scope, &gone_files).await?;
+    crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
+    let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
+        std::collections::BTreeMap::new();
+    for (file, org_id) in files.iter().zip(file_orgs) {
+        let bytes = fv_bytes.get(&file.id).copied().unwrap_or(file.size);
+        *freed_by_org.entry(org_id).or_default() += bytes;
+    }
+    for (org_id, bytes) in freed_by_org {
+        crate::storage_quota::adjust_used_bytes_in_tx(scope, org_id.as_deref(), -bytes).await?;
+    }
     told::forget_told_of(scope, Gone::Containers(&gone)).await?;
     Ok(Purged { records, files })
 }

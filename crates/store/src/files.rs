@@ -40,10 +40,10 @@ impl std::fmt::Debug for BlockAttachmentText {
     }
 }
 
-pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text, search_text_extracted, search_text_truncated";
+pub(crate) const FILE_COLUMNS: &str = "id, container_id, name, original_name, extension, size, path, created_at, version, created_by, updated_at, search_text, search_text_extracted, search_text_truncated, blob_id";
 
 /// How many columns [`FILE_COLUMNS`] names: the index of a column read after them.
-pub(crate) const FILE_COLUMN_COUNT: usize = 14;
+pub(crate) const FILE_COLUMN_COUNT: usize = 15;
 
 /// How many stored names one lookup of [`recorded_names`] binds.
 const NAME_LOOKUP_CHUNK: usize = 500;
@@ -172,32 +172,21 @@ impl Store {
     /// [`StoreError::Database`] if the board has a file of that stored name already.
     pub async fn save_file_record(&self, file: &FileRecord) -> Result<(), StoreError> {
         check_new_path(&file.path)?;
-        self.with_write_conn(async |scope| save_file_record(scope, file).await)
-            .await
+        self.transaction(async |scope| {
+            save_file_record(scope, file).await?;
+            crate::storage_quota::adjust_used_bytes_in_tx(scope, None, file.size).await
+        })
+        .await
     }
 
-    /// Returns the total bytes stored or held open for the handle's organization across
-    /// live `files`, archived `file_versions`, and open `uploads`.
+    /// Returns the total logical bytes stored or reserved for the handle's organization
+    /// from the O(1) `org_storage` counter (`used_bytes + reserved_bytes`).
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
-    /// [`StoreError::Database`] if the query fails.
+    /// Returns [`StoreError::NoOrganization`] if unscoped, or [`StoreError::Database`].
     pub async fn organization_storage_bytes(&self) -> Result<i64, StoreError> {
-        self.with_conn(async |scope| {
-            // The wall keeps the sums to the handle's organization; one it does not
-            // name is refused, not answered with nothing.
-            scope.org()?;
-            let sql = scope.sql(
-                "SELECT CAST(\
-                 COALESCE((SELECT SUM(size) FROM files), 0) + \
-                 COALESCE((SELECT SUM(size) FROM file_versions), 0) + \
-                 COALESCE((SELECT SUM(size) FROM uploads WHERE closed_at IS NULL), 0) \
-                 AS BIGINT)",
-            );
-            Ok(scope.first(sql).await?.unwrap_or(0))
-        })
-        .await
+        Ok(self.org_storage_counters().await?.total_bytes())
     }
 }
 
@@ -329,6 +318,7 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", &file.search_text)
         .push_bind(", ", extracted)
         .push_bind(", ", file.search_text_truncated)
+        .push_bind(", ", OptId(file.blob_id.as_deref().unwrap_or_default()))
         .push_bind(", ", Time(file.created_at))
         .push(")");
     scope
@@ -505,6 +495,7 @@ impl FromRow for FileRecord {
             search_text: row.text(11)?,
             search_text_extracted: row.bool(12)?,
             search_text_truncated: row.bool(13)?,
+            blob_id: row.opt_id(14)?,
         })
     }
 }
