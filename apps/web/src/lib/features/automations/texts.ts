@@ -1,12 +1,13 @@
 /**
- * What each kind of a rule's parts, of a run's end and of a dry run's verdict is
- * called, named one by one so that the build keeps only these messages.
+ * What each kind of a rule's parts, of a run's end and why, and of a dry run's
+ * verdict is called, named one by one so that the build keeps only these messages.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type {
   AutomationAction,
   AutomationCondition,
   AutomationRun,
+  AutomationRunReason,
   AutomationTrigger,
   DryRunVerdict,
 } from '$lib/state/board-automation-types.ts';
@@ -53,4 +54,14 @@ export const VERDICT_NAMES: Record<DryRunVerdict, () => string> = {
   conditionsUnmet: m.automation_verdict_conditionsUnmet,
   actionCap: m.automation_verdict_actionCap,
   completesRepeating: m.automation_verdict_completesRepeating,
+  cardRefused: m.automation_verdict_cardRefused,
+};
+
+export const REASON_NAMES: Record<AutomationRunReason, () => string> = {
+  ownerLostAccess: m.automation_reason_ownerLostAccess,
+  staleSettings: m.automation_reason_staleSettings,
+  actionCap: m.automation_reason_actionCap,
+  completesRepeating: m.automation_reason_completesRepeating,
+  cardRefused: m.automation_reason_cardRefused,
+  writeFailed: m.automation_reason_writeFailed,
 };

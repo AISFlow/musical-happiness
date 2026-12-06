@@ -106,6 +106,36 @@ describe('the list of rules', () => {
   });
 });
 
+it('says in the reader’s words why a run did nothing', async () => {
+  const runs = vi.fn<BoardAutomations['runs']>(() =>
+    Promise.resolve([
+      {
+        id: 'run-2',
+        automationId: 'rule-1',
+        cardId: 'card-1',
+        outcome: 'skipped',
+        reason: 'cardRefused',
+        effects: [],
+        createdAt: 2,
+      },
+      {
+        id: 'run-1',
+        automationId: 'rule-1',
+        cardId: 'card-1',
+        outcome: 'applied',
+        effects: [{ type: 'commented', text: 'Closed.' }],
+        createdAt: 1,
+      },
+    ]),
+  );
+  shown({ runs });
+  await fireEvent.click(await screen.findByTestId('automation-runs-open'));
+  const lines = await screen.findAllByRole('listitem');
+  expect(lines[0]?.textContent).toContain('The card could not take what it writes');
+  expect(lines[0]?.querySelector('[data-reason]')?.getAttribute('data-reason')).toBe('cardRefused');
+  expect(lines[1]?.querySelector('[data-reason]')).toBeNull();
+});
+
 describe('the builder', () => {
   it('sends the rule as it shows it, with the reader’s time zone', async () => {
     const create = vi.fn<BoardAutomations['create']>((_ws, boardId, settings) =>

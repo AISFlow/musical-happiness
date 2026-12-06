@@ -13,7 +13,7 @@
   } from '$lib/state/board-automation-types.ts';
 
   import { effectText, type Names } from './rule-draft.ts';
-  import { OUTCOME_NAMES } from './texts.ts';
+  import { OUTCOME_NAMES, REASON_NAMES } from './texts.ts';
 
   interface Props {
     calls: () => Promise<BoardAutomations>;
@@ -66,8 +66,10 @@
         {#each run.effects as effect, index (index)}
           <p class="min-w-0 break-words">{effectText(effect, names)}</p>
         {/each}
-        {#if run.detail}
-          <p class="min-w-0 break-words text-muted-foreground">{run.detail}</p>
+        {#if run.reason}
+          <p class="min-w-0 break-words text-muted-foreground" data-reason={run.reason}>
+            {REASON_NAMES[run.reason]()}
+          </p>
         {/if}
       </li>
     {/each}

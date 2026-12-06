@@ -75,14 +75,23 @@ export type AutomationEffect =
   | { type: 'commented'; text: string }
   | { type: 'notified'; userIds: string[] };
 
+/** Why a run of a rule did nothing: one of a closed set, which the reader's language names. */
+export type AutomationRunReason =
+  | 'ownerLostAccess'
+  | 'staleSettings'
+  | 'actionCap'
+  | 'completesRepeating'
+  | 'cardRefused'
+  | 'writeFailed';
+
 /** One run of a rule, as its log keeps it. */
 export interface AutomationRun {
   id: string;
   automationId: string;
   cardId: string;
   outcome: 'applied' | 'skipped' | 'paused';
-  /** Why it was skipped or paused; empty where it applied. */
-  detail: string;
+  /** Why it was skipped or paused; none where it applied. */
+  reason?: AutomationRunReason | null;
   effects: AutomationEffect[];
   createdAt: number;
 }
@@ -95,7 +104,8 @@ export type DryRunVerdict =
   | 'notTriggered'
   | 'conditionsUnmet'
   | 'actionCap'
-  | 'completesRepeating';
+  | 'completesRepeating'
+  | 'cardRefused';
 
 /** What a dry run answers of one rule. */
 export interface DryRunRule {
