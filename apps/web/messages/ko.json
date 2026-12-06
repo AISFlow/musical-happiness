@@ -3525,6 +3525,7 @@
   "org_webhooks_refused_failed": "바꾸지 못했습니다.",
   "org_webhooks_refused_invalid": "주소를 확인하고 받을 이벤트를 하나 이상 고르세요.",
   "org_webhooks_refused_redeliveries": "다시 보내기를 기다리는 전송이 이미 100건입니다. 그 전송이 나간 뒤에 다시 시도하세요.",
+  "org_webhooks_refused_test_pending": "이 엔드포인트의 다른 테스트가 아직 전송을 기다리고 있습니다. 그 테스트가 나간 뒤에 이 테스트를 다시 보내세요.",
   "today_trip_title": "여행",
   "today_trip_untitled": "제목 없는 여행",
   "today_trip_starts_in": "출발 D-{days}",

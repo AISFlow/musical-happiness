@@ -2,7 +2,8 @@
  * The log of a webhook endpoint (WebhookDeliveries.svelte), a page at a time:
  * "Older" is off on a page that is not full, a page past the first that holds
  * nothing says the log ends there, and a page read late is not shown. A
- * delivery asked for again past the organization's 100 says why it is not. The
+ * delivery asked for again past the organization's 100, or a test while another is
+ * still owed, says why it is not. The
  * memory backend pages the log as the server does.
  */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
@@ -109,6 +110,18 @@ describe('the log of a webhook endpoint', () => {
     await fireEvent.click(await screen.findByTestId('org-webhook-redeliver'));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'The organization already has 100 deliveries waiting to be sent again.',
+    );
+  });
+
+  it('says why a test is not asked for again while another is still owed', async () => {
+    const refused = new BackendError(409, { reason: 'webhook_test_pending' });
+    mount(
+      () => Promise.resolve([delivery(1)]),
+      vi.fn(() => Promise.reject(refused)),
+    );
+    await fireEvent.click(await screen.findByTestId('org-webhook-redeliver'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Another test of this endpoint is still waiting to be sent.',
     );
   });
 

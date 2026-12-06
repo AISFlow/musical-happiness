@@ -111,7 +111,8 @@ export interface OrgWebhooks {
   /** One page (from 0) of its log, the newest first. */
   deliveries(orgId: string, endpointId: string, page: number): Promise<WebhookDelivery[]>;
   /**
-   * Owes the endpoint the event again, with every attempt. 409 if it is off, 429
+   * Owes the endpoint the event again, with every attempt. 409 if it is off, or
+   * `webhook_test_pending` for a test while another is still owed; 429
    * `webhook_redeliveries_pending` while the organization has 100 owed again.
    */
   redeliver(orgId: string, endpointId: string, eventId: string): Promise<void>;

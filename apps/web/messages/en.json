@@ -3525,6 +3525,7 @@
   "org_webhooks_refused_failed": "The change could not be made.",
   "org_webhooks_refused_invalid": "Check the address and choose at least one event the endpoint may be told of.",
   "org_webhooks_refused_redeliveries": "The organization already has 100 deliveries waiting to be sent again. Try again once they have gone out.",
+  "org_webhooks_refused_test_pending": "Another test of this endpoint is still waiting to be sent. Deliver this one again once that one has gone out.",
   "today_trip_title": "Trips",
   "today_trip_untitled": "Untitled trip",
   "today_trip_starts_in": "Leaving in {days} days",
