@@ -139,6 +139,8 @@ impl Iterator for LigatureLetters {
 /// What `character` becomes in the text kept.
 fn kind(character: char) -> Kind {
     match character {
+        // Not `\r`: the reader writes `\n` for its line ends, and a `\r` in its text is a
+        // glyph a font maps to U+000D by identity (γ in TeX's math fonts), left out.
         '\n' | '\u{000B}' | '\u{000C}' | '\u{2028}' | '\u{2029}' => Kind::Newline,
         ' '
         | '\t'
@@ -192,6 +194,9 @@ mod tests {
     fn spaces_and_lines_are_kept_as_lines_and_paragraphs() {
         let raw = "  Abstract  \n\n\n  We  introduce\u{00A0}\u{3000}BERT. \r\n next line\n";
         assert_eq!(cleaned(raw), "Abstract\n\nWe introduce BERT.\nnext line");
+        // A glyph mapped to `\r` (arXiv 2106.11342, page 585: γ) is left out, not a line end.
+        let raw = "for some parameter \r > 0. Keeping";
+        assert_eq!(cleaned(raw), "for some parameter > 0. Keeping");
     }
 
     #[test]
