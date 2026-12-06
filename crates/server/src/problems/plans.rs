@@ -8,7 +8,10 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
         Reason::PlanLimit => {
             "Status 403. The organization's plan allows no more of what the request adds: \
              `capability` names which (`max_members`, `max_storage_bytes`, `max_file_bytes`, \
-             `max_api_tokens_per_member`, `can_require_sso`). Nothing was stored. The \
+             `max_api_tokens_per_member`, `can_require_sso`). Nothing was stored. A \
+             newcomer signing in through the organization's provider when it has all the \
+             members its plan allows comes back to the login page with \
+             `oidc_error=plan-limit`. The \
              organization's administrators see its plan and what it used with \
              `getOrgUsage`; the server's operator raises a plan. A server that bounds no \
              organization by a plan (`entitlements` off) never answers it."

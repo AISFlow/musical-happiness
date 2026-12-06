@@ -1,15 +1,21 @@
 //! The plans of the organizations over the API (`entitlements`): with them on, what an
 //! organization's plan does not let it have is refused with 403 `plan_limit` naming the
 //! capability, and a form past its month's cards with 429 `form_quota`, which names
-//! nothing of the plan; with them off nothing is. Its administrators read what it used;
+//! nothing of the plan, and its workspaces' mail past the month's is held unsent; with them
+//! off nothing is. Its administrators read what it used;
 //! an operator sets its plan, with a reason, and the server checks the new plan at once.
+
+use std::time::Duration;
 
 use fvoci_model::{ContainerVisibility, UserWorkspace};
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
 
-use crate::common::{ApiResponse, Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{
+    ApiResponse, Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
+};
+use crate::fake_smtp::FakeSmtp;
 use crate::oidc::org_of;
 
 /// Bounds the organizations by their plans.
@@ -348,6 +354,9 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
         .await
         .check_bad_request();
     grant(&operator, &own, &alpha).await.check_not_found();
+    // An organization there is none of answers the same, and is recorded refused.
+    let none = fvoci_model::new_id();
+    grant(&operator, &none, &alpha).await.check_not_found();
     operator
         .get(&format!("/operator/orgs/{own}/entitlements"))
         .await
@@ -385,7 +394,72 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
         grants.contains(&(&json!("succeeded"), &json!("Alpha early adopter"))),
         "{audit}"
     );
-    assert_eq!(grants.len(), 4, "the refused ones too: {audit}");
+    assert_eq!(grants.len(), 5, "the refused ones too: {audit}");
+
+    ts.teardown().await;
+}
+
+/// Past its month's workspace mail, an organization's invitation is held: written
+/// `over_quota`, never sent and counted nowhere. A cap of none holds the first.
+#[tokio::test]
+async fn past_its_months_mail_an_organizations_invitation_is_held_unsent() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::native()
+        .smtp(smtp.settings())
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
+    let root = workspaces
+        .iter()
+        .find(|workspace| workspace.id == ROOT_WORKSPACE_ID)
+        .expect("user1 is in the root workspace");
+    assert_eq!(root.org_id, org_of(&ts).await, "the plan set is the root's");
+    set_plan(&ts, "workspace_mail_per_month", "0").await;
+    let board = ts
+        .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let links = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let link: Value = ts
+        .client
+        .post(
+            &links,
+            &json!({"role": "guest", "containerId": board.id, "containerRole": "viewer"}),
+        )
+        .await
+        .created_json();
+    ts.client
+        .post(
+            &format!("{links}/mail"),
+            &json!({"token": link["token"], "recipients": ["held@example.test"]}),
+        )
+        .await
+        .check_no_content();
+
+    assert!(ts.app.finish_background(Duration::from_secs(10)).await);
+    let outbox = ts
+        .app
+        .store()
+        .texts_unchecked("SELECT kind || ' ' || coalesce(outcome, 'waits') FROM mail_outbox")
+        .await
+        .expect("the outbox is read");
+    assert_eq!(outbox, ["invitation over_quota"]);
+    assert!(smtp.messages().await.is_empty(), "nothing was sent");
+    let usage: Value = ts
+        .client
+        .get(&format!("/org/{}/usage", root.org_id))
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            &usage["usage"]["workspaceMail"],
+            &usage["entitlements"]["workspaceMailPerMonth"]
+        ),
+        (&json!(0), &json!(0)),
+        "{usage}"
+    );
 
     ts.teardown().await;
 }

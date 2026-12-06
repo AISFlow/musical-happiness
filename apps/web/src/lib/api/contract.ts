@@ -42,8 +42,8 @@ export interface paths {
          *     (`oidc_state_invalid` as `oidc-state-invalid`): `oidc_state_invalid`, `oidc_denied`,
          *     `oidc_token_refused`, `oidc_token_invalid`, `oidc_email_missing`,
          *     `oidc_email_unverified`, `oidc_email_taken`, `oidc_join_closed`,
-         *     `oidc_identity_taken`, `oidc_email_mismatch`, `oidc_carry_over_refused` or
-         *     `oidc_unavailable`.
+         *     `oidc_identity_taken`, `oidc_email_mismatch`, `oidc_carry_over_refused`,
+         *     `oidc_unavailable` or `plan_limit` (a newcomer the organization's plan has no room for).
          *
          *     While the organization keeps the provider it moved away from (`former` of its
          *     provider), a sign-in that vouches for somebody who has no account makes none: what
