@@ -102,7 +102,7 @@ pub(crate) fn expand_units(units: Vec<Unit>, part: Part) -> Vec<Unit> {
 
 /// Built-in CI weight hint for a single `unit` when no recorded time applies to it.
 fn default_unit_weight(unit: &Unit) -> f64 {
-    if !unit.flags.is_empty() || (!unit.filter.is_empty() && unit.slice.is_none()) {
+    if unit.flags == ["--ignored"] || (!unit.filter.is_empty() && unit.slice.is_none()) {
         DEFAULT_OTHER_SECONDS
     } else if unit.slice.is_some() {
         DEFAULT_API_SUBUNIT_SECONDS
@@ -664,6 +664,45 @@ mod tests {
             expand_units(single.clone(), part("1/1")),
             single,
             "1/1 does not split api"
+        );
+    }
+
+    /// `libs` on PostgreSQL runs every test (`--include-ignored`) and weighs as `libs`,
+    /// so that how the names of the integration targets sort never moves it off the part
+    /// that saves the cache of the tests; only a subset of `--ignored` tests weighs as a
+    /// small unit.
+    #[test]
+    fn libs_with_its_ignored_tests_weighs_as_libs_and_an_ignored_subset_as_a_small_unit() {
+        let libs = Unit {
+            name: units::LIBS.to_owned(),
+            targets: vec!["--lib".to_owned(), "--bins".to_owned()],
+            flags: Vec::new(),
+            filter: Vec::new(),
+            slice: None,
+            expected_tests: None,
+            services: Services::Postgres,
+        }
+        .with_database_unit_tests();
+        assert_eq!(
+            libs.flags,
+            ["--include-ignored"],
+            "libs on PostgreSQL runs all"
+        );
+        assert_eq!(
+            default_unit_weight(&libs),
+            DEFAULT_MEDIUM_SECONDS,
+            "libs with its ignored tests weighs as libs"
+        );
+        let subset = Unit::of_ignored(
+            "api",
+            &["--test", "api"],
+            &["with_s3"],
+            Services::PostgresS3,
+        );
+        assert_eq!(
+            default_unit_weight(&subset),
+            DEFAULT_OTHER_SECONDS,
+            "a subset of --ignored tests weighs as a small unit"
         );
     }
 

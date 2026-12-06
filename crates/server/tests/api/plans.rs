@@ -470,7 +470,18 @@ fn the_contract_lets_a_grant_leave_out_any_override() {
     let contract: Value =
         serde_json::from_str(include_str!("../../../../contracts/openapi.json")).expect("JSON");
     let schemas = &contract["components"]["schemas"];
-    let mut overrides = &schemas["EntitlementGrantRequest"]["properties"]["overrides"];
+    let raw = &schemas["EntitlementGrantRequest"]["properties"]["overrides"];
+    if let Some(branches) = raw["allOf"].as_array() {
+        for branch in branches {
+            assert_ne!(
+                branch.get("additionalProperties"),
+                Some(&json!(true)),
+                "{raw}"
+            );
+        }
+    }
+    assert_ne!(raw.get("additionalProperties"), Some(&json!(true)), "{raw}");
+    let mut overrides = raw;
     if let Some(first) = overrides["allOf"].get(0) {
         overrides = first;
     }
@@ -483,6 +494,11 @@ fn the_contract_lets_a_grant_leave_out_any_override() {
         "{overrides}"
     );
     assert_eq!(overrides.get("required"), None, "{overrides}");
+    assert_eq!(
+        overrides.get("additionalProperties"),
+        Some(&json!(false)),
+        "{overrides}"
+    );
 }
 
 /// An operator sets a plan with a reason, which is recorded, and the server checks the
@@ -642,6 +658,148 @@ async fn past_its_months_mail_an_organizations_invitation_is_held_unsent() {
         ),
         (&json!(0), &json!(0)),
         "{usage}"
+    );
+
+    ts.teardown().await;
+}
+
+/// Concurrent uploads stay within the plan's storage cap: at most as many succeed as
+/// fit in the remaining bytes, and stored bytes never exceed the cap.
+#[tokio::test]
+async fn concurrent_uploads_stay_within_the_plans_storage_cap() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    set_plan(&ts, "max_storage_bytes", "10").await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        let client = ts.client.clone();
+        let board_id = board.id.clone();
+        tasks.spawn(async move { upload(&client, &board_id, 2).await });
+    }
+    let mut created = 0_u64;
+    let mut refused = 0_u64;
+    while let Some(result) = tasks.join_next().await {
+        let response = result.expect("upload task completed");
+        if response.status == reqwest::StatusCode::CREATED {
+            created += 1;
+        } else {
+            check_plan_limit(&response, "max_storage_bytes");
+            refused += 1;
+        }
+    }
+
+    let usage: Value = ts
+        .client
+        .get(&format!("/org/{org_id}/usage"))
+        .await
+        .ok_json();
+    let stored = usage["usage"]["storageBytes"]
+        .as_u64()
+        .expect("storageBytes");
+    assert!(
+        created <= 5 && created > 0,
+        "created={created} refused={refused} stored={stored}"
+    );
+    assert_eq!(created + refused, 12);
+    assert!(
+        stored <= 10,
+        "stored={stored} exceeded cap 10 (created={created})"
+    );
+    assert_eq!(stored, created * 2);
+
+    ts.teardown().await;
+}
+
+/// Concurrent file-version restores across files stay within the plan's storage cap.
+#[tokio::test]
+async fn concurrent_file_version_restores_stay_within_the_plans_storage_cap() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    let mut file_ids = Vec::with_capacity(12);
+    for _ in 0..12 {
+        let first: Value = upload(&ts.client, &board.id, 2).await.created_json();
+        let file_id = first["fileId"].as_str().expect("fileId").to_owned();
+        let second: Value = upload(&ts.client, &board.id, 1).await.created_json();
+        let next_id = second["fileId"].as_str().expect("fileId").to_owned();
+        ts.client
+            .post(
+                &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+                &json!({"baseVersion": 1, "fileId": next_id}),
+            )
+            .await
+            .check_created();
+        file_ids.push(file_id);
+    }
+
+    let before: Value = ts
+        .client
+        .get(&format!("/org/{org_id}/usage"))
+        .await
+        .ok_json();
+    let base_bytes = before["usage"]["storageBytes"]
+        .as_u64()
+        .expect("storageBytes");
+    let cap = base_bytes + 10;
+    let op = operator(&ts, &ts.client).await;
+    grant(
+        &op,
+        &org_id,
+        &json!({"overrides": {"maxStorageBytes": cap}, "reason": "tight cap for restore race"}),
+    )
+    .await
+    .check_ok();
+
+    let mut tasks = tokio::task::JoinSet::new();
+    for file_id in file_ids {
+        let client = op.clone();
+        let path = format!(
+            "{TEST_WS}/containers/{}/files/{file_id}/versions/1/restore",
+            board.id
+        );
+        tasks.spawn(async move { client.post(&path, &json!({"baseVersion": 2})).await });
+    }
+    let mut restored = 0_usize;
+    let mut refused = 0_usize;
+    while let Some(result) = tasks.join_next().await {
+        let response = result.expect("restore task completed");
+        if response.status == reqwest::StatusCode::OK {
+            restored += 1;
+        } else {
+            check_plan_limit(&response, "max_storage_bytes");
+            refused += 1;
+        }
+    }
+
+    let after: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    let stored = after["usage"]["storageBytes"]
+        .as_u64()
+        .expect("storageBytes");
+    assert!(
+        restored <= 5 && restored > 0,
+        "restored={restored} refused={refused} stored={stored} cap={cap}"
+    );
+    assert_eq!(restored + refused, 12);
+    assert!(
+        stored <= cap,
+        "stored={stored} exceeded cap {cap} (restored={restored})"
     );
 
     ts.teardown().await;

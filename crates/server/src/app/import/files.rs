@@ -16,6 +16,7 @@ use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
 use crate::app::files::{StoredTextExtraction, extract_captured_upload};
 use crate::app::loose_objects::WrittenPlace;
+use crate::app::plans::StorageTurn;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
 use crate::file_text::CaptureReader;
@@ -38,6 +39,9 @@ pub(super) struct StagedFiles {
     dir: Option<Doomed>,
     written: Vec<WrittenPlace>,
     bytes: u64,
+    /// Per-organization storage turn held from the first staged file until the import
+    /// commits or is given up.
+    turn: Option<StorageTurn>,
 }
 
 impl StagedFiles {
@@ -48,6 +52,7 @@ impl StagedFiles {
             dir: None,
             written: Vec::new(),
             bytes: 0,
+            turn: None,
         }
     }
 
@@ -110,13 +115,18 @@ impl StagedFiles {
         let size = written.size();
         self.written.push(written);
         self.bytes = self.bytes.saturating_add(size);
-        self.app.check_org_storage_room(self.bytes).await?;
+        if self.turn.is_none() {
+            self.turn = Some(self.app.lock_org_storage_room(self.bytes).await?);
+        } else {
+            self.app.check_org_storage_room(self.bytes).await?;
+        }
         let extraction = extract_captured_upload(capture.into_captured()).await;
         Ok(StoredStagedFile { size, extraction })
     }
 
     /// Takes back every file written: the import is given up.
     pub(super) async fn give_up(self) {
+        drop(self.turn);
         for place in self.written {
             place.give_up().await;
         }
@@ -131,6 +141,7 @@ impl StagedFiles {
         for place in self.written {
             place.settled_in_transaction();
         }
+        drop(self.turn);
         if let Some(dir) = self.dir {
             dir.remove().await;
         }

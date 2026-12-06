@@ -165,6 +165,25 @@ repo workflow
 merge_change .github/workflows/ci.yml=x
 expect_plan "the workflow skips nothing" "" EVENT=pull_request
 
+repo review-settings
+merge_change .coderabbit.yaml=x
+expect_plan "the review bot's settings alone skip every job but the check" \
+  '"rust-postgres","rust-postgres-versions","web-build","web-check","web-e2e","web-e2e-apple","web-e2e-live","web-storybook","web-unit"' \
+  EVENT=pull_request
+
+repo review-settings-and-web
+merge_change .coderabbit.yaml=x apps/web/src/app.ts=two
+expect_plan "the review bot's settings count on neither side" "$RUST" EVENT=pull_request
+
+repo review-settings-and-root
+merge_change .coderabbit.yaml=x deny.toml=x
+expect_plan "the review bot's settings with a file of the root skip nothing" "" \
+  EVENT=pull_request
+
+repo review-settings-elsewhere
+merge_change apps/web/.coderabbit.yaml=x crates/model/src/lib.rs=two
+expect_plan "a file of that name elsewhere is read like any other" "" EVENT=pull_request
+
 repo moved
 git checkout --quiet -b moved
 git mv apps/web/src/app.ts crates/model/src/app.rs

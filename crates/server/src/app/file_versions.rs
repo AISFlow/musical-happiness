@@ -352,7 +352,11 @@ impl App {
             return Ok(described(source.clone()));
         }
         let size = u64::try_from(source.size).unwrap_or(0);
-        self.check_org_storage_room(size).await?;
+        // `organization_storage_bytes` sums both `files.size` and `file_versions.size`, so
+        // restoring a larger older version grows the total by its size plus the head delta.
+        let added = size
+            .saturating_add(u64::try_from(source.size.saturating_sub(current.size)).unwrap_or(0));
+        let storage_turn = self.lock_org_storage_room(added).await?;
         let path = self.new_version_place(container_id).await?;
         let written = self
             .mark_place(&path)
@@ -380,6 +384,7 @@ impl App {
             .store()
             .restore_file_version(container_id, file_id, base, copy)
             .await;
+        drop(storage_turn);
         match restored {
             Ok(VersionRestored::Written(kept)) => {
                 written.settled_in_transaction();

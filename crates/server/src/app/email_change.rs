@@ -370,11 +370,11 @@ impl App {
 
     /// Writes the message `mail` of the link that confirms a change of address as its
     /// attempt comes, with a new link that ends the link of an attempt before; withdrawn
-    /// once the account waits for another address, or for none, or a newer message of
-    /// its link was queued (a retry of this one ends no link mailed after it), and while
-    /// somebody has the address: the account goes on waiting, and as the attempt took
-    /// its turn of the pace, the mail anybody gets afterwards, and when, tells nothing
-    /// either.
+    /// once the account waits for another address, or for none, or a message queued
+    /// after this one made the link (a stale attempt ends no link mailed after it), and
+    /// while somebody has the address: the account goes on waiting, and as the attempt
+    /// took its turn of the pace, the mail anybody gets afterwards, and when, tells
+    /// nothing either.
     pub(super) async fn write_email_change(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<InLanguage>(&mail.payload) else {
             return Ok(Written::Unreadable);

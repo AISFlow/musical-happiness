@@ -440,6 +440,7 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("OperatorReasonRequest", Members::Only(&["reason"])),
     ("OperatorOrgEntitlements", Members::All),
     ("EntitlementOverrides", Members::All),
+    ("EntitlementGrantOverrides", Members::Only(&[])),
     ("EntitlementsView", Members::All),
     ("OrgUsage", Members::All),
     ("UsageMeters", Members::All),

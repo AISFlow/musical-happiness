@@ -128,6 +128,24 @@ pub struct OrgUsage {
     pub resets_at: i64,
 }
 
+/// OpenAPI schema for [`EntitlementGrantRequest::overrides`]: identical to
+/// [`EntitlementOverrides`], registered separately so request callers may omit any
+/// capability while response `EntitlementOverrides` keeps every field required.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct EntitlementGrantOverrides;
+
+impl utoipa::PartialSchema for EntitlementGrantOverrides {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
+        <EntitlementOverrides as utoipa::PartialSchema>::schema()
+    }
+}
+
+impl utoipa::ToSchema for EntitlementGrantOverrides {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("EntitlementGrantOverrides")
+    }
+}
+
 /// What an operator sets of an organization's plan
 /// (`PUT /api/v1/operator/orgs/{orgId}/entitlements`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -138,10 +156,8 @@ pub struct EntitlementGrantRequest {
     /// Whether the organization is on TEAM as an early adopter of the alpha: TEAM is
     /// set with it, and no other tier may be.
     pub alpha_early_adopter: bool,
-    /// The overrides, all of them: one left out is taken away. Written in place
-    /// (`inline`), where each may be left out; an answer's `EntitlementOverrides` has
-    /// every one.
-    #[schema(inline)]
+    /// The overrides, all of them: one left out is taken away.
+    #[schema(value_type = EntitlementGrantOverrides)]
     pub overrides: EntitlementOverrides,
     /// Why, recorded in `operator_audit_log` (1-500 chars).
     pub reason: String,

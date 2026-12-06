@@ -119,6 +119,7 @@ impl App {
                 shared_reads: SharedReads::default(),
                 form_submissions: FormSubmissions::default(),
                 plans: super::plans::PlanCache::default(),
+                storage_turns: super::plans::StorageTurns::default(),
                 request_wall,
                 file_leases: file_leases::FileLeases::default(),
                 search,

@@ -20,6 +20,7 @@ import {
 } from '../state/backend.ts';
 
 import type { paths } from './contract.ts';
+import { untilStaying } from './leaving.ts';
 
 /** The paths of the contract, as they are written there. */
 export type ApiPath = keyof paths;
@@ -118,6 +119,11 @@ export interface RequestOptions {
   /** Sent even as the page goes (a small request: the browser takes 64 KiB of them at once). */
   keepalive?: boolean;
   /**
+   * Changes nothing, though not a GET (what it asks for goes in a body): while the
+   * page may be going, it waits as a GET does (`leaving.ts`).
+   */
+  reads?: boolean;
+  /**
    * How the browser's own cache takes part (`fetch`'s `cache`). A request
    * that carries `If-None-Match` is answered `304` as a success: the caller
    * asked for it and holds what it stands for.
@@ -163,6 +169,37 @@ function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal): Promise
       },
     );
   });
+}
+
+/**
+ * Starts a read once the page stays where it is: one asked for while the page
+ * is on its way to another (`leaving.ts`) waits until it stays after all, or
+ * is never sent; given up meanwhile, it rejects with `signal`'s reason as it
+ * was given, as `fetch` does.
+ */
+function whenStaying(
+  send: () => Promise<Response>,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const staying = untilStaying();
+  if (!staying) return send();
+  if (!signal) return staying.then(send);
+  return new Promise<void>((resolve, reject) => {
+    const giveUp = (): void => {
+      // The reason the caller gave, whatever it is: a string, an object, an error.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      reject(signal.reason);
+    };
+    if (signal.aborted) {
+      giveUp();
+      return;
+    }
+    signal.addEventListener('abort', giveUp, { once: true });
+    void staying.then(() => {
+      signal.removeEventListener('abort', giveUp);
+      resolve();
+    });
+  }).then(send);
 }
 
 /** Talks to one server: the one the page came from, under the path the app is served at. */
@@ -295,7 +332,7 @@ export class Http {
   ): Promise<Blob> {
     const address = this.url(path, params, query);
     const response = await this.#send(
-      () => fetch(address, { credentials: this.#credentials, signal }),
+      () => whenStaying(() => fetch(address, { credentials: this.#credentials, signal }), signal),
       `GET ${path}: no answer`,
       { signal, rethrowAbort: false },
     );
@@ -330,17 +367,21 @@ export class Http {
       body = JSON.stringify(options.json);
     }
     const address = this.url(path, params, options.query);
+    const send = () =>
+      fetch(address, {
+        method,
+        headers,
+        body,
+        credentials: this.#credentials,
+        signal: options.signal,
+        keepalive: options.keepalive,
+        ...(options.cache === undefined ? {} : { cache: options.cache }),
+      });
+    // A change goes at once, as one sent as the page goes (`keepalive`) does: held
+    // back, it would be lost to a page that goes.
+    const read = (method === 'GET' || options.reads === true) && options.keepalive !== true;
     return this.#send(
-      () =>
-        fetch(address, {
-          method,
-          headers,
-          body,
-          credentials: this.#credentials,
-          signal: options.signal,
-          keepalive: options.keepalive,
-          ...(options.cache === undefined ? {} : { cache: options.cache }),
-        }),
+      () => (read ? whenStaying(send, options.signal) : send()),
       `${method} ${path}: no answer`,
       {
         rotates: options.rotates,

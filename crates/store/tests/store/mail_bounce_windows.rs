@@ -130,8 +130,8 @@ async fn ended_window(test: &common::TestStore, digest: &str) {
 }
 
 /// An event holds the window of `a` and is about to change that of `c`, while the prune
-/// deletes every ended window, `c` before `a` in the table: the prune passes over `a`,
-/// which the next prune takes, and the event goes on.
+/// deletes every ended window, `c` before `a` in the table: the prune passes over `a`
+/// without waiting for it, which the next prune takes, and the event goes on.
 #[tokio::test]
 async fn a_prune_passes_over_the_windows_an_event_holds() {
     let test = common::setup().await;
@@ -148,10 +148,13 @@ async fn a_prune_passes_over_the_windows_an_event_holds() {
             .await
             .expect("the event's statement");
     }
-    let store: fvoci_store::Store = (*test).clone();
-    let prune = tokio::spawn(async move { store.prune_mail_events(1, 1).await });
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    // The event goes on to the other window while the prune runs.
+    // The prune ends while the event holds `a`: one that waited for it would not.
+    let pruned = tokio::time::timeout(Duration::from_secs(10), test.prune_mail_events(1, 1))
+        .await
+        .expect("the prune ends while the event holds a window")
+        .expect("the prune runs");
+    assert_eq!(pruned, 1, "the window the event held is passed over");
+    // The event goes on to the window the prune deleted.
     for statement in [
         format!("UPDATE mail_soft_bounces SET bounce_count = 2 WHERE address_digest = '{c}'"),
         "COMMIT".to_owned(),
@@ -161,12 +164,6 @@ async fn a_prune_passes_over_the_windows_an_event_holds() {
             .await
             .expect("the event goes on");
     }
-    let pruned = tokio::time::timeout(Duration::from_secs(10), prune)
-        .await
-        .expect("the prune ends")
-        .expect("the prune's task")
-        .expect("the prune runs");
-    assert_eq!(pruned, 1, "the window the event held is passed over");
     assert_eq!(
         test.prune_mail_events(1, 1).await.expect("the prune runs"),
         1

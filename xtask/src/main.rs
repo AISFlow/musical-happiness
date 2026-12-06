@@ -30,6 +30,7 @@ mod lengths;
 mod locks;
 mod migrations;
 mod names;
+mod notices;
 mod openapi;
 mod production;
 mod steps;

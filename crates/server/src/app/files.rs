@@ -157,18 +157,6 @@ impl App {
         self.save_file_by(reader, container_id, filename, "").await
     }
 
-    /// Verifies that storing `added_bytes` more in this handle's organization stays
-    /// within its storage limit ([`App::file_limits`]).
-    pub(crate) async fn check_org_storage_room(&self, added_bytes: u64) -> Result<(), AppError> {
-        let limits = self.file_limits().await?;
-        let current = self.store().organization_storage_bytes().await?;
-        let added = i64::try_from(added_bytes).unwrap_or(i64::MAX);
-        if current.saturating_add(added) > limits.max_storage_bytes {
-            return Err(limits.storage_refused());
-        }
-        Ok(())
-    }
-
     /// Stores an uploaded file for a board and returns the name it is stored under,
     /// which is what blocks refer to it by. `user_id` is who uploads it, who its first
     /// version is by; empty where nobody is known to.
@@ -203,14 +191,17 @@ impl App {
             .write(&mut capture)
             .await?;
         let size = written.size();
-        if let Err(error) = self.check_org_storage_room(size).await {
-            written.give_up().await;
-            return Err(error);
-        }
         let extraction = extract_captured_upload(capture.into_captured()).await;
+        let turn = match self.lock_org_storage_room(size).await {
+            Ok(turn) => turn,
+            Err(error) => {
+                written.give_up().await;
+                return Err(error);
+            }
+        };
         let mut record = file_record(container_id, place, size, user_id);
         apply_text_extraction(&mut record, extraction);
-        written.record(&record).await?;
+        written.holding(turn).record(&record).await?;
         Ok(record.stored_name)
     }
 
@@ -249,7 +240,7 @@ impl App {
                 sources.push((file_id.to_owned(), source));
             }
         }
-        self.check_org_storage_room(total_bytes).await?;
+        let mut storage_turn = Some(self.lock_org_storage_room(total_bytes).await?);
 
         let mut file_map = HashMap::with_capacity(sources.len());
         let mut records = Vec::with_capacity(sources.len());
@@ -287,6 +278,10 @@ impl App {
             let size = u64::try_from(source.size).unwrap_or(0);
             match marked.copy_from(&source.path, size).await {
                 Ok(written) => {
+                    let written = match storage_turn.take() {
+                        Some(turn) => written.holding(turn),
+                        None => written,
+                    };
                     file_map.insert(old_stored_name, copy.stored_name.clone());
                     records.push(copy);
                     written_places.push(written);

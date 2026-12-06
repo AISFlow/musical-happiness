@@ -14,7 +14,7 @@
 #   no secret but the run's own token, which can only read;
 # - every action is pinned to a commit, the tools the workflow downloads itself to a
 #   SHA-256, and Playwright's and the test containers' images to multi-architecture
-#   digests (xtask/src/containers.rs, .github/scripts/test-services.sh). Playwright's
+#   digests (xtask/src/containers/images.rs, .github/scripts/test-services.sh). Playwright's
 #   server (from npm, in that image) and browsers are fetched by their version;
 # - no text from outside (titles, branch names, messages) reaches a shell, and the
 #   names of the changed files are read as data, never printed;
@@ -200,7 +200,7 @@ jobs:
         uses: $/.github/actions/rust
         with:
           cache: workspace-tests
-      # Each start says which server runs, and fails unless it is of that major.
+      # Each start checks the image (index, major, `vector`, Debian, collation, machine).
       - id: postgres17
         name: Start PostgreSQL 17
         run: .github/scripts/test-services.sh postgres-17

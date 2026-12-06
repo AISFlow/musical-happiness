@@ -14,13 +14,14 @@
 //! which [`PLAN_KEPT`] bounds.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
     Capability, Ceilings, EntitlementMode, Entitlements, Limit, OrgUsage, PeriodYm, UsageMeters,
 };
+use tokio::sync::OwnedMutexGuard;
 
 use super::App;
 use crate::auth::now_millis;
@@ -77,6 +78,112 @@ impl PlanCache {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.epoch.fetch_add(1, Ordering::AcqRel);
         kept.clear();
+    }
+}
+
+/// Per-organization serialization turns for storage-cap check-then-record writes.
+///
+/// One server serves a database (`docs/configuration.md`): holding a turn from the final
+/// room check until the file record commits keeps concurrent uploads, restores, copies
+/// and imports within the organization's storage limit. An entry stays in the map only
+/// while a task holds or waits for that organization's turn.
+#[derive(Debug, Default)]
+pub(crate) struct StorageTurns(Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+
+impl StorageTurns {
+    /// Waits for `org_id`'s storage write turn and returns an owned guard that removes
+    /// the map entry when no other waiter remains.
+    pub(crate) async fn take(&self, org_id: String) -> StorageTurn {
+        let mutex = {
+            let mut turns = self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Arc::clone(turns.entry(org_id.clone()).or_default())
+        };
+        let guard = {
+            let mut pending = PendingStorageTurn {
+                turns: &self.0,
+                org_id: &org_id,
+                mutex: Some(Arc::clone(&mutex)),
+            };
+            let guard = mutex.lock_owned().await;
+            pending.mutex = None;
+            guard
+        };
+        StorageTurn {
+            held: Some(HeldStorageTurn {
+                turns: Arc::clone(&self.0),
+                org_id,
+                guard,
+            }),
+        }
+    }
+}
+
+/// Owned guard for one organization's storage write turn.
+#[derive(Debug)]
+#[must_use = "hold the storage turn until the file record commits"]
+pub(crate) struct StorageTurn {
+    held: Option<HeldStorageTurn>,
+}
+
+impl StorageTurn {
+    /// A no-op turn for handles not scoped to an organization.
+    fn empty() -> Self {
+        Self { held: None }
+    }
+}
+
+impl Drop for StorageTurn {
+    fn drop(&mut self) {
+        let Some(HeldStorageTurn {
+            turns,
+            org_id,
+            guard,
+        }) = self.held.take()
+        else {
+            return;
+        };
+        let mut map = turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // The map's and this guard's: nobody else holds or waits for the turn while the
+        // map is locked.
+        if Arc::strong_count(OwnedMutexGuard::mutex(&guard)) == 2 {
+            map.remove(&org_id);
+        }
+        drop(guard);
+    }
+}
+
+#[derive(Debug)]
+struct HeldStorageTurn {
+    turns: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    org_id: String,
+    guard: OwnedMutexGuard<()>,
+}
+
+/// Removes an organization's turn entry if a waiting task is cancelled before acquiring.
+struct PendingStorageTurn<'a> {
+    turns: &'a Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    org_id: &'a str,
+    mutex: Option<Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl Drop for PendingStorageTurn<'_> {
+    fn drop(&mut self) {
+        let Some(mutex) = self.mutex.take() else {
+            return;
+        };
+        let mut turns = self
+            .turns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if Arc::strong_count(&mutex) == 2 {
+            turns.remove(self.org_id);
+        }
+        drop(mutex);
     }
 }
 
@@ -197,6 +304,33 @@ impl App {
             max_storage_bytes,
             storage_set_by,
         })
+    }
+
+    /// Verifies that storing `added_bytes` more in this handle's organization stays
+    /// within its storage limit ([`App::file_limits`]) without taking a turn.
+    pub(crate) async fn check_org_storage_room(&self, added_bytes: u64) -> Result<(), AppError> {
+        let limits = self.file_limits().await?;
+        let current = self.store().organization_storage_bytes().await?;
+        let added = i64::try_from(added_bytes).unwrap_or(i64::MAX);
+        if current.saturating_add(added) > limits.max_storage_bytes {
+            return Err(limits.storage_refused());
+        }
+        Ok(())
+    }
+
+    /// Takes this handle's organization storage turn and verifies `added_bytes` stays
+    /// within [`App::file_limits`]; callers keep the returned [`StorageTurn`] until the
+    /// file record commits.
+    pub(crate) async fn lock_org_storage_room(
+        &self,
+        added_bytes: u64,
+    ) -> Result<StorageTurn, AppError> {
+        let turn = match self.store().tenant().org_id() {
+            Some(org_id) => self.inner.storage_turns.take(org_id).await,
+            None => StorageTurn::empty(),
+        };
+        self.check_org_storage_room(added_bytes).await?;
+        Ok(turn)
     }
 
     /// The plan of the handle's organization, read anew, and what it used of it: for

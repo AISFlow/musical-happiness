@@ -123,9 +123,9 @@ impl Store {
     /// `now`, under the digest `digest`, for its confirmation message `mail` as its
     /// attempt comes: the link it had before confirms nothing any more. Returns the name
     /// the registration holds if it did; none for a registration that is gone or ended,
-    /// and none once a newer message of its link was queued, whose link stands (a stale
-    /// retry ends no link mailed after it). The link is replaced only if it is still the
-    /// one read with that answer: a newer message's that came between is not.
+    /// and none once a message queued after `mail` made the link, which stands: a stale
+    /// attempt ends no link mailed after it. An older message's link the newer one's
+    /// attempt replaces in turn, so each asking is mailed.
     ///
     /// # Errors
     ///
@@ -138,20 +138,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<String>, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut read = scope.sql("SELECT token_hash, ");
-            mail_outbox::push_newer_queued(&mut read, mail);
-            read.push_bind(" FROM signups WHERE id = ", Id(signup_id));
-            let Some(row) = scope.fetch_optional(read).await? else {
-                return Ok(None);
-            };
-            if row.bool(1)? {
-                return Ok(None);
-            }
-            let mut sql = renewal(scope, signup_id, digest, now);
-            match row.opt_text(0)? {
-                Some(held) => sql.push_bind(" AND token_hash = ", held),
-                None => sql.push(" AND token_hash IS NULL"),
-            };
+            let mut sql = renewal(scope, signup_id, digest, now, Some(mail));
             sql.push(" RETURNING username");
             scope.first(sql).await
         })
@@ -172,7 +159,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<String>, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut sql = renewal(scope, signup_id, digest, now);
+            let mut sql = renewal(scope, signup_id, digest, now, None);
             sql.push(" RETURNING username");
             scope.first(sql).await
         })
@@ -872,14 +859,25 @@ async fn give_back_use(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), Sto
 
 /// The statement that gives the registration `signup_id` the link under `digest` for
 /// a day from `now`, while it has not ended; its condition goes on.
-fn renewal(scope: &Scope<'_>, signup_id: &str, digest: &str, now: i64) -> Sql {
+fn renewal(
+    scope: &Scope<'_>,
+    signup_id: &str,
+    digest: &str,
+    now: i64,
+    mail: Option<&ClaimedMail>,
+) -> Sql {
     let mut sql = scope.sql("UPDATE signups SET token_hash = ");
-    sql.bind(digest)
-        .push_bind(
-            ", token_expires_at = ",
-            Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
-        )
-        .push_bind(" WHERE id = ", Id(signup_id))
+    sql.bind(digest).push_bind(
+        ", token_expires_at = ",
+        Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
+    );
+    if let Some(mail) = mail {
+        mail_outbox::push_link_maker(&mut sql, mail);
+    }
+    sql.push_bind(" WHERE id = ", Id(signup_id))
         .push_bind(" AND expires_at > ", Time(now));
+    if let Some(mail) = mail {
+        mail_outbox::push_no_newer_maker(&mut sql, mail);
+    }
     sql
 }
