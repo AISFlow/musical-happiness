@@ -35,6 +35,8 @@ export type UploadFailure =
   | 'busy'
   /** The uploads open hold all the room the server keeps for them (429). */
   | 'room'
+  /** More than the organization's plan stores: of one file, or of them all (403 `plan_limit`). */
+  | 'plan'
   /** What it was going up for closed before it was in (a body's image or file). */
   | 'left'
   /** Given up once it was in already (attached), and not taken out again: it stays there. */
@@ -135,6 +137,7 @@ export function failureOf(error: unknown): { failure: UploadFailure; limit?: num
     case 400:
       return { failure: 'refused' };
     case 403:
+      return { failure: error.reason === 'plan_limit' ? 'plan' : 'forbidden' };
     case 404:
       return { failure: 'forbidden' };
     case 413:

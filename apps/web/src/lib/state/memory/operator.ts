@@ -26,6 +26,7 @@ import {
   type PrivacyDestructionPage,
   type User,
 } from '../backend.ts';
+import type { EntitlementGrantRequest, OperatorOrgEntitlements } from '../plan-types.ts';
 
 import {
   liftSuppression,
@@ -40,6 +41,7 @@ import {
   REASON_MAX_CHARS,
 } from './operator-shared.ts';
 import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
+import { grantPlan, operatorPlan, sharedOrgOf } from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
@@ -373,14 +375,29 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   async releaseOrgSso(orgId: string, reason: string): Promise<void> {
     this.#requireStepUp();
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
-    const knownShared = new Set<string>();
-    for (const user of this.#world.users.values()) {
-      for (const org of sharedOrgsOf(this.#world, user.id)) knownShared.add(org.id);
-    }
-    if (!knownShared.has(orgId.trim())) fail(404, 'no such shared organization');
-    this.#world.orgSsoRequired.set(orgId.trim(), false);
-    this.#recordAudit('release_org_sso', validReason, { targetOrgId: orgId.trim() });
+    const org = sharedOrgOf(this.#world, orgId);
+    this.#world.orgSsoRequired.set(org.id, false);
+    this.#recordAudit('release_org_sso', validReason, { targetOrgId: org.id });
     return Promise.resolve();
+  }
+
+  async orgEntitlements(orgId: string): Promise<OperatorOrgEntitlements> {
+    this.#requireStepUp();
+    const org = sharedOrgOf(this.#world, orgId);
+    return Promise.resolve(operatorPlan(this.#world, org.id, org.name));
+  }
+
+  async grantOrgEntitlements(
+    orgId: string,
+    request: EntitlementGrantRequest,
+  ): Promise<OperatorOrgEntitlements> {
+    this.#requireStepUp();
+    const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    const org = sharedOrgOf(this.#world, orgId);
+    const set = grantPlan(this.#world, org, { ...request, reason }, this.#userId);
+    const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
+    this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
+    return Promise.resolve(set);
   }
 
   async listAudit(query: OperatorAuditQuery = {}): Promise<OperatorAuditPage> {

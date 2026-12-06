@@ -1,0 +1,84 @@
+/**
+ * Reactive state of the `/admin` tab of the organizations' plans: the plan of the
+ * organization the operator named, read, and set with a reason, which the server
+ * records. It belongs to the `OperatorAdminStore`, which handles step-up, sign-out and
+ * a missing admin role for it. Like that store, only the operator console imports it.
+ */
+import type { OperatorAdminApi } from './backend.ts';
+import type { EntitlementGrantRequest, OperatorOrgEntitlements } from './plan-types.ts';
+
+/** What the owning store does for this one. */
+export interface OperatorPlansHooks {
+  /** True when `error` asked for step-up, sign-in or the admin role and was handled. */
+  intercept(error: unknown): boolean;
+  /** Called after a plan was set: the overview's counts of the records moved. */
+  changed(): Promise<void>;
+}
+
+export class OperatorPlansStore {
+  readonly #api: OperatorAdminApi;
+  readonly #hooks: OperatorPlansHooks;
+
+  /** The plan read or set last, of the organization named last. */
+  plan = $state.raw<OperatorOrgEntitlements | undefined>(undefined);
+  loading = $state(false);
+  error = $state.raw<unknown>(undefined);
+
+  /** Moves with each organization named: an answer of one named before is dropped. */
+  #gen = 0;
+
+  constructor(api: OperatorAdminApi, hooks: OperatorPlansHooks) {
+    this.#api = api;
+    this.#hooks = hooks;
+  }
+
+  /**
+   * Reads the plan of `orgId`, in place of whatever was shown. A failure the owning
+   * store does not handle is kept in `error`; a read overtaken by a later one changes
+   * nothing.
+   */
+  async load(orgId: string): Promise<void> {
+    const gen = ++this.#gen;
+    this.plan = undefined;
+    this.loading = true;
+    this.error = undefined;
+    try {
+      const plan = await this.#api.orgEntitlements(orgId);
+      if (gen === this.#gen) this.plan = plan;
+    } catch (error) {
+      if (gen === this.#gen && !this.#hooks.intercept(error)) this.error = error;
+    } finally {
+      if (gen === this.#gen) this.loading = false;
+    }
+  }
+
+  /** Forgets the plan shown: the organization named is another now. */
+  forget(): void {
+    this.#gen++;
+    this.plan = undefined;
+    this.loading = false;
+    this.error = undefined;
+  }
+
+  /**
+   * Sets the plan of the organization shown as `request` says, and shows it as set.
+   * Rejects with what the server refused, for the form to say; undefined when the
+   * owning store handled it, or the organization shown changed meanwhile.
+   */
+  async grant(request: EntitlementGrantRequest): Promise<OperatorOrgEntitlements | undefined> {
+    const shown = this.plan;
+    if (!shown) return undefined;
+    const gen = this.#gen;
+    let set: OperatorOrgEntitlements;
+    try {
+      set = await this.#api.grantOrgEntitlements(shown.orgId, request);
+    } catch (error) {
+      if (this.#hooks.intercept(error)) return undefined;
+      throw error;
+    }
+    if (gen !== this.#gen) return undefined;
+    this.plan = set;
+    await this.#hooks.changed();
+    return set;
+  }
+}

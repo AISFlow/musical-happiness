@@ -323,6 +323,7 @@ describe('why an upload failed', () => {
     [new BackendError(0, { detail: 'no answer' }), { failure: 'network' }],
     [new BackendError(400, { detail: 'bad name' }), { failure: 'refused' }],
     [new BackendError(403, { detail: 'no' }), { failure: 'forbidden' }],
+    [new BackendError(403, { reason: 'plan_limit' }), { failure: 'plan' }],
     [new BackendError(404, { detail: 'gone' }), { failure: 'forbidden' }],
     [new BackendError(413, { limit: 5 }), { failure: 'too-large', limit: 5 }],
     [new BackendError(413, { detail: 'big' }), { failure: 'too-large' }],

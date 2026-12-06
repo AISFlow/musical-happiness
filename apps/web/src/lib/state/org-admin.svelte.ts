@@ -5,6 +5,7 @@
  * lists stay as they were.
  */
 import type { OrgAiChange, OrgAiSettings, OrgAiTest } from './assistant.ts';
+import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
@@ -285,6 +286,11 @@ export class OrgAdmin {
 
   setAllowApiTokens(on: boolean): Promise<boolean> {
     return this.#change(() => this.#api.changeOrganization(this.orgId, { allowApiTokens: on }));
+  }
+
+  /** Its plan, and what it used of it. */
+  usage(): Promise<OrgUsage> {
+    return this.#api.usage(this.orgId);
   }
 
   /** The personal API tokens of its members that reach its workspaces. */

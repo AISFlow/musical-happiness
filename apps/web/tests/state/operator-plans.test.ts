@@ -1,0 +1,130 @@
+/**
+ * The plans of the organizations in `/admin` and on the organization's page: the
+ * in-memory endpoints set a plan with its reason as the server does and record it, the
+ * tab's store drops an answer of an organization named before, and the organization's
+ * administrators read the plan the operator set.
+ */
+import { describe, expect, it } from 'vitest';
+
+import type { OperatorAdminApi } from '$lib/state/compliance-types.ts';
+import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { MemoryOrganizations } from '$lib/state/memory/organizations.ts';
+import { sharedOrgsOf } from '$lib/state/memory/privacy.ts';
+import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
+import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
+import { NO_OVERRIDES, type OperatorOrgEntitlements } from '$lib/state/plan-types.ts';
+import { BackendError } from '$lib/state/problems.ts';
+
+async function setup() {
+  const { world, readerId } = seedWorld(await loadTemplates());
+  world.passwords.set(readerId, 'operator-pass-1234');
+  world.passwordConfirmedAt.set(readerId, world.now());
+  ensureSeedComplianceLogs(world, readerId);
+  // Made first, as the app makes it: it names the workspace's organization.
+  const organizations = new MemoryOrganizations(world, readerId);
+  const api = new MemoryOperatorAdmin(world, readerId);
+  const store = new OperatorAdminStore(api);
+  await store.load();
+  const [org] = sharedOrgsOf(world, readerId);
+  if (!org) throw new Error('the seed has a shared organization');
+  return { world, readerId, api, store, organizations, orgId: org.id };
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+describe('the plans of the organizations', () => {
+  it('reads FREE, sets the alpha on TEAM with a reason, and records it', async () => {
+    const { world, store, organizations, orgId, readerId } = await setup();
+    await store.plans.load(orgId);
+    expect(store.plans.plan?.tier).toBe('free');
+    expect(store.plans.plan?.entitlements.maxMembers).toBe(7);
+
+    const set = await store.plans.grant({
+      alphaEarlyAdopter: true,
+      overrides: { ...NO_OVERRIDES, maxMembers: 80 },
+      reason: '  Alpha early adopter ',
+    });
+    expect(set?.tier).toBe('team');
+    expect(set?.grantedBy).toBe(readerId);
+    expect(set?.reason).toBe('Alpha early adopter');
+    expect(set?.entitlements.maxMembers).toBe(80);
+    expect(set?.entitlements.maxApiTokensPerMember).toBeNull();
+    expect(store.plans.plan).toEqual(set);
+    const recorded = world.operatorAuditLog.filter((each) => each.action === 'grant_entitlements');
+    expect(recorded.map((each) => [each.targetOrgId, each.reason])).toEqual([
+      [orgId, 'Alpha early adopter'],
+    ]);
+
+    const usage = await organizations.usage(orgId);
+    expect(usage.tier).toBe('team');
+    expect(usage.enforced).toBe(false);
+    expect(usage.period).toMatch(/^\d{4}-\d{2}$/);
+    expect(usage.resetsAt).toBeGreaterThan(world.now());
+  });
+
+  it('refuses another tier for the alpha, a member count of none and no reason', async () => {
+    const { api, orgId } = await setup();
+    const refused = (request: Parameters<OperatorAdminApi['grantOrgEntitlements']>[1]) =>
+      api.grantOrgEntitlements(orgId, request).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    const alpha = await refused({
+      tier: 'edu',
+      alphaEarlyAdopter: true,
+      overrides: NO_OVERRIDES,
+      reason: 'both',
+    });
+    expect(alpha).toBeInstanceOf(BackendError);
+    expect((alpha as BackendError).refusalAt('/alphaEarlyAdopter')).toBeDefined();
+    const none = await refused({
+      alphaEarlyAdopter: false,
+      overrides: { ...NO_OVERRIDES, maxMembers: 0 },
+      reason: 'none',
+    });
+    expect((none as BackendError).refusalAt('/overrides')).toBeDefined();
+    const unexplained = await refused({
+      alphaEarlyAdopter: false,
+      overrides: NO_OVERRIDES,
+      reason: ' ',
+    });
+    expect((unexplained as BackendError).status).toBe(400);
+    await expect(api.orgEntitlements('not-an-organization')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('drops the plan of an organization named before', async () => {
+    const { api, orgId } = await setup();
+    const first = deferred<OperatorOrgEntitlements>();
+    const slow: OperatorAdminApi = new Proxy(api, {
+      get(target, key) {
+        if (key === 'orgEntitlements') {
+          return (id: string) => (id === 'first' ? first.promise : target.orgEntitlements(id));
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    const store = new OperatorAdminStore(slow);
+    await store.load();
+    const earlier = store.plans.load('first');
+    await store.plans.load(orgId);
+    const shown = store.plans.plan;
+    if (!shown) throw new Error('the plan of the organization named last is shown');
+    first.resolve({ ...shown, orgId: 'first' });
+    await earlier;
+    expect(store.plans.plan?.orgId).toBe(orgId);
+    expect(store.plans.loading).toBe(false);
+
+    store.plans.forget();
+    expect(store.plans.plan).toBeUndefined();
+    expect(
+      await store.plans.grant({ alphaEarlyAdopter: false, overrides: NO_OVERRIDES, reason: 'x' }),
+    ).toBeUndefined();
+  });
+});

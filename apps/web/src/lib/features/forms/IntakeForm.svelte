@@ -129,6 +129,10 @@
       failure = m.intake_send_failed();
       return;
     }
+    if (error.status === 429 && error.reason === 'form_quota') {
+      failure = m.intake_form_full();
+      return;
+    }
     if (error.status === 429) {
       const minutes = Math.max(1, Math.ceil((error.retryAfter ?? 60) / 60));
       failure = m.intake_rate_limited({ minutes: String(minutes) });

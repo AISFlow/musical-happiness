@@ -6,6 +6,7 @@ import type { LegalPolicy } from '../logic/legal-links.ts';
 import type { PersonName } from '../logic/person-names.ts';
 
 import type { ApiTokenScope } from './api-tokens.ts';
+import type { EntitlementGrantRequest, OperatorOrgEntitlements } from './plan-types.ts';
 import type { User } from './backend-model.ts';
 import type { WorkspaceRole } from './people-types.ts';
 import type { OrgRole } from './workspace-types.ts';
@@ -337,4 +338,11 @@ export interface OperatorAdminApi {
   lookupMailSuppression(address: string, reason: string): Promise<MailSuppressionLookup>;
   suppressMailAddress(address: string, reason: string): Promise<MailSuppression>;
   liftMailSuppression(suppressionId: string, reason: string): Promise<MailSuppression>;
+  /** The plan of a shared organization; 404 for an account's own space. */
+  orgEntitlements(orgId: string): Promise<OperatorOrgEntitlements>;
+  /** Sets the plan of a shared organization, recorded with the request's reason. */
+  grantOrgEntitlements(
+    orgId: string,
+    request: EntitlementGrantRequest,
+  ): Promise<OperatorOrgEntitlements>;
 }

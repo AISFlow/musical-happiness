@@ -20,6 +20,7 @@
   import MailSuppressionsTab from './MailSuppressionsTab.svelte';
   import OperatorStepUpGate from './OperatorStepUpGate.svelte';
   import OverviewTab from './OverviewTab.svelte';
+  import PlansTab from './PlansTab.svelte';
   import RegistersTab from './RegistersTab.svelte';
   import SubjectRightsTab from './SubjectRightsTab.svelte';
 
@@ -47,7 +48,7 @@
 
   nameWindow(() => [m.operator_title()]);
 
-  type TabId = 'overview' | 'subjects' | 'registers' | 'destructions' | 'mail';
+  type TabId = 'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans';
   let activeTab = $state<TabId>('overview');
 
   $effect(() => {
@@ -182,6 +183,13 @@
         >
           {m.operator_tab_mail()}
         </Tabs.Trigger>
+        <Tabs.Trigger
+          value="plans"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
+          data-testid="operator-tab-plans"
+        >
+          {m.operator_tab_plans()}
+        </Tabs.Trigger>
       </Tabs.List>
 
       <Tabs.Content value="overview">
@@ -198,6 +206,9 @@
       </Tabs.Content>
       <Tabs.Content value="mail">
         <MailSuppressionsTab {store} {locale} {timeZone} />
+      </Tabs.Content>
+      <Tabs.Content value="plans">
+        <PlansTab {store} {locale} {timeZone} />
       </Tabs.Content>
     </Tabs.Root>
   {/if}

@@ -21,6 +21,7 @@ import type {
   PersonalDataPackage,
   PrivacyDestructionPage,
 } from '../state/compliance-types.ts';
+import type { EntitlementGrantRequest, OperatorOrgEntitlements } from '../state/plan-types.ts';
 
 import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
@@ -95,6 +96,25 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/users/{userId}/erase',
       { userId },
       { method: 'POST', json },
+    );
+  }
+
+  orgEntitlements(orgId: string): Promise<OperatorOrgEntitlements> {
+    return this.#http.request<Schemas['OperatorOrgEntitlements']>(
+      '/api/v1/operator/orgs/{orgId}/entitlements',
+      { orgId },
+    );
+  }
+
+  grantOrgEntitlements(
+    orgId: string,
+    request: EntitlementGrantRequest,
+  ): Promise<OperatorOrgEntitlements> {
+    const json: Schemas['EntitlementGrantRequest'] = request;
+    return this.#http.request<Schemas['OperatorOrgEntitlements']>(
+      '/api/v1/operator/orgs/{orgId}/entitlements',
+      { orgId },
+      { method: 'PUT', json },
     );
   }
 
