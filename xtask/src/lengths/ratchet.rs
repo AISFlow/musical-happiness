@@ -1,14 +1,14 @@
 //! The ratchet of the step "lengths": a file grows only while it is short.
 //!
-//! A file of at most [`GROWING_FILE_LINES`] lines where this change parted from
-//! [`BASE`] (a file of tests: [`GROWING_TEST_FILE_LINES`]) may not grow past that; a
+//! A file of at most [`GROWING_FILE_LINES`] lines where this change parted from its
+//! [`base`] (a file of tests: [`GROWING_TEST_FILE_LINES`]) may not grow past that; a
 //! longer one may not grow at all; a new file is held as one that had no lines. The
 //! limits of [`super::MAX_FILE_LINES`] hold over this as well.
 //!
 //! What a file had there is read from git, without a list: the lines `git diff
 //! --numstat` counts against the merge base for the files the change touched, none for
 //! a file git does not track yet, and what it has now for every other. A checkout
-//! without the history of [`BASE`] (a shallow clone in CI) fails the step and says to
+//! without the history of the base (a shallow clone in CI) fails the step and says to
 //! fetch it.
 
 use std::collections::{HashMap, HashSet};
@@ -26,13 +26,24 @@ pub(crate) const GROWING_FILE_LINES: usize = 500;
 /// limits of tests are twice those of code.
 pub(crate) const GROWING_TEST_FILE_LINES: usize = 2 * GROWING_FILE_LINES;
 
-/// The branch a change is measured against: where it parted from it.
-const BASE: &str = "origin/master";
+/// The branch a change is measured against where nothing names another.
+const MASTER: &str = "origin/master";
+
+/// The branch a change is measured against, where it parted from it: in CI that of its
+/// pull request (`GITHUB_BASE_REF`, which GitHub sets for one), so that a pull request
+/// stacked on another answers for its own lines alone and not for those below it; else
+/// [`MASTER`].
+fn base() -> String {
+    match std::env::var("GITHUB_BASE_REF") {
+        Ok(branch) if !branch.trim().is_empty() => format!("origin/{}", branch.trim()),
+        _ => MASTER.to_owned(),
+    }
+}
 
 /// The lines each changed file had at the merge base, by its path from the root.
 #[derive(Debug, Default)]
 pub(crate) struct Before {
-    /// The commit the change parted from [`BASE`] at, abbreviated, for the messages.
+    /// The commit the change parted from its [`base`] at, abbreviated, for the messages.
     pub(crate) commit: String,
     /// `(added, removed)` of each file the change touched, as git counts lines.
     pub(crate) changed: HashMap<String, (usize, usize)>,
@@ -62,17 +73,19 @@ fn growing_limit(file: &str) -> usize {
     }
 }
 
-/// Reads from git where the change parted from [`BASE`] and what it changed since.
+/// Reads from git where the change parted from its [`base`] and what it changed since.
 ///
 /// # Errors
 ///
-/// Fails if git cannot find the merge base (no history of [`BASE`]) or list the
+/// Fails if git cannot find the merge base (no history of the base) or list the
 /// changes.
 pub(crate) fn before(root: &Path) -> Result<Before> {
-    let commit = git(root, &["merge-base", "HEAD", BASE]).with_context(|| {
+    let base = base();
+    let commit = git(root, &["merge-base", "HEAD", &base]).with_context(|| {
+        let branch = base.trim_start_matches("origin/");
         format!(
-            "the ratchet of the lengths reads where this change parted from {BASE}: \
-             fetch its history (`git fetch origin master`; in CI, check out with \
+            "the ratchet of the lengths reads where this change parted from {base}: \
+             fetch its history (`git fetch origin {branch}`; in CI, check out with \
              `fetch-depth: 0`)"
         )
     })?;

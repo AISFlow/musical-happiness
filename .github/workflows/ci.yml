@@ -94,8 +94,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The history of master, for the ratchet of the lengths: what each file had
-          # where the change parted from master. The blobs it reads are fetched as it
+          # The history of the branches, for the ratchet of the lengths: what each file
+          # had where the change parted from its pull request's base (master, or the
+          # pull request below a stacked one). The blobs it reads are fetched as it
           # reads them.
           fetch-depth: 0
           filter: blob:none
