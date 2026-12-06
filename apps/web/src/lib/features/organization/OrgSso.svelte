@@ -5,8 +5,14 @@
 -->
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { OidcProvider, OidcSettings } from '$lib/state/oidc.ts';
+  import type {
+    DomainVerificationMethod,
+    OidcProvider,
+    OidcSettings,
+    OrgVerifiedDomain,
+  } from '$lib/state/oidc.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -17,6 +23,15 @@
   import OrgSsoAddress from './OrgSsoAddress.svelte';
   import OrgSsoFormer from './OrgSsoFormer.svelte';
   import OrgSsoPending from './OrgSsoPending.svelte';
+
+  const domainsChunk = new LazyChunk(() => import('./OrgSsoDomains.svelte'));
+
+  interface DomainsApi {
+    read: () => Promise<OrgVerifiedDomain[]>;
+    claim: (domain: string) => Promise<OrgVerifiedDomain>;
+    verify: (domainId: string, method: DomainVerificationMethod) => Promise<OrgVerifiedDomain>;
+    remove: (domainId: string) => Promise<void>;
+  }
 
   interface Props {
     read: () => Promise<OidcProvider | undefined>;
@@ -34,8 +49,11 @@
      * sign-on; shown while the provider is set up and takes sign-ins.
      */
     signInAddress?: string;
+    /** Optional verified email-domain API; rendered lazily once SSO settings are open. */
+    domains?: DomainsApi;
   }
-  let { read, save, remove, onSignIn, discard, onTry, endFormer, signInAddress }: Props = $props();
+  let { read, save, remove, onSignIn, discard, onTry, endFormer, signInAddress, domains }: Props =
+    $props();
   const uid = $props.id();
   let provider = $state.raw<OidcProvider | undefined>(undefined);
   let loaded = $state(false);
@@ -101,6 +119,7 @@
     void load().then(() => {
       if (outcome?.applied) notice = outcome.words;
       else if (outcome && !problem) problem = outcome.words;
+      if (domains && provider !== undefined) domainsChunk.load();
     });
   });
 
@@ -151,6 +170,7 @@
 
   async function setUp(): Promise<void> {
     settingUp = true;
+    if (domains) domainsChunk.load();
     await tick();
     document.getElementById(`${uid}-issuer`)?.focus();
   }
@@ -434,6 +454,15 @@
         {/if}
       </div>
     </form>
+    {#if domains && domainsChunk.value}
+      {@const OrgSsoDomains = domainsChunk.value}
+      <OrgSsoDomains
+        read={domains.read}
+        claim={domains.claim}
+        verify={domains.verify}
+        remove={domains.remove}
+      />
+    {/if}
   {/if}
 </section>
 

@@ -23,7 +23,8 @@ use fvoci_model::{
 
 use super::auth::{address_of, user_agent};
 use super::contract::params::{
-    AcceptLanguage, CallbackOrg, LoginOrg, OidcCode, OidcError, OidcIssuer, OidcState, StartOrg,
+    AcceptLanguage, CallbackOrg, LoginEmail, LoginOrg, OidcCode, OidcError, OidcIssuer, OidcState,
+    StartOrg,
 };
 use super::contract::tag;
 use super::query::QueryParams;
@@ -41,6 +42,7 @@ use crate::http_credentials::{self, cookie_value};
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct LoginOptionsQuery {
     org: Option<String>,
+    email: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -80,24 +82,17 @@ pub(super) fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// What the login page shows
 ///
-/// The organization the login page is for, and whether people sign in through its
-/// provider: the one `org` names, or without it the only organization of a server that
-/// holds one. Its identifier, its name and whether it has a provider that is on, and
-/// nothing else. An identifier that names no organization in use answers as none
-/// (`organization` is `null`), and so does a server that takes in several
-/// organizations when none is named.
-///
-/// `registrationOpen` says whether `register` takes somebody without an invitation:
-/// always on a server where everybody starts an organization of their own, and until the first
-/// user registered on a server that holds one organization. `emailVerification` says
-/// whether a registration waits for the link mailed to its address
-/// (`completeEmailVerification`) before there is an account.
+/// The organization the login page is for (`org`, or by verified SSO email domain via `email`,
+/// or the sole organization of a single-org server), and whether people sign in through its
+/// provider. Unknown identifiers and unverified domains answer with `organization: null`.
+/// `registrationOpen` says whether `register` works without an invitation, and
+/// `emailVerification` says whether registration waits for email confirmation.
 #[utoipa::path(
     get,
     path = "/login-options",
     operation_id = "getLoginOptions",
     tag = tag::AUTH,
-    params(LoginOrg),
+    params(LoginOrg, LoginEmail),
     security(()),
     responses((status = 200, description = "What the login page shows.", body = LoginOptions)),
 )]
@@ -105,7 +100,9 @@ async fn handle_login_options(
     State(app): State<App>,
     QueryParams(query): QueryParams<LoginOptionsQuery>,
 ) -> ApiResult {
-    let options = app.login_options(query.org.as_deref()).await?;
+    let options = app
+        .login_options(query.org.as_deref(), query.email.as_deref())
+        .await?;
     Ok(json_response(&options))
 }
 

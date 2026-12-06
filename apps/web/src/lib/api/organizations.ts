@@ -28,7 +28,13 @@ import { ServerOrgGeo } from './org-geo.ts';
 import { ServerOrgWebhooks } from './org-webhooks.ts';
 import { personNameOf, workspaceOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
-import { safeOidcAuthorizationUrl, type OidcProvider, type OidcSettings } from '../state/oidc.ts';
+import {
+  safeOidcAuthorizationUrl,
+  type DomainVerificationMethod,
+  type OidcProvider,
+  type OidcSettings,
+  type OrgVerifiedDomain,
+} from '../state/oidc.ts';
 import type { WorkspaceInfo } from '../state/workspace-types.ts';
 
 /** How many of the newest audit records a screen shows: one page of that many. */
@@ -129,6 +135,42 @@ export class ServerOrganizations implements Organizations {
       { method: 'POST' },
     );
     return safeOidcAuthorizationUrl(started.authorizationUrl);
+  }
+
+  oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]> {
+    return this.#http.request<Schemas['OrgVerifiedDomain'][]>('/api/v1/org/{orgId}/oidc/domains', {
+      orgId,
+    });
+  }
+
+  claimOidcDomain(orgId: string, domain: string): Promise<OrgVerifiedDomain> {
+    const json: Schemas['NewOrgVerifiedDomain'] = { domain };
+    return this.#http.request<Schemas['OrgVerifiedDomain']>(
+      '/api/v1/org/{orgId}/oidc/domains',
+      { orgId },
+      { method: 'POST', json },
+    );
+  }
+
+  verifyOidcDomain(
+    orgId: string,
+    domainId: string,
+    method: DomainVerificationMethod,
+  ): Promise<OrgVerifiedDomain> {
+    const json: Schemas['VerifyOrgDomainRequest'] = { method };
+    return this.#http.request<Schemas['OrgVerifiedDomain']>(
+      '/api/v1/org/{orgId}/oidc/domains/{domainId}/verify',
+      { orgId, domainId },
+      { method: 'POST', json },
+    );
+  }
+
+  async deleteOidcDomain(orgId: string, domainId: string): Promise<void> {
+    await this.#http.request(
+      '/api/v1/org/{orgId}/oidc/domains/{domainId}',
+      { orgId, domainId },
+      { method: 'DELETE' },
+    );
   }
 
   changeOrganization(orgId: string, patch: OrganizationPatch): Promise<Organization> {

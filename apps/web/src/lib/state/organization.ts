@@ -66,7 +66,12 @@ import type { OrgApiTokens } from './api-tokens.ts';
 import type { OrgAi } from './assistant.ts';
 import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeo } from './trip-types.ts';
-import type { OidcProvider, OidcSettings } from './oidc.ts';
+import type {
+  DomainVerificationMethod,
+  OidcProvider,
+  OidcSettings,
+  OrgVerifiedDomain,
+} from './oidc.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
 
 export interface OrganizationPatch {
@@ -94,6 +99,14 @@ export interface Organizations {
   endOidcFormer(orgId: string, createdAt: number): Promise<void>;
   /** Starts a sign-in through the pending settings: the address to send the browser to. */
   startOidcTrial(orgId: string): Promise<string>;
+  oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]>;
+  claimOidcDomain(orgId: string, domain: string): Promise<OrgVerifiedDomain>;
+  verifyOidcDomain(
+    orgId: string,
+    domainId: string,
+    method: DomainVerificationMethod,
+  ): Promise<OrgVerifiedDomain>;
+  deleteOidcDomain(orgId: string, domainId: string): Promise<void>;
   /**
    * The organization the reader administers, of those of `workspaces` (the
    * reader's, as the shell read them); undefined when they administer none.

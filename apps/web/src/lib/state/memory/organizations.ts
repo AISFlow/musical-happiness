@@ -6,7 +6,12 @@ import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
 import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
-import type { OidcProvider, OidcSettings } from '../oidc.ts';
+import type {
+  DomainVerificationMethod,
+  OidcProvider,
+  OidcSettings,
+  OrgVerifiedDomain,
+} from '../oidc.ts';
 import type { OrgUsage } from '../plan-types.ts';
 import type {
   AuditRecord,
@@ -33,6 +38,7 @@ export class MemoryOrganizations implements Organizations {
   #workspaces: OrgWorkspace[];
   #members: OrgMember[];
   #oidc: OidcProvider | undefined = undefined;
+  #domains: OrgVerifiedDomain[] = [];
   #tokens: MemberApiToken[];
   #aiSettings: OrgAiSettings;
   readonly #records: AuditRecord[];
@@ -274,6 +280,56 @@ export class MemoryOrganizations implements Organizations {
   startOidcTrial(orgId: string): Promise<string> {
     this.#requireOrg(orgId);
     return Promise.resolve(`${location.origin}/org/${orgId}`);
+  }
+
+  oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]> {
+    this.#requireOrg(orgId);
+    return Promise.resolve([...this.#domains]);
+  }
+
+  claimOidcDomain(orgId: string, domain: string): Promise<OrgVerifiedDomain> {
+    this.#requireOrg(orgId);
+    const normalized = domain.trim().replace(/\.$/, '').toLowerCase();
+    if (this.#domains.some((item) => item.domain === normalized)) {
+      throw new BackendError(409, {
+        reason: 'domain_claimed',
+        detail: 'domain already claimed',
+      });
+    }
+    const created: OrgVerifiedDomain = {
+      id: this.#world.newId(),
+      domain: normalized,
+      verificationToken: `fvoci-sso-verify=${this.#world.newId().replaceAll('-', '')}`,
+      txtRecordName: `_fvoci-sso.${normalized}`,
+      verifiedAt: null,
+      createdAt: this.#world.now(),
+    };
+    this.#domains = [...this.#domains, created];
+    return Promise.resolve(created);
+  }
+
+  verifyOidcDomain(
+    orgId: string,
+    domainId: string,
+    _method: DomainVerificationMethod,
+  ): Promise<OrgVerifiedDomain> {
+    this.#requireOrg(orgId);
+    let verified: OrgVerifiedDomain | undefined;
+    this.#domains = this.#domains.map((item) => {
+      if (item.id !== domainId) return item;
+      verified = { ...item, verifiedAt: item.verifiedAt ?? this.#world.now() };
+      return verified;
+    });
+    if (!verified) {
+      throw new BackendError(404, { type: 'not_found', detail: 'verified domain not found' });
+    }
+    return Promise.resolve(verified);
+  }
+
+  deleteOidcDomain(orgId: string, domainId: string): Promise<void> {
+    this.#requireOrg(orgId);
+    this.#domains = this.#domains.filter((item) => item.id !== domainId);
+    return Promise.resolve();
   }
 
   createOrganization(name: string): Promise<WorkspaceInfo> {

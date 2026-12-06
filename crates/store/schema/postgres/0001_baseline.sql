@@ -3285,6 +3285,70 @@ CREATE POLICY org_wall ON org_usage USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- Organization webhook payload presets (`fvoci` native JSON, Slack Block Kit, Discord
+-- Embeds) and verified email-domain claims for ENTERPRISE OIDC SSO discovery.
+ALTER TABLE webhook_endpoints
+    ADD COLUMN payload_format text NOT NULL DEFAULT 'fvoci',
+    ADD CONSTRAINT webhook_endpoints_payload_format_check
+        CHECK (payload_format IN ('fvoci', 'slack', 'discord'));
+
+CREATE FUNCTION org_verified_domains_of_shared_organizations() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM organizations AS o
+                   WHERE o.id = NEW.org_id AND o.kind = 'shared' AND o.is_system = false) THEN
+        RAISE EXCEPTION 'a verified domain belongs to a shared organization'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION org_verified_domains_of_shared_organizations() FROM PUBLIC;
+
+-- Email domains claimed and verified by shared organizations for OIDC SSO routing.
+-- A partial unique index on `(domain) WHERE verified_at IS NOT NULL` guarantees at most
+-- one organization owns a verified claim on any domain at a time.
+CREATE TABLE org_verified_domains (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    domain text NOT NULL,
+    verification_token text NOT NULL,
+    verified_at timestamptz,
+    verified_by uuid,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    CONSTRAINT org_verified_domains_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT org_verified_domains_org_domain_key UNIQUE (org_id, domain),
+    CONSTRAINT org_verified_domains_domain_check
+        CHECK (char_length(domain) BETWEEN 3 AND 253 AND domain = lower(domain)),
+    CONSTRAINT org_verified_domains_token_check
+        CHECK (char_length(verification_token) BETWEEN 16 AND 128),
+    CONSTRAINT org_verified_domains_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT org_verified_domains_verified_by_fkey
+        FOREIGN KEY (verified_by) REFERENCES users (id) ON DELETE SET NULL,
+    CONSTRAINT org_verified_domains_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX org_verified_domains_verified_domain_key
+    ON org_verified_domains (domain)
+    WHERE verified_at IS NOT NULL;
+CREATE INDEX org_verified_domains_verified_by_idx
+    ON org_verified_domains (verified_by)
+    WHERE verified_by IS NOT NULL;
+CREATE INDEX org_verified_domains_created_by_idx
+    ON org_verified_domains (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE TRIGGER org_verified_domains_of_shared_organizations
+    BEFORE INSERT OR UPDATE OF org_id ON org_verified_domains
+    FOR EACH ROW EXECUTE FUNCTION org_verified_domains_of_shared_organizations();
+ALTER TABLE org_verified_domains ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_verified_domains FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_verified_domains USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

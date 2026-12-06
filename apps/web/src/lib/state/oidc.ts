@@ -50,6 +50,17 @@ export interface OidcSettings {
   ssoRequired: boolean;
 }
 
+export type DomainVerificationMethod = 'dns_txt' | 'admin_email';
+
+export interface OrgVerifiedDomain {
+  id: string;
+  domain: string;
+  verificationToken: string;
+  txtRecordName: string;
+  verifiedAt: number | null;
+  createdAt: number;
+}
+
 /**
  * Ensures an OIDC redirect target uses `https:`, `http:`, or a same-origin path
  * before passing it to `location.assign`, refusing `javascript:`, `data:`, or

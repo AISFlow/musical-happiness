@@ -218,29 +218,6 @@ fn describe_reason(reason: Reason) -> &'static str {
         | Reason::TokenExpiredForOrganization
         | Reason::TooManyApiTokens
         | Reason::ProviderChanged => describe_access(reason).unwrap_or_default(),
-        Reason::SecretKeyRequired
-        | Reason::OidcIssuerUnverified
-        | Reason::OidcUnavailable
-        | Reason::OidcStateInvalid
-        | Reason::OidcDenied
-        | Reason::OidcTokenRefused
-        | Reason::OidcTokenInvalid
-        | Reason::OidcEmailMissing
-        | Reason::OidcEmailUnverified
-        | Reason::OidcEmailTaken
-        | Reason::OidcJoinClosed
-        | Reason::OidcIdentityTaken
-        | Reason::OidcEmailMismatch
-        | Reason::OidcTrialAccount
-        | Reason::OidcTrialStale
-        | Reason::OidcCarryOverRefused
-        | Reason::EmailUnverified
-        | Reason::PasswordRequired
-        | Reason::PasswordNotSet
-        | Reason::LastSignIn
-        | Reason::SsoRequired
-        | Reason::SsoUnproven
-        | Reason::SsoEnforced => sign_in::describe_sign_in(reason).unwrap_or_default(),
         Reason::RelationNotAList
         | Reason::RelationToItself
         | Reason::RelationRepeated
@@ -277,7 +254,8 @@ fn describe_reason(reason: Reason) -> &'static str {
 /// geo proxy, of an organization's plan, of the search of bodies, of the limits of a wiki's tree or of a body edited
 /// together.
 fn describe_the_rest(reason: Reason) -> &'static str {
-    geo::describe_geo(reason)
+    sign_in::describe_sign_in(reason)
+        .or_else(|| geo::describe_geo(reason))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| describe_archive(reason))

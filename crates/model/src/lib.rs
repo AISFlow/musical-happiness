@@ -6,53 +6,8 @@
 //! Unix epoch as an argument; the one place that reads a clock is [`new_id`], whose
 //! identifiers begin with the time they were made.
 
-/// Gives a closed set of words kept as text its `ALL`, its `as_str` and its `FromStr`.
-/// A word refused is `$error` of the text, which is also given a `Display`; or, given
-/// what the words are (`$what`), a `ParseComplianceValueError` naming that.
-macro_rules! words {
-    (@common $name:ident, $error:ty, $refused:expr, $($variant:ident => $word:literal),+) => {
-        impl $name {
-            /// Every value, in the order they are listed.
-            pub const ALL: [Self; [$($word),+].len()] = [$(Self::$variant),+];
-
-            /// How the store, the API, the logs and the metrics spell it.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $word,)+
-                }
-            }
-        }
-
-        impl ::std::str::FromStr for $name {
-            type Err = $error;
-
-            fn from_str(text: &str) -> Result<Self, Self::Err> {
-                Self::ALL
-                    .into_iter()
-                    .find(|each| each.as_str() == text)
-                    .ok_or_else(|| $refused(text))
-            }
-        }
-    };
-    ($name:ident, $error:ident, $($variant:ident => $word:literal),+ $(,)?) => {
-        words!(@common $name, $error, |text: &str| $error(text.to_owned()), $($variant => $word),+);
-
-        impl ::std::fmt::Display for $name {
-            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
-    ($name:ident, $what:literal, $($variant:ident => $word:literal),+ $(,)?) => {
-        words!(
-            @common $name,
-            $crate::compliance::ParseComplianceValueError,
-            |text: &str| $crate::compliance::ParseComplianceValueError::new($what, text),
-            $($variant => $word),+
-        );
-    };
-}
+#[macro_use]
+mod words;
 
 mod account_deletion;
 mod ai;
@@ -110,6 +65,7 @@ mod mail_suppression;
 mod name;
 mod notification;
 mod oidc;
+mod oidc_domains;
 mod org_admin;
 mod org_kind;
 mod organization;
@@ -379,6 +335,12 @@ pub use oidc::{
     OIDC_ISSUER_MAX_BYTES, OidcFormerProvider, OidcFormerProviderEnd, OidcPendingProvider,
     OidcProvider, OidcProviderSettings, OidcStart, OidcStartRequest, UnlinkRequest,
 };
+pub use oidc_domains::{
+    DNS_TXT_RECORD_PREFIX, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, NewOrgVerifiedDomain,
+    ORG_DOMAIN_MAX_BYTES, ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain,
+    ParseDomainVerificationMethodError, VerifyOrgDomainRequest, email_domain,
+    is_shared_email_provider, normalize_domain, txt_record_name,
+};
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
@@ -516,12 +478,12 @@ pub use view_fields::{
 };
 pub use webhook::{
     IssuedWebhookEndpoint, NewWebhookEndpoint, ParseWebhookEventTypeError,
-    WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG, WEBHOOK_EVENT_ID_HEADER,
-    WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_URL_MAX_CHARS, WebhookCard,
-    WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
-    WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch,
-    WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember, WebhookPayload,
-    WebhookTest,
+    ParseWebhookPayloadFormatError, WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG,
+    WEBHOOK_EVENT_ID_HEADER, WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER,
+    WEBHOOK_URL_MAX_CHARS, WebhookCard, WebhookComment, WebhookDelivery, WebhookDeliveryError,
+    WebhookDeliveryState, WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint,
+    WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember,
+    WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;

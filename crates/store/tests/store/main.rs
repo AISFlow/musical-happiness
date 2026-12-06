@@ -80,6 +80,7 @@ mod notifications;
 mod observe;
 mod oidc;
 mod oidc_audit;
+mod oidc_domains;
 mod oidc_former;
 mod oidc_held;
 mod oidc_pending;

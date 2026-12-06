@@ -123,4 +123,68 @@ impl Store {
             })
             .await
     }
+
+    /// Resolves a normalized email domain to the active shared organization that holds a
+    /// verified claim on `domain` and has an enabled OIDC provider.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(clippy::disallowed_methods, reason = "SSO domain discovery spans orgs")]
+    pub async fn login_organization_by_domain(
+        &self,
+        domain: &str,
+    ) -> Result<Option<LoginOrganization>, StoreError> {
+        self.system()
+            .with_conn(async |scope| {
+                let mut sql = scope.sql(
+                    "SELECT o.id, o.name, true FROM org_verified_domains AS d \
+                     JOIN organizations AS o ON o.id = d.org_id \
+                     JOIN oidc_providers AS p ON p.org_id = o.id AND p.enabled = ",
+                );
+                sql.bind(true)
+                    .push_bind(" WHERE d.domain = ", domain)
+                    .push(" AND d.verified_at IS NOT NULL")
+                    .push(" AND o.deleted_at IS NULL AND o.is_system = false");
+                super::of_people(&mut sql, "o.kind");
+                sql.push(" LIMIT 1");
+                let Some(row) = scope.fetch_optional(sql).await? else {
+                    return Ok(None);
+                };
+                Ok(Some(LoginOrganization {
+                    id: row.id(0)?,
+                    name: row.text(1)?,
+                    oidc: row.bool(2)?,
+                }))
+            })
+            .await
+    }
+
+    /// Returns the identifier of the active organization currently holding a verified
+    /// claim on `domain`, if any.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "domain ownership check spans orgs"
+    )]
+    pub async fn verified_domain_owner(&self, domain: &str) -> Result<Option<String>, StoreError> {
+        self.system()
+            .with_conn(async |scope| {
+                let mut sql = scope.sql(
+                    "SELECT d.org_id FROM org_verified_domains AS d \
+                     JOIN organizations AS o ON o.id = d.org_id \
+                     WHERE d.domain = ",
+                );
+                sql.bind(domain)
+                    .push(" AND d.verified_at IS NOT NULL AND o.deleted_at IS NULL LIMIT 1");
+                let Some(row) = scope.fetch_optional(sql).await? else {
+                    return Ok(None);
+                };
+                row.id(0).map(Some)
+            })
+            .await
+    }
 }

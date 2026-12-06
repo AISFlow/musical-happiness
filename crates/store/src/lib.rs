@@ -85,6 +85,7 @@ mod notification_triage;
 mod notifications;
 mod observe;
 mod oidc;
+mod oidc_domains;
 mod oidc_flows;
 mod oidc_former;
 mod oidc_held;
@@ -219,6 +220,7 @@ pub use notifications::{
 };
 pub use observe::{Access, Call, Observer, Outcome};
 pub use oidc::{Identity, OidcAccount, OidcRefusal, Removal, StoredProvider};
+pub use oidc_domains::{DomainClaimResult, DomainVerifyResult};
 pub use oidc_flows::{FlowPurpose, LoginFlow};
 pub use oidc_former::{FormerEnd, FormerProvider};
 pub use oidc_held::{CarriedOver, CarryOver, CarryOverRefusal, HeldSignIn};
@@ -821,8 +823,7 @@ async fn finish<T>(
 mod tests {
     use super::*;
 
-    /// What PostgreSQL is told at the start of a transaction, for each kind of handle:
-    /// both settings every time, for the transaction only.
+    /// What PostgreSQL is told at the start of a transaction, for each kind of handle.
     #[test]
     fn a_transaction_begins_by_saying_whose_rows_it_reaches() {
         let begin = |tenant: Tenant| tenant.begin_on_postgres().0;
@@ -831,30 +832,26 @@ mod tests {
         assert_eq!(
             begin(Tenant::Unset),
             format!(
-                "BEGIN; SELECT set_config('fvoci.org', '', true), \
-                 set_config('fvoci.system', 'off', true), {limits}"
+                "BEGIN; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'off', true), {limits}"
             )
         );
+        let id = "01890000-0000-7000-8000-000000000001";
         assert_eq!(
-            begin(Tenant::org("01890000-0000-7000-8000-000000000001").expect("an identifier")),
+            begin(Tenant::org(id).expect("an identifier")),
             format!(
-                "BEGIN; SELECT set_config('fvoci.org', '01890000-0000-7000-8000-000000000001', \
-                 true), set_config('fvoci.system', 'off', true), {limits}"
+                "BEGIN; SELECT set_config('fvoci.org', '{id}', true), set_config('fvoci.system', 'off', true), {limits}"
             )
         );
         assert_eq!(
             begin(Tenant::System),
             format!(
-                "BEGIN; SELECT set_config('fvoci.org', '', true), \
-                 set_config('fvoci.system', 'on', true), {limits}"
+                "BEGIN; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), {limits}"
             )
         );
         assert_eq!(
             Tenant::System.begin_read_snapshot_on_postgres().0,
             format!(
-                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT \
-                 set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), \
-                 {limits}"
+                "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SELECT set_config('fvoci.org', '', true), set_config('fvoci.system', 'on', true), {limits}"
             ),
             "a snapshot is held to the same limits"
         );
