@@ -48,11 +48,77 @@ impl<'c> Scope<'c> {
         Self { agent, ..self }
     }
 
-    /// The agent whose writes these are; `None` for a person's.
+    /// The agent whose writes these are; `None` for a person's, and while a rule of a
+    /// board writes ([`Scope::rule`] or [`Scope::act_as_rules_of_values`]), whatever
+    /// wrote what fired it.
     pub(crate) fn agent(&self) -> Option<crate::ByAgent<'_>> {
+        if self.rule.is_some() || !self.rules_of_values.is_empty() {
+            return None;
+        }
         self.agent
             .as_deref()
             .map(crate::body_versions::AgentOfHandle::by)
+    }
+
+    /// The same scope, whose writes of cards are left to the rules of their boards
+    /// while `gate` is set ([`crate::board_automations`]).
+    pub(crate) fn automating(self, gate: Option<crate::board_automations::AutomationGate>) -> Self {
+        Self {
+            automating: gate.map(crate::board_automations::Automating::new),
+            ..self
+        }
+    }
+
+    /// What the writes of the scope left to the rules, while it automates.
+    pub(crate) fn automating_mut(&mut self) -> Option<&mut crate::board_automations::Automating> {
+        self.automating.as_mut()
+    }
+
+    /// What the writes of the scope left to the rules, taken: the scope automates
+    /// nothing until it is given back ([`Scope::restore_automating`]).
+    pub(crate) fn take_automating(&mut self) -> Option<crate::board_automations::Automating> {
+        self.automating.take()
+    }
+
+    /// Gives back what [`Scope::take_automating`] took.
+    pub(crate) fn restore_automating(&mut self, automating: crate::board_automations::Automating) {
+        self.automating = Some(automating);
+    }
+
+    /// The rule of a board whose writes these are, while one writes.
+    pub(crate) fn rule(&self) -> Option<&crate::board_automations::ActingRule> {
+        self.rule.as_ref()
+    }
+
+    /// Makes the writes from here on `rule`'s, or nobody's in particular again.
+    pub(crate) fn act_as_rule(&mut self, rule: Option<crate::board_automations::ActingRule>) {
+        self.rule = rule;
+    }
+
+    /// The rule a write's change of the property `property_id` is the doing of: the
+    /// one that set it, while the rules write their values together; the rule of the
+    /// scope otherwise ([`Scope::rule`]).
+    pub(crate) fn rule_of(
+        &self,
+        property_id: Option<&str>,
+    ) -> Option<&crate::board_automations::ActingRule> {
+        property_id
+            .and_then(|property_id| {
+                self.rules_of_values
+                    .iter()
+                    .find(|(property, _)| property == property_id)
+                    .map(|(_, rule)| rule)
+            })
+            .or(self.rule.as_ref())
+    }
+
+    /// Makes the change of each property of `rules` from here on the doing of its
+    /// rule, or of nobody's in particular again with none.
+    pub(crate) fn act_as_rules_of_values(
+        &mut self,
+        rules: Vec<(String, crate::board_automations::ActingRule)>,
+    ) {
+        self.rules_of_values = rules;
     }
 
     /// Whom the writes of blocks of this scope note to be told.

@@ -3829,6 +3829,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The automations of a board
+         * @description The rules of the board, in the order they run (the oldest first), each with its
+         *     owner (`ownerId`), whose rights it runs with, and why it does not run while it is
+         *     on (`paused`). For the board's admins (403 for anybody else who sees it); a board of
+         *     the user's own space has none, and is not there (404).
+         */
+        get: operations["listBoardAutomations"];
+        put?: never;
+        /**
+         * Make an automation of a board
+         * @description Makes a rule: when its `trigger` happens to a card of the board, if every one of its
+         *     `conditions` holds of the card, it runs its `actions` in order, in the transaction
+         *     of the write. Each part is one of a closed set; a part that names a property, an
+         *     option or a value the board does not have is refused (400) at the member at fault.
+         *     A rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the
+         *     rules run at most 25 actions on each card of a write. The admin who makes it owns it: it
+         *     runs with their rights, and pauses once they may no longer manage the board's
+         *     automations. What a rule writes is its own doing, never a person's, and fires no
+         *     rule. For the board's admins (403 for anybody else).
+         */
+        post: operations["createBoardAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/dry-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try the automations of a board on a card
+         * @description Says of every rule of the board, in the order they run, whether a write of the card
+         *     would run it and what it would do: with `properties`, a write that sets those
+         *     values; without, as if what fires each rule had happened. Nothing is written, and
+         *     nobody is told. For the board's admins; a card of another board is not there (404).
+         */
+        post: operations["dryRunBoardAutomations"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an automation of a board
+         * @description Deletes the rule and its log; what it did stays. For the board's admins; a rule of
+         *     another board is not there (404).
+         */
+        delete: operations["deleteBoardAutomation"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an automation of a board
+         * @description Changes what the patch sends of the rule's settings, as `createBoardAutomation`
+         *     takes them, and keeps the rest; the settings are checked against the board as it is
+         *     now. Who changes it owns it from then on, and a paused rule runs again; a patch that
+         *     only turns it off (`{"enabled": false}`) leaves its owner. For the board's admins; a
+         *     rule of another board is not there (404).
+         */
+        patch: operations["updateBoardAutomation"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn an automation of a board off
+         * @description Turns the rule off; its owner stays. For the board's admins; a rule of another board
+         *     is not there (404).
+         */
+        post: operations["disableBoardAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn an automation of a board on
+         * @description Turns the rule on, checked against the board as it is now (400 where it no longer
+         *     fits): who turns it on owns it from then on, and a paused rule runs again. For the
+         *     board's admins; a rule of another board is not there (404).
+         */
+        post: operations["enableBoardAutomation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The log of an automation of a board
+         * @description The rule's last 100 runs, the newest first: the card each ran on, what it did
+         *     (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).
+         *     For the board's admins; a rule of another board is not there (404).
+         */
+        get: operations["listBoardAutomationRuns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
         parameters: {
             query?: never;
@@ -9788,6 +9940,298 @@ export interface components {
             /** @enum {string} */
             kind: "server";
         };
+        /** @description A rule as the admins of its board read it. */
+        Automation: {
+            /** @description What it does, in order; at least one. */
+            actions: components["schemas"]["AutomationAction"][];
+            /** @description What the card must be, all of it. Left out, nothing. */
+            conditions: components["schemas"]["AutomationCondition"][];
+            /** @description Whether the rule runs. Left out when it is made, true. */
+            enabled: boolean;
+            /** @description What the rule is called; not blank. */
+            name: string;
+            /**
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
+             */
+            timeZone: string;
+            /** @description What fires it. */
+            trigger: components["schemas"]["AutomationTrigger"];
+        } & {
+            /** @description The board it runs on. */
+            boardId: string;
+            /**
+             * Format: int64
+             * @description When it was made, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Who made it; empty once their account is gone. */
+            createdBy: string;
+            /** @description The rule's identifier. */
+            id: string;
+            /**
+             * @description The admin whose rights the rule runs with: whoever last saved it or turned it
+             *     on; empty once their account is gone.
+             */
+            ownerId: string;
+            paused?: components["schemas"]["AutomationPause"] | null;
+            /**
+             * Format: int64
+             * @description When it was last saved, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description What a rule does to the card, in its order. */
+        AutomationAction: {
+            /**
+             * @description The property: of a text, a number, a `checkbox`, a `select`, a `multiSelect`
+             *     or a date.
+             */
+            propertyId: string;
+            /** @enum {string} */
+            type: "setProperty";
+            /** @description The value. */
+            value: components["schemas"]["AutomationValue"];
+        } | {
+            /** @description The property: one a person may set. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "clearProperty";
+        } | {
+            /** @description The person property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "addAssignee";
+            /** @description The user, a person of the board's workspace. */
+            userId: string;
+        } | {
+            /** @description The person property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "removeAssignee";
+            /** @description The user. */
+            userId: string;
+        } | {
+            /** @description What the comment says, as plain text. */
+            text: string;
+            /** @enum {string} */
+            type: "addComment";
+        } | {
+            /** @description Whether the card's assignees are told too. */
+            assignees?: boolean;
+            /** @enum {string} */
+            type: "notifyUsers";
+            /** @description The users. */
+            userIds?: string[];
+        } | {
+            /** @description The option, the column. */
+            optionId: string;
+            /** @description The `select` property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "moveToColumn";
+        };
+        /** @description What a card must be for a rule to act on it. */
+        AutomationCondition: {
+            /** @description The property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "propertyEquals";
+            /** @description The value. */
+            value: string;
+        } | {
+            /** @description The property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "propertyEmpty";
+        } | {
+            /** @description The property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "propertyNotEmpty";
+        } | {
+            /** @description The person property; left out, any. */
+            propertyId?: string | null;
+            /** @enum {string} */
+            type: "assigneeIncludes";
+            /** @description The user. */
+            userId: string;
+        } | {
+            /** @enum {string} */
+            type: "isTopLevel";
+        } | {
+            /** @enum {string} */
+            type: "isChild";
+        };
+        /** @description What a dry run answers: each rule of the board, in the order they run. */
+        AutomationDryRun: {
+            /** @description The card. */
+            cardId: string;
+            /** @description The rules. */
+            rules: components["schemas"]["DryRunRule"][];
+        };
+        /**
+         * @description A dry run: which rules of the board a write of a card would fire, and what they
+         *     would do, as the card is now. Nothing is written.
+         */
+        AutomationDryRunRequest: {
+            /** @description The card, of the board. */
+            cardId: string;
+            /**
+             * @description The values a write would set (`null` takes one away). Left out, every rule is
+             *     asked as if what fires it had happened to the card.
+             */
+            properties?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** @description One thing a rule did to a card, or would do. */
+        AutomationEffect: {
+            /** @description The value it took. */
+            after: unknown;
+            /** @description The value it had. */
+            before: unknown;
+            /** @description The property. */
+            propertyId: string;
+            /** @enum {string} */
+            type: "set";
+        } | {
+            /** @description What it says. */
+            text: string;
+            /** @enum {string} */
+            type: "commented";
+        } | {
+            /** @enum {string} */
+            type: "notified";
+            /** @description Who. */
+            userIds: string[];
+        };
+        /**
+         * @description A change of a rule's `AutomationSettings`: each member that is sent replaces what
+         *     the rule had.
+         */
+        AutomationPatch: {
+            /** @description The new actions, all of them. */
+            actions?: components["schemas"]["AutomationAction"][] | null;
+            /** @description The new conditions, all of them. */
+            conditions?: components["schemas"]["AutomationCondition"][] | null;
+            /** @description Whether it runs. */
+            enabled?: boolean | null;
+            /** @description The new name. */
+            name?: string | null;
+            /** @description The new time zone. */
+            timeZone?: string | null;
+            trigger?: components["schemas"]["AutomationTrigger"] | null;
+        };
+        /**
+         * @description Why a rule that is on does not run: it waits for an admin to save it or turn it on
+         *     again, which makes them its owner.
+         * @enum {string}
+         */
+        AutomationPause: "ownerLostAccess" | "staleSettings";
+        /** @description One run of a rule, as its log keeps it (`super::AUTOMATION_RUNS_KEPT` a rule). */
+        AutomationRun: {
+            /** @description The rule. */
+            automationId: string;
+            /** @description The card it ran on. */
+            cardId: string;
+            /**
+             * Format: int64
+             * @description When it ran, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description What it did. */
+            effects: components["schemas"]["AutomationEffect"][];
+            /** @description The run's identifier. */
+            id: string;
+            /** @description How it ended. */
+            outcome: components["schemas"]["AutomationRunOutcome"];
+            reason?: components["schemas"]["AutomationRunReason"] | null;
+        };
+        /**
+         * @description How a run of a rule ended.
+         * @enum {string}
+         */
+        AutomationRunOutcome: "applied" | "skipped" | "paused";
+        /**
+         * @description Why a run of a rule did nothing: one of a closed set, which the reader's language
+         *     names.
+         * @enum {string}
+         */
+        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating" | "cardRefused" | "writeFailed";
+        /** @description What a board's admins set of a rule. */
+        AutomationSettings: {
+            /** @description What it does, in order; at least one. */
+            actions: components["schemas"]["AutomationAction"][];
+            /** @description What the card must be, all of it. Left out, nothing. */
+            conditions: components["schemas"]["AutomationCondition"][];
+            /** @description Whether the rule runs. Left out when it is made, true. */
+            enabled: boolean;
+            /** @description What the rule is called; not blank. */
+            name: string;
+            /**
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
+             */
+            timeZone: string;
+            /** @description What fires it. */
+            trigger: components["schemas"]["AutomationTrigger"];
+        };
+        /** @description What happened to a card that fires a rule. */
+        AutomationTrigger: {
+            /** @description Where the card came from. Left out, from anywhere. */
+            from?: components["schemas"]["CreatedFrom"];
+            /** @enum {string} */
+            type: "cardCreated";
+        } | {
+            /** @description The property. */
+            propertyId: string;
+            /** @description The value it changed to; left out, any. */
+            to?: string | null;
+            /** @enum {string} */
+            type: "propertyChanged";
+        } | {
+            /** @description The person property; left out, any. */
+            propertyId?: string | null;
+            /** @enum {string} */
+            type: "assigned";
+        } | {
+            /** @description The person property; left out, any. */
+            propertyId?: string | null;
+            /** @enum {string} */
+            type: "unassigned";
+        } | {
+            /** @enum {string} */
+            type: "dueReached";
+        } | {
+            /** @enum {string} */
+            type: "commentAdded";
+        };
+        /** @description A value `AutomationAction::SetProperty` sets. */
+        AutomationValue: {
+            /** @enum {string} */
+            kind: "text";
+            /** @description The text. */
+            text: string;
+        } | {
+            /** @enum {string} */
+            kind: "option";
+            /** @description The option. */
+            optionId: string;
+        } | {
+            /** @enum {string} */
+            kind: "now";
+        } | {
+            /**
+             * Format: int32
+             * @description How many days after today.
+             */
+            days?: number;
+            /** @enum {string} */
+            kind: "today";
+        };
         /** @description The basic data unit of a board. */
         Block: {
             body: components["schemas"]["Body"] | null;
@@ -10378,6 +10822,7 @@ export interface components {
             actorTokenName: string | null;
             /** @description What it became, as `before` says it. */
             after: unknown;
+            automation?: components["schemas"]["CardEventAutomation"] | null;
             /**
              * @description What it was: the title, the value of the property as the card held it (`null`
              *     for none), the parent card's identifier (`null` for the top of the board), or
@@ -10404,6 +10849,13 @@ export interface components {
              *     within five minutes changes the line rather than adding one.
              */
             updatedAt: number;
+        };
+        /** @description The board automation that did what a line of a card's activity says. */
+        CardEventAutomation: {
+            /** @description The rule's identifier. */
+            id: string;
+            /** @description The rule's name, as it was called then. */
+            name: string;
         };
         /**
          * @description What was done to a card.
@@ -11397,6 +11849,11 @@ export interface components {
             kind: components["schemas"]["UnitNoteKind"];
         };
         /**
+         * @description Where a card that fires `AutomationTrigger::CardCreated` came from.
+         * @enum {string}
+         */
+        CreatedFrom: "anywhere" | "form";
+        /**
          * @description A degree or a professional qualification written after a person's name.
          * @enum {string}
          */
@@ -11619,6 +12076,22 @@ export interface components {
             /** @description Identifier of a `select`, `multiSelect`, or `checkbox` property on the board. */
             propertyId: string;
         };
+        /** @description What a dry run says of one rule. */
+        DryRunRule: {
+            /** @description The rule. */
+            automationId: string;
+            /** @description What it would do; none unless it fires. */
+            effects: components["schemas"]["AutomationEffect"][];
+            /** @description Its name. */
+            name: string;
+            /** @description Whether it would run. */
+            verdict: components["schemas"]["DryRunVerdict"];
+        };
+        /**
+         * @description Whether a rule would run, in a dry run.
+         * @enum {string}
+         */
+        DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating" | "cardRefused";
         /** @description Where a confirmed registration's account was let in. */
         EmailVerified: {
             /** @description For a guest's link: the board or the wiki it was let onto. */
@@ -12970,6 +13443,28 @@ export interface components {
              */
             workspaceIds?: string[];
         };
+        /**
+         * @description A rule of a board to make, as `AutomationSettings` says it, with what may be left
+         *     out.
+         */
+        NewAutomation: {
+            /** @description What it does, in order: 1 to 10. */
+            actions: components["schemas"]["AutomationAction"][];
+            /** @description What the card must be, all of it: at most 10. Left out, nothing. */
+            conditions?: components["schemas"]["AutomationCondition"][];
+            /** @description Whether the rule runs; `true` if left out. */
+            enabled?: boolean;
+            /** @description What the rule is called: 1 to 100 characters, not blank. */
+            name: string;
+            /**
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
+             */
+            timeZone?: string;
+            /** @description What fires it. */
+            trigger: components["schemas"]["AutomationTrigger"];
+        };
         /** @description A board to make. */
         NewBoard: {
             /**
@@ -13696,7 +14191,7 @@ export interface components {
          * @description What a notification tells of.
          * @enum {string}
          */
-        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached" | "webhook_disabled";
+        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached" | "automation" | "webhook_disabled";
         /** @description What a notification is about, for a reader who reads it now. */
         NotificationSubject: {
             /**
@@ -13711,6 +14206,11 @@ export interface components {
              *     owner (`notifySelf`) names them as `actorId` of their own notifications.
              */
             agentTokenName?: string | null;
+            /**
+             * @description The name of the board automation that did the latest of it, with no person
+             *     (`actorId` is empty); left out for anybody else's doing.
+             */
+            automationName?: string | null;
             /** @description The card or the page it is about: what the reader opens. */
             blockId: string;
             /** @description What that is. */
@@ -15456,6 +15956,8 @@ export interface components {
             language?: string | null;
             /** @description Whether the user is told when somebody gives them a card (`assignment`). */
             notifyAssignments?: boolean | null;
+            /** @description Whether the user is told when a rule of a board tells them (`automation`). */
+            notifyAutomations?: boolean | null;
             /** @description Whether the user is told of the new comments on what they watch (`comment`). */
             notifyComments?: boolean | null;
             /** @description Whether the user is told when a card or review is due soon (`due_soon`). */
@@ -17770,6 +18272,8 @@ export interface components {
             language: string;
             /** @description Whether the user is told when somebody gives them a card (`assignment`). */
             notifyAssignments: boolean;
+            /** @description Whether the user is told when a rule of a board tells them (`automation`). */
+            notifyAutomations: boolean;
             /** @description Whether the user is told of the new comments on what they watch (`comment`). */
             notifyComments: boolean;
             /** @description Whether the user is told when an incomplete assigned card is due soon (`due_soon`). */
@@ -19120,7 +19624,7 @@ export interface operations {
                 /** @description `true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400. */
                 unread?: boolean;
                 /** @description Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400. */
-                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached" | "webhook_disabled";
+                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "form_quota_reached" | "automation" | "webhook_disabled";
                 /** @description `true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400. */
                 archived?: boolean;
             };
@@ -23628,6 +24132,298 @@ export interface operations {
             };
         };
     };
+    listBoardAutomations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBoardAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewAutomation"];
+            };
+        };
+        responses: {
+            /** @description The rule. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    dryRunBoardAutomations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationDryRunRequest"];
+            };
+        };
+        responses: {
+            /** @description What each rule would do. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationDryRun"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBoardAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the automation: a rule of the board of the path. 404 for a rule of another board. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rule is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBoardAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the automation: a rule of the board of the path. 404 for a rule of another board. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationPatch"];
+            };
+        };
+        responses: {
+            /** @description The rule as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    disableBoardAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the automation: a rule of the board of the path. 404 for a rule of another board. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rule as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    enableBoardAutomation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the automation: a rule of the board of the path. 404 for a rule of another board. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rule as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Automation"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBoardAutomationRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the automation: a rule of the board of the path. 404 for a rule of another board. */
+                automationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The runs. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutomationRun"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getBoardCardPreviews: {
         parameters: {
             query?: never;
@@ -23722,7 +24518,7 @@ export interface operations {
     createCard: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23763,7 +24559,7 @@ export interface operations {
     batchDeleteCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23802,7 +24598,7 @@ export interface operations {
     batchPatchCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23881,7 +24677,7 @@ export interface operations {
     revertCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23994,7 +24790,7 @@ export interface operations {
     createCardAttachment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24037,7 +24833,7 @@ export interface operations {
     deleteCardAttachment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24150,7 +24946,7 @@ export interface operations {
     createCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24193,7 +24989,7 @@ export interface operations {
     deleteCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24232,7 +25028,7 @@ export interface operations {
     patchCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24943,7 +25739,7 @@ export interface operations {
     deleteBoardView: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24980,7 +25776,7 @@ export interface operations {
     patchBoardView: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -25023,7 +25819,7 @@ export interface operations {
     moveViewCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -25222,7 +26018,7 @@ export interface operations {
     patchCard: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;

@@ -242,3 +242,61 @@ pub(super) async fn exercise_forms(case: &mut Case) {
     case.run("rotateBoardFormToken", of_form, json!({})).await;
     case.run("deleteBoardForm", of_form, json!({})).await;
 }
+
+/// A rule of a board of the founder's: made, listed, turned off and on, changed, tried
+/// on a card, run on it by a comment, its log read, and deleted.
+pub(super) async fn exercise_automations(case: &mut Case) {
+    let made = case
+        .run(
+            "createBoard",
+            &[],
+            json!({"title": format!("{} rules", case.label), "visibility": "private"}),
+        )
+        .await
+        .value();
+    let board = case.remember(&made, "id");
+    let at = &[("boardId", board.as_str())];
+    let made = case
+        .run(
+            "createBoardAutomation",
+            at,
+            json!({"name": format!("{} rule", case.label),
+                "trigger": {"type": "commentAdded"},
+                "actions": [{"type": "addComment", "text": "Seen."}]}),
+        )
+        .await
+        .value();
+    let rule = case.remember(&made, "id");
+    case.present("listBoardAutomations", at, &rule).await;
+    let of_rule = &[("boardId", board.as_str()), ("automationId", rule.as_str())];
+    case.run("disableBoardAutomation", of_rule, json!({})).await;
+    case.run("enableBoardAutomation", of_rule, json!({})).await;
+    case.run(
+        "updateBoardAutomation",
+        of_rule,
+        json!({"name": format!("{} rule again", case.label)}),
+    )
+    .await;
+    let card = case
+        .run(
+            "createCard",
+            at,
+            json!({"title": format!("{} card of rules", case.label)}),
+        )
+        .await
+        .value();
+    let card = case.remember(&card, "id");
+    case.run("dryRunBoardAutomations", at, json!({"cardId": card}))
+        .await;
+    let of_card = &[("boardId", board.as_str()), ("cardId", card.as_str())];
+    case.run(
+        "createCardComment",
+        of_card,
+        json!({"body": {"type": "doc", "content": [{"type": "paragraph",
+            "content": [{"type": "text", "text": "Trigger"}]}]}}),
+    )
+    .await;
+    case.present("listBoardAutomationRuns", of_rule, &card)
+        .await;
+    case.run("deleteBoardAutomation", of_rule, json!({})).await;
+}

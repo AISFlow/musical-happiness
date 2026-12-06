@@ -43,6 +43,8 @@ pub enum NotificationKind {
     /// The forms of an organization the person administers took the month's cap of
     /// its plan, with the card that reached it: once a month.
     FormQuotaReached,
+    /// A board automation told the person of a card (its `notifyUsers` action).
+    Automation,
     /// The server turned off a webhook endpoint of an organization the person
     /// administers, after too many of its deliveries failed in a row.
     WebhookDisabled,
@@ -62,6 +64,7 @@ impl NotificationKind {
             Self::DueToday => "due_today",
             Self::AddedToContainer => "added_to_container",
             Self::FormQuotaReached => "form_quota_reached",
+            Self::Automation => "automation",
             Self::WebhookDisabled => "webhook_disabled",
         }
     }
@@ -92,6 +95,7 @@ impl FromStr for NotificationKind {
             "due_today" => Ok(Self::DueToday),
             "added_to_container" => Ok(Self::AddedToContainer),
             "form_quota_reached" => Ok(Self::FormQuotaReached),
+            "automation" => Ok(Self::Automation),
             "webhook_disabled" => Ok(Self::WebhookDisabled),
             other => Err(UnknownNotificationKind(other.to_owned())),
         }
@@ -221,6 +225,10 @@ pub struct NotificationSubject {
     /// owner (`notifySelf`) names them as `actorId` of their own notifications.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_token_name: Option<String>,
+    /// The name of the board automation that did the latest of it, with no person
+    /// (`actorId` is empty); left out for anybody else's doing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation_name: Option<String>,
 }
 
 /// One thing a person was told.
@@ -269,6 +277,7 @@ mod tests {
             NotificationKind::DueToday,
             NotificationKind::AddedToContainer,
             NotificationKind::FormQuotaReached,
+            NotificationKind::Automation,
             NotificationKind::WebhookDisabled,
         ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));

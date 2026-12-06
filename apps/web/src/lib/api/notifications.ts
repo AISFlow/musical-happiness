@@ -116,5 +116,6 @@ function subjectOf(subject: Schemas['NotificationSubject']): NotificationSubject
     title: subject.title,
     commentId: subject.commentId,
     agentTokenName: subject.agentTokenName ?? undefined,
+    automationName: subject.automationName ?? undefined,
   };
 }

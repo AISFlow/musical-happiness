@@ -104,6 +104,7 @@ parameter!(ReactedContainerId: Path "containerId", String, True, "The identifier
 parameter!(ReactedBlockId: Path "blockId", String, True, "The identifier of a comment, a card, a page or a unit of the container of the path. 404 for a block of another container, and for a block of any other type.");
 parameter!(ReactionEmoji: Path "emoji", String, True, "The emoji, percent-encoded as any text of a path is (`%F0%9F%91%8D` for 👍): one grapheme of at most 8 code points that has the shape of an emoji, as a pictograph with its variation selector and skin tone, joined to others by zero-width joiners, a flag or a keycap. 400 for any other text.");
 parameter!(CardId: Path "cardId", String, True, "The identifier of the card.");
+parameter!(AutomationId: Path "automationId", String, True, "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.");
 parameter!(FormId: Path "formId", String, True, "The identifier of the intake form: a form of the board of the path. 404 for a form of another board.");
 parameter!(FormToken: Path "token", String, True, "The token of the intake form, as `createBoardForm` and `rotateBoardFormToken` answer it.");
 parameter!(ViewId: Path "viewId", String, True, "The identifier of the board view.");
@@ -156,7 +157,7 @@ parameter!(OidcState: Query "state", String, False, "The `state` the sign-in was
 parameter!(OidcCode: Query "code", String, False, "The authorization code the provider gives.");
 parameter!(OidcError: Query "error", String, False, "The provider's code of why it did not let the person sign in.");
 parameter!(SharedReadToken: Query "readToken", String, True, "The read token of the board, as `getPublicLink` answers it while the board's public link is enabled.");
-parameter!(DisableNotify: Query "disableNotify", bool, False, "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.");
+parameter!(DisableNotify: Query "disableNotify", bool, False, "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.");
 parameter!(BodyFormat: Query "format", String, False, "`markdown` gives the body in Markdown (`bodyMarkdown`, with `hasComplexBlocks` and `complexBlocks`) in place of `body`; `json`, or left out, gives `body`. Any other value is refused (400).");
 parameter!(CardText: Query "q", String, False, "Only the cards whose title holds this text, whatever the case of its letters; `#12` the card of that number.");
 parameter!(CardParent: Query "parentId", String, False, "`root` gives only the top-level cards, a card's identifier only the cards right below it.");

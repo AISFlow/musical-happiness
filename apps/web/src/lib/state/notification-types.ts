@@ -17,8 +17,9 @@ import type { Paging } from './trash-reads.ts';
 
 /**
  * What a notification tells of, including personal due-review, due-day, course meeting,
- * and container-add notifications, and an organization's forms reaching the month's
- * answers of its plan (`form_quota_reached`, to its administrators).
+ * container-add notifications, what a board's automation told the reader of, and an
+ * organization's forms reaching the month's answers of its plan (`form_quota_reached`,
+ * to its administrators).
  */
 export type NotificationKind =
   | NotifySettingKind
@@ -55,6 +56,8 @@ export interface NotificationSubject {
    * `undefined` where they did it themselves.
    */
   agentTokenName?: string | undefined;
+  /** The board automation that told the reader, as it was called then (`automation`). */
+  automationName?: string | undefined;
 }
 
 /** One thing the reader was told. */

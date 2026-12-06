@@ -125,6 +125,15 @@ const REACHED: &[(&str, Reaches)] = &[
     ("updateBoardForm", Reaches::BOARDS),
     ("deleteBoardForm", Reaches::BOARDS),
     ("rotateBoardFormToken", Reaches::BOARDS),
+    // Its automations.
+    ("listBoardAutomations", Reaches::BOARDS),
+    ("createBoardAutomation", Reaches::BOARDS),
+    ("updateBoardAutomation", Reaches::BOARDS),
+    ("deleteBoardAutomation", Reaches::BOARDS),
+    ("enableBoardAutomation", Reaches::BOARDS),
+    ("disableBoardAutomation", Reaches::BOARDS),
+    ("listBoardAutomationRuns", Reaches::BOARDS),
+    ("dryRunBoardAutomations", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
@@ -380,6 +389,8 @@ struct Things {
     /// An intake form of the board, which takes no cards (otherwise an unknown
     /// identifier).
     form: String,
+    /// A rule of the board's automations (otherwise an unknown identifier).
+    automation: String,
     /// An attachment of the board's card (otherwise an unknown identifier).
     attachment: String,
     /// A comment on the card; on the page.
@@ -412,6 +423,7 @@ impl Things {
             block: UNKNOWN_ID.to_owned(),
             view: UNKNOWN_ID.to_owned(),
             form: UNKNOWN_ID.to_owned(),
+            automation: UNKNOWN_ID.to_owned(),
             attachment: UNKNOWN_ID.to_owned(),
             comment: UNKNOWN_ID.to_owned(),
             meeting: UNKNOWN_ID.to_owned(),
@@ -514,6 +526,7 @@ impl World {
             made.check_done();
             text(&made.value(), "id")
         };
+        let automation = self.rule_on(&container, &view).await;
         let attachment = if view == UNKNOWN_ID {
             UNKNOWN_ID.to_owned()
         } else {
@@ -549,6 +562,7 @@ impl World {
             block,
             view,
             form,
+            automation,
             attachment,
             comment,
             meeting,
@@ -611,6 +625,19 @@ impl World {
             text(&opened.value(), "uploadId"),
             token,
         )
+    }
+
+    /// A rule of the automations of a board (one with a view), which runs on comments.
+    async fn rule_on(&self, board: &str, view: &str) -> String {
+        if view == UNKNOWN_ID {
+            return UNKNOWN_ID.to_owned();
+        }
+        let rule = json!({"name": "Seen", "trigger": {"type": "commentAdded"},
+            "actions": [{"type": "addComment", "text": "Seen."}]});
+        let rules = format!("{ROOT_WS}/boards/{board}/automations");
+        let made = self.ts.client.post(&rules, &rule).await;
+        made.check_done();
+        text(&made.value(), "id")
     }
 
     async fn trip_fixtures(&self, trip: &str) -> TripIds {
@@ -915,6 +942,7 @@ impl World {
             .replace("{cardId}", block)
             .replace("{viewId}", &things.view)
             .replace("{formId}", &things.form)
+            .replace("{automationId}", &things.automation)
             .replace("{attachmentId}", &things.attachment)
             .replace("{blockId}", block)
             .replace("{pageId}", block)
@@ -1025,6 +1053,12 @@ impl World {
             "createCard" => json!({"title": "another card"}),
             "createBoardView" => json!({"title": "Board view"}),
             "createBoardForm" => json!({"title": "Ask", "enabled": false}),
+            "createBoardAutomation" => {
+                json!({"name": "Another", "trigger": {"type": "cardCreated"},
+                    "actions": [{"type": "addComment", "text": "New."}]})
+            }
+            "updateBoardAutomation" => json!({"name": "Changed"}),
+            "dryRunBoardAutomations" => json!({"cardId": things.block}),
             "moveBoardView" => json!({"after": null}),
             "batchPatchCards" => json!({"cardIds": [things.block], "updatedProperties": {}}),
             "revertCards" => json!({"cards": [{"cardId": things.block}]}),

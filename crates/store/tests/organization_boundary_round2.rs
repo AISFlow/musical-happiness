@@ -554,6 +554,8 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key: what keeps a record of the audit log from being changed, or
     // removed but with its workspace.
     ("audit_log", "audit_log_kept"),
+    // No key says an automation is of a board of a shared organization.
+    ("board_automations", "board_automations_of_shared_boards"),
     // No key: what a card was sent agreeing to through a form is not rewritten.
     ("board_form_consents", "board_form_consents_are_kept"),
     // No key says an intake form is of a board of a shared organization.
@@ -652,6 +654,8 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("blocks", "(container_id, number)"),
             // An identifier the server makes for the row.
             ("blocks", "(id)"),
+            // An identifier the server makes for the row.
+            ("board_automations", "(id)"),
             // An identifier the server makes, and its secret, by which the form is
             // found before its organization is known.
             ("board_forms", "(id)"),

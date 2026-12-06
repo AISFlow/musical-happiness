@@ -202,6 +202,7 @@ describe('settings', () => {
         'notifyAssignments',
         'notifyComments',
         'notifyDue',
+        'notifyAutomations',
       ].sort(),
     );
     const changed = await backend.patchSettings({ theme: 'dark', timeZone: 'Asia/Seoul' });

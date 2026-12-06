@@ -174,6 +174,7 @@ impl Space {
     fn items(&self) -> Items<'_> {
         Items {
             board: &self.board,
+            automation: UNKNOWN_ID,
             card: &self.card,
             page: &self.page,
             comment: &self.comment,

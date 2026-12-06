@@ -33,6 +33,8 @@ export interface CardActivityLine {
   actorId: string | null;
   /** The token an agent did it through, as it was called then; `null` for a person's own doing. */
   actorTokenName: string | null;
+  /** The board automation that did it, as it was called then; `actorId` is `null` then. */
+  automation?: { id: string; name: string } | null | undefined;
   createdAt: number;
   /** When it was last done again (the same person within five minutes). */
   updatedAt: number;

@@ -1000,7 +1000,7 @@ async fn settings_are_read_changed_and_reset() {
         "theme": "auto", "cardOpen": "center", "density": "auto", "haptics": true,
         "language": "auto",
         "notifyMentions": true, "notifyAssignments": true, "notifyComments": true,
-        "notifyDue": true,
+        "notifyDue": true, "notifyAutomations": true,
     });
 
     assert_eq!(th.client.get(SETTINGS).await.value(), defaults, "defaults");
@@ -1014,7 +1014,7 @@ async fn settings_are_read_changed_and_reset() {
                 "theme": "dark", "cardOpen": "side", "density": "compact", "haptics": false,
                 "language": "ko",
                 "notifyMentions": false, "notifyAssignments": false, "notifyComments": false,
-                "notifyDue": false,
+                "notifyDue": false, "notifyAutomations": false,
             }),
         )
         .await;
@@ -1024,7 +1024,7 @@ async fn settings_are_read_changed_and_reset() {
         "theme": "dark", "cardOpen": "side", "density": "compact", "haptics": false,
         "language": "ko",
         "notifyMentions": false, "notifyAssignments": false, "notifyComments": false,
-        "notifyDue": false,
+        "notifyDue": false, "notifyAutomations": false,
     });
     assert_eq!(changed.value(), all_set, "the answer is every setting");
     assert_eq!(th.client.get(SETTINGS).await.value(), all_set, "as stored");
@@ -1059,7 +1059,7 @@ async fn settings_are_read_changed_and_reset() {
             "theme": "auto", "cardOpen": "full", "density": "compact", "haptics": true,
             "language": "en-US",
             "notifyMentions": false, "notifyAssignments": false, "notifyComments": true,
-            "notifyDue": true,
+            "notifyDue": true, "notifyAutomations": false,
         }),
         "four put back, two changed, the rest as they were"
     );
@@ -1114,6 +1114,7 @@ async fn settings_refuse_what_is_no_setting_or_no_value_of_one() {
         (json!({"haptics": 1}), "haptics"),
         (json!({"notifyComments": "off"}), "notifyComments"),
         (json!({"notifyMentions": 0}), "notifyMentions"),
+        (json!({"notifyAutomations": "off"}), "notifyAutomations"),
         (json!({"language": "Korean language"}), "language"),
         (json!({"language": ""}), "language"),
         (json!({"language": "ko_KR"}), "language"),

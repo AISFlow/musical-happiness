@@ -105,7 +105,9 @@ fn source(lines: &[&str]) -> String {
 /// The files that may ask for the system's reach, by which a handle reaches the rows of
 /// every organization: the store itself, the directory (and the two reads of it that a
 /// transaction of one organization makes of all, each named for what it asks:
-/// `directory/every_organization.rs`), the records of the server's
+/// `directory/every_organization.rs`; and those of a feature that finds its rows before
+/// it enters an organization: `directory/board_forms.rs`, `directory/board_automations.rs`),
+/// the records of the server's
 /// operator in each organization of a person, the deleting of a person's account (whose
 /// memberships are of several organizations), and the one function of the server that its housekeeping works through;
 /// the revisions of the cached checks, which name it to tell what its writes move;
@@ -120,7 +122,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 18] = [
+    const ALLOWED: [&str; 19] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -130,6 +132,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/account_deletion.rs",
         "store/src/account_erasure.rs",
         "store/src/directory.rs",
+        "store/src/directory/board_automations.rs",
         "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
         "store/src/directory/sign_in.rs",
@@ -587,19 +590,23 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 /// application's own `scoped`, the erasing of an account (each organization the store
 /// says it has something in), the asking to delete one and the first password of one (the account's own space), and the documents of bodies edited together, which the
 /// server writes to their cards as the organization of each when it starts and stops;
-/// and the notifications, which ask as the organization a stored row is of whether its
+/// the sweep of deadlines for the rules of boards, which tells of what they changed as
+/// the organization of each board; and the notifications, which ask as the organization a stored row is of whether its
 /// person reads what it is about (the row is the server's own, read by its person or
 /// off the list of whom to tell). All of them are the logic's; no handler names one. A handler that named an organization by what a request
 /// says, past the extractor, would open the wall from the inside.
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 12] = [
+    const ALLOWED: [&str; 13] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        // The organization of a board whose rules a deadline fired, as the store's
+        // sweep of every organization answered it, to tell of what they changed.
+        "app/due_automations.rs",
         // The organization of a card whose assignee is reminded of its due date, as
         // the sweep of the housekeeping's reach read it.
         "app/due_reminders.rs",
@@ -653,8 +660,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// does not look for: the jobs the server runs by itself (the start and the schedule
 /// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
 /// tell and the notifications read long ago, the meetings that come up, the reminders
-/// of due dates, the yearly privacy notice as it is swept and as the drain writes it),
-/// the erasing
+/// of due dates and the automations they fire, the yearly privacy notice as it is swept
+/// and as the drain writes it), the erasing
 /// of an account, which is of several organizations, and the operator's command on the
 /// administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -665,10 +672,11 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 10] = [
+    const TAKEN: [(&str, usize); 11] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/course_events.rs", 1),
+        ("app/due_automations.rs", 1),
         ("app/due_reminders.rs", 1),
         ("app/housekeeping.rs", 2),
         ("app/notifications.rs", 2),
@@ -811,7 +819,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 22] = [
+    const ALLOWED: [&str; 25] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -821,6 +829,12 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "server/tests/api/rooms_review.rs",
         "server/tests/api/table_owner.rs",
         "store/src/testing/databases.rs",
+        // The plan of the sweep of deadlines, on tables the owner analyzed.
+        "store/tests/store/board_automation_due.rs",
+        // A deadline whose rules a trigger the owner adds refuses.
+        "store/tests/store/board_automation_due_failures.rs",
+        // A rule whose write fails, by a trigger the owner adds: the write fails with it.
+        "store/tests/store/board_automation_runs.rs",
         "store/tests/store/body_versions_budget.rs",
         "store/tests/store/common.rs",
         "store/tests/store/diary_schema.rs",
