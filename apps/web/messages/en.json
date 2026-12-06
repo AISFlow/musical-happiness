@@ -3866,6 +3866,7 @@
   "automation_dry_run_pick": "Choose a card",
   "automation_dry_run_go": "Try",
   "automation_dry_run_failed": "The rules could not be tried.",
+  "automation_dry_run_said": "Rules tried: {count}. Would run: {fires}.",
   "automation_verdict_fires": "Would run",
   "automation_verdict_disabled": "Off",
   "automation_verdict_paused": "Paused",

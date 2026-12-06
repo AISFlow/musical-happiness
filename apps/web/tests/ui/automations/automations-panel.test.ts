@@ -299,6 +299,7 @@ it('says what each rule would do to a card, and writes nothing', async () => {
   );
   shown({ dryRun });
   await fireEvent.click(await screen.findByTestId('automation-try'));
+  expect(screen.getByRole('status').textContent?.trim()).toBe('');
   await fireEvent.change(screen.getByTestId('automation-dry-run-card'), {
     target: { value: 'card-1' },
   });
@@ -308,4 +309,6 @@ it('says what each rule would do to a card, and writes nothing', async () => {
   });
   const verdict = await screen.findByText('Would run');
   expect(verdict.closest('li')?.textContent).toContain('To do → Done');
+  // Said where a screen reader hears it: a status mounted before the answer came.
+  expect(screen.getByRole('status').textContent?.trim()).toBe('Rules tried: 1. Would run: 1.');
 });

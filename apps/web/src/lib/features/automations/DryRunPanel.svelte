@@ -2,7 +2,8 @@
   Trying the board's rules on one of its cards: for each rule, in the order
   they run, whether it would run if what fires it happened to the card now,
   and what it would do. The server writes nothing. An answer for a card that
-  is no longer the one chosen is let go.
+  is no longer the one chosen is let go; one taken is summed up in a status
+  line, which a screen reader announces.
 -->
 <script lang="ts">
   import SubmitButton from '$lib/components/submit-button/SubmitButton.svelte';
@@ -74,8 +75,17 @@
     </SubmitButton>
   </div>
   <p class="text-sm text-destructive empty:hidden" role="alert">{failure}</p>
+  <!-- Mounted from the start, so that what it comes to say is announced. -->
+  <p class="text-sm empty:hidden" role="status" data-testid="automation-dry-run-said">
+    {rules
+      ? m.automation_dry_run_said({
+          count: String(rules.length),
+          fires: String(rules.filter((rule) => rule.verdict === 'fires').length),
+        })
+      : ''}
+  </p>
   {#if rules}
-    <ol class="grid gap-2" aria-live="polite">
+    <ol class="grid gap-2">
       {#each rules as rule (rule.automationId)}
         <li class="grid gap-1 rounded-lg border p-3 text-sm" data-verdict={rule.verdict}>
           <p class="flex flex-wrap items-baseline gap-x-2">

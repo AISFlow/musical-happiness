@@ -3866,6 +3866,7 @@
   "automation_dry_run_pick": "카드 선택",
   "automation_dry_run_go": "시험하기",
   "automation_dry_run_failed": "규칙을 시험하지 못했습니다.",
+  "automation_dry_run_said": "시험한 규칙 {count}개, 실행될 규칙 {fires}개.",
   "automation_verdict_fires": "실행됨",
   "automation_verdict_disabled": "꺼짐",
   "automation_verdict_paused": "일시 중지됨",
