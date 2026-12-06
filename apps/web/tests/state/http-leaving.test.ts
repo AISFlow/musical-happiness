@@ -86,21 +86,37 @@ describe('a read while the page leaves', () => {
     expect(sent).toEqual(['POST']);
   });
 
-  it('is sent at once when a handler of the page asks the reader first', async () => {
+  it('waits as well when a handler of the page asks the reader first: they may still go', async () => {
     const sent = answering();
     leave(true);
-    await new Http('').request(ENTRY, PLACE);
+    void new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(1_499);
+    // The page goes: the read was never sent (afterEach lets it go to the stub).
+    expect(sent).toEqual([]);
+  });
+
+  it('asked about, and stayed on, sends the read once the page has the focus again', async () => {
+    const sent = answering();
+    leave(true);
+    const read = new Http('').request(ENTRY, PLACE);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new Event('focus'));
+    await expect(read).resolves.toEqual({});
     expect(sent).toEqual(['GET']);
   });
 
-  it('given up while it waits, rejects with the reason at once', async () => {
+  it('given up while it waits, rejects with the reason as it was given', async () => {
     const sent = answering();
     leave();
-    const giveUp = new AbortController();
-    const read = new Http('').request(ENTRY, PLACE, { signal: giveUp.signal });
-    const reason = new Error('given up');
-    giveUp.abort(reason);
-    await expect(read).rejects.toBe(reason);
+    for (const reason of [new Error('given up'), 'route-change', { why: 'route-change' }]) {
+      const giveUp = new AbortController();
+      const read = new Http('').request(ENTRY, PLACE, { signal: giveUp.signal });
+      giveUp.abort(reason);
+      await expect(read).rejects.toBe(reason);
+    }
+    const before = new Http('').request(ENTRY, PLACE, { signal: AbortSignal.abort('gone') });
+    await expect(before).rejects.toBe('gone');
     expect(sent).toEqual([]);
   });
 

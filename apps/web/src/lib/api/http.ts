@@ -174,14 +174,32 @@ function waitWithAbort(promise: Promise<unknown>, signal?: AbortSignal): Promise
 /**
  * Starts a read once the page stays where it is: one asked for while the page
  * is on its way to another (`leaving.ts`) waits until it stays after all, or
- * is never sent; given up meanwhile, it rejects with `signal`'s reason.
+ * is never sent; given up meanwhile, it rejects with `signal`'s reason as it
+ * was given, as `fetch` does.
  */
 function whenStaying(
   send: () => Promise<Response>,
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   const staying = untilStaying();
-  return staying ? waitWithAbort(staying, signal).then(send) : send();
+  if (!staying) return send();
+  if (!signal) return staying.then(send);
+  return new Promise<void>((resolve, reject) => {
+    const giveUp = (): void => {
+      // The reason the caller gave, whatever it is: a string, an object, an error.
+      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+      reject(signal.reason);
+    };
+    if (signal.aborted) {
+      giveUp();
+      return;
+    }
+    signal.addEventListener('abort', giveUp, { once: true });
+    void staying.then(() => {
+      signal.removeEventListener('abort', giveUp);
+      resolve();
+    });
+  }).then(send);
 }
 
 /** Talks to one server: the one the page came from, under the path the app is served at. */
