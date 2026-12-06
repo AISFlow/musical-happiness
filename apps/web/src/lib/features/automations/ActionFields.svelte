@@ -12,14 +12,7 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import Choice from './Choice.svelte';
-  import {
-    ACTION_TYPES,
-    actionOf,
-    fits,
-    kindOf,
-    TEXT_MAX,
-    valueFor,
-  } from './rule-draft.ts';
+  import { ACTION_TYPES, actionOf, fits, kindOf, TEXT_MAX, valueFor } from './rule-draft.ts';
   import { ACTION_NAMES } from './texts.ts';
   import DaysField from './DaysField.svelte';
   import ValueField from './ValueField.svelte';

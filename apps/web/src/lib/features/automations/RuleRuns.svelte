@@ -63,7 +63,8 @@
         <p class="min-w-0 break-words text-muted-foreground">
           {cardTitle(run.cardId) ?? run.cardId}
         </p>
-        {#each run.effects as effect}
+        <!-- Effects have no identity, and the list is never reordered: the place is the key. -->
+        {#each run.effects as effect, index (index)}
           <p class="min-w-0 break-words">{effectText(effect, names)}</p>
         {/each}
         {#if run.reason}

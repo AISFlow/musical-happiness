@@ -75,8 +75,10 @@
   const ready = $derived(ruleReady(draft));
 
   /** The kinds a part may be added as, each by its name. */
-  const kindsOf = <Kind extends string>(kinds: readonly Kind[], names: Record<Kind, () => string>) =>
-    kinds.map((kind) => ({ value: kind, label: names[kind]() }));
+  const kindsOf = <Kind extends string>(
+    kinds: readonly Kind[],
+    names: Record<Kind, () => string>,
+  ) => kinds.map((kind) => ({ value: kind, label: names[kind]() }));
   const firstPerson = $derived(people[0]?.id ?? '');
 
   /** What a member of the rule the server refused is called in the editor. */

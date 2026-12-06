@@ -82,7 +82,8 @@
             <span class="font-medium">{rule.name}</span>
             <span class="text-muted-foreground">{VERDICT_NAMES[rule.verdict]()}</span>
           </p>
-          {#each rule.effects as effect}
+          <!-- Effects have no identity, and the list is never reordered: the place is the key. -->
+          {#each rule.effects as effect, index (index)}
             <p class="min-w-0 break-words">{effectText(effect, names)}</p>
           {/each}
         </li>
