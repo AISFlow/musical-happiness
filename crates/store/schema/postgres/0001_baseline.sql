@@ -1971,7 +1971,7 @@ CREATE TABLE webhook_deliveries (
     CONSTRAINT webhook_deliveries_attempts_check CHECK (attempts >= 0),
     CONSTRAINT webhook_deliveries_claim_check CHECK (claim >= 0),
     CONSTRAINT webhook_deliveries_status_check
-        CHECK (last_status IS NULL OR last_status BETWEEN 100 AND 599),
+        CHECK (last_status IS NULL OR last_status BETWEEN 100 AND 999),
     CONSTRAINT webhook_deliveries_latency_check
         CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
     CONSTRAINT webhook_deliveries_error_check CHECK (last_error IS NULL OR last_error IN (

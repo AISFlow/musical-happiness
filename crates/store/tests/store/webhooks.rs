@@ -13,12 +13,13 @@
 //! nothing crosses from one organization to another.
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerVisibility, DuplicateAs, OrgRole, WebhookDeliveryError,
-    WebhookEventType, WebhookPayload, new_id,
+    Block, BlockType, Container, ContainerVisibility, DuplicateAs, OrgRole, TEMPLATE_FIELD,
+    WebhookDeliveryError, WebhookEventType, WebhookPayload, new_id,
 };
 use fvoci_store::{
     Attempt, ClaimLimits, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointChange,
-    EndpointMade, Erasing, NewEndpointRow, Redelivery, Settled, Store,
+    EndpointMade, Erasing, ErasureEnd, ErasureStart, NewEndpointRow, Redelivery, Settled, Store,
+    StoreError,
 };
 
 use crate::common::{self, TestStore};
@@ -473,14 +474,14 @@ async fn nothing_crosses_organizations_and_an_own_space_has_no_endpoint() {
 #[tokio::test]
 async fn a_delivery_asked_for_again_while_it_is_posted_is_posted_again() {
     let test = common::setup().await;
-    let (_, endpoint_id) = one_delivery(&test).await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
     let now = T0 * 2;
     let first = claim(&test, now).await;
     assert_eq!(first.len(), 1);
     // Asked for again while its post is under way, which then goes through: what that
     // settles is the request before.
     let asked = test
-        .redeliver_webhook(&endpoint_id, &first[0].event.id, 100)
+        .redeliver_webhook(&endpoint_id, &first[0].event.id, 100, &alice)
         .await;
     assert_eq!(asked.expect("asked"), Redelivery::Queued);
     let system = test.system();
@@ -857,7 +858,7 @@ async fn an_endpoint_has_one_test_still_to_be_posted() {
     let alice = admin(&test, "alice").await;
     let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
     let ask = || async {
-        test.note_webhook_test(&endpoint_id, &new_id())
+        test.note_webhook_test(&endpoint_id, &new_id(), &alice)
             .await
             .expect("noted")
             .expect("the endpoint is on")
@@ -914,7 +915,7 @@ async fn an_organization_asks_again_for_so_many_deliveries_at_once() {
         events.push(claimed.event.id);
     }
     let ask = async |event: &str| {
-        test.redeliver_webhook(&endpoint_id, event, 2)
+        test.redeliver_webhook(&endpoint_id, event, 2, &alice)
             .await
             .expect("asked")
     };
@@ -982,7 +983,7 @@ async fn a_rotated_secret_signs_beside_the_new_one_for_a_day() {
 #[tokio::test]
 async fn a_delivery_asked_for_again_while_the_purge_picks_it_stays() {
     let test = common::setup().await;
-    one_delivery(&test).await;
+    let (alice, _) = one_delivery(&test).await;
     let now = T0 * 2;
     let claimed = claim(&test, now).await;
     let system = test.system();
@@ -993,7 +994,11 @@ async fn a_delivery_asked_for_again_while_the_purge_picks_it_stays() {
     let mut gate = Gate::close(&test, "UPDATE").await;
     let (store, endpoint) = (test.store.clone(), claimed[0].endpoint_id.clone());
     let event = claimed[0].event.id.clone();
-    let asking = tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 100).await });
+    let asking = tokio::spawn(async move {
+        store
+            .redeliver_webhook(&endpoint, &event, 100, &alice)
+            .await
+    });
     gate.wait_for_waiting(1).await;
     let purging = tokio::spawn(async move { system.purge_webhook_deliveries(now + 1).await });
     gate.wait_for_waiting(2).await;
@@ -1068,7 +1073,9 @@ async fn a_test_asked_for_again_while_another_is_noted_waits_and_is_refused() {
     let test = common::setup().await;
     let alice = admin(&test, "alice").await;
     let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
-    let first = test.note_webhook_test(&endpoint_id, &new_id()).await;
+    let first = test
+        .note_webhook_test(&endpoint_id, &new_id(), &alice)
+        .await;
     let first = first.expect("noted").expect("the endpoint is on");
     let now = T0 * 2;
     let system = test.system();
@@ -1077,15 +1084,18 @@ async fn a_test_asked_for_again_while_another_is_noted_waits_and_is_refused() {
     assert_eq!(went.await.expect("settled"), Settled::Done);
 
     let mut gate = Gate::close(&test, "INSERT").await;
-    let (store, endpoint) = (test.store.clone(), endpoint_id.clone());
-    let noting = tokio::spawn(async move { store.note_webhook_test(&endpoint, &new_id()).await });
+    let (store, endpoint, by) = (test.store.clone(), endpoint_id.clone(), alice.clone());
+    let noting =
+        tokio::spawn(async move { store.note_webhook_test(&endpoint, &new_id(), &by).await });
     gate.wait_for_waiting(1).await;
-    let (store, endpoint, event) = (
+    let (store, endpoint, event, by) = (
         test.store.clone(),
         endpoint_id.clone(),
         first.event_id.clone(),
+        alice.clone(),
     );
-    let asking = tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 100).await });
+    let asking =
+        tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 100, &by).await });
     gate.wait_for_waiting(2).await;
     gate.open().await;
     let second = noting.await.expect("ends").expect("noted").expect("on");
@@ -1100,7 +1110,7 @@ async fn a_test_asked_for_again_while_another_is_noted_waits_and_is_refused() {
     let tried = claim(&test, now + 1).await;
     let went = system.settle_webhook_delivery(&tried[0], delivered(now + 1), now, LIMITS);
     assert_eq!(went.await.expect("settled"), Settled::Done);
-    let again = test.redeliver_webhook(&endpoint_id, &first.event_id, 100);
+    let again = test.redeliver_webhook(&endpoint_id, &first.event_id, 100, &alice);
     assert_eq!(again.await.expect("asked"), Redelivery::Queued);
 }
 
@@ -1126,7 +1136,8 @@ async fn two_deliveries_asked_for_again_at_once_take_the_last_place_in_turn() {
     }
     let ask = |event: &str| {
         let (store, endpoint, event) = (test.store.clone(), endpoint_id.clone(), event.to_owned());
-        tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 1).await })
+        let by = alice.clone();
+        tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 1, &by).await })
     };
 
     let mut gate = Gate::close(&test, "UPDATE").await;
@@ -1138,4 +1149,314 @@ async fn two_deliveries_asked_for_again_at_once_take_the_last_place_in_turn() {
     let first = first.await.expect("ends").expect("asked");
     let second = second.await.expect("ends").expect("asked");
     assert_eq!((first, second), (Redelivery::Queued, Redelivery::TooMany));
+}
+
+/// A receiver may answer with any status of three digits, not only those HTTP names:
+/// one past 599 is kept as it came, a failure like any other.
+#[tokio::test]
+async fn a_status_past_599_is_kept_as_a_failure() {
+    let test = common::setup().await;
+    one_delivery(&test).await;
+    let now = T0 * 2;
+    let tried = claim(&test, now).await;
+    let odd = Attempt {
+        status: Some(999),
+        ..failed(now)
+    };
+    let system = test.system();
+    let went = system.settle_webhook_delivery(&tried[0], odd, now + 1_000, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    let kept = test.texts_unchecked("SELECT last_status::text FROM webhook_deliveries");
+    assert_eq!(kept.await.expect("read"), ["999"]);
+}
+
+/// A delivery asked for again while its post is under way keeps no lease of that
+/// post: settling late, the post leaves no place of its endpoint taken.
+#[tokio::test]
+async fn a_delivery_asked_for_again_frees_the_place_of_the_post_before() {
+    const TWO: ClaimLimits = ClaimLimits {
+        rows: 16,
+        per_endpoint: 2,
+        per_org: 4,
+    };
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards: Vec<Block> = (0..2).map(|n| card(&board_id, &n.to_string())).collect();
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let first = claim_as(&test, now, TWO).await;
+    assert_eq!(first.len(), 2);
+    let system = test.system();
+    for claimed in &first {
+        let asked = test.redeliver_webhook(&endpoint_id, &claimed.event.id, 100, &alice);
+        assert_eq!(asked.await.expect("asked"), Redelivery::Queued);
+        let late = system.settle_webhook_delivery(claimed, delivered(now + 100), now, LIMITS);
+        assert_eq!(late.await.expect("settled"), Settled::Stale);
+    }
+    assert_eq!(
+        claim_as(&test, now + 200, TWO).await.len(),
+        2,
+        "both due again, the places of the posts before free"
+    );
+}
+
+/// A delivery asked for again while its post is under way is parked as any other once
+/// its endpoint is turned off: what it waits for is no lease, and it is due at no time.
+#[tokio::test]
+async fn a_delivery_asked_for_again_is_parked_when_its_endpoint_turns_off() {
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    let now = T0 * 2;
+    let first = claim(&test, now).await;
+    let asked = test.redeliver_webhook(&endpoint_id, &first[0].event.id, 100, &alice);
+    assert_eq!(asked.await.expect("asked"), Redelivery::Queued);
+    turn(&test, &endpoint_id, Turned::Off, &alice).await;
+    let system = test.system();
+    let late = system.settle_webhook_delivery(&first[0], delivered(now + 100), now, LIMITS);
+    assert_eq!(late.await.expect("settled"), Settled::Stale);
+    assert_eq!(due_at_no_time(&test).await, ["1"], "parked");
+}
+
+/// A change noted while its endpoint is turned off, which the turning off does not
+/// see yet, is posted at no time: the upkeep parks it, and the retention takes it as it
+/// takes the rows the turning off parked.
+#[tokio::test]
+async fn a_change_noted_as_its_endpoint_turns_off_goes_with_the_retention() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut gate = Gate::close(&test, "INSERT").await;
+    let (store, actor, board) = (test.store.clone(), alice.clone(), board_id.clone());
+    let writing =
+        tokio::spawn(async move { store.insert_block(&mut card(&board, "c"), &actor).await });
+    gate.wait_for_waiting(1).await;
+    let off = turn(&test, &endpoint_id, Turned::Off, &alice);
+    tokio::time::timeout(std::time::Duration::from_secs(10), off)
+        .await
+        .expect("the endpoint turns off beside the write");
+    gate.open().await;
+    writing.await.expect("ends").expect("stored");
+    assert!(claim(&test, T0 * 2).await.is_empty(), "posted at no time");
+    let purged = test.system().purge_webhook_deliveries(T0 * 2).await;
+    assert_eq!((purged.expect("purged"), rows(&test).await), (1, 0));
+}
+
+/// One who is an administrator no more, though they were when they asked, has no test
+/// noted and no delivery asked for again: the organization is not there for them.
+#[tokio::test]
+async fn an_administrator_no_more_asks_for_no_post() {
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    let event = claim(&test, T0 * 2).await.remove(0).event.id;
+    test.execute_unchecked(&format!(
+        "UPDATE organization_members SET role = '{}' WHERE user_id = '{alice}'",
+        OrgRole::Member.as_str()
+    ))
+    .await
+    .expect("an administrator no more");
+    let tested = test
+        .note_webhook_test(&endpoint_id, &new_id(), &alice)
+        .await;
+    assert!(matches!(tested, Err(StoreError::NotFound(_))), "{tested:?}");
+    let asked = test
+        .redeliver_webhook(&endpoint_id, &event, 100, &alice)
+        .await;
+    assert!(matches!(asked, Err(StoreError::NotFound(_))), "{asked:?}");
+    assert_eq!(rows(&test).await, 1, "nothing noted");
+}
+
+/// An account erased while a delivery it made is settled: the erasing holds the
+/// endpoint's row before the delivery's, as the settling does, so the two wait for
+/// each other in turn rather than in a circle.
+#[tokio::test]
+async fn an_account_erased_while_its_delivery_settles_waits_its_turn() {
+    let test = common::setup().await;
+    let carol = admin(&test, "carol").await;
+    endpoint(&test, &carol, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &carol).await;
+    test.insert_block(&mut card(&board_id, "c"), &carol)
+        .await
+        .expect("stored");
+    let bob = admin(&test, "bob").await;
+    let instance = format!("UPDATE users SET is_admin = true WHERE id = '{bob}'");
+    test.execute_unchecked(&instance).await.expect("set");
+    let now = T0 * 2;
+    let claimed = claim(&test, now).await.remove(0);
+    let begun = test.begin_account_erasure(&carol, T0, Erasing::AtOnce);
+    assert!(matches!(
+        begun.await.expect("begun"),
+        ErasureStart::Begun(_)
+    ));
+    crate::account_erasure::erase_from_organizations(&test, &carol, Erasing::AtOnce).await;
+    let actors = test.texts_unchecked("SELECT actor_id::text FROM webhook_deliveries");
+    assert_eq!(
+        actors.await.expect("read"),
+        [carol.clone()],
+        "hers until erased"
+    );
+
+    let mut gate = Gate::close(&test, "UPDATE").await;
+    let (store, user) = (test.store.clone(), carol.clone());
+    let erasing = tokio::spawn(async move { store.finish_account_erasure(&user, T0).await });
+    gate.wait_for_waiting(1).await;
+    let system = test.system();
+    let settling = tokio::spawn(async move {
+        system
+            .settle_webhook_delivery(&claimed, failed(now), now + 1_000, LIMITS)
+            .await
+    });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let erased = erasing.await.expect("ends");
+    let settled = settling.await.expect("ends");
+    assert!(
+        matches!(
+            (&erased, &settled),
+            (Ok(ErasureEnd::Erased), Ok(Settled::Done))
+        ),
+        "{erased:?} {settled:?}"
+    );
+}
+
+/// A comment on a template of a board's cards is posted no more than the template is.
+#[tokio::test]
+async fn a_comment_on_a_template_card_is_posted_to_no_endpoint() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    endpoint(&test, &alice, &WebhookEventType::ALL).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut template = card(&board_id, "template");
+    template
+        .fields
+        .insert(TEMPLATE_FIELD.to_owned(), serde_json::Value::Bool(true));
+    test.insert_block(&mut template, &alice)
+        .await
+        .expect("stored");
+    let mut comment = Block {
+        id: new_id(),
+        container_id: board_id.clone(),
+        parent_id: template.id.clone(),
+        block_type: BlockType::Comment,
+        title: "a note".to_owned(),
+        ..Block::default()
+    };
+    test.insert_block(&mut comment, &alice)
+        .await
+        .expect("stored");
+    assert_eq!(rows(&test).await, 0, "neither the template nor its comment");
+    let mut told = card(&board_id, "told");
+    test.insert_block(&mut told, &alice).await.expect("stored");
+    let mut comment = Block {
+        id: new_id(),
+        container_id: board_id,
+        parent_id: told.id.clone(),
+        block_type: BlockType::Comment,
+        title: "a note".to_owned(),
+        ..Block::default()
+    };
+    test.insert_block(&mut comment, &alice)
+        .await
+        .expect("stored");
+    assert_eq!(rows(&test).await, 2, "a card and its comment");
+}
+
+/// A delivery asked for again while its post is under way waits for that post: it is
+/// claimed again once the post settles, not beside it.
+#[tokio::test]
+async fn a_delivery_asked_for_again_waits_for_the_post_under_way() {
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    let now = T0 * 2;
+    let first = claim(&test, now).await;
+    let asked = test.redeliver_webhook(&endpoint_id, &first[0].event.id, 100, &alice);
+    assert_eq!(asked.await.expect("asked"), Redelivery::Queued);
+    assert!(
+        claim(&test, now + 100).await.is_empty(),
+        "its post is under way"
+    );
+    let system = test.system();
+    let late = system.settle_webhook_delivery(&first[0], delivered(now + 200), now, LIMITS);
+    assert_eq!(late.await.expect("settled"), Settled::Stale);
+    assert_eq!(claim(&test, now + 300).await.len(), 1, "then due again");
+}
+
+/// A post that settles after its lease ended, and its row was claimed again, leaves
+/// the lease of the post after it as it is.
+#[tokio::test]
+async fn a_post_settled_past_its_lease_frees_no_lease_of_the_next() {
+    let test = common::setup().await;
+    one_delivery(&test).await;
+    let now = T0 * 2;
+    let first = claim(&test, now).await;
+    let again = claim(&test, now + 60_001).await;
+    assert_eq!(again.len(), 1, "claimed again once the lease ended");
+    let system = test.system();
+    let late = system.settle_webhook_delivery(&first[0], delivered(now + 60_002), now, LIMITS);
+    assert_eq!(late.await.expect("settled"), Settled::Stale);
+    let leased = test.texts_unchecked(
+        "SELECT CAST(count(*) AS TEXT) FROM webhook_deliveries WHERE leased_until IS NOT NULL",
+    );
+    assert_eq!(
+        leased.await.expect("read"),
+        ["1"],
+        "the next post's lease stays"
+    );
+}
+
+/// An organization served last by an endpoint that owes nothing now is served still:
+/// one never served has its turn before the other endpoint of the first.
+#[tokio::test]
+async fn an_organization_is_served_by_every_endpoint_of_it_not_only_those_that_owe() {
+    let test = common::setup().await;
+    let system = test.system();
+    let alice = admin(&test, "alice").await;
+    let served = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    test.insert_block(&mut card(&board_id, "a"), &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let first = claim(&test, now).await;
+    let went = system.settle_webhook_delivery(&first[0], delivered(now), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    turn(&test, &served, Turned::Off, &alice).await;
+    let second = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    test.insert_block(&mut card(&board_id, "b"), &alice)
+        .await
+        .expect("stored");
+
+    let (other_org, other_workspace) = common::organization(&system, "other").await;
+    let other = test.for_org(&other_org).expect("a handle");
+    let bob = common::user(&other, "bob").await;
+    let made_admin =
+        format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{bob}'");
+    system.execute_unchecked(&made_admin).await.expect("set");
+    let never_served = endpoint(&other, &bob, &[WebhookEventType::CardCreated]).await;
+    let other_board = board(&other, &other_workspace, &bob).await;
+    other
+        .insert_block(&mut card(&other_board, "c"), &bob)
+        .await
+        .expect("stored");
+    // The first organization's row is due the longest ago.
+    let older = format!(
+        "UPDATE webhook_deliveries SET due_at = due_at - interval '1 hour' \
+         WHERE endpoint_id = '{second}'"
+    );
+    system.execute_unchecked(&older).await.expect("set");
+    let one = ClaimLimits {
+        rows: 1,
+        per_endpoint: 2,
+        per_org: 4,
+    };
+    let next = claim_as(&test, now + 1, one).await;
+    assert_eq!(next.len(), 1);
+    assert_eq!(
+        next[0].endpoint_id, never_served,
+        "the organization never served"
+    );
 }

@@ -187,7 +187,7 @@ async fn handle_test_webhook(
 ) -> ApiResult {
     let event = org
         .app
-        .test_webhook_endpoint(&org.org_id, &webhook_id)
+        .test_webhook_endpoint(&org.org_id, &webhook_id, &org.session.user_id)
         .await?;
     Ok(axum::response::IntoResponse::into_response((
         axum::http::StatusCode::ACCEPTED,
@@ -248,6 +248,8 @@ async fn handle_redeliver_webhook(
     org: OrgAdmin,
     Path((_, webhook_id, event_id)): Path<(String, String, String)>,
 ) -> ApiResult {
-    org.app.redeliver_webhook(&webhook_id, &event_id).await?;
+    org.app
+        .redeliver_webhook(&webhook_id, &event_id, &org.session.user_id)
+        .await?;
     Ok(no_content())
 }

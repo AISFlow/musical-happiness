@@ -7,8 +7,8 @@ use fvoci_model::{
     WebhookTest,
 };
 
-use super::{ClaimLimits, ClaimedDelivery, PREVIOUS_SECRET_SIGNS_MILLIS};
-use crate::db::{FromRow, Row, RowLock, Scope, Sql, Time};
+use super::{Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, PREVIOUS_SECRET_SIGNS_MILLIS};
+use crate::db::{FromRow, Id, OptTime, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// The columns of a claimed row, as [`ClaimedDelivery::from_row`] reads them, but the
@@ -34,10 +34,14 @@ const ENDPOINTS_WITH_ROWS: &str = "WITH RECURSIVE owing (org_id, endpoint_id) AS
 /// The statement of [`crate::Store::claim_webhook_deliveries`]: the rows due at `now`
 /// that `limits` allows, leased until `lease_until`, read as [`ClaimedDelivery`].
 ///
+/// A row under a lease that is not past is not claimed: one asked for again while its
+/// post is under way waits for the post to settle ([`free_lease`]), so that no endpoint
+/// has more posts under way than `limits` allows.
+///
 /// Each organization's first row comes before any one's second, and of the first rows,
 /// those of the organization served the longest ago (`webhook_endpoints.served_at`,
-/// the latest of its endpoints'), so more organizations than a claim takes have their
-/// turns. The endpoints of the rows claimed are noted served at `now`; one another
+/// the latest of all its endpoints', those that owe nothing now too), so more
+/// organizations than a claim takes have their turns. The endpoints of the rows claimed are noted served at `now`; one another
 /// holds meanwhile is passed by, as waiting for it could close a circle with what
 /// holds it.
 pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: ClaimLimits) -> Sql {
@@ -67,13 +71,19 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
         )
         .bind(Time(now))
         .push_bind(
+            " AND (w.leased_until IS NULL OR w.leased_until <= ",
+            Time(now),
+        )
+        .push(")")
+        .push_bind(
             " ORDER BY w.due_at, w.event_id LIMIT GREATEST(",
             limits.per_endpoint,
         )
         .push(
             " - COALESCE(b.posts, 0), 0)) AS r), \
              ranked AS (SELECT y.org_id, y.endpoint_id, y.event_id, y.due_at, y.nth, \
-             y.served_at, max(y.served_at) OVER (PARTITION BY y.org_id) AS org_served, \
+             y.served_at, (SELECT max(g.served_at) FROM webhook_endpoints AS g \
+             WHERE g.org_id = y.org_id) AS org_served, \
              COALESCE(bo.posts, 0) + row_number() OVER (PARTITION BY y.org_id \
              ORDER BY y.nth, y.served_at NULLS FIRST, y.due_at, y.endpoint_id) AS org_nth \
              FROM ready AS y LEFT JOIN busy_orgs AS bo ON bo.org_id = y.org_id), \
@@ -102,6 +112,11 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
              AND p.event_id = q.event_id WHERE q.state = 'pending' AND q.due_at <= ",
         )
         .bind(Time(now))
+        .push_bind(
+            " AND (q.leased_until IS NULL OR q.leased_until <= ",
+            Time(now),
+        )
+        .push(")")
         .push_lock(skip_held)
         .push([") RETURNING ", CLAIMED_COLUMNS])
         .push_bind(
@@ -121,6 +136,96 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
         .push_lock(skip_held_endpoint)
         .push(")) SELECT * FROM claimed");
     sql
+}
+
+/// Settles the row of `claimed` as `attempt` went, if it is still under its claim, and
+/// ends its lease: delivered, due again at `retry_at` (at no time, `None`, for an
+/// endpoint that is off), or failed for good past [`DeliveryLimits::max_attempts`].
+/// Returns whether it was.
+pub(super) async fn settle_row(
+    scope: &mut Scope<'_>,
+    claimed: &ClaimedDelivery,
+    attempt: Attempt,
+    retry_at: Option<i64>,
+    limits: DeliveryLimits,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql("UPDATE webhook_deliveries SET leased_until = NULL, last_status = ");
+    sql.bind(Param::OptInt(attempt.status.map(i64::from)))
+        .push_bind(", last_latency_ms = ", attempt.latency_ms.max(0))
+        .push_bind(
+            ", last_error = ",
+            Param::OptText(attempt.error.map(|error| error_word(error).to_owned())),
+        );
+    if attempt.error.is_none() {
+        sql.push_bind(", state = 'delivered', delivered_at = ", Time(attempt.at))
+            .push_bind(", settled_at = ", Time(attempt.at));
+    } else {
+        sql.push_bind(", state = CASE WHEN attempts >= ", limits.max_attempts)
+            .push_bind(
+                " THEN 'failed' ELSE 'pending' END, settled_at = CASE WHEN attempts >= ",
+                limits.max_attempts,
+            )
+            .push_bind(" THEN ", Time(attempt.at))
+            .push_bind(" END, due_at = ", OptTime(retry_at));
+    }
+    sql.push_bind(" WHERE org_id = ", Id(&claimed.org_id))
+        .push_bind(" AND endpoint_id = ", Id(&claimed.endpoint_id))
+        .push_bind(" AND event_id = ", Id(&claimed.event.id))
+        .push_bind(" AND state = ", "pending")
+        .push_bind(" AND claim = ", claimed.claim);
+    Ok(scope.execute(sql).await? > 0)
+}
+
+/// Ends the lease of a post that settles after its row was asked for again and not
+/// claimed since (`attempts` is 0 until it is): the post has ended, and its place is
+/// free. The endpoint's row is held first, as a settling holds it, and the row is
+/// parked if the endpoint is off: turning it off passed the row by while it was leased.
+pub(super) async fn free_lease(
+    scope: &mut Scope<'_>,
+    claimed: &ClaimedDelivery,
+) -> Result<(), StoreError> {
+    let mut sql =
+        scope.sql("UPDATE webhook_endpoints AS e SET failures = e.failures WHERE e.org_id = ");
+    sql.bind(Id(&claimed.org_id))
+        .push_bind(" AND e.id = ", Id(&claimed.endpoint_id))
+        .push(
+            " AND EXISTS (SELECT 1 FROM webhook_deliveries AS d WHERE d.org_id = e.org_id \
+             AND d.endpoint_id = e.id AND d.state = 'pending' AND d.attempts = 0 \
+             AND d.leased_until IS NOT NULL AND d.event_id = ",
+        )
+        .bind(Id(&claimed.event.id))
+        .push(") RETURNING e.enabled");
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(());
+    };
+    let mut sql = scope.sql("UPDATE webhook_deliveries SET leased_until = NULL");
+    if !row.bool(0)? {
+        sql.push(", due_at = NULL");
+    }
+    sql.push_bind(" WHERE org_id = ", Id(&claimed.org_id))
+        .push_bind(" AND endpoint_id = ", Id(&claimed.endpoint_id))
+        .push_bind(" AND event_id = ", Id(&claimed.event.id))
+        .push(" AND state = 'pending' AND attempts = 0 AND leased_until IS NOT NULL");
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Parks the rows of endpoints that are off that are due with no lease: a write noted
+/// as its endpoint was turned off (the turning off holds the endpoint's row as no
+/// key update, which does not wait for the share key its key took), or a test noted or
+/// a delivery asked for again as a settling turned it off, which the turning off did
+/// not see. An endpoint whose row another holds, turning it on or off, waits for the
+/// next upkeep; one turned on since this statement began is read again, on, and passed by.
+pub(super) async fn park_strays(scope: &mut Scope<'_>) -> Result<u64, StoreError> {
+    let skip_held = scope.skipping_held(RowLock::Share.of("e"));
+    let mut sql = scope.sql(
+        "UPDATE webhook_deliveries AS d SET due_at = NULL WHERE d.state = 'pending' \
+         AND d.due_at IS NOT NULL AND d.leased_until IS NULL \
+         AND (d.org_id, d.endpoint_id) IN (SELECT e.org_id, e.id \
+         FROM webhook_endpoints AS e WHERE NOT e.enabled",
+    );
+    sql.push_lock(skip_held).push(")");
+    scope.execute(sql).await
 }
 
 impl FromRow for ClaimedDelivery {

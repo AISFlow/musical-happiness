@@ -203,12 +203,13 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 404 if there is no such endpoint, 409 if it is turned off, and the
-    /// store's error.
+    /// Returns 404 if there is no such endpoint, or if `actor_id` administers the
+    /// organization no more, 409 if it is turned off, and the store's error.
     pub async fn test_webhook_endpoint(
         &self,
         org_id: &str,
         endpoint_id: &str,
+        actor_id: &str,
     ) -> Result<WebhookEvent, AppError> {
         let endpoint = self.webhook_endpoint(endpoint_id).await?;
         if !endpoint.enabled {
@@ -216,8 +217,9 @@ impl App {
         }
         let Some(test) = self
             .store()
-            .note_webhook_test(endpoint_id, &new_id())
-            .await?
+            .note_webhook_test(endpoint_id, &new_id(), actor_id)
+            .await
+            .or_missing("organization")?
         else {
             return Err(AppError::conflict("the webhook endpoint is turned off"));
         };
@@ -254,7 +256,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 404 if there is no such delivery, 409 if the endpoint is turned off or
+    /// Returns 404 if there is no such delivery, or if `actor_id` administers the
+    /// organization no more, 409 if the endpoint is turned off or
     /// the delivery is a test while another test of the endpoint is still to be posted
     /// (`webhook_test_pending`), 429 while the organization has as many asked for again
     /// as it may (`webhook_redeliveries_pending`), and the store's error.
@@ -262,13 +265,15 @@ impl App {
         &self,
         endpoint_id: &str,
         event_id: &str,
+        actor_id: &str,
     ) -> Result<(), AppError> {
         named(endpoint_id, "webhook delivery")?;
         named(event_id, "webhook delivery")?;
         match self
             .store()
-            .redeliver_webhook(endpoint_id, event_id, REDELIVERIES_AT_ONCE)
-            .await?
+            .redeliver_webhook(endpoint_id, event_id, REDELIVERIES_AT_ONCE, actor_id)
+            .await
+            .or_missing("organization")?
         {
             Redelivery::Queued => Ok(()),
             Redelivery::NotFound => Err(AppError::not_found("webhook delivery")),

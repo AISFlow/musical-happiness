@@ -25,7 +25,7 @@
 //! Were the row taken and posted meanwhile, the change would be told of by a post sent
 //! before it was there to be read.
 
-use fvoci_model::{Block, BlockType, OrgKind, OrgRole, WebhookEventType, new_id};
+use fvoci_model::{Block, BlockType, OrgKind, OrgRole, TEMPLATE_FIELD, WebhookEventType, new_id};
 
 use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
@@ -228,10 +228,11 @@ pub(crate) async fn note_member(
 /// is what a receiver ends the member's access by, and names nothing but the
 /// identifier its row of `users` keeps.
 pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
-    let mut sql = scope.sql("UPDATE webhook_deliveries SET actor_id = NULL WHERE actor_id = ");
+    // The endpoints' rows before the deliveries', as a settling holds them.
+    let mut sql = scope.sql("UPDATE webhook_endpoints SET created_by = NULL WHERE created_by = ");
     sql.bind(Id(user_id));
     scope.execute(sql).await?;
-    let mut sql = scope.sql("UPDATE webhook_endpoints SET created_by = NULL WHERE created_by = ");
+    let mut sql = scope.sql("UPDATE webhook_deliveries SET actor_id = NULL WHERE actor_id = ");
     sql.bind(Id(user_id));
     scope.execute(sql).await?;
     Ok(())
@@ -239,7 +240,8 @@ pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result
 
 /// Notes `events`, done by `actor_id`, for every enabled endpoint of their board's
 /// organization that hears of their type there, each event under an identifier of its
-/// own. Nothing is noted for a board of a template or of an account's own space.
+/// own. Nothing is noted for a board of a template or of an account's own space, nor
+/// for a comment on a template of a board's cards.
 async fn note_board_events(
     scope: &mut Scope<'_>,
     events: &[BoardEvent<'_>],
@@ -297,6 +299,13 @@ async fn note_board_events(
         .push_bind(" AND bo.is_template = ", false)
         .push_bind(" AND bo.is_builtin = ", false)
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        // A comment is told of as its card is: none on a template of the board's cards.
+        .push(
+            " AND (ev.comment_id IS NULL OR EXISTS (SELECT 1 FROM blocks AS t \
+             WHERE t.id = ev.card_id AND t.container_id = bo.id AND ",
+        )
+        .push(&scope.json_is_not_true("t.fields", TEMPLATE_FIELD))
+        .push("))")
         // In the order the events happened, each to the endpoints in one order: two
         // writes hold the rows of changes they meet in the same order. Meeting one, a
         // write holds it (an update that changes nothing) and notes nothing more.

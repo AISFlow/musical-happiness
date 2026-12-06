@@ -528,7 +528,7 @@ async fn webhook_tested(store: &Store, user_id: &str) {
         .expect("the endpoint is registered");
     assert!(
         store
-            .note_webhook_test(&id, &fvoci_model::new_id())
+            .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
             .await
             .expect("the test is noted")
             .is_some(),

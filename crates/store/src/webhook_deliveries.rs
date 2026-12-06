@@ -33,14 +33,14 @@
 use fvoci_model::{WebhookDelivery, WebhookDeliveryError, WebhookEvent};
 
 use crate::Store;
-use crate::db::{Id, OptTime, Param, Scope, Time};
+use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
-use crate::org_admin::hold_organization_row;
+use crate::org_admin::held_by_admin;
 use crate::webhook_endpoints::turn_off_failing;
 
 mod rows;
 
-use rows::error_word;
+use rows::{free_lease, settle_row};
 
 /// How long after a rotation the secret it replaced still signs beside the new one, in
 /// milliseconds: a day, for the receiver to take the new one.
@@ -190,6 +190,7 @@ impl Store {
             .transaction(async |scope| {
                 let Some((failures, enabled)) = count_failures(scope, claimed, attempt).await?
                 else {
+                    free_lease(scope, claimed).await?;
                     return Ok(Settled::Stale);
                 };
                 let retry_at = enabled.then_some(retry_at);
@@ -215,6 +216,8 @@ impl Store {
     /// the rows of endpoints that are off noted before it, which nothing settles: those
     /// due at no time, and those whose post was under way and never settled (a server
     /// stopped), whose lease is past. For the drain's retention. Returns how many went.
+    /// Parks first the rows of endpoints that are off that are due with no lease
+    /// ([`rows::park_strays`]), so that the retention takes them too.
     /// Forgets the secrets that rotations replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago
     /// besides.
     ///
@@ -238,6 +241,7 @@ impl Store {
                 .push_bind(" ORDER BY settled_at LIMIT ", PURGE_BATCH)
                 .push_bind(") AND settled_at < ", Time(before));
             let settled = scope.execute(sql).await?;
+            rows::park_strays(scope).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "DELETE FROM webhook_deliveries WHERE (org_id, endpoint_id, event_id) IN \
@@ -267,22 +271,24 @@ impl Store {
     }
 
     /// Notes a test of the endpoint `endpoint_id` of the handle's organization, as the
-    /// event `event_id`, due now. An endpoint has one test at most still to be posted:
-    /// asked for another, that one is answered, due now unless its post is under way.
-    /// Returns the test; `None` for an endpoint that is off, or none. The organization's
-    /// row is held meanwhile, as a test asked for again holds it
-    /// ([`Store::redeliver_webhook`]).
+    /// event `event_id`, due now, asked for by its administrator `actor_id`. An endpoint
+    /// has one test at most still to be posted: asked for another, that one is
+    /// answered, due now unless its post is under way. Returns the test; `None` for an
+    /// endpoint that is off, or none. The organization's row is held meanwhile, as a
+    /// test asked for again holds it ([`Store::redeliver_webhook`]).
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the statement fails.
+    /// Returns [`StoreError::NotFound`] if the actor administers the organization no
+    /// more, and [`StoreError::Database`] if the statement fails.
     pub async fn note_webhook_test(
         &self,
         endpoint_id: &str,
         event_id: &str,
+        actor_id: &str,
     ) -> Result<Option<NotedTest>, StoreError> {
         self.transaction(async |scope| {
-            hold_organization_row(scope).await?;
+            held_by_admin(scope, actor_id).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_deliveries AS d (org_id, endpoint_id, event_id, \
@@ -335,26 +341,33 @@ impl Store {
     }
 
     /// Makes the delivery of `event_id` to the endpoint `endpoint_id` due now, with
-    /// every attempt again, whatever came of it before; unless its organization has
-    /// `most_asked` deliveries asked for again and not yet settled, this one aside, or
-    /// it is a test and another test of the endpoint is still to be posted. The
-    /// organization's row is held meanwhile, as the tests noted and the changes of its
-    /// endpoints hold it: two requests at once are answered one after the other.
+    /// every attempt again, whatever came of it before, as its administrator `actor_id`
+    /// asks; unless its organization has `most_asked` deliveries asked for again and
+    /// not yet settled, this one aside, or it is a test and another test of the
+    /// endpoint is still to be posted. The organization's row is held meanwhile, as the
+    /// tests noted and the changes of its endpoints hold it: two requests at once are
+    /// answered one after the other.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if a statement fails.
+    /// Returns [`StoreError::NotFound`] if the actor administers the organization no
+    /// more, and [`StoreError::Database`] if a statement fails.
     pub async fn redeliver_webhook(
         &self,
         endpoint_id: &str,
         event_id: &str,
         most_asked: i64,
+        actor_id: &str,
     ) -> Result<Redelivery, StoreError> {
         self.transaction(async |scope| {
-            hold_organization_row(scope).await?;
-            let mut sql = scope.sql("SELECT enabled FROM webhook_endpoints WHERE org_id = ");
+            held_by_admin(scope, actor_id).await?;
+            // The endpoint's row is held, as a settling that turns it off holds it: the
+            // row asked for again is one that turning off parks, or none.
+            let mut sql =
+                scope.sql("UPDATE webhook_endpoints SET failures = failures WHERE org_id = ");
             sql.bind(scope.org()?)
-                .push_bind(" AND id = ", Id(endpoint_id));
+                .push_bind(" AND id = ", Id(endpoint_id))
+                .push(" RETURNING enabled");
             match scope.fetch_optional(sql).await? {
                 None => return Ok(Redelivery::NotFound),
                 Some(row) if !row.bool(0)? => return Ok(Redelivery::EndpointDisabled),
@@ -435,44 +448,6 @@ async fn count_failures(
         Some(row) => Ok(Some((row.int(0)?, row.bool(1)?))),
         None => Ok(None),
     }
-}
-
-/// Settles the row of `claimed` as `attempt` went, if it is still under its claim, and
-/// ends its lease: delivered, due again at `retry_at` (at no time, `None`, for an
-/// endpoint that is off), or failed for good past [`DeliveryLimits::max_attempts`].
-/// Returns whether it was.
-async fn settle_row(
-    scope: &mut Scope<'_>,
-    claimed: &ClaimedDelivery,
-    attempt: Attempt,
-    retry_at: Option<i64>,
-    limits: DeliveryLimits,
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("UPDATE webhook_deliveries SET leased_until = NULL, last_status = ");
-    sql.bind(Param::OptInt(attempt.status.map(i64::from)))
-        .push_bind(", last_latency_ms = ", attempt.latency_ms.max(0))
-        .push_bind(
-            ", last_error = ",
-            Param::OptText(attempt.error.map(|error| error_word(error).to_owned())),
-        );
-    if attempt.error.is_none() {
-        sql.push_bind(", state = 'delivered', delivered_at = ", Time(attempt.at))
-            .push_bind(", settled_at = ", Time(attempt.at));
-    } else {
-        sql.push_bind(", state = CASE WHEN attempts >= ", limits.max_attempts)
-            .push_bind(
-                " THEN 'failed' ELSE 'pending' END, settled_at = CASE WHEN attempts >= ",
-                limits.max_attempts,
-            )
-            .push_bind(" THEN ", Time(attempt.at))
-            .push_bind(" END, due_at = ", OptTime(retry_at));
-    }
-    sql.push_bind(" WHERE org_id = ", Id(&claimed.org_id))
-        .push_bind(" AND endpoint_id = ", Id(&claimed.endpoint_id))
-        .push_bind(" AND event_id = ", Id(&claimed.event.id))
-        .push_bind(" AND state = ", "pending")
-        .push_bind(" AND claim = ", claimed.claim);
-    Ok(scope.execute(sql).await? > 0)
 }
 
 #[cfg(any(test, feature = "test-util"))]
