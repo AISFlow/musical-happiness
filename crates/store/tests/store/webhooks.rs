@@ -27,7 +27,7 @@ use crate::common::{self, TestStore};
 const T0: i64 = 1_800_000_000_000;
 
 /// An administrator of the test's organization.
-async fn admin(test: &TestStore, username: &str) -> String {
+pub(crate) async fn admin(test: &TestStore, username: &str) -> String {
     let user_id = common::user(test, username).await;
     test.execute_unchecked(&format!(
         "UPDATE organization_members SET role = '{}' WHERE user_id = '{user_id}'",
@@ -39,7 +39,7 @@ async fn admin(test: &TestStore, username: &str) -> String {
 }
 
 /// Registers an endpoint of `store`'s organization hearing of `events`.
-async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> String {
+pub(crate) async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> String {
     let id = new_id();
     let made = store
         .create_webhook_endpoint(
@@ -59,7 +59,8 @@ async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> St
     id
 }
 
-async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
+/// A board of `workspace_id`, open to who works in it, made by `actor`.
+pub(crate) async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
     common::works_in(store, workspace_id, actor).await;
     let mut board = Container {
         id: new_id(),
@@ -75,7 +76,8 @@ async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
     board.id
 }
 
-fn card(board_id: &str, title: &str) -> Block {
+/// A card of `board_id` titled `title`, to store.
+pub(crate) fn card(board_id: &str, title: &str) -> Block {
     Block {
         id: new_id(),
         container_id: board_id.to_owned(),
@@ -85,7 +87,8 @@ fn card(board_id: &str, title: &str) -> Block {
     }
 }
 
-async fn rows(store: &Store) -> i64 {
+/// How many deliveries there are, of every organization.
+pub(crate) async fn rows(store: &Store) -> i64 {
     store
         .system()
         .count_rows("webhook_deliveries")

@@ -24,6 +24,9 @@
 //! commits, so that the drain, which skips the rows a write holds, posts it only after.
 //! Were the row taken and posted meanwhile, the change would be told of by a post sent
 //! before it was there to be read.
+//!
+//! A batch of writes notes the changes of its cards in one statement at its end
+//! ([`hold_changes`], [`note_held_changes`]), not one a card.
 
 use fvoci_model::{Block, BlockType, OrgKind, OrgRole, TEMPLATE_FIELD, WebhookEventType, new_id};
 
@@ -53,6 +56,64 @@ impl<'a> BoardEvent<'a> {
             form_id: "",
         }
     }
+}
+
+/// The change of a card, held to be noted at the end of its batch.
+#[derive(Debug, Clone)]
+pub(crate) struct HeldChange {
+    board_id: String,
+    card_id: String,
+    actor_id: String,
+}
+
+/// The changes of cards a batch holds, from [`hold_changes`] to [`note_held_changes`].
+#[derive(Debug)]
+#[must_use = "the held changes are noted by `note_held_changes`"]
+pub(crate) struct Holding {
+    /// Whether this batch began holding them: one within another leaves them to it.
+    outermost: bool,
+}
+
+/// Holds the changes of cards the scope notes from now on, to be noted in one statement
+/// at the end of the batch ([`note_held_changes`]), not one a card. A batch that fails
+/// rolls back, its changes with it.
+pub(crate) fn hold_changes(scope: &mut Scope<'_>) -> Holding {
+    Holding {
+        outermost: scope.hold_changes(),
+    }
+}
+
+/// Notes the changes held since `holding` began, a statement a writer (one, in a batch
+/// of one writer), and holds none from now on; within another batch, leaves them to it.
+pub(crate) async fn note_held_changes(
+    scope: &mut Scope<'_>,
+    holding: Holding,
+) -> Result<(), StoreError> {
+    if !holding.outermost {
+        return Ok(());
+    }
+    let held = scope.take_held_changes();
+    let mut actors: Vec<&str> = Vec::new();
+    for change in &held {
+        if !actors.contains(&change.actor_id.as_str()) {
+            actors.push(&change.actor_id);
+        }
+    }
+    for actor_id in actors {
+        let events: Vec<BoardEvent<'_>> = held
+            .iter()
+            .filter(|change| change.actor_id == actor_id)
+            .map(|change| BoardEvent {
+                kind: WebhookEventType::CardUpdated,
+                board_id: &change.board_id,
+                card_id: &change.card_id,
+                comment_id: "",
+                form_id: "",
+            })
+            .collect();
+        note_board_events(scope, &events, actor_id).await?;
+    }
+    Ok(())
 }
 
 /// Whether a block is a card the webhooks hear of: no template of its board's cards.
@@ -123,7 +184,8 @@ pub(crate) async fn note_restored(
 }
 
 /// Notes the change of the card `before` to `after` by `actor_id`, if anything of it
-/// changed that the card's readers see: its title, its values, its body, or its parent.
+/// changed that the card's readers see: its title, its values, its body, or its parent;
+/// at the end of the batch, while one holds the changes ([`hold_changes`]).
 pub(crate) async fn note_changed(
     scope: &mut Scope<'_>,
     before: &Block,
@@ -136,6 +198,14 @@ pub(crate) async fn note_changed(
             && before.body == after.body
             && before.parent_id == after.parent_id)
     {
+        return Ok(());
+    }
+    if let Some(held) = scope.held_changes() {
+        held.push(HeldChange {
+            board_id: after.container_id.clone(),
+            card_id: after.id.clone(),
+            actor_id: actor_id.to_owned(),
+        });
         return Ok(());
     }
     let event = BoardEvent::of_card(WebhookEventType::CardUpdated, after);
