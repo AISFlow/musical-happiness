@@ -1,0 +1,29 @@
+[package]
+name = "fvoci-analyzer"
+description = "Korean and multilingual text as the lexemes of PostgreSQL full-text search, for the index and for the query alike"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# The crate's code is the workspace's; the dictionary compiled into it is mecab-ko-dic's
+# data, under the Apache License 2.0 (dictionary/NOTICE.txt). cargo-deny holds both
+# to the licences deny.toml allows.
+license = "MIT AND Apache-2.0"
+publish.workspace = true
+
+[dependencies]
+# The DEFLATE that `zip` inflates the dictionary's archive with: its pure-Rust backend.
+flate2.workspace = true
+icu_properties.workspace = true
+lindera.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+icu_properties_data.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+[lints]
+workspace = true
