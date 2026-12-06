@@ -61,7 +61,7 @@
           </time>
         </p>
         <p class="min-w-0 break-words text-muted-foreground">
-          {cardTitle(run.cardId) ?? run.cardId}
+          {cardTitle(run.cardId) || run.cardId}
         </p>
         <!-- Effects have no identity, and the list is never reordered: the place is the key. -->
         {#each run.effects as effect, index (index)}

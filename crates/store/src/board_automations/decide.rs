@@ -86,6 +86,8 @@ pub(super) struct Standings {
     /// one, and nobody is told.
     gate: Option<AutomationGate>,
     known: HashMap<(String, String, Asked), bool>,
+    /// Whether each user has switched off `notify_automations`, read once per settling.
+    muted: HashMap<String, bool>,
 }
 
 /// What the gate is asked of a person.
@@ -102,6 +104,7 @@ impl Standings {
         Self {
             gate,
             known: HashMap::new(),
+            muted: HashMap::new(),
         }
     }
 
@@ -137,13 +140,25 @@ impl Standings {
         board: &Container,
     ) -> Result<Vec<String>, StoreError> {
         let mut readers = Vec::with_capacity(users.len());
+        let mut unchecked = Vec::new();
         for user in users {
             if self.says(scope, user, board, Asked::Reads).await? {
+                if !self.muted.contains_key(user) && !unchecked.contains(user) {
+                    unchecked.push(user.clone());
+                }
                 readers.push(user.clone());
             }
         }
-        let muted = muting(scope, &readers).await?;
-        readers.retain(|user| !muted.contains(user));
+        if !unchecked.is_empty() {
+            let muted = muting(scope, &unchecked).await?;
+            for user in unchecked {
+                self.muted.insert(user, false);
+            }
+            for user in muted {
+                self.muted.insert(user, true);
+            }
+        }
+        readers.retain(|user| !self.muted.get(user).copied().unwrap_or(false));
         Ok(readers)
     }
 }

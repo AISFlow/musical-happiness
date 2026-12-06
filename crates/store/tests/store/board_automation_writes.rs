@@ -283,6 +283,7 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
         }))
         .await;
     let (card, _) = scene.card("Crash", json!({})).await;
+    let (second, _) = scene.card("Second", json!({})).await;
     let told = |users: &[&String]| AutomationEffect::Notified {
         user_ids: users.iter().map(|user| (*user).clone()).collect(),
     };
@@ -296,7 +297,27 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
         .await
         .expect("a dry run");
     assert_eq!(dry.rules[0].effects, [told(&[&ann])]);
-    scene.set(&card.id, json!({"kind": "bug"})).await;
+    let to_bug = BlockPatch {
+        property_changes: PropertyChanges {
+            updated: json!({"kind": "bug"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ..PropertyChanges::default()
+        },
+        ..BlockPatch::default()
+    };
+    scene
+        .test
+        .patch_blocks_renumbering(
+            &BlockPatchBatch {
+                block_ids: vec![card.id.clone(), second.id.clone()],
+                block_patches: vec![to_bug.clone(), to_bug],
+            },
+            &scene.admin,
+        )
+        .await
+        .expect("batch written while Bo muted");
     scene
         .test
         .patch_user_settings(&bo, &notices(true))
@@ -310,7 +331,12 @@ async fn a_rule_tells_nobody_who_switched_its_notices_off() {
         .expect("the log");
     let mut both = [&ann, &bo];
     both.sort();
-    assert_eq!(runs[1].effects, [told(&[&ann])], "Bo had them off");
+    assert_eq!(runs[2].effects, [told(&[&ann])], "first card while Bo off");
+    assert_eq!(
+        runs[1].effects,
+        [told(&[&ann])],
+        "second card cached Bo off"
+    );
     assert_eq!(runs[0].effects, [told(&both)], "and then on");
     scene.test.teardown().await;
 }

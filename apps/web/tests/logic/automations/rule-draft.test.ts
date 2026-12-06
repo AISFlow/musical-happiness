@@ -16,6 +16,7 @@ import {
   kindOf,
   namesOf,
   newRule,
+  NOTIFY_MAX,
   ruleReady,
   ruleSummary,
   TRIGGER_TYPES,
@@ -98,6 +99,30 @@ describe('a rule that may be sent', () => {
     expect(ruleReady(rule({ actions: [{ type: 'notifyUsers', userIds: [] }] }))).toBe(false);
     expect(ruleReady(rule({ actions: [{ type: 'notifyUsers', assignees: true }] }))).toBe(true);
     expect(
+      ruleReady(
+        rule({
+          actions: [
+            {
+              type: 'notifyUsers',
+              userIds: Array.from({ length: NOTIFY_MAX }, (_, i) => `u-${i}`),
+            },
+          ],
+        }),
+      ),
+    ).toBe(true);
+    expect(
+      ruleReady(
+        rule({
+          actions: [
+            {
+              type: 'notifyUsers',
+              userIds: Array.from({ length: NOTIFY_MAX + 1 }, (_, i) => `u-${i}`),
+            },
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
       ruleReady(rule({ actions: [{ type: 'moveToColumn', propertyId: 'status', optionId: '' }] })),
     ).toBe(false);
     expect(
@@ -145,6 +170,31 @@ describe('the summary of a rule', () => {
       effectText({ type: 'set', propertyId: 'status', before: 'todo', after: 'done' }, names),
     ).toContain('todo label');
     expect(effectText({ type: 'notified', userIds: ['a', 'b'] }, names)).toContain('2');
+    expect(effectText({ type: 'notified', userIds: ['a'] }, names)).toBe('People notified: 1');
+  });
+
+  it('names the person property of assigneeIncludes and formats empty arrays, checkboxes, and dates', () => {
+    const context = { locale: 'en-US', timeZone: 'UTC', hourCycle: 'h23' as const };
+    const rich = namesOf(
+      [...PROPERTIES, { id: 'flag', name: 'Flag', type: 'checkbox', options: [] }],
+      (id) => (id === 'user-1' ? 'Hana' : 'Unknown'),
+      context,
+    );
+    const summary = ruleSummary(
+      {
+        ...newRule('UTC'),
+        name: 'Targeted',
+        conditions: [{ type: 'assigneeIncludes', propertyId: 'owner', userId: 'user-1' }],
+        actions: [{ type: 'addComment', text: 'Hi' }],
+      },
+      rich,
+    );
+    expect(summary.if).toContain('Owner');
+    expect(summary.if).toContain('Hana');
+    expect(rich.value('status', [])).toBe('(empty)');
+    expect(rich.value('flag', true)).toBe('Checked');
+    expect(rich.value('flag', 'false')).toBe('Not checked');
+    expect(rich.value('due', { from: Date.UTC(2026, 5, 10, 9, 30) })).toContain('09:30');
   });
 });
 

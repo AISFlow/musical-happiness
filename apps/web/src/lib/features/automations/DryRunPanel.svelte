@@ -26,7 +26,9 @@
 
   let cardId = $state('');
   let rules = $state.raw<DryRunRule[] | undefined>(undefined);
-  let trying = $state(false);
+  let seq = 0;
+  let active = $state(0);
+  const trying = $derived(active !== 0);
   let failure = $state('');
   const choices = $derived([
     { value: '', label: m.automation_dry_run_pick() },
@@ -37,15 +39,16 @@
     event.preventDefault();
     const asked = cardId;
     if (asked === '' || trying) return;
-    trying = true;
+    const token = ++seq;
+    active = token;
     failure = '';
     try {
       const answer = await (await calls()).dryRun(workspaceId, boardId, asked);
-      if (cardId === asked) rules = answer;
+      if (active === token && cardId === asked) rules = answer;
     } catch {
-      if (cardId === asked) failure = m.automation_dry_run_failed();
+      if (active === token && cardId === asked) failure = m.automation_dry_run_failed();
     } finally {
-      trying = false;
+      if (active === token) active = 0;
     }
   }
 </script>
@@ -59,6 +62,8 @@
     options={choices}
     testId="automation-dry-run-card"
     onchange={(chosen: string) => {
+      seq += 1;
+      active = 0;
       cardId = chosen;
       rules = undefined;
       failure = '';

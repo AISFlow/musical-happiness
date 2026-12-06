@@ -3880,7 +3880,7 @@
   "automation_verdict_cardRefused": "The card could not take what it would write",
   "automation_effect_set": "{property}: {before} → {after}",
   "automation_effect_commented": "Comments “{text}”",
-  "automation_effect_notified": "Notifies {count} people",
+  "automation_effect_notified": "People notified: {count}",
   "automation_empty_value": "(empty)",
   "automation_editor_new": "New rule",
   "automation_editor_edit": "Edit rule",
@@ -3940,5 +3940,9 @@
   "notifications_automation": "Automation “{name}” · {title}",
   "automation_checked": "Checked",
   "automation_unchecked": "Not checked",
-  "notifications_automation_times": "Automation “{name}” ({times} times) · {title}"
+  "automation_notify_limit": "Up to {max} people can be notified per action.",
+  "notifications_automation_times": "Automation “{name}” ({times} times) · {title}",
+  "notifications_automation_who_one": "{name}",
+  "notifications_automation_who_and_one": "{name} and 1 other",
+  "notifications_automation_who_and_more": "{name} and {others} others"
 }

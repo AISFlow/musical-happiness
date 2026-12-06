@@ -13,6 +13,15 @@ import type { NotificationSubject } from '$lib/state/notification-types.ts';
  * particle: one after a name put in would not fit every name.)
  */
 export function whoDid(subject: NotificationSubject, name: string | undefined): string {
+  const automation = subject.automationName?.trim();
+  if (name === undefined && automation) {
+    // Automation writes carry no actor_id and are not added to `doers`, so
+    // `subject.people` is already the count of human co-actors on a coalesced row.
+    const others = subject.people;
+    if (others <= 0) return m.notifications_automation_who_one({ name: automation });
+    if (others === 1) return m.notifications_automation_who_and_one({ name: automation });
+    return m.notifications_automation_who_and_more({ name: automation, others: String(others) });
+  }
   const others = subject.people - 1;
   if (name === undefined) {
     return others <= 0

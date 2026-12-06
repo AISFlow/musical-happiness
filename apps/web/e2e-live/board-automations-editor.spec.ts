@@ -124,6 +124,9 @@ test('a save that answers late leaves the editor opened since as it is', async (
   await expect(sheet.getByTestId('automation-editor')).toBeVisible();
   await expect(sheet.getByTestId('automation-name')).toHaveValue('Beta draft typed');
   await expect(sheet.getByTestId('automation-save')).toBeEnabled();
+  // Returning to the list shows Alpha's late save without a manual reload.
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(row(sheet, 'Alpha renamed')).toBeVisible();
 
   await api.dispose();
   await context.close();
@@ -230,6 +233,37 @@ test('the arrow keys choose a kind of part, and only “Add” adds one', async 
   await sheet.getByTestId('automation-add-condition').click();
   await expect(conditions).toHaveCount(1);
   await expect(conditions).toHaveValue(chosen);
+
+  await api.dispose();
+  await context.close();
+  expect(errors).toEqual([]);
+});
+
+test('cancelling nested delete keeps focus inside the sheet and closing returns focus to View menu', async ({
+  browser,
+  baseURL,
+}) => {
+  const { base, owner, api, board } = await start(baseURL, 'sheet-focus');
+  await makeRule(api, board, 'Keep me');
+  const context = await browser.newContext({ locale: 'en-US', baseURL: base });
+  const page = await context.newPage();
+  const errors = await boardPage(page, board, owner);
+
+  const viewMenu = page.getByRole('button', { name: 'View menu' });
+  const sheet = await openAutomations(page);
+  const del = row(sheet, 'Keep me').getByTestId('automation-delete');
+  await del.focus();
+  await del.click();
+
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(del).toBeFocused();
+
+  await page.keyboard.press('Escape');
+  await expect(sheet).toBeHidden();
+  await expect(viewMenu).toBeFocused();
 
   await api.dispose();
   await context.close();

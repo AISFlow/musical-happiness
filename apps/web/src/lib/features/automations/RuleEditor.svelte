@@ -47,6 +47,7 @@
     rule: Automation | undefined;
     properties: readonly PropertyTemplate[];
     people: readonly User[];
+    personName: (userId: string) => string;
     hasDue: boolean;
     /** The time zone of a new rule's `today`: the reader's. */
     timeZone: string;
@@ -55,7 +56,8 @@
     onCancel: () => void;
   }
 
-  let { rule, properties, people, hasDue, timeZone, onSave, onCancel }: Props = $props();
+  let { rule, properties, people, personName, hasDue, timeZone, onSave, onCancel }: Props =
+    $props();
 
   function settingsOf(of: Automation | undefined): AutomationSettings {
     if (!of) return newRule(timeZone);
@@ -190,6 +192,7 @@
               {action}
               {properties}
               {people}
+              {personName}
               number={index + 1}
               onChange={(changed: AutomationAction) => {
                 draft.actions[index] = changed;

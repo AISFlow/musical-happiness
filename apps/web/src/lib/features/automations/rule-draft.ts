@@ -5,6 +5,7 @@
  * rule's summary in the list. Pure: the sheet and its tests share it.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
+import { displayDateTime, type DisplayContext } from '$lib/logic/format.ts';
 import type { PropertyTemplate, PropertyType } from '$lib/logic/wire.ts';
 import type {
   AutomationAction,
@@ -228,8 +229,10 @@ export function ruleReady(rule: AutomationSettings): boolean {
     switch (action.type) {
       case 'addComment':
         return action.text.trim() !== '';
-      case 'notifyUsers':
-        return action.assignees === true || (action.userIds?.length ?? 0) > 0;
+      case 'notifyUsers': {
+        const count = action.userIds?.length ?? 0;
+        return count <= NOTIFY_MAX && (action.assignees === true || count > 0);
+      }
       case 'moveToColumn':
         return action.propertyId !== '' && action.optionId !== '';
       case 'setProperty':
@@ -288,7 +291,9 @@ function conditionText(condition: AutomationCondition, names: Names): string {
     case 'propertyNotEmpty':
       return `${said}: ${names.property(condition.propertyId)}`;
     case 'assigneeIncludes':
-      return `${said}: ${names.person(condition.userId)}`;
+      return condition.propertyId
+        ? `${said}: ${names.property(condition.propertyId)} · ${names.person(condition.userId)}`
+        : `${said}: ${names.person(condition.userId)}`;
     case 'isTopLevel':
     case 'isChild':
       return said;
@@ -329,16 +334,27 @@ export function ruleSummary(rule: AutomationSettings, names: Names) {
 export function namesOf(
   properties: readonly PropertyTemplate[],
   personName: (userId: string) => string,
+  context?: DisplayContext,
 ): Names {
   const property = (id: string) => properties.find((one) => one.id === id);
-  const option = (id: string, optionId: string) =>
-    property(id)?.options.find((one) => one.id === optionId)?.label ?? optionId;
+  const option = (id: string, optionId: string) => {
+    if (property(id)?.type === 'checkbox') {
+      return optionId === 'true' ? m.automation_checked() : m.automation_unchecked();
+    }
+    return property(id)?.options.find((one) => one.id === optionId)?.label ?? optionId;
+  };
   const value = (id: string, held: unknown): string => {
     if (held === null || held === undefined || held === '') return m.automation_empty_value();
-    if (Array.isArray(held)) return held.map((each) => value(id, each)).join(', ');
+    if (Array.isArray(held)) {
+      return held.length === 0
+        ? m.automation_empty_value()
+        : held.map((each) => value(id, each)).join(', ');
+    }
     if (typeof held === 'object') {
       const from: unknown = 'from' in held ? held.from : undefined;
-      if (typeof from === 'number') return new Date(from).toLocaleString();
+      if (typeof from === 'number') {
+        return context ? displayDateTime(from, context) : new Date(from).toLocaleString();
+      }
       return typeof from === 'string' ? from : JSON.stringify(held);
     }
     const text = typeof held === 'string' ? held : JSON.stringify(held);

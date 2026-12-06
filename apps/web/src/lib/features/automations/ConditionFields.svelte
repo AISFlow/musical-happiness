@@ -85,6 +85,24 @@
     />
   {:else if condition.type === 'assigneeIncludes'}
     {@const at = condition}
+    {@const peopleProperties = of(fits.people)}
+    {@const staleProperty =
+      at.propertyId && !peopleProperties.some((one) => one.value === at.propertyId)
+        ? [{ value: at.propertyId, label: at.propertyId }]
+        : []}
+    <Choice
+      label={m.automation_property()}
+      testId="automation-condition-property"
+      value={at.propertyId ?? ''}
+      options={[
+        { value: '', label: m.automation_any_person_property() },
+        ...peopleProperties,
+        ...staleProperty,
+      ]}
+      onchange={(propertyId: string) => {
+        onChange({ ...at, propertyId: propertyId === '' ? null : propertyId });
+      }}
+    />
     <Choice
       label={m.automation_person()}
       value={at.userId}

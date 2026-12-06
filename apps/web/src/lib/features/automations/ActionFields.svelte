@@ -12,7 +12,15 @@
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import Choice from './Choice.svelte';
-  import { ACTION_TYPES, actionOf, fits, kindOf, TEXT_MAX, valueFor } from './rule-draft.ts';
+  import {
+    ACTION_TYPES,
+    actionOf,
+    fits,
+    kindOf,
+    NOTIFY_MAX,
+    TEXT_MAX,
+    valueFor,
+  } from './rule-draft.ts';
   import { ACTION_NAMES } from './texts.ts';
   import DaysField from './DaysField.svelte';
   import ValueField from './ValueField.svelte';
@@ -21,13 +29,15 @@
     action: AutomationAction;
     properties: readonly PropertyTemplate[];
     people: readonly User[];
+    /** Resolves a stored user identifier that is not in `people`. */
+    personName: (userId: string) => string;
     /** Its place among the actions, from 1, which its fields are named by. */
     number: number;
     /** Takes the action as it is changed. */
     onChange: (action: AutomationAction) => void;
   }
 
-  let { action, properties, people, number, onChange }: Props = $props();
+  let { action, properties, people, personName, number, onChange }: Props = $props();
 
   const kinds = ACTION_TYPES.map((type) => ({ value: type, label: ACTION_NAMES[type]() }));
   const persons = $derived(
@@ -85,12 +95,14 @@
       }}
     />
     {#if value.kind === 'today'}
-      <DaysField
-        days={value.days}
-        onchange={(days: number) => {
-          onChange({ ...at, value: { kind: 'today', days } });
-        }}
-      />
+      {#key at.propertyId}
+        <DaysField
+          days={value.days}
+          onchange={(days: number) => {
+            onChange({ ...at, value: { kind: 'today', days } });
+          }}
+        />
+      {/key}
     {/if}
   {:else}
     <ValueField
@@ -113,6 +125,10 @@
 
 {#snippet notify(at: Extract<AutomationAction, { type: 'notifyUsers' }>)}
   {@const chosen = at.userIds ?? []}
+  {@const known = new Set(persons.map((person) => person.value))}
+  {@const extra = [...new Set(chosen)].filter((id) => !known.has(id))}
+  {@const listed = [...persons, ...extra.map((id) => ({ value: id, label: personName(id) }))]}
+  {@const atLimit = chosen.length >= NOTIFY_MAX}
   <fieldset class="grid gap-1 text-sm">
     <legend class="mb-1">{ACTION_NAMES.notifyUsers()}</legend>
     <label class="flex min-h-touch items-center gap-2 text-sm">
@@ -126,12 +142,14 @@
       />
       {m.automation_notify_assignees()}
     </label>
-    {#each persons as person (person.value)}
+    {#each listed as person (person.value)}
+      {@const picked = chosen.includes(person.value)}
       <label class="flex min-h-touch items-center gap-2 text-sm">
         <input
           type="checkbox"
           class="size-4 accent-primary"
-          checked={chosen.includes(person.value)}
+          checked={picked}
+          disabled={atLimit && !picked}
           onchange={(event) => {
             const others = chosen.filter((id) => id !== person.value);
             onChange({
@@ -143,6 +161,11 @@
         {person.label}
       </label>
     {/each}
+    {#if atLimit}
+      <p class="text-xs text-muted-foreground" data-testid="automation-notify-limit">
+        {m.automation_notify_limit({ max: String(NOTIFY_MAX) })}
+      </p>
+    {/if}
   </fieldset>
 {/snippet}
 
