@@ -245,7 +245,8 @@
       {failure}
     </p>
     <div class="flex justify-end gap-2">
-      <Button variant="outline" class="min-h-touch" onclick={onCancel}>
+      <!-- While it saves, the editor waits for the answer, which may refuse the rule. -->
+      <Button variant="outline" class="min-h-touch" disabled={saving} onclick={onCancel}>
         {m.automation_cancel()}
       </Button>
       <SubmitButton working={saving} disabled={!ready} testId="automation-save">

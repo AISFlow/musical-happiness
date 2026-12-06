@@ -69,10 +69,12 @@ function shown(calls: Partial<BoardAutomations>): void {
 /** A promise and what settles it. */
 function deferred<T>() {
   let resolve: (value: T) => void = () => undefined;
-  const promise = new Promise<T>((settle) => {
+  let reject: (error: unknown) => void = () => undefined;
+  const promise = new Promise<T>((settle, fail) => {
     resolve = settle;
+    reject = fail;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 describe('the list of rules', () => {
@@ -86,22 +88,30 @@ describe('the list of rules', () => {
 
   it('sends the changes of a switch one after another and shows the last answer', async () => {
     const first = deferred<Automation>();
+    const second = deferred<Automation>();
     const setEnabled = vi
       .fn<BoardAutomations['setEnabled']>()
       .mockReturnValueOnce(first.promise)
-      .mockResolvedValueOnce({ ...RULE, enabled: true, paused: null });
+      .mockReturnValueOnce(second.promise);
     shown({ setEnabled });
     const toggle = await screen.findByRole('switch');
+    // The switch shows what the server holds (on) until it answers: both taps turn it off.
     await fireEvent.click(toggle);
     await fireEvent.click(toggle);
-    expect(setEnabled).toHaveBeenCalledTimes(1);
-    first.resolve({ ...RULE, enabled: false, paused: null });
+    const off = ['ws-1', 'board-1', 'rule-1', false];
+    expect(setEnabled.mock.calls).toEqual([off]);
+    // The answers come out of order: the second's first, then the first is refused. The
+    // second is sent once the first is answered, and what the switch shows is its answer.
+    second.resolve({ ...RULE, enabled: false, paused: null, updatedAt: 3 });
+    first.reject(new BackendError(500, { errors: [] }));
     await waitFor(() => {
-      expect(setEnabled).toHaveBeenCalledTimes(2);
+      expect(setEnabled.mock.calls).toEqual([off, off]);
     });
     await waitFor(() => {
-      expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+      expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
     });
+    // The refusal of the first is not said once the last change is taken.
+    expect(screen.getByRole('alert').textContent).toBe('');
     expect(screen.queryByTestId('automation-paused')).toBeNull();
   });
 });
@@ -137,6 +147,30 @@ it('says in the reader’s words why a run did nothing', async () => {
 });
 
 describe('the builder', () => {
+  it('waits for the save before it leaves, and sends no `enabled`, which the switch alone changes', async () => {
+    const answer = deferred<Automation>();
+    const update = vi.fn<BoardAutomations['update']>(() => answer.promise);
+    shown({ update });
+    await fireEvent.click(await screen.findByTestId('automation-edit'));
+    await fireEvent.input(screen.getByTestId('automation-name'), { target: { value: 'Close it' } });
+    await fireEvent.click(screen.getByTestId('automation-save'));
+    await waitFor(() => {
+      expect(update).toHaveBeenCalledOnce();
+    });
+    expect(update.mock.calls[0]?.[3]).toEqual({
+      name: 'Close it',
+      trigger: RULE.trigger,
+      conditions: [],
+      actions: RULE.actions,
+      timeZone: 'UTC',
+    });
+    // Until the server answers, which may refuse the rule, the editor stays.
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' }).disabled).toBe(true);
+    answer.resolve({ ...RULE, name: 'Close it', paused: null });
+    expect((await screen.findByTestId('automation-rule')).textContent).toContain('Close it');
+    expect(screen.queryByTestId('automation-editor')).toBeNull();
+  });
+
   it('sends the rule as it shows it, with the reader’s time zone', async () => {
     const create = vi.fn<BoardAutomations['create']>((_ws, boardId, settings) =>
       Promise.resolve({ ...RULE, ...settings, id: 'rule-2', boardId, paused: null }),

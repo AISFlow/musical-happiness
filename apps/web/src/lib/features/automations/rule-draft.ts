@@ -10,6 +10,7 @@ import type {
   AutomationAction,
   AutomationCondition,
   AutomationEffect,
+  AutomationPatch,
   AutomationSettings,
   AutomationTrigger,
 } from '$lib/state/board-automation-types.ts';
@@ -175,6 +176,16 @@ export function newRule(timeZone: string): AutomationSettings {
     actions: [{ type: 'addComment', text: '' }],
     timeZone,
   };
+}
+
+/**
+ * What the editor sends of a rule there is: all it shows, and not whether the rule
+ * runs, which its switch alone changes (`enable`, `disable`), so that saving does not
+ * turn back on a rule somebody turned off meanwhile.
+ */
+export function changeOf(settings: AutomationSettings): AutomationPatch {
+  const { name, trigger, conditions, actions, timeZone } = settings;
+  return { name, trigger, conditions, actions, timeZone };
 }
 
 /** Whether the rule may be sent: a name, and every part that needs words or a choice has one. */

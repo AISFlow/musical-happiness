@@ -33,7 +33,7 @@
 
   import DryRunPanel from './DryRunPanel.svelte';
   import { automationProblem } from './problems.ts';
-  import { AUTOMATIONS_MAX, namesOf, ruleSummary } from './rule-draft.ts';
+  import { AUTOMATIONS_MAX, changeOf, namesOf, ruleSummary } from './rule-draft.ts';
   import RuleEditor from './RuleEditor.svelte';
   import RuleRuns from './RuleRuns.svelte';
 
@@ -123,18 +123,22 @@
     try {
       const api = await calls();
       replace(await inTurn(rule.id, () => api.setEnabled(workspaceId, boardId, rule.id, enabled)));
+      // What the switch shows is taken: a refusal of a change before it is said no more.
+      failure = '';
     } catch (error) {
       failure = automationProblem(error);
     }
   }
 
   async function save(rule: Automation | undefined, settings: AutomationSettings): Promise<void> {
+    const at = screen;
     const api = await calls();
     const saved = rule
-      ? await inTurn(rule.id, () => api.update(workspaceId, boardId, rule.id, settings))
+      ? await inTurn(rule.id, () => api.update(workspaceId, boardId, rule.id, changeOf(settings)))
       : await api.create(workspaceId, boardId, settings);
     replace(saved);
-    screen = { kind: 'list' };
+    // Only the editor that saved is left: one opened since stays as it is.
+    if (screen === at) screen = { kind: 'list' };
   }
 
   async function remove(rule: Automation): Promise<void> {
