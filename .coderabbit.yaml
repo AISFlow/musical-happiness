@@ -7,11 +7,12 @@ reviews:
   auto_review:
     enabled: false
     auto_incremental_review: false
-  # Generated or vendored, and checked by CI against their sources: kept out of the review
-  # and of its file count.
+  # Generated, and checked by CI against their sources: kept out of the review and of its
+  # file count. rhwp-studio's hash manifest is written by import.mjs; its tree stays in,
+  # since our patches to it (`rhwp.patched`) are changes of ours.
   path_filters:
     - "!.sqlx/**"
     - "!contracts/openapi.json"
     - "!apps/web/src/lib/api/contract.ts"
     - "!crates/server/src/api/mcp/tools.json"
-    - "!vendor/**"
+    - "!vendor/rhwp-studio/upstream.json"
