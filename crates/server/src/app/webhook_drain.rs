@@ -176,6 +176,7 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
         .saturating_add(LEASE_MARGIN_MILLIS);
     let mut outcome = JobOutcome::Done;
     let mut posts = FuturesUnordered::new();
+    let mut ended = Vec::new();
     let mut budget = POSTS_A_RUN;
     // A claim that fails ends the claims of the run, not the posts under way.
     let mut unclaimed = None;
@@ -193,7 +194,7 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
             let claiming =
                 app.store()
                     .claim_webhook_deliveries(now, now.saturating_add(lease), limits);
-            match claiming.await {
+            match beside(claiming, &mut posts, &mut ended).await {
                 Ok(claimed) => {
                     budget = budget.saturating_sub(claimed.len());
                     posts.extend(
@@ -208,19 +209,22 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
                 }
             }
         }
-        if posts.is_empty() {
+        if posts.is_empty() && ended.is_empty() {
             break;
         }
-        let ended = tokio::select! {
-            ended = posts.next() => ended,
-            () = tokio::time::sleep(UPKEEP_INTERVAL), if budget > 0 => None,
-        };
+        // Posts that ended while the claim was made fill their places at once.
+        if ended.is_empty() {
+            let next = tokio::select! {
+                next = posts.next() => next,
+                () = tokio::time::sleep(UPKEEP_INTERVAL), if budget > 0 => None,
+            };
+            ended.extend(next);
+        }
         // Every post that has ended by now, so that one claim fills their places.
-        let mut ended: Vec<_> = ended.into_iter().collect();
         while let Some(Some(next)) = posts.next().now_or_never() {
             ended.push(next);
         }
-        for error in ended.into_iter().filter_map(Result::err) {
+        for error in ended.drain(..).filter_map(Result::err) {
             // Its row is due again once its lease is past.
             tracing::warn!(%error, "a webhook delivery could not be settled");
             outcome = JobOutcome::Failed;
@@ -232,19 +236,36 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
     }
 }
 
+/// Waits for `work` while the posts under way go on, keeping in `ended` what those that
+/// end meanwhile come to: a post not polled while a claim waits for the database
+/// would find its timeout past once polled again, and take an answer it had for none.
+async fn beside<T, P: Future>(
+    work: impl Future<Output = T>,
+    posts: &mut FuturesUnordered<P>,
+    ended: &mut Vec<P::Output>,
+) -> T {
+    let mut work = std::pin::pin!(work);
+    loop {
+        tokio::select! {
+            done = &mut work => return done,
+            Some(post) = posts.next(), if !posts.is_empty() => ended.push(post),
+        }
+    }
+}
+
 /// Posts what the webhooks are owed, once, now: what the server's task does every
 /// interval, for a server that holds the lock. One run at a time: a second one waits
 /// for the first. The server does it by itself while it serves; this is for its tests.
 ///
 /// Every call is counted as a run of the job `post_webhooks`: failed if this process
 /// does not hold the lock of the server, if the deliveries could not be read or
-/// written, or if one could not be settled.
-pub async fn tend(app: &App) {
-    tend_until(app, &CancellationToken::new()).await;
+/// written, or if one could not be settled. Returns whether it did all its work.
+pub async fn tend(app: &App) -> bool {
+    tend_until(app, &CancellationToken::new()).await == JobOutcome::Done
 }
 
 /// As [`tend`], leaving the posts under way once `stop` is cancelled.
-async fn tend_until(app: &App, stop: &CancellationToken) {
+async fn tend_until(app: &App, stop: &CancellationToken) -> JobOutcome {
     let _turn = app.inner.posting_webhooks.lock().await;
     #[expect(clippy::disallowed_methods, reason = "webhook delivery job")]
     let app = app.housekeeping();
@@ -257,6 +278,7 @@ async fn tend_until(app: &App, stop: &CancellationToken) {
         JobOutcome::Failed
     };
     app.metrics().job_ran(Job::PostWebhooks, outcome);
+    outcome
 }
 
 /// Starts the task that posts the webhooks ([`tend`]), which leaves the posts under way
@@ -272,7 +294,9 @@ pub(crate) fn start_upkeep(app: &App, stop: &CancellationToken) -> Option<Recurr
         UPKEEP_INTERVAL,
         move || {
             let (app, stop) = (app.clone(), stop.clone());
-            async move { tend_until(&app, &stop).await }
+            async move {
+                tend_until(&app, &stop).await;
+            }
         },
     ))
 }
@@ -280,6 +304,28 @@ pub(crate) fn start_upkeep(app: &App, stop: &CancellationToken) -> Option<Recurr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A claim that waits on the database holds up no post under way: the post ends,
+    /// and what it came to is kept, while the claim is still made.
+    #[tokio::test]
+    async fn the_posts_under_way_go_on_while_a_claim_is_made() {
+        let (answered, heard) = tokio::sync::oneshot::channel();
+        let mut posts = FuturesUnordered::new();
+        posts.push(async move {
+            answered.send(()).expect("the claim waits");
+            "posted"
+        });
+        let mut ended = Vec::new();
+        // The claim ends only once the post has.
+        let claiming = async { heard.await.expect("the post ended") };
+        let waited = tokio::time::timeout(
+            Duration::from_secs(5),
+            beside(claiming, &mut posts, &mut ended),
+        );
+        waited.await.expect("the claim is made beside the post");
+        assert_eq!(ended, ["posted"]);
+        assert!(posts.is_empty());
+    }
 
     #[test]
     fn no_endpoint_nor_organization_takes_every_post() {

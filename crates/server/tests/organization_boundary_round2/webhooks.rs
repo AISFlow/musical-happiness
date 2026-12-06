@@ -36,21 +36,16 @@ struct Heard {
     raw: String,
 }
 
-/// A receiver on a loopback port: where it listens, and what it heard. A post that is
-/// no event fails the test.
-async fn receiver() -> (String, Arc<Mutex<Vec<Heard>>>) {
-    let heard: Arc<Mutex<Vec<Heard>>> = Arc::default();
+/// A receiver on a loopback port: where it listens, and the bodies of the posts it
+/// heard, as they came, whatever they are: the test reads them ([`read`]).
+async fn receiver() -> (String, Arc<Mutex<Vec<Vec<u8>>>>) {
+    let heard: Arc<Mutex<Vec<Vec<u8>>>> = Arc::default();
     let router = Router::new().route(
         "/hook",
         axum::routing::post({
             let heard = Arc::clone(&heard);
             move |body: axum::body::Bytes| async move {
-                let raw = String::from_utf8(body.to_vec()).expect("text");
-                let event = serde_json::from_str(&raw).expect("a post is an event");
-                heard
-                    .lock()
-                    .expect("the receiver")
-                    .push(Heard { event, raw });
+                heard.lock().expect("the receiver").push(body.to_vec());
                 axum::http::StatusCode::NO_CONTENT
             }
         }),
@@ -61,6 +56,20 @@ async fn receiver() -> (String, Arc<Mutex<Vec<Heard>>>) {
     let address = listener.local_addr().expect("its address");
     tokio::spawn(async move { axum::serve(listener, router).await });
     (format!("http://{address}/hook"), heard)
+}
+
+/// The posts a receiver heard, each read as an event: one that is no event fails the
+/// test, as a post of every kind is looked at.
+fn read(bodies: &Mutex<Vec<Vec<u8>>>) -> Vec<Heard> {
+    let bodies = bodies.lock().expect("the receiver").clone();
+    bodies
+        .into_iter()
+        .map(|body| {
+            let raw = String::from_utf8(body).expect("text");
+            let event = serde_json::from_str(&raw).expect("a post is an event");
+            Heard { event, raw }
+        })
+        .collect()
 }
 
 #[tokio::test]
@@ -115,13 +124,16 @@ async fn an_endpoint_hears_of_its_own_organizations_boards_alone() {
     }
     let finished = scene.ts.app.finish_background(Duration::from_secs(5)).await;
     assert!(finished, "the writes in the background are done");
-    fvoci_server::app::tend_webhooks(&scene.ts.app).await;
+    assert!(
+        fvoci_server::app::tend_webhooks(&scene.ts.app).await,
+        "the webhook job did all its work"
+    );
     for ((bodies, org), board) in heard
         .iter()
         .zip([&a_org, &scene.b_org])
         .zip([&scene.a, &scene.b])
     {
-        let bodies = bodies.lock().expect("the receiver").clone();
+        let bodies = read(bodies);
         let boards: BTreeSet<&str> = bodies
             .iter()
             .map(|heard| match &heard.event.payload {

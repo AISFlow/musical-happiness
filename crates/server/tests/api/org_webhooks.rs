@@ -457,6 +457,36 @@ async fn a_member_that_is_null_is_refused() {
     th.teardown().await;
 }
 
+/// A NUL, which no text of the database holds, is refused in the address and in the
+/// description, whether registered or changed: never a server's error.
+#[tokio::test]
+async fn a_nul_character_is_refused() {
+    let (th, org) = webhooks_server().await;
+    let path = format!("/org/{org}/webhooks");
+    for body in [
+        json!({"url": "http://127.0.0.1:9/in\0", "events": ["card.created"]}),
+        json!({"url": "http://127.0.0.1:9/in", "description": "a\0b", "events": ["card.created"]}),
+    ] {
+        th.client
+            .post(&path, &body)
+            .await
+            .check_status(StatusCode::BAD_REQUEST);
+    }
+    let new = json!({"url": "http://127.0.0.1:9/in", "events": ["card.created"]});
+    let made: Value = th.client.post(&path, &new).await.created_json();
+    let endpoint = made["endpoint"]["id"].as_str().expect("an identifier");
+    for patch in [
+        json!({"url": "http://127.0.0.1:9/in\0"}),
+        json!({"description": "a\0b"}),
+    ] {
+        th.client
+            .patch(&format!("{path}/{endpoint}"), &patch)
+            .await
+            .check_status(StatusCode::BAD_REQUEST);
+    }
+    th.teardown().await;
+}
+
 /// A server told to stop leaves the posts under way at once: a receiver that takes a
 /// post and never answers holds up no shutdown for the post's minute.
 #[tokio::test]
@@ -499,10 +529,10 @@ async fn a_receiver_that_does_not_answer_holds_up_no_shutdown() {
     assert_eq!(reached.await, Ok(Some(())), "the post is under way");
 
     let started = std::time::Instant::now();
-    th.teardown().await;
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(30), th.teardown()).await;
     let took = started.elapsed();
-    assert!(took < std::time::Duration::from_secs(30), "{took:?}");
     receiver.abort();
+    assert!(stopped.is_ok(), "the server stops at once, not in {took:?}");
 }
 
 /// An endpoint that answers in time, but slowly, holds up its own deliveries alone:
@@ -513,7 +543,7 @@ async fn a_receiver_that_does_not_answer_holds_up_no_shutdown() {
 #[tokio::test]
 async fn a_slow_endpoint_holds_up_its_own_deliveries_alone() {
     let (th, org) = webhooks_server().await;
-    let slow = WebhookSink::answering_after(std::time::Duration::from_millis(600)).await;
+    let slow = WebhookSink::holding().await;
     let fast = WebhookSink::start().await;
     register(&th.client, &org, &slow.url, &["card.created"], None).await;
     register(&th.client, &org, &fast.url, &["card.deleted"], None).await;
@@ -539,23 +569,24 @@ async fn a_slow_endpoint_holds_up_its_own_deliveries_alone() {
         )
         .await
         .check_no_content();
-    deliver(&th).await;
-
-    let (slow_heard, fast_heard) = (slow.heard(), fast.heard());
-    assert_eq!((slow_heard.len(), fast_heard.len()), (17, 4));
-    let last_fast = fast_heard
-        .iter()
-        .map(|heard| heard.at)
-        .max()
-        .expect("heard");
-    let slow_before = slow_heard
-        .iter()
-        .filter(|heard| heard.at < last_fast)
-        .count();
-    assert!(
-        slow_before <= 2,
-        "{slow_before} slow posts came before the last fast one"
-    );
+    let watched = async {
+        // The slow endpoint's two places are held: the fast one's posts go beside them.
+        slow.hears(2).await;
+        fast.hears(4).await;
+        assert_eq!(
+            slow.heard().len(),
+            2,
+            "two posts to the slow endpoint at once"
+        );
+        // One answered, the next takes its place, and no more.
+        slow.release(1);
+        slow.hears(3).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert_eq!(slow.heard().len(), 3, "still two at once");
+        slow.release(17);
+    };
+    tokio::join!(deliver(&th), watched);
+    assert_eq!((slow.heard().len(), fast.heard().len()), (17, 4));
     th.teardown().await;
 }
 

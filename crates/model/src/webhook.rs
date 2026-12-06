@@ -213,7 +213,11 @@ pub struct NewWebhookEndpoint {
     pub events: Vec<WebhookEventType>,
     /// The workspace whose boards it is to hear of; left out for the whole organization.
     /// An endpoint of a workspace is told of no member.
-    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::non_null"
+    )]
     #[schema(nullable = false)]
     pub workspace_id: Option<String>,
 }
@@ -249,20 +253,36 @@ impl NewWebhookEndpoint {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WebhookEndpointPatch {
     /// A new address.
-    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::non_null"
+    )]
     #[schema(nullable = false, max_length = 2048)]
     pub url: Option<String>,
     /// A new description.
-    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::non_null"
+    )]
     #[schema(nullable = false, max_length = 500)]
     pub description: Option<String>,
     /// What to tell it of from now on.
-    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::non_null"
+    )]
     #[schema(nullable = false)]
     pub events: Option<Vec<WebhookEventType>>,
     /// `false` stops posting to it; `true` starts again, from now on, and forgets the
     /// failures that turned it off.
-    #[serde(default, deserialize_with = "crate::serde_util::non_null")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::non_null"
+    )]
     #[schema(nullable = false)]
     pub enabled: Option<bool>,
 }
@@ -288,9 +308,10 @@ impl WebhookEndpointPatch {
     }
 }
 
-/// Refuses an address that is empty, too long, or not `http` or `https` (a scheme in
-/// either case, as a URL's is): what the server allows of it beyond that (`https`
-/// alone, public hosts alone) it checks itself.
+/// Refuses an address that is empty, too long, not `http` or `https` (a scheme in
+/// either case, as a URL's is), or with a blank or a control character in it: what the
+/// server allows of it beyond that (`https` alone, public hosts alone) it checks
+/// itself.
 fn check_url(url: &str, refused: &mut Refusals) {
     let has_scheme = |scheme: &str| {
         url.get(..scheme.len())
@@ -301,7 +322,7 @@ fn check_url(url: &str, refused: &mut Refusals) {
     } else if url.chars().count() > WEBHOOK_URL_MAX_CHARS {
         Some(RefusalReason::TooLong)
     } else if !(has_scheme("https://") || has_scheme("http://"))
-        || url.chars().any(char::is_whitespace)
+        || url.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         Some(RefusalReason::InvalidFormat)
     } else {
@@ -316,12 +337,23 @@ fn check_url(url: &str, refused: &mut Refusals) {
     }
 }
 
+/// Refuses a description that is too long, or holds a control character but a tab or a
+/// line break: a NUL, which no text of the database holds, among them.
 fn check_description(description: &str, refused: &mut Refusals) {
     if description.chars().count() > WEBHOOK_DESCRIPTION_MAX_CHARS {
         refused.refuse(
             "description",
             RefusalReason::TooLong,
             format!("description is at most {WEBHOOK_DESCRIPTION_MAX_CHARS} characters"),
+        );
+    } else if description
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    {
+        refused.refuse(
+            "description",
+            RefusalReason::InvalidCharacters,
+            "description holds no control character but a tab or a line break",
         );
     }
 }
@@ -413,6 +445,23 @@ mod tests {
         assert_eq!(new.workspace_id, None);
         let body = r#"{"url": "https://hooks.example/x", "events": [], "workspaceId": null}"#;
         assert!(serde_json::from_str::<NewWebhookEndpoint>(body).is_err());
+        // Sent, a member left out is left out, not null, and reads back.
+        assert!(
+            serde_json::to_value(&new)
+                .expect("sent")
+                .get("workspaceId")
+                .is_none()
+        );
+        let off = WebhookEndpointPatch {
+            enabled: Some(false),
+            ..WebhookEndpointPatch::default()
+        };
+        let sent = serde_json::to_value(&off).expect("sent");
+        assert_eq!(sent, serde_json::json!({"enabled": false}));
+        assert_eq!(
+            serde_json::from_value::<WebhookEndpointPatch>(sent).ok(),
+            Some(off)
+        );
     }
 
     #[test]
@@ -437,6 +486,39 @@ mod tests {
         let printed = format!("{issued:?}");
         assert!(!printed.contains("whsec_not_for_logs"), "{printed}");
         assert!(printed.contains("hooks.example"), "{printed}");
+    }
+
+    #[test]
+    fn a_control_character_is_refused_in_the_address_and_the_description() {
+        let new = NewWebhookEndpoint {
+            url: "https://hooks.example/x\0".to_owned(),
+            description: String::new(),
+            events: vec![WebhookEventType::CardCreated],
+            workspace_id: None,
+        };
+        assert!(new.validate().is_err(), "a NUL in the address");
+        let at = |url: &str, description: &str| NewWebhookEndpoint {
+            url: url.to_owned(),
+            description: description.to_owned(),
+            ..new.clone()
+        };
+        assert!(at("https://hooks.example/\u{7}x", "").validate().is_err());
+        assert!(at("https://hooks.example/x", "a\0b").validate().is_err());
+        assert!(
+            at("https://hooks.example/x", "a\u{1b}b")
+                .validate()
+                .is_err()
+        );
+        assert!(
+            at("https://hooks.example/x", "one\ttwo\nthree")
+                .validate()
+                .is_ok()
+        );
+        let patch = WebhookEndpointPatch {
+            description: Some("a\0b".to_owned()),
+            ..WebhookEndpointPatch::default()
+        };
+        assert!(patch.validate().is_err());
     }
 
     #[test]

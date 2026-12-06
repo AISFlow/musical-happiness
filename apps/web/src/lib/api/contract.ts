@@ -1949,7 +1949,9 @@ export interface paths {
          * Give a webhook endpoint a new secret
          * @description The answer has it, this once. For a day the old one signs beside it: every post has a
          *     second `v1`, by the old secret, so that a receiver not yet given the new one still
-         *     takes it; then the new one signs alone. A post under way as it is rotated goes out
+         *     takes it; then the new one signs alone. Rotated again within the day, the one it
+         *     replaces signs beside the new one and the one before that signs no more: a rotation
+         *     ends a secret that may have leaked. A post under way as it is rotated goes out
          *     signed as it began (409 `secret_key_required` without the server's key).
          */
         post: operations["rotateWebhookSecret"];

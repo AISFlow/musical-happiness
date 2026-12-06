@@ -3,7 +3,7 @@
 //! it heard.
 
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
@@ -12,6 +12,7 @@ use fvoci_model::WebhookEvent;
 use fvoci_server::config::Configuration;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 
 use crate::common::{Client, TestServer};
 
@@ -33,8 +34,6 @@ pub(crate) struct Heard {
     pub(crate) headers: HeaderMap,
     /// Its body, as it was sent.
     pub(crate) raw: Vec<u8>,
-    /// When it came, before it was answered.
-    pub(crate) at: Instant,
 }
 
 impl Heard {
@@ -66,16 +65,22 @@ pub(crate) struct WebhookSink {
     pub(crate) url: String,
     heard: Arc<Mutex<Vec<Heard>>>,
     status: Arc<Mutex<StatusCode>>,
+    held: Option<Arc<Semaphore>>,
 }
 
 impl WebhookSink {
     /// A sink that answers 204 at once.
     pub(crate) async fn start() -> Self {
-        Self::answering_after(Duration::ZERO).await
+        Self::serve(None).await
     }
 
-    /// A sink that answers 204 `delay` after each post came.
-    pub(crate) async fn answering_after(delay: Duration) -> Self {
+    /// A sink that answers each post, 204, only once [`Self::release`] lets it: what
+    /// it holds are posts under way.
+    pub(crate) async fn holding() -> Self {
+        Self::serve(Some(Arc::new(Semaphore::new(0)))).await
+    }
+
+    async fn serve(held: Option<Arc<Semaphore>>) -> Self {
         let heard: Arc<Mutex<Vec<Heard>>> = Arc::default();
         let status = Arc::new(Mutex::new(StatusCode::NO_CONTENT));
         let router = Router::new().route(
@@ -83,13 +88,15 @@ impl WebhookSink {
             post({
                 let heard = Arc::clone(&heard);
                 let status = Arc::clone(&status);
+                let held = held.clone();
                 move |headers: HeaderMap, body: axum::body::Bytes| async move {
                     heard.lock().expect("the sink").push(Heard {
                         headers,
                         raw: body.to_vec(),
-                        at: Instant::now(),
                     });
-                    tokio::time::sleep(delay).await;
+                    if let Some(held) = held {
+                        held.acquire().await.expect("the sink is open").forget();
+                    }
                     *status.lock().expect("the status")
                 }
             }),
@@ -103,7 +110,28 @@ impl WebhookSink {
             url: format!("http://{address}/hook"),
             heard,
             status,
+            held,
         }
+    }
+
+    /// Lets a sink that holds its posts answer `posts` more of them.
+    pub(crate) fn release(&self, posts: usize) {
+        self.held
+            .as_ref()
+            .expect("a sink that holds")
+            .add_permits(posts);
+    }
+
+    /// Waits until it heard `count` posts at least.
+    pub(crate) async fn hears(&self, count: usize) {
+        let heard = async {
+            while self.heard().len() < count {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(30), heard)
+            .await
+            .unwrap_or_else(|_| panic!("{count} posts heard, not {}", self.heard().len()));
     }
 
     /// Answers every post from now on with `status`.
@@ -161,14 +189,19 @@ pub(crate) async fn register(
     )
 }
 
-/// Posts what the webhooks are owed, now, once the writes in the background are done.
+/// Posts what the webhooks are owed, now, once the writes in the background are done:
+/// a job that could not do its work fails the test, which an empty receiver would not
+/// tell from nothing owed. A post a receiver refused is work done: it is settled.
 pub(crate) async fn deliver(server: &TestServer) {
     let finished = server
         .app
         .finish_background(std::time::Duration::from_secs(5))
         .await;
     assert!(finished, "the writes in the background are done");
-    fvoci_server::app::tend_webhooks(&server.app).await;
+    assert!(
+        fvoci_server::app::tend_webhooks(&server.app).await,
+        "the webhook job did all its work"
+    );
 }
 
 /// Registers an endpoint of the first organization of `server`, posting every event

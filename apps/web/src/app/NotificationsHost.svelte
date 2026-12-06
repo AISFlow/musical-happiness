@@ -98,6 +98,10 @@
     if (orgId && inbox) {
       void inbox.read(notification);
       router.go({ orgId });
+      revealing?.();
+      revealing = undefined;
+      await tick();
+      settleFocus();
       return;
     }
     const place = placeOf(notification);
