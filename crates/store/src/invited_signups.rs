@@ -17,7 +17,7 @@ use crate::link_locks;
 use crate::mail_outbox::{self, NewMail};
 use crate::operator_compliance::NewOperatorAudit;
 use crate::signups::{self, Confirmed, Proof, Signup, SignupStart, Started};
-use crate::{Acceptance, Accepted, Inviter, Store, accounts};
+use crate::{Acceptance, Accepted, Inviter, Store, accounts, entitlements};
 
 /// What became of confirming a registration made by a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,6 +91,9 @@ impl Store {
                 org_id,
             };
             signups::hold_names(scope, signup, skip_handle).await?;
+            // A full organization refuses the newcomer now, before the link's use is
+            // spent or a message is queued; the confirmation asks the plan again.
+            entitlements::room_for_member(scope, &signup.id).await?;
             take_use(scope, &link.id).await?;
             if let Some(mail) = mail {
                 mail_outbox::insert_mail(scope, mail).await?;

@@ -523,3 +523,46 @@ async fn a_confirmed_guest_is_told_whether_a_board_or_a_wiki_let_them_in() {
     }
     scene.stop().await;
 }
+
+/// A full organization refuses a newcomer by its link for members as they register:
+/// no use of the link is spent, and nothing is mailed to an account that could not
+/// join.
+#[tokio::test]
+async fn a_full_organization_refuses_a_newcomer_before_the_mail_that_confirms_them() {
+    let scene = Scene::start_from(Setup::native().configure(crate::plans::on), None).await;
+    // Ada alone fills it.
+    let full = "UPDATE org_entitlements SET max_members = 1";
+    let store = scene.th.app.store().system();
+    store
+        .execute_unchecked(full)
+        .await
+        .expect("the plan is set");
+    let link = scene.link(Role::Member).await;
+
+    let answer = scene
+        .accept(
+            link.token.as_deref().expect("its token"),
+            "pat",
+            "pat@example.test",
+        )
+        .await;
+    crate::plans::check_plan_limit(&answer, "max_members");
+    let sent = scene.sent().await;
+    assert!(
+        sent.iter()
+            .all(|message| message.recipient != "pat@example.test"),
+        "nothing is mailed to pat"
+    );
+    let uses = scene
+        .th
+        .app
+        .store()
+        .texts_unchecked(&format!(
+            "SELECT uses::text FROM invitations WHERE id = '{}'",
+            link.id
+        ))
+        .await
+        .expect("the link is read");
+    assert_eq!(uses, ["0"], "no use of the link is spent");
+    scene.stop().await;
+}
