@@ -21363,7 +21363,7 @@
     },
     "/api/v1/org/{orgId}/usage": {
       "get": {
-        "description": "What the organization may use, resolved within the server's limits (every\ncapability without a limit but the server's where the server bounds no organization\nby a plan, `enforced` false), what it used of each, the month (UTC) the monthly\nmeters count, and when they start anew (`resetsAt`). For its administrators.",
+        "description": "What the organization may use, resolved within the server's limits (every\ncapability without a limit but the server's where the server bounds no organization\nby a plan, `enforced` false), what it used of each, the month (UTC) the monthly\nmeters count, and when they start anew (`resetsAt`). For its administrators.\n\nWhere its plan bounds them, the organization's forms take this month's answers of the\nplan and a tenth more: then `submitPublicForm` answers 429 with the reason\n`form_quota` until the month is over, and its administrators were told once, as the\nforms reached the plan's.",
         "operationId": "getOrgUsage",
         "parameters": [
           {

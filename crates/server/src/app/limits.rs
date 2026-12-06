@@ -23,7 +23,7 @@ pub struct OrgLimits {
     /// the parts hold as well.
     pub largest_import: NonZeroU64,
     /// The most bytes the open uploads of one user may hold back: twice the largest
-    /// thing the server takes from a user, a file or an archive ([`held_back`]).
+    /// thing the server takes from a user, a file or an archive (`held_back`).
     pub open_upload_bytes_of_a_user: i64,
     /// The most invitation messages the organization's workspaces queue in an hour,
     /// all of them together: `invitation_mail_per_org_hour`, which the configuration

@@ -1875,6 +1875,11 @@ export interface paths {
          *     capability without a limit but the server's where the server bounds no organization
          *     by a plan, `enforced` false), what it used of each, the month (UTC) the monthly
          *     meters count, and when they start anew (`resetsAt`). For its administrators.
+         *
+         *     Where its plan bounds them, the organization's forms take this month's answers of the
+         *     plan and a tenth more: then `submitPublicForm` answers 429 with the reason
+         *     `form_quota` until the month is over, and its administrators were told once, as the
+         *     forms reached the plan's.
          */
         get: operations["getOrgUsage"];
         put?: never;

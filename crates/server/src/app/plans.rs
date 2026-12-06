@@ -181,7 +181,7 @@ impl App {
     ///
     /// # Errors
     ///
-    /// As [`App::entitlements`].
+    /// Returns the store's error if the organization's plan cannot be read.
     pub async fn file_limits(&self) -> Result<FileLimits, AppError> {
         let plan = self.entitlements().await?;
         let server_file = self.settings().largest_file();
