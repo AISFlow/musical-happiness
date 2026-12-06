@@ -15,9 +15,6 @@
 mod period;
 mod wire;
 
-use std::fmt;
-use std::str::FromStr;
-
 pub use period::{ParsePeriodError, PeriodYm};
 pub use wire::{
     EntitlementGrant, EntitlementGrantRequest, EntitlementOverrides, EntitlementsView,
@@ -25,41 +22,6 @@ pub use wire::{
 };
 
 use crate::OrgKind;
-
-/// Gives a closed set of words its `ALL`, its `as_str` and its `FromStr`.
-macro_rules! words {
-    ($name:ident, $error:ident, $($variant:ident => $word:literal),+ $(,)?) => {
-        impl $name {
-            /// Every value, in the order of the contract.
-            pub const ALL: [Self; [$($word),+].len()] = [$(Self::$variant),+];
-
-            /// How the store, the API and the logs spell it.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $word,)+
-                }
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = $error;
-
-            fn from_str(text: &str) -> Result<Self, Self::Err> {
-                Self::ALL
-                    .into_iter()
-                    .find(|each| each.as_str() == text)
-                    .ok_or_else(|| $error(text.to_owned()))
-            }
-        }
-
-        impl fmt::Display for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str(self.as_str())
-            }
-        }
-    };
-}
 
 /// A plan an organization is on. What each grants is the table `entitlement_tiers`.
 #[derive(
@@ -260,32 +222,6 @@ impl Entitlements {
                 ..Self::UNLIMITED
             },
             (EntitlementMode::On, OrgKind::Shared) => overrides.over(tier),
-        }
-    }
-
-    /// Whether the plan lets the organization do what `capability` names; a number
-    /// is let while it is not zero.
-    #[must_use]
-    pub const fn allows(&self, capability: Capability) -> bool {
-        match capability {
-            Capability::CanRequireSso => self.can_require_sso,
-            other => !matches!(self.limit(other), Limit::AtMost(0)),
-        }
-    }
-
-    /// The limit of a capability that is a number; [`Limit::Unlimited`] for one that is
-    /// a thing the plan lets an organization do.
-    #[must_use]
-    pub const fn limit(&self, capability: Capability) -> Limit {
-        match capability {
-            Capability::MaxMembers => self.max_members,
-            Capability::MaxStorageBytes => self.max_storage_bytes,
-            Capability::MaxFileBytes => self.max_file_bytes,
-            Capability::FormSubmissionsPerMonth => self.form_submissions_per_month,
-            Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
-            Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
-            Capability::MaxOrgWebhooks => self.max_org_webhooks,
-            Capability::CanRequireSso => Limit::Unlimited,
         }
     }
 

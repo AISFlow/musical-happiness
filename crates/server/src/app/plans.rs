@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    Capability, EntitlementMode, Entitlements, Limit, OrgUsage, PeriodYm, UsageMeters,
+    Capability, Ceilings, EntitlementMode, Entitlements, Limit, OrgUsage, PeriodYm, UsageMeters,
 };
 
 use super::App;
@@ -159,16 +159,10 @@ impl App {
     /// `entitlements` within the server's limits of files (`max_file_bytes`,
     /// `max_org_storage_bytes`), which no plan lifts: what an organization may use.
     pub(crate) fn within_server_limits(&self, entitlements: Entitlements) -> Entitlements {
-        let server = |bytes: u64| Limit::AtMost(bytes);
-        Entitlements {
-            max_file_bytes: entitlements
-                .max_file_bytes
-                .min(server(self.settings().largest_file().get())),
-            max_storage_bytes: entitlements
-                .max_storage_bytes
-                .min(server(self.config().max_org_storage_bytes)),
-            ..entitlements
-        }
+        entitlements.within(Ceilings {
+            max_file_bytes: self.settings().largest_file().get(),
+            max_storage_bytes: self.config().max_org_storage_bytes,
+        })
     }
 
     /// Throws away the plans kept: an operator set one.

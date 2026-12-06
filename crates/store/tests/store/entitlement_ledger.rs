@@ -2,7 +2,8 @@
 //! cards up to the cap and a tenth more, its administrators told once as it reaches the
 //! cap, two at once for the last one take one; a workspace's message past the cap is
 //! written held (`over_quota`), and what the law or an account's safety sends is neither
-//! counted nor held. With the plans off the counts go on and nothing is refused.
+//! counted nor held. With the plans off nothing is counted or refused, and `org_usage`
+//! is not touched.
 
 use std::sync::Arc;
 
@@ -90,7 +91,7 @@ fn over_quota(taken: &Result<FormTaken, StoreError>) -> bool {
 
 /// At nine of a cap of ten a form takes the tenth, and its administrators are told then
 /// and once; it takes an eleventh, the tenth more, and no twelfth. With the plans off
-/// it takes the twelfth.
+/// it takes the twelfth, and counts it nowhere.
 #[tokio::test]
 async fn a_form_takes_the_cap_and_a_tenth_more_and_its_admins_are_told_once() {
     let test = on_at("form_submissions", 10, 9, AT).await;
@@ -123,7 +124,7 @@ async fn a_form_takes_the_cap_and_a_tenth_more_and_its_admins_are_told_once() {
     submit(&test, &form)
         .await
         .expect("with the plans off a form takes what it is sent");
-    assert_eq!(count(&test, "form_submissions", AT).await, ["12"]);
+    assert_eq!(count(&test, "form_submissions", AT).await, ["11"]);
 
     test.teardown().await;
 }
@@ -238,7 +239,7 @@ async fn queue(test: &TestStore, kind: MailKind) -> Vec<MailKind> {
 
 /// At 200 of a cap of 200 an invitation is written held, while a reset of a password
 /// and the yearly notice (PIPA Article 20-2) are written to go, and counted nowhere.
-/// Raised, the plan takes the next invitation; off, every one.
+/// Raised, the plan takes the next invitation; off, every one, counted nowhere.
 #[tokio::test]
 async fn past_the_cap_a_workspaces_mail_is_held_and_the_laws_goes() {
     let test = on_at("workspace_mail", 200, 200, SWEEP).await;
@@ -282,7 +283,7 @@ async fn past_the_cap_a_workspaces_mail_is_held_and_the_laws_goes() {
     assert_eq!(queue(&test, MailKind::Invitation).await, []);
     test.set_entitlement_mode(EntitlementMode::Off);
     assert_eq!(queue(&test, MailKind::Invitation).await, []);
-    assert_eq!(count(&test, "workspace_mail", SWEEP).await, ["202"]);
+    assert_eq!(count(&test, "workspace_mail", SWEEP).await, ["201"]);
 
     test.teardown().await;
 }
