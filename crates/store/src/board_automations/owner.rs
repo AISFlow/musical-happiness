@@ -1,5 +1,6 @@
-//! Who may run a rule: what its owner is where it runs, asked of the server's gate each
-//! time it fires, and whom it may give a card to.
+//! Who may run a rule and whom its notices reach: what its owner, and each person it
+//! tells, is where it runs, asked of the server's gate each time it fires; and whom it
+//! may give a card to.
 
 use fvoci_model::{Container, ContainerRole, OrgRole, WorkspaceRole};
 
@@ -7,17 +8,24 @@ use crate::container_team_access;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 
-/// Whether the owner of a rule may still run it, as the server says from what they are
-/// where it runs: one who may manage the board's automations (share the board) and its
-/// cards. The store asks it each time a rule fires.
-pub type AutomationGate = fn(&OwnerStanding) -> bool;
+/// What the server says of a person where a rule runs, from what they are there
+/// ([`AutomationStanding`]): the store asks it each time a rule fires.
+#[derive(Debug, Clone, Copy)]
+pub struct AutomationGate {
+    /// Whether the owner of a rule may still run it: one who may manage the board's
+    /// automations (share the board) and its cards.
+    pub may_run: fn(&AutomationStanding) -> bool,
+    /// Whether one a rule tells reads the cards of the board, as the server asks before
+    /// it tells them: whom a rule's notice reaches.
+    pub reads: fn(&AutomationStanding) -> bool,
+}
 
-/// What the owner of a rule is where it runs, read when it runs.
+/// What a person is where a rule runs (its owner, or one it tells), read when it runs.
 #[derive(Debug, Clone, PartialEq)]
-pub struct OwnerStanding {
+pub struct AutomationStanding {
     /// The board, as it is stored.
     pub board: Container,
-    /// The owner's role on the board, as stored; `None` for no member.
+    /// Their role on the board, as stored; `None` for no member.
     pub board_role: Option<ContainerRole>,
     /// The highest role a team of theirs has on the board.
     pub team_role: Option<ContainerRole>,
@@ -28,17 +36,17 @@ pub struct OwnerStanding {
     pub org_role: Option<OrgRole>,
 }
 
-/// What `owner_id` is where the rules of `board` run; `None` for nobody, and for a
+/// What `user_id` is where the rules of `board` run; `None` for nobody, and for a
 /// board that is not there for them.
 pub(crate) async fn standing(
     scope: &mut Scope<'_>,
-    owner_id: &str,
+    user_id: &str,
     board: &Container,
-) -> Result<Option<OwnerStanding>, StoreError> {
-    if owner_id.is_empty() {
+) -> Result<Option<AutomationStanding>, StoreError> {
+    if user_id.is_empty() {
         return Ok(None);
     }
-    let facts = container_team_access::access_facts(scope, &board.id, owner_id).await?;
+    let facts = container_team_access::access_facts(scope, &board.id, user_id).await?;
     let Some(container) = facts.container else {
         return Ok(None);
     };
@@ -49,7 +57,7 @@ pub(crate) async fn standing(
          ON om.org_id = wm.org_id AND om.user_id = wm.user_id WHERE wm.workspace_id = ",
     );
     sql.bind(Id(&container.workspace_id))
-        .push_bind(" AND wm.user_id = ", Id(owner_id))
+        .push_bind(" AND wm.user_id = ", Id(user_id))
         .push(" AND u.deleted_at IS NULL AND u.erased_at IS NULL");
     let (workspace_role, org_role) = match scope.fetch_optional(sql).await? {
         None => (None, None),
@@ -60,7 +68,7 @@ pub(crate) async fn standing(
                 .transpose()?,
         ),
     };
-    Ok(Some(OwnerStanding {
+    Ok(Some(AutomationStanding {
         board: container,
         board_role: facts.member.map(|member| member.role),
         team_role: facts.team_role,

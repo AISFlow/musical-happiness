@@ -39,13 +39,14 @@ pub use due::DueFired;
 pub(crate) use engine::{
     ActingRule, Automating, mark_from_form, note_written, settle_left, settle_written,
 };
-pub use owner::{AutomationGate, OwnerStanding};
+pub use owner::{AutomationGate, AutomationStanding};
 use rows::{RULE_COLUMNS, automation_of, find_rule, run_of};
 
 impl Store {
     /// Lets the writes of every handle of this store run the boards' automations, with
-    /// `gate` saying whether the owner of a rule may still run it. Set once, by the
-    /// server, as it starts; `false` where it was set before.
+    /// `gate` saying whether the owner of a rule may still run it, and whom of those it
+    /// tells read the board. Set once, by the server, as it starts; `false` where it
+    /// was set before.
     pub fn run_automations(&self, gate: AutomationGate) -> bool {
         self.inner.automation_gate.set(gate).is_ok()
     }

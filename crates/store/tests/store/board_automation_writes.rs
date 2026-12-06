@@ -1,6 +1,7 @@
 //! How the rules that fire on a card write it: once, together, each planned on the card
 //! as the rules before it leave it, and each change the doing of the rule that made it.
 
+use fvoci_model::{AutomationDryRunRequest, AutomationEffect, new_id};
 use serde_json::json;
 
 use crate::board_automations::{events, moves_bugs, scene, value};
@@ -126,5 +127,90 @@ async fn the_rules_that_ran_keep_their_newest_hundred_runs() {
             .expect("the log");
         assert_eq!(found, [expected], "{}", rule.settings.name);
     }
+    scene.test.teardown().await;
+}
+
+/// A rule tells those it names who read the board, as the gate says (here: the people
+/// of its workspace), and its log says who those were: not one outside the workspace,
+/// nor an id of nobody. A rule none of whose people read it tells nobody, and its log
+/// says nothing of it. The dry run says the same.
+#[tokio::test]
+async fn a_rule_tells_those_of_its_people_who_read_the_board_and_says_who() {
+    let scene = scene().await;
+    let ann = common::user(&scene.test, "ann").await;
+    common::works_in(&scene.test, &scene.test.workspace_id, &ann).await;
+    // A user of the organization who is no person of the workspace.
+    let outsider = common::user(&scene.test, "outsider").await;
+    scene
+        .test
+        .execute_unchecked(&format!(
+            "DELETE FROM workspace_members WHERE user_id = '{outsider}'"
+        ))
+        .await
+        .expect("out of the workspace");
+    let nobody = new_id();
+    let changed = json!({"type": "propertyChanged", "propertyId": "kind"});
+    let some = scene
+        .make(json!({
+            "name": "Some",
+            "trigger": changed,
+            "actions": [{"type": "notifyUsers", "userIds": [ann, outsider, nobody]}],
+        }))
+        .await;
+    let none = scene
+        .make(json!({
+            "name": "None",
+            "trigger": changed,
+            "actions": [
+                {"type": "notifyUsers", "userIds": [outsider]},
+                {"type": "addComment", "text": "Seen."},
+            ],
+        }))
+        .await;
+    let (card, _) = scene.card("Crash", json!({})).await;
+    let told = AutomationEffect::Notified {
+        user_ids: vec![ann.clone()],
+    };
+    let request = AutomationDryRunRequest {
+        card_id: card.id.clone(),
+        properties: Some(json!({"kind": "bug"}).as_object().expect("values").clone()),
+    };
+    let dry = scene
+        .test
+        .dry_run_board_automations(&scene.board_id, &request)
+        .await
+        .expect("a dry run");
+    assert_eq!(dry.rules[0].effects, std::slice::from_ref(&told));
+    assert_eq!(
+        dry.rules[1].effects,
+        [AutomationEffect::Commented {
+            text: "Seen.".to_owned()
+        }]
+    );
+    scene.set(&card.id, json!({"kind": "bug"})).await;
+    for (rule, effects) in [
+        (&some, vec![told]),
+        (
+            &none,
+            vec![AutomationEffect::Commented {
+                text: "Seen.".to_owned(),
+            }],
+        ),
+    ] {
+        let runs = scene
+            .test
+            .board_automation_runs(&scene.board_id, &rule.id, 10)
+            .await
+            .expect("the log");
+        assert_eq!(runs[0].effects, effects, "{}", rule.settings.name);
+    }
+    let outbox = scene
+        .test
+        .texts_unchecked(
+            "SELECT recipient_id::text FROM notification_outbox WHERE kind = 'automation'",
+        )
+        .await
+        .expect("the outbox");
+    assert_eq!(outbox, [ann]);
     scene.test.teardown().await;
 }

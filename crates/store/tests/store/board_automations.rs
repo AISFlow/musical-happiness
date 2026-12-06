@@ -9,16 +9,18 @@ use fvoci_model::{
     BlockFields as _, BlockPatch, BlockType, CardPropertyDefinition, Container, ContainerRole,
     ContainerVisibility, PropertyChanges, PropertyType, new_id,
 };
-use fvoci_store::{OwnerStanding, Paging, Store, StoreError};
+use fvoci_store::{AutomationGate, Paging, Store, StoreError};
 use serde_json::{Value, json};
 
 use crate::board_forms::select;
 use crate::common::{self, TestStore};
 
-/// The gate of the tests: a rule runs while its owner administers its board.
-pub(crate) fn board_admins(standing: &OwnerStanding) -> bool {
-    standing.board_role == Some(ContainerRole::Admin)
-}
+/// The gate of the tests: a rule runs while its owner administers its board, and tells
+/// the people of the board's workspace (whose boards here are open).
+pub(crate) const BOARD_ADMINS: AutomationGate = AutomationGate {
+    may_run: |standing| standing.board_role == Some(ContainerRole::Admin),
+    reads: |standing| standing.workspace_role.is_some(),
+};
 
 /// A board with rules, and the admin who sets them.
 pub(crate) struct Scene {
@@ -31,7 +33,7 @@ pub(crate) struct Scene {
 /// status, a kind, an owner and a due date, with the store running its rules.
 pub(crate) async fn scene() -> Scene {
     let test = common::setup().await;
-    assert!(test.run_automations(board_admins), "the gate is set once");
+    assert!(test.run_automations(BOARD_ADMINS), "the gate is set once");
     let admin = common::user(&test, "admin").await;
     common::works_in(&test, &test.workspace_id, &admin).await;
     let mut board = Container {

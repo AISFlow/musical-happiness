@@ -134,7 +134,8 @@ pub enum AutomationEffect {
         /// What it says.
         text: String,
     },
-    /// People were told.
+    /// People were told: those the rule names who read the board, whom the server
+    /// tells (it says nothing of a rule that told nobody).
     #[serde(rename_all = "camelCase")]
     Notified {
         /// Who.

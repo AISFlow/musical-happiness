@@ -9,7 +9,7 @@ use fvoci_model::{
     AutomationRunOutcome, AutomationRunReason, Block, BlockType, Container, JsonMap, new_id,
 };
 
-use super::decide::{Ask, Decision, Owners, decide};
+use super::decide::{Ask, Decision, Standings, decide, told};
 use super::due;
 use super::engine::{Event, Happened, Settled};
 use super::owner::AutomationGate;
@@ -50,7 +50,7 @@ pub(super) struct Run {
     now: i64,
     /// The boards read, `None` for one that has no rule that runs.
     boards: HashMap<String, Option<Board>>,
-    owners: Owners,
+    standings: Standings,
     /// The lines of the logs of the rules, written once every event is settled.
     lines: Vec<RunLine>,
     settled: Settled,
@@ -62,7 +62,7 @@ impl Run {
             budgets: HashMap::new(),
             now,
             boards: HashMap::new(),
-            owners: Owners::new(Some(gate)),
+            standings: Standings::new(Some(gate)),
             lines: Vec::new(),
             settled: Settled::default(),
         }
@@ -171,7 +171,7 @@ impl Run {
                     budget: self.budget(&after.id),
                     now: self.now,
                 };
-                decide(scope, &mut self.owners, &automation, &ask).await?
+                decide(scope, &mut self.standings, &automation, &ask).await?
             };
             match self.act(scope, &automation, &current, decision).await? {
                 Acted::Paused => board.rules[index].state = RuleState::Paused,
@@ -223,15 +223,16 @@ impl Run {
             Decision::Fires { plan, card: left } => {
                 let left_actions = self.budget(&card.id) - automation.settings.actions.len();
                 self.budgets.insert(card.id.clone(), left_actions);
-                // The line is the rule's at the time it ran, before what it writes.
-                let applied = line(AutomationRunOutcome::Applied, None, plan.effects.clone());
                 let rule = super::ActingRule {
                     id: automation.id.clone(),
                     name: automation.settings.name.clone(),
                 };
-                let made = apply::comment_and_tell(scope, &rule, card, &plan).await?;
+                let (made, notified) = apply::comment_and_tell(scope, &rule, card, &plan).await?;
                 self.settled.made.extend(made);
-                self.lines.push(applied);
+                // Who was told is whom the notification list took.
+                let effects = told(plan.effects, &notified);
+                self.lines
+                    .push(line(AutomationRunOutcome::Applied, None, effects));
                 Ok(Acted::Fired {
                     card: left,
                     set: plan.values,

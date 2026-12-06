@@ -8,7 +8,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
-use super::decide::{Ask, Decision, Owners, Skip, decide};
+use super::decide::{Ask, Decision, Skip, Standings, decide};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
@@ -70,7 +70,7 @@ impl Store {
                 fired_by,
                 now: scope.now_millis(),
             };
-            let rules = asking.rules(scope, &rows, Owners::new(gate)).await?;
+            let rules = asking.rules(scope, &rows, Standings::new(gate)).await?;
             Ok(AutomationDryRun {
                 card_id: card.id,
                 rules,
@@ -96,7 +96,7 @@ impl Asking<'_> {
         &self,
         scope: &mut Scope<'_>,
         rows: &[Row],
-        mut owners: Owners,
+        mut standings: Standings,
     ) -> Result<Vec<DryRunRule>, StoreError> {
         let mut current = self.after.clone();
         let mut budget = AUTOMATION_ACTIONS_PER_CARD;
@@ -130,7 +130,7 @@ impl Asking<'_> {
                     budget,
                     now: self.now,
                 };
-                match decide(scope, &mut owners, &automation, &ask).await? {
+                match decide(scope, &mut standings, &automation, &ask).await? {
                     Decision::NotTriggered => DryRunVerdict::NotTriggered,
                     Decision::Unmet => DryRunVerdict::ConditionsUnmet,
                     Decision::Pauses(_) => DryRunVerdict::Paused,

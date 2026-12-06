@@ -46,7 +46,7 @@ pub(super) async fn write_values(
 }
 
 /// Writes the comments `plan` makes on `card` and notes whom it tells, as `rule`'s
-/// doing; returns the comments made.
+/// doing; returns the comments made, and whom the notification list took.
 ///
 /// # Errors
 ///
@@ -56,7 +56,7 @@ pub(super) async fn comment_and_tell(
     rule: &ActingRule,
     card: &Block,
     plan: &AutomationPlan,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<(Vec<String>, Vec<String>), StoreError> {
     scope.act_as_rule(Some(rule.clone()));
     let result = comments_and_notices(scope, rule, card, plan).await;
     scope.act_as_rule(None);
@@ -68,7 +68,7 @@ async fn comments_and_notices(
     rule: &ActingRule,
     card: &Block,
     plan: &AutomationPlan,
-) -> Result<Vec<String>, StoreError> {
+) -> Result<(Vec<String>, Vec<String>), StoreError> {
     let mut made = Vec::with_capacity(plan.comments.len());
     for text in &plan.comments {
         // Signed by the rule as it is stored, under `act_as_rule` (`comment_places::sign`).
@@ -83,10 +83,12 @@ async fn comments_and_notices(
         blocks::insert_block(scope, &mut comment, "").await?;
         made.push(comment.id);
     }
-    if !plan.notify.is_empty() {
-        notify(scope, rule, card, &plan.notify).await?;
-    }
-    Ok(made)
+    let told = if plan.notify.is_empty() {
+        Vec::new()
+    } else {
+        notify(scope, rule, card, &plan.notify).await?
+    };
+    Ok((made, told))
 }
 
 /// The patch that sets `values` among those of a card, `null` taking one away.
@@ -125,13 +127,13 @@ fn body_of(text: &str) -> Body {
 /// is no template of an organization people work in together. The server tells them
 /// when it works the row off, if they read the card then. The card is where it
 /// happened: a row of it that waits is noted again, and a line made of it within the
-/// hour counts it already.
+/// hour counts it already. Answers whom the list took, in the order of their ids.
 async fn notify(
     scope: &mut Scope<'_>,
     rule: &ActingRule,
     card: &Block,
     users: &[String],
-) -> Result<(), StoreError> {
+) -> Result<Vec<String>, StoreError> {
     let now = scope.now_millis();
     let mut sql = scope.sql(
         "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, block_id, \
@@ -156,8 +158,10 @@ async fn notify(
         .push(
             " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kind, source_id) \
              DO UPDATE SET seq = notification_outbox.seq + 1, due_at = excluded.due_at, \
-             attempts = 0, automation_name = excluded.automation_name",
+             attempts = 0, automation_name = excluded.automation_name \
+             RETURNING recipient_id::text",
         );
-    scope.execute(sql).await?;
-    Ok(())
+    let mut told: Vec<String> = scope.all(sql).await?;
+    told.sort();
+    Ok(told)
 }

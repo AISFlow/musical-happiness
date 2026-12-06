@@ -4,13 +4,14 @@
 //! In order: what fires it, its conditions (both asked of the card as the write left
 //! it), whether its owner may still run it, its plan (made on the card as the rules
 //! before it left it), the actions the card has left, and whether whom it gives the
-//! card to are still people of the workspace.
+//! card to are still people of the workspace. Whom it tells are those of the people it
+//! names who read the board (the server's gate says), as a notice reaches only them.
 
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Automation, AutomationEvent, AutomationPause, AutomationPlan, AutomationRunReason, Block,
-    Container, PlanRefusal, plan_automation,
+    Automation, AutomationEffect, AutomationEvent, AutomationPause, AutomationPlan,
+    AutomationRunReason, Block, Container, PlanRefusal, plan_automation,
 };
 
 use super::apply;
@@ -77,15 +78,26 @@ pub(super) struct Ask<'a> {
     pub(super) now: i64,
 }
 
-/// Whether the owners of rules may run them, as the server's gate says: asked once for
-/// each owner and board.
-pub(super) struct Owners {
-    /// The gate; `None` where the store runs no rule (no gate was set), and nobody may.
+/// What the server's gate says of people where rules run: whether the owner of a rule
+/// may run it, and whether one it tells reads the board; asked once for each person,
+/// board and question.
+pub(super) struct Standings {
+    /// The gate; `None` where the store runs no rule (no gate was set): nobody may run
+    /// one, and nobody is told.
     gate: Option<AutomationGate>,
-    known: HashMap<(String, String), bool>,
+    known: HashMap<(String, String, Asked), bool>,
 }
 
-impl Owners {
+/// What the gate is asked of a person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Asked {
+    /// Whether they may run the rules of the board ([`AutomationGate::may_run`]).
+    MayRun,
+    /// Whether they read the board ([`AutomationGate::reads`]).
+    Reads,
+}
+
+impl Standings {
     pub(super) fn new(gate: Option<AutomationGate>) -> Self {
         Self {
             gate,
@@ -93,24 +105,58 @@ impl Owners {
         }
     }
 
-    /// Whether `owner_id` may run the rules of `board` now.
-    async fn may(
+    /// What the gate says of `user_id` where the rules of `board` run, as `asked`.
+    async fn says(
         &mut self,
         scope: &mut Scope<'_>,
-        owner_id: &str,
+        user_id: &str,
         board: &Container,
+        asked: Asked,
     ) -> Result<bool, StoreError> {
-        let key = (owner_id.to_owned(), board.id.clone());
-        if let Some(may) = self.known.get(&key) {
-            return Ok(*may);
+        let key = (user_id.to_owned(), board.id.clone(), asked);
+        if let Some(says) = self.known.get(&key) {
+            return Ok(*says);
         }
-        let may = match (self.gate, standing(scope, owner_id, board).await?) {
-            (Some(gate), Some(standing)) => gate(&standing),
+        let says = match (self.gate, standing(scope, user_id, board).await?) {
+            (Some(gate), Some(standing)) => match asked {
+                Asked::MayRun => (gate.may_run)(&standing),
+                Asked::Reads => (gate.reads)(&standing),
+            },
             _ => false,
         };
-        self.known.insert(key, may);
-        Ok(may)
+        self.known.insert(key, says);
+        Ok(says)
     }
+
+    /// Those of `users` who read the board now: whom a notice of it reaches.
+    async fn readers(
+        &mut self,
+        scope: &mut Scope<'_>,
+        users: &[String],
+        board: &Container,
+    ) -> Result<Vec<String>, StoreError> {
+        let mut readers = Vec::with_capacity(users.len());
+        for user in users {
+            if self.says(scope, user, board, Asked::Reads).await? {
+                readers.push(user.clone());
+            }
+        }
+        Ok(readers)
+    }
+}
+
+/// `effects` with whom a rule told being `told`: none where it told nobody.
+pub(super) fn told(effects: Vec<AutomationEffect>, told: &[String]) -> Vec<AutomationEffect> {
+    effects
+        .into_iter()
+        .filter_map(|effect| match effect {
+            AutomationEffect::Notified { .. } if told.is_empty() => None,
+            AutomationEffect::Notified { .. } => Some(AutomationEffect::Notified {
+                user_ids: told.to_vec(),
+            }),
+            effect => Some(effect),
+        })
+        .collect()
 }
 
 /// What `automation` does as `ask` asks it.
@@ -120,7 +166,7 @@ impl Owners {
 /// Returns the store's error.
 pub(super) async fn decide(
     scope: &mut Scope<'_>,
-    owners: &mut Owners,
+    standings: &mut Standings,
     automation: &Automation,
     ask: &Ask<'_>,
 ) -> Result<Decision, StoreError> {
@@ -135,10 +181,13 @@ pub(super) async fn decide(
     if !settings.conditions_hold(ask.after, definitions) {
         return Ok(Decision::Unmet);
     }
-    if !owners.may(scope, &automation.owner_id, ask.board).await? {
+    if !standings
+        .says(scope, &automation.owner_id, ask.board, Asked::MayRun)
+        .await?
+    {
         return Ok(Decision::Pauses(AutomationPause::OwnerLostAccess));
     }
-    let plan = match plan_automation(settings, ask.current, ask.board, ask.now) {
+    let mut plan = match plan_automation(settings, ask.current, ask.board, ask.now) {
         Ok(plan) => plan,
         Err(PlanRefusal::Stale) => return Ok(Decision::Pauses(AutomationPause::StaleSettings)),
         Err(PlanRefusal::CompletesRepeating) => {
@@ -155,7 +204,12 @@ pub(super) async fn decide(
     }
     // A card that would not take what it writes, as a write of it checks: the rule is
     // skipped, and the write that fired it stands.
-    match left_by(ask.current, &plan, ask.board) {
+    let left = left_by(ask.current, &plan, ask.board);
+    if left.is_ok() && !plan.notify.is_empty() {
+        plan.notify = standings.readers(scope, &plan.notify, ask.board).await?;
+        plan.effects = told(plan.effects, &plan.notify);
+    }
+    match left {
         Ok(card) => Ok(Decision::Fires {
             plan,
             card: Box::new(card),
