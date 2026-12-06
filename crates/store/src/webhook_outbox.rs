@@ -30,7 +30,7 @@
 
 use fvoci_model::{Block, BlockType, OrgKind, OrgRole, TEMPLATE_FIELD, WebhookEventType, new_id};
 
-use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::db::{Id, OptId, Param, RowLock, Scope, Time, Unranked};
 use crate::error::StoreError;
 
 /// How many events one statement notes, with six parameters each.
@@ -288,7 +288,11 @@ pub(crate) async fn note_member(
         )
         .bind(kind.as_str())
         .push_bind("::text) WHERE o.id = ", scope.org()?)
-        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str());
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        // As a change of a card holds them (`note_board_events`).
+        .push_lock(
+            scope.unranked_row_lock(Unranked::EndpointsOfNotedEvents, RowLock::Share.of("e")),
+        );
     scope.execute(sql).await?;
     Ok(())
 }
@@ -381,9 +385,15 @@ async fn note_board_events(
         .push("))")
         // In the order the events happened, each to the endpoints in one order: two
         // writes hold the rows of changes they meet in the same order. Meeting one, a
-        // write holds it (an update that changes nothing) and notes nothing more.
+        // write holds it (an update that changes nothing) and notes nothing more. Each
+        // endpoint is held before a row of it is met, as its deletion, its turning off
+        // and a settling hold it; one turned off or deleted meanwhile is passed by.
+        .push(" ORDER BY ev.ord, e.id")
+        .push_lock(
+            scope.unranked_row_lock(Unranked::EndpointsOfNotedEvents, RowLock::Share.of("e")),
+        )
         .push(
-            " ORDER BY ev.ord, e.id ON CONFLICT (org_id, endpoint_id, card_id) \
+            " ON CONFLICT (org_id, endpoint_id, card_id) \
              WHERE event_type = 'card.updated' AND state = 'pending' \
              AND last_attempt_at IS NULL \
              DO UPDATE SET due_at = webhook_deliveries.due_at",

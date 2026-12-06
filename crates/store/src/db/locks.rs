@@ -127,6 +127,14 @@ pub(crate) enum Unranked {
     /// already. An acceptance holds a link before the trash and the members of its
     /// workspace ([`LockRank::Invitation`]).
     LinkOfRegistration,
+    /// The endpoints a write notes events for (`webhook_outbox`), held `FOR SHARE`
+    /// before the statement meets a row of theirs: as the deletion of an endpoint, its
+    /// turning off and a settling hold the endpoint before its rows, and so that an
+    /// endpoint turned off or deleted meanwhile is read as it is then. A write notes its
+    /// events amid what it holds, at every rank, and may hold more after (a card
+    /// completed makes its next one), so no rank fits the endpoints; what waits for
+    /// them holds nothing a write waits for but their rows.
+    EndpointsOfNotedEvents,
 }
 
 /// How a statement holds the rows it reads.
