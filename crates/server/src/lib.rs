@@ -460,7 +460,7 @@ impl Server {
                 missing.join(" and no file ")
             );
         }
-        self.tls_files.load().map(Some)
+        Ok(Some(self.tls_files.load(self.app.settings().client_log())?))
     }
 
     /// Opens the administration socket if the configuration asks for it.

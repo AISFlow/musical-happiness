@@ -282,6 +282,12 @@ impl Mailer {
             )
     }
 
+    /// Gives `user_id` back the due-reminder email last counted for them: its reminder
+    /// had been made already, or was not made.
+    pub(super) fn give_back_due_reminder(&self, user_id: &str) {
+        self.due_reminder_quota.give_back(user_id);
+    }
+
     /// Counts one recovery message to `email` (in any letter case) in the address's
     /// hour, before the account is looked up. False once the address had its hour.
     pub(super) fn count_reset(&self, email: &str) -> bool {

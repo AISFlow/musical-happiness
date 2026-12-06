@@ -70,13 +70,14 @@ impl Store {
     }
 
     /// Stores a reset credential under `digest` for the user `user_id`, as
-    /// [`Store::create_password_reset`] does, on the word of the server's operator (the
-    /// administration socket): in the same transaction, recorded as theirs in every
-    /// organization the user is a member of ([`AuditAction::PasswordResetLinkMade`]),
-    /// one record each, with neither the link nor its token, and not which
-    /// organization asked. Says whether it stored one: nothing is stored or recorded for
-    /// an account that is not in use or has no password. `operator_audit`, if given, is
-    /// committed in the same transaction when a reset credential is stored.
+    /// [`Store::create_mailed_password_reset`] does for its message, on the word of the
+    /// server's operator (the administration socket): in the same transaction, recorded
+    /// as theirs in every organization the user is a member of
+    /// ([`AuditAction::PasswordResetLinkMade`]), one record each, with neither the link
+    /// nor its token, and not which organization asked. Says whether it stored one:
+    /// nothing is stored or recorded for an account that is not in use or has no
+    /// password. `operator_audit`, if given, is committed in the same transaction when a
+    /// reset credential is stored.
     ///
     /// # Errors
     ///
@@ -89,7 +90,7 @@ impl Store {
         now: i64,
         operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<bool, StoreError> {
-        // As create_password_reset: expired credentials go first, in their own
+        // As create_mailed_password_reset: expired credentials go first, in their own
         // statement, before the user's row is taken.
         self.with_write_conn(async |scope| {
             password_reset::delete_expired_password_resets(scope, now).await

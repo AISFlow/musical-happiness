@@ -309,9 +309,9 @@ REVOKE ALL ON FUNCTION user_consent_log_is_kept() FROM PUBLIC;
 -- A notice record may be deleted after three years (nothing in the server does) or
 -- with a user row that is deleted. It is changed in three ways only: its delivery's
 -- outcome is written once, with the outcome of its message in the outbox; a claim whose
--- message ended unsent (given up, withdrawn) is claimed again, later; and when its
--- account is erased, its user becomes the digest the privacy destruction log names the
--- account by.
+-- message ended unsent (given up, withdrawn) is claimed again, a day after it was made
+-- at the soonest; and when its account is erased, its user becomes the digest the
+-- privacy destruction log names the account by.
 CREATE FUNCTION user_privacy_notice_log_is_kept() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -344,7 +344,7 @@ BEGIN
                 RETURN NEW;
             END IF;
             IF NEW.delivered_at IS NULL AND NEW.refused_at IS NULL
-               AND NEW.claimed_at > OLD.claimed_at THEN
+               AND NEW.claimed_at >= OLD.claimed_at + INTERVAL '24 hours' THEN
                 RETURN NEW;
             END IF;
         END IF;
@@ -1890,6 +1890,9 @@ CREATE TABLE mail_outbox (
     attempts integer NOT NULL DEFAULT 0,
     last_error text,
     leased_until timestamptz,
+    -- The claim that holds the lease: each claim's own, so that what a claim writes
+    -- after it lands only while the lease is still that claim's.
+    leased_by uuid,
     outcome text,
     outcome_at timestamptz,
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
@@ -1914,7 +1917,8 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_outcome_check CHECK (outcome IS NULL OR outcome IN (
         'sent', 'refused', 'suppressed', 'given_up', 'withdrawn', 'over_quota')),
     CONSTRAINT mail_outbox_outcome_at_check CHECK ((outcome IS NULL) = (outcome_at IS NULL)),
-    CONSTRAINT mail_outbox_lease_check CHECK (outcome IS NULL OR leased_until IS NULL),
+    CONSTRAINT mail_outbox_lease_check CHECK ((leased_by IS NULL) = (leased_until IS NULL)
+                                              AND (outcome IS NULL OR leased_until IS NULL)),
     CONSTRAINT mail_outbox_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
     CONSTRAINT mail_outbox_org_id_fkey
@@ -1928,6 +1932,10 @@ CREATE INDEX mail_outbox_user_id_idx ON mail_outbox (user_id) WHERE user_id IS N
 CREATE UNIQUE INDEX mail_outbox_notice_key ON mail_outbox (user_id, notice_year)
     WHERE outcome IS NULL AND notice_year IS NOT NULL;
 CREATE INDEX mail_outbox_org_id_idx ON mail_outbox (org_id) WHERE org_id IS NOT NULL;
+-- The messages to an address, in any letter case: those an erased account takes with
+-- it, and a newer confirmation of a registration's link, whose link a stale retry of
+-- an older one leaves standing.
+CREATE INDEX mail_outbox_recipient_idx ON mail_outbox (lower(recipient));
 CREATE TRIGGER mail_outbox_outcome_is_kept
     BEFORE UPDATE ON mail_outbox
     FOR EACH ROW EXECUTE FUNCTION mail_outbox_outcome_is_kept();

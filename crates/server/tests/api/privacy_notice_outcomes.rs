@@ -1,7 +1,7 @@
 //! What became of each yearly privacy notice (PIPA Article 20-2), as its claim keeps it:
 //! one the mail server took or refused for good is sent no more that year, one given up
-//! is claimed again by the next sweep, and one a killed server left is sent by the next
-//! server, once. And what
+//! is claimed again by a sweep a day after its claim, and one a killed server left is
+//! sent by the next server, once. And what
 //! the notice says of who the account's data came from: the organization of the link
 //! mailed to the address, as it was named then.
 
@@ -35,20 +35,33 @@ async fn age_the_first(th: &TestServer) {
         .expect("the account is made older");
 }
 
+/// The calendar year (UTC) of `millis`.
+fn year(millis: i64) -> i16 {
+    jiff::tz::TimeZone::UTC
+        .to_datetime(jiff::Timestamp::from_millisecond(millis).expect("a time"))
+        .year()
+}
+
 /// When the sweeps of a test run: now, or three days before near the end of a year, so
 /// that the sweep two days later is of the same year.
 fn sweep_time() -> i64 {
-    let year = |millis: i64| {
-        jiff::tz::TimeZone::UTC
-            .to_datetime(jiff::Timestamp::from_millisecond(millis).expect("a time"))
-            .year()
-    };
     let now = now_millis();
     if year(now) == year(now + 2 * DAY) {
         now
     } else {
         now - 3 * DAY
     }
+}
+
+/// Two sweeps of one year a day apart, the later now or before: what they queue is due.
+fn a_day_apart() -> (i64, i64) {
+    let now = now_millis();
+    let later = if year(now - DAY) == year(now) {
+        now
+    } else {
+        now - 2 * DAY
+    };
+    (later - DAY, later)
 }
 
 /// The claims of the notices, as `user|outcome`, in order: `delivered`, `refused`, or
@@ -105,7 +118,7 @@ async fn a_refused_notice_is_not_sent_again_that_year() {
 }
 
 /// A notice the mail server deferred at every attempt is given up and its claim waits
-/// for the next sweep, which sends it again, and it is then written as delivered. The
+/// for a sweep a day later, which sends it again, and it is then written as delivered. The
 /// deferrals in a row hold the notices back a minute; a recovery message, which they do
 /// not hold, taken lets them go again.
 #[tokio::test]
@@ -121,10 +134,10 @@ async fn a_notice_given_up_is_claimed_again_by_the_next_sweep() {
         .await;
     age_the_first(&th).await;
     smtp.fail_next(3);
-    let at = sweep_time();
+    let (first, next) = a_day_apart();
     let swept = th
         .app
-        .send_privacy_notices(at, None)
+        .send_privacy_notices(first, None)
         .await
         .expect("a sweep");
     assert_eq!(swept.queued, 1, "{swept:?}");
@@ -143,10 +156,15 @@ async fn a_notice_given_up_is_claimed_again_by_the_next_sweep() {
         .check_no_content();
     smtp.received(1).await;
 
-    // The next sweep, as late as the outbox lets its message leave at once.
+    let soon = th
+        .app
+        .send_privacy_notices(next - 1, None)
+        .await
+        .expect("a sweep");
+    assert_eq!(soon.queued, 0, "not within a day of its claim: {soon:?}");
     let next = th
         .app
-        .send_privacy_notices(sweep_time(), None)
+        .send_privacy_notices(next, None)
         .await
         .expect("a sweep");
     assert_eq!(next.queued, 1, "{next:?}");
@@ -210,7 +228,8 @@ async fn an_outcome_that_fails_to_be_written_is_written_again() {
 
 /// What a server that was killed left of the notices: the notice it was sending, whose
 /// message is in the outbox, is sent by the next server and not claimed again; one whose
-/// message ended unsent is claimed again by the next server's sweep. Each goes once.
+/// message ended unsent a day ago is claimed again by the next server's sweep. Each goes
+/// once.
 #[tokio::test]
 async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
     let smtp = FakeSmtp::start_on(0).await;
@@ -231,7 +250,7 @@ async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
         store
             .execute_unchecked(&format!(
                 "INSERT INTO user_privacy_notice_log (id, user_id, notice_year, claimed_at) \
-                 SELECT '{id}', id, {YEAR_NOW}, CURRENT_TIMESTAMP - INTERVAL '1 hour' \
+                 SELECT '{id}', id, {YEAR_NOW}, CURRENT_TIMESTAMP - INTERVAL '25 hours' \
                  FROM users WHERE username = '{username}'",
                 id = fvoci_model::new_id(),
             ))
@@ -241,10 +260,11 @@ async fn a_notice_a_killed_server_left_goes_once_when_the_next_starts() {
     store
         .execute_unchecked(&format!(
             "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, notice_year, payload, \
-             created_at, not_before, attempts, leased_until) SELECT '{id}', 'privacy_notice', \
-             2, email, id, {YEAR_NOW}, '{{}}', now(), now(), 1, now() + INTERVAL '1 hour' \
-             FROM users WHERE username = 'user1'",
+             created_at, not_before, attempts, leased_until, leased_by) SELECT '{id}', \
+             'privacy_notice', 2, email, id, {YEAR_NOW}, '{{}}', now(), now(), 1, \
+             now() + INTERVAL '1 hour', '{lease}' FROM users WHERE username = 'user1'",
             id = fvoci_model::new_id(),
+            lease = fvoci_model::new_id(),
         ))
         .await
         .expect("the message it was sending");

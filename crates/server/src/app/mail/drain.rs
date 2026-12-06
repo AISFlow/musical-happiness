@@ -26,6 +26,16 @@
 //! sends the message again when it starts ([`fvoci_store::Store::release_mail_leases`]);
 //! the outcome's write failed three times in a row, and the message is sent again once
 //! its lease of an hour ran out.
+//!
+//! A server that lost its lock sends nothing it had not begun to send: its claims ask
+//! the database for the lock it took ([`fvoci_store::ServerFence`]), and so does the
+//! look, as a message's turn comes, at whether the message is still its claim's
+//! ([`fvoci_store::Store::still_claimed`]); both are refused from the moment the lock
+//! is gone, before the server has seen it. Once it has, the drain stops and the
+//! messages that wait for their turns are let go of. What it lets go of, tries again
+//! or ends is written only while the lease is still its claim's, so nothing it writes
+//! ends the next server's claim; only that a message was sent is written whoever
+//! holds it, which keeps the next server from sending it again if it has not yet.
 
 mod attempt;
 
@@ -34,10 +44,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailLane, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail, MailClaim};
+use fvoci_store::{Attempt, ClaimedMail, MailClaim, ServerFence};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
+use tracing::Instrument as _;
 
 use super::Letter;
 use crate::app::App;
@@ -122,6 +133,8 @@ impl Drop for Running {
 /// was.
 struct Held {
     drain: Arc<Drain>,
+    /// The proof of the lock the message was claimed under.
+    fence: ServerFence,
     id: Option<String>,
     org: Option<String>,
     token: Option<TaskTrackerToken>,
@@ -182,6 +195,8 @@ enum Ended {
         error: Option<MailError>,
         attempt: Attempt,
     },
+    /// The message is no longer the claim's, or the lock is lost: nothing is written.
+    NotHeld,
 }
 
 impl Drain {
@@ -241,20 +256,33 @@ impl Drain {
     }
 }
 
+/// Lets go of the messages that wait for their turns, as the lock of the server is lost.
+fn stop_sending(sends: &CancellationToken) {
+    tracing::error!(
+        "the lock of the server is lost: the drain of the outbox stops, and claims and \
+         sends nothing more"
+    );
+    sends.cancel();
+}
+
 /// Milliseconds of `duration`, for a time of the store.
 fn millis(duration: Duration) -> i64 {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
 }
 
 impl App {
-    /// Works the outbox off until `stop`: first lets go of the leases a server before
-    /// left, then claims the due messages as sendings are free, and prunes the outbox
-    /// every hour. Rests until a message is queued, a sending is free, or the next is
-    /// due.
-    pub(in crate::app) async fn drain_mail(&self, stop: CancellationToken) {
+    /// Works the outbox off until `stop`, or until the lock `fence` proves is lost:
+    /// first lets go of the leases a server before left, then claims the due messages
+    /// as sendings are free, and prunes the outbox every hour. Rests until a message is
+    /// queued, a sending is free, or the next is due. The messages that wait for their
+    /// turns are let go of at `stop`, and at the loss of the lock.
+    pub(in crate::app) async fn drain_mail(&self, fence: ServerFence, stop: CancellationToken) {
         let mailer = &self.inner.mail;
         let drain = Arc::clone(&mailer.drain);
-        match self.store().release_mail_leases().await {
+        let sends = stop.child_token();
+        let lost = self.server_lock_lost();
+        tokio::pin!(lost);
+        match self.store().release_mail_leases(&fence).await {
             Ok(0) => {}
             Ok(released) => tracing::warn!(
                 released,
@@ -274,17 +302,23 @@ impl App {
             }
             let connection = tokio::select! {
                 () = stop.cancelled() => return,
+                () = &mut lost => return stop_sending(&sends),
                 permit = Arc::clone(&drain.connections).acquire_owned() => {
                     permit.expect("the sendings of the outbox are never closed")
                 }
             };
             woken.extend(drain.take_wakes());
             let asked = now_millis();
-            let rest = match self.claim_mail(&drain, connection).await {
+            let rest = match self.claim_mail(&drain, fence, connection).await {
                 Ok(Some((mail, held))) => {
                     let app = self.clone();
-                    let stop = stop.clone();
-                    self.spawn_background(async move { app.send_mail(mail, held, stop).await });
+                    let sends = sends.clone();
+                    // Every line of the sending names its message, as the line of its
+                    // queuing does in the span of the request that queued it.
+                    let span = tracing::info_span!("mail", mail_id = %mail.id);
+                    self.spawn_background(
+                        async move { app.send_mail(mail, held, sends).await }.instrument(span),
+                    );
                     continue;
                 }
                 Ok(None) => self.rest_of_drain(asked).await,
@@ -297,6 +331,7 @@ impl App {
             let until_prune = next_prune.saturating_duration_since(tokio::time::Instant::now());
             tokio::select! {
                 () = stop.cancelled() => return,
+                () = &mut lost => return stop_sending(&sends),
                 () = drain.wake.notified() => {}
                 () = tokio::time::sleep(rest.min(until_prune)) => {}
             }
@@ -334,6 +369,7 @@ impl App {
     async fn claim_mail(
         &self,
         drain: &Arc<Drain>,
+        fence: ServerFence,
         connection: OwnedSemaphorePermit,
     ) -> Result<Option<(ClaimedMail, Held)>, AppError> {
         let other = Arc::clone(&drain.others).try_acquire_owned().ok();
@@ -356,10 +392,10 @@ impl App {
             passing_orgs: &crowded,
             passing: &passing,
         };
-        let mut claimed = self.store().claim_mail(&claim).await?;
+        let mut claimed = self.store().claim_mail(&fence, &claim).await?;
         if claimed.is_none() && !crowded.is_empty() {
             claim.passing_orgs = &[];
-            claimed = self.store().claim_mail(&claim).await?;
+            claimed = self.store().claim_mail(&fence, &claim).await?;
         }
         let Some(mail) = claimed else {
             return Ok(None);
@@ -372,6 +408,7 @@ impl App {
         drop(sending);
         let held = Held {
             drain: Arc::clone(drain),
+            fence,
             id: Some(mail.id.clone()),
             org: mail.org_id.clone(),
             token: Some(self.inner.background.token()),

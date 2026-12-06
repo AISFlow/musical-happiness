@@ -11,6 +11,7 @@ use sqlx::Connection as _;
 use sqlx::postgres::PgConnection;
 
 use crate::Store;
+use crate::db::Sql;
 use crate::error::StoreError;
 
 /// The first key of the advisory lock, the same for every server: `fvoc`. The second
@@ -47,6 +48,41 @@ pub struct ServerLock {
     conn: tokio::sync::Mutex<PgConnection>,
     /// The lock's second key.
     key: i32,
+    /// The session that took it.
+    fence: ServerFence,
+}
+
+/// What proves a lock of the server held, to the database: the session that took it,
+/// by its backend and the microsecond the backend began, which no later backend of the
+/// same number shares. Only a lock that was taken makes one ([`ServerLock::fence`]).
+/// What only the server of the database may do asks for it, and the database checks it
+/// in the same statement (`push_fence`): from the moment that session's lock is
+/// gone, as when its connection is cut, none of it is done, whether or not the process
+/// has seen the loss yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ServerFence {
+    pid: i32,
+    started: i64,
+    key: i32,
+}
+
+/// Writes into `sql` the condition that the lock `fence` proves is still held by the
+/// session that took it.
+pub(crate) fn push_fence(sql: &mut Sql, fence: &ServerFence) {
+    sql.push(
+        " EXISTS (SELECT 1 FROM pg_locks AS l JOIN pg_stat_activity AS a ON a.pid = l.pid \
+         WHERE l.locktype = 'advisory' AND l.granted \
+         AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+         AND l.objsubid = 2 AND l.classid = (",
+    )
+    .bind(i64::from(LOCK_CLASS))
+    .push_bind(")::oid AND l.objid = (", i64::from(fence.key))
+    .push_bind(")::int4::oid AND l.pid = ", i64::from(fence.pid))
+    .push_bind(
+        " AND (extract(epoch FROM a.backend_start) * 1000000)::bigint = ",
+        fence.started,
+    )
+    .push(")");
 }
 
 impl Store {
@@ -76,9 +112,16 @@ impl Store {
             conn.close().await?;
             return Ok(None);
         }
+        let (pid, started): (i32, i64) = sqlx::query_as(
+            "SELECT pid, (extract(epoch FROM backend_start) * 1000000)::bigint \
+             FROM pg_stat_activity WHERE pid = pg_backend_pid()",
+        )
+        .fetch_one(&mut conn)
+        .await?;
         Ok(Some(ServerLock {
             conn: tokio::sync::Mutex::new(conn),
             key,
+            fence: ServerFence { pid, started, key },
         }))
     }
 
@@ -112,6 +155,12 @@ impl Store {
 }
 
 impl ServerLock {
+    /// The proof of this lock, for what only the server may do.
+    #[must_use]
+    pub fn fence(&self) -> ServerFence {
+        self.fence
+    }
+
     /// Whether the lock is still held: the connection answers and its session holds the
     /// lock.
     ///

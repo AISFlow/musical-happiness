@@ -117,6 +117,24 @@ impl HourlyQuota {
             })
             .collect()
     }
+
+    /// Gives `key` back the last message recorded for it: one that was not sent after
+    /// all.
+    pub(super) fn give_back(&self, key: &str) {
+        let mut admitted = self.admitted.lock().expect("mail quota lock poisoned");
+        if let Some(entries) = admitted.get_mut(key) {
+            match entries.back_mut() {
+                Some((_, count)) if *count > 1 => *count -= 1,
+                Some(_) => {
+                    entries.pop_back();
+                }
+                None => {}
+            }
+            if entries.is_empty() {
+                admitted.remove(key);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +147,22 @@ mod tests {
             Err(Refusal::Limit(RetryAfter(wait))) => Some(wait),
             Err(Refusal::Unplaced(())) => panic!("placing always succeeds here"),
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_message_given_back_frees_its_place_in_the_hour() {
+        let quota = HourlyQuota::default();
+        let start = Instant::now();
+        assert_eq!(take(&quota, "u1", 5, start), None);
+        assert!(take(&quota, "u1", 1, start).is_some(), "the hour is full");
+        quota.give_back("u1");
+        assert_eq!(
+            take(&quota, "u1", 1, start),
+            None,
+            "its place is free again"
+        );
+        quota.give_back("nobody");
+        assert!(quota.admitted.lock().expect("lock").get("nobody").is_none());
     }
 
     #[tokio::test(start_paused = true)]

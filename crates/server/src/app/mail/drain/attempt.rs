@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailKind, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail};
+use fvoci_store::{Attempt, ClaimedMail, ServerFence};
 use tokio_util::sync::CancellationToken;
 
 use super::super::outbound::Outcome;
@@ -20,43 +20,75 @@ use crate::error::AppError;
 
 impl App {
     /// Sends the claimed `mail` once its turn comes, and writes what became of it. A
-    /// stop before its turn lets the message go, its attempt not counted.
+    /// stop before its turn lets the message go, its attempt not counted. Given up as it
+    /// is claimed, before it asks for a turn (which a wait of nothing for a turn that is
+    /// free would still give it), and kept with the error of its last attempt: a message
+    /// whose claim counts an attempt past `mail_attempts`, left after its last by a
+    /// server that stopped or could not write how it ended, and a recovery message
+    /// whose quarter of an hour is over.
     pub(super) async fn send_mail(&self, mail: ClaimedMail, held: Held, stop: CancellationToken) {
-        let mailer = &self.inner.mail;
-        let late = recovery_late(&mail, Duration::ZERO);
+        let ended = match recovery_late(&mail, Duration::ZERO) {
+            _ if mail.attempts > self.inner.mail.drain.attempts => {
+                Ended::Finished(MailOutcome::GivenUp, None)
+            }
+            Some(left) if left.is_zero() => Ended::Finished(MailOutcome::GivenUp, None),
+            late => self.attempt_in_turn(&mail, late, held.fence, &stop).await,
+        };
+        self.end_attempt(&mail, ended).await;
+        drop(held);
+    }
+
+    /// Waits for the turn of `mail`, at most `late` for a recovery message, and attempts
+    /// it then under the lock `fence` proves; or ends at `stop`, or once a recovery
+    /// message's time is over.
+    async fn attempt_in_turn(
+        &self,
+        mail: &ClaimedMail,
+        late: Option<Duration>,
+        fence: ServerFence,
+        stop: &CancellationToken,
+    ) -> Ended {
+        let pace = &self.inner.mail.pace;
         let turn = async {
             if let Some(left) = late {
-                tokio::time::timeout(left, mailer.pace.turn(mail.kind))
+                tokio::time::timeout(left, pace.turn(mail.kind))
                     .await
                     .is_ok()
             } else {
-                mailer.pace.turn(mail.kind).await;
+                pace.turn(mail.kind).await;
                 true
             }
         };
-        let ended = tokio::select! {
+        tokio::select! {
             () = stop.cancelled() => Ended::Later {
                 after: Duration::ZERO,
                 error: None,
                 attempt: Attempt::GivenBack,
             },
             came = turn => if came {
-                self.attempt_mail(&mail).await
+                self.attempt_mail(mail, &fence).await
             } else {
                 Ended::Finished(MailOutcome::GivenUp, Some(MailError::WayClosed))
             },
-        };
-        self.end_attempt(&mail, ended).await;
-        drop(held);
+        }
     }
 
-    /// One attempt at `mail`, whose turn came: writes it, asks the suppression list, and
-    /// sends it.
-    async fn attempt_mail(&self, mail: &ClaimedMail) -> Ended {
+    /// One attempt at `mail`, whose turn came: asks whether it is still the claim's
+    /// under the lock `fence` proves, before anything is made for it; then writes it,
+    /// asks the suppression list, and sends it.
+    async fn attempt_mail(&self, mail: &ClaimedMail, fence: &ServerFence) -> Ended {
         let mailer = &self.inner.mail;
         let Some(sender) = mailer.sender.as_ref() else {
             return Ended::Finished(MailOutcome::GivenUp, None);
         };
+        match self.store().still_claimed(fence, mail).await {
+            Ok(true) => {}
+            Ok(false) => return Ended::NotHeld,
+            Err(error) => {
+                tracing::warn!(%error, kind = mail.kind.as_str(), "a message's claim could not be read");
+                return self.later(mail, None, MailError::Failed, Attempt::Counted);
+            }
+        }
         let (letter, guest) = match self.write_mail(mail).await {
             Ok(Written::Letter(letter, guest)) => (letter, guest),
             Ok(Written::Withdrawn) => return Ended::Finished(MailOutcome::Withdrawn, None),
@@ -149,6 +181,13 @@ impl App {
     /// fails, and logs and counts an outcome.
     async fn end_attempt(&self, mail: &ClaimedMail, ended: Ended) {
         let kind = mail.kind;
+        if ended == Ended::NotHeld {
+            tracing::info!(
+                kind = kind.as_str(),
+                "a message is no longer this server's to send: nothing is written of it"
+            );
+            return;
+        }
         if let Ended::Finished(outcome, error) = ended {
             self.metrics().mail_outcome(kind.as_str(), outcome.as_str());
             tracing::info!(
@@ -164,9 +203,7 @@ impl App {
             let now = now_millis();
             let written = match ended {
                 Ended::Finished(outcome, error) => {
-                    self.store()
-                        .finish_mail(&mail.id, outcome, error, now)
-                        .await
+                    self.store().finish_mail(mail, outcome, error, now).await
                 }
                 Ended::Later {
                     after,
@@ -175,9 +212,10 @@ impl App {
                 } => {
                     let not_before = now.saturating_add(millis(after));
                     self.store()
-                        .retry_mail(&mail.id, not_before, error, attempt)
+                        .retry_mail(mail, not_before, error, attempt)
                         .await
                 }
+                Ended::NotHeld => return,
             };
             match written {
                 Ok(true) => return,

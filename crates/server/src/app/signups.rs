@@ -16,6 +16,7 @@ use fvoci_store::{
     Proof, SIGNUP_LIFETIME_MILLIS, Signup, SignupLookup, SignupStart, Started, StoreError,
 };
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use super::auth::{PasswordHolder, account_error, incorrect_login};
 use super::language::Language;
@@ -124,8 +125,9 @@ impl App {
 
     /// Admits a request for a new confirmation link identically whether or not a
     /// registration has the address, and returns unstarted work: the HTTP
-    /// adapter releases it only after handing off its response. The registration's
-    /// address is sent no more than an account's recovery messages
+    /// adapter releases it only after handing off its response. An address no
+    /// registration has is counted, and takes the turn of the pace, as its link would.
+    /// The registration's address is sent no more than an account's recovery messages
     /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
     /// answered the same and lock nothing. Requests are limited by where they come from
     /// (`address`), with the requests for a reset link. A registration made while
@@ -158,13 +160,23 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
-                Ok(None) => {}
+                // As a link would be: counted at the address, and given the turn of the
+                // pace, so that neither how many are mailed nor how long the next
+                // message to anybody waits tells that no registration waits for it.
+                Ok(None) => {
+                    if app.inner.mail.count_verification(&email) {
+                        app.inner.mail.pass(MailKind::EmailVerification).await;
+                    }
+                }
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
             }
-        })
+        }
+        .in_current_span())
     }
 
     /// Removes the registrations that ended unconfirmed by `now` and the links that
@@ -223,7 +235,8 @@ impl App {
 
     /// Writes the confirmation `mail` as its attempt comes, with a new link for its
     /// registration that ends the link of an attempt before; withdrawn once the
-    /// registration was confirmed or ended.
+    /// registration was confirmed or ended, and once a newer confirmation of it was
+    /// queued: a retry of this one ends no link mailed after it.
     pub(super) async fn write_verification(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<ConfirmationMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -231,7 +244,7 @@ impl App {
         let token = new_secret();
         let Some(username) = self
             .store()
-            .renew_signup_link(&fields.signup_id, &token_digest(&token), now_millis())
+            .renew_signup_link_for(mail, &fields.signup_id, &token_digest(&token), now_millis())
             .await?
         else {
             return Ok(Written::Withdrawn);

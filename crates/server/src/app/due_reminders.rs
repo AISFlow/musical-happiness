@@ -259,7 +259,7 @@ impl App {
             return Ok(false);
         }
         let mail = self.due_reminder_mail(candidate, &local_due_date, reminder_kind)?;
-        if !self
+        let made = self
             .store()
             .notify_due_soon_card(
                 candidate,
@@ -277,8 +277,13 @@ impl App {
                     now,
                 }),
             )
-            .await?
-        {
+            .await;
+        // A reminder made before, as every sweep of the day reads its card again, or one
+        // not made, takes none of the hour's mail.
+        if mail.is_some() && !matches!(made, Ok(true)) {
+            self.inner.mail.give_back_due_reminder(&candidate.user_id);
+        }
+        if !made? {
             return Ok(false);
         }
         self.ws()
@@ -293,8 +298,8 @@ impl App {
     /// The reminder email of `candidate`, its identifier and payload, to be queued
     /// with its notification: when outgoing mail is enabled, the card belongs to a
     /// shared organization and the assignee had fewer than their hourly reminders.
-    /// Personal spaces never emit external mail. The hour counts a reminder whose
-    /// notification turns out to be made already.
+    /// Personal spaces never emit external mail. It is counted in the hour here, and
+    /// given back unless its notification is made now.
     fn due_reminder_mail(
         &self,
         candidate: &DueSoonCardCandidate,

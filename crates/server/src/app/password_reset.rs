@@ -3,6 +3,8 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use tracing::Instrument as _;
+
 use fvoci_model::{MailKind, new_id};
 use fvoci_store::{ClaimedMail, NewMail};
 use serde::{Deserialize, Serialize};
@@ -68,9 +70,9 @@ impl App {
                     .create_password_reset_by_operator(user_id, &digest, now, operator_audit)
                     .await?
             }
-            Asked::ByMail { to } => {
+            Asked::ByMail { to, mail } => {
                 store
-                    .create_password_reset(user_id, to, &digest, now)
+                    .create_mailed_password_reset(user_id, to, &digest, now, mail)
                     .await?
             }
         };
@@ -120,12 +122,15 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             // The cause is the store's: what became of the message is told where it is sent.
             if let Err(error) = app.mail_password_reset(&email, requested).await {
                 tracing::warn!(%error, "password recovery delivery failed");
             }
-        })
+        }
+        .in_current_span())
     }
 
     async fn mail_password_reset(
@@ -182,7 +187,8 @@ impl App {
 
     /// Writes the reset message `mail` as its attempt comes: with a new link, made only
     /// while the address it goes to is still the account's (a change of it confirmed
-    /// while the message waited withdraws it), which ends the link of an attempt before.
+    /// while the message waited withdraws it) and the message was not withdrawn (as a
+    /// password set meanwhile does), which ends the link of an attempt before.
     pub(super) async fn write_password_reset(
         &self,
         mail: &ClaimedMail,
@@ -195,6 +201,7 @@ impl App {
         };
         let asked = Asked::ByMail {
             to: &mail.recipient,
+            mail: &mail.id,
         };
         match self.reset_link_for(user_id, asked).await {
             Ok(link) => Ok(Written::Letter(
@@ -259,9 +266,11 @@ impl App {
 #[derive(Debug, Clone, Copy)]
 enum Asked<'a> {
     ByOperator(Option<&'a fvoci_store::NewOperatorAudit<'a>>),
-    /// To the address `to`, which was the account's when the mail was asked for.
+    /// To the address `to`, which was the account's when the mail was asked for, by
+    /// the message `mail`, which a password set meanwhile withdrew.
     ByMail {
         to: &'a str,
+        mail: &'a str,
     },
 }
 

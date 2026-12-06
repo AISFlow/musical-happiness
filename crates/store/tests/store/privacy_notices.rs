@@ -59,7 +59,8 @@ pub(crate) async fn records(test: &TestStore) -> Vec<String> {
 }
 
 /// Writes `outcome` at `at` to the latest message of the notice of `user_id` in the
-/// outbox, as the drain does; returns whether it was written.
+/// outbox, as the drain does, under a claim of it; returns whether it was written:
+/// not to one that has its outcome, which no drain claims.
 pub(crate) async fn answer(test: &TestStore, user_id: &str, outcome: MailOutcome, at: i64) -> bool {
     let ids = test
         .texts_unchecked(&format!(
@@ -69,7 +70,10 @@ pub(crate) async fn answer(test: &TestStore, user_id: &str, outcome: MailOutcome
         .await
         .expect("the outbox is read");
     let id = ids.first().expect("a message of the notice");
-    test.finish_mail(id, outcome, None, at)
+    let Some(claimed) = crate::mail_outbox::claim_of(test, id, at).await else {
+        return false;
+    };
+    test.finish_mail(&claimed, outcome, None, at)
         .await
         .expect("the outcome is written")
 }
@@ -289,7 +293,8 @@ async fn an_erased_account_leaves_its_notices_without_its_identity() {
 
 /// A notice delivered, refused or suppressed is owed no more that year, its outcome
 /// written once with its message's; one whose message ended unsent is claimed again by
-/// the next sweep, and its message queued again, and none while its message waits.
+/// a sweep a day after its claim, and its message queued again, and none while its
+/// message waits or before.
 #[tokio::test]
 async fn a_claim_answered_is_owed_no_more_and_one_given_up_is_claimed_again() {
     let test = common::setup().await;
@@ -342,7 +347,12 @@ async fn a_claim_answered_is_owed_no_more_and_one_given_up_is_claimed_again() {
             .is_some(),
         "given up, the notice is owed still"
     );
-    let later = SWEEP + 2;
+    let soon = test
+        .claim_privacy_notices(at(SWEEP + DAY - 1))
+        .await
+        .expect("the claim runs");
+    assert_eq!(soon.claimed, Vec::<String>::new(), "not within a day");
+    let later = SWEEP + DAY;
     let again = test
         .claim_privacy_notices(at(later))
         .await
@@ -362,11 +372,11 @@ async fn a_claim_answered_is_owed_no_more_and_one_given_up_is_claimed_again() {
         ["given_up", "waits"],
         "its message is queued again"
     );
-    assert!(answer(&test, &waiting, MailOutcome::Sent, answered).await);
+    assert!(answer(&test, &waiting, MailOutcome::Sent, later).await);
     let mut expected = vec![
         format!("{delivered}|-|{YEAR}||{SWEEP}|delivered {answered}"),
         format!("{refused}|-|{YEAR}||{SWEEP}|refused {answered}"),
-        format!("{waiting}|-|{YEAR}||{later}|delivered {answered}"),
+        format!("{waiting}|-|{YEAR}||{later}|delivered {later}"),
     ];
     expected.sort();
     assert_eq!(records(&test).await, expected);
@@ -374,10 +384,10 @@ async fn a_claim_answered_is_owed_no_more_and_one_given_up_is_claimed_again() {
     test.teardown().await;
 }
 
-/// A claim's record takes no change but its one outcome, or a claim made again later
-/// while it has none: not both outcomes, not another policy or claim time with the
-/// outcome, not a claim moved back or made again at the same time, and nothing once it
-/// has an outcome.
+/// A claim's record takes no change but its one outcome, or a claim made again a day
+/// later or more while it has none: not both outcomes, not another policy or claim time
+/// with the outcome, not a claim moved back or made again within the day, and nothing
+/// once it has an outcome.
 #[tokio::test]
 async fn a_claims_record_takes_no_other_change() {
     let test = common::setup().await;
@@ -399,6 +409,7 @@ async fn a_claims_record_takes_no_other_change() {
     for statement in [
         row(&format!("claimed_at = {}", time_sql(later - DAY))),
         row(&format!("claimed_at = {}", time_sql(later))),
+        row(&format!("claimed_at = {}", time_sql(later + DAY - 1))),
         row(&format!(
             "delivered_at = {0}, refused_at = {0}",
             time_sql(later)
@@ -427,9 +438,9 @@ async fn a_claims_record_takes_no_other_change() {
             "refused: {statement}"
         );
     }
-    test.execute_unchecked(&row(&format!("claimed_at = {}", time_sql(later + 1))))
+    test.execute_unchecked(&row(&format!("claimed_at = {}", time_sql(later + DAY))))
         .await
-        .expect("a claim made again later");
+        .expect("a claim made again a day later");
     test.teardown().await;
 }
 
