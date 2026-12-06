@@ -7,7 +7,7 @@
 
 use fvoci_model::{
     EntitlementGrantRequest, EntitlementMode, InvalidGrant, OperatorAuditChannel,
-    OperatorAuditOutcome, OperatorOrgEntitlements, Tier, is_id, operator_reason,
+    OperatorAuditOutcome, OperatorOrgEntitlements, is_id, operator_reason,
 };
 use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant};
 use serde_json::{Value, json};
@@ -76,18 +76,10 @@ impl App {
                 return Err(error);
             }
         };
-        // The tier the grant sets: TEAM with the alpha's, `null` where it keeps the one
-        // the organization is on.
-        let tier = grant
-            .tier
-            .or(grant.alpha_early_adopter.then_some(Tier::Team));
-        let detail = json!({
-            "tier": tier.map(Tier::as_str),
-            "alphaEarlyAdopter": grant.alpha_early_adopter,
-            "overrides": grant.overrides,
-        });
+        // The store writes the plan before and after into the record's detail, as they
+        // are in the transaction of the grant.
         let succeeded = OperatorAuditOutcome::Succeeded;
-        let audit = audit_entry(ctx, target, &reason, succeeded, detail);
+        let audit = audit_entry(ctx, target, &reason, succeeded, json!({}));
         let granted = match self.operator_org(org_id) {
             Ok(org) => org
                 .store()

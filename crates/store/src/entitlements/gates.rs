@@ -53,8 +53,8 @@ pub(crate) async fn room_for_member(
 
 /// Lets `token` be stored only while the plan of each organization it reaches allows
 /// its maker one more token that reaches it: those of the maker that are not taken back
-/// or past their end, and reach the organization, are counted. The plans are held in
-/// the order of the organizations' identifiers.
+/// or past their end, and reach the organization, are counted. The plans that bound the
+/// tokens are held, in the order of the organizations' identifiers.
 ///
 /// # Errors
 ///
@@ -75,12 +75,14 @@ pub(crate) async fn room_for_tokens(
         .collect();
     org_ids.sort_unstable();
     org_ids.dedup();
+    let bound = |plan: OrgPlan| plan.resolve(mode).max_api_tokens_per_member;
     for org_id in org_ids {
-        let most = read_plan(scope, org_id, PlanRead::Held)
-            .await?
-            .resolve(mode)
-            .max_api_tokens_per_member;
-        if matches!(most, Limit::Unlimited) {
+        // Held only where it bounds the tokens, as for the members.
+        if bound(read_plan(scope, org_id, PlanRead::Read).await?) == Limit::Unlimited {
+            continue;
+        }
+        let most = bound(read_plan(scope, org_id, PlanRead::Held).await?);
+        if most == Limit::Unlimited {
             continue;
         }
         let mut sql = scope.sql(

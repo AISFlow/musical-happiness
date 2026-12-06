@@ -41,12 +41,6 @@ impl PeriodYm {
         (YEARS.contains(&year) && (1..=12).contains(&month)).then_some(Self { year, month })
     }
 
-    /// When the month starts, in milliseconds since the Unix epoch.
-    #[must_use]
-    pub fn starts_at_millis(self) -> i64 {
-        first_instant(self.year, self.month).as_millisecond()
-    }
-
     /// When the next month starts, and with it a count of its own: the reset of this
     /// one.
     #[must_use]

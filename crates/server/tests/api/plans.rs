@@ -565,12 +565,19 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
         .app
         .store()
         .texts_unchecked(
-            "SELECT coalesce(detail->>'tier', 'kept') FROM operator_audit_log \
+            "SELECT concat_ws(' ', detail #>> '{before,tier}', \
+             detail #>> '{before,alphaEarlyAdopter}', detail #>> '{after,tier}', \
+             detail #>> '{after,alphaEarlyAdopter}', detail #>> '{after,overrides,maxFileBytes}') \
+             FROM operator_audit_log \
              WHERE action = 'grant_entitlements' AND outcome = 'succeeded'",
         )
         .await
         .expect("the register is read");
-    assert_eq!(tiers, ["team"], "the alpha grant set TEAM");
+    assert_eq!(
+        tiers,
+        ["free false team true 10"],
+        "the plan before the alpha grant and after it"
+    );
 
     ts.teardown().await;
 }

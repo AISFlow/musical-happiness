@@ -55,9 +55,6 @@ fn with_the_plans_off_every_organization_may_do_everything() {
             &EntitlementOverrides::default(),
         );
         assert_eq!(resolved, Entitlements::UNLIMITED, "{kind:?}");
-        for capability in Capability::ALL {
-            assert!(resolved.allows(capability), "{kind:?} {capability:?}");
-        }
     }
 }
 
@@ -126,17 +123,7 @@ fn a_space_is_bounded_in_storage_and_file_size_alone() {
     assert_eq!(resolved.max_members, Limit::Unlimited);
     assert_eq!(resolved.form_submissions_per_month, Limit::Unlimited);
     assert_eq!(resolved.workspace_mail_per_month, Limit::Unlimited);
-    assert!(resolved.allows(Capability::CanRequireSso));
-}
-
-#[test]
-fn a_number_of_zero_lets_nothing() {
-    let mut tier = tier_of(0);
-    tier.max_org_webhooks = Limit::Unlimited;
-    assert!(!tier.allows(Capability::MaxApiTokensPerMember));
-    assert!(tier.allows(Capability::MaxOrgWebhooks));
-    assert!(!tier.allows(Capability::CanRequireSso));
-    assert_eq!(tier.limit(Capability::CanRequireSso), Limit::Unlimited);
+    assert!(resolved.can_require_sso);
 }
 
 #[test]
@@ -155,9 +142,13 @@ fn a_period_is_the_utc_month_of_an_instant_and_resets_at_the_next() {
     assert_eq!(november.to_string(), "2026-11");
     assert_eq!(december.to_string(), "2026-12");
     assert_eq!(november.resets_at_millis(), last_of_november + 1);
-    assert_eq!(december.starts_at_millis(), last_of_november + 1);
     let january: PeriodYm = "2027-01".parse().expect("a month");
-    assert_eq!(december.resets_at_millis(), january.starts_at_millis());
+    assert_eq!(
+        december.resets_at_millis(),
+        1_798_761_600_000,
+        "2027-01-01T00:00:00Z"
+    );
+    assert!(january > december);
     assert!(november < december && december < january);
 }
 

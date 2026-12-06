@@ -2,7 +2,8 @@
 //! month in UTC: counted by one upsert in the transaction of what it counts, which
 //! counts nothing past the most it is given. The upsert's lock of the row has two at
 //! once counted one after the other, and the second sees the first's count. A new month
-//! is a new row: nothing resets a count.
+//! is a new row: nothing resets a count. With the plans off nothing is counted and the
+//! row is not touched, so that no lock of it serializes an organization's work.
 
 use fvoci_model::{EntitlementMode, Entitlements, Limit, MailClass, PeriodYm, form_grace};
 
@@ -45,13 +46,15 @@ impl Meter {
 
 /// Counts a card a form of the organization `org_id` takes at `at`: up to the month's
 /// cap of its plan and a tenth more ([`form_grace`]), so that whoever answers last does
-/// not lose what they wrote; past that, nothing. With the plans off every card counts.
+/// not lose what they wrote; past that, nothing. With the plans off nothing is counted.
 pub(crate) async fn count_form(
     scope: &mut Scope<'_>,
     org_id: &str,
     at: i64,
 ) -> Result<FormCount, StoreError> {
-    let cap = cap_of(scope, org_id, |plan| plan.form_submissions_per_month).await?;
+    let Some(cap) = cap_of(scope, org_id, |plan| plan.form_submissions_per_month).await? else {
+        return Ok(FormCount::Taken { alert: false });
+    };
     let most = cap.get().map_or(Limit::Unlimited, |cap| {
         Limit::AtMost(cap.saturating_add(form_grace(cap)))
     });
@@ -91,9 +94,11 @@ pub(crate) async fn over_mail_quota(
 
 /// Counts a message of the workspaces of the organization `org_id` queued at `at`, and
 /// says whether it is within the month's cap of its plan; one past it is not counted.
-/// With the plans off every message counts.
+/// With the plans off nothing is counted, and every message is within.
 async fn count_mail(scope: &mut Scope<'_>, org_id: &str, at: i64) -> Result<bool, StoreError> {
-    let cap = cap_of(scope, org_id, |plan| plan.workspace_mail_per_month).await?;
+    let Some(cap) = cap_of(scope, org_id, |plan| plan.workspace_mail_per_month).await? else {
+        return Ok(true);
+    };
     let period = period_of(at)?;
     Ok(upsert(scope, org_id, &period, Meter::Mail, cap)
         .await?
@@ -153,19 +158,19 @@ async fn used_in(
     Ok((counted(row.int(0)?)?, counted(row.int(1)?)?))
 }
 
-/// The limit `pick` reads of the plan of `org_id`, as it is in this transaction; none
-/// with the plans off, and nothing read then.
+/// The limit `pick` reads of the plan of `org_id`, as it is in this transaction; `None`
+/// with the plans off, when nothing is read or counted.
 async fn cap_of(
     scope: &mut Scope<'_>,
     org_id: &str,
     pick: fn(&Entitlements) -> Limit,
-) -> Result<Limit, StoreError> {
+) -> Result<Option<Limit>, StoreError> {
     let mode = scope.entitlement_mode();
     if matches!(mode, EntitlementMode::Off) {
-        return Ok(Limit::Unlimited);
+        return Ok(None);
     }
     let plan = read_plan(scope, org_id, PlanRead::Read).await?;
-    Ok(pick(&plan.resolve(mode)))
+    Ok(Some(pick(&plan.resolve(mode))))
 }
 
 /// Counts one more of `meter` of `org_id` in `period` while the count is below `most`,

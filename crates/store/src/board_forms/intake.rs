@@ -146,10 +146,6 @@ impl Store {
                 *counts.entry(option.to_owned()).or_default() += 1;
             }
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            let alert = match count_form(scope, &org_id, at).await? {
-                FormCount::Taken { alert } => alert,
-                FormCount::OverQuota => return Err(OverPlan::FormQuota.into()),
-            };
             let mut sql = scope.sql(
                 "UPDATE board_forms SET submission_count = submission_count + 1, \
                  assignment_counts = ",
@@ -163,6 +159,12 @@ impl Store {
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
+            // Counted last: the count's row is held to the commit, so it is held for as
+            // short a while as can be; past the cap, all the above is rolled back.
+            let alert = match count_form(scope, &org_id, at).await? {
+                FormCount::Taken { alert } => alert,
+                FormCount::OverQuota => return Err(OverPlan::FormQuota.into()),
+            };
             let alerted = if alert {
                 let alert = FormAlert {
                     org_id: &org_id,

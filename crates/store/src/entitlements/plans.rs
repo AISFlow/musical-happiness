@@ -5,6 +5,8 @@ use fvoci_model::{
     EntitlementGrant, EntitlementMode, EntitlementOverrides, Entitlements, Limit, OrgKind, Tier,
 };
 
+use serde_json::{Value, json};
+
 use crate::Store;
 use crate::db::{Bound, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
 use crate::directory::org_kind;
@@ -74,7 +76,8 @@ pub struct PlanGrant<'a> {
     pub grant: &'a EntitlementGrant,
     /// The operator, if a person.
     pub granted_by: Option<&'a str>,
-    /// The record of `operator_audit_log`, written in the same transaction.
+    /// The record of `operator_audit_log`, written in the same transaction, whose
+    /// `detail` is the plan before the grant and after it (`before`, `after`).
     pub audit: &'a NewOperatorAudit<'a>,
 }
 
@@ -129,11 +132,25 @@ impl Store {
             }
             let tier = grant.grant.tier_over(current.tier);
             write_grant(scope, &org_id, grant, tier).await?;
-            record_operator_audit_in_tx(scope, grant.audit).await?;
-            read_plan(scope, &org_id, PlanRead::Read).await.map(Some)
+            let set = read_plan(scope, &org_id, PlanRead::Read).await?;
+            // The record says the plan before and after, as they were in this
+            // transaction: a grant that keeps the tier, or the alpha's, says which.
+            let mut audit = grant.audit.clone();
+            audit.detail = json!({"before": recorded(&current), "after": recorded(&set)});
+            record_operator_audit_in_tx(scope, &audit).await?;
+            Ok(Some(set))
         })
         .await
     }
+}
+
+/// What the record of a grant says of a plan.
+fn recorded(plan: &OrgPlan) -> Value {
+    json!({
+        "tier": plan.tier.as_str(),
+        "alphaEarlyAdopter": plan.alpha_early_adopter,
+        "overrides": plan.overrides,
+    })
 }
 
 /// Writes `grant` with `tier` to the plan of `org_id`, held already.

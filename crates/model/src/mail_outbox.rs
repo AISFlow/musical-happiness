@@ -2,39 +2,6 @@
 //! it waits in, and what became of it. One message goes to one recipient; the store
 //! keeps it until an outcome is written and a while after.
 
-use std::str::FromStr;
-
-use crate::compliance::ParseComplianceValueError;
-
-/// Gives a closed set of words kept as text its `ALL`, its `as_str` and its `FromStr`.
-macro_rules! words {
-    ($name:ident, $what:literal, $($variant:ident => $word:literal),+ $(,)?) => {
-        impl $name {
-            /// Every value, in the order the metrics list them.
-            pub const ALL: [Self; [$($word),+].len()] = [$(Self::$variant),+];
-
-            /// How the store, the logs and the metrics spell it.
-            #[must_use]
-            pub const fn as_str(self) -> &'static str {
-                match self {
-                    $(Self::$variant => $word,)+
-                }
-            }
-        }
-
-        impl FromStr for $name {
-            type Err = ParseComplianceValueError;
-
-            fn from_str(s: &str) -> Result<Self, Self::Err> {
-                Self::ALL
-                    .into_iter()
-                    .find(|each| each.as_str() == s)
-                    .ok_or_else(|| ParseComplianceValueError::new($what, s))
-            }
-        }
-    };
-}
-
 /// What a message is: it decides how the message is written when its turn comes, its
 /// lane, and the counters it is counted under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
