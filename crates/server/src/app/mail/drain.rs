@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailLane, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail, MailClaim, MailPayload, ServerFence};
+use fvoci_store::{ClaimedMail, MailAttempt, MailClaim, MailPayload, ServerFence};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -227,7 +227,7 @@ enum Ended {
     Later {
         after: Duration,
         error: Option<MailError>,
-        attempt: Attempt,
+        attempt: MailAttempt,
         payload: Option<MailPayload>,
     },
     /// The message is no longer the claim's, or the lock is lost: nothing is written.

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, new_id};
 use fvoci_store::{
-    Attempt, ClaimedMail, MailClaim, MailPayload, NewMail, ServerFence, ServerLock, Store,
+    ClaimedMail, MailAttempt, MailClaim, MailPayload, NewMail, ServerFence, ServerLock, Store,
 };
 
 use crate::common::{self, TestStore};
@@ -183,7 +183,7 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
             &third,
             NOW + 2 * HOUR,
             Some(MailError::WayClosed),
-            Attempt::GivenBack,
+            MailAttempt::GivenBack,
             None,
         )
         .await
@@ -249,7 +249,7 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
     );
     assert!(
         !test
-            .retry_mail(&first, NOW + 2, None, Attempt::GivenBack, None)
+            .retry_mail(&first, NOW + 2, None, MailAttempt::GivenBack, None)
             .await
             .expect("ran"),
         "the next claim's lease stays"
@@ -268,7 +268,7 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
                 &first,
                 NOW + 2,
                 None,
-                Attempt::GivenBack,
+                MailAttempt::GivenBack,
                 Some(&updated_payload)
             )
             .await
@@ -280,7 +280,7 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
             &second,
             NOW + 2,
             None,
-            Attempt::GivenBack,
+            MailAttempt::GivenBack,
             Some(&updated_payload)
         )
         .await
@@ -288,7 +288,7 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
     );
     assert!(
         !test
-            .retry_mail(&second, NOW + 2, None, Attempt::GivenBack, None)
+            .retry_mail(&second, NOW + 2, None, MailAttempt::GivenBack, None)
             .await
             .expect("ran"),
         "given back once"
@@ -397,7 +397,7 @@ async fn an_outcome_is_written_once() {
     );
     assert!(
         !test
-            .retry_mail(&claimed, NOW + 3, None, Attempt::Counted, None)
+            .retry_mail(&claimed, NOW + 3, None, MailAttempt::Counted, None)
             .await
             .expect("ran")
     );
@@ -545,7 +545,7 @@ async fn next_mail_due_filters_by_lanes_and_passing() {
             &claimed,
             NOW + 1_000,
             Some(MailError::Deferred),
-            Attempt::Counted,
+            MailAttempt::Counted,
             None,
         )
         .await

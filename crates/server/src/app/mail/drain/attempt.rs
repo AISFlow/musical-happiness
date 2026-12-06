@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailKind, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail, MailPayload, ServerFence};
+use fvoci_store::{ClaimedMail, MailAttempt, MailPayload, ServerFence};
 use tokio_util::sync::CancellationToken;
 
 use super::super::outbound::Outcome;
@@ -63,7 +63,7 @@ impl App {
             () = stop.cancelled() => Ended::Later {
                 after: Duration::ZERO,
                 error: None,
-                attempt: Attempt::GivenBack,
+                attempt: MailAttempt::GivenBack,
                 payload: None,
             },
             came = turn => if came {
@@ -91,7 +91,7 @@ impl App {
             Ok(false) => return Ended::NotHeld,
             Err(error) => {
                 tracing::warn!(%error, kind = mail.kind.as_str(), "a message's claim could not be read");
-                return self.later(mail, None, MailError::Failed, Attempt::Counted, None);
+                return self.later(mail, None, MailError::Failed, MailAttempt::Counted, None);
             }
         }
         let (letter, guest) = match self.write_mail(mail, fence).await {
@@ -103,7 +103,7 @@ impl App {
             Ok(Written::NotHeld) => return Ended::NotHeld,
             Err(error) => {
                 tracing::warn!(%error, kind = mail.kind.as_str(), "a message could not be written");
-                return self.later(mail, None, MailError::Failed, Attempt::Counted, None);
+                return self.later(mail, None, MailError::Failed, MailAttempt::Counted, None);
             }
         };
         let (ended, uncertain) = match sender.outgoing(letter) {
@@ -145,7 +145,7 @@ impl App {
                         "a message's claim could not be verified before sending"
                     );
                     (
-                        self.later(mail, None, MailError::Failed, Attempt::Counted, None),
+                        self.later(mail, None, MailError::Failed, MailAttempt::Counted, None),
                         false,
                     )
                 }
@@ -182,7 +182,7 @@ impl App {
                     mail,
                     after,
                     MailError::Deferred,
-                    Attempt::Counted,
+                    MailAttempt::Counted,
                     retry_payload,
                 )
             }
@@ -190,7 +190,7 @@ impl App {
                 mail,
                 Some(CLOSED_WAY_WAIT),
                 MailError::WayClosed,
-                Attempt::GivenBack,
+                MailAttempt::GivenBack,
                 None,
             ),
         }
@@ -204,11 +204,11 @@ impl App {
         mail: &ClaimedMail,
         asked: Option<Duration>,
         error: MailError,
-        attempt: Attempt,
+        attempt: MailAttempt,
         payload: Option<MailPayload>,
     ) -> Ended {
         let drain = &self.inner.mail.drain;
-        let counted = attempt == Attempt::Counted;
+        let counted = attempt == MailAttempt::Counted;
         let after = if counted {
             Drain::backoff(mail.attempts, asked)
         } else {

@@ -9,7 +9,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use fvoci_model::{
-    TripBooking, TripStop, add_days, decode_polyline, format_hhmm, is_trip_date_time, parse_hhmm,
+    CleanFilename, TripBooking, TripStop, add_days, decode_polyline, format_hhmm,
+    is_trip_date_time, parse_hhmm,
 };
 use serde_json::{Value, json};
 
@@ -37,7 +38,7 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, EXPORT_READ_DENIED)?;
         let raw = self.store().get_trip_raw_data(container_id).await?;
-        let slug = safe_file_slug(&container.title, "trip");
+        let slug = file_stem_of(&container.title, "trip");
         let xml = render_gpx(&container.title, &raw.stops);
         Ok((format!("{slug}.gpx"), xml))
     }
@@ -57,7 +58,7 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, EXPORT_READ_DENIED)?;
         let raw = self.store().get_trip_raw_data(container_id).await?;
-        let slug = safe_file_slug(&container.title, "trip");
+        let slug = file_stem_of(&container.title, "trip");
         let body = render_geojson(&container.title, &raw.stops, &raw.bookings)?;
         Ok((format!("{slug}.geojson"), body))
     }
@@ -77,7 +78,7 @@ impl App {
         let on = self.reach(user_id, container_id).await?;
         let container = on.require(ContainerPermission::View, EXPORT_READ_DENIED)?;
         let raw = self.store().get_trip_raw_data(container_id).await?;
-        let slug = safe_file_slug(&container.title, "trip");
+        let slug = file_stem_of(&container.title, "trip");
         let dtstamp = format_utc_stamp(now_millis());
         let body = render_ics(&container.title, &raw.stops, &raw.bookings, &dtstamp);
         Ok((format!("{slug}.ics"), body))
@@ -467,23 +468,10 @@ fn format_utc_stamp(millis: i64) -> String {
     )
 }
 
-fn safe_file_slug(title: &str, fallback: &str) -> String {
-    let slug: String = title
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = slug.trim_matches('-');
-    if trimmed.is_empty() {
-        fallback.to_owned()
-    } else {
-        trimmed.chars().take(48).collect()
-    }
+/// What the file of an export of a trip is named before its extension: the trip's title as
+/// the name of a file ([`CleanFilename::from_title`]), `fallback` where nothing of it is left.
+fn file_stem_of(title: &str, fallback: &str) -> String {
+    CleanFilename::from_title(title).map_or_else(|| fallback.to_owned(), CleanFilename::into_string)
 }
 
 #[cfg(test)]
@@ -590,5 +578,15 @@ mod tests {
             "an end that is no date ends at the start: {ics}"
         );
         assert!(!ics.contains("X:Y"), "no injected property");
+    }
+
+    #[test]
+    fn an_export_is_named_by_its_trips_title() {
+        assert_eq!(
+            file_stem_of("제주 / 여행: 3일?", "trip"),
+            "제주 _ 여행: 3일?"
+        );
+        assert_eq!(file_stem_of(" \u{200B} ", "trip"), "trip");
+        assert_eq!(file_stem_of("..", "trip"), "trip");
     }
 }

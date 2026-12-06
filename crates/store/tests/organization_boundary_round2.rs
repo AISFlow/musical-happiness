@@ -595,6 +595,12 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
     // No key: statutory 3-year proof of the yearly notice (PIPA Article 20-2), kept
     // apart from the account once it is erased.
     ("user_privacy_notice_log", "user_privacy_notice_log_is_kept"),
+    // No key says a webhook endpoint is of a shared organization: an account's own
+    // space posts nothing.
+    (
+        "webhook_endpoints",
+        "webhook_endpoints_of_shared_organizations",
+    ),
     ("workspace_members", "workspace_members_of_a_space"),
 ];
 

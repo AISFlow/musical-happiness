@@ -21,13 +21,14 @@ use crate::metrics::{sample, scrape, scrape_until};
 use crate::notifications::{board_with_owner, card_with, comment_on, give, mentioning};
 use fvoci_store::testing::time_sql;
 
-const JOBS: [&str; 6] = [
+const JOBS: [&str; 7] = [
     "purge_trash",
     "clean_up_uploads",
     "clean_up_sessions",
     "restock_templates",
     "search_upkeep",
     "tell_people",
+    "post_webhooks",
 ];
 
 /// How long the upkeep leaves a search server that stopped answering alone after its

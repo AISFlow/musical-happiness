@@ -8,6 +8,7 @@ use super::{
     insert_block_inner, notification_noting,
 };
 use crate::db::Time;
+use crate::webhook_outbox::Posting;
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
@@ -58,6 +59,7 @@ pub(super) async fn update_existing_block_row(
     body_versions::record_change(scope, existing, block, user_id, how.body_write).await?;
     block_derived::refresh(scope, block, Before::Stored(existing), how.new_files).await?;
     crate::card_events::note_changes(scope, existing, block, user_id, how.telling).await?;
+    crate::webhook_outbox::note_changed(scope, existing, block, user_id).await?;
     if let Some(next) = next {
         Box::pin(crate::card_recurrence::make_next(
             scope, block, next, user_id,
@@ -147,6 +149,19 @@ pub(crate) async fn insert_blocks(
     new_files: NewBodyFiles,
     telling: Telling,
 ) -> Result<(), StoreError> {
+    store_blocks(scope, blocks, user_id, (new_files, telling), Posting::Each).await
+}
+
+/// Stores `blocks` as [`insert_blocks`] does, posted to the webhooks as `posting` says:
+/// one by one, or not at all for those made with their board (a copy's, a template's, an
+/// archive's).
+pub(crate) async fn store_blocks(
+    scope: &mut Scope<'_>,
+    blocks: &mut [Block],
+    user_id: &str,
+    (new_files, telling): (NewBodyFiles, Telling),
+    posting: Posting,
+) -> Result<(), StoreError> {
     for block in blocks.iter() {
         block
             .validate()
@@ -178,6 +193,7 @@ pub(crate) async fn insert_blocks(
                     telling,
                 },
                 &mut rooms,
+                posting,
             )
             .await?,
         );
@@ -292,6 +308,7 @@ pub(crate) async fn patch_block_naming(
         how,
         Some((kind, existing)),
         &mut CardRooms::default(),
+        Posting::Each,
     )
     .await?;
     Ok((block, named))

@@ -305,6 +305,9 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .mail_events(mail_events::settings(&sns))
         .configure(open)
         .configure(identity::configure)
+        // An endpoint at a loopback address, to which nothing is posted: the tests
+        // work off the deliveries by hand. The identity cases' key seals its secret.
+        .configure(|config| config.webhooks.webhook_allow_private_addresses = true)
         .configure(|config| config.mail.email_verification = true)
         .on_an_empty_database()
         .with_templates()
@@ -316,6 +319,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     search_content(&mut first, &index).await;
     ask_the_assistant(&mut first).await;
     keep_a_diary(&mut first).await;
+    keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -327,6 +331,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     search_content(&mut second, &index).await;
     ask_the_assistant(&mut second).await;
     keep_a_diary(&mut second).await;
+    keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
@@ -512,6 +517,29 @@ async fn keep_a_diary(case: &mut Case) {
     ask(case, "restoreDiaryEntry", post, &back, json!({})).await;
 }
 
+/// The founder keeps a webhook endpoint of their organization: registers it, finds it,
+/// changes it, rotates its secret, sends it a test, reads its log, posts the test again
+/// and deletes it.
+async fn keep_webhooks(case: &mut Case) {
+    let url = format!("http://127.0.0.1:9/{}", case.label);
+    let new = json!({"url": url, "events": ["card.created"], "description": "parity"});
+    let issued = case.run("createWebhook", &[], new).await.value();
+    let id = case.remember(&issued["endpoint"], "id");
+    let endpoint = [("webhookId", id.as_str())];
+    case.present("listWebhooks", &[], &id).await;
+    case.present("getWebhook", &endpoint, &url).await;
+    let patch = json!({"description": "parity, changed"});
+    case.run("patchWebhook", &endpoint, patch).await;
+    case.run("rotateWebhookSecret", &endpoint, json!({})).await;
+    let event = case.run("testWebhook", &endpoint, json!({})).await.value();
+    let event_id = case.remember(&event, "id");
+    case.present("listWebhookDeliveries", &endpoint, &event_id)
+        .await;
+    let delivery = [("webhookId", id.as_str()), ("eventId", event_id.as_str())];
+    case.run("redeliverWebhook", &delivery, json!({})).await;
+    case.run("deleteWebhook", &endpoint, json!({})).await;
+}
+
 /// Keep response semantics while replacing generated identifiers, times and the
 /// fixture's founder label. Instance administrator status deliberately differs.
 fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
@@ -525,6 +553,7 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
                 || matches!(
                     field,
                     "token"
+                        | "secret"
                         | "tokenPrefix"
                         | "fileId"
                         | "uploadId"

@@ -7,9 +7,8 @@ use fvoci_model::{BODY_MAX_NODES, Block, BlockType, new_id};
 use serde_json::Value;
 use zip::write::SimpleFileOptions;
 
-use super::bundle::{
-    PathCheck, SafeBundle, check_json_safety, resolve_relative_bundle_path, validate_bundle_path,
-};
+use super::bundle::{SafeBundle, check_json_safety, resolve_relative_bundle_path};
+use super::bundle_path::{PathCheck, validate_bundle_path};
 use super::markdown::{
     AssetResolver, BodyContext, ExternalOnlyResolver, ResolvedTarget, blocks_to_body,
     markdown_to_blocks,
@@ -93,11 +92,9 @@ fn bundle_path_validation_rejects_traversal_and_special_paths() {
         "aaaaaaaaaaaa/bbbbbbbbbbbb/cccccccccccc/dddddddddddd/eeeeeeeeeeee",
     ];
     for raw in rejected {
-        let err = validate_bundle_path(raw, &limits).expect_err("path must be rejected");
-        assert_eq!(
-            err.kind(),
-            ErrorKind::BadRequest,
-            "path {raw:?} rejected as 400"
+        assert!(
+            validate_bundle_path(raw, &limits).is_err(),
+            "path {raw:?} rejected"
         );
     }
 

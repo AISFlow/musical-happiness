@@ -11,18 +11,19 @@ use super::reach::Reach;
 use super::{
     App, Audience, FormSubmissions, Inner, SharedReads, file_leases, file_versions, mail,
     mail_events, reactions, readiness, request_wall, server_lock, slots, store_metrics,
-    template_stock, uploads, webhooks,
+    template_stock, uploads,
 };
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::{Limits, LoginLimiter};
-use crate::auth::oidc::fetch::{Addresses, Fetcher};
+use crate::auth::oidc::fetch::Fetcher;
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
+use crate::egress::Addresses;
 use crate::realtime::Hub;
 use crate::search::Search;
 use crate::storage::FileBackend;
-use crate::webhook::Webhook;
+use crate::webhook::WebhookClient;
 
 impl App {
     /// Assembles the application state of a configuration that was checked.
@@ -58,7 +59,7 @@ impl App {
             metrics.clone(),
         );
         let files = files.measured(metrics.clone());
-        let (webhook, oidc) = Self::outbound_clients(config)?;
+        let (webhooks, oidc) = Self::outbound_clients(config)?;
         let part_memory = uploads::part_memory_kib(config.upload_part_bytes);
         let slots =
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
@@ -88,7 +89,6 @@ impl App {
             store,
             ws,
             reach: Reach::everything(),
-            org_kind: Arc::new(tokio::sync::OnceCell::new()),
             inner: Arc::new(Inner {
                 reset_limiter: LoginLimiter::new(Limits::from_config(config)),
                 mail,
@@ -98,8 +98,8 @@ impl App {
                 login_limiter,
                 password_work,
                 files,
-                webhook,
-                webhook_queue: webhooks::WebhookQueue::default(),
+                webhooks,
+                posting_webhooks: tokio::sync::Mutex::new(()),
                 oidc,
                 metrics,
                 background: TaskTracker::new(),
@@ -132,25 +132,24 @@ impl App {
         })
     }
 
-    fn outbound_clients(config: &Configuration) -> anyhow::Result<(Webhook, Fetcher)> {
-        let webhook = Webhook::with_addresses(
-            config.block_change_webhooks.clone(),
-            if config.webhook_allow_private_addresses {
+    fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {
+        let addresses = |any| {
+            if any {
                 Addresses::Any
             } else {
                 Addresses::PublicOnly
-            },
+            }
+        };
+        let webhooks = WebhookClient::new(
+            addresses(config.webhooks.webhook_allow_private_addresses),
+            config.webhooks.timeout(),
         )
         .context("unable to set up the webhook client")?;
         let oidc = Fetcher::new(
-            if config.oidc_allow_private_addresses {
-                Addresses::Any
-            } else {
-                Addresses::PublicOnly
-            },
+            addresses(config.oidc_allow_private_addresses),
             &config.oidc_trusted_roots()?,
         )
         .context("unable to set up the client of the providers")?;
-        Ok((webhook, oidc))
+        Ok((webhooks, oidc))
     }
 }

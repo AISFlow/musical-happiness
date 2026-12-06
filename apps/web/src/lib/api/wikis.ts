@@ -30,6 +30,7 @@ import type { RequestOptions } from './http.ts';
 import { ServerItemComments } from './item-comments.ts';
 import { withReactions } from './reactions.ts';
 import type { WorkspacePath } from './requests.ts';
+import { fileForm } from './upload-name.ts';
 
 /**
  * A request under the workspace of the wiki `params.wikiId` names (the one it
@@ -191,8 +192,7 @@ export class ServerWikis implements Wikis {
     file: File,
     options: ImportPageOptions = {},
   ): Promise<WikiPageDetail> {
-    const form = new FormData();
-    form.set('file', file, file.name.normalize('NFC'));
+    const form = fileForm(file);
     if (options.title !== undefined && options.title !== '') {
       form.set('title', options.title.normalize('NFC'));
     }

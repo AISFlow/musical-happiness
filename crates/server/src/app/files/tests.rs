@@ -1,5 +1,9 @@
 use super::*;
 
+fn named(sent: &str) -> CleanFilename {
+    CleanFilename::parse(sent).expect("a name")
+}
+
 #[test]
 fn stored_extension_takes_the_last_dot_lower_cased() {
     assert_eq!(stored_extension("a.tar.GZ"), ".gz", "the last extension");
@@ -17,8 +21,32 @@ fn an_extension_that_is_not_plain_stays_out_of_the_stored_name() {
         "x.%2e",
         "x.ä",
         "x.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "report.",
     ] {
         assert_eq!(stored_extension(name), "", "name {name:?}");
+    }
+}
+
+/// Every name a stored name is made from gives one every system takes, which an export
+/// writes as it is: `report.` is a name, and its dot is no extension.
+#[test]
+fn a_stored_name_is_a_name_every_system_takes() {
+    for sent in [
+        "report.",
+        "notes ",
+        "NUL.pdf",
+        "a:b.PDF",
+        "x.JPEG",
+        "con",
+        "..a",
+        "그림.png",
+    ] {
+        let place = FilePlace::at("org/board/secret", &named(sent));
+        assert!(
+            is_portable_path(&place.stored_name),
+            "{sent:?}: {}",
+            place.stored_name
+        );
     }
 }
 
@@ -26,7 +54,7 @@ fn an_extension_that_is_not_plain_stays_out_of_the_stored_name() {
 fn a_new_place_is_a_key_of_its_organization_and_board() {
     let org = "01890000-0000-7000-8000-00000000000a";
     let board = "01890000-0000-7000-8000-000000000001";
-    let place = FilePlace::new(org, board, "../My Photo.JPEG");
+    let place = FilePlace::new(org, board, &named("../My Photo.JPEG"));
     let key = FileKey::parse(&place.path).expect("a key of the server's making");
     assert_eq!(
         (key.org_id, key.container_id),
@@ -43,18 +71,18 @@ fn a_new_place_is_a_key_of_its_organization_and_board() {
     );
     assert_eq!(place.name, "My Photo.JPEG", "original display name kept");
     assert_eq!(
-        FilePlace::at(&place.path, "../My Photo.JPEG"),
+        FilePlace::at(&place.path, &named("../My Photo.JPEG")),
         place,
         "read back"
     );
-    let plain = FilePlace::new(org, board, "noext");
+    let plain = FilePlace::new(org, board, &named("noext"));
     assert_eq!(
         plain.stored_name,
         plain.path.rsplit('/').next().unwrap_or_default(),
         "extensionless file has secret as stored name"
     );
     assert_ne!(
-        FilePlace::new(org, board, "noext").path,
+        FilePlace::new(org, board, &named("noext")).path,
         plain.path,
         "a new secret"
     );
@@ -65,7 +93,7 @@ fn file_place_normalizes_macos_nfd_korean_filenames_to_nfc() {
     let nfd = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
     let nfc = "회의록.hwp";
     assert_ne!(nfd, nfc, "sanity: NFD and NFC differ");
-    let place = FilePlace::at("org/board/secret", &format!("dir/{nfd}"));
+    let place = FilePlace::at("org/board/secret", &named(&format!("dir/{nfd}")));
     assert_eq!(
         place.name, nfc,
         "FilePlace::at must store NFC original_name"
@@ -77,20 +105,5 @@ fn file_place_normalizes_macos_nfd_korean_filenames_to_nfc() {
             .chars()
             .any(|c| ('\u{1100}'..='\u{11FF}').contains(&c)),
         "no Hangul Jamo left in normalized name"
-    );
-}
-
-#[test]
-fn base_name_keeps_only_the_last_segment() {
-    assert_eq!(
-        base_name("../../evil.sh"),
-        "evil.sh",
-        "traversal is stripped"
-    );
-    assert_eq!(base_name("plain.png"), "plain.png", "a plain name is kept");
-    assert_eq!(
-        base_name(r"c:\dir\x.png"),
-        r"c:\dir\x.png",
-        "backslashes stay"
     );
 }

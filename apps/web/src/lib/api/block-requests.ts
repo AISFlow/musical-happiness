@@ -401,8 +401,8 @@ export class ServerBlocks {
   }
 
   async createAttachment(boardId: string, cardId: string, file: UploadedFile): Promise<Attachment> {
-    // The name it is shown under, which an edit kept apart has of its own.
-    const request: Schemas['NewCardAttachment'] = { fileId: file.fileId, title: file.name };
+    // Called by the name the server keeps its file under: no request names it otherwise.
+    const request: Schemas['NewCardAttachment'] = { fileId: file.fileId };
     const made = await this.#inWorkspace<Schemas['Block']>(
       '/boards/{boardId}/cards/{cardId}/attachments',
       { boardId, cardId },

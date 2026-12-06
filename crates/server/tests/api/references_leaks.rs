@@ -9,7 +9,6 @@
 //! the server gives of a page that names such things.
 
 use std::io::{Cursor, Read as _};
-use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use fvoci_model::{Block, BlockType};
@@ -20,6 +19,7 @@ use crate::references::{HIDDEN, made};
 use crate::references_shared::references_in;
 use crate::references_to::{body_naming, card_names, card_of, comment_naming, page_names};
 use crate::rooms::{Peer, give};
+use crate::webhook_sink::{EVERY_EVENT, WebhookSink, deliver, register, with_webhooks};
 use crate::websocket::{Socket, subscribe_to_workspace};
 
 /// One thing the server gave a reader.
@@ -287,70 +287,42 @@ async fn nothing_tells_the_title_of_what_is_of_another_workspace_or_organization
     th.teardown().await;
 }
 
-/// Where the webhook's receiver listens. The server's configuration is changed by a
-/// plain function, which finds the address here.
-static WEBHOOK_URL: OnceLock<String> = OnceLock::new();
-
-/// A webhook is posted the card that names, with the identifiers of its body and
-/// without the title of anything it names.
+/// What a webhook is posted of a card that names what its reader does not see, and of
+/// a comment that does, is identifiers alone: never the title of what they name.
 #[tokio::test]
 async fn a_webhook_is_posted_what_a_body_names_by_identifier_alone() {
-    let posted: Arc<Mutex<Vec<Value>>> = Arc::default();
-    let keep = {
-        let posted = Arc::clone(&posted);
-        move |axum::Json(block): axum::Json<Value>| async move {
-            posted.lock().expect("lock poisoned").push(block);
-        }
-    };
-    let hook = axum::Router::new().route("/hook", axum::routing::post(keep));
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("a local port is free");
-    let address = listener.local_addr().expect("the listener has an address");
-    WEBHOOK_URL
-        .set(format!("http://{address}/hook"))
-        .expect("only one test sets the webhook address");
-    let serving = tokio::spawn(async move {
-        axum::serve(listener, hook)
-            .await
-            .expect("the webhook receiver serves");
-    });
+    let sink = WebhookSink::start().await;
     let th = Setup::native()
-        .configure(|config| {
-            config.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let org_id = crate::oidc::org_of(&th).await;
+    register(&th.client, &org_id, &sink.url, &EVERY_EVENT, None).await;
     let private = made(&th.client, TEST_WS, "private", HIDDEN).await;
     let held = made(&th.client, TEST_WS, "private", "held").await;
     let source = card_of(&th.client, TEST_WS, &held.board, "source").await;
     card_names(&th.client, TEST_WS, &source, &private.both()).await;
     comment_naming(&th.client, &held.board, &source, &private.both()).await;
-    assert!(
-        th.app.finish_background(Duration::from_secs(10)).await,
-        "the webhook calls finish"
-    );
+    deliver(&th).await;
 
-    let posted: Vec<Value> = posted.lock().expect("lock poisoned").clone();
-    let of_the_source: Vec<&Value> = posted
+    let heard = sink.heard();
+    let of_the_source: Vec<Value> = heard
         .iter()
-        .filter(|block| block["id"] == source.as_str() || block["parentId"] == source.as_str())
+        .map(crate::webhook_sink::Heard::body)
+        .filter(|body| body["data"]["cardId"] == source.as_str())
         .collect();
-    let naming: Vec<&&Value> = of_the_source
+    let kinds: Vec<&str> = of_the_source
         .iter()
-        .filter(|block| references_in(&block["body"]) == private.both())
+        .filter_map(|body| body["type"].as_str())
         .collect();
-    assert_eq!(
-        naming.len(),
-        2,
-        "the card and its comment: {of_the_source:?}"
-    );
-    for block in of_the_source {
-        assert!(!block.to_string().contains(HIDDEN), "{block}");
+    assert!(kinds.contains(&"card.updated"), "{kinds:?}");
+    assert!(kinds.contains(&"comment.added"), "{kinds:?}");
+    for posted in &heard {
+        let text = String::from_utf8_lossy(&posted.raw);
+        assert!(!text.contains(HIDDEN), "{text}");
     }
-    serving.abort();
     th.teardown().await;
 }
 

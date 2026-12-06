@@ -135,6 +135,8 @@ parameter!(PartNumber: Path "partNumber", i64, True, "The number of the part, fr
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
+parameter!(WebhookId: Path "webhookId", String, True, "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.");
+parameter!(WebhookEventId: Path "eventId", String, True, "The identifier of an event delivered to the endpoint: `fvoci-event-id` of its posts.");
 
 // -- in the headers --------------------------------------------------------------------
 

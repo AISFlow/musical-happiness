@@ -164,7 +164,7 @@ pub enum MailRenewal<T> {
 /// Whether an attempt that did not send its message counts among the message's
 /// attempts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Attempt {
+pub enum MailAttempt {
     /// It does: the way asked for later, or the message could not be written.
     Counted,
     /// It is given back: the way was closed, or the server stopped before it tried.
@@ -439,7 +439,7 @@ impl Store {
         mail: &ClaimedMail,
         not_before: i64,
         error: Option<MailError>,
-        attempt: Attempt,
+        attempt: MailAttempt,
         payload: Option<&MailPayload>,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
@@ -452,7 +452,7 @@ impl Store {
             if let Some(payload) = payload {
                 sql.push_bind(", payload = ", Param::Jsonb(payload.as_str().to_owned()));
             }
-            if attempt == Attempt::GivenBack {
+            if attempt == MailAttempt::GivenBack {
                 sql.push(", attempts = GREATEST(attempts - 1, 0)");
             }
             sql.push_bind(" WHERE id = ", Id(&mail.id))

@@ -8,18 +8,22 @@
 //! amplification), excessive nested ZIP counts/bytes/depth, and FD leaks from empty
 //! nested archives. Untrusted archive entry paths never touch `Path::join`.
 
-use std::collections::HashSet;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use unicode_normalization::UnicodeNormalization as _;
+
 use super::archive::{
     Archive, SharedFile, check_declared_eocd_entries, count_central_headers, zip_error,
 };
+use super::bundle_path::{
+    PathCheck, has_drive_prefix, is_control_or_bidi, join_bundle_prefix, validate_bundle_path,
+};
 use super::summary::BundleLimits;
+use super::zip_name::{EntryName, EntryPath, EntryPaths, Head, entry_name, is_apple_double_name};
 use crate::app::doomed::Doomed;
-use crate::app::file_name::is_control_or_bidi;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 
@@ -56,6 +60,8 @@ pub(crate) struct SafeBundle {
     archives: Vec<OpenedArchive>,
     entries: Vec<BundleEntry>,
     limits: BundleLimits,
+    /// The entries left out as what macOS adds beside the files, as they were written.
+    skipped: Vec<String>,
     _workdir: Option<Doomed>,
 }
 
@@ -67,17 +73,6 @@ struct BundleBudget {
     outer_file_len: u64,
     nested_counter: usize,
     nested_zip_bytes: u64,
-}
-
-/// Classification of a validated raw ZIP entry path.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum PathCheck {
-    /// A regular relative file path (normalized with `/` separators).
-    File(String),
-    /// A directory entry (validated for safety, holds no file bytes).
-    Directory,
-    /// macOS archive metadata (`__MACOSX/...`, `.DS_Store`), validated for safety then ignored.
-    MetadataIgnored,
 }
 
 impl SafeBundle {
@@ -110,6 +105,13 @@ impl SafeBundle {
     #[must_use]
     pub(crate) fn entries(&self) -> &[BundleEntry] {
         &self.entries
+    }
+
+    /// The entries left out as what macOS adds beside the files (`__MACOSX/`, `.DS_Store`,
+    /// an `AppleDouble` `._<name>`), as they were written, in bundle order.
+    #[must_use]
+    pub(crate) fn skipped(&self) -> &[String] {
+        &self.skipped
     }
 
     /// Reads a text entry (`.md`, `.csv`, `.json`) into memory up to `limit` bytes,
@@ -203,7 +205,8 @@ struct ScanState {
     budget: BundleBudget,
     archives: Vec<OpenedArchive>,
     entries: Vec<BundleEntry>,
-    seen_paths: HashSet<String>,
+    paths: EntryPaths,
+    skipped: Vec<String>,
     workdir: Option<Doomed>,
 }
 
@@ -217,16 +220,19 @@ fn open_blocking(
         budget: BundleBudget::default(),
         archives: Vec::new(),
         entries: Vec::new(),
-        seen_paths: HashSet::new(),
+        paths: EntryPaths::default(),
+        skipped: Vec::new(),
         workdir: None,
     };
 
-    let _ = scan_zip(path, "", 0, temp_root, &limits, &mut state)?;
+    let root = EntryPath::default();
+    let _ = scan_zip(path, &root, 0, temp_root, &limits, &mut state)?;
 
     Ok(SafeBundle {
         archives: state.archives,
         entries: state.entries,
         limits,
+        skipped: state.skipped,
         _workdir: state.workdir,
     })
 }
@@ -239,7 +245,7 @@ fn open_blocking(
 /// descriptors.
 fn scan_zip(
     path: &Path,
-    prefix: &str,
+    prefix: &EntryPath,
     depth: usize,
     temp_root: &Path,
     limits: &BundleLimits,
@@ -254,15 +260,14 @@ fn scan_zip(
         }
     }
     let mut retained_index: Option<usize> = None;
-
     for entry_index in 0..opened.archive.len() {
         state.budget.entries = state.budget.entries.saturating_add(1);
         if state.budget.entries > limits.max_entries {
             return Err(too_many_bundle_entries(limits.max_entries));
         }
-        let raw_name = validate_entry_metadata(&mut opened.archive, entry_index)?;
-        let checked = validate_bundle_path(&raw_name, limits)?;
-        let normalized = match checked {
+        let name = validate_entry_metadata(&mut opened.archive, entry_index, prefix)?;
+        let refused = |why| prefix.refused(&name, why);
+        let normalized = match validate_bundle_path(&name.path, limits).map_err(refused)? {
             PathCheck::Directory => continue,
             PathCheck::MetadataIgnored => {
                 // Still stream-check metadata entries against zip-bomb limits.
@@ -274,12 +279,20 @@ fn scan_zip(
                     &mut state.budget,
                     &mut io::sink(),
                 )?;
+                let skipped = prefix.join(String::new(), &name);
+                state.skipped.push(skipped.written().to_owned());
                 continue;
             }
-            PathCheck::File(file) => join_bundle_prefix(prefix, &file, limits)?,
+            PathCheck::File(file) => {
+                let joined = join_bundle_prefix(prefix.path(), &file, limits).map_err(refused)?;
+                prefix.join(joined, &name)
+            }
         };
 
-        if is_zip_path(&normalized) {
+        // A `._<name>` is never an archive of the bundle: it is a file, or what macOS adds
+        // beside one, which its first bytes tell, read as it is measured.
+        let apple_double = is_apple_double_name(normalized.path());
+        if is_zip_path(normalized.path()) && !apple_double {
             scan_nested_zip(
                 &mut opened,
                 entry_index,
@@ -292,28 +305,34 @@ fn scan_zip(
             continue;
         }
 
-        let entry_limit = entry_byte_limit(&normalized, limits);
+        let entry_limit = entry_byte_limit(normalized.path(), limits);
+        let mut head = Head::default();
         let unpacked_bytes = stream_decompress(
             &mut opened,
             entry_index,
             entry_limit,
             limits,
             &mut state.budget,
-            &mut io::sink(),
+            &mut head,
         )?;
-        if state.seen_paths.insert(normalized.clone()) {
-            let archive_index = *retained_index.get_or_insert_with(|| {
-                let idx = state.archives.len();
-                state.archives.push(opened.clone());
-                idx
-            });
-            state.entries.push(BundleEntry {
-                path: normalized,
-                archive_index,
-                entry_index,
-                unpacked_bytes,
-            });
+        if apple_double && head.is_apple_double() {
+            state.skipped.push(normalized.written().to_owned());
+            continue;
         }
+        if !state.paths.claim(&normalized)? {
+            continue;
+        }
+        let archive_index = *retained_index.get_or_insert_with(|| {
+            let idx = state.archives.len();
+            state.archives.push(opened.clone());
+            idx
+        });
+        state.entries.push(BundleEntry {
+            path: normalized.path().to_owned(),
+            archive_index,
+            entry_index,
+            unpacked_bytes,
+        });
     }
     Ok(retained_index.is_some())
 }
@@ -322,7 +341,7 @@ fn scan_zip(
 fn scan_nested_zip(
     opened: &mut OpenedArchive,
     entry_index: usize,
-    normalized: &str,
+    normalized: &EntryPath,
     depth: usize,
     temp_root: &Path,
     limits: &BundleLimits,
@@ -382,10 +401,9 @@ fn scan_nested_zip(
         .budget
         .nested_zip_bytes
         .saturating_add(unpacked_zip_bytes);
-    let nested_prefix = normalized.rsplit_once('/').map_or("", |(parent, _)| parent);
     let retained = scan_zip(
         &safe_file,
-        nested_prefix,
+        &normalized.nested(state.budget.nested_counter),
         depth + 1,
         temp_root,
         limits,
@@ -414,7 +432,9 @@ fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppE
     check_declared_eocd_entries(&mut shared, file_len, headers, max_entries)?;
     shared.rewind_start();
     let (counted_shared, bytes_read) = shared.with_fresh_counter();
-    let archive = zip::ZipArchive::new(counted_shared).map_err(|error| zip_error(&error))?;
+    let archive = zip::ZipArchive::new(counted_shared)
+        .map(Archive::new)
+        .map_err(|error| zip_error(&error))?;
     if u64::try_from(archive.len())
         .ok()
         .is_none_or(|count| count > max_entries)
@@ -428,149 +448,38 @@ fn open_zip_bounded(path: &Path, max_entries: u64) -> Result<OpenedArchive, AppE
     })
 }
 
-/// Checks entry header metadata (encryption, symlinks, special Unix file modes) and
-/// returns the raw entry name.
-fn validate_entry_metadata(archive: &mut Archive, index: usize) -> Result<String, AppError> {
+/// Reads the name of the entry `index` in the folder at `prefix`, as [`entry_name`] reads
+/// the archive's, and checks its header metadata (encryption, symlinks, special Unix file
+/// modes), refusing the entry by that name.
+fn validate_entry_metadata(
+    archive: &mut Archive,
+    index: usize,
+    prefix: &EntryPath,
+) -> Result<EntryName, AppError> {
+    let unmarked = archive.unmarked();
     let entry = archive
         .by_index_raw(index)
         .map_err(|error| zip_error(&error))?;
-    if entry.encrypted() {
-        return Err(AppError::bad_request(
-            "encrypted ZIP entries are not supported",
-        ));
-    }
-    if entry.is_symlink() {
-        return Err(AppError::bad_request(
-            "symbolic links are not allowed in import archives",
-        ));
-    }
-    if let Some(mode) = entry.unix_mode() {
-        let file_type = mode & 0o170_000;
-        // 0 = unspecified (DOS/Windows); 0o100_000 = regular file; 0o040_000 = directory.
-        // Reject symlinks (0o120_000), FIFOs (0o010_000), devices (0o020_000 / 0o060_000),
-        // and sockets (0o140_000).
-        if file_type != 0 && file_type != 0o100_000 && file_type != 0o040_000 {
-            return Err(AppError::bad_request(
-                "special file entries are not allowed in import archives",
-            ));
-        }
-    }
-    let name = entry
-        .name()
-        .map_err(|_| AppError::bad_request("invalid ZIP entry name"))?;
-    Ok(name.into_owned())
-}
-
-/// Validates a raw ZIP entry path against traversal, absolute paths, drive prefixes,
-/// backslashes, control characters, depth, and name length limits.
-///
-/// # Errors
-///
-/// Returns a 400 error if the path violates any security or size constraint.
-pub(crate) fn validate_bundle_path(
-    raw: &str,
-    limits: &BundleLimits,
-) -> Result<PathCheck, AppError> {
-    if raw.is_empty() {
-        return Err(AppError::bad_request("archive entry has an empty name"));
-    }
-    if raw.len() > limits.max_path_bytes {
-        return Err(AppError::bad_request(format_args!(
-            "archive entry path exceeds {} bytes",
-            limits.max_path_bytes
-        )));
-    }
-    if raw.chars().any(is_control_or_bidi) {
-        return Err(AppError::bad_request(
-            "archive entry path contains forbidden control, bidirectional, or NUL characters",
-        ));
-    }
-    if raw.contains('\\') {
-        return Err(AppError::bad_request(
-            "archive entry path must not contain backslashes",
-        ));
-    }
-    if raw.starts_with('/') {
-        return Err(AppError::bad_request(
-            "absolute paths are not allowed in import archives",
-        ));
-    }
-    if has_drive_prefix(raw) {
-        return Err(AppError::bad_request(
-            "drive prefixes are not allowed in import archives",
-        ));
-    }
-
-    let is_dir = raw.ends_with('/');
-    let trimmed = raw.trim_end_matches('/');
-    let mut parts = Vec::new();
-    for segment in trimmed.split('/') {
-        match segment {
-            "" => {
-                if !trimmed.is_empty() {
-                    return Err(AppError::bad_request(
-                        "archive entry path contains empty path segments",
-                    ));
-                }
-            }
-            "." => {}
-            ".." => {
-                return Err(AppError::bad_request(
-                    "path traversal (`..`) is not allowed in import archives",
-                ));
-            }
-            other => {
-                if has_drive_prefix(other) {
-                    return Err(AppError::bad_request(
-                        "drive prefixes are not allowed in import archives",
-                    ));
-                }
-                if other.chars().count() > limits.max_entry_name_chars {
-                    return Err(AppError::bad_request(format_args!(
-                        "archive entry name exceeds {} characters",
-                        limits.max_entry_name_chars
-                    )));
-                }
-                parts.push(other);
-            }
-        }
-    }
-    if parts.len() > limits.max_path_depth {
-        return Err(AppError::bad_request(format_args!(
-            "archive entry path depth exceeds {} levels",
-            limits.max_path_depth
-        )));
-    }
-    if is_dir || parts.is_empty() {
-        return Ok(PathCheck::Directory);
-    }
-    if is_macos_metadata(&parts) {
-        return Ok(PathCheck::MetadataIgnored);
-    }
-    Ok(PathCheck::File(parts.join("/")))
-}
-
-/// Joins a nested ZIP entry's validated relative path onto its enclosing directory prefix,
-/// re-checking combined path length and depth bounds.
-fn join_bundle_prefix(prefix: &str, path: &str, limits: &BundleLimits) -> Result<String, AppError> {
-    if prefix.is_empty() {
-        return Ok(path.to_owned());
-    }
-    let joined = format!("{prefix}/{path}");
-    if joined.len() > limits.max_path_bytes {
-        return Err(AppError::bad_request(format_args!(
-            "nested archive path exceeds {} bytes",
-            limits.max_path_bytes
-        )));
-    }
-    let depth = joined.split('/').count();
-    if depth > limits.max_path_depth {
-        return Err(AppError::bad_request(format_args!(
-            "nested archive path depth exceeds {} levels",
-            limits.max_path_depth
-        )));
-    }
-    Ok(joined)
+    let name =
+        entry_name(entry.name_raw(), entry.flags().as_u16(), unmarked).map_err(|unreadable| {
+            AppError::bad_request(format_args!("the name of an archive entry {unreadable}"))
+        })?;
+    // 0 = unspecified (DOS/Windows); 0o100_000 = regular file; 0o040_000 = directory.
+    // Reject symlinks (0o120_000), FIFOs (0o010_000), devices (0o020_000 / 0o060_000),
+    // and sockets (0o140_000).
+    let special = entry
+        .unix_mode()
+        .is_some_and(|mode| !matches!(mode & 0o170_000, 0 | 0o100_000 | 0o040_000));
+    let refused = if entry.encrypted() {
+        "is encrypted, which an import does not read"
+    } else if entry.is_symlink() {
+        "is a symbolic link, which an import does not follow"
+    } else if special {
+        "is a special file (a device, a FIFO or a socket)"
+    } else {
+        return Ok(name);
+    };
+    Err(prefix.refused(&name, refused))
 }
 
 /// Streaming decompression enforcing per-entry byte limit, global decompressed byte budget,
@@ -778,8 +687,9 @@ pub(crate) fn check_json_safety(bytes: &[u8], max_depth: usize) -> Result<(), Ap
 }
 
 /// Safely resolves a relative Markdown link or image target against `base_dir` within a
-/// bundle. Returns `None` for external URLs, absolute paths, drive prefixes, backslashes,
-/// NUL/control bytes, invalid percent-encoding, or any `..` escaping above the bundle root.
+/// bundle, in NFC as the entries' paths are ([`entry_name`]). Returns `None` for external
+/// URLs, absolute paths, drive prefixes, backslashes, NUL/control bytes, invalid
+/// percent-encoding, or any `..` escaping above the bundle root.
 #[must_use]
 pub(crate) fn resolve_relative_bundle_path(base_dir: &str, raw_target: &str) -> Option<String> {
     let target = raw_target
@@ -795,7 +705,7 @@ pub(crate) fn resolve_relative_bundle_path(base_dir: &str, raw_target: &str) -> 
     {
         return None;
     }
-    let decoded = percent_decode_utf8(target)?;
+    let decoded: String = percent_decode_utf8(target)?.nfc().collect();
     if decoded.is_empty()
         || decoded.starts_with('/')
         || decoded.contains('\\')
@@ -859,11 +769,6 @@ fn hex_nibble(byte: u8) -> Option<u8> {
     }
 }
 
-fn has_drive_prefix(segment: &str) -> bool {
-    let bytes = segment.as_bytes();
-    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
-}
-
 /// Whether `text` begins with a URI scheme (`^[A-Za-z][A-Za-z0-9+.-]*:`).
 pub(crate) fn has_url_scheme(text: &str) -> bool {
     let Some((scheme, _)) = text.split_once(':') else {
@@ -875,11 +780,6 @@ pub(crate) fn has_url_scheme(text: &str) -> bool {
     };
     first.is_ascii_alphabetic()
         && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
-}
-
-fn is_macos_metadata(parts: &[&str]) -> bool {
-    parts.first().is_some_and(|&first| first == "__MACOSX")
-        || parts.last().is_some_and(|&last| last == ".DS_Store")
 }
 
 fn is_zip_path(path: &str) -> bool {

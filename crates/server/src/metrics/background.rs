@@ -26,16 +26,20 @@ pub(crate) enum Job {
     /// Working off whom the changes are to be told to (the notifications), every
     /// second. Not a job of a server that does it only when it is called.
     TellPeople,
+    /// Posting what the organizations' webhooks are owed, every two seconds. Not a job
+    /// of a server that does it only when it is called.
+    PostWebhooks,
 }
 
 impl Job {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::PurgeTrash,
         Self::CleanUpUploads,
         Self::CleanUpSessions,
         Self::RestockTemplates,
         Self::SearchUpkeep,
         Self::TellPeople,
+        Self::PostWebhooks,
     ];
 
     /// The value of the `job` label.
@@ -47,6 +51,7 @@ impl Job {
             Self::RestockTemplates => "restock_templates",
             Self::SearchUpkeep => "search_upkeep",
             Self::TellPeople => "tell_people",
+            Self::PostWebhooks => "post_webhooks",
         }
     }
 }
@@ -152,7 +157,8 @@ impl BackgroundMetrics {
              but while the search server is left alone after a failure; a search server \
              that cannot hold the index is a failed run every second; no runs on a \
              server without a search server), \
-             tell_people (whom the changes are told to, every second).",
+             tell_people (whom the changes are told to, every second), \
+             post_webhooks (what the organizations' webhooks are owed, every two seconds).",
         )?;
         let failures = jobs(
             "job_failures_total",

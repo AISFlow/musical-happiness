@@ -9,8 +9,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   EditingSession,
   editorAddress,
-  markedName,
-  NAME_LIMIT,
   type EditedFile,
   type EditLimits,
 } from '$lib/file-viewer/editing.svelte.ts';
@@ -21,6 +19,7 @@ import type {
   VersionUpload,
   WriteRefusal,
 } from '$lib/file-viewer/versions.svelte.ts';
+import { cleanFilename } from '$lib/save.ts';
 
 import { koreanHwp, koreanHwpx } from '../support/hwp-files.ts';
 import { koreanPdf } from '../support/viewer-files.ts';
@@ -63,8 +62,10 @@ class Stale extends Error {}
 function versions() {
   const made = {
     uploads: [] as File[],
+    kept: new Map<string, string>(),
     added: [] as { base: number; upload: VersionUpload }[],
-    apart: [] as VersionUpload[],
+    /** Attached as a file of its own, by the name the card shows: its upload's, as kept (cut). */
+    apart: [] as string[],
     /** The file's newest version. */
     head: 4,
     /** What the upload comes to: up, failed (told elsewhere), or given up there. */
@@ -80,7 +81,10 @@ function versions() {
       if (made.uploading === 'stopped') return Promise.resolve('stopped');
       if (!made.uploading) return Promise.resolve(undefined);
       const fileId = `upload-${String(made.uploads.length)}`;
-      return Promise.resolve({ fileId, name: file.name, size: file.size, contentType: file.type });
+      const fitted = cleanFilename(file.name);
+      const name = 'name' in fitted ? fitted.name : '';
+      made.kept.set(fileId, name);
+      return Promise.resolve({ fileId, name, size: file.size, contentType: file.type });
     },
     add: (base, upload) => {
       made.added.push({ base, upload });
@@ -91,7 +95,7 @@ function versions() {
     },
     restore: () => Promise.reject(new Error('not asked here')),
     attachApart: (upload) => {
-      made.apart.push(upload);
+      made.apart.push(made.kept.get(upload.fileId) ?? '');
       return made.refusing ? Promise.reject(new Error('refused')) : Promise.resolve();
     },
     refusalOf: (error): WriteRefusal => (error instanceof Stale ? 'stale' : 'failed'),
@@ -380,7 +384,7 @@ describe('saving what was edited', () => {
     exports(HWPX);
     await settled();
     expect(made.uploads).toHaveLength(1);
-    expect(made.uploads[0]?.name).toBe('회의록.hwpx');
+    expect(made.uploads[0]?.name).toBe('copy of 회의록.hwpx'); // a version keeps the file's name
     expect(made.uploads[0]?.type).toBe('application/hwp+zip');
     expect(made.uploads[0]?.size).toBe(HWPX.length);
     expect(made.added.map(({ base }) => base)).toEqual([4]);
@@ -574,8 +578,7 @@ describe('a save that loses something of the document', () => {
     expect(made.added).toEqual([]);
     // It went up under its own name, and is attached under it.
     expect(made.uploads.map((file) => file.name)).toEqual(['copy of 회의록.hwpx']);
-    expect(made.uploads[0]?.type).toBe('application/hwp+zip');
-    expect(made.apart).toMatchObject([{ name: 'copy of 회의록.hwpx', fileId: 'upload-1' }]);
+    expect(made.apart).toEqual(['copy of 회의록.hwpx']);
     expect(session.saved).toEqual({ as: 'apart', name: 'copy of 회의록.hwpx' });
     expect(kinds().at(-1)).toBe('stored');
   });
@@ -597,9 +600,9 @@ describe('a file that got a newer version while it was edited', () => {
 
     session.saveApart();
     await settled();
-    // What was uploaded for the version is the file's: nothing is uploaded again.
+    // What went up for the version is attached, by the name it went up with: nothing again.
     expect(made.uploads).toHaveLength(1);
-    expect(made.apart).toMatchObject([{ name: 'copy of 회의록.hwpx', fileId: 'upload-1' }]);
+    expect(made.apart).toEqual(['copy of 회의록.hwpx']);
     expect(session.saved).toEqual({ as: 'apart', name: 'copy of 회의록.hwpx' });
     expect(session.saving).toEqual({ name: 'idle' });
   });
@@ -625,8 +628,24 @@ describe('a file that got a newer version while it was edited', () => {
     exports(HWPX);
     session.close();
     await settled();
-    expect(made.apart).toMatchObject([{ name: 'copy of 회의록.hwpx' }]);
+    expect(made.apart).toEqual(['copy of 회의록.hwpx']);
     expect(session.saved).toEqual({ as: 'apart', name: 'copy of 회의록.hwpx' });
+  });
+
+  it('is said under the name the server kept, which the card shows', async () => {
+    // Marked, the name is longer than the server keeps: it is cut, and said as cut.
+    const name = `${'회'.repeat(83)}.hwpx`;
+    const { session, made, opened, exports, settled } = editing({ name });
+    await opened();
+    made.head = 5;
+    session.save();
+    exports(HWPX);
+    await settled();
+    session.saveApart();
+    await settled();
+    const kept = `copy of ${'회'.repeat(80)}.hwpx`;
+    expect(made.apart).toEqual([kept]);
+    expect(session.saved).toEqual({ as: 'apart', name: kept });
   });
 
   it('says so when the file of its own is refused too', async () => {
@@ -641,24 +660,5 @@ describe('a file that got a newer version while it was edited', () => {
     await settled();
     expect(session.saving).toEqual({ name: 'failed', reason: 'refused' });
     expect(session.saved).toBeUndefined();
-  });
-});
-
-describe('the name of an edit kept as a file of its own', () => {
-  const mark = (stem: string): string => `${stem} (편집본)`;
-
-  it('marks the stem and keeps the extension', () => {
-    expect(markedName('회의록.hwpx', mark)).toBe('회의록 (편집본).hwpx');
-    expect(markedName('.hwp', mark)).toBe('.hwp (편집본)');
-    expect(markedName('메모', mark)).toBe('메모 (편집본)');
-  });
-
-  it('cuts the stem, by characters, so that the whole is no longer than the server takes', () => {
-    const long = `${'가'.repeat(NAME_LIMIT - 6)}😀.hwpx`;
-    const marked = markedName(long, mark);
-    expect(Array.from(marked)).toHaveLength(NAME_LIMIT);
-    expect(marked.endsWith(' (편집본).hwpx')).toBe(true);
-    // A character is cut whole, not a half of its pair.
-    expect(marked).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/u);
   });
 });
