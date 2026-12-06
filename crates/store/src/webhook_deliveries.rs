@@ -212,14 +212,17 @@ impl Store {
     }
 
     /// Deletes up to a batch of the rows settled before `before`, and up to a batch of
-    /// the rows of endpoints that are off noted before it, due at no time, which nothing
-    /// settles: for the drain's retention. Returns how many went. Forgets the secrets
-    /// that rotations replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago besides.
+    /// the rows of endpoints that are off noted before it, which nothing settles: those
+    /// due at no time, and those whose post was under way and never settled (a server
+    /// stopped), whose lease is past. For the drain's retention. Returns how many went.
+    /// Forgets the secrets that rotations replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago
+    /// besides.
     ///
     /// A row is deleted as it is when its turn comes: one asked for again, or of an
-    /// endpoint turned on again, since the batch was picked is no longer settled, or due
-    /// at no time, and stays. Each statement says so twice, of the rows it picks and of
-    /// the row it deletes, which PostgreSQL reads again when another wrote it meanwhile.
+    /// endpoint turned on again, since the batch was picked is settled no more, or due
+    /// again with no lease, and stays. Each statement says so twice, of the rows it picks
+    /// and of the row it deletes, which PostgreSQL reads again when another wrote it
+    /// meanwhile.
     ///
     /// # Errors
     ///
@@ -235,26 +238,28 @@ impl Store {
                 .push_bind(" ORDER BY settled_at LIMIT ", PURGE_BATCH)
                 .push_bind(") AND settled_at < ", Time(before));
             let settled = scope.execute(sql).await?;
+            let now = scope.now_millis();
             let mut sql = scope.sql(
                 "DELETE FROM webhook_deliveries WHERE (org_id, endpoint_id, event_id) IN \
                  (SELECT d.org_id, d.endpoint_id, d.event_id FROM webhook_endpoints AS e \
                  JOIN webhook_deliveries AS d ON d.org_id = e.org_id AND d.endpoint_id = e.id \
-                 WHERE NOT e.enabled AND d.state = 'pending' AND d.due_at IS NULL \
-                 AND d.created_at < ",
+                 WHERE NOT e.enabled AND d.state = 'pending' \
+                 AND (d.due_at IS NULL OR d.leased_until <= ",
             );
-            sql.bind(Time(before))
+            sql.bind(Time(now))
+                .push_bind(") AND d.created_at < ", Time(before))
                 .push_bind(" ORDER BY d.created_at LIMIT ", PURGE_BATCH)
-                .push(") AND state = 'pending' AND due_at IS NULL")
-                .push_bind(" AND created_at < ", Time(before));
+                .push_bind(
+                    ") AND state = 'pending' AND (due_at IS NULL OR leased_until <= ",
+                    Time(now),
+                )
+                .push_bind(") AND created_at < ", Time(before));
             let unsettled = scope.execute(sql).await?;
             let mut sql = scope.sql(
                 "UPDATE webhook_endpoints SET previous_secret_sealed = NULL \
                  WHERE previous_secret_sealed IS NOT NULL AND secret_rotated_at <= ",
             );
-            let signed_until = scope.now_millis();
-            sql.bind(Time(
-                signed_until.saturating_sub(PREVIOUS_SECRET_SIGNS_MILLIS),
-            ));
+            sql.bind(Time(now.saturating_sub(PREVIOUS_SECRET_SIGNS_MILLIS)));
             scope.execute(sql).await?;
             Ok(settled + unsettled)
         })

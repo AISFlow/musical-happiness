@@ -1006,14 +1006,46 @@ async fn a_delivery_asked_for_again_while_the_purge_picks_it_stays() {
     assert_eq!(again.len(), 1, "posted again");
 }
 
-/// A row of an endpoint that is off, past the retention, stays when the endpoint is
-/// turned on while the purge picks it: due again, it is the purge's no more.
+/// The row whose post was under way when its endpoint was turned off, and never settled
+/// (a server stopped), as if its lease were past.
+const LEASE_PAST: &str = "UPDATE webhook_deliveries SET leased_until = now() - interval '1 minute', \
+     due_at = now() - interval '1 minute' WHERE leased_until IS NOT NULL";
+
+/// A row of an endpoint that is off whose post was under way and never settled is
+/// purged past the retention once its lease is past, as a row due at no time is: nothing
+/// settles it.
 #[tokio::test]
-async fn a_row_of_an_endpoint_turned_on_while_the_purge_picks_it_stays() {
+async fn a_row_of_an_endpoint_that_is_off_whose_post_never_settled_is_purged() {
     let test = common::setup().await;
     let (alice, endpoint_id) = one_delivery(&test).await;
-    turn(&test, &endpoint_id, Turned::Off, &alice).await;
     let past = T0 * 2;
+    assert_eq!(claim(&test, past).await.len(), 1, "under way");
+    turn(&test, &endpoint_id, Turned::Off, &alice).await;
+    let system = test.system();
+    let purged = system.purge_webhook_deliveries(past).await.expect("purged");
+    assert_eq!(purged, 0, "under way still");
+    test.execute_unchecked(LEASE_PAST).await.expect("set");
+    let purged = system.purge_webhook_deliveries(past).await.expect("purged");
+    assert_eq!(purged, 1, "its lease past");
+    assert_eq!(rows(&test).await, 0);
+}
+
+/// Rows of an endpoint that is off, past the retention, stay when the endpoint is
+/// turned on while the purge picks them: one due at no time, and one whose post was
+/// under way and never settled. Due again, with no lease, they are the purge's no more.
+#[tokio::test]
+async fn rows_of_an_endpoint_turned_on_while_the_purge_picks_them_stay() {
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    let past = T0 * 2;
+    assert_eq!(claim(&test, past).await.len(), 1, "under way");
+    let boards = test.texts_unchecked("SELECT board_id::text FROM webhook_deliveries");
+    let board_id = boards.await.expect("read").remove(0);
+    test.insert_block(&mut card(&board_id, "d"), &alice)
+        .await
+        .expect("stored");
+    turn(&test, &endpoint_id, Turned::Off, &alice).await;
+    test.execute_unchecked(LEASE_PAST).await.expect("set");
 
     let mut gate = Gate::close(&test, "UPDATE").await;
     let (store, endpoint) = (test.store.clone(), endpoint_id.clone());
@@ -1026,7 +1058,7 @@ async fn a_row_of_an_endpoint_turned_on_while_the_purge_picks_it_stays() {
     turning.await.expect("turned on");
     let purged = purging.await.expect("ends").expect("purged");
     assert_eq!(purged, 0, "due again");
-    assert_eq!(claim(&test, past).await.len(), 1, "posted");
+    assert_eq!(claim(&test, past).await.len(), 2, "posted");
 }
 
 /// A test asked for again while a new one is being noted waits for it, then is refused

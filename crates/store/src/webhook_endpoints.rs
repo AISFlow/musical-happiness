@@ -295,7 +295,8 @@ impl Store {
 /// Makes the rows still to be posted to the endpoint `endpoint_id` of `org_id` due at
 /// `due_at`: at no time (`None`) for one turned off, but for those whose post is under
 /// way at `now`, which settle as they go; at once for one turned on again, those due at
-/// no time.
+/// no time and those whose post was under way and never settled (a server stopped),
+/// whose lease is past and goes.
 pub(crate) async fn park_deliveries(
     scope: &mut Scope<'_>,
     org_id: &str,
@@ -304,12 +305,16 @@ pub(crate) async fn park_deliveries(
     now: i64,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql("UPDATE webhook_deliveries SET due_at = ");
-    sql.bind(OptTime(due_at))
-        .push_bind(" WHERE org_id = ", Id(org_id))
+    sql.bind(OptTime(due_at));
+    if due_at.is_some() {
+        sql.push(", leased_until = NULL");
+    }
+    sql.push_bind(" WHERE org_id = ", Id(org_id))
         .push_bind(" AND endpoint_id = ", Id(endpoint_id))
         .push(" AND state = 'pending'");
     if due_at.is_some() {
-        sql.push(" AND due_at IS NULL");
+        sql.push_bind(" AND (due_at IS NULL OR leased_until <= ", Time(now))
+            .push(")");
     } else {
         sql.push_bind(
             " AND due_at IS NOT NULL AND (leased_until IS NULL OR leased_until <= ",
