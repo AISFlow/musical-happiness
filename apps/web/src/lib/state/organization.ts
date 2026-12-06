@@ -28,6 +28,10 @@ export interface Organization {
    * open nothing of it.
    */
   allowApiTokens: boolean;
+  /** Whether the organization chooses to hide the "Powered by fvoci" badge on public forms. */
+  hideFormBadge: boolean;
+  /** Whether the organization's plan allows hiding the public form badge. */
+  canHideFormBadge: boolean;
   /** The workspace whoever joins the organization gets into; it is not deleted. */
   defaultWorkspaceId: string;
 }
@@ -74,6 +78,7 @@ export interface OrganizationPatch {
   publicLinks?: boolean;
   allowCopyOut?: boolean;
   allowApiTokens?: boolean;
+  hideFormBadge?: boolean;
 }
 
 /**
@@ -124,6 +129,10 @@ export interface Organizations {
   leaveWorkspace(orgId: string, workspaceId: string): Promise<OrgWorkspace>;
   /** What was done to the organization itself, the newest first. */
   records(orgId: string): Promise<AuditRecord[]>;
+  /** Exports the organization's audit log as streamed NDJSON (`can_export_audit_log`). */
+  exportAudit(orgId: string): Promise<{ bytes: Blob; name: string }>;
+  /** Starts EDU self-service verification for a FREE organization by mailing a link. */
+  requestEduVerification(orgId: string, email: string, language: string): Promise<void>;
   /** The audit log of a workspace the reader works in, the newest first. */
   workspaceRecords(workspaceId: string): Promise<AuditRecord[]>;
   /** Its plan, what the plan lets it use, and what it used of that. */

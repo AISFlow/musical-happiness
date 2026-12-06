@@ -112,6 +112,10 @@ export interface PublicForm {
   /** The digest of `consentText` while consent is required: what a submission agrees to. */
   consentDigest?: string | undefined;
   fields: PublicFormField[];
+  /** Whether to show the "Powered by fvoci" badge, resolved on the server (never exposes tier). */
+  showBadge?: boolean | undefined;
+  /** Validated HTTPS destination for the "Powered by fvoci" link when `showBadge` is true. */
+  badgeUrl?: string | undefined;
 }
 
 /**

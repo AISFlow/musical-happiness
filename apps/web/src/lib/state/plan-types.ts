@@ -22,7 +22,9 @@ export type Capability =
   | 'workspace_mail_per_month'
   | 'can_require_sso'
   | 'max_api_tokens_per_member'
-  | 'max_org_webhooks';
+  | 'max_org_webhooks'
+  | 'can_hide_form_badge'
+  | 'can_export_audit_log';
 
 /**
  * What an organization may use, resolved within the server's limits: a number, or
@@ -37,6 +39,8 @@ export interface EntitlementsView {
   canRequireSso: boolean;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
+  canHideFormBadge: boolean;
+  canExportAuditLog: boolean;
 }
 
 /**
@@ -52,6 +56,8 @@ export interface EntitlementOverrides {
   canRequireSso: boolean | null;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
+  canHideFormBadge: boolean | null;
+  canExportAuditLog: boolean | null;
 }
 
 /** The overrides of none: every value the tier's. */
@@ -64,6 +70,8 @@ export const NO_OVERRIDES: EntitlementOverrides = {
   canRequireSso: null,
   maxApiTokensPerMember: null,
   maxOrgWebhooks: null,
+  canHideFormBadge: null,
+  canExportAuditLog: null,
 };
 
 /** What an organization used: now, and in the month its counts are of. */
@@ -72,6 +80,12 @@ export interface UsageMeters {
   storageBytes: number;
   formSubmissions: number;
   workspaceMail: number;
+}
+
+/** One tier row as the API returns it so the client hard-codes no plan numbers. */
+export interface TierEntitlements {
+  tier: Tier;
+  entitlements: EntitlementsView;
 }
 
 /** An organization's plan and what it used, as its administrators read them. */
@@ -85,6 +99,51 @@ export interface OrgUsage {
   period: string;
   /** When the monthly counts start anew: the first instant of the next month (UTC). */
   resetsAt: number;
+  /** Every tier's values within the server's ceilings, in display order. */
+  tiers: TierEntitlements[];
+  /** Whether this organization may start EDU self-service verification. */
+  canRequestEdu: boolean;
+  /** When EDU verification completed (epoch ms), or `null`/`undefined` if never verified. */
+  eduVerifiedAt?: number | null | undefined;
+}
+
+/** Closed set of de-identified product statistics metrics (`product_daily_stats.metric`). */
+export type ProductStatMetric =
+  | 'orgs_by_tier'
+  | 'storage_utilization'
+  | 'forms_utilization'
+  | 'mail_utilization'
+  | 'active_orgs_forms'
+  | 'active_orgs_mcp'
+  | 'edu_conversions';
+
+/** Closed set of de-identified product statistics buckets (`product_daily_stats.bucket`). */
+export type ProductStatBucket =
+  | 'free'
+  | 'edu'
+  | 'team'
+  | 'enterprise'
+  | '0_25'
+  | '25_50'
+  | '50_75'
+  | '75_90'
+  | '90_100'
+  | 'over_100'
+  | 'all';
+
+/** One daily de-identified aggregate row (`count: null` when suppressed below `k = 5`). */
+export interface ProductDailyStat {
+  day: string;
+  metric: ProductStatMetric;
+  bucket: ProductStatBucket;
+  count: number | null;
+}
+
+/** Operator view of trailing de-identified product statistics (`GET /api/v1/operator/stats`). */
+export interface OperatorProductStats {
+  days: number;
+  suppressionThreshold: number;
+  rows: ProductDailyStat[];
 }
 
 /** An organization's plan as its operator reads and sets it. */

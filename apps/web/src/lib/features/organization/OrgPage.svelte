@@ -30,7 +30,9 @@
 
   import AuditList from '$lib/components/audit/AuditList.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { saveBlob } from '$lib/save.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
@@ -261,7 +263,10 @@
 
     <!-- Read again as a member comes or goes: the plan counts them. -->
     {#key `${admin.orgId}:${String(admin.members.length)}`}
-      <OrgUsage read={() => admin.usage()} />
+      <OrgUsage
+        read={() => admin.usage()}
+        requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
+      />
     {/key}
 
     {#key admin.orgId}
@@ -341,7 +346,15 @@
 
     <section class="flex flex-col gap-3" aria-labelledby="org-records">
       <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
-      <AuditList records={admin.records} {locale} testId="org-records" />
+      <AuditList
+        records={admin.records}
+        {locale}
+        testId="org-records"
+        onExport={async () => {
+          const { bytes, name } = await admin.exportAudit();
+          saveBlob(bytes, name);
+        }}
+      />
     </section>
   {/if}
 </main>

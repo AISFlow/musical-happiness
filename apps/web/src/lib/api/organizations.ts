@@ -24,6 +24,7 @@ import type { OrgWebhooks } from '../state/org-webhooks.ts';
 
 import { ServerOrgAi } from './ai.ts';
 import { ServerOrgApiTokens } from './api-tokens.ts';
+import { dispositionName } from './download.ts';
 import { ServerOrgGeo } from './org-geo.ts';
 import { ServerOrgWebhooks } from './org-webhooks.ts';
 import { personNameOf, workspaceOf, type Schemas } from './convert.ts';
@@ -224,6 +225,22 @@ export class ServerOrganizations implements Organizations {
       '/api/v1/org/{orgId}/audit',
       { orgId },
       { query: RECENT_RECORDS },
+    );
+  }
+
+  async exportAudit(orgId: string): Promise<{ bytes: Blob; name: string }> {
+    const response = await this.#http.respond('/api/v1/org/{orgId}/audit/export', { orgId });
+    const name =
+      dispositionName(response.headers.get('Content-Disposition')) ?? `audit-log-${orgId}.jsonl`;
+    return { bytes: await response.blob(), name };
+  }
+
+  async requestEduVerification(orgId: string, email: string, language: string): Promise<void> {
+    const json: Schemas['RequestEduVerification'] = { email, language };
+    await this.#http.request(
+      '/api/v1/org/{orgId}/edu-verification',
+      { orgId },
+      { method: 'POST', json },
     );
   }
 

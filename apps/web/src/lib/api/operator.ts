@@ -21,7 +21,11 @@ import type {
   PersonalDataPackage,
   PrivacyDestructionPage,
 } from '../state/compliance-types.ts';
-import type { EntitlementGrantRequest, OperatorOrgEntitlements } from '../state/plan-types.ts';
+import type {
+  EntitlementGrantRequest,
+  OperatorOrgEntitlements,
+  OperatorProductStats,
+} from '../state/plan-types.ts';
 
 import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
@@ -115,6 +119,14 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/orgs/{orgId}/entitlements',
       { orgId },
       { method: 'PUT', json },
+    );
+  }
+
+  productStats(days = 30): Promise<OperatorProductStats> {
+    return this.#http.request<Schemas['OperatorProductStats']>(
+      '/api/v1/operator/stats',
+      {},
+      { query: { days } },
     );
   }
 

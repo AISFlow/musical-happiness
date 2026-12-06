@@ -289,6 +289,25 @@ export class OrgAdmin {
     return this.#change(() => this.#api.changeOrganization(this.orgId, { allowApiTokens: on }));
   }
 
+  setHideFormBadge(on: boolean): Promise<boolean> {
+    return this.#change(() => this.#api.changeOrganization(this.orgId, { hideFormBadge: on }));
+  }
+
+  /** Starts EDU self-service verification by emailing a one-time link to `email`. */
+  requestEduVerification(email: string, language: string): Promise<void> {
+    return this.#api.requestEduVerification(this.orgId, email, language);
+  }
+
+  /**
+   * Downloads the organization's audit log as NDJSON and reloads the audit list so the
+   * resulting `org_audit_exported` record is immediately shown.
+   */
+  async exportAudit(): Promise<{ bytes: Blob; name: string }> {
+    const file = await this.#api.exportAudit(this.orgId);
+    await this.load();
+    return file;
+  }
+
   /** Its plan, and what it used of it. */
   usage(): Promise<OrgUsage> {
     return this.#api.usage(this.orgId);

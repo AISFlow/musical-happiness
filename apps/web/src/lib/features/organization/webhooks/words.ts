@@ -53,6 +53,7 @@ export function refusalOf(error: unknown): string {
     case 'webhook_url_refused':
       return m.org_webhooks_refused_url();
     case 'webhook_limit':
+    case 'plan_limit':
       return m.org_webhooks_refused_limit();
     case 'secret_key_required':
       return m.org_webhooks_refused_secret_key();

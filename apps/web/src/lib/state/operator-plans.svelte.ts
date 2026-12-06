@@ -5,7 +5,11 @@
  * a missing admin role for it. Like that store, only the operator console imports it.
  */
 import type { OperatorAdminApi } from './backend.ts';
-import type { EntitlementGrantRequest, OperatorOrgEntitlements } from './plan-types.ts';
+import type {
+  EntitlementGrantRequest,
+  OperatorOrgEntitlements,
+  OperatorProductStats,
+} from './plan-types.ts';
 
 /** What the owning store does for this one. */
 export interface OperatorPlansHooks {
@@ -24,8 +28,16 @@ export class OperatorPlansStore {
   loading = $state(false);
   error = $state.raw<unknown>(undefined);
 
+  /** De-identified daily aggregate product statistics (last 30 days by default). */
+  stats = $state.raw<OperatorProductStats | undefined>(undefined);
+  statsDays = $state(30);
+  statsLoading = $state(false);
+  statsError = $state.raw<unknown>(undefined);
+  statsLoaded = false;
+
   /** Moves with each organization named: an answer of one named before is dropped. */
   #gen = 0;
+  #statsGen = 0;
 
   constructor(api: OperatorAdminApi, hooks: OperatorPlansHooks) {
     this.#api = api;
@@ -80,5 +92,24 @@ export class OperatorPlansStore {
     this.plan = set;
     await this.#hooks.changed();
     return set;
+  }
+
+  /** Loads de-identified product daily statistics for `days` UTC calendar days. */
+  async loadStats(days = this.statsDays): Promise<void> {
+    const gen = ++this.#statsGen;
+    this.statsDays = days;
+    this.statsLoading = true;
+    this.statsError = undefined;
+    try {
+      const stats = await this.#api.productStats(days);
+      if (gen === this.#statsGen) {
+        this.stats = stats;
+        this.statsLoaded = true;
+      }
+    } catch (error) {
+      if (gen === this.#statsGen && !this.#hooks.intercept(error)) this.statsError = error;
+    } finally {
+      if (gen === this.#statsGen) this.statsLoading = false;
+    }
   }
 }

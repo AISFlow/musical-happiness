@@ -47,6 +47,8 @@ function apiWith(
             canRequireSso: false,
             maxApiTokensPerMember: 1,
             maxOrgWebhooks: 2,
+            canHideFormBadge: false,
+            canExportAuditLog: false,
           },
           usage: {
             members: members.length,
@@ -56,6 +58,9 @@ function apiWith(
           },
           period: '2026-12',
           resetsAt: Date.UTC(2027, 0, 1),
+          tiers: [],
+          canRequestEdu: true,
+          eduVerifiedAt: null,
         })),
     removeMember,
   } as unknown as Organizations;
@@ -176,6 +181,8 @@ describe('removing a member from the organization screen', () => {
           canRequireSso: false,
           maxApiTokensPerMember: 1,
           maxOrgWebhooks: 2,
+          canHideFormBadge: false,
+          canExportAuditLog: false,
         },
         usage: {
           members: members.length,
@@ -185,6 +192,9 @@ describe('removing a member from the organization screen', () => {
         },
         period: '2026-12',
         resetsAt: Date.UTC(2027, 0, 1),
+        tiers: [],
+        canRequestEdu: true,
+        eduVerifiedAt: null,
       }),
     );
     await mount(members, removeMember, usage);
@@ -220,6 +230,8 @@ function policyApi(provider: OidcProvider | undefined): {
     publicLinks: true,
     allowCopyOut: true,
     allowApiTokens: false,
+    hideFormBadge: false,
+    canHideFormBadge: false,
     defaultWorkspaceId: 'w1',
   };
   const changeOrganization = vi.fn<Organizations['changeOrganization']>((_, patch) => {

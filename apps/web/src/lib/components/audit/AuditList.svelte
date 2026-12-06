@@ -5,8 +5,11 @@
   An identity a provider's move tied is told under its record.
 -->
 <script lang="ts">
+  import DownloadIcon from '@lucide/svelte/icons/download';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { AuditPerson, AuditRecord } from '$lib/logic/audit.ts';
+  import { Button } from '$lib/ui/button/index.js';
 
   interface Props {
     records: readonly AuditRecord[];
@@ -14,9 +17,31 @@
     /** Omitted in the app: the reader's zone. A fixed zone is useful for examples. */
     timeZone?: string;
     testId?: string;
+    /** Present on the organization audit view: streams the audit log as JSON Lines. */
+    onExport?: () => Promise<void>;
   }
 
-  let { records, locale, timeZone, testId = 'audit-list' }: Props = $props();
+  let { records, locale, timeZone, testId = 'audit-list', onExport }: Props = $props();
+  let exporting = $state(false);
+  let exportProblem = $state('');
+
+  async function runExport(): Promise<void> {
+    if (!onExport || exporting) return;
+    exporting = true;
+    exportProblem = '';
+    try {
+      await onExport();
+    } catch (error) {
+      const planLimited =
+        typeof error === 'object' &&
+        error !== null &&
+        'reason' in error &&
+        error.reason === 'plan_limit';
+      exportProblem = planLimited ? m.audit_export_plan_limit() : m.audit_export_failed();
+    } finally {
+      exporting = false;
+    }
+  }
 
   function named(person: AuditPerson | null): string {
     // An account that was deleted keeps its records, under no name.
@@ -151,6 +176,28 @@
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
   );
 </script>
+
+{#if onExport}
+  <div class="flex flex-wrap items-center gap-2">
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      class="roomy:min-h-touch"
+      disabled={exporting}
+      data-testid="org-audit-export"
+      onclick={() => void runExport()}
+    >
+      <DownloadIcon class="size-3.5" aria-hidden="true" />
+      <span>{exporting ? m.audit_exporting() : m.audit_export()}</span>
+    </Button>
+    {#if exportProblem}
+      <p class="text-xs text-destructive" role="alert" data-testid="org-audit-export-problem">
+        {exportProblem}
+      </p>
+    {/if}
+  </div>
+{/if}
 
 {#if records.length === 0}
   <p class="text-sm text-muted-foreground" data-testid={testId}>{m.audit_none()}</p>
