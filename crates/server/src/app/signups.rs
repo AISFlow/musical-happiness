@@ -12,15 +12,16 @@ use std::time::Instant;
 
 use fvoci_model::{ContainerKind, MailKind, Registration, Session, User, new_id};
 use fvoci_store::{
-    Accepted, ClaimedMail, Confirmed, InvitedConfirmation, MailPayload, NewMail, NewOperatorAudit,
-    Proof, SIGNUP_LIFETIME_MILLIS, Signup, SignupLookup, SignupStart, Started, StoreError,
+    Accepted, ClaimedMail, Confirmed, InvitedConfirmation, MailPayload, MailRenewal, NewMail,
+    NewOperatorAudit, Proof, SIGNUP_LIFETIME_MILLIS, ServerFence, Signup, SignupLookup,
+    SignupStart, Started, StoreError,
 };
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 
 use super::auth::{PasswordHolder, account_error, incorrect_login};
 use super::language::Language;
-use super::mail::{Content, Letter, Mailer, SecretLink, SecretPage, Written};
+use super::mail::{Content, Letter, Mailer, Reservation, SecretLink, SecretPage, Written};
 use super::{App, Device};
 use crate::auth::limiter::{LimitSubject, RetryAfter};
 use crate::auth::now_millis;
@@ -73,7 +74,8 @@ impl App {
         let mut signup = waiting(&user, request.language(), start, &marker, now);
         // Its link's message is queued with it.
         let confirmation = self.confirmation(&signup, None)?;
-        self.store()
+        if let Err(error) = self
+            .store()
             .create_signup(
                 &mut signup,
                 replacing,
@@ -84,7 +86,14 @@ impl App {
                     .map(|confirmation| confirmation.mail(now)),
             )
             .await
-            .map_err(account_error)?;
+        {
+            if let Some(reservation) = confirmation.as_ref().and_then(Confirmation::reservation) {
+                self.inner
+                    .mail
+                    .give_back_verification(&signup.email, reservation);
+            }
+            return Err(account_error(error));
+        }
         tracing::info!(signup_id = %signup.id, "a registration waits for its address");
         if confirmation.is_some() {
             self.wake_mail();
@@ -219,11 +228,22 @@ impl App {
         signup: &Signup,
         requested: Option<Language>,
     ) -> Result<Option<Confirmation>, AppError> {
-        if !self.inner.mail.count_verification(&signup.email) {
+        let Some(reservation) = self.inner.mail.count_verification(&signup.email) else {
             tracing::info!("confirmation mail dropped: the address's hourly limit");
             return Ok(None);
+        };
+        match Self::confirmation_message(signup, requested) {
+            Ok(mut message) => {
+                message.reservation = Some(reservation);
+                Ok(Some(message))
+            }
+            Err(error) => {
+                self.inner
+                    .mail
+                    .give_back_verification(&signup.email, reservation);
+                Err(error)
+            }
         }
-        Self::confirmation_message(signup, requested).map(Some)
     }
 
     /// Builds the confirmation message of `signup` without touching any hourly quota.
@@ -240,6 +260,7 @@ impl App {
             id: new_id(),
             to: signup.email.clone(),
             payload,
+            reservation: None,
         })
     }
 
@@ -247,17 +268,29 @@ impl App {
     /// registration that ends the link of an attempt before; withdrawn once the
     /// registration was confirmed or ended, and once a confirmation queued after this one
     /// made the link: a stale attempt ends no link mailed after it.
-    pub(super) async fn write_verification(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+    pub(super) async fn write_verification(
+        &self,
+        mail: &ClaimedMail,
+        fence: &ServerFence,
+    ) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<ConfirmationMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
         };
         let token = new_secret();
-        let Some(username) = self
+        let username = match self
             .store()
-            .renew_signup_link_for(mail, &fields.signup_id, &token_digest(&token), now_millis())
+            .renew_signup_link_for(
+                fence,
+                mail,
+                &fields.signup_id,
+                &token_digest(&token),
+                now_millis(),
+            )
             .await?
-        else {
-            return Ok(Written::Withdrawn);
+        {
+            MailRenewal::Renewed(username) => username,
+            MailRenewal::Withdrawn => return Ok(Written::Withdrawn),
+            MailRenewal::NotHeld => return Ok(Written::NotHeld),
         };
         let link = SecretLink::new(
             self.settings().server_url(),
@@ -814,6 +847,7 @@ pub(super) struct Confirmation {
     id: String,
     to: String,
     payload: MailPayload,
+    reservation: Option<Reservation>,
 }
 
 impl Confirmation {
@@ -828,5 +862,10 @@ impl Confirmation {
             payload: &self.payload,
             now,
         }
+    }
+
+    /// The hourly quota reservation held for this confirmation, if any.
+    pub(super) fn reservation(&self) -> Option<Reservation> {
+        self.reservation
     }
 }

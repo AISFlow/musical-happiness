@@ -30,11 +30,14 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 /// Each message is in the recipient's language when the mail is written in it, else the
 /// sender's setting, else `language`, else English. A server that sends no mail answers 404.
 /// A request names at most `invitation_mail_recipients` addresses, repeats counted
-/// (400, `too_many_recipients`). Its messages are queued in the server's outbox all or
-/// none, and kept there until they are sent: 429 (`invitation_mail_limit`, with
-/// `Retry-After`) when the workspace would pass `invitation_mail_per_hour` messages
-/// within an hour or its organization its own hourly limit
-/// (`invitation_mail_per_org_hour`). A refused request sends nothing.
+/// (400, `too_many_recipients`). Recipients already at the server-wide per-address
+/// hourly cap (`invitation_mail_per_address_hour`) are silently skipped without
+/// queuing a message or creating a guest link; the remaining admitted recipients'
+/// messages are queued in the server's outbox all or none and kept there until they
+/// are sent: 429 (`invitation_mail_limit`, with `Retry-After`) when the workspace
+/// would pass `invitation_mail_per_hour` messages within an hour or its organization
+/// its own hourly limit (`invitation_mail_per_org_hour`). A refused request sends
+/// nothing.
 #[utoipa::path(
     post, path = "/w/{workspaceId}/invitations/mail", operation_id = "emailInvitation",
     tag = tag::WORKSPACES, params(PeopleWorkspaceId), request_body = InvitationMail,

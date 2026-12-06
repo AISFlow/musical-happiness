@@ -25,6 +25,9 @@ const RESEND: &str = "/email-verification/request";
 pub(crate) async fn switched_on(mut th: TestServer, smtp: &FakeSmtp) -> TestServer {
     th.config.smtp = smtp.settings();
     th.config.mail.email_verification = true;
+    th.config
+        .secret_key
+        .get_or_insert_with(crate::oidc::secret_key);
     th.killed_and_started_again(async |_| {}).await
 }
 

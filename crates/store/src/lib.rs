@@ -199,7 +199,8 @@ pub use invitations::{
 pub use invited_signups::InvitedConfirmation;
 pub use loose_objects::{LooseCounts, LooseObject, LooseState};
 pub use mail_outbox::{
-    Attempt, ClaimedMail, LaneDepth, MailClaim, MailDraft, MailPayload, NewMail, PrunedMail,
+    Attempt, ClaimedMail, LaneDepth, MailClaim, MailDraft, MailPayload, MailRenewal, NewMail,
+    PrunedMail,
 };
 pub use mail_suppressions::operator::MAX_PAGE as MAIL_SUPPRESSIONS_MAX_PAGE;
 pub use mail_suppressions::{MailEventKind, MailEventTaken, NewMailEvent, SoftBouncePolicy};

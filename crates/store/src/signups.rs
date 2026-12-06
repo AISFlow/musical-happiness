@@ -15,8 +15,9 @@ use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, U
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
-use crate::mail_outbox::{self, ClaimedMail, NewMail};
+use crate::mail_outbox::{self, ClaimedMail, MailRenewal, NewMail};
 use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
+use crate::server_lock::ServerFence;
 use crate::{Store, handles, users};
 
 /// A registration waits seven days for its address to be confirmed, in milliseconds.
@@ -121,26 +122,35 @@ impl Store {
 
     /// Gives the registration `signup_id` a new link that confirms it for a day from
     /// `now`, under the digest `digest`, for its confirmation message `mail` as its
-    /// attempt comes: the link it had before confirms nothing any more. Returns the name
-    /// the registration holds if it did; none for a registration that is gone or ended,
-    /// and none once a message queued after `mail` made the link, which stands: a stale
-    /// attempt ends no link mailed after it. An older message's link the newer one's
-    /// attempt replaces in turn, so each asking is mailed.
+    /// attempt comes under `fence`: the link it had before confirms nothing any more.
+    /// Returns [`MailRenewal::Renewed`] with the username if it did;
+    /// [`MailRenewal::Withdrawn`] while `mail` is still held if the registration is gone,
+    /// ended, or superseded by a message queued after `mail`; or [`MailRenewal::NotHeld`]
+    /// if `mail`'s lease or `fence` was lost (so a stale claim never overwrites a
+    /// reclaimed worker's link).
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
     pub async fn renew_signup_link_for(
         &self,
+        fence: &ServerFence,
         mail: &ClaimedMail,
         signup_id: &str,
         digest: &str,
         now: i64,
-    ) -> Result<Option<String>, StoreError> {
-        self.with_write_conn(async |scope| {
-            let mut sql = renewal(scope, signup_id, digest, now, Some(mail));
+    ) -> Result<MailRenewal<String>, StoreError> {
+        self.transaction(async |scope| {
+            let mut sql = renewal(scope, signup_id, digest, now, Some((fence, mail)));
             sql.push(" RETURNING username");
-            scope.first(sql).await
+            if let Some(username) = scope.first::<String>(sql).await? {
+                return Ok(MailRenewal::Renewed(username));
+            }
+            if mail_outbox::is_still_claimed(scope, fence, mail).await? {
+                Ok(MailRenewal::Withdrawn)
+            } else {
+                Ok(MailRenewal::NotHeld)
+            }
         })
         .await
     }
@@ -864,20 +874,21 @@ fn renewal(
     signup_id: &str,
     digest: &str,
     now: i64,
-    mail: Option<&ClaimedMail>,
+    claim: Option<(&ServerFence, &ClaimedMail)>,
 ) -> Sql {
     let mut sql = scope.sql("UPDATE signups SET token_hash = ");
     sql.bind(digest).push_bind(
         ", token_expires_at = ",
         Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
     );
-    if let Some(mail) = mail {
+    if let Some((_, mail)) = claim {
         mail_outbox::push_link_maker(&mut sql, mail);
     }
     sql.push_bind(" WHERE id = ", Id(signup_id))
         .push_bind(" AND expires_at > ", Time(now));
-    if let Some(mail) = mail {
+    if let Some((fence, mail)) = claim {
         mail_outbox::push_no_newer_maker(&mut sql, mail);
+        mail_outbox::push_still_claimed(&mut sql, fence, mail);
     }
     sql
 }

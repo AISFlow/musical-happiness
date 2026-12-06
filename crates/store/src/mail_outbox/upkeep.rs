@@ -1,6 +1,8 @@
 //! The outbox's upkeep: what the drain's rest and the metrics read of it, and its
 //! retention.
 
+use std::collections::BTreeMap;
+
 use fvoci_model::{MailKind, MailLane, MailOutcome};
 
 use super::{lane_of, parse, push_outcome};
@@ -25,9 +27,9 @@ pub struct LaneDepth {
 pub struct PrunedMail {
     /// Rows with an outcome that went, addresses and all.
     pub removed: u64,
-    /// Messages that waited past the retention without an outcome, given up now, by
-    /// kind.
-    pub given_up: Vec<MailKind>,
+    /// Messages that waited past the retention without an outcome, given up now, counted
+    /// by kind.
+    pub given_up: BTreeMap<MailKind, u64>,
     /// Whether the batch filled its limit, so another batch may remain.
     pub more: bool,
 }
@@ -135,7 +137,7 @@ impl Store {
         if removed >= batch_limit {
             return Ok(PrunedMail {
                 removed,
-                given_up: Vec::new(),
+                given_up: BTreeMap::new(),
                 more: true,
             });
         }
@@ -157,11 +159,12 @@ impl Store {
                 scope.fetch_all(sql).await
             })
             .await?;
-        let given_up: Vec<MailKind> = given_up_rows
-            .iter()
-            .map(|row| parse(&row.text(0)?))
-            .collect::<Result<_, StoreError>>()?;
-        let more = u64::try_from(given_up.len()).unwrap_or(0) >= batch_limit;
+        let more = u64::try_from(given_up_rows.len()).unwrap_or(0) >= batch_limit;
+        let mut given_up = BTreeMap::new();
+        for row in &given_up_rows {
+            let kind: MailKind = parse(&row.text(0)?)?;
+            *given_up.entry(kind).or_insert(0) += 1;
+        }
         Ok(PrunedMail {
             removed,
             given_up,
@@ -189,7 +192,9 @@ impl Store {
         loop {
             let batch = self.prune_mail_outbox_batch(fence, before, now).await?;
             pruned.removed += batch.removed;
-            pruned.given_up.extend(batch.given_up);
+            for (kind, count) in batch.given_up {
+                *pruned.given_up.entry(kind).or_insert(0) += count;
+            }
             if !batch.more {
                 break;
             }

@@ -148,6 +148,19 @@ pub struct ClaimedMail {
     pub lease: String,
 }
 
+/// What renewing or creating a link for a claimed message did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailRenewal<T> {
+    /// The link was renewed or created.
+    Renewed(T),
+    /// The message is still claimed by this worker, but its cause no longer stands
+    /// (ended, confirmed, cancelled, superseded by a newer message, or account gone).
+    Withdrawn,
+    /// The message is no longer held by this claim (its lease was taken, it was
+    /// withdrawn concurrently, or the server's advisory lock was lost).
+    NotHeld,
+}
+
 /// Whether an attempt that did not send its message counts among the message's
 /// attempts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,11 +205,30 @@ pub(crate) fn log_queued(id: &str, kind: MailKind) {
     tracing::info!(mail_id = %id, kind = kind.as_str(), "mail queued");
 }
 
-/// Whether the message `id` is queued without an outcome, as the transaction of
-/// `scope` reads it now.
-pub(crate) async fn is_open(scope: &mut Scope<'_>, id: &str) -> Result<bool, StoreError> {
+/// Appends to a link-renewal `WHERE` clause that `mail` is still open under its own
+/// lease and the lock `fence` proves is still held, without locking `mail_outbox`
+/// ahead of the target table.
+pub(crate) fn push_still_claimed(sql: &mut Sql, fence: &ServerFence, mail: &ClaimedMail) {
+    sql.push(" AND EXISTS (SELECT 1 FROM mail_outbox AS m WHERE m.id = ")
+        .bind(Id(&mail.id))
+        .push_bind(" AND m.outcome IS NULL AND m.leased_by = ", Id(&mail.lease))
+        .push(" AND");
+    push_fence(sql, fence);
+    sql.push(")");
+}
+
+/// Whether `mail` is still open under its own lease and the lock `fence` proves is
+/// still held, within `scope`.
+pub(crate) async fn is_still_claimed(
+    scope: &mut Scope<'_>,
+    fence: &ServerFence,
+    mail: &ClaimedMail,
+) -> Result<bool, StoreError> {
     let mut sql = scope.sql("SELECT 1 FROM mail_outbox WHERE id = ");
-    sql.bind(Id(id)).push(" AND outcome IS NULL");
+    sql.bind(Id(&mail.id))
+        .push_bind(" AND outcome IS NULL AND leased_by = ", Id(&mail.lease))
+        .push(" AND");
+    push_fence(&mut sql, fence);
     scope.exists(sql).await
 }
 
@@ -392,10 +424,12 @@ impl Store {
     }
 
     /// Lets the claimed message `mail` go, to be tried again from `not_before`, keeping
-    /// `error` as why the attempt did not send it, if one is given; an `attempt` given
-    /// back is not counted. Returns whether the message was still the claim's: without
-    /// an outcome, and with its lease ([`ClaimedMail::lease`]); written once, so a
-    /// write tried again after it committed changes nothing.
+    /// `error` as why the attempt did not send it, if one is given, and replacing its
+    /// `payload` when `Some` (e.g. to preserve a minted child link across an uncertain
+    /// delivery timeout); an `attempt` given back is not counted. Returns whether the
+    /// message was still the claim's: without an outcome, and with its lease
+    /// ([`ClaimedMail::lease`]); written once, so a write tried again after it committed
+    /// changes nothing.
     ///
     /// # Errors
     ///
@@ -406,6 +440,7 @@ impl Store {
         not_before: i64,
         error: Option<MailError>,
         attempt: Attempt,
+        payload: Option<&MailPayload>,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
             let mut sql = scope.sql("UPDATE mail_outbox SET ");
@@ -413,6 +448,9 @@ impl Store {
                 .push_bind(", not_before = ", Time(not_before));
             if let Some(error) = error {
                 sql.push_bind(", last_error = ", error.as_str());
+            }
+            if let Some(payload) = payload {
+                sql.push_bind(", payload = ", Param::Jsonb(payload.as_str().to_owned()));
             }
             if attempt == Attempt::GivenBack {
                 sql.push(", attempts = GREATEST(attempts - 1, 0)");
@@ -498,14 +536,7 @@ impl Store {
         fence: &ServerFence,
         mail: &ClaimedMail,
     ) -> Result<bool, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT 1 FROM mail_outbox WHERE id = ");
-            sql.bind(Id(&mail.id))
-                .push_bind(" AND outcome IS NULL AND leased_by = ", Id(&mail.lease))
-                .push(" AND");
-            push_fence(&mut sql, fence);
-            scope.exists(sql).await
-        })
-        .await
+        self.with_conn(async |scope| is_still_claimed(scope, fence, mail).await)
+            .await
     }
 }

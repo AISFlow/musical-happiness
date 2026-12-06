@@ -288,7 +288,7 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
     let th = Setup::native()
         .smtp(smtp.settings())
         .configure(|config| {
-            config.smtp.mail_per_second = 2;
+            config.smtp.mail_per_second = 1;
             // As two servers of one database have: the next opens the sealed links.
             config.secret_key = Some(secret_key());
         })
@@ -330,8 +330,8 @@ async fn a_server_that_lost_its_lock_sends_nothing_and_the_next_sends_each_once(
         .expect("the lock's connection is cut");
     assert_eq!(cut, 1);
     let at_the_cut = smtp.attempts();
-    // Past the turns of what it holds, half a second apart.
-    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    // Past the turns of what it holds, one second apart.
+    tokio::time::sleep(Duration::from_millis(2_200)).await;
     assert_eq!(
         smtp.attempts(),
         at_the_cut,
@@ -608,6 +608,7 @@ async fn resend_keeps_pace_parity_through_the_third_resend_at_the_hours_limit() 
         .await;
     th.config.smtp = settings;
     th.config.mail.email_verification = true;
+    th.config.secret_key = Some(secret_key());
     let th = th.killed_and_started_again(async |_| {}).await;
     th.anonymous()
         .post("/register", &registration("fresh", "en"))
@@ -616,36 +617,27 @@ async fn resend_keeps_pace_parity_through_the_third_resend_at_the_hours_limit() 
     smtp.received(1).await;
     assert!(th.app.finish_background(Duration::from_secs(10)).await);
 
-    for n in 1..=2 {
+    let resend = async |email: &str| {
         th.anonymous()
             .post(
                 "/email-verification/request",
-                &json!({"email": "fresh@example.test", "language": "en"}),
+                &json!({"email": email, "language": "en"}),
             )
             .await
             .check_no_content();
+    };
+    for n in 1..=2 {
+        resend("fresh@example.test").await;
         smtp.received(1 + n).await;
         assert!(th.app.finish_background(Duration::from_secs(10)).await);
-        th.anonymous()
-            .post(
-                "/email-verification/request",
-                &json!({"email": "unknown@example.test", "language": "en"}),
-            )
-            .await
-            .check_no_content();
+        resend("unknown@example.test").await;
         assert!(th.app.finish_background(Duration::from_secs(10)).await);
     }
 
     let probe = async |target: &str, probe_account: &str, expected_for_probe: usize| {
         tokio::time::sleep(Duration::from_millis(1_200)).await;
         let asked = tokio::time::Instant::now();
-        th.anonymous()
-            .post(
-                "/email-verification/request",
-                &json!({"email": target, "language": "en"}),
-            )
-            .await
-            .check_no_content();
+        resend(target).await;
         assert!(th.app.finish_background(Duration::from_secs(10)).await);
         reset(&th, probe_account).await;
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -700,5 +692,122 @@ async fn resend_keeps_pace_parity_through_the_third_resend_at_the_hours_limit() 
         "1 initial confirmation plus 3 resends"
     );
     th.teardown().await;
+    smtp.stop().await;
+}
+
+/// An `email_changed` security alert carrying a revert link is not dropped by the
+/// 15-minute `RECOVERY_DEADLINE` cutoff while remaining in the recovery lane.
+#[tokio::test]
+async fn an_email_changed_notice_older_than_fifteen_minutes_is_still_sent() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| {
+            config.secret_key = Some(secret_key());
+            config.smtp.mail_reset_per_account_hour = 4;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    th.client
+        .post(
+            "/users/me/email-change",
+            &json!({"email": "moved@example.test", "password": PASSWORD}),
+        )
+        .await
+        .check_no_content();
+    let confirm_mail = smtp.received(1).await.pop().expect("confirm mail");
+    let confirm_token = secrets(&confirm_mail).pop().expect("confirm token");
+
+    // Hold all four drain connections so `email_changed` waits unclaimed.
+    smtp.hold("user2@sample.com");
+    for _ in 0..4 {
+        reset(&th, "user2@sample.com").await;
+    }
+    smtp.attempted(5).await;
+
+    th.anonymous()
+        .post("/email-change/confirm", &json!({"token": confirm_token}))
+        .await
+        .check_no_content();
+    // Age the queued `email_changed` row past 15 minutes, then restart the server.
+    th.app
+        .store()
+        .execute_unchecked(
+            "UPDATE mail_outbox SET created_at = created_at - interval '20 minutes', \
+             not_before = not_before - interval '20 minutes' WHERE kind = 'email_changed'",
+        )
+        .await
+        .expect("aged email_changed row");
+    smtp.release();
+    let th = th.killed_and_started_again(async |_| {}).await;
+    let rows = settled(&th, 6).await;
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with("email_changed user1@sample.com sent ")),
+        "email_changed older than 15m must still be sent: {rows:?}"
+    );
+    assert!(
+        smtp.messages()
+            .await
+            .iter()
+            .any(|m| m.recipient == "user1@sample.com" && m.decoded.contains("/revert-email#")),
+        "old address must receive the revert-link alert"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// Outbox retention pruning still runs under the server lock even when outbound mail
+/// transport is disabled, purging expired rows and their recipient addresses.
+#[tokio::test]
+async fn expired_outbox_rows_are_pruned_even_when_mail_is_disabled() {
+    let th = Setup::native().start().await.init_basic().await;
+    let old = fvoci_server::auth::now_millis() - 8 * 86_400_000;
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, payload, created_at, \
+             not_before, attempts, outcome, outcome_at) VALUES ('{}', 'password_reset', 0, \
+             'old@example.test', '{{}}', {old}, {old}, 1, 'sent', {old})",
+            new_id(),
+            old = time_sql(old),
+        ))
+        .await
+        .expect("seeded expired sent row");
+    let th = th.killed_and_started_again(async |_| {}).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if outbox(&th).await.is_empty() {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "expired row must be pruned even with mail disabled: {:?}",
+            outbox(&th).await
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    th.teardown().await;
+}
+
+/// Outbound mail requires `FVOCI_SECRET_KEY` at startup so sealed outbox payloads
+/// survive restarts; starting without it fails naming `FVOCI_SECRET_KEY`.
+#[tokio::test]
+async fn a_server_with_mail_enabled_refuses_to_start_without_secret_key() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let Err(error) = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| config.secret_key = None)
+        .try_start()
+        .await
+    else {
+        panic!("enabled mail without FVOCI_SECRET_KEY must fail startup");
+    };
+    assert!(
+        error.to_string().contains("FVOCI_SECRET_KEY"),
+        "expected FVOCI_SECRET_KEY in startup error: {error}"
+    );
     smtp.stop().await;
 }

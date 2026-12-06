@@ -32,6 +32,10 @@ fn token_of(text: &str, page: &str) -> String {
 /// Makes every message that waits due now, as its retry comes, and starts the server
 /// again, whose drain finds it so.
 async fn retried(th: TestServer) -> TestServer {
+    assert!(
+        th.app.finish_background(Duration::from_secs(10)).await,
+        "in-flight mail attempts finish before retrying"
+    );
     th.app
         .store()
         .execute_unchecked("UPDATE mail_outbox SET not_before = created_at WHERE outcome IS NULL")
@@ -461,6 +465,87 @@ async fn a_deferred_recovery_message_retries_promptly_while_other_lanes_are_full
         .await
         .expect("recovery retry wakes within 5s instead of sleeping LONGEST_REST");
     assert_eq!(delivered[0].to, "user1@sample.com");
+    th.teardown().await;
+    fake.stop();
+}
+
+/// On an uncertain provider timeout (`408`), a guest invitation does not revoke the
+/// child link it may already have delivered, and its retry reuses that same single
+/// child link instead of minting a second one.
+#[tokio::test]
+async fn a_guest_invitation_uncertain_timeout_keeps_and_reuses_one_child_link() {
+    let fake = FakeProvider::start().await;
+    let th = Setup::native()
+        .mail(fake.settings(Provider::Cloudflare))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board = th
+        .create_board(ROOT_WORKSPACE_ID, fvoci_model::ContainerVisibility::Open)
+        .await;
+    let path = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let parent: Invitation = th
+        .client
+        .post(
+            &path,
+            &json!({"role": "guest", "containerId": board.id, "containerRole": "viewer"}),
+        )
+        .await
+        .created_json();
+    let parent_token = parent.token.expect("guest link token");
+    fake.answer_next(&[408]).await;
+    th.client
+        .post(
+            &format!("{path}/mail"),
+            &json!({"token": parent_token, "recipients": ["guest@example.test"]}),
+        )
+        .await
+        .check_no_content();
+    let requests = fake.requests(2).await;
+    assert_eq!(requests[0].status, 408);
+    assert_eq!(requests[1].status, 200);
+    let extract = |text: &str| {
+        text.split("/invite/")
+            .nth(1)
+            .and_then(|rest| {
+                rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '_')
+                    .next()
+            })
+            .expect("invite token")
+            .to_owned()
+    };
+    let first_token = extract(&requests[0].text);
+    let second_token = extract(&requests[1].text);
+    assert_eq!(
+        first_token, second_token,
+        "retry after uncertain 408 must reuse the same guest child link"
+    );
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    let links: Vec<Invitation> = th.client.get(&path).await.ok_json();
+    let children: Vec<&Invitation> = links
+        .iter()
+        .filter(|link| link.parent_id.as_deref() == Some(parent.id.as_str()))
+        .collect();
+    assert_eq!(
+        children.len(),
+        1,
+        "exactly one child link exists for the guest recipient: {children:?}"
+    );
+    th.anonymous()
+        .post(
+            "/invitations/accept",
+            &json!({
+                "token": first_token,
+                "account": {
+                    "username": "guest1",
+                    "email": "guest@example.test",
+                    "password": crate::common::PASSWORD,
+                }
+            }),
+        )
+        .await
+        .check_ok();
     th.teardown().await;
     fake.stop();
 }

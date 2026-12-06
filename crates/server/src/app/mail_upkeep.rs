@@ -35,17 +35,24 @@ impl MailUpkeep {
     }
 }
 
-/// Starts the mail jobs the configuration asks for: the drain wherever mail is sent by
-/// the server that holds the lock, with the proof of it, which its claims ask for.
+/// Starts the mail jobs the configuration asks for: on the server holding the lock,
+/// runs the full outbox drain when outbound mail is enabled, or periodic outbox
+/// retention pruning alone when mail is disabled so historical rows are still purged.
 pub(crate) fn start(app: &App) -> MailUpkeep {
-    let fence = app.server_fence().filter(|_| app.inner.mail.is_enabled());
-    let drain = fence.map(|fence| {
+    let drain = app.server_fence().map(|fence| {
         let stop = CancellationToken::new();
         let app = app.clone();
         let stopping = stop.clone();
+        let enabled = app.inner.mail.is_enabled();
         (
             stop,
-            tokio::spawn(async move { app.drain_mail(fence, stopping).await }),
+            tokio::spawn(async move {
+                if enabled {
+                    app.drain_mail(fence, stopping).await;
+                } else {
+                    app.prune_mail_loop(fence, stopping).await;
+                }
+            }),
         )
     });
     MailUpkeep {

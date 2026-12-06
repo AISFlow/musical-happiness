@@ -393,6 +393,7 @@ async fn mail_the_way_took_is_counted_and_the_outbox_is_measured() {
         "no address is a label: {taken}"
     );
     assert_eq!(smtp.messages().await.len(), 1);
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
     th.teardown().await;
     smtp.stop().await;
 }

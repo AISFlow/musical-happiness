@@ -37,7 +37,7 @@ macro_rules! words {
 
 /// What a message is: it decides how the message is written when its turn comes, its
 /// lane, and the counters it is counted under.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MailKind {
     /// A link that sets a new password.
     PasswordReset,
@@ -120,7 +120,7 @@ impl MailKind {
     }
 
     /// Whether the message lets somebody into their own account, or tells them of a
-    /// change of it: it goes before the others, and is given up once it is late.
+    /// change of it: it goes in the recovery lane, before the others.
     #[must_use]
     pub const fn goes_first(self) -> bool {
         matches!(self.lane(), MailLane::Recovery)

@@ -12,16 +12,19 @@
 //! outcome; or the way asked for later, and the message waits a backoff that grows
 //! fourfold from a second, at most an hour, with jitter, and never less than the way
 //! asked, until it had `mail_attempts` (`given_up`); or the way was closed, and the
-//! message waits a minute without the attempt being counted. A recovery message is
-//! given up a quarter of an hour after it was queued: its link would be old. A message
-//! whose cause no longer stands when it is written is `withdrawn`.
+//! message waits a minute without the attempt being counted. A recovery message other
+//! than `email_changed` is given up a quarter of an hour after it was queued: its link
+//! would be old; `email_changed` carries a seven-day revert link and stays deliverable
+//! across outages while keeping recovery priority. A message whose cause no longer
+//! stands when it is written is `withdrawn`.
 //!
 //! A message can reach its recipient twice. Every kind is written so that the second
 //! does no harm: a confirmation or change-of-address link is made anew at each attempt,
 //! ending the one before; a reset makes a fresh single-use link, and consuming any one
-//! ends them all; a guest's invitation makes a new link (revoking one whose attempt did
-//! not answer sent); a member's invitation and the link back of a changed address carry
-//! the one link; and a notice says the same twice.
+//! ends them all; a guest's invitation makes a new link (revoking one on confirmed
+//! non-delivery, or preserving and reusing the same link across uncertain timeouts); a
+//! member's invitation and the link back of a changed address carry the one link; and a
+//! notice says the same twice.
 //! The windows are these: the way took the message but its answer was lost (a timeout,
 //! a connection that broke), and the message is tried again; the server stopped, or
 //! lost its lock, between the way's answer and the outcome's write, and the next server
@@ -46,7 +49,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailLane, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail, MailClaim, ServerFence};
+use fvoci_store::{Attempt, ClaimedMail, MailClaim, MailPayload, ServerFence};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -170,20 +173,26 @@ impl Drop for Held {
 
 /// What a message was written as when its attempt came.
 pub(in crate::app) enum Written {
-    /// The message, and the guest link made for it, if one was: revoked unless the way
-    /// took the message.
-    Letter(Letter, Option<GuestLink>),
+    /// The message, and the guest link made or reused for it, if one was.
+    Letter(Letter, Option<Box<GuestLink>>),
     /// What it was written of no longer stands.
     Withdrawn,
     /// A secret it carries did not open, or its payload did not read.
     Unreadable,
+    /// The message is no longer held by this claim, or the server's lock was lost.
+    NotHeld,
 }
 
-/// A guest link made for one recipient of an invitation, by the sender.
+/// A guest link made or reused for one recipient of an invitation, by the sender.
 pub(in crate::app) struct GuestLink {
     pub(in crate::app) sender: String,
     pub(in crate::app) workspace_id: String,
     pub(in crate::app) id: String,
+    /// True when reused from a prior uncertain delivery attempt (never auto-revoked).
+    pub(in crate::app) reused: bool,
+    /// Updated outbox payload carrying the sealed child link, persisted on uncertain
+    /// delivery timeout so the retry reuses this link instead of minting another.
+    pub(in crate::app) retry_payload: Option<MailPayload>,
 }
 
 /// What one claim of [`App::claim_mail`] found.
@@ -209,15 +218,17 @@ enum PruneStop {
 }
 
 /// What follows an attempt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Ended {
     /// The message's outcome, and why its last attempt did not send it.
     Finished(MailOutcome, Option<MailError>),
-    /// Another attempt after this, for this reason, the attempt counted or not.
+    /// Another attempt after this, for this reason, the attempt counted or not,
+    /// optionally persisting an updated payload for the next attempt.
     Later {
         after: Duration,
         error: Option<MailError>,
         attempt: Attempt,
+        payload: Option<MailPayload>,
     },
     /// The message is no longer the claim's, or the lock is lost: nothing is written.
     NotHeld,
@@ -306,13 +317,13 @@ impl App {
         let sends = stop.child_token();
         let lost = self.server_lock_lost();
         tokio::pin!(lost);
-        match self.store().release_mail_leases(&fence).await {
-            Ok(0) => {}
-            Ok(released) => tracing::warn!(
-                released,
-                "mail a server before left being sent is sent again: it may have left already"
-            ),
-            Err(error) => tracing::error!(%error, "the leases of the outbox were not let go of"),
+        match self
+            .release_mail_leases_at_start(&fence, &stop, lost.as_mut())
+            .await
+        {
+            PruneStop::Done => {}
+            PruneStop::Stopped => return,
+            PruneStop::LockLost => return stop_sending(&sends),
         }
         let _running = Running::new(Arc::clone(&drain));
         // The wakes taken up, let go of once a claim found nothing more to send: every
@@ -369,6 +380,66 @@ impl App {
                 () = &mut lost => return stop_sending(&sends),
                 () = drain.wake.notified() => {}
                 () = tokio::time::sleep(rest.min(until_prune)) => {}
+            }
+        }
+    }
+
+    /// Prunes expired `mail_outbox` rows periodically while outbound mail sending is
+    /// disabled, under the server lock `fence` proves, until `stop` or lock loss.
+    pub(in crate::app) async fn prune_mail_loop(
+        &self,
+        fence: ServerFence,
+        stop: CancellationToken,
+    ) {
+        let retention = self.inner.mail.drain.retention;
+        let lost = self.server_lock_lost();
+        tokio::pin!(lost);
+        loop {
+            match self
+                .prune_mail_outbox(&fence, retention, &stop, lost.as_mut())
+                .await
+            {
+                PruneStop::Done => {}
+                PruneStop::Stopped | PruneStop::LockLost => return,
+            }
+            tokio::select! {
+                () = stop.cancelled() => return,
+                () = &mut lost => return,
+                () = tokio::time::sleep(PRUNE_INTERVAL) => {}
+            }
+        }
+    }
+
+    /// Retries releasing leases left behind by a prior server at startup until the
+    /// database accepts the update, or `stop` / `lost` fires.
+    async fn release_mail_leases_at_start(
+        &self,
+        fence: &ServerFence,
+        stop: &CancellationToken,
+        mut lost: std::pin::Pin<&mut (impl Future<Output = ()> + Send)>,
+    ) -> PruneStop {
+        loop {
+            match self.store().release_mail_leases(fence).await {
+                Ok(0) => return PruneStop::Done,
+                Ok(released) => {
+                    tracing::warn!(
+                        released,
+                        "mail a server before left being sent is sent again: it may have left \
+                         already"
+                    );
+                    return PruneStop::Done;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        "the leases of the outbox were not let go of; retrying"
+                    );
+                    tokio::select! {
+                        () = stop.cancelled() => return PruneStop::Stopped,
+                        () = lost.as_mut() => return PruneStop::LockLost,
+                        () = tokio::time::sleep(STORE_PAUSE) => {}
+                    }
+                }
             }
         }
     }
@@ -467,7 +538,7 @@ impl App {
         let now = now_millis();
         let before = now.saturating_sub(millis(retention));
         let mut removed = 0_u64;
-        let mut given_up = 0_usize;
+        let mut given_up = 0_u64;
         let ended = loop {
             tokio::select! {
                 biased;
@@ -482,10 +553,13 @@ impl App {
             {
                 Ok(batch) => {
                     removed += batch.removed;
-                    given_up += batch.given_up.len();
-                    for kind in &batch.given_up {
-                        self.metrics()
-                            .mail_outcome(kind.as_str(), MailOutcome::GivenUp.as_str());
+                    for (kind, count) in batch.given_up {
+                        given_up += count;
+                        self.metrics().mail_outcomes(
+                            kind.as_str(),
+                            MailOutcome::GivenUp.as_str(),
+                            count,
+                        );
                     }
                     if !batch.more {
                         break PruneStop::Done;

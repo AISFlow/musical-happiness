@@ -553,9 +553,14 @@ impl App {
     /// never committed.
     fn give_back_unsent_verification(&self, pending: Option<PendingSignup>) {
         if let Some(unsent) = pending
-            && unsent.confirmation.is_some()
+            && let Some(reservation) = unsent
+                .confirmation
+                .as_ref()
+                .and_then(Confirmation::reservation)
         {
-            self.inner.mail.give_back_verification(&unsent.signup.email);
+            self.inner
+                .mail
+                .give_back_verification(&unsent.signup.email, reservation);
         }
     }
 
