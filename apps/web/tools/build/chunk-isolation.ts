@@ -272,11 +272,12 @@ export function parseModulePreloads(indexHtml: string): string[] {
  * of the boot or a pre-auth entry (`PREAUTH_ENTRIES`) or of
  * `WorkspaceShellHost`; the pages that open one (`BoardPage`, `WikiPage`,
  * `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
- * and its opener), never the feature itself. The board's insights have no opener
- * of their own: `BoardPage` imports their dialog on demand, as the
- * organization's screen (`OrgHost`) does its webhooks. A module of a feature
- * kept outside its folder (`elsewhere`) is kept out the same way, and a pre-auth
- * entry names it to preload for nothing it imports on demand either.
+ * and its opener), never the feature itself. The board's insights and its
+ * automations have no opener of their own: `BoardPage` imports their dialog on
+ * demand, as the organization's screen (`OrgHost`) does its webhooks. A module
+ * of a feature kept outside its folder (`elsewhere`) is kept out the same way,
+ * and a pre-auth entry names it to preload for nothing it imports on demand
+ * either.
  */
 export const LAZY_FEATURES: readonly {
   directory: string;
@@ -288,6 +289,7 @@ export const LAZY_FEATURES: readonly {
     opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
   },
   { directory: 'src/lib/features/board-insights/', opens: [] },
+  { directory: 'src/lib/features/automations/', opens: [] },
   // An organization's webhooks: fetched when an administrator opens them on its screen.
   // Their state's values go with them: the memory backend, in every pre-auth closure,
   // and the organization's state import its types alone.

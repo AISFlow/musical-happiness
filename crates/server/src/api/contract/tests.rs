@@ -699,6 +699,8 @@ const ORDERS: &[(&str, &str)] = &[
         "getWorkspaceUsersById",
         "Oldest account first, not in the order of the request",
     ),
+    ("listBoardAutomationRuns", "the newest first"),
+    ("listBoardAutomations", "the oldest first"),
     ("listBoardForms", "the oldest first"),
     ("listCardFiles", "oldest first"),
     ("listContainerFiles", "oldest first"),
@@ -931,5 +933,47 @@ fn members_are_written_in_the_order_of_their_names() {
         serde_json::to_string(&value).expect("JSON"),
         r#"{"a":0,"b":[{"c":2,"d":1}]}"#,
         "the members in order"
+    );
+}
+
+#[test]
+fn new_automation_contract_matches_settings_limits_and_non_nullable_fields() {
+    let text = document().expect("the document");
+    let document: Value = serde_json::from_str(&text).expect("JSON");
+    let schemas = &document["components"]["schemas"];
+    let members = &schemas["NewAutomation"]["properties"];
+    assert_eq!(members["name"]["minLength"], json!(1));
+    assert_eq!(
+        members["name"]["maxLength"],
+        json!(fvoci_model::AUTOMATION_NAME_MAX_CHARS)
+    );
+    assert_eq!(
+        members["conditions"]["maxItems"],
+        json!(fvoci_model::AUTOMATION_CONDITIONS_MAX)
+    );
+    assert_eq!(members["actions"]["minItems"], json!(1));
+    assert_eq!(
+        members["actions"]["maxItems"],
+        json!(fvoci_model::AUTOMATION_ACTIONS_MAX)
+    );
+    assert_eq!(members["enabled"]["type"], json!("boolean"));
+    assert_eq!(members["conditions"]["type"], json!("array"));
+    assert_eq!(members["timeZone"]["type"], json!("string"));
+
+    let due_reached = schemas["AutomationTrigger"]["oneOf"]
+        .as_array()
+        .expect("trigger variants")
+        .iter()
+        .find(|variant| variant["properties"]["type"]["enum"][0] == json!("dueReached"))
+        .expect("dueReached variant");
+    let description: String = due_reached["description"]
+        .as_str()
+        .expect("description")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        description.contains("three days"),
+        "dueReached description should say three days: {description}"
     );
 }

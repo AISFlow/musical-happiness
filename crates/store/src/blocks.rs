@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use crate::Store;
 use crate::block_derived::{self, Before};
+use crate::board_automations;
 use crate::body_versions::{self, BodyWrite};
 use crate::card_hierarchy::{self, ParentInfo};
 use crate::card_numbers;
@@ -894,7 +895,7 @@ async fn insert_block_inner(
 
     page_places::check(block, kind, parent_type)?;
     comment_places::check(block, parent_type, existing.as_ref())?;
-    comment_places::sign(block, existing.as_ref(), scope.agent());
+    comment_places::sign(block, existing.as_ref(), scope.agent(), scope.rule());
     // A block that moves must not end up below itself: checked before card hierarchy
     // rules so moving a card onto a block below it always reports `ParentBelowBlock`.
     if let Some(before) = &existing
@@ -913,8 +914,8 @@ async fn insert_block_inner(
     if card_room::adds_card(block, existing.as_ref()) {
         rooms.take(scope, block).await?;
     }
-    if let Some(existing) = existing {
-        write::update_existing_block_row(scope, &existing, block, user_id, now, how, rooms).await?;
+    if let Some(existing) = &existing {
+        write::update_existing_block_row(scope, existing, block, user_id, now, how, rooms).await?;
     } else {
         user_id.clone_into(&mut block.created_by);
         block.created_at = now;
@@ -927,6 +928,7 @@ async fn insert_block_inner(
         crate::webhook_outbox::note_made(scope, made, user_id, posting).await?;
         notification_noting::note_named(scope, block, None, user_id, how.telling).await?;
     }
+    board_automations::note_written(scope, kind, existing.as_ref(), block, how.telling);
     Ok(named)
 }
 
@@ -939,7 +941,8 @@ mod write;
 pub(crate) use new_cards::{insert_new_cards, store_new_cards};
 use write::{BodyColumns, push_body};
 pub(crate) use write::{
-    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming, store_blocks,
+    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming, patched,
+    store_blocks,
 };
 
 #[cfg(test)]

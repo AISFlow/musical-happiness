@@ -111,7 +111,11 @@
     const active = document.activeElement;
     const movedIntoDialog =
       active instanceof HTMLElement &&
-      Boolean(active.closest('[data-slot="dialog-content"], [data-slot="alert-dialog-content"]'));
+      Boolean(
+        active.closest(
+          '[data-slot="dialog-content"], [data-slot="alert-dialog-content"], [data-slot="sheet-content"]',
+        ),
+      );
     if (movedIntoDialog) {
       event.preventDefault();
     } else {

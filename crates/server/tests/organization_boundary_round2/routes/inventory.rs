@@ -722,6 +722,46 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/boards/{boardId}/cards/{cardId}/form-consent",
         "getCardFormConsent",
     ),
+    (
+        "GET",
+        "/boards/{boardId}/automations",
+        "listBoardAutomations",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/automations",
+        "createBoardAutomation",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/automations/dry-run",
+        "dryRunBoardAutomations",
+    ),
+    (
+        "PATCH",
+        "/boards/{boardId}/automations/{automationId}",
+        "updateBoardAutomation",
+    ),
+    (
+        "DELETE",
+        "/boards/{boardId}/automations/{automationId}",
+        "deleteBoardAutomation",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/automations/{automationId}/enable",
+        "enableBoardAutomation",
+    ),
+    (
+        "POST",
+        "/boards/{boardId}/automations/{automationId}/disable",
+        "disableBoardAutomation",
+    ),
+    (
+        "GET",
+        "/boards/{boardId}/automations/{automationId}/runs",
+        "listBoardAutomationRuns",
+    ),
     ("GET", "/boards/{boardId}/views/{viewId}", "getBoardView"),
     (
         "PATCH",

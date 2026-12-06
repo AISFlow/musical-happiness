@@ -42,7 +42,7 @@ pub(crate) struct FormAlerted {
 
 /// Tells each administrator of `alert.org_id` in use (not deleted, and whose processing
 /// is not suspended under PIPA Art. 37) that its forms took the cap of the month of
-/// `alert.at`: a notification about the card, which they see only while they read it,
+/// `alert.at`: a notification of the cap (naming the card while they read it),
 /// and a message to the address of their own, if they have one (an account a provider
 /// made has none) and the server sends mail.
 pub(crate) async fn alert_form_admins(

@@ -14,6 +14,7 @@
 //! functions whichever way it came.
 
 mod arguments;
+mod automations;
 mod reads;
 mod reviews;
 mod rpc;

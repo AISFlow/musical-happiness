@@ -281,6 +281,53 @@ async fn one_persons_changes_of_one_thing_within_five_minutes_are_one_line() {
     test.teardown().await;
 }
 
+/// A write that changes two things notes each as a change of it alone would: taking
+/// the note back to what its last line says it was takes the line away while the
+/// title, a thing with no property, has a line of its own; the next such write gives
+/// the note a line (its last is long past) and joins the title's.
+#[tokio::test]
+async fn a_write_of_two_things_notes_each_as_it_would_alone() {
+    let test = common::setup().await;
+    let hands = Hands::on(&test);
+    let typist = common::user(&test, "typist").await;
+    let board_id = board(&test, &[&typist]).await;
+    let card = new_card(&test, &board_id, "card", &typist).await;
+    let both = |text: &str, name: &str| BlockPatch {
+        title: Some(name.to_owned()),
+        ..note(text)
+    };
+    hands.forward(MINUTE);
+    patch(&test, &card, &note("a"), &typist).await;
+    hands.forward(6 * MINUTE);
+    patch(&test, &card, &note("b"), &typist).await;
+    hands.forward(MINUTE);
+    patch(&test, &card, &both("a", "renamed"), &typist).await;
+    hands.forward(MINUTE);
+    patch(&test, &card, &both("c", "renamed again"), &typist).await;
+
+    let null = Value::Null;
+    assert_eq!(
+        said(&lines(&test, &card).await),
+        [
+            (
+                CardEventKind::Property,
+                Some("note"),
+                &json!("a"),
+                &json!("c")
+            ),
+            (
+                CardEventKind::Title,
+                None,
+                &json!("card"),
+                &json!("renamed again")
+            ),
+            (CardEventKind::Property, Some("note"), &null, &json!("a")),
+            (CardEventKind::Created, None, &null, &null),
+        ]
+    );
+    test.teardown().await;
+}
+
 #[tokio::test]
 async fn an_agents_change_names_its_token_and_is_not_its_persons_own() {
     let test = common::setup().await;

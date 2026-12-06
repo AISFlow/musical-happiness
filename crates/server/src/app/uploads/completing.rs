@@ -47,6 +47,10 @@ impl App {
                 return Err(error);
             }
         };
+        if let Err(error) = self.check_file_size(upload).await {
+            self.discard_in_turn(upload).await;
+            return Err(error);
+        }
         if !upload.multipart_id.is_empty() {
             return self.complete_multipart(upload, &parts).await;
         }
@@ -66,6 +70,20 @@ impl App {
         self.discard_in_turn(upload).await;
         remove_dir_quietly(&working).await;
         saved
+    }
+
+    /// Checks `upload.size` against the organization's current file-size limit, so an
+    /// upload opened before a plan was lowered cannot complete past the new limit.
+    async fn check_file_size(&self, upload: &Upload) -> Result<(), AppError> {
+        let size = u64::try_from(upload.size).unwrap_or_default();
+        let limits = self.file_limits().await?;
+        if size > limits.largest_file {
+            let server_limit = self.settings().largest_file();
+            return Err(limits.file_refused(|| {
+                super::file_to_upload::too_large(UploadPurpose::File, server_limit)
+            }));
+        }
+        Ok(())
     }
 
     /// Completes the multipart upload of a closed session in the object store, which

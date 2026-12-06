@@ -31,6 +31,7 @@ pub(super) async fn stored_settings(
         notify_assignments: row.bool(9)?,
         notify_comments: row.bool(10)?,
         notify_due: row.bool(11)?,
+        notify_automations: row.bool(12)?,
     })
 }
 
@@ -56,6 +57,7 @@ fn setting_column_param(
         SettingName::NotifyAssignments => ("notify_assignments", flag(true)),
         SettingName::NotifyComments => ("notify_comments", flag(true)),
         SettingName::NotifyDue => ("notify_due", flag(true)),
+        SettingName::NotifyAutomations => ("notify_automations", flag(true)),
     }
 }
 

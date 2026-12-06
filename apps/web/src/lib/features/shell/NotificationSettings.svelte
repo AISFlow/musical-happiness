@@ -34,6 +34,10 @@
       label: m.shell_settings_notify_due,
       hint: m.shell_settings_notify_due_hint,
     },
+    automation: {
+      label: m.shell_settings_notify_automation,
+      hint: m.shell_settings_notify_automation_hint,
+    },
   };
 
   function change(setting: keyof NotifySettings, on: boolean): void {

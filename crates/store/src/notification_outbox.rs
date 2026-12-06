@@ -40,6 +40,8 @@ pub struct NotificationEvent {
     /// The name of the token an agent of `actor_id` did it through, if one did: then
     /// `actor_id` may be the recipient, whose token tells them of what it does.
     pub actor_token_name: Option<String>,
+    /// The name of the board automation that did it, if one did (with no person).
+    pub automation_name: Option<String>,
     /// What the row's `seq` was when it was read.
     pub seq: i64,
     /// How many times in a row it could not be worked off.
@@ -84,7 +86,7 @@ pub enum Told {
 }
 
 const EVENT_COLUMNS: &str = "org_id, recipient_id, kind, source_id, block_id, container_id, actor_id, seq, attempts, \
-     actor_token_name";
+     actor_token_name, automation_name";
 
 impl Store {
     /// Up to `limit` rows of the list that are due at `now`, those due the longest
@@ -184,6 +186,10 @@ impl Store {
                         ", actor_token_name = ",
                         Param::OptText(event.actor_token_name.clone()),
                     )
+                    .push_bind(
+                        ", automation_name = ",
+                        Param::OptText(event.automation_name.clone()),
+                    )
                     .push_bind(", source_id = ", Id(&event.source_id))
                     .push_bind(", container_id = ", Id(&event.container_id))
                     .push_bind(", doers = ", Param::jsonb(&doers)?)
@@ -200,7 +206,7 @@ impl Store {
             let mut sql = scope.sql(
                 "INSERT INTO notifications (recipient_id, id, org_id, kind, source_id, \
                  block_id, container_id, actor_id, made_by, created_at, updated_at, times, \
-                 doers, counted, read_at, actor_token_name) VALUES (",
+                 doers, counted, read_at, actor_token_name, automation_name) VALUES (",
             );
             sql.bind(Id(&event.recipient_id))
                 .push_bind(", ", Id(&id))
@@ -222,6 +228,7 @@ impl Store {
                     Param::jsonb(&first_counted(&event.source_id, &event.actor_id))?,
                 )
                 .push_bind(", NULL, ", Param::OptText(event.actor_token_name.clone()))
+                .push_bind(", ", Param::OptText(event.automation_name.clone()))
                 .push(")");
             scope.execute(sql).await?;
             keep_newest(scope, &event.recipient_id, limits.most_of_a_person).await?;
@@ -409,6 +416,7 @@ impl FromRow for NotificationEvent {
             seq: row.int(7)?,
             attempts: row.int(8)?,
             actor_token_name: row.opt_text(9)?,
+            automation_name: row.opt_text(10)?,
         })
     }
 }

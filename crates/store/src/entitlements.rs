@@ -5,8 +5,8 @@
 //! Whether the plans bound anybody is the store's to know ([`Store::set_entitlement_mode`]),
 //! so that what grows inside a transaction (a member let in, a token made, a card a form
 //! takes, a message queued) is checked against the plan as it is in that transaction.
-//! With the plans off, the counts of the month are kept all the same, and nothing is
-//! refused for them. The tier is matched or compared here and in
+//! With the plans off, `org_usage` is neither read nor updated, and nothing is
+//! refused for a plan. The tier is matched or compared here and in
 //! `fvoci_model::entitlements` alone (a guard of `cargo xtask check`).
 
 mod alert;

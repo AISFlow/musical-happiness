@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::{blocks_in_order, find_board_view, lock_live_board, validate_card_id_batch};
 use crate::blocks::{self, OLDEST_FIRST, patch_block};
+use crate::board_automations::settle_written;
 use crate::body_versions::BodyWrite;
 use crate::card_room;
 use crate::db::{Id, Scope};
@@ -34,6 +35,8 @@ pub struct MovedCards {
     pub updated: Vec<Block>,
     /// The other cards of the board whose place the move made anew to leave room.
     pub companions: Vec<Block>,
+    /// The comments the board's automations made on the moved cards.
+    pub made: Vec<Block>,
 }
 
 impl Store {
@@ -111,10 +114,14 @@ impl Store {
                 updated = blocks_in_order(scope, board_id, &request.card_ids).await?;
                 companions = blocks_in_order(scope, board_id, &renumbered).await?;
             }
+            // What the board's rules did on the move: the moved cards they changed are
+            // read again, with the comments they made.
+            let made = settle_written(scope, &mut updated).await?;
             Ok(MovedCards {
                 before,
                 updated,
                 companions,
+                made,
             })
         })
         .await

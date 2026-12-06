@@ -7,6 +7,7 @@ use anyhow::Context as _;
 use fvoci_store::{Store, Tenant};
 use tokio_util::task::TaskTracker;
 
+use super::automations;
 use super::reach::Reach;
 use super::{
     App, Audience, FormSubmissions, Inner, SharedReads, file_leases, file_versions, mail,
@@ -132,7 +133,9 @@ impl App {
     }
 
     /// Hands the store what the configuration sets of it: how many versions of a
-    /// comment, a body and a file it keeps, and whether plans bound the organizations.
+    /// comment, a body and a file it keeps, whether plans bound the organizations, and
+    /// the gate by which writes of cards run the rules of their boards, each with its
+    /// owner's rights (a store opened before, in a test, keeps the gate it was given).
     fn configure_store(store: &Store, settings: &Settings) {
         let config = settings.config();
         store.set_comment_versions_kept(config.max_comment_versions);
@@ -140,6 +143,7 @@ impl App {
         store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
         store.set_file_versions_kept(config.max_file_versions);
         store.set_entitlement_mode(settings.entitlements());
+        store.run_automations(automations::GATE);
     }
 
     fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {

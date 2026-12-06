@@ -304,8 +304,13 @@ async fn intake_form(ts: &TestServer) -> (String, Value) {
 /// Whether `socket` hears `notificationsChanged` within five seconds, other messages
 /// and pings passed over.
 async fn hears_notifications(socket: &mut Socket) -> bool {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     loop {
-        match socket.next(Duration::from_secs(5)).await {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return false;
+        }
+        match socket.next(left).await {
             Event::Json(message) if message["type"] == "notificationsChanged" => return true,
             Event::Json(_) | Event::Ping => {}
             Event::Closed | Event::Nothing => return false,
@@ -800,6 +805,320 @@ async fn concurrent_file_version_restores_stay_within_the_plans_storage_cap() {
     assert!(
         stored <= cap,
         "stored={stored} exceeded cap {cap} (restored={restored})"
+    );
+
+    ts.teardown().await;
+}
+
+/// Replacing a smaller head version with a larger upload cannot exceed `max_storage_bytes`,
+/// either on the first version (which also stores v1 in `file_versions`) or on later
+/// versions (which grow the total by the head size increase).
+#[tokio::test]
+async fn adding_a_larger_file_version_respects_max_storage_bytes() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let op = operator(&ts, &ts.client).await;
+
+    // Seed v1 (20 bytes) -> v2 (10 bytes) so the file already has `file_versions` rows.
+    let v1: Value = upload(&op, &board.id, 20).await.created_json();
+    let file_id = v1["fileId"].as_str().expect("fileId").to_owned();
+    let v2: Value = upload(&op, &board.id, 10).await.created_json();
+    let v2_id = v2["fileId"].as_str().expect("fileId").to_owned();
+    op.post(
+        &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+        &json!({"baseVersion": 1, "fileId": v2_id}),
+    )
+    .await
+    .check_created();
+
+    // Upload a 20-byte candidate for v3 while storage is still open, then tighten the cap
+    // below the +10 byte head growth (`20 - 10`).
+    let v3: Value = upload(&op, &board.id, 20).await.created_json();
+    let v3_id = v3["fileId"].as_str().expect("fileId").to_owned();
+    let before: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    let base_bytes = before["usage"]["storageBytes"]
+        .as_u64()
+        .expect("storageBytes");
+    let tight_cap = base_bytes + 5;
+    grant(
+        &op,
+        &org_id,
+        &json!({"overrides": {"maxStorageBytes": tight_cap}, "reason": "tight cap for version add"}),
+    )
+    .await
+    .check_ok();
+
+    let refused = op
+        .post(
+            &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+            &json!({"baseVersion": 2, "fileId": v3_id}),
+        )
+        .await;
+    check_plan_limit(&refused, "max_storage_bytes");
+    let after_refusal: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    assert_eq!(after_refusal["usage"]["storageBytes"], json!(base_bytes));
+
+    // Grant exact room for the +10 byte net growth: add_file_version now succeeds at cap.
+    let exact_cap = base_bytes + 10;
+    grant(
+        &op,
+        &org_id,
+        &json!({"overrides": {"maxStorageBytes": exact_cap}, "reason": "exact room for version add"}),
+    )
+    .await
+    .check_ok();
+    op.post(
+        &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+        &json!({"baseVersion": 2, "fileId": v3_id}),
+    )
+    .await
+    .check_created();
+    let after_ok: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    assert_eq!(after_ok["usage"]["storageBytes"], json!(exact_cap));
+
+    ts.teardown().await;
+}
+
+/// Duplicating a card with an attachment (`pre_copy_files_to_container`) and duplicating
+/// a wiki page displaying a file (`copy_card_files_into` -> `copy_file`) both respect
+/// `max_storage_bytes`.
+#[tokio::test]
+async fn copying_cards_and_pages_with_files_respects_max_storage_bytes() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let op = operator(&ts, &ts.client).await;
+    let card: Value = op
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "With file"}),
+        )
+        .await
+        .created_json();
+    let card_id = card["id"].as_str().expect("card id");
+    let uploaded: Value = upload(&op, &board.id, 6).await.created_json();
+    let file_id = uploaded["fileId"].as_str().expect("fileId");
+    op.post(
+        &format!("{TEST_WS}/boards/{}/cards/{card_id}/attachments", board.id),
+        &json!({"fileId": file_id}),
+    )
+    .await
+    .check_created();
+
+    let wiki: Value = op
+        .post(&format!("{TEST_WS}/wikis"), &json!({"visibility": "open"}))
+        .await
+        .created_json();
+    let wiki_id = wiki["id"].as_str().expect("wiki id");
+    let page: Value = op
+        .post(
+            &format!("{TEST_WS}/wikis/{wiki_id}/pages"),
+            &json!({"parentId": "", "title": "Spec"}),
+        )
+        .await
+        .created_json();
+    let page_id = page["id"].as_str().expect("page id");
+    let page_file: Value = upload(&op, wiki_id, 6).await.created_json();
+    let page_file_id = page_file["fileId"].as_str().expect("page fileId");
+    op.patch(
+        &format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}"),
+        &json!({
+            "body": {"type": "doc", "content": [{"type": "file", "attrs": {"fileId": page_file_id}}]},
+            "readAt": page["updatedAt"],
+        }),
+    )
+    .await
+    .check_ok();
+
+    // 12 bytes stored across the board and wiki; cap at 15 so neither 6-byte copy fits.
+    grant(
+        &op,
+        &org_id,
+        &json!({"overrides": {"maxStorageBytes": 15}, "reason": "block file copies"}),
+    )
+    .await
+    .check_ok();
+
+    let card_dup = op
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards/{card_id}/duplicate", board.id),
+            &json!({}),
+        )
+        .await;
+    check_plan_limit(&card_dup, "max_storage_bytes");
+
+    // Repeated wiki page duplicates exercise `copy_file` directly and must never exceed 15 bytes.
+    for _ in 0..2 {
+        op.post(
+            &format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/duplicate"),
+            &json!({}),
+        )
+        .await
+        .check_created();
+    }
+    let usage: Value = op.get(&format!("/org/{org_id}/usage")).await.ok_json();
+    assert_eq!(usage["usage"]["storageBytes"], json!(12), "{usage}");
+
+    ts.teardown().await;
+}
+
+/// An upload opened under a higher `max_file_bytes` is refused at completion once the
+/// plan is lowered below `upload.size`, and its session is discarded.
+#[tokio::test]
+async fn completing_an_upload_enforces_the_current_file_size_limit() {
+    use base64::Engine as _;
+    use sha2::{Digest as _, Sha256};
+
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let op = operator(&ts, &ts.client).await;
+
+    let bytes = vec![b'z'; 20];
+    let opened: Value = open_upload(&op, &board.id, 20).await.created_json();
+    let upload_id = opened["uploadId"].as_str().expect("uploadId");
+    let digest = format!(
+        "sha-256=:{}:",
+        base64::engine::general_purpose::STANDARD.encode(Sha256::digest(&bytes))
+    );
+    Client::send(
+        op.request(
+            Method::PUT,
+            &format!("{TEST_WS}/uploads/{upload_id}/parts/1"),
+        )
+        .header("Content-Type", "application/octet-stream")
+        .header("Content-Digest", digest)
+        .body(bytes),
+    )
+    .await
+    .check_no_content();
+
+    grant(
+        &op,
+        &org_id,
+        &json!({"overrides": {"maxFileBytes": 10}, "reason": "lower max file size mid-upload"}),
+    )
+    .await
+    .check_ok();
+
+    let completed = op
+        .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
+        .await;
+    check_plan_limit(&completed, "max_file_bytes");
+    op.get(&format!("{TEST_WS}/uploads/{upload_id}"))
+        .await
+        .check_not_found();
+
+    ts.teardown().await;
+}
+
+/// An organization administrator who is not a member of an invite-only board still sees
+/// the `form_quota_reached` notification (without leaking the private card title), while
+/// an admin who can read the board sees the card and a demoted admin sees `subject: null`.
+#[tokio::test]
+async fn form_quota_notification_stays_visible_for_an_admin_outside_an_invite_only_board() {
+    let ts = Setup::local_mode()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let user2 = ts.client2.me().await;
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' \
+             WHERE org_id = '{org_id}' AND user_id = '{}'",
+            user2.id
+        ))
+        .await
+        .expect("user2 becomes an org admin");
+    set_plan(&ts, "form_submissions_per_month", "1").await;
+
+    // Private board owned only by user1: user2 administers the org but cannot read this board.
+    let board: fvoci_model::Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID, "visibility": "private", "title": "Secret Intake",
+                "cardProperties": [crate::board_forms::select("kind", &["bug", "idea"])],
+            }),
+        )
+        .await
+        .created_json();
+    let form: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards/{}/forms", board.id),
+            &json!({
+                "title": "Ask", "description": "",
+                "fields": [{"propertyId": "kind", "label": "", "helpText": "", "required": true}],
+                "thankYouMessage": "Thanks",
+            }),
+        )
+        .await
+        .created_json();
+    let address = format!("/forms/{}/submit", form["token"].as_str().expect("token"));
+    let card = json!({"title": "Secret submission", "note": "", "values": {"kind": "idea"}});
+    ts.anonymous().post(&address, &card).await.check_ok();
+
+    let admin1_notes: Vec<Value> = ts.client.get("/notifications").await.ok_json();
+    let note1 = admin1_notes
+        .iter()
+        .find(|n| n["subject"]["kind"] == "form_quota_reached")
+        .expect("user1 sees form_quota_reached");
+    assert_eq!(note1["subject"]["title"], json!("Secret submission"));
+    assert_ne!(note1["subject"]["blockId"].as_str().unwrap_or(""), "");
+
+    let admin2_notes: Vec<Value> = ts.client2.get("/notifications").await.ok_json();
+    let note2 = admin2_notes
+        .iter()
+        .find(|n| n["subject"]["kind"] == "form_quota_reached")
+        .expect("user2 still sees form_quota_reached despite private board");
+    assert_eq!(note2["subject"]["blockId"], json!(""));
+    assert_eq!(note2["subject"]["title"], json!(""));
+    assert_eq!(note2["subject"]["containerId"], json!(org_id));
+
+    // Demoting user2 hides the org-admin quota notice (`subject: null`).
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'member' \
+             WHERE org_id = '{org_id}' AND user_id = '{}'",
+            user2.id
+        ))
+        .await
+        .expect("user2 demoted");
+    let demoted_notes: Vec<Value> = ts.client2.get("/notifications").await.ok_json();
+    assert!(
+        demoted_notes.iter().all(|n| n["subject"].is_null()),
+        "{demoted_notes:?}"
     );
 
     ts.teardown().await;

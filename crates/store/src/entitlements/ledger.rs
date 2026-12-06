@@ -118,7 +118,8 @@ pub struct CountedUsage {
 
 impl Store {
     /// The members of the handle's organization, and the cards its forms took and the
-    /// messages its workspaces queued in `period`.
+    /// messages its workspaces queued in `period`. With the plans off, `org_usage` is not
+    /// read and the monthly counts are zero.
     ///
     /// # Errors
     ///
@@ -130,7 +131,10 @@ impl Store {
             let mut sql = scope.sql("SELECT COUNT(*) FROM organization_members WHERE org_id = ");
             sql.bind(Id(&org_id));
             let members = counted(scope.first(sql).await?.unwrap_or(0))?;
-            let (form_submissions, workspace_mail) = used_in(scope, &org_id, period).await?;
+            let (form_submissions, workspace_mail) = match scope.entitlement_mode() {
+                EntitlementMode::On => used_in(scope, &org_id, period).await?,
+                EntitlementMode::Off => (0, 0),
+            };
             Ok(CountedUsage {
                 members,
                 form_submissions,

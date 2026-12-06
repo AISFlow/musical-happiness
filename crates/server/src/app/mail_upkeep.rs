@@ -4,13 +4,14 @@
 use tokio_util::sync::CancellationToken;
 
 use super::App;
-use super::{due_reminders, privacy_notice};
+use super::{due_automations, due_reminders, privacy_notice};
 use crate::scheduler::RecurringTask;
 
-/// The server's mail jobs, each `None` where it does not run.
+/// The server's scheduled mail and deadline upkeep jobs, each `None` where it does not run.
 pub(crate) struct MailUpkeep {
     drain: Option<(CancellationToken, tokio::task::JoinHandle<()>)>,
     due_reminders: Option<RecurringTask>,
+    due_automations: Option<RecurringTask>,
     privacy_notices: Option<RecurringTask>,
 }
 
@@ -26,18 +27,22 @@ impl MailUpkeep {
                 tracing::error!(%error, "the drain of the outbox ended badly");
             }
         }
-        for task in [self.due_reminders, self.privacy_notices]
-            .into_iter()
-            .flatten()
+        for task in [
+            self.due_reminders,
+            self.due_automations,
+            self.privacy_notices,
+        ]
+        .into_iter()
+        .flatten()
         {
             task.cancel().await;
         }
     }
 }
 
-/// Starts the mail jobs the configuration asks for: on the server holding the lock,
-/// runs the full outbox drain when outbound mail is enabled, or periodic outbox
-/// retention pruning alone when mail is disabled so historical rows are still purged.
+/// Starts the scheduled mail and deadline jobs the configuration asks for: on the server
+/// holding the lock, runs the full outbox drain when outbound mail is enabled, or periodic
+/// outbox retention pruning alone when mail is disabled so historical rows are still purged.
 pub(crate) fn start(app: &App) -> MailUpkeep {
     let drain = app.server_fence().map(|fence| {
         let stop = CancellationToken::new();
@@ -58,6 +63,7 @@ pub(crate) fn start(app: &App) -> MailUpkeep {
     MailUpkeep {
         drain,
         due_reminders: due_reminders::start_upkeep(app),
+        due_automations: due_automations::start_upkeep(app),
         privacy_notices: privacy_notice::start_upkeep(app),
     }
 }

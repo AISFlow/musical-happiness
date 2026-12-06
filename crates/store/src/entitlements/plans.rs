@@ -124,6 +124,15 @@ impl Store {
     pub async fn grant_plan(&self, grant: &PlanGrant<'_>) -> Result<Option<OrgPlan>, StoreError> {
         self.transaction(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            if let Some(grantor_id) = grant.granted_by.filter(|id| !id.is_empty()) {
+                // Hold the grantor's account before `org_entitlements` (Users < OrgPlan) so
+                // the FK check on `granted_by` cannot deadlock with `issue_api_token`.
+                let mut sql = scope.sql("SELECT 1 FROM users WHERE id = ");
+                sql.bind(Id(grantor_id));
+                scope
+                    .hold(LockRank::Users, grantor_id, sql, RowLock::KeyShare)
+                    .await?;
+            }
             let Some(current) = read_plan_if_any(scope, &org_id, PlanRead::Held).await? else {
                 return Ok(None);
             };
