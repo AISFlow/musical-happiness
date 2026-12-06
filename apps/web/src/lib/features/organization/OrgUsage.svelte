@@ -252,7 +252,7 @@
       {m.org_usage_resets({ at: times.format(usage.resetsAt) })}
     </p>
 
-    {#if usage.eduVerifiedAt}
+    {#if usage.tier === 'edu' && usage.eduVerifiedAt}
       <p class="text-xs text-muted-foreground" data-testid="org-edu-verified">
         {m.org_edu_verified_at({ at: times.format(usage.eduVerifiedAt) })}
       </p>

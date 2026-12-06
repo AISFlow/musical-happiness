@@ -14,6 +14,7 @@ import AuditList from '$lib/components/audit/AuditList.svelte';
 import ConfirmEmailPage from '$lib/features/account/ConfirmEmailPage.svelte';
 import FormApp from '$lib/features/forms/FormApp.svelte';
 import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
+import OrgPage from '$lib/features/organization/OrgPage.svelte';
 import OrgPolicy from '$lib/features/organization/OrgPolicy.svelte';
 import OrgUsage from '$lib/features/organization/OrgUsage.svelte';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -115,6 +116,59 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     await fireEvent.click(screen.getByTestId('org-edu-submit'));
     expect(await screen.findByTestId('org-edu-sent')).toHaveTextContent(/Verification link sent/);
     expect(requestEdu).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows eduVerifiedAt only while the organization tier is edu', async () => {
+    const historicalTs = Date.UTC(2026, 10, 1);
+
+    // Downgraded to free with a historical eduVerifiedAt: hides EDU badge, shows form again.
+    render(OrgUsage, {
+      props: {
+        read: () => Promise.resolve({ ...SAMPLE_USAGE, tier: 'free', eduVerifiedAt: historicalTs }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Free');
+    });
+    expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    expect(screen.getByTestId('org-edu-form')).toBeInTheDocument();
+    cleanup();
+
+    // Upgraded to team with a historical eduVerifiedAt: hides EDU badge.
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'team',
+            entitlements: TEAM_ENTS,
+            canRequestEdu: false,
+            eduVerifiedAt: historicalTs,
+          }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Team');
+    });
+    expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    cleanup();
+
+    // Active edu tier with eduVerifiedAt: displays EDU verified timestamp.
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'edu',
+            canRequestEdu: false,
+            eduVerifiedAt: historicalTs,
+          }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    expect(await screen.findByTestId('org-edu-verified')).toBeInTheDocument();
   });
 });
 
@@ -222,11 +276,11 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
     );
   });
 
-  it('exports audit log and reports 403 plan_limit', async () => {
+  it('exports audit log and reports plan_limit outcome', async () => {
     const onExport = vi
-      .fn<() => Promise<void>>()
-      .mockRejectedValueOnce(new BackendError(403, { reason: 'plan_limit' }))
-      .mockResolvedValueOnce(undefined);
+      .fn<() => Promise<'ok' | 'plan_limit' | 'failed'>>()
+      .mockResolvedValueOnce('plan_limit')
+      .mockResolvedValueOnce('ok');
     render(AuditList, { props: { records: [], locale: 'en-US', onExport } });
     await fireEvent.click(screen.getByTestId('org-audit-export'));
     expect(await screen.findByTestId('org-audit-export-problem')).toHaveTextContent(
@@ -237,6 +291,75 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
       expect(screen.queryByTestId('org-audit-export-problem')).toBeNull();
     });
     expect(onExport).toHaveBeenCalledTimes(2);
+  });
+
+  it('gates AuditList export by canExportAuditLog and keeps export when reload fails', async () => {
+    const makeOrgApi = (usageData: OrgUsageData, failReload = false) => {
+      let recordReads = 0;
+      const org: Organization = {
+        id: 'o1',
+        name: 'Acme',
+        publicLinks: true,
+        allowCopyOut: true,
+        allowApiTokens: false,
+        hideFormBadge: false,
+        canHideFormBadge: usageData.entitlements.canHideFormBadge,
+        defaultWorkspaceId: 'w1',
+      };
+      const exportAudit = vi.fn(() =>
+        Promise.resolve({ bytes: new Blob(['{}\n']), name: 'audit-log-2026-12-06.jsonl' }),
+      );
+      const api = {
+        organization: () => Promise.resolve(org),
+        workspaces: () => Promise.resolve([]),
+        members: () => Promise.resolve([]),
+        records: () => {
+          recordReads += 1;
+          if (failReload && recordReads > 1) return Promise.reject(new BackendError(500));
+          return Promise.resolve([]);
+        },
+        oidcProvider: () => Promise.resolve(undefined),
+        usage: () => Promise.resolve(usageData),
+        exportAudit,
+      } as unknown as Organizations;
+      return { api, exportAudit };
+    };
+
+    // On FREE (`canExportAuditLog: false`), OrgPage hides the export button.
+    const freeAdmin = new OrgAdmin(makeOrgApi(SAMPLE_USAGE).api, 'o1');
+    await freeAdmin.load();
+    render(OrgPage, {
+      props: {
+        admin: freeAdmin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+    await screen.findByTestId('org-usage-tier');
+    expect(screen.queryByTestId('org-audit-export')).toBeNull();
+    cleanup();
+
+    // On TEAM (`canExportAuditLog: true`), OrgAdmin returns the download before reload,
+    // and reloadRecords() catches a reload failure without discarding the export.
+    const teamUsage: OrgUsageData = {
+      ...SAMPLE_USAGE,
+      tier: 'team',
+      entitlements: TEAM_ENTS,
+      canRequestEdu: false,
+    };
+    const { api: teamApi, exportAudit } = makeOrgApi(teamUsage, true);
+    const teamAdmin = new OrgAdmin(teamApi, 'o1');
+    await teamAdmin.load();
+    await teamAdmin.usage();
+    expect(teamAdmin.canExportAuditLog).toBe(true);
+    const downloaded = await teamAdmin.exportAudit();
+    expect(downloaded.name).toBe('audit-log-2026-12-06.jsonl');
+    expect(exportAudit).toHaveBeenCalledOnce();
+    expect(await teamAdmin.reloadRecords()).toBe(false);
+    expect(teamAdmin.status).toBe('ready');
   });
 });
 

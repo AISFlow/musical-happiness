@@ -17,8 +17,8 @@
     /** Omitted in the app: the reader's zone. A fixed zone is useful for examples. */
     timeZone?: string;
     testId?: string;
-    /** Present on the organization audit view: streams the audit log as JSON Lines. */
-    onExport?: () => Promise<void>;
+    /** Present when the organization's plan allows streaming the audit log as JSON Lines. */
+    onExport?: () => Promise<'ok' | 'plan_limit' | 'failed'>;
   }
 
   let { records, locale, timeZone, testId = 'audit-list', onExport }: Props = $props();
@@ -30,14 +30,11 @@
     exporting = true;
     exportProblem = '';
     try {
-      await onExport();
-    } catch (error) {
-      const planLimited =
-        typeof error === 'object' &&
-        error !== null &&
-        'reason' in error &&
-        error.reason === 'plan_limit';
-      exportProblem = planLimited ? m.audit_export_plan_limit() : m.audit_export_failed();
+      const outcome = await onExport();
+      if (outcome === 'plan_limit') exportProblem = m.audit_export_plan_limit();
+      else if (outcome === 'failed') exportProblem = m.audit_export_failed();
+    } catch {
+      exportProblem = m.audit_export_failed();
     } finally {
       exporting = false;
     }

@@ -33,6 +33,7 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { saveBlob } from '$lib/save.ts';
+  import { isBackendError } from '$lib/state/backend.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
@@ -115,6 +116,18 @@
   /** Sends the browser to sign in through the pending settings; it comes back to this page. */
   async function tryPending(): Promise<void> {
     location.assign(safeOidcAuthorizationUrl(await admin.startOidcTrial()));
+  }
+
+  /** Downloads the audit log, saves it immediately, then refreshes the audit list. */
+  async function exportAudit(): Promise<'ok' | 'plan_limit' | 'failed'> {
+    try {
+      const { bytes, name } = await admin.exportAudit();
+      saveBlob(bytes, name);
+      await admin.reloadRecords();
+      return 'ok';
+    } catch (error) {
+      return isBackendError(error) && error.reason === 'plan_limit' ? 'plan_limit' : 'failed';
+    }
   }
 
   // Each API token names its owner: looked up, not searched, among the organization's members.
@@ -350,10 +363,7 @@
         records={admin.records}
         {locale}
         testId="org-records"
-        onExport={async () => {
-          const { bytes, name } = await admin.exportAudit();
-          saveBlob(bytes, name);
-        }}
+        onExport={admin.canExportAuditLog ? exportAudit : undefined}
       />
     </section>
   {/if}

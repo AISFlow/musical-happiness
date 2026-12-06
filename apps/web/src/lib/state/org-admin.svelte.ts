@@ -94,6 +94,8 @@ export class OrgAdmin {
    * open it as any session does.
    */
   ssoRequired = $state(false);
+  /** Whether the organization's resolved plan permits audit-log export, as last read. */
+  canExportAuditLog = $state(false);
 
   readonly #shell: Shell | undefined;
 
@@ -299,18 +301,32 @@ export class OrgAdmin {
   }
 
   /**
-   * Downloads the organization's audit log as NDJSON and reloads the audit list so the
-   * resulting `org_audit_exported` record is immediately shown.
+   * Streams the organization's audit log as NDJSON and returns it directly so callers
+   * can save the download before running any follow-up reload.
    */
-  async exportAudit(): Promise<{ bytes: Blob; name: string }> {
-    const file = await this.#api.exportAudit(this.orgId);
-    await this.load();
-    return file;
+  exportAudit(): Promise<{ bytes: Blob; name: string }> {
+    return this.#api.exportAudit(this.orgId);
+  }
+
+  /**
+   * Reloads the organization audit records after an export so `org_audit_exported`
+   * appears, catching reload errors separately so a completed download is never lost.
+   */
+  async reloadRecords(): Promise<boolean> {
+    try {
+      this.records = await this.#api.records(this.orgId);
+      return true;
+    } catch (error) {
+      if (isSignedOut(error)) this.#shell?.report('load', error);
+      return false;
+    }
   }
 
   /** Its plan, and what it used of it. */
-  usage(): Promise<OrgUsage> {
-    return this.#api.usage(this.orgId);
+  async usage(): Promise<OrgUsage> {
+    const data = await this.#api.usage(this.orgId);
+    this.canExportAuditLog = data.entitlements.canExportAuditLog;
+    return data;
   }
 
   /** The personal API tokens of its members that reach its workspaces. */
