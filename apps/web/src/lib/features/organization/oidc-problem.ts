@@ -39,6 +39,12 @@ export function oidcProblem(error: unknown): string {
       return m.org_sso_enforced();
     case 'plan_limit':
       return m.org_sso_plan_limit();
+    case 'domain_claimed':
+      return m.org_sso_domain_claimed();
+    case 'domain_limit':
+      return m.org_sso_domain_limit();
+    case 'domain_verification_failed':
+      return m.org_sso_domain_verify_failed();
     case 'oidc_unavailable':
       return m.account_oidc_failed();
   }

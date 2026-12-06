@@ -472,19 +472,19 @@ impl Store {
                 crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
                 crate::card_events::forget_actor(scope, user_id).await?;
                 crate::webhook_outbox::forget_actor(scope, user_id).await?;
+                crate::oidc_domains::forget_actor(scope, user_id).await?;
                 crate::trips::forget_erased_traveler(scope, user_id).await?;
                 let counts = personal::delete_personal_rows(scope, user_id).await?;
                 personal::de_identify_notices(scope, user_id).await?;
                 let mut sql = scope.sql(
                     "UPDATE users SET username = '', email = '', email_verified_at = NULL, \
                      display_name = '', custom_name = '', first_name = '', last_name = '', \
-                     latin_first_name = '', latin_last_name = '', title = '', \
-                     credentials = '', name_shown = 'name', password_hash = '', \
-                     delete_after = NULL, terms_version = NULL, terms_accepted_at = NULL, \
-                     privacy_version = NULL, privacy_accepted_at = NULL, \
-                     age_confirmed_at = NULL, processing_suspended_at = NULL, \
-                     processing_suspended_reason = NULL, origin_org_name = NULL, \
-                     origin_at = NULL, is_admin = ",
+                     latin_first_name = '', latin_last_name = '', title = '', credentials = '', \
+                     name_shown = 'name', password_hash = '', delete_after = NULL, \
+                     terms_version = NULL, terms_accepted_at = NULL, privacy_version = NULL, \
+                     privacy_accepted_at = NULL, age_confirmed_at = NULL, \
+                     processing_suspended_at = NULL, processing_suspended_reason = NULL, \
+                     origin_org_name = NULL, origin_at = NULL, is_admin = ",
                 );
                 sql.bind(false)
                     .push_bind(", erased_at = ", Time(now))
@@ -576,8 +576,7 @@ async fn wait_for_who_comes_in(
     Ok(())
 }
 
-/// Puts an organization out of use at `now` and closes the ways into it: its provider
-/// is removed, with the sign-ins under way through it, and its links are revoked.
+/// Puts an organization out of use at `now`, closing its provider, domains, and links.
 async fn put_out_of_use(scope: &mut Scope<'_>, org_id: &str, now: i64) -> Result<(), StoreError> {
     let mut sql = scope.sql("UPDATE organizations SET deleted_at = ");
     sql.bind(Time(now))
@@ -587,6 +586,7 @@ async fn put_out_of_use(scope: &mut Scope<'_>, org_id: &str, now: i64) -> Result
     let mut sql = scope.sql("DELETE FROM oidc_providers WHERE org_id = ");
     sql.bind(Id(org_id));
     scope.execute(sql).await?;
+    crate::oidc_domains::delete_for_org(scope, org_id).await?;
     let mut sql = scope.sql("UPDATE invitations SET revoked_at = ");
     sql.bind(Time(now))
         .push_bind(" WHERE revoked_at IS NULL AND org_id = ", Id(org_id));

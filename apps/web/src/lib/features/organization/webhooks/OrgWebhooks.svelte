@@ -28,7 +28,7 @@
   import WebhookDeliveries from './WebhookDeliveries.svelte';
   import WebhookForm from './WebhookForm.svelte';
   import WebhookSecret from './WebhookSecret.svelte';
-  import { eventLabel, refusalOf } from './words.ts';
+  import { eventLabel, formatLabel, refusalOf } from './words.ts';
 
   interface Props {
     api: OrgWebhooks;
@@ -158,6 +158,7 @@
       url: value.url,
       description: value.description,
       events: value.events,
+      ...(value.payloadFormat === undefined ? {} : { payloadFormat: value.payloadFormat }),
     };
     const changed = await run(async () => {
       await api.change(orgId, endpoint.id, patch);
@@ -259,6 +260,10 @@
                 <span class="truncate text-sm">{endpoint.description}</span>
               {/if}
               <span class="text-xs text-muted-foreground">
+                <span data-testid="org-webhook-format-label">
+                  {formatLabel(endpoint.payloadFormat)}
+                </span>
+                ·
                 {endpoint.workspaceId
                   ? (workspaceNames.get(endpoint.workspaceId) ?? endpoint.workspaceId)
                   : m.org_webhooks_scope_org()} ·

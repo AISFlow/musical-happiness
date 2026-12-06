@@ -20,6 +20,7 @@ use serde::Deserialize;
 use super::{ApiResult, decode_json, json_response, no_content};
 
 mod privacy_notices;
+mod sso_domains;
 use crate::Peer;
 use crate::app::{App, Unrecorded};
 use crate::auth::now_millis;
@@ -57,6 +58,13 @@ pub(super) fn routes() -> Router<App> {
         .route(
             &format!("{}/admin/orgs/{{orgId}}/sso/release", super::PREFIX),
             post(handle_release_sso),
+        )
+        .route(
+            &format!(
+                "{}/admin/orgs/{{orgId}}/sso/domains/{{domainId}}/release",
+                super::PREFIX
+            ),
+            post(sso_domains::handle_release),
         )
         .route(
             &format!("{}/admin/search/reindex", super::PREFIX),
@@ -303,6 +311,8 @@ enum Command<'a> {
     /// Releasing an organization from taking no password: the organization, by
     /// identifier where the path held one.
     ReleaseSso(Option<&'a str>),
+    /// Releasing a claimed or verified SSO email domain of an organization.
+    ReleaseSsoDomain(Option<&'a str>),
     /// Comparing the file storage with the records: the whole server.
     ReconcileFiles,
     /// Making the search index again: the whole server.
@@ -321,6 +331,7 @@ impl<'a> Command<'a> {
             Self::VerifyEmail(_) => "verify_email",
             Self::EraseAccount(_) => "erase_account",
             Self::ReleaseSso(_) => "release_sso",
+            Self::ReleaseSsoDomain(_) => "release_sso_domain",
             Self::ReconcileFiles => "reconcile_files",
             Self::ReindexSearch => "reindex_search",
             Self::SendPrivacyNotices => "send_privacy_notices",
@@ -335,7 +346,9 @@ impl<'a> Command<'a> {
             | Self::MakeAdmin(user_id)
             | Self::VerifyEmail(user_id)
             | Self::EraseAccount(user_id) => (user_id.unwrap_or_default(), ""),
-            Self::ReleaseSso(org_id) => ("", org_id.unwrap_or_default()),
+            Self::ReleaseSso(org_id) | Self::ReleaseSsoDomain(org_id) => {
+                ("", org_id.unwrap_or_default())
+            }
             Self::ReconcileFiles | Self::ReindexSearch | Self::SendPrivacyNotices => ("", ""),
         }
     }

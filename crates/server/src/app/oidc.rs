@@ -14,7 +14,7 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use fvoci_model::{LoginOptions, Session, is_email_valid, new_id};
+use fvoci_model::{Session, is_email_valid, new_id};
 use fvoci_store::{
     Applied, FlowPurpose, Identity, LoginFlow, OidcAccount, OidcRefusal, PendingProvider,
     StoreError, StoredProvider, Tried,
@@ -196,33 +196,6 @@ impl App {
         self.settings()
             .server_url()
             .at(&format!("{CALLBACK_PATH}/{org_id}"))
-    }
-
-    /// What the login page shows: the organization `org_id`, or without one the only
-    /// organization of a server that holds one, and whether a registration is taken
-    /// without an invitation. Nothing of an organization is told to whoever does not
-    /// name it, but on a server that holds only it.
-    ///
-    /// # Errors
-    ///
-    /// Returns the store's error.
-    pub async fn login_options(&self, org_id: Option<&str>) -> Result<LoginOptions, AppError> {
-        let organization = match org_id {
-            Some(org_id) if fvoci_model::is_id(org_id) => {
-                self.store().login_organization(Some(org_id)).await?
-            }
-            Some(_) => None,
-            None if self.settings().takes_several_organizations() => None,
-            None => self.store().login_organization(None).await?,
-        };
-        let has_first_user = self.store().is_bootstrapped().await?;
-        Ok(LoginOptions {
-            organization,
-            registration_open: self.settings().takes_several_organizations() || !has_first_user,
-            organization_required: !has_first_user,
-            mail_enabled: self.config().mail_enabled(),
-            email_verification: self.verifies_email(),
-        })
     }
 
     /// Starts a sign-in through the provider of the organization `org_id`: stores what

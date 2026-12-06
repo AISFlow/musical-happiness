@@ -30,6 +30,14 @@ export function isOfAWorkspace(type: WebhookEventType): boolean {
   return !type.startsWith('member.');
 }
 
+export type WebhookPayloadFormat = 'fvoci' | 'slack' | 'discord';
+
+export const WEBHOOK_PAYLOAD_FORMATS: readonly WebhookPayloadFormat[] = [
+  'fvoci',
+  'slack',
+  'discord',
+];
+
 export interface WebhookEndpoint {
   id: string;
   /** Its one workspace; null for the whole organization. */
@@ -37,6 +45,7 @@ export interface WebhookEndpoint {
   url: string;
   description: string;
   events: WebhookEventType[];
+  payloadFormat: WebhookPayloadFormat;
   enabled: boolean;
   /** Why it is off: an administrator turned it off, or it kept failing. */
   disabledReason: 'manual' | 'failing' | null;
@@ -57,6 +66,7 @@ export interface NewWebhookEndpoint {
   url: string;
   description: string;
   events: WebhookEventType[];
+  payloadFormat?: WebhookPayloadFormat;
   workspaceId?: string;
 }
 
@@ -64,6 +74,7 @@ export interface WebhookEndpointPatch {
   url?: string;
   description?: string;
   events?: WebhookEventType[];
+  payloadFormat?: WebhookPayloadFormat;
   enabled?: boolean;
 }
 

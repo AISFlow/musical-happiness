@@ -161,6 +161,56 @@ test('an administrator configures SSO without exposing its secret or locking out
   }
 });
 
+test('an administrator claims a pending SSO email domain, views DNS TXT instructions, and removes it', async ({
+  page,
+  baseURL,
+}) => {
+  const api = await signedIn(baseURL ?? '', ADMIN);
+  const [workspace] = (await (
+    await api.get('/api/v1/users/me/workspaces')
+  ).json()) as Schemas['UserWorkspace'][];
+  const orgId = workspace?.orgId ?? '';
+  const domainsEndpoint = `/api/v1/org/${orgId}/oidc/domains`;
+  const label = uniqueName('sso-dom')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+  const domain = `${label}.example`;
+  try {
+    await page.goto('/');
+    await signInOnPage(page, ADMIN);
+    await page.goto(`/org/${orgId}`);
+    const section = page.getByTestId('org-sso');
+    await openSsoForm(section);
+    const domains = section.getByTestId('sso-domains');
+    await expect(domains).toBeVisible();
+
+    await domains.getByTestId('sso-domain-input').fill(domain);
+    await domains.getByTestId('sso-domain-add').click();
+
+    const item = domains.getByTestId('sso-domain-item').filter({ hasText: domain });
+    await expect(item).toBeVisible();
+    await expect(item).toHaveAttribute('data-verified', 'false');
+    await expect(item.getByTestId('sso-domain-status')).toHaveText('Pending verification');
+    await expect(item).toContainText(`_fvoci-sso.${domain}`);
+    await expect(item.getByTestId('sso-domain-token')).toHaveText(/^fvoci-sso-verify=\S+$/);
+    await expect(item.getByTestId('sso-domain-verify-dns')).toBeVisible();
+    await expect(item.getByTestId('sso-domain-verify-email')).toHaveCount(0);
+
+    await item.getByTestId('sso-domain-delete').click();
+    await expect(item).toHaveCount(0);
+    await expect(domains.getByTestId('sso-domains-notice')).toHaveText('Domain removed.');
+  } finally {
+    const listed = (await (
+      await api.get(domainsEndpoint)
+    ).json()) as Schemas['OrgVerifiedDomain'][];
+    for (const existing of listed.filter((one) => one.domain === domain)) {
+      await api.delete(`${domainsEndpoint}/${existing.id}`);
+    }
+    await api.dispose();
+  }
+});
+
 /** What the link of an invitation says of its organization's wall, as somebody with no session reads it. */
 async function expectLinkPreview(
   baseURL: string,

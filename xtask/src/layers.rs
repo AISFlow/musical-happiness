@@ -8,7 +8,10 @@
 //! Every use that breaks the rule fails the step; there is no list of uses let pass.
 
 pub(crate) mod scan;
+mod unlayered;
 pub(crate) mod walk;
+
+pub(crate) use unlayered::NO_LAYER;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -335,52 +338,6 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_model", "crates/model/src"),
     ("fvoci_analyzer", "crates/analyzer/src"),
     ("fvoci_pdf_text", "crates/pdf-text/src"),
-];
-
-/// The crates the code of [`CRATES`] depends on that are in no layer: any layer may
-/// name them. A dependency that is neither here nor claimed by a layer fails the step,
-/// so that taking one on is a decision about who may name it. (`reqwest` is here for
-/// its client; the HTTP types it hands on are claimed by the HTTP layer.)
-pub(crate) const NO_LAYER: &[&str] = &[
-    "anyhow",
-    "argon2",
-    "aws_lc_rs",
-    "base64",
-    "bytes",
-    "clap",
-    "flate2",
-    "form_urlencoded",
-    "futures_util",
-    "getrandom",
-    "jiff",
-    "libc",
-    "jsonwebtoken",
-    "landlock",
-    "md_5",
-    "object_store",
-    "percent_encoding",
-    "quick_xml",
-    "reqwest",
-    "rustix",
-    "rustls_webpki",
-    "seccompiler",
-    "serde",
-    "serde_json",
-    "sha2",
-    "sqlx",
-    "subtle",
-    "thiserror",
-    "tokio",
-    "tokio_rustls",
-    "tokio_util",
-    "tracing",
-    "tracing_subscriber",
-    "unicode_normalization",
-    "unicode_properties",
-    "unicode_segmentation",
-    "utoipa",
-    "uuid",
-    "zip",
 ];
 
 /// The crates of the language, which are in no layer.

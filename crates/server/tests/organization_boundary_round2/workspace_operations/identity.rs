@@ -40,7 +40,44 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer, fake: &FakePr
         "provider redirect names this organization"
     );
     sign_in(case, server, fake).await;
+    verified_domains(case, server).await;
     case.run("deleteOidcProvider", &[], json!({})).await;
+}
+
+/// Verified email domains round-trip inside this organization alone via DNS TXT verification.
+async fn verified_domains(case: &mut Case, server: &TestServer) {
+    server.app.enable_mock_dns_txt();
+    let domain = format!("{}.example", case.label);
+    let created = case
+        .run("createOrgVerifiedDomain", &[], json!({"domain": domain}))
+        .await
+        .value();
+    let domain_id = case.remember(&created, "id");
+    let txt_name = created["txtRecordName"]
+        .as_str()
+        .expect("txt record name")
+        .to_owned();
+    let txt_value = case.remember(&created, "verificationToken");
+    case.present("listOrgVerifiedDomains", &[], &domain).await;
+    server.app.set_dns_txt_records(&txt_name, vec![txt_value]);
+    let verified = case
+        .run(
+            "verifyOrgVerifiedDomain",
+            &[("domainId", &domain_id)],
+            json!({"method": "dns_txt"}),
+        )
+        .await
+        .value();
+    assert!(
+        verified["verifiedAt"].is_i64(),
+        "verified domain records timestamp"
+    );
+    case.run(
+        "deleteOrgVerifiedDomain",
+        &[("domainId", &domain_id)],
+        json!({}),
+    )
+    .await;
 }
 
 async fn sign_in(case: &mut Case, server: &TestServer, fake: &FakeProvider) {

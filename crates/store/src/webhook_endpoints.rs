@@ -15,7 +15,7 @@
 
 use fvoci_model::{
     NotificationKind, OrgRole, WEBHOOK_ENDPOINTS_PER_ORG, WebhookDisabledReason, WebhookEndpoint,
-    WebhookEventType,
+    WebhookEventType, WebhookPayloadFormat,
 };
 
 use crate::Store;
@@ -24,8 +24,9 @@ use crate::error::StoreError;
 use crate::org_admin;
 
 /// The columns of an endpoint as [`WebhookEndpoint::from_row`] reads them.
-pub(crate) const ENDPOINT_COLUMNS: &str = "id, workspace_id, url, description, events, enabled, \
-     disabled_reason, failures, created_by, created_at, updated_at, secret_rotated_at";
+pub(crate) const ENDPOINT_COLUMNS: &str = "id, workspace_id, url, description, events, \
+     payload_format, enabled, disabled_reason, failures, created_by, created_at, updated_at, \
+     secret_rotated_at";
 
 /// An endpoint to register.
 #[derive(Debug, Clone, Copy)]
@@ -40,6 +41,8 @@ pub struct NewEndpointRow<'a> {
     pub description: &'a str,
     /// What it hears of.
     pub events: &'a [WebhookEventType],
+    /// How deliveries to this endpoint are formatted.
+    pub payload_format: WebhookPayloadFormat,
     /// Its signing secret, sealed.
     pub secret_sealed: &'a str,
 }
@@ -53,6 +56,8 @@ pub struct EndpointChange<'a> {
     pub description: Option<&'a str>,
     /// What it hears of from now on.
     pub events: Option<&'a [WebhookEventType]>,
+    /// A new payload format preset.
+    pub payload_format: Option<WebhookPayloadFormat>,
     /// Turned on (forgetting its failures) or off.
     pub enabled: Option<bool>,
     /// A new sealed secret; the one it replaces signs beside it for a day.
@@ -78,25 +83,34 @@ impl FromRow for WebhookEndpoint {
                 reason: error.to_string(),
             }
         })?;
+        let payload_format = payload_format(&row.text(5)?)?;
         Ok(Self {
             id: row.id(0)?,
             workspace_id: row.opt_id(1)?,
             url: row.text(2)?,
             description: row.text(3)?,
             events,
-            enabled: row.bool(5)?,
+            payload_format,
+            enabled: row.bool(6)?,
             disabled_reason: row
-                .opt_text(6)?
+                .opt_text(7)?
                 .as_deref()
                 .map(disabled_reason)
                 .transpose()?,
-            failures: row.int(7)?,
-            created_by: row.opt_id(8)?,
-            created_at: row.time(9)?,
-            updated_at: row.time(10)?,
-            secret_rotated_at: row.time(11)?,
+            failures: row.int(8)?,
+            created_by: row.opt_id(9)?,
+            created_at: row.time(10)?,
+            updated_at: row.time(11)?,
+            secret_rotated_at: row.time(12)?,
         })
     }
+}
+
+pub(crate) fn payload_format(text: &str) -> Result<WebhookPayloadFormat, StoreError> {
+    text.parse().map_err(|_| StoreError::Corrupt {
+        column: "payload_format",
+        reason: format!("unknown payload format {text:?}"),
+    })
 }
 
 fn disabled_reason(text: &str) -> Result<WebhookDisabledReason, StoreError> {
@@ -171,7 +185,7 @@ impl Store {
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_endpoints (id, org_id, workspace_id, url, description, \
-                 events, secret_sealed, created_by, created_at, updated_at, \
+                 events, payload_format, secret_sealed, created_by, created_at, updated_at, \
                  secret_rotated_at) SELECT ",
             );
             sql.bind(Id(new.id))
@@ -179,6 +193,7 @@ impl Store {
                 .push_bind(", ", new.url)
                 .push_bind(", ", new.description)
                 .push_bind(", ", events_param(new.events)?)
+                .push_bind(", ", new.payload_format.as_str())
                 .push_bind(", ", new.secret_sealed)
                 .push_bind(", ", OptId(actor_id))
                 .push_bind(", ", Time(now))
@@ -230,6 +245,9 @@ impl Store {
             }
             if let Some(events) = change.events {
                 sql.push_bind(", events = ", events_param(events)?);
+            }
+            if let Some(format) = change.payload_format {
+                sql.push_bind(", payload_format = ", format.as_str());
             }
             if let Some(sealed) = change.secret_sealed {
                 sql.push(", previous_secret_sealed = secret_sealed")

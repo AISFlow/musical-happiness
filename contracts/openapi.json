@@ -5306,6 +5306,13 @@
         ],
         "type": "object"
       },
+      "DomainVerificationMethod": {
+        "description": "How an administrator proves control over a claimed email domain.",
+        "enum": [
+          "dns_txt"
+        ],
+        "type": "string"
+      },
       "DoneWhen": {
         "additionalProperties": false,
         "description": "Rule on a board defining when one of its cards counts as completed (`done`).",
@@ -8404,6 +8411,21 @@
         ],
         "type": "object"
       },
+      "NewOrgVerifiedDomain": {
+        "additionalProperties": false,
+        "description": "Request body to claim an email domain for an organization's OIDC SSO.",
+        "properties": {
+          "domain": {
+            "description": "Email domain to claim (such as `acme.example`).",
+            "maxLength": 253,
+            "type": "string"
+          }
+        },
+        "required": [
+          "domain"
+        ],
+        "type": "object"
+      },
       "NewOrganization": {
         "additionalProperties": false,
         "description": "A request of an account to start an organization.",
@@ -9242,6 +9264,10 @@
               "$ref": "#/components/schemas/WebhookEventType"
             },
             "type": "array"
+          },
+          "payloadFormat": {
+            "$ref": "#/components/schemas/WebhookPayloadFormat",
+            "description": "How deliveries to this endpoint are formatted (`fvoci` by default, `slack`, or `discord`)."
           },
           "url": {
             "description": "Where to post: `https`, at a public address, unless the server lets its webhooks\nreach private addresses.",
@@ -10539,6 +10565,49 @@
           "resetsAt",
           "tier",
           "usage"
+        ],
+        "type": "object"
+      },
+      "OrgVerifiedDomain": {
+        "description": "An email domain claimed by an organization for OIDC SSO routing.",
+        "properties": {
+          "createdAt": {
+            "description": "When the domain claim was added, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "domain": {
+            "description": "Normalized lowercase ASCII domain name (`acme.example`).",
+            "type": "string"
+          },
+          "id": {
+            "description": "The domain claim's identifier.",
+            "type": "string"
+          },
+          "txtRecordName": {
+            "description": "Full DNS TXT hostname where the token may be published (`_fvoci-sso.acme.example`).",
+            "type": "string"
+          },
+          "verificationToken": {
+            "description": "Verification token to publish in DNS TXT (`fvoci-sso-verify=…`).",
+            "type": "string"
+          },
+          "verifiedAt": {
+            "description": "When ownership was verified, in milliseconds since the Unix epoch; `null` while pending.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "createdAt",
+          "domain",
+          "id",
+          "txtRecordName",
+          "verificationToken",
+          "verifiedAt"
         ],
         "type": "object"
       },
@@ -12173,6 +12242,21 @@
             "reason": "sso_enforced",
             "title": "Provider held while no password is taken",
             "type": "/problems/sso-enforced"
+          },
+          {
+            "reason": "domain_claimed",
+            "title": "Domain already claimed",
+            "type": "/problems/domain-claimed"
+          },
+          {
+            "reason": "domain_limit",
+            "title": "Too many domains",
+            "type": "/problems/domain-limit"
+          },
+          {
+            "reason": "domain_verification_failed",
+            "title": "Domain verification failed",
+            "type": "/problems/domain-verification-failed"
           },
           {
             "reason": "token_forbidden_endpoint",
@@ -18549,6 +18633,17 @@
         ],
         "type": "object"
       },
+      "VerifyOrgDomainRequest": {
+        "additionalProperties": false,
+        "description": "Request body to verify a claimed email domain.",
+        "properties": {
+          "method": {
+            "$ref": "#/components/schemas/DomainVerificationMethod",
+            "description": "Verification proof method (`dns_txt`)."
+          }
+        },
+        "type": "object"
+      },
       "ViewType": {
         "description": "Layout kind of a board view.",
         "enum": [
@@ -18788,6 +18883,10 @@
             "description": "Its identifier.",
             "type": "string"
           },
+          "payloadFormat": {
+            "$ref": "#/components/schemas/WebhookPayloadFormat",
+            "description": "How deliveries to this endpoint are formatted (`fvoci`, `slack`, or `discord`)."
+          },
           "secretRotatedAt": {
             "description": "When its secret was made: at registration, and at each rotation.",
             "format": "int64",
@@ -18819,6 +18918,7 @@
           "events",
           "failures",
           "id",
+          "payloadFormat",
           "secretRotatedAt",
           "updatedAt",
           "url",
@@ -18845,6 +18945,10 @@
               "$ref": "#/components/schemas/WebhookEventType"
             },
             "type": "array"
+          },
+          "payloadFormat": {
+            "$ref": "#/components/schemas/WebhookPayloadFormat",
+            "description": "A new payload format preset (`fvoci`, `slack`, or `discord`)."
           },
           "url": {
             "description": "A new address.",
@@ -19125,6 +19229,15 @@
             "type": "object"
           }
         ]
+      },
+      "WebhookPayloadFormat": {
+        "description": "How a webhook endpoint formats each delivered event's HTTP JSON body.\n\nEvery format carries only event identifiers and metadata — never card titles, bodies,\ncomment text, or member email addresses — and is signed identically with\n`fvoci-signature` (HMAC-SHA256) and `fvoci-event-id`.",
+        "enum": [
+          "fvoci",
+          "slack",
+          "discord"
+        ],
+        "type": "string"
       },
       "WebhookTest": {
         "additionalProperties": true,
@@ -20614,13 +20727,22 @@
     },
     "/api/v1/login-options": {
       "get": {
-        "description": "The organization the login page is for, and whether people sign in through its\nprovider: the one `org` names, or without it the only organization of a server that\nholds one. Its identifier, its name and whether it has a provider that is on, and\nnothing else. An identifier that names no organization in use answers as none\n(`organization` is `null`), and so does a server that takes in several\norganizations when none is named.\n\n`registrationOpen` says whether `register` takes somebody without an invitation:\nalways on a server where everybody starts an organization of their own, and until the first\nuser registered on a server that holds one organization. `emailVerification` says\nwhether a registration waits for the link mailed to its address\n(`completeEmailVerification`) before there is an account.",
+        "description": "The organization the login page is for, and whether people sign in through its\nprovider: the one `org` names, or without `org` the organization that holds a\nverified SSO claim on `email`'s domain with an enabled provider, or without either\nthe only organization of a server that holds one. Its identifier, its name and\nwhether it has a provider that is on, and nothing else. An identifier that names no\norganization in use, an email whose domain has no verified SSO claim or enabled\nprovider, and a server that takes in several organizations when neither is named all\nanswer as none (`organization` is `null`).\n\n`registrationOpen` says whether `register` takes somebody without an invitation:\nalways on a server where everybody starts an organization of their own, and until\nthe first user registered on a server that holds one organization.\n`emailVerification` says whether a registration waits for the link mailed to its\naddress (`completeEmailVerification`) before there is an account.",
         "operationId": "getLoginOptions",
         "parameters": [
           {
             "description": "The identifier of the organization the login page is for. A user's own space has no login page: its identifier is that of no organization here.",
             "in": "query",
             "name": "org",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "An email address or domain used to discover an organization with a verified SSO domain claim and an enabled OIDC provider when `org` is omitted.",
+            "in": "query",
+            "name": "email",
             "required": false,
             "schema": {
               "type": "string"
@@ -23008,6 +23130,209 @@
           }
         },
         "summary": "Set the provider of an organization",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/oidc/domains": {
+      "get": {
+        "description": "Listed oldest first. Each pending claim includes the DNS TXT record name and token\nrequired to prove domain ownership.",
+        "operationId": "listOrgVerifiedDomains",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrgVerifiedDomain"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The organization's claimed SSO domains."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Verified and pending SSO email domains of an organization",
+        "tags": [
+          "auth"
+        ]
+      },
+      "post": {
+        "description": "Creates a pending domain claim with a unique DNS TXT verification token. Requires\nthe organization's plan to include enterprise SSO (`can_require_sso`, 403\n`plan_limit` otherwise). Returns 409 `domain_claimed` if this organization already\nclaimed the domain or another organization already holds a verified claim on it,\nand 409 `domain_limit` when the organization reaches 20 claimed domains.",
+        "operationId": "createOrgVerifiedDomain",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOrgVerifiedDomain"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgVerifiedDomain"
+                }
+              }
+            },
+            "description": "The pending domain claim."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Claim an email domain for organization SSO",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/oidc/domains/{domainId}": {
+      "delete": {
+        "operationId": "deleteOrgVerifiedDomain",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization.",
+            "in": "path",
+            "name": "domainId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The domain claim was removed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Remove a claimed or verified SSO email domain",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/oidc/domains/{domainId}/verify": {
+      "post": {
+        "description": "Proves ownership by checking DNS TXT records on `_fvoci-sso.<domain>` (or\n`<domain>`) for `verificationToken` (`dns_txt`). Requires `can_require_sso` (403\n`plan_limit` otherwise). Returns 409 `domain_verification_failed` if proof fails,\nor 409 `domain_claimed` if another organization verified the domain first.",
+        "operationId": "verifyOrgVerifiedDomain",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization.",
+            "in": "path",
+            "name": "domainId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOrgDomainRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgVerifiedDomain"
+                }
+              }
+            },
+            "description": "The verified domain."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Verify ownership of a claimed SSO email domain",
         "tags": [
           "auth"
         ]
