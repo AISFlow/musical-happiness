@@ -27,7 +27,8 @@ pub const WEBHOOK_DESCRIPTION_MAX_CHARS: usize = 500;
 pub const WEBHOOK_SECRET_PREFIX: &str = "whsec_";
 
 /// The header of a delivery that signs it: `t=<unix seconds>,v1=<hex HMAC-SHA256>` of
-/// `t`, a full stop, and the body, keyed by the endpoint's secret.
+/// `t`, a full stop, and the body, keyed by the endpoint's secret; for a day after a
+/// rotation, a second `v1` keyed by the secret it replaced.
 pub const WEBHOOK_SIGNATURE_HEADER: &str = "fvoci-signature";
 
 /// The header of a delivery that names its event: the same in every attempt.
@@ -177,7 +178,7 @@ pub struct WebhookEndpoint {
 
 /// An endpoint with its signing secret: the one answer that shows the secret, to its
 /// registration and to the rotation of its secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IssuedWebhookEndpoint {
     /// The endpoint.
@@ -185,6 +186,15 @@ pub struct IssuedWebhookEndpoint {
     /// The secret its deliveries are signed with (`whsec_…`): shown this once. The
     /// receiver keys HMAC-SHA256 by this text, whole.
     pub secret: String,
+}
+
+impl std::fmt::Debug for IssuedWebhookEndpoint {
+    /// Leaves out the secret: the endpoint tells which it is.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedWebhookEndpoint")
+            .field("endpoint", &self.endpoint)
+            .finish_non_exhaustive()
+    }
 }
 
 /// An endpoint to register.
@@ -278,14 +288,19 @@ impl WebhookEndpointPatch {
     }
 }
 
-/// Refuses an address that is empty, too long, or not `http` or `https`: what the
-/// server allows of it beyond that (`https` alone, public hosts alone) it checks itself.
+/// Refuses an address that is empty, too long, or not `http` or `https` (a scheme in
+/// either case, as a URL's is): what the server allows of it beyond that (`https`
+/// alone, public hosts alone) it checks itself.
 fn check_url(url: &str, refused: &mut Refusals) {
+    let has_scheme = |scheme: &str| {
+        url.get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+    };
     let reason = if url.trim().is_empty() {
         Some(RefusalReason::Required)
     } else if url.chars().count() > WEBHOOK_URL_MAX_CHARS {
         Some(RefusalReason::TooLong)
-    } else if !(url.starts_with("https://") || url.starts_with("http://"))
+    } else if !(has_scheme("https://") || has_scheme("http://"))
         || url.chars().any(char::is_whitespace)
     {
         Some(RefusalReason::InvalidFormat)
@@ -398,6 +413,44 @@ mod tests {
         assert_eq!(new.workspace_id, None);
         let body = r#"{"url": "https://hooks.example/x", "events": [], "workspaceId": null}"#;
         assert!(serde_json::from_str::<NewWebhookEndpoint>(body).is_err());
+    }
+
+    #[test]
+    fn an_issued_endpoint_does_not_print_its_secret() {
+        let issued = IssuedWebhookEndpoint {
+            endpoint: WebhookEndpoint {
+                id: "e".to_owned(),
+                workspace_id: None,
+                url: "https://hooks.example/x".to_owned(),
+                description: String::new(),
+                events: vec![WebhookEventType::CardCreated],
+                enabled: true,
+                disabled_reason: None,
+                failures: 0,
+                created_by: None,
+                created_at: 1,
+                updated_at: 1,
+                secret_rotated_at: 1,
+            },
+            secret: "whsec_not_for_logs".to_owned(),
+        };
+        let printed = format!("{issued:?}");
+        assert!(!printed.contains("whsec_not_for_logs"), "{printed}");
+        assert!(printed.contains("hooks.example"), "{printed}");
+    }
+
+    #[test]
+    fn a_scheme_is_read_in_either_case() {
+        let new = |url: &str| NewWebhookEndpoint {
+            url: url.to_owned(),
+            description: String::new(),
+            events: vec![WebhookEventType::CardCreated],
+            workspace_id: None,
+        };
+        assert!(new("HTTPS://hooks.example/x").validate().is_ok());
+        assert!(new("Http://hooks.example/x").validate().is_ok());
+        assert!(new("ftp://hooks.example/x").validate().is_err());
+        assert!(new("https:/hooks.example/x").validate().is_err());
     }
 
     #[test]
