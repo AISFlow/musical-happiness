@@ -4,10 +4,12 @@
 //! resolved in one place into `Entitlements` within the server's limits. Code that asks
 //! which tier an organization is on, to decide what it may do, puts a plan back into the
 //! code, where nobody who changes the data sees it. The guard refuses a variant of the
-//! tier (`Tier::Team`) in an expression, a pattern or a macro, and an import of the
-//! variants, in the production Rust of every crate but the plans' own modules
-//! (`crates/{model,store}/src/entitlements*`). The tier as a value (`Tier::as_str`, a
-//! field of the type `Tier`) passes: only naming one tier is refused.
+//! tier (`Tier::Team`, `<Tier>::Team`) in an expression, a pattern or a macro, and an
+//! import of the variants, in the production Rust of every crate but the plans' own
+//! modules (`crates/{model,store}/src/entitlements*`), by the type's name or any other
+//! the workspace gives it (`use … as`, `type … =`). The tier as a value (`Tier::as_str`,
+//! a field of the type `Tier`) passes, and so does the word of one (`"team"`): only the
+//! types tell it from any other word, and the guard reads syntax.
 
 use std::collections::BTreeSet;
 
@@ -43,12 +45,16 @@ const PLANS: [&str; 2] = [
 ///
 /// Fails if a source cannot be read.
 pub(crate) fn places(workspace: &Workspace) -> Result<Found> {
-    let sources: Vec<&Source> = workspace
-        .rust()?
-        .iter()
+    let every: Vec<&Source> = workspace.rust()?.iter().collect();
+    let names = tier_names(&every);
+    let sources: Vec<&Source> = every
+        .into_iter()
         .filter(|source| !is_plans(&source.file))
         .collect();
-    let places = sources.iter().flat_map(|source| find(source)).collect();
+    let places = sources
+        .iter()
+        .flat_map(|source| find(source, &names))
+        .collect();
     Ok((format!("{} sources", sources.len()), places))
 }
 
@@ -59,10 +65,10 @@ fn is_plans(file: &str) -> bool {
     })
 }
 
-/// The places of a source that name a tier.
-pub(crate) fn find(source: &Source) -> Vec<Place> {
+/// The places of a source that name a tier, by any of `names`.
+pub(crate) fn find(source: &Source, names: &BTreeSet<String>) -> Vec<Place> {
     let mut finder = Finder {
-        names: tier_names(&source.syntax),
+        names,
         lines: BTreeSet::new(),
     };
     finder.visit_file(&source.syntax);
@@ -73,30 +79,63 @@ pub(crate) fn find(source: &Source) -> Vec<Place> {
         .collect()
 }
 
-/// The names the file gives the type `Tier`: its own, and what `use … Tier as …` renames
-/// it to.
-fn tier_names(file: &syn::File) -> BTreeSet<String> {
+/// The names the sources give the type `Tier`: its own, what `use … Tier as …` and
+/// `use … Tier::{self as …}` rename it to, and `type … = …Tier;`, in any of them.
+fn tier_names(sources: &[&Source]) -> BTreeSet<String> {
     struct Renames(BTreeSet<String>);
+    impl Renames {
+        /// The renames of `self` under `use … Tier::`.
+        fn selves(&mut self, tree: &syn::UseTree) {
+            match tree {
+                syn::UseTree::Rename(rename) if rename.ident == "self" => {
+                    self.0.insert(rename.rename.to_string());
+                }
+                syn::UseTree::Group(group) => group.items.iter().for_each(|tree| self.selves(tree)),
+                _ => {}
+            }
+        }
+    }
     impl<'ast> Visit<'ast> for Renames {
         fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
             if rename.ident == "Tier" {
                 self.0.insert(rename.rename.to_string());
             }
         }
+
+        fn visit_use_path(&mut self, path: &'ast syn::UsePath) {
+            if path.ident == "Tier" {
+                self.selves(&path.tree);
+            }
+            visit::visit_use_path(self, path);
+        }
+
+        fn visit_item_type(&mut self, alias: &'ast syn::ItemType) {
+            if let syn::Type::Path(aliased) = &*alias.ty
+                && aliased
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|last| last.ident == "Tier")
+            {
+                self.0.insert(alias.ident.to_string());
+            }
+        }
     }
     let mut renames = Renames(BTreeSet::from(["Tier".to_owned()]));
-    renames.visit_file(file);
+    for source in sources {
+        renames.visit_file(&source.syntax);
+    }
     renames.0
 }
 
-struct Finder {
-    /// The names of the type `Tier` in the file.
-    names: BTreeSet<String>,
+struct Finder<'names> {
+    /// The names of the type `Tier`.
+    names: &'names BTreeSet<String>,
     /// The lines where a tier is named.
     lines: BTreeSet<usize>,
 }
 
-impl Finder {
+impl Finder<'_> {
     fn is_tier(&self, ident: &impl ToString) -> bool {
         self.names.contains(&ident.to_string())
     }
@@ -127,11 +166,25 @@ impl Finder {
         }
     }
 
-    /// An import through the type `Tier`: of its variants.
+    /// An import through the type `Tier` of its variants (`Tier::Team`, `Tier::*`); not of
+    /// the type alone (`Tier::{self}`).
     fn use_tree(&mut self, tree: &syn::UseTree) {
+        fn names_a_variant(tree: &syn::UseTree) -> bool {
+            match tree {
+                syn::UseTree::Name(name) => VARIANTS.iter().any(|variant| name.ident == variant),
+                syn::UseTree::Rename(rename) => {
+                    VARIANTS.iter().any(|variant| rename.ident == variant)
+                }
+                syn::UseTree::Glob(_) => true,
+                syn::UseTree::Group(group) => group.items.iter().any(names_a_variant),
+                syn::UseTree::Path(_) => false,
+            }
+        }
         match tree {
             syn::UseTree::Path(path) if self.is_tier(&path.ident) => {
-                self.lines.insert(path.span().start().line);
+                if names_a_variant(&path.tree) {
+                    self.lines.insert(path.span().start().line);
+                }
             }
             syn::UseTree::Path(path) => self.use_tree(&path.tree),
             syn::UseTree::Group(group) => {
@@ -144,7 +197,7 @@ impl Finder {
     }
 }
 
-impl<'ast> Visit<'ast> for Finder {
+impl<'ast> Visit<'ast> for Finder<'_> {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<&syn::PathSegment> = path.segments.iter().collect();
         for pair in segments.windows(2) {
@@ -153,6 +206,23 @@ impl<'ast> Visit<'ast> for Finder {
             }
         }
         visit::visit_path(self, path);
+    }
+
+    /// `<Tier>::Team`: a variant through the type as a qualified self.
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        if let Some(qself) = &path.qself
+            && let syn::Type::Path(of) = &*qself.ty
+            && of
+                .path
+                .segments
+                .last()
+                .is_some_and(|last| self.is_tier(&last.ident))
+            && let Some(variant) = path.path.segments.iter().nth(qself.position)
+            && VARIANTS.iter().any(|name| variant.ident == name)
+        {
+            self.lines.insert(variant.ident.span().start().line);
+        }
+        visit::visit_expr_path(self, path);
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
@@ -169,11 +239,18 @@ impl<'ast> Visit<'ast> for Finder {
 mod tests {
     use super::*;
 
-    fn found(text: &str) -> Vec<usize> {
+    fn probe(file: &str, text: &str) -> Source {
         let module = vec!["fvoci_server".to_owned(), "probe".to_owned()];
-        let source = Source::parse("crates/server/src/probe.rs", module, text.to_owned())
-            .expect("the probe parses");
-        find(&source).iter().map(|place| place.line).collect()
+        Source::parse(file, module, text.to_owned()).expect("the probe parses")
+    }
+
+    fn found(text: &str) -> Vec<usize> {
+        let source = probe("crates/server/src/probe.rs", text);
+        let names = tier_names(&[&source]);
+        find(&source, &names)
+            .iter()
+            .map(|place| place.line)
+            .collect()
     }
 
     #[test]
@@ -191,8 +268,62 @@ mod tests {
     }
 
     #[test]
+    fn a_tier_through_an_alias_or_a_qualified_self_is_found() {
+        let text = "type Paid = fvoci_model::Tier;\n\
+                    use fvoci_model::Tier::{self as Level};\n\
+                    fn a(tier: Paid) -> bool { tier == Paid::Team }\n\
+                    fn b(tier: Tier) -> bool { tier == <Tier>::Enterprise }\n\
+                    fn c(tier: Tier) -> bool { match tier { <Tier>::Free => true, _ => false } }\n\
+                    fn d(tier: Level) -> bool { tier == Level::Edu }\n\
+                    use fvoci_model::Tier::*;\n";
+        assert_eq!(found(text), [3, 4, 5, 6, 7]);
+    }
+
+    /// A rename made in one file and used in another is the type's name in both.
+    #[test]
+    fn a_rename_of_another_file_is_found() {
+        let renaming = probe(
+            "crates/server/src/renames.rs",
+            "pub use fvoci_model::Tier as PlanTier;\n",
+        );
+        let using = probe(
+            "crates/server/src/probe.rs",
+            "use crate::renames::PlanTier;\n\
+             fn a(tier: PlanTier) -> bool { tier == PlanTier::Team }\n",
+        );
+        let names = tier_names(&[&renaming, &using]);
+        let lines: Vec<usize> = find(&using, &names)
+            .iter()
+            .map(|place| place.line)
+            .collect();
+        assert_eq!(lines, [2]);
+    }
+
+    /// The variants the guard knows are the type's, read from where it is declared.
+    #[test]
+    fn the_variants_are_those_of_the_type() {
+        let file = crate::workspace_root().join("crates/model/src/entitlements.rs");
+        let text = std::fs::read_to_string(file).expect("the plans' module is readable");
+        let syntax = syn::parse_file(&text).expect("it parses");
+        let declared: Vec<String> = syntax
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Enum(declared) if declared.ident == "Tier" => Some(declared),
+                _ => None,
+            })
+            .expect("`enum Tier` is declared there")
+            .variants
+            .iter()
+            .map(|variant| variant.ident.to_string())
+            .collect();
+        assert_eq!(declared, VARIANTS);
+    }
+
+    #[test]
     fn the_tier_as_a_value_passes() {
         let text = "use fvoci_model::{Tier, OrgUsage};\n\
+                    use fvoci_model::Tier::{self};\n\
                     struct View { tier: Tier }\n\
                     fn a(tier: Option<Tier>) -> Option<&'static str> { tier.map(Tier::as_str) }\n\
                     fn b(usage: &OrgUsage) -> String { format!(\"{}\", usage.tier) }\n";
