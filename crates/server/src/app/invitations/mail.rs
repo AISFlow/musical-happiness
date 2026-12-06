@@ -214,15 +214,24 @@ impl App {
         };
         // Read before anything is made for this recipient: nothing that is left behind
         // by a failure here needs revoking.
-        let names = self.names_of_invitation(&invitation, sender).await?;
+        let names = match self.names_of_invitation(&invitation, sender).await {
+            Ok(names) => names,
+            Err(error) if error.is_refusal() => return Ok(Written::Withdrawn),
+            Err(error) => return Err(error),
+        };
         let language = self
             .invitation_language(&mail.recipient, sender, &fields)
             .await?;
         let (token, guest) = match (invitation.role, &fields.member_link) {
             (WorkspaceRole::Guest, _) => {
-                let link = self
+                let link = match self
                     .guest_link_like(&invitation, sender, &mail.recipient)
-                    .await?;
+                    .await
+                {
+                    Ok(link) => link,
+                    Err(error) if error.is_refusal() => return Ok(Written::Withdrawn),
+                    Err(error) => return Err(error),
+                };
                 let token = link
                     .token
                     .ok_or_else(|| AppError::internal("a new link without its token"))?;

@@ -60,6 +60,7 @@ impl Store {
                 return Ok(false);
             }
             discard_of_user(scope, user_id).await?;
+            mail_outbox::withdraw_of_user(scope, user_id, &[MailKind::EmailChange]).await?;
             let mut sql = scope.sql(
                 "INSERT INTO email_changes (user_id, new_email, created_at, expires_at) VALUES (",
             );
@@ -96,15 +97,20 @@ impl Store {
         .await
     }
 
-    /// Ends what the account waits for: its link confirms nothing any more. Says
-    /// whether it waited for anything.
+    /// Ends what the account waits for: its link confirms nothing any more, and any
+    /// open `email_change` outbox rows for the account are withdrawn in the same
+    /// transaction. Says whether it waited for anything.
     ///
     /// # Errors
     ///
     /// Returns the database error.
     pub async fn cancel_email_change(&self, user_id: &str) -> Result<bool, StoreError> {
-        self.with_write_conn(async |scope| discard_of_user(scope, user_id).await)
-            .await
+        self.transaction(async |scope| {
+            let cancelled = discard_of_user(scope, user_id).await?;
+            mail_outbox::withdraw_of_user(scope, user_id, &[MailKind::EmailChange]).await?;
+            Ok(cancelled)
+        })
+        .await
     }
 
     /// Whether an account other than `asking`, deleted or not, a registration that has

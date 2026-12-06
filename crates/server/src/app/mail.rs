@@ -308,6 +308,12 @@ impl Mailer {
         )
     }
 
+    /// Gives `email` back the confirmation message last counted for it: its
+    /// registration was not stored after all.
+    pub(super) fn give_back_verification(&self, email: &str) {
+        self.verification_quota.give_back(&email.to_lowercase());
+    }
+
     /// Counts one link the account `user_id` asks for in the account's hour, whatever
     /// becomes of it: mailed, left out because the address is somebody's, or dropped
     /// for the address's own hour. So what the account is mailed afterwards tells

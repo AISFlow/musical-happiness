@@ -13,9 +13,10 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
+use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::email_revert::moved;
 use crate::fake_smtp::{FakeSmtp, Received};
+use crate::metrics::{sample, scrape};
 use crate::oidc::secret_key;
 
 /// The outbox as `kind recipient outcome last_error attempts`, oldest first.
@@ -477,6 +478,112 @@ async fn a_resend_for_no_registration_takes_its_turn_of_the_pace() {
         asked.elapsed() >= Duration::from_millis(950),
         "the reset waited for the resend's turn: {:?}",
         asked.elapsed()
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// A message whose outcome was already written in the database while an attempt was
+/// mid-flight (such as a password change withdrawing a reset) does not increment
+/// `fvoci_mail_outcomes_total` when `finish_mail` writes nothing.
+#[tokio::test]
+async fn a_message_withdrawn_while_sending_is_not_counted_as_an_outcome() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .metrics_at("127.0.0.1:0")
+        .start()
+        .await
+        .init_basic()
+        .await;
+    smtp.hold("user1@sample.com");
+    smtp.reject_next(1);
+    reset(&th, "user1@sample.com").await;
+    smtp.attempted(1).await;
+
+    th.client
+        .post(
+            "/users/me/password",
+            &json!({"oldPassword": PASSWORD, "newPassword": "Changed-pass-1!"}),
+        )
+        .await
+        .check_no_content();
+    assert_eq!(
+        settled(&th, 1).await,
+        ["password_reset user1@sample.com withdrawn - 1"]
+    );
+    smtp.release();
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+
+    let body = scrape(&th).await;
+    for outcome in ["refused", "withdrawn", "sent", "given_up"] {
+        assert_eq!(
+            sample(
+                &body,
+                "fvoci_mail_outcomes_total",
+                &[("kind", "password_reset"), ("outcome", outcome)]
+            ),
+            Some(0.0),
+            "outcome {outcome} must not be counted when finish_mail wrote nothing: {body}"
+        );
+    }
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// A recovery message that hits its 15-minute deadline while waiting for an open pace
+/// preserves its prior `last_error` instead of overwriting it with `way_closed`.
+#[tokio::test]
+async fn a_recovery_message_timing_out_on_an_open_pace_preserves_last_error() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let mut settings = smtp.settings();
+    settings.mail_per_second = 1;
+    let th = Setup::native()
+        .smtp(settings)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // Consume the pace turn so the next turn is ~1s away while the way stays open.
+    reset(&th, "user2@sample.com").await;
+    smtp.received(1).await;
+
+    let user1 = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let now = fvoci_server::auth::now_millis();
+    let created = now - 15 * 60_000 + 350;
+    let due = now - 5_000;
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
+             not_before, attempts, last_error) VALUES ('{}', 'password_reset', 0, '{}', '{}', \
+             '{{\"language\":\"en\"}}', {created}, {due}, 1, 'deferred')",
+            new_id(),
+            user1.email,
+            user1.id,
+            created = time_sql(created),
+            due = time_sql(due),
+        ))
+        .await
+        .expect("seeded near-deadline recovery retry");
+
+    // Wake the drain; user1's older row is claimed first and hits its deadline in `pace.turn`.
+    reset(&th, "user2@sample.com").await;
+    let rows = settled(&th, 3).await;
+    assert!(
+        rows.iter()
+            .any(|row| row == "password_reset user1@sample.com given_up deferred 2"),
+        "open pace timeout must preserve last_error 'deferred': {rows:?}"
+    );
+    assert_eq!(
+        smtp.received(2).await.len(),
+        2,
+        "the way stayed open and delivered user2's second reset"
     );
     th.teardown().await;
     smtp.stop().await;

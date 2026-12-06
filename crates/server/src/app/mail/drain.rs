@@ -17,9 +17,11 @@
 //! whose cause no longer stands when it is written is `withdrawn`.
 //!
 //! A message can reach its recipient twice. Every kind is written so that the second
-//! does no harm: a link is made anew at each attempt, ending the one before (a reset,
-//! a confirmation, a guest's invitation), or is the one link both carry (a member's
-//! invitation, the link back of a changed address), and a notice says the same twice.
+//! does no harm: a confirmation or change-of-address link is made anew at each attempt,
+//! ending the one before; a reset makes a fresh single-use link, and consuming any one
+//! ends them all; a guest's invitation makes a new link (revoking one whose attempt did
+//! not answer sent); a member's invitation and the link back of a changed address carry
+//! the one link; and a notice says the same twice.
 //! The windows are these: the way took the message but its answer was lost (a timeout,
 //! a connection that broke), and the message is tried again; the server stopped, or
 //! lost its lock, between the way's answer and the outcome's write, and the next server
@@ -184,6 +186,28 @@ pub(in crate::app) struct GuestLink {
     pub(in crate::app) id: String,
 }
 
+/// What one claim of [`App::claim_mail`] found.
+enum Claimed {
+    /// A message to send, with what it holds while it is sent.
+    Message(Box<(ClaimedMail, Held)>),
+    /// Nothing due in `lanes`, passing over `passing`.
+    Nothing {
+        lanes: &'static [MailLane],
+        passing: Vec<String>,
+    },
+}
+
+/// How [`App::prune_mail_outbox`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PruneStop {
+    /// Pruning finished (or logged a store error and left the rest for the next pass).
+    Done,
+    /// Shutdown stopped the drain.
+    Stopped,
+    /// The server's advisory lock was lost.
+    LockLost,
+}
+
 /// What follows an attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ended {
@@ -297,8 +321,16 @@ impl App {
         let mut next_prune = tokio::time::Instant::now();
         loop {
             if tokio::time::Instant::now() >= next_prune {
-                self.prune_mail_outbox(drain.retention).await;
-                next_prune = tokio::time::Instant::now() + PRUNE_INTERVAL;
+                match self
+                    .prune_mail_outbox(&fence, drain.retention, &stop, lost.as_mut())
+                    .await
+                {
+                    PruneStop::Done => {
+                        next_prune = tokio::time::Instant::now() + PRUNE_INTERVAL;
+                    }
+                    PruneStop::Stopped => return,
+                    PruneStop::LockLost => return stop_sending(&sends),
+                }
             }
             let connection = tokio::select! {
                 () = stop.cancelled() => return,
@@ -310,7 +342,8 @@ impl App {
             woken.extend(drain.take_wakes());
             let asked = now_millis();
             let rest = match self.claim_mail(&drain, fence, connection).await {
-                Ok(Some((mail, held))) => {
+                Ok(Claimed::Message(claimed)) => {
+                    let (mail, held) = *claimed;
                     let app = self.clone();
                     let sends = sends.clone();
                     // Every line of the sending names its message, as the line of its
@@ -321,7 +354,9 @@ impl App {
                     );
                     continue;
                 }
-                Ok(None) => self.rest_of_drain(asked).await,
+                Ok(Claimed::Nothing { lanes, passing }) => {
+                    self.rest_of_drain(asked, lanes, &passing).await
+                }
                 Err(error) => {
                     tracing::error!(%error, "the outbox could not be read");
                     STORE_PAUSE
@@ -344,12 +379,12 @@ impl App {
         self.inner.mail.drain.wake(self.inner.background.token());
     }
 
-    /// How long the drain rests when a claim at `asked` found nothing: until the next
-    /// message is due. One due by then waits for a sending (its lane's or its
-    /// organization's are all taken): the drain rests until it is woken, as a sending
-    /// that ends wakes it, rather than claim again at once.
-    async fn rest_of_drain(&self, asked: i64) -> Duration {
-        match self.store().next_mail_due().await {
+    /// How long the drain rests when a claim of `lanes` (passing over `passing`) at
+    /// `asked` found nothing: until the next message in `lanes` outside `passing` is
+    /// due. One due by then could not be claimed (held by another transaction, or the
+    /// lock was lost): the drain rests until it is woken rather than spin.
+    async fn rest_of_drain(&self, asked: i64, lanes: &[MailLane], passing: &[String]) -> Duration {
+        match self.store().next_mail_due(lanes, passing).await {
             Ok(Some(due)) if due <= asked => LONGEST_REST,
             Ok(Some(due)) => {
                 let wait = due.saturating_sub(now_millis());
@@ -371,9 +406,9 @@ impl App {
         drain: &Arc<Drain>,
         fence: ServerFence,
         connection: OwnedSemaphorePermit,
-    ) -> Result<Option<(ClaimedMail, Held)>, AppError> {
+    ) -> Result<Claimed, AppError> {
         let other = Arc::clone(&drain.others).try_acquire_owned().ok();
-        let lanes: &[MailLane] = if other.is_some() { &LANES } else { &LANES[..1] };
+        let lanes: &'static [MailLane] = if other.is_some() { &LANES } else { &LANES[..1] };
         let (passing, crowded) = {
             let sending = drain.sending();
             let crowded: Vec<String> = sending
@@ -398,7 +433,7 @@ impl App {
             claimed = self.store().claim_mail(&fence, &claim).await?;
         }
         let Some(mail) = claimed else {
-            return Ok(None);
+            return Ok(Claimed::Nothing { lanes, passing });
         };
         let mut sending = drain.sending();
         sending.ids.insert(mail.id.clone());
@@ -415,32 +450,56 @@ impl App {
             _connection: connection,
             _other: other.filter(|_| mail.kind.lane() != MailLane::Recovery),
         };
-        Ok(Some((mail, held)))
+        Ok(Claimed::Message(Box::new((mail, held))))
     }
 
     /// Removes the messages whose outcome is older than `retention`, and gives up those
-    /// that waited as long without one; what fails is logged, and left for the next.
-    async fn prune_mail_outbox(&self, retention: Duration) {
+    /// that waited as long without one, one batch at a time under `fence`; stops before
+    /// or between batches if `stop` or `lost` fires. What fails is logged and left for
+    /// the next pass.
+    async fn prune_mail_outbox(
+        &self,
+        fence: &ServerFence,
+        retention: Duration,
+        stop: &CancellationToken,
+        mut lost: std::pin::Pin<&mut (impl Future<Output = ()> + Send)>,
+    ) -> PruneStop {
         let now = now_millis();
-        match self
-            .store()
-            .prune_mail_outbox(now.saturating_sub(millis(retention)), now)
-            .await
-        {
-            Ok(pruned) => {
-                for kind in &pruned.given_up {
-                    self.metrics()
-                        .mail_outcome(kind.as_str(), MailOutcome::GivenUp.as_str());
+        let before = now.saturating_sub(millis(retention));
+        let mut removed = 0_u64;
+        let mut given_up = 0_usize;
+        let ended = loop {
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => break PruneStop::Stopped,
+                () = lost.as_mut() => break PruneStop::LockLost,
+                () = std::future::ready(()) => {}
+            }
+            match self
+                .store()
+                .prune_mail_outbox_batch(fence, before, now)
+                .await
+            {
+                Ok(batch) => {
+                    removed += batch.removed;
+                    given_up += batch.given_up.len();
+                    for kind in &batch.given_up {
+                        self.metrics()
+                            .mail_outcome(kind.as_str(), MailOutcome::GivenUp.as_str());
+                    }
+                    if !batch.more {
+                        break PruneStop::Done;
+                    }
                 }
-                if pruned.removed > 0 || !pruned.given_up.is_empty() {
-                    tracing::info!(
-                        removed = pruned.removed,
-                        given_up = pruned.given_up.len(),
-                        "the outbox was pruned"
-                    );
+                Err(error) => {
+                    tracing::error!(%error, "the outbox could not be pruned");
+                    break PruneStop::Done;
                 }
             }
-            Err(error) => tracing::error!(%error, "the outbox could not be pruned"),
+        };
+        if removed > 0 || given_up > 0 {
+            tracing::info!(removed, given_up, "the outbox was pruned");
         }
+        ended
     }
 }

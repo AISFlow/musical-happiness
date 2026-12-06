@@ -367,3 +367,100 @@ async fn a_stale_change_of_address_retried_leaves_the_newer_link_standing() {
     th.teardown().await;
     fake.stop();
 }
+
+/// When all non-recovery drain permits are parked on a provider pause with another
+/// invitation still due in the outbox, a deferred recovery message still wakes and
+/// retries after its ~1s backoff instead of resting for `LONGEST_REST`.
+#[tokio::test]
+async fn a_deferred_recovery_message_retries_promptly_while_other_lanes_are_full_and_paused() {
+    let fake = FakeProvider::start().await;
+    let th = Setup::native()
+        .mail(fake.settings(Provider::Cloudflare))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    for _ in 0..3 {
+        fake.answer_next_after(429, 300).await;
+    }
+    let path = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    let link: Invitation = th
+        .client
+        .post(&path, &json!({"role": "member"}))
+        .await
+        .created_json();
+    let token = link.token.expect("a new link has its token");
+    // First send three invitations that all get 429 Retry-After: 300 so `later_streak`
+    // reaches 3 and `invitations_paused_until` is guaranteed set before queueing more.
+    th.client
+        .post(
+            &format!("{path}/mail"),
+            &json!({"token": token, "recipients": [
+                "inv1@example.test",
+                "inv2@example.test",
+                "inv3@example.test",
+            ]}),
+        )
+        .await
+        .check_no_content();
+    fake.requests(3).await;
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+
+    // Queue four more invitations: three take all `others` permits and park in
+    // `pace.turn` while the fourth stays unleased and due in `mail_outbox`.
+    th.client
+        .post(
+            &format!("{path}/mail"),
+            &json!({"token": token, "recipients": [
+                "inv4@example.test",
+                "inv5@example.test",
+                "inv6@example.test",
+                "inv7@example.test",
+            ]}),
+        )
+        .await
+        .check_no_content();
+    // Wait until the three `others` permits are leased and parked in `pace.turn` while
+    // at least one invitation remains unleased and due in the outbox.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let leased = th
+            .app
+            .store()
+            .texts_unchecked(
+                "SELECT count(*)::text FROM mail_outbox \
+                 WHERE kind = 'invitation' AND outcome IS NULL AND leased_until IS NOT NULL",
+            )
+            .await
+            .expect("leased");
+        let unleased_due = th
+            .app
+            .store()
+            .texts_unchecked(
+                "SELECT count(*)::text FROM mail_outbox \
+                 WHERE kind = 'invitation' AND outcome IS NULL AND leased_until IS NULL \
+                   AND not_before <= now()",
+            )
+            .await
+            .expect("unleased due");
+        if leased == ["3"] && unleased_due == ["1"] {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "invitations hold all others permits with one still due: leased={leased:?}, \
+             unleased_due={unleased_due:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    // One transient deferral (~1s backoff), then accepted.
+    fake.answer_next(&[429]).await;
+    request_reset(&th).await;
+    let delivered = tokio::time::timeout(Duration::from_secs(5), fake.taken(1))
+        .await
+        .expect("recovery retry wakes within 5s instead of sleeping LONGEST_REST");
+    assert_eq!(delivered[0].to, "user1@sample.com");
+    th.teardown().await;
+    fake.stop();
+}

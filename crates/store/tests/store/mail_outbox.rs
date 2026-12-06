@@ -12,6 +12,7 @@ use fvoci_store::{
 };
 
 use crate::common::{self, TestStore};
+use crate::lock_gate::Gate;
 
 pub(crate) const NOW: i64 = 1_780_272_000_000;
 const HOUR: i64 = 3_600_000;
@@ -149,7 +150,7 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
     assert_eq!((first.id.as_str(), first.attempts), (id.as_str(), 1));
     assert_eq!(claim(&test, &fence, NOW + 1).await, None, "leased");
     assert_eq!(
-        test.next_mail_due().await.expect("read"),
+        test.next_mail_due(&ALL, &[]).await.expect("read"),
         Some(NOW + HOUR),
         "due again once its lease runs out"
     );
@@ -179,7 +180,7 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
         "not due yet"
     );
     assert_eq!(
-        test.next_mail_due().await.expect("read"),
+        test.next_mail_due(&ALL, &[]).await.expect("read"),
         Some(NOW + 2 * HOUR)
     );
     let again = claim(&test, &fence, NOW + 2 * HOUR)
@@ -424,7 +425,7 @@ async fn the_retention_removes_the_ended_and_gives_up_the_stale() {
     )
     .await;
     let pruned = test
-        .prune_mail_outbox(NOW + HOUR, NOW + 3 * HOUR)
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 3 * HOUR)
         .await
         .expect("pruned");
     assert_eq!(pruned.removed, 1);
@@ -465,11 +466,137 @@ async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
     ))
     .await
     .expect("left leased");
+    let (_lock, fence) = server_lock(&test).await;
     let pruned = test
-        .prune_mail_outbox(NOW + 2 * HOUR, NOW + 3 * HOUR)
+        .prune_mail_outbox(&fence, NOW + 2 * HOUR, NOW + 3 * HOUR)
         .await
         .expect("pruned");
     assert_eq!(pruned.given_up, [MailKind::PasswordReset]);
     assert_eq!(outbox(&test).await, ["left@example.test given_up 0"]);
+    test.teardown().await;
+}
+
+/// `next_mail_due` considers only the requested lanes and skips messages currently
+/// in flight (`passing`), even if a skipped row has an expired lease.
+#[tokio::test]
+async fn next_mail_due_filters_by_lanes_and_passing() {
+    let test = common::setup().await;
+    let org = test.org_id.clone();
+    let inv = queue(
+        &test,
+        MailKind::Invitation,
+        "inv@example.test",
+        Some(&org),
+        NOW,
+    )
+    .await;
+    let reset = queue(&test, MailKind::PasswordReset, "r@example.test", None, NOW).await;
+    let (_lock, fence) = server_lock(&test).await;
+    let claimed = claim(&test, &fence, NOW).await.expect("recovery claimed");
+    assert_eq!(claimed.id, reset);
+    assert!(
+        test.retry_mail(
+            &claimed,
+            NOW + 1_000,
+            Some(MailError::Deferred),
+            Attempt::Counted
+        )
+        .await
+        .expect("retried")
+    );
+    assert_eq!(
+        test.next_mail_due(&ALL, &[]).await.expect("all lanes"),
+        Some(NOW)
+    );
+    assert_eq!(
+        test.next_mail_due(&[MailLane::Recovery], &[])
+            .await
+            .expect("recovery lane only"),
+        Some(NOW + 1_000)
+    );
+    assert_eq!(
+        test.next_mail_due(&ALL, &[inv])
+            .await
+            .expect("passing invitation excluded"),
+        Some(NOW + 1_000)
+    );
+    assert_eq!(test.next_mail_due(&[], &[]).await.expect("no lanes"), None);
+    test.teardown().await;
+}
+
+/// `prune_mail_outbox` checks `ServerFence`, skips locked stale rows, and batches
+/// `GivenUp` updates in chunks of 1,000.
+#[tokio::test]
+async fn prune_mail_outbox_honors_fence_skips_locked_rows_and_batches_stale_give_ups() {
+    let test = common::setup().await;
+    let (stale_lock, stale_fence) = server_lock(&test).await;
+    let locked_id = queue(
+        &test,
+        MailKind::PasswordReset,
+        "locked@example.test",
+        None,
+        NOW,
+    )
+    .await;
+    let free_id = queue(&test, MailKind::EmailChange, "free@example.test", None, NOW).await;
+    stale_lock.release().await;
+    let (_lock, fence) = server_lock(&test).await;
+
+    // A stale fence deletes and gives up nothing.
+    let stale = test
+        .prune_mail_outbox(&stale_fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("stale prune ran");
+    assert_eq!(stale.removed, 0);
+    assert_eq!(stale.given_up, Vec::<MailKind>::new());
+
+    // Holding a row lock on `locked_id` lets `SKIP LOCKED` give up `free_id` without waiting.
+    let gate = Gate::holding(
+        &test,
+        &format!("SELECT id FROM mail_outbox WHERE id = '{locked_id}' FOR UPDATE"),
+    )
+    .await;
+    let pruned = test
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("skipped locked row");
+    assert_eq!(pruned.given_up, [MailKind::EmailChange]);
+    gate.commit().await;
+    let pruned = test
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("now unlocked");
+    assert_eq!(pruned.given_up, [MailKind::PasswordReset]);
+    assert_ne!(locked_id, free_id);
+
+    // Seed 1,005 stale waiting rows and verify `prune_mail_outbox_batch` caps at 1,000.
+    let ts = fvoci_store::testing::time_sql(NOW);
+    let values: Vec<String> = (1..=1005)
+        .map(|g| {
+            format!(
+                "('{}', 'password_reset', 0, 'b{g}@example.test', '{{}}'::jsonb, {ts}, {ts})",
+                new_id()
+            )
+        })
+        .collect();
+    test.execute_unchecked(&format!(
+        "INSERT INTO mail_outbox (id, kind, lane, recipient, payload, created_at, not_before) \
+         VALUES {}",
+        values.join(", ")
+    ))
+    .await
+    .expect("seeded 1005 rows");
+    let first = test
+        .prune_mail_outbox_batch(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("first batch");
+    assert_eq!(first.given_up.len(), 1000);
+    assert!(first.more, "5 rows remain");
+    let second = test
+        .prune_mail_outbox_batch(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("second batch");
+    assert_eq!(second.given_up.len(), 5);
+    assert!(!second.more, "no rows remain");
     test.teardown().await;
 }

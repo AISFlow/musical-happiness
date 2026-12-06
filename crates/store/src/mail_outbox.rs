@@ -224,12 +224,29 @@ pub(crate) async fn withdraw_links_of_user(
     scope: &mut Scope<'_>,
     user_id: &str,
 ) -> Result<(), StoreError> {
+    withdraw_of_user(
+        scope,
+        user_id,
+        &[MailKind::PasswordReset, MailKind::EmailChange],
+    )
+    .await
+}
+
+/// Withdraws the open messages of `kinds` for `user_id` in the transaction of `scope`.
+pub(crate) async fn withdraw_of_user(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    kinds: &[MailKind],
+) -> Result<(), StoreError> {
+    if kinds.is_empty() {
+        return Ok(());
+    }
     let now = scope.now_millis();
     let mut sql = scope.sql("UPDATE mail_outbox SET ");
     push_outcome(&mut sql, MailOutcome::Withdrawn, now);
     sql.push_bind(" WHERE user_id = ", Id(user_id))
-        .push_bind(" AND kind IN (", MailKind::PasswordReset.as_str())
-        .push_bind(", ", MailKind::EmailChange.as_str())
+        .push(" AND kind IN (")
+        .bind_list(kinds.iter().map(|kind| kind.as_str()))
         .push(") AND outcome IS NULL");
     scope.execute(sql).await?;
     Ok(())

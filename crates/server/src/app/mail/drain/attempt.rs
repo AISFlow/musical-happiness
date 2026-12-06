@@ -68,7 +68,10 @@ impl App {
             came = turn => if came {
                 self.attempt_mail(mail, &fence).await
             } else {
-                Ended::Finished(MailOutcome::GivenUp, Some(MailError::WayClosed))
+                Ended::Finished(
+                    MailOutcome::GivenUp,
+                    pace.is_closed().then_some(MailError::WayClosed),
+                )
             },
         }
     }
@@ -178,7 +181,7 @@ impl App {
     }
 
     /// Writes how `mail`'s attempt `ended`, up to [`WRITES`] times while the database
-    /// fails, and logs and counts an outcome.
+    /// fails, and logs and counts an outcome once it is written.
     async fn end_attempt(&self, mail: &ClaimedMail, ended: Ended) {
         let kind = mail.kind;
         if ended == Ended::NotHeld {
@@ -187,16 +190,6 @@ impl App {
                 "a message is no longer this server's to send: nothing is written of it"
             );
             return;
-        }
-        if let Ended::Finished(outcome, error) = ended {
-            self.metrics().mail_outcome(kind.as_str(), outcome.as_str());
-            tracing::info!(
-                kind = kind.as_str(),
-                outcome = outcome.as_str(),
-                error = error.map(MailError::as_str),
-                attempts = mail.attempts,
-                "mail ended"
-            );
         }
         let mut pause = WRITE_PAUSE;
         for write in 1..=WRITES {
@@ -218,7 +211,19 @@ impl App {
                 Ended::NotHeld => return,
             };
             match written {
-                Ok(true) => return,
+                Ok(true) => {
+                    if let Ended::Finished(outcome, error) = ended {
+                        self.metrics().mail_outcome(kind.as_str(), outcome.as_str());
+                        tracing::info!(
+                            kind = kind.as_str(),
+                            outcome = outcome.as_str(),
+                            error = error.map(MailError::as_str),
+                            attempts = mail.attempts,
+                            "mail ended"
+                        );
+                    }
+                    return;
+                }
                 Ok(false) => {
                     tracing::debug!(kind = kind.as_str(), "a message ended meanwhile");
                     return;

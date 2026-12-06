@@ -734,3 +734,74 @@ async fn when_the_old_address_is_held_revert_clears_email_and_blocks_reset() {
     th.teardown().await;
     smtp.stop().await;
 }
+
+/// An account waiting to be deleted (`WAITS`) still receives both the `email_changed`
+/// alert carrying the revert link (so an attacker cannot silence it by initiating
+/// deletion right after confirming) and the `email_reverted` notice once reverted.
+#[tokio::test]
+async fn an_account_waiting_to_be_deleted_still_receives_change_and_revert_notices() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| config.smtp.mail_reset_per_account_hour = 4)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let user2_old = "user2@sample.com";
+    th.client2
+        .post(ASK, &json!({"email": NEW, "password": PASSWORD}))
+        .await
+        .check_no_content();
+    let confirm = last_link(&th, &smtp, NEW, "/confirm-email#").await;
+
+    // Fill all four drain connections so `email_changed` waits unclaimed while deletion
+    // starts, ensuring `write_email_notice` runs after `deleted_at`/`delete_after` are set.
+    smtp.hold(OLD);
+    for _ in 0..4 {
+        th.anonymous()
+            .post("/password-reset/request", &json!({"email": OLD}))
+            .await
+            .check_no_content();
+    }
+    smtp.attempted(5).await;
+
+    th.anonymous()
+        .post("/email-change/confirm", &json!({"token": confirm}))
+        .await
+        .check_no_content();
+    th.client2
+        .post(
+            "/users/me/deletion",
+            &json!({"username": USER2_USERNAME, "password": PASSWORD}),
+        )
+        .await
+        .check_ok();
+    smtp.release();
+
+    let rows = crate::mail_outbox::settled(&th, 6).await;
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with(&format!("email_changed {user2_old} sent "))),
+        "email_changed must be sent to a deleting account: {rows:?}"
+    );
+    let back = last_link(&th, &smtp, user2_old, "/revert-email#").await;
+
+    // Reverting while the account still waits to be deleted must also deliver `email_reverted`.
+    let before_revert = mailed_to(&th, &smtp, NEW).await.len();
+    assert_eq!(restored(&revert(&th, &back).await), user2_old);
+    let rows = crate::mail_outbox::settled(&th, 7).await;
+    assert!(
+        rows.iter()
+            .any(|row| row.starts_with(&format!("email_reverted {NEW} sent "))),
+        "email_reverted must be sent for a deleting account: {rows:?}"
+    );
+    let after_revert = mailed_to(&th, &smtp, NEW).await;
+    assert_eq!(after_revert.len(), before_revert + 1, "{after_revert:?}");
+    let notice = &after_revert.last().expect("the revert notice").decoded;
+    assert!(notice.contains(USER2_USERNAME), "{notice}");
+    assert!(!notice.contains("http"), "no link in notice: {notice}");
+
+    th.teardown().await;
+    smtp.stop().await;
+}

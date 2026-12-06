@@ -295,3 +295,65 @@ async fn an_older_message_makes_no_link_over_a_newer_ones() {
     );
     test.teardown().await;
 }
+
+/// Cancelling or replacing an email-change request withdraws the user's prior open
+/// `email_change` outbox rows so a stale deferred message cannot mint a link for a
+/// later request.
+#[tokio::test]
+async fn cancelling_or_replacing_an_email_change_withdraws_prior_open_mail() {
+    let test = common::setup().await;
+    let mut ada = User {
+        id: new_id(),
+        username: "ada".to_owned(),
+        email: "ada@example.test".to_owned(),
+        password_hash: "hash".to_owned(),
+        ..User::default()
+    };
+    test.create_user(&mut ada).await.expect("an account");
+    let payload = MailPayload::new("{}".to_owned());
+    let first_id = new_id();
+    let first = NewMail {
+        id: &first_id,
+        kind: MailKind::EmailChange,
+        recipient: "one@example.test",
+        user_id: Some(&ada.id),
+        org_id: None,
+        payload: &payload,
+        now: NOW,
+    };
+    assert!(
+        test.ask_email_change(&ada.id, "hash", "one@example.test", NOW, Some(&first))
+            .await
+            .expect("first ask")
+    );
+    assert!(test.cancel_email_change(&ada.id).await.expect("cancelled"));
+    assert_eq!(outbox(&test).await, ["one@example.test withdrawn 0"]);
+
+    let second_id = new_id();
+    let second = NewMail {
+        id: &second_id,
+        recipient: "two@example.test",
+        now: NOW + 1,
+        ..first
+    };
+    assert!(
+        test.ask_email_change(&ada.id, "hash", "two@example.test", NOW + 1, Some(&second))
+            .await
+            .expect("second ask")
+    );
+    // Replacing the request (even without queuing a new mail, e.g. under quota) withdraws
+    // the previous open `email_change` message in the same transaction.
+    assert!(
+        test.ask_email_change(&ada.id, "hash", "two@example.test", NOW + 2, None)
+            .await
+            .expect("third ask")
+    );
+    assert_eq!(
+        outbox(&test).await,
+        [
+            "one@example.test withdrawn 0",
+            "two@example.test withdrawn 0",
+        ]
+    );
+    test.teardown().await;
+}

@@ -185,10 +185,11 @@ impl App {
         Ok(())
     }
 
-    /// Writes the reset message `mail` as its attempt comes: with a new link, made only
-    /// while the address it goes to is still the account's (a change of it confirmed
-    /// while the message waited withdraws it) and the message was not withdrawn (as a
-    /// password set meanwhile does), which ends the link of an attempt before.
+    /// Writes the reset message `mail` as its attempt comes: with a fresh single-use link,
+    /// made only while the address it goes to is still the account's (a change of it
+    /// confirmed while the message waited withdraws it) and the message was not withdrawn
+    /// (as a password set meanwhile does). Earlier reset links for the account remain
+    /// valid until any one is used (which ends them all) or expires.
     pub(super) async fn write_password_reset(
         &self,
         mail: &ClaimedMail,

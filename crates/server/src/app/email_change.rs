@@ -417,7 +417,8 @@ impl App {
 
     /// Writes the notice `mail` of a changed address, with the link back, or of an
     /// address given back, in the account's language. The change it tells of happened,
-    /// and stays so: it is withdrawn only once the account is gone.
+    /// and stays so: an account waiting to be deleted still receives it, and it is
+    /// withdrawn only once the account is gone or out of use.
     pub(super) async fn write_email_notice(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<NoticeMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -425,12 +426,12 @@ impl App {
         let Some(user_id) = mail.user_id.as_deref() else {
             return Ok(Written::Withdrawn);
         };
-        let Some(username) = self.username_of(user_id).await? else {
+        let Some(username) = self.account_username_of(user_id).await? else {
             return Ok(Written::Withdrawn);
         };
         let language = self.mail_language(user_id, None).await;
-        let content = match fields.revert {
-            Some(sealed) => {
+        let content = match (mail.kind, fields.revert) {
+            (MailKind::EmailChanged, Some(sealed)) => {
                 let Ok(revert) = self.inner.mail.open(&sealed, &mail.id) else {
                     return Ok(Written::Unreadable);
                 };
@@ -441,7 +442,8 @@ impl App {
                 );
                 Content::email_changed(&link, &username, language)
             }
-            None => Content::email_reverted(&username, language),
+            (MailKind::EmailReverted, None) => Content::email_reverted(&username, language),
+            _ => return Ok(Written::Unreadable),
         };
         Ok(Written::Letter(
             Letter {
@@ -452,9 +454,18 @@ impl App {
         ))
     }
 
-    /// The login name of the account `user_id`, if it is there still.
+    /// The login name of the active account `user_id`, if it is in use still.
     async fn username_of(&self, user_id: &str) -> Result<Option<String>, AppError> {
         match self.store().get_user_by_id(user_id).await {
+            Ok(user) => Ok(Some(user.username)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The login name of the account `user_id`, if it is in use or waits to be deleted.
+    async fn account_username_of(&self, user_id: &str) -> Result<Option<String>, AppError> {
+        match self.store().account_by_id(user_id).await {
             Ok(user) => Ok(Some(user.username)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error.into()),
