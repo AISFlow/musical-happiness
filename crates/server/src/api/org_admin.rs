@@ -10,9 +10,10 @@ use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::response::IntoResponse as _;
 use futures_util::stream;
+use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
     AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
-    OrganizationPatch, UtcDay, WorkspaceName,
+    OrganizationPatch, WorkspaceName,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;

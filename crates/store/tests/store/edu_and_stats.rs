@@ -3,11 +3,13 @@
 //! EDU self-service anti-Sybil & digest-only storage, and de-identified daily product
 //! statistics (`k >= 5` suppression, idempotence, and diary isolation).
 
+use fvoci_model::product_stats::{
+    OrgActivitySurface, ProductStatBucket, ProductStatMetric, UtcDay,
+};
 use fvoci_model::{
     AuditAction, Capability, Container, ContainerKind, ContainerVisibility, DiaryDate, DiaryMaking,
     ENTRIES_PER_DIARY, EntitlementMode, FileRecord, MailKind, MailOutcome, NewDiaryEntry,
-    OrgActivitySurface, OrganizationPatch, ProductStatBucket, ProductStatMetric, Tier, UtcDay,
-    WebhookEventType, new_id,
+    OrganizationPatch, Tier, WebhookEventType, new_id,
 };
 use fvoci_store::{
     EduConfirmOutcome, EduRequestOutcome, EduRequestRefusal, EduVerificationRequest, EndpointMade,

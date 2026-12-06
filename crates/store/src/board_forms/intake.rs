@@ -2,7 +2,8 @@
 //! in one transaction with the organization's policy and the board held, with what it
 //! was sent agreeing to.
 
-use fvoci_model::{Block, BoardForm, Card, FormSubmission, OrgActivitySurface};
+use fvoci_model::product_stats::OrgActivitySurface;
+use fvoci_model::{Block, BoardForm, Card, FormSubmission};
 use serde_json::Value;
 use subtle::ConstantTimeEq as _;
 

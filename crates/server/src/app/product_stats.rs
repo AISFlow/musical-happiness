@@ -5,7 +5,7 @@
 //! organizations only: no client beacon, no cookie, no event stream, and no personal
 //! space or diary table is ever read or written.
 
-use fvoci_model::{
+use fvoci_model::product_stats::{
     OperatorProductStats, OrgActivitySurface, PRODUCT_STATS_MAX_DAYS,
     PRODUCT_STATS_SUPPRESSION_THRESHOLD, UtcDay,
 };

@@ -7,10 +7,8 @@
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
-use fvoci_model::{
-    EntitlementGrantRequest, OperatorOrgEntitlements, OperatorProductStats, OrgUsage,
-    PRODUCT_STATS_DEFAULT_DAYS,
-};
+use fvoci_model::product_stats::{OperatorProductStats, PRODUCT_STATS_DEFAULT_DAYS};
+use fvoci_model::{EntitlementGrantRequest, OperatorOrgEntitlements, OrgUsage};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;

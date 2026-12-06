@@ -76,7 +76,7 @@ mod page_tree;
 mod person_name;
 mod personal_data;
 mod problem;
-mod product_stats;
+pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
@@ -371,12 +371,6 @@ pub use personal_data::{
     PersonalDataPackage, PersonalDataSession, PersonalDataWorkspace,
 };
 pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, pointer_token};
-pub use product_stats::{
-    OperatorProductStats, OrgActivitySurface, PRODUCT_STATS_DEFAULT_DAYS, PRODUCT_STATS_MAX_DAYS,
-    PRODUCT_STATS_SUPPRESSION_THRESHOLD, ParseOrgActivitySurfaceError, ParseProductStatBucketError,
-    ParseProductStatMetricError, ParseUtcDayError, ProductDailyStat, ProductStatBucket,
-    ProductStatMetric, UtcDay, suppress_below_k, suppress_partition,
-};
 pub use public_containers::PublicContainers;
 pub use public_link::{PublicLink, PublicLinkChange};
 pub use reaction::{
