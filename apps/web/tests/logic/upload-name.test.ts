@@ -13,11 +13,18 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { RequestOptions } from '../../src/lib/api/http.ts';
 import { fileForm, uploadName } from '../../src/lib/api/upload-name.ts';
-import { cleanFilename, fileName, fromTitle, markedName, windowsSafe } from '../../src/lib/save.ts';
+import {
+  cleanFilename,
+  fileName,
+  fromTitle,
+  markedName,
+  saveBlob,
+  windowsSafe,
+} from '../../src/lib/save.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const HELPER = 'src/lib/api/upload-name.ts';
@@ -140,4 +147,29 @@ describe('the name of a file', () => {
       }
     }
   });
+
+  it('is saved by the page as every system takes it, as the server offers it', () => {
+    const saved: string[] = [];
+    const link = { href: '', download: '', click: () => saved.push(link.download) };
+    vi.stubGlobal('document', { createElement: () => link });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:saved');
+    for (const name of ['한글 보고서: 2026?.pdf'.normalize('NFD'), 'NUL.pdf', 'report.', ' ']) {
+      saveBlob(new Blob(['x']), name);
+    }
+    // Blank, it is the browser's to name.
+    expect(saved).toEqual(['한글 보고서_ 2026_.pdf', '_NUL.pdf', 'report', '']);
+    // A name the server keeps, under the name its download offers; another, as it is written.
+    saved.length = 0;
+    for (const { sent } of cases) saveBlob(new Blob(['x']), sent);
+    expect(saved).toEqual(
+      cases.map(({ name, projected, titled }) =>
+        name === null ? (titled === null ? '' : windowsSafe(titled)) : projected,
+      ),
+    );
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });

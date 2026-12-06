@@ -289,8 +289,9 @@ fn entry(written: &str, archive: usize) -> EntryPath {
 }
 
 /// The parts of an export split in several may each hold an entry of one name: it is read
-/// once. One archive holds a name once; two that are one once read, in CP949 and UTF-8 or
-/// composed and decomposed, refuse it, as do two such names of two archives.
+/// once. One archive holds a name once, whether or not another part held it first; two that
+/// are one once read, in CP949 and UTF-8 or composed and decomposed, refuse it, as do two
+/// such names of two archives.
 #[test]
 fn an_entry_of_another_part_is_read_once_and_another_of_its_path_refuses() {
     let composed = "x/caf\u{e9}.md";
@@ -300,6 +301,7 @@ fn an_entry_of_another_part_is_read_once_and_another_of_its_path_refuses() {
     assert_eq!(paths.claim(&entry(composed, 1)).ok(), Some(false));
     for (written, archive) in [
         (composed, 0),
+        (composed, 1),
         (decomposed.as_str(), 0),
         (decomposed.as_str(), 2),
     ] {

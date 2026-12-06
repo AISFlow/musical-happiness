@@ -25,6 +25,8 @@ test.use({ locale: 'en-US' });
 const sha = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex');
 
 const COMPOSED = '한글 보고서: 2026?.pdf';
+/** The name it is saved under: as every system takes it. */
+const SAVED = '한글 보고서_ 2026_.pdf';
 const DISPOSITION =
   'attachment; filename="_ __ 2026_.pdf"; filename*=UTF-8\'\'%ED%95%9C%EA%B8%80%20%EB%B3%B4%EA%B3%A0%EC%84%9C_%202026_.pdf';
 
@@ -82,9 +84,9 @@ test('a name macOS sends decomposed goes up composed and comes down under one na
   const downloading = page.waitForEvent('download');
   await section.getByRole('button', { name: `Download ${COMPOSED}` }).click();
   const download = await downloading;
+  // As every system takes it, as the server offers it; WebKit's download writes a space as `_`.
   const saved = download.suggestedFilename();
-  expect(saved.normalize('NFC')).toBe(saved);
-  expect(saved).toContain('2026');
+  expect([SAVED, SAVED.replaceAll(' ', '_')]).toContain(saved);
   const stream = await download.createReadStream();
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(chunk as Buffer);

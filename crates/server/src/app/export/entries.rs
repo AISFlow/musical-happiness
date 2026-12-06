@@ -6,19 +6,23 @@
 //! is written under its projection ([`CleanFilename::windows_safe`]), so that no name
 //! sinks the export; where two files, or a file and `container.jsonl`, would have one
 //! entry, whatever the case of its letters, the later is numbered `-2` before its
-//! extension, which keeps a name a body may show one ([`fvoci_model::is_file_id`]). The
-//! blocks, `fileNames` and `missingFiles` name the entries, which an import reads as the
-//! stored names of the archive.
+//! extension. Each is cut to the longest a name may be, and the entry of a name a body may
+//! show ([`fvoci_model::is_file_id`]) to the longest such a name may be, as an import reads
+//! the body again. The blocks, `fileNames` and `missingFiles` name the entries, which an
+//! import reads as the stored names of the archive.
 
 use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{
     ATTACHMENT_FILE_FIELD, Block, BlockType, CleanFilename, MAX_FILENAME_BYTES,
-    OLD_ATTACHMENT_FILE_FIELD, is_portable_path,
+    OLD_ATTACHMENT_FILE_FIELD, is_file_id, is_portable_path, split_extension,
 };
 
 /// The name of a container's own entry, which no file's may be.
 const CONTAINER_LINES: &str = "container.jsonl";
+
+/// The most bytes of a name a body may show a file by ([`is_file_id`]).
+const FILE_ID_BYTES: usize = 100;
 
 /// The files a container's blocks show, in the order they show them, and the entry of
 /// each.
@@ -124,7 +128,7 @@ fn entries_of(files: &[String]) -> BTreeMap<String, String> {
     let mut taken = HashSet::from([CONTAINER_LINES.to_owned()]);
     let mut entries = BTreeMap::new();
     for stored in portable {
-        entries.insert(stored.clone(), own(stored, &mut taken));
+        entries.insert(stored.clone(), own(stored, is_file_id(stored), &mut taken));
     }
     if !projected.is_empty() {
         // The stored names stay out of the log: they are what the files are asked for by.
@@ -134,7 +138,8 @@ fn entries_of(files: &[String]) -> BTreeMap<String, String> {
         );
     }
     for stored in projected {
-        entries.insert(stored.clone(), own(&projection(stored), &mut taken));
+        let entry = own(&projection(stored), is_file_id(stored), &mut taken);
+        entries.insert(stored.clone(), entry);
     }
     entries
 }
@@ -151,17 +156,18 @@ fn projection(stored: &str) -> String {
         )
 }
 
-/// `name`, or the first of `name-2`, `name-3`, … with the number before its extension,
-/// that is not `taken` whatever the case of its letters; taken from then on.
-fn own(name: &str, taken: &mut HashSet<String>) -> String {
-    let (stem, extension) = split_extension(name);
+/// `name`, or the first of `name-2`, `name-3`, … that is not `taken` whatever the case of
+/// its letters; taken from then on. The entry of a name a body may show (`file_id`) stays
+/// one.
+fn own(name: &str, file_id: bool, taken: &mut HashSet<String>) -> String {
+    let room = if file_id {
+        FILE_ID_BYTES
+    } else {
+        MAX_FILENAME_BYTES
+    };
     let mut count = 1_u32;
     loop {
-        let candidate = if count == 1 {
-            name.to_owned()
-        } else {
-            numbered(stem, count, extension)
-        };
+        let candidate = numbered(name, count, room, file_id);
         if taken.insert(candidate.to_lowercase()) {
             return candidate;
         }
@@ -169,33 +175,40 @@ fn own(name: &str, taken: &mut HashSet<String>) -> String {
     }
 }
 
-/// `stem-countextension`, the stem cut between its characters so that the name keeps to
-/// [`MAX_FILENAME_BYTES`].
-fn numbered(stem: &str, count: u32, extension: &str) -> String {
-    let suffix = format!("-{count}{extension}");
-    let room = MAX_FILENAME_BYTES.saturating_sub(suffix.len());
-    let mut end = stem.len().min(room);
-    while !stem.is_char_boundary(end) {
-        end -= 1;
+/// `name` numbered `count` (as it is, the first) and cut to `room` bytes. The number goes
+/// before the extension a cut keeps ([`split_extension`]), and in a name a body may show
+/// (`file_id`) before its last dot whatever follows it, as such a name stays one only so.
+/// The stem is cut, without the dots and spaces a cut leaves at its end, which would end a
+/// name or make an empty part of one; past an extension a cut keeps, what follows the dot
+/// is cut at its end.
+fn numbered(name: &str, count: u32, room: usize, file_id: bool) -> String {
+    let number = if count == 1 {
+        String::new()
+    } else {
+        format!("-{count}")
+    };
+    let (stem, extension) = split_extension(name);
+    if let (true, "", Some(dot)) = (file_id, extension, name.rfind('.')) {
+        let (stem, last) = name.split_at(dot);
+        let room = room.saturating_sub(stem.len() + number.len());
+        return format!("{stem}{number}{}", cut(last, room));
     }
-    format!("{}{suffix}", &stem[..end])
+    let room = room.saturating_sub(number.len() + extension.len());
+    let stem = if stem.len() <= room {
+        stem
+    } else {
+        cut(stem, room).trim_end_matches(['.', ' '])
+    };
+    format!("{stem}{number}{extension}")
 }
 
-/// The stem and the extension of `name`: its last `.` and the ASCII letters or digits
-/// after it, where there are some and something before it; else no extension.
-fn split_extension(name: &str) -> (&str, &str) {
-    match name.rfind('.') {
-        Some(dot)
-            if dot > 0
-                && dot + 1 < name.len()
-                && name[dot + 1..]
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric()) =>
-        {
-            name.split_at(dot)
-        }
-        _ => (name, ""),
+/// `text` cut between its characters to at most `room` bytes.
+fn cut(text: &str, room: usize) -> &str {
+    let mut end = text.len().min(room);
+    while !text.is_char_boundary(end) {
+        end -= 1;
     }
+    &text[..end]
 }
 
 #[cfg(test)]

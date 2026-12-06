@@ -265,6 +265,7 @@ pub use file_version::{
 };
 pub use filename::{
     CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
+    split_extension,
 };
 pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
 pub use geo::{

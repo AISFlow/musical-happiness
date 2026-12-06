@@ -12,8 +12,8 @@
 //! refuse the archive ([`EntryPaths`]): the import would keep one of them.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use encoding_rs::EUC_KR;
 use unicode_normalization::UnicodeNormalization as _;
@@ -160,7 +160,14 @@ impl EntryPath {
 
 /// The paths the entries of an archive are known by, each with the entry that claimed it.
 #[derive(Debug, Default)]
-pub(crate) struct EntryPaths(HashMap<String, EntryPath>);
+pub(crate) struct EntryPaths(HashMap<String, Claimed>);
+
+/// The entry that claimed a path first, and the archives that hold it.
+#[derive(Debug)]
+struct Claimed {
+    first: EntryPath,
+    archives: HashSet<usize>,
+}
 
 impl EntryPaths {
     /// Claims the path of `entry`, and returns whether it is new: an entry written as one of
@@ -175,25 +182,28 @@ impl EntryPaths {
     /// UTF-8 in one archive. It names both, each character outside ASCII as its code point,
     /// as the two read alike otherwise.
     pub(crate) fn claim(&mut self, entry: &EntryPath) -> Result<bool, AppError> {
-        match self.0.entry(entry.path.clone()) {
+        let claimed = match self.0.entry(entry.path.clone()) {
             Entry::Vacant(vacant) => {
-                vacant.insert(entry.clone());
-                Ok(true)
+                vacant.insert(Claimed {
+                    first: entry.clone(),
+                    archives: HashSet::from([entry.archive]),
+                });
+                return Ok(true);
             }
-            Entry::Occupied(first)
-                if first.get().written == entry.written && first.get().archive != entry.archive =>
-            {
-                Ok(false)
-            }
-            Entry::Occupied(first) => Err(AppError::bad_request(format_args!(
-                "the entries \"{}\" and \"{}\" of the archive are one path, \"{}\", once \
-                 their names are read and composed (NFC)",
-                spelled(&first.get().written),
-                spelled(&entry.written),
-                spelled(&entry.path),
-            ))
-            .with_reason(Reason::ArchiveEntriesCollide)),
+            Entry::Occupied(claimed) => claimed.into_mut(),
+        };
+        // Another part holds it once, as the first: an archive holds it once.
+        if claimed.first.written == entry.written && claimed.archives.insert(entry.archive) {
+            return Ok(false);
         }
+        Err(AppError::bad_request(format_args!(
+            "the entries \"{}\" and \"{}\" of the archive are one path, \"{}\", once their \
+             names are read and composed (NFC)",
+            spelled(&claimed.first.written),
+            spelled(&entry.written),
+            spelled(&entry.path),
+        ))
+        .with_reason(Reason::ArchiveEntriesCollide))
     }
 }
 

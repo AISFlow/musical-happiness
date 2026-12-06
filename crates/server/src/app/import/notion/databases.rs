@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use fvoci_model::new_id;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::super::bundle::SafeBundle;
 use super::super::notion_csv::{ParsedCsvDatabase, ParsedCsvRow, parse_notion_csv_bounded};
@@ -147,7 +148,15 @@ fn match_row_markdowns(
         })
         .collect();
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
+    match_titles(&db.rows, &candidates)
+}
 
+/// The file of `candidates` (its path, cleaned title and normalized title) each of `rows`
+/// matches: its title exactly, or else but for case and punctuation.
+fn match_titles(
+    rows: &[ParsedCsvRow],
+    candidates: &[(String, String, String)],
+) -> Vec<Option<String>> {
     let mut by_clean: HashMap<&str, VecDeque<usize>> = HashMap::with_capacity(candidates.len());
     let mut by_norm: HashMap<&str, VecDeque<usize>> = HashMap::with_capacity(candidates.len());
     for (idx, (_, clean, norm)) in candidates.iter().enumerate() {
@@ -158,15 +167,9 @@ fn match_row_markdowns(
     }
 
     let mut used = vec![false; candidates.len()];
-    let mut matched = vec![None; db.rows.len()];
-    match_exact_titles(
-        &db.rows,
-        &candidates,
-        &mut by_clean,
-        &mut used,
-        &mut matched,
-    );
-    match_normalized_titles(&db.rows, &candidates, &mut by_norm, &mut used, &mut matched);
+    let mut matched = vec![None; rows.len()];
+    match_exact_titles(rows, candidates, &mut by_clean, &mut used, &mut matched);
+    match_normalized_titles(rows, candidates, &mut by_norm, &mut used, &mut matched);
     matched
 }
 
@@ -181,7 +184,9 @@ fn match_exact_titles(
     matched: &mut [Option<String>],
 ) {
     for (slot, row) in matched.iter_mut().zip(rows) {
-        if let Some(idx) = pop_unused(by_clean, row.title.trim(), used) {
+        // The files are named composed, as every entry of a bundle is (`SafeBundle`).
+        let title: String = row.title.trim().nfc().collect();
+        if let Some(idx) = pop_unused(by_clean, &title, used) {
             *slot = Some(candidates[idx].0.clone());
         }
     }
@@ -222,4 +227,33 @@ fn pop_unused(
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::JsonMap;
+
+    use super::*;
+
+    /// The pages of a database are named composed (NFC), as every entry of a bundle is: a row
+    /// titled decomposed, as on macOS, is its page's exactly, which no earlier row titled
+    /// otherwise but for case takes.
+    #[test]
+    fn a_row_titled_decomposed_has_its_own_page() {
+        let row = |title: &str| ParsedCsvRow {
+            title: title.to_owned(),
+            properties: JsonMap::new(),
+        };
+        let rows = [row("Café"), row("cafe\u{301}")];
+        let page = "Tasks/café 0123456789abcdef0123456789abcdef.md";
+        let candidates = [(
+            page.to_owned(),
+            "café".to_owned(),
+            normalize_match_key("café"),
+        )];
+        assert_eq!(
+            match_titles(&rows, &candidates),
+            [None, Some(page.to_owned())]
+        );
+    }
 }

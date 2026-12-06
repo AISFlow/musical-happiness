@@ -3,7 +3,7 @@
  *
  * The card store reads a file's bytes (`getFile` in `contracts/openapi.json`,
  * which offers them under the name every system takes), and they are saved
- * from the page under the name the page shows.
+ * from the page under that name too (`saveBlob`).
  *
  * The name of a file is the server's (`CleanFilename` in `crates/model`): the name a file
  * sent is kept under (`cleanFilename`), the name of a file written from a title
@@ -207,12 +207,20 @@ export function fileName(name: string, extension: string, fallback: string): str
   return windowsSafe(fromTitle(`${stem}${extension}`) ?? `${fallback}${extension}`);
 }
 
-/** Has the browser save `bytes` as `name` (normalized to Unicode NFC). */
+/**
+ * Has the browser save `bytes` under `name` as every system takes it, as the server offers
+ * a file (`getFile`): the name `name` is (`cleanFilename`), or else the one written from it
+ * (`fromTitle`), projected (`windowsSafe`). A stored name (`한글 보고서: 2026?.pdf`) is saved
+ * as `한글 보고서_ 2026_.pdf`, `NUL.pdf` as `_NUL.pdf`. Where nothing of `name` is a name
+ * (it is blank), the browser names the file, as it does a download of no name.
+ */
 export function saveBlob(bytes: Blob, name: string): void {
   const local = URL.createObjectURL(bytes);
   const link = document.createElement('a');
   link.href = local;
-  link.download = name.normalize('NFC');
+  const clean = cleanFilename(name);
+  const written = 'name' in clean ? clean.name : fromTitle(name);
+  link.download = written === undefined ? '' : windowsSafe(written);
   link.click();
   // The browser has begun saving by now; the address is let go a little later.
   setTimeout(() => {

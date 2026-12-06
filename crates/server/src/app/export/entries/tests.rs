@@ -119,6 +119,9 @@ fn a_numbered_name_keeps_to_the_longest_a_name_may_be() {
         attachment(&long),
         attachment(&format!("{long}.")),
         attachment(&projected),
+        // What follows the last dot is no extension past 16 letters: it is cut as the stem.
+        attachment(&format!("A.{}", "b".repeat(253))),
+        attachment(&format!("a.{}", "b".repeat(253))),
     ];
     let entries = Entries::of(&blocks);
     for (stored, entry) in entries.iter() {
@@ -130,4 +133,46 @@ fn a_numbered_name_keeps_to_the_longest_a_name_may_be() {
         "{:?}",
         entries.entry(&format!("{long}."))
     );
+}
+
+/// A body shows a file by a name of at most 100 bytes (`is_file_id`), and an import reads
+/// the body again: the entry of such a name, projected or numbered, keeps to them.
+#[test]
+fn the_entry_of_a_name_a_body_shows_is_one_a_body_may_show() {
+    let longest = "a".repeat(FILE_ID_BYTES);
+    assert!(is_file_id(&longest) && !is_file_id(&format!("{longest}a")));
+    let device = format!("NUL.{}", "a".repeat(96));
+    let upper = format!("{}.png", "A".repeat(96));
+    let lower = format!("{}.png", "a".repeat(96));
+    // Past 16 letters what follows the last dot is no extension a cut keeps, but such a name
+    // is numbered before that dot all the same, and cut at its end.
+    let suffix = |head: &str, letters: usize| format!("{head}.{}", "b".repeat(letters));
+    let shown = [
+        device.clone(),
+        upper.clone(),
+        lower.clone(),
+        suffix("A", 20),
+        suffix("a", 20),
+        suffix("A", 98),
+        suffix("a", 98),
+    ];
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let entries = Entries::of(&[card_showing(&shown)]);
+    let got: Vec<(&str, &str)> = entries.iter().collect();
+    assert_eq!(
+        got,
+        [
+            (device.as_str(), format!("_NUL.{}", "a".repeat(95)).as_str()),
+            (upper.as_str(), upper.as_str()),
+            (lower.as_str(), format!("{}-2.png", "a".repeat(94)).as_str()),
+            (suffix("A", 20).as_str(), suffix("A", 20).as_str()),
+            (suffix("a", 20).as_str(), suffix("a-2", 20).as_str()),
+            (suffix("A", 98).as_str(), suffix("A", 98).as_str()),
+            (suffix("a", 98).as_str(), suffix("a-2", 96).as_str()),
+        ]
+    );
+    for (stored, entry) in entries.iter() {
+        assert!(is_file_id(stored), "{stored:?}");
+        assert!(is_file_id(entry) && is_portable_path(entry), "{entry:?}");
+    }
 }
