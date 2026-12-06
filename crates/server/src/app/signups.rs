@@ -16,6 +16,7 @@ use fvoci_store::{
     Proof, SIGNUP_LIFETIME_MILLIS, Signup, SignupLookup, SignupStart, Started, StoreError,
 };
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use super::auth::{PasswordHolder, account_error, incorrect_login};
 use super::language::Language;
@@ -159,6 +160,8 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
@@ -172,7 +175,8 @@ impl App {
                 }
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
             }
-        })
+        }
+        .in_current_span())
     }
 
     /// Removes the registrations that ended unconfirmed by `now` and the links that

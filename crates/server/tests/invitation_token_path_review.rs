@@ -252,3 +252,95 @@ async fn an_error_of_the_mail_a_request_queued_leads_back_to_the_request() {
     assert!(closed.contains(&format!("mail_id={mail_id}")), "{closed}");
     assert!(!closed.contains("request_id="), "{closed}");
 }
+
+/// A request for a reset link, for a confirmation link again or for the change of
+/// address mailed again leaves its work for after its answer, which HTTP releases once
+/// the request's span has closed: the work goes on in that span all the same, and the
+/// message it queues names the request.
+#[tokio::test]
+async fn the_mail_a_request_queues_after_its_answer_names_the_request() {
+    let captured = Captured::default();
+    let _logging = captured.on_this_thread();
+    let fake = FakeProvider::start().await;
+    let mut ts = Setup::native()
+        .mail(fake.settings(Provider::Cloudflare))
+        .configure(|config| {
+            fvoci_server::config::ORG_CREATION_OPEN.clone_into(&mut config.org_creation);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // Registrations wait for their link from here on, as an operator turns it on.
+    ts.config.mail.email_verification = true;
+    let ts = ts.killed_and_started_again(async |_| {}).await;
+    ts.anonymous()
+        .post(
+            "/register",
+            &json!({
+                "username": "kim",
+                "email": "kim@example.test",
+                "password": "Pa$$word-1",
+                "organizationName": "kim works",
+                "language": "en",
+            }),
+        )
+        .await
+        .check_status(reqwest::StatusCode::ACCEPTED);
+    ts.client
+        .post(
+            "/users/me/email-change",
+            &json!({"email": "moved@example.test", "password": common::PASSWORD}),
+        )
+        .await
+        .check_no_content();
+    let anonymous = ts.anonymous();
+    let asked = [
+        (
+            &anonymous,
+            "/email-verification/request",
+            json!({"email": "kim@example.test", "language": "en"}),
+            "email_verification",
+        ),
+        (
+            &anonymous,
+            "/password-reset/request",
+            json!({"email": "user1@sample.com", "language": "en"}),
+            "password_reset",
+        ),
+        (
+            &ts.client,
+            "/users/me/email-change/resend",
+            json!({"language": "en"}),
+            "email_change",
+        ),
+    ];
+    let mut named = Vec::new();
+    for (client, path, body, kind) in asked {
+        let answer = client.post(path, &body).await;
+        answer.check_no_content();
+        let request_id = answer
+            .headers
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .expect("the answer names its request")
+            .to_owned();
+        named.push((request_id, kind));
+    }
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "the work ends"
+    );
+    ts.teardown().await;
+    fake.stop();
+
+    let log = captured.text();
+    for (request_id, kind) in named {
+        assert!(
+            log.lines().any(|line| line.contains("mail queued")
+                && line.contains(&format!("kind=\"{kind}\""))
+                && line.contains(&format!("request_id={request_id}"))),
+            "the {kind} message queued after its answer names the request {request_id}: {log}"
+        );
+    }
+}

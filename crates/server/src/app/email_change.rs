@@ -9,6 +9,7 @@ use std::time::Instant;
 use fvoci_model::{MailKind, Me, Session, new_id};
 use fvoci_store::{ClaimedMail, MailDraft, MailPayload, NewMail};
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use super::App;
 use super::auth::{WrongPassword, account_error};
@@ -188,9 +189,12 @@ impl App {
             email,
         };
         let (app, requested) = (self.clone(), Language::written_in(language));
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             app.mail_email_change(&waiting, requested).await;
-        })
+        }
+        .in_current_span())
     }
 
     /// Ends what the account of `session` waits for: the link that was mailed confirms

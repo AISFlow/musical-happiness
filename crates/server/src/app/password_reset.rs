@@ -3,6 +3,8 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use tracing::Instrument as _;
+
 use fvoci_model::{MailKind, new_id};
 use fvoci_store::{ClaimedMail, NewMail};
 use serde::{Deserialize, Serialize};
@@ -120,12 +122,15 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             // The cause is the store's: what became of the message is told where it is sent.
             if let Err(error) = app.mail_password_reset(&email, requested).await {
                 tracing::warn!(%error, "password recovery delivery failed");
             }
-        })
+        }
+        .in_current_span())
     }
 
     async fn mail_password_reset(
