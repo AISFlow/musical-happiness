@@ -23,7 +23,7 @@ use tokio::fs;
 use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio_util::io::ReaderStream;
 
-use super::{OpenedFile, StorageError};
+use super::{FileStream, StorageError};
 use crate::config::S3Config;
 use crate::config::map_tiles::{MapTilesPlan, MapTilesStorageKind};
 
@@ -33,13 +33,31 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RETRIES: usize = 2;
 const RETRY_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Metadata for one basemap asset returned by [`BasemapStore::head`].
+/// Metadata for one basemap asset returned by [`BasemapStore::head`] and [`BasemapStore::open`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BasemapMeta {
     /// Total byte length of the object.
     pub size: u64,
     /// Strong quoted HTTP `ETag` derived from object identity, length, and version stamp.
     pub etag: String,
+    /// Raw backend entity tag sent as S3 `If-Match` when opening the object.
+    pub(crate) raw_etag: Option<String>,
+}
+
+/// Streaming handle and observed metadata returned by [`BasemapStore::open`].
+pub struct OpenedBasemap {
+    /// Byte stream of the requested range or whole small asset.
+    pub stream: FileStream,
+    /// Metadata observed on the opened object for TOCTOU verification.
+    pub meta: BasemapMeta,
+}
+
+impl fmt::Debug for OpenedBasemap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OpenedBasemap")
+            .field("meta", &self.meta)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Read-only basemap storage isolated from organization files.
@@ -101,18 +119,7 @@ impl BasemapStore {
             BasemapBackend::Local(root) => {
                 let resolved = resolve_local(root, key)?;
                 match fs::metadata(&resolved).await {
-                    Ok(meta) if meta.is_file() => {
-                        let size = meta.len();
-                        let stamp = meta
-                            .modified()
-                            .ok()
-                            .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
-                            .map_or(0_u128, |d| d.as_nanos());
-                        Ok(Some(BasemapMeta {
-                            size,
-                            etag: strong_etag(key, size, &stamp.to_le_bytes()),
-                        }))
-                    }
+                    Ok(meta) if meta.is_file() => Ok(Some(local_meta(key, &meta)?)),
                     Ok(_) => Ok(None),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
                     Err(error) => Err(error.into()),
@@ -121,19 +128,7 @@ impl BasemapStore {
             BasemapBackend::S3 { store, prefix } => {
                 let path = object_key(prefix, key)?;
                 match store.head(&path).await {
-                    Ok(meta) => {
-                        let stamp = meta.e_tag.as_deref().map_or(&[][..], str::as_bytes);
-                        let fallback = meta.last_modified.timestamp_nanos_opt().unwrap_or(0);
-                        let version = if stamp.is_empty() {
-                            fallback.to_le_bytes().to_vec()
-                        } else {
-                            stamp.to_vec()
-                        };
-                        Ok(Some(BasemapMeta {
-                            size: meta.size,
-                            etag: strong_etag(key, meta.size, &version),
-                        }))
-                    }
+                    Ok(meta) => Ok(Some(s3_meta(key, &meta)?)),
                     Err(object_store::Error::NotFound { .. }) => Ok(None),
                     Err(error) => Err(StorageError::ObjectStore(error)),
                 }
@@ -143,6 +138,9 @@ impl BasemapStore {
 
     /// Opens a streaming reader for `range` (or the whole small asset) with `O(1)` memory.
     ///
+    /// When `if_match` carries a raw backend `ETag` on S3, the store enforces it conditionally
+    /// (`If-Match`) and returns `object_store::Error::Precondition` on concurrent replacement.
+    ///
     /// # Errors
     ///
     /// Returns [`StorageError::NotFound`], [`StorageError::InvalidPath`], or the
@@ -151,7 +149,8 @@ impl BasemapStore {
         &self,
         key: &str,
         range: Option<Range<u64>>,
-    ) -> Result<OpenedFile, StorageError> {
+        if_match: Option<&str>,
+    ) -> Result<OpenedBasemap, StorageError> {
         match &self.inner {
             BasemapBackend::Local(root) => {
                 let resolved = resolve_local(root, key)?;
@@ -162,7 +161,11 @@ impl BasemapStore {
                         StorageError::Io(error)
                     }
                 })?;
-                let size = file.metadata().await?.len();
+                let file_meta = file.metadata().await?;
+                if !file_meta.is_file() {
+                    return Err(StorageError::NotFound(key.to_owned()));
+                }
+                let meta = local_meta(key, &file_meta)?;
                 let stream = match range {
                     None => ReaderStream::new(file).map_err(StorageError::from).boxed(),
                     Some(bounds) => {
@@ -173,11 +176,12 @@ impl BasemapStore {
                             .boxed()
                     }
                 };
-                Ok(OpenedFile { stream, size })
+                Ok(OpenedBasemap { stream, meta })
             }
             BasemapBackend::S3 { store, prefix } => {
                 let path = object_key(prefix, key)?;
                 let options = GetOptions {
+                    if_match: if_match.map(str::to_owned),
                     range: range.map(GetRange::Bounded),
                     ..GetOptions::default()
                 };
@@ -190,12 +194,12 @@ impl BasemapStore {
                         }
                         other => StorageError::ObjectStore(other),
                     })?;
-                let size = result.meta.size;
+                let meta = s3_meta(key, &result.meta)?;
                 let stream = result
                     .into_stream()
                     .map_err(StorageError::ObjectStore)
                     .boxed();
-                Ok(OpenedFile { stream, size })
+                Ok(OpenedBasemap { stream, meta })
             }
         }
     }
@@ -225,13 +229,62 @@ fn object_key(prefix: &str, key: &str) -> Result<ObjectPath, StorageError> {
     })
 }
 
-fn strong_etag(key: &str, size: u64, version: &[u8]) -> String {
+fn local_meta(key: &str, meta: &std::fs::Metadata) -> Result<BasemapMeta, StorageError> {
+    let size = meta.len();
+    let modified = meta.modified()?;
+    let since_epoch = modified
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_err(|error| {
+            StorageError::Io(std::io::Error::other(format!(
+                "basemap asset {key:?} has modification time before UNIX_EPOCH: {error}"
+            )))
+        })?;
+    Ok(BasemapMeta {
+        size,
+        etag: strong_etag(key, size, &since_epoch.as_nanos().to_le_bytes())?,
+        raw_etag: None,
+    })
+}
+
+fn s3_meta(key: &str, meta: &object_store::ObjectMeta) -> Result<BasemapMeta, StorageError> {
+    let raw_etag = meta.e_tag.as_deref().filter(|tag| !tag.is_empty());
+    let version = if let Some(tag) = raw_etag {
+        tag.as_bytes().to_vec()
+    } else {
+        let nanos = meta.last_modified.timestamp_nanos_opt().ok_or_else(|| {
+            StorageError::Io(std::io::Error::other(format!(
+                "basemap asset {key:?} has no ETag and an out-of-range last_modified timestamp"
+            )))
+        })?;
+        if nanos <= 0 {
+            return Err(StorageError::Io(std::io::Error::other(format!(
+                "basemap asset {key:?} has neither an ETag nor a valid last_modified timestamp"
+            ))));
+        }
+        nanos.to_le_bytes().to_vec()
+    };
+    Ok(BasemapMeta {
+        size: meta.size,
+        etag: strong_etag(key, meta.size, &version)?,
+        raw_etag: raw_etag.map(str::to_owned),
+    })
+}
+
+fn strong_etag(key: &str, size: u64, version: &[u8]) -> Result<String, StorageError> {
     let mut hasher = Sha256::new();
     for part in [key.as_bytes(), &size.to_le_bytes(), version] {
-        hasher.update(u64::try_from(part.len()).unwrap_or(u64::MAX).to_le_bytes());
+        let len = u64::try_from(part.len()).map_err(|error| {
+            StorageError::Io(std::io::Error::other(format!(
+                "basemap ETag component length exceeds u64: {error}"
+            )))
+        })?;
+        hasher.update(len.to_le_bytes());
         hasher.update(part);
     }
-    format!("\"{}\"", fvoci_model::lower_hex(&hasher.finalize()))
+    Ok(format!(
+        "\"{}\"",
+        fvoci_model::lower_hex(&hasher.finalize())
+    ))
 }
 
 fn build_s3_basemap(config: &S3Config) -> Result<BasemapBackend, StorageError> {
@@ -286,4 +339,93 @@ fn build_s3_basemap(config: &S3Config) -> Result<BasemapBackend, StorageError> {
         store,
         prefix: config.key_prefix.trim_matches('/').to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use object_store::ObjectMeta;
+
+    use super::*;
+
+    #[test]
+    fn s3_meta_requires_etag_or_positive_last_modified() {
+        let missing = ObjectMeta {
+            location: ObjectPath::from("planet.pmtiles"),
+            last_modified: SystemTime::UNIX_EPOCH.into(),
+            size: 128,
+            e_tag: None,
+            version: None,
+        };
+        assert!(
+            s3_meta("planet.pmtiles", &missing).is_err(),
+            "missing both e_tag and last_modified must fail instead of hashing zero"
+        );
+
+        let with_etag = ObjectMeta {
+            e_tag: Some("\"abc\"".to_owned()),
+            ..missing.clone()
+        };
+        let meta = s3_meta("planet.pmtiles", &with_etag).expect("e_tag is a valid stamp");
+        assert_eq!(meta.raw_etag.as_deref(), Some("\"abc\""));
+
+        let with_time = ObjectMeta {
+            last_modified: (SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).into(),
+            ..missing
+        };
+        let time_meta = s3_meta("planet.pmtiles", &with_time).expect("positive mtime is valid");
+        assert_eq!(time_meta.raw_etag, None);
+        assert_ne!(time_meta.etag, meta.etag);
+    }
+
+    #[tokio::test]
+    async fn local_meta_detects_same_size_replacement_and_rejects_pre_epoch_mtime() {
+        let dir = std::env::temp_dir().join(format!("fvoci-basemap-{}", fvoci_model::new_id()));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let file_path = dir.join("planet.pmtiles");
+        std::fs::write(&file_path, b"PMTiles\x03aaaa").expect("write v1");
+
+        let store = BasemapStore {
+            inner: BasemapBackend::Local(dir.clone()),
+        };
+        let head1 = store
+            .head("planet.pmtiles")
+            .await
+            .expect("head v1")
+            .expect("exists");
+
+        // Same-size replacement with distinct mtime produces a different ETag on open.
+        std::fs::write(&file_path, b"PMTiles\x03bbbb").expect("write v2");
+        let later = SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options()
+            .write(true)
+            .open(&file_path)
+            .expect("reopen")
+            .set_modified(later)
+            .expect("bump mtime");
+        let opened = store
+            .open("planet.pmtiles", Some(0..8), None)
+            .await
+            .expect("open v2");
+        assert_eq!(opened.meta.size, head1.size);
+        assert_ne!(opened.meta.etag, head1.etag);
+
+        // Pre-UNIX_EPOCH mtime returns a StorageError instead of silently hashing 0.
+        if let Some(before_epoch) = SystemTime::UNIX_EPOCH.checked_sub(Duration::from_secs(60))
+            && std::fs::File::options()
+                .write(true)
+                .open(&file_path)
+                .expect("reopen pre-epoch")
+                .set_modified(before_epoch)
+                .is_ok()
+        {
+            assert!(
+                store.head("planet.pmtiles").await.is_err(),
+                "pre-UNIX_EPOCH mtime must return StorageError"
+            );
+        }
+
+        if let Err(error) = std::fs::remove_dir_all(&dir) {
+            panic!("failed to remove temp dir {}: {error}", dir.display());
+        }
+    }
 }

@@ -258,3 +258,107 @@ test('Board Map view and card location/route map load lazily with zero leaks on 
   expect(await audit.cspViolations()).toEqual([]);
   expect(errors).toEqual([]);
 });
+
+test('TripRouteMap falls back to offline SVG when planet.pmtiles responds with 500, 429, or 200 HTML', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const traveler = person('trip-map-fallback');
+  await register(base, traveler);
+  const api = await signedIn(base, traveler);
+  const workspaces = (await (
+    await api.get('/api/v1/users/me/workspaces')
+  ).json()) as Schemas['UserWorkspace'][];
+  const workspaceId = workspaces[0]?.id ?? '';
+
+  const trip = (await (
+    await api.post(`/api/v1/w/${workspaceId}/trips`, {
+      data: { title: 'Basemap Fallback Trip', visibility: 'private' },
+    })
+  ).json()) as Schemas['Container'];
+
+  const stop1 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
+    data: {
+      dayDate: '2026-07-01',
+      title: 'Seoul Station',
+      lat: 37.5547,
+      lng: 126.9707,
+      transitMode: 'none',
+    },
+  });
+  expect(stop1.ok()).toBe(true);
+  const stop2 = await api.post(`/api/v1/w/${workspaceId}/trips/${trip.id}/stops`, {
+    data: {
+      dayDate: '2026-07-01',
+      title: 'Busan Station',
+      lat: 35.1152,
+      lng: 129.0422,
+      transitMode: 'transit',
+    },
+  });
+  expect(stop2.ok()).toBe(true);
+  await api.dispose();
+
+  const errors = watchErrors(page);
+  const tripUrl = `/w/${workspaceId}/trips/${trip.id}`;
+
+  // Sign in once on the trip page, then exercise each basemap failure mode via route interception.
+  await page.goto(tripUrl);
+  await signInOnPage(page, traveler);
+  await expect(page.getByTestId('trip-screen')).toBeVisible();
+
+  const failureModes = [
+    {
+      label: '500',
+      status: 500,
+      contentType: 'application/problem+json',
+      body: '{"title":"Internal server error","status":500}',
+    },
+    {
+      label: '429',
+      status: 429,
+      contentType: 'application/problem+json',
+      body: '{"title":"Too many requests","status":429}',
+    },
+    {
+      label: '200 HTML',
+      status: 200,
+      contentType: 'text/html; charset=utf-8',
+      body: '<!doctype html><html><body>SPA fallback</body></html>',
+    },
+  ] as const;
+
+  for (const mode of failureModes) {
+    let intercepted = 0;
+    const handler = async (route: Parameters<Parameters<Page['route']>[1]>[0]) => {
+      intercepted += 1;
+      await route.fulfill({
+        status: mode.status,
+        contentType: mode.contentType,
+        body: mode.body,
+      });
+    };
+    await page.route('**/api/geo/planet.pmtiles*', handler);
+    try {
+      await page.goto(tripUrl);
+      await expect(page.getByTestId('trip-screen')).toBeVisible();
+      await expect
+        .poll(() => intercepted, {
+          message: `expected planet.pmtiles interception for ${mode.label}`,
+          timeout: 15_000,
+        })
+        .toBeGreaterThan(0);
+      await expect(page.getByTestId('vector-map')).toHaveCount(0, { timeout: 15_000 });
+      await expect(page.getByTestId('trip-map').locator('svg.map-svg')).toBeVisible({
+        timeout: 15_000,
+      });
+      await expect(page.getByTestId('trip-map-fit')).toBeVisible();
+      await expect(page.getByTestId('trip-map-pin')).toHaveCount(2);
+    } finally {
+      await page.unroute('**/api/geo/planet.pmtiles*', handler);
+    }
+  }
+
+  expect(errors).toEqual([]);
+});

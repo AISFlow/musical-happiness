@@ -191,7 +191,7 @@ Cloudflare의 기본 동작([출처](https://developers.cloudflare.com/cache/con
 
 | 규칙 | 식(expression) | 설정 |
 | --- | --- | --- |
-| API와 WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** (단, `map_tiles_public=true`로 `/api/geo/*`를 캐시하려면 `/api/geo/`에 별도 Eligible 규칙을 앞세운다) |
+| API와 WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** (Cloudflare Cache Rules는 마지막에 일치한 규칙이 우선하므로, `map_tiles_public=true`로 `/api/geo/*`를 캐시하려면 `/api/geo/`에 별도 Eligible 규칙을 이 우회 규칙 **뒤에** 둔다) |
 | 정적 파일 | `starts_with(http.request.uri.path, "/static/")` | Cache eligibility: **Eligible for cache**. Edge TTL: **Use cache-control header if present, bypass cache if not**. Browser TTL: **Respect origin** |
 | 벡터 지도 타일(`/tiles/*`, R2 직접 서빙 시) | `starts_with(http.request.uri.path, "/tiles/")` | Cloudflare Worker/R2 바인딩으로 전용 **`fvoci-maps`** R2 버킷(`planet.pmtiles`, `fonts/`, `sprites/`)을 동일 출처 서빙. Cache eligibility: **Eligible for cache**, `Range` 바이트 캐시 유지. `FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none` |
 

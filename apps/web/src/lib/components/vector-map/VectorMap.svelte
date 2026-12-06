@@ -19,6 +19,7 @@
     computeBounds,
     createMapInstance,
     loadMapEngine,
+    resetArchiveSource,
     routesToGeoJson,
     supportsWebGL,
     type LoadedMapEngine,
@@ -29,6 +30,7 @@
     syncMapMarkers,
     type ActiveMarker,
   } from './map-overlays.ts';
+  import { buildBasemapUrls } from './map-style.ts';
   import type { VectorBasemapConfig, VectorMapPin, VectorMapRoute } from './types.ts';
 
   interface Props {
@@ -76,6 +78,12 @@
 
   const lifecycle = createAsyncEngineLifecycle();
   const activeMarkers = new Map<string, ActiveMarker>();
+  let mountSignal: AbortSignal | undefined;
+
+  function reportMapError(error: unknown, signal?: AbortSignal): void {
+    if (signal?.aborted) return;
+    console.error(error);
+  }
 
   function fitToContent(instance: maplibregl.Map, immediate = false): void {
     const bounds = computeBounds(pins, routes);
@@ -95,41 +103,50 @@
   function applyRoutes(
     instance: maplibregl.Map,
     activeRoutes: readonly VectorMapRoute[] = routes,
+    signal: AbortSignal | undefined = mountSignal,
   ): void {
     const source = instance.getSource<maplibregl.GeoJSONSource>('fvoci-routes');
-    void source?.setData(routesToGeoJson(activeRoutes));
+    if (!source) return;
+    void source.setData(routesToGeoJson(activeRoutes)).catch((error: unknown) => {
+      reportMapError(error, signal);
+    });
   }
 
   function initialCenterOf(): { center: [number, number]; zoom: number } {
     const bounds = computeBounds(pins, routes);
     if (!bounds) return { center: [126.978, 37.5665], zoom: 2 };
+    const rawLng = (bounds[0][0] + bounds[1][0]) / 2;
+    const centerLng = rawLng > 180 ? rawLng - 360 : rawLng;
     return {
-      center: [(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2],
+      center: [centerLng, (bounds[0][1] + bounds[1][1]) / 2],
       zoom: 10,
     };
   }
 
-  // Primary WebGL mount lifecycle with monotonic attempt guard + AbortController + teardown.
-  $effect(() => {
-    const host = canvasHost;
+  const basemapKey = $derived(
+    basemap.available && basemap.basePath
+      ? `${basemap.basePath}\0${basemap.shareAuth?.containerId ?? ''}\0${basemap.shareAuth?.readToken ?? ''}`
+      : '',
+  );
+
+  function mountVectorMap(host: HTMLDivElement): (() => void) | undefined {
     const basePath = basemap.basePath;
     const available = basemap.available;
-    const shareContainer = basemap.shareAuth?.containerId;
-    const shareToken = basemap.shareAuth?.readToken;
-    if (!host || !available || !basePath) return;
+    const shareAuth =
+      basemap.shareAuth?.containerId && basemap.shareAuth.readToken
+        ? {
+            containerId: basemap.shareAuth.containerId,
+            readToken: basemap.shareAuth.readToken,
+          }
+        : undefined;
 
     if (!checkWebGL()) {
       failed = true;
       onUnavailable?.();
-      return;
+      return undefined;
     }
 
-    const shareAuth =
-      shareContainer && shareToken
-        ? { containerId: shareContainer, readToken: shareToken }
-        : undefined;
     const origin = window.location.origin;
-
     failed = false;
     ready = false;
 
@@ -137,7 +154,7 @@
       load: () => loadEngine(),
       create: (engine, signal) => {
         const theme = currentTheme();
-        const initial = untrack(initialCenterOf);
+        const initial = initialCenterOf();
         const instance = createMapInstance({
           engine,
           container: host,
@@ -146,29 +163,40 @@
           theme,
           initialCenter: initial.center,
           initialZoom: initial.zoom,
-          pitch3d: untrack(() => pitch3d),
+          pitch3d,
         });
         loadedEngine = engine;
         mapInstance = instance;
+        mountSignal = signal;
+        let mountFailed = false;
 
         instance.on('load', () => {
-          if (signal.aborted) return;
+          if (signal.aborted || mountFailed) return;
           ready = true;
-          applyRoutes(instance);
+          applyRoutes(instance, routes, signal);
           syncMapMarkers(activeMarkers, instance, engine, pins, pinTestIdPrefix, onSelectPin);
           fitToContent(instance, true);
         });
         instance.on('style.load', () => {
-          if (signal.aborted) return;
-          applyRoutes(instance);
+          if (signal.aborted || mountFailed) return;
+          applyRoutes(instance, routes, signal);
         });
-        instance.on('error', (event: unknown) => {
+        instance.on('error', (event: maplibregl.ErrorEvent & { sourceId?: string }) => {
           if (signal.aborted) return;
-          const message = (event as { error?: { message?: string } }).error?.message ?? '';
-          if (!ready && /webgl|context|style|404|401|403/i.test(message)) {
+          const isBasemapOrGlobal = event.sourceId === 'basemap' || event.sourceId === undefined;
+          if (!ready && isBasemapOrGlobal) {
+            if (mountFailed) return;
+            mountFailed = true;
             failed = true;
+            resetArchiveSource(
+              engine,
+              buildBasemapUrls({ origin, basePath, theme, shareAuth }).archiveHttpUrl,
+            );
+            reportMapError(event.error, signal);
             onUnavailable?.();
+            return;
           }
+          reportMapError(event.error, signal);
         });
 
         const disconnectObservers = attachMapObservers(
@@ -185,15 +213,25 @@
         disconnectObservers();
         clearMapMarkers(activeMarkers);
         instance.remove();
+        mountSignal = undefined;
         mapInstance = undefined;
         loadedEngine = undefined;
         ready = false;
       },
-      onError: () => {
+      onError: (error) => {
+        reportMapError(error);
         failed = true;
         onUnavailable?.();
       },
     });
+  }
+
+  // Primary WebGL mount lifecycle with monotonic attempt guard + AbortController + teardown.
+  $effect(() => {
+    const host = canvasHost;
+    const key = basemapKey;
+    if (!host || !key) return;
+    return untrack(() => mountVectorMap(host));
   });
 
   // Sync routes & markers incrementally without recreating the WebGL context.
@@ -202,9 +240,10 @@
     const engine = loadedEngine;
     const currentPins = pins;
     const currentRoutes = routes;
+    const selectPin = onSelectPin;
     if (!instance || !engine || !ready) return;
-    applyRoutes(instance, currentRoutes);
-    syncMapMarkers(activeMarkers, instance, engine, currentPins, pinTestIdPrefix, onSelectPin);
+    applyRoutes(instance, currentRoutes, mountSignal);
+    syncMapMarkers(activeMarkers, instance, engine, currentPins, pinTestIdPrefix, selectPin);
   });
 
   // Re-fit bounds when the caller changes the active view/day key.

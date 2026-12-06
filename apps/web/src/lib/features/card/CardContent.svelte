@@ -259,7 +259,10 @@
               data-testid="card-location-map-toggle"
               onclick={() => {
                 locationMapOpen = !locationMapOpen;
-                if (locationMapOpen) cardLocationMapChunk.ensure();
+                if (locationMapOpen) {
+                  if (cardLocationMapChunk.failed) cardLocationMapChunk.retry();
+                  else cardLocationMapChunk.ensure();
+                }
               }}
             >
               {locationMapOpen ? m.trip_map_card_hide() : m.trip_map_card_open()}
@@ -274,6 +277,22 @@
                 cardTitle={summary.title}
                 points={cardLocations}
               />
+            {:else if cardLocationMapChunk.failed}
+              <div
+                class="flex flex-wrap items-center justify-between gap-2 py-4"
+                data-testid="card-location-map-error"
+              >
+                <p class="text-sm text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onclick={() => {
+                    cardLocationMapChunk.retry();
+                  }}
+                >
+                  {m.app_retry()}
+                </Button>
+              </div>
             {:else}
               <p class="py-4 text-center text-sm text-muted-foreground" role="status">
                 {m.trip_map_loading()}

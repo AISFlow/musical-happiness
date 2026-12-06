@@ -24,7 +24,7 @@ use futures_util::stream::BoxStream;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
-pub use basemap::{BasemapMeta, BasemapStore};
+pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp};
 pub use local::{LocalFiles, WRITING_DIR};

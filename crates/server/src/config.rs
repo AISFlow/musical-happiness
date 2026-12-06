@@ -455,6 +455,7 @@ impl Configuration {
             &search::SECRET_KEYS,
             &ai::SECRET_KEYS,
             &geo::SECRET_KEYS,
+            &map_tiles::SECRET_KEYS,
         ];
         outbound::check_secrets_are_text(&keys, &secrets.concat())?;
         let secret_key = secret_key::read(&keys, &env, is_unset)?;

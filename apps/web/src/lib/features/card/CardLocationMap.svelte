@@ -72,6 +72,9 @@
         ]
       : [],
   );
+  const fitKey = $derived(
+    `${cardId}:${points.map((point) => `${point.lat.toFixed(5)},${point.lng.toFixed(5)}`).join('|')}`,
+  );
 </script>
 
 <div class="card-loc-map" data-testid="card-location-map">
@@ -80,7 +83,7 @@
       {basemap}
       {pins}
       {routes}
-      fitKey={`${cardId}:${String(points.length)}`}
+      {fitKey}
       ariaLabel={cardTitle || m.trip_map_card_title()}
       pinTestIdPrefix="card-map"
       onSelectPin={(id: string) => {

@@ -81,4 +81,93 @@ describe('createAsyncEngineLifecycle', () => {
     cleanupSecond();
     expect(destroyed).toEqual(['second']);
   });
+
+  it('immediately disposes a still-active prior instance when mount() is called again', async () => {
+    const lifecycle = createAsyncEngineLifecycle();
+    const events: string[] = [];
+
+    const cleanupFirst = lifecycle.mount({
+      load: async () => 'first',
+      create: (e) => {
+        events.push(`create:${e}`);
+        return e;
+      },
+      destroy: (i) => events.push(`destroy:${i}`),
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(['create:first']);
+
+    const cleanupSecond = lifecycle.mount({
+      load: async () => 'second',
+      create: (e) => {
+        events.push(`create:${e}`);
+        return e;
+      },
+      destroy: (i) => events.push(`destroy:${i}`),
+    });
+
+    // Prior instance is destroyed synchronously before the second attempt even resolves.
+    expect(events).toEqual(['create:first', 'destroy:first']);
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toEqual(['create:first', 'destroy:first', 'create:second']);
+
+    // Invoking the stale cleanup from the first mount does not touch the active second mount.
+    cleanupFirst();
+    expect(events).toEqual(['create:first', 'destroy:first', 'create:second']);
+
+    cleanupSecond();
+    expect(events).toEqual(['create:first', 'destroy:first', 'create:second', 'destroy:second']);
+  });
+
+  it('keeps a newer in-flight mount valid when an older cleanup function is invoked', async () => {
+    const lifecycle = createAsyncEngineLifecycle();
+    let resolveSecond!: (value: string) => void;
+    let firstSignal: AbortSignal | undefined;
+    const created: string[] = [];
+    const destroyed: string[] = [];
+
+    const cleanupFirst = lifecycle.mount({
+      load: (signal) => {
+        firstSignal = signal;
+        return new Promise<string>(() => {
+          // Never resolves.
+        });
+      },
+      create: (e) => {
+        created.push(e);
+        return e;
+      },
+      destroy: (i) => destroyed.push(i),
+    });
+
+    const cleanupSecond = lifecycle.mount({
+      load: () =>
+        new Promise<string>((resolve) => {
+          resolveSecond = resolve;
+        }),
+      create: (e) => {
+        created.push(e);
+        return e;
+      },
+      destroy: (i) => destroyed.push(i),
+    });
+
+    expect(firstSignal?.aborted).toBe(true);
+
+    // Calling the superseded cleanup while mount #2 is still loading must not cancel mount #2.
+    cleanupFirst();
+    resolveSecond('second');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(created).toEqual(['second']);
+    expect(destroyed).toEqual([]);
+
+    cleanupSecond();
+    expect(destroyed).toEqual(['second']);
+  });
 });

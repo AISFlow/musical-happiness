@@ -16,15 +16,16 @@ export function mapBasemapOf(
   config: Schemas['ClientConfig'],
   shareAuth?: MapBasemapConfig['shareAuth'],
 ): MapBasemapConfig {
+  const isServerAuthed = config.mapBasePath === '/api/geo';
   const basePath = config.mapBasePath
-    ? config.mapBasePath === '/api/geo'
+    ? isServerAuthed
       ? `${appBasePath}${config.mapBasePath}`
       : config.mapBasePath
     : '';
   return {
     basePath,
     available: config.mapBasemapAvailable && basePath.length > 0,
-    ...(shareAuth ? { shareAuth } : {}),
+    ...(isServerAuthed && shareAuth ? { shareAuth } : {}),
   };
 }
 

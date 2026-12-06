@@ -1,13 +1,10 @@
 <!--
-  The route of the days shown, drawn here as vectors (no map tiles, no map
-  script): the stops as numbered pins ① ② ③, the lodgings as 🏨, Plan B as ★
-  where asked, each leg as its route where one was measured
-  (`routePolyline`) or a curve, with its time and distance. A pin and its card
-  are one: pressing a pin selects the stop (and its card scrolls into view),
-  selecting a card brings its pin to the middle. Wheel, buttons and dragging
-  zoom and pan; `Fit Day` shows them all again. Where the trip may ask the map
-  service of its organization (`picture`), a picture of the map can be shown
-  instead; without one, or offline, the vectors are the map.
+  Route map for the visible trip days: renders the lazily loaded self-hosted
+  same-origin PMTiles vector map (`VectorMap`) when `basemap` is available, with
+  automatic and user-toggleable fallback to the offline SVG route diagram
+  (`TripRouteSvg`) and optional organization static map picture (`picture`).
+  Stops appear as numbered pins, lodgings as hotel marks, Plan B as stars, and
+  legs as measured routes (`routePolyline`) or geodesic curves.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -54,8 +51,12 @@
     $props();
 
   const canVector = $derived(Boolean(basemap?.available && basemap.basePath));
+  const basemapKey = $derived(
+    `${basemap?.available ? '1' : '0'}:${basemap?.basePath ?? ''}:${basemap?.shareAuth?.containerId ?? ''}:${basemap?.shareAuth?.readToken ?? ''}`,
+  );
+  const resetFlag = (_key: string): boolean => false;
   let preferSvg = $state(false);
-  let vectorFailed = $state(false);
+  let vectorFailed = $derived(resetFlag(basemapKey));
 
   const box = new Room();
   const placed = $derived(
@@ -306,6 +307,8 @@
           onclick={() => {
             showPicture = false;
             preferSvg = false;
+            if (vectorMapChunk.failed) vectorMapChunk.retry();
+            else vectorMapChunk.ensure();
           }}
         >
           {m.trip_map_vector_toggle()}

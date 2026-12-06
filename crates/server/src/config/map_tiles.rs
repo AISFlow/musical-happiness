@@ -7,7 +7,7 @@
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::bail;
+use anyhow::{Context as _, bail};
 use serde::Deserialize;
 
 use super::{EnvKind, S3Config};
@@ -21,7 +21,7 @@ pub const DEFAULT_MAP_TILES_S3_BUCKET: &str = "fvoci-maps";
 /// Default object key for the primary `PMTiles` basemap archive.
 pub const DEFAULT_MAP_TILES_PMTILES_KEY: &str = "planet.pmtiles";
 
-pub(super) const ENV_KEYS: [(&str, EnvKind); 10] = [
+pub(super) const ENV_KEYS: [(&str, EnvKind); 12] = [
     ("map_base_path", EnvKind::Text),
     ("map_tiles_storage", EnvKind::Text),
     ("map_tiles_path", EnvKind::Text),
@@ -30,9 +30,13 @@ pub(super) const ENV_KEYS: [(&str, EnvKind); 10] = [
     ("map_tiles_s3_endpoint", EnvKind::Text),
     ("map_tiles_s3_region", EnvKind::Text),
     ("map_tiles_s3_https", EnvKind::Flag),
+    ("map_tiles_s3_access_key_id", EnvKind::Text),
+    ("map_tiles_s3_secret_access_key", EnvKind::Text),
     ("map_tiles_pmtiles_key", EnvKind::Text),
     ("map_tiles_public", EnvKind::Flag),
 ];
+
+pub(super) const SECRET_KEYS: [&str; 1] = ["map_tiles_s3_secret_access_key"];
 
 /// Raw basemap settings flattened into [`super::Configuration`].
 #[derive(Clone, Deserialize)]
@@ -55,6 +59,11 @@ pub struct MapTilesSettings {
     pub map_tiles_s3_region: String,
     /// Whether to talk to `map_tiles_s3_endpoint` over TLS (used when `map_tiles_s3_endpoint` is set).
     pub map_tiles_s3_https: bool,
+    /// Optional S3/R2 access key ID for the basemap bucket; empty inherits `file_storage_s3.access_key_id`.
+    pub map_tiles_s3_access_key_id: String,
+    /// Optional S3/R2 secret access key for the basemap bucket; empty inherits `file_storage_s3.secret_access_key`.
+    /// Never written by `Debug`.
+    pub map_tiles_s3_secret_access_key: String,
     /// Object key served for `/api/geo/planet.pmtiles` inside the basemap store.
     pub map_tiles_pmtiles_key: String,
     /// Whether `/api/geo/*` serves public basemap assets without requiring a session or share token.
@@ -72,6 +81,8 @@ impl Default for MapTilesSettings {
             map_tiles_s3_endpoint: String::new(),
             map_tiles_s3_region: String::new(),
             map_tiles_s3_https: true,
+            map_tiles_s3_access_key_id: String::new(),
+            map_tiles_s3_secret_access_key: String::new(),
             map_tiles_pmtiles_key: DEFAULT_MAP_TILES_PMTILES_KEY.to_owned(),
             map_tiles_public: false,
         }
@@ -79,7 +90,9 @@ impl Default for MapTilesSettings {
 }
 
 impl fmt::Debug for MapTilesSettings {
+    /// Leaves out `map_tiles_s3_secret_access_key`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let has_secret = !self.map_tiles_s3_secret_access_key.is_empty();
         f.debug_struct("MapTilesSettings")
             .field("map_base_path", &self.map_base_path)
             .field("map_tiles_storage", &self.map_tiles_storage)
@@ -89,9 +102,14 @@ impl fmt::Debug for MapTilesSettings {
             .field("map_tiles_s3_endpoint", &self.map_tiles_s3_endpoint)
             .field("map_tiles_s3_region", &self.map_tiles_s3_region)
             .field("map_tiles_s3_https", &self.map_tiles_s3_https)
+            .field(
+                "map_tiles_s3_access_key_id",
+                &self.map_tiles_s3_access_key_id,
+            )
+            .field("has_map_tiles_s3_secret_access_key", &has_secret)
             .field("map_tiles_pmtiles_key", &self.map_tiles_pmtiles_key)
             .field("map_tiles_public", &self.map_tiles_public)
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -145,6 +163,7 @@ impl MapTilesSettings {
         &self,
         file_storage: &str,
         file_storage_path: &str,
+        tmp_dir: &Path,
         file_storage_s3: &S3Config,
     ) -> anyhow::Result<MapTilesPlan> {
         let base_path = checked_map_base_path(&self.map_base_path)?;
@@ -157,26 +176,22 @@ impl MapTilesSettings {
                     bail!("map_tiles_path must be set when map_tiles_storage is \"local\"");
                 }
                 let path = PathBuf::from(raw);
-                if file_storage == "local"
-                    && paths_overlap(&path, Path::new(file_storage_path.trim()))
-                {
-                    bail!(
-                        "map_tiles_path must be outside file_storage_path so basemap assets \
-                         stay isolated from organization file storage and garbage collection"
-                    );
-                }
+                check_local_isolation(&path, file_storage_path, tmp_dir)?;
                 MapTilesStorageKind::Local(path)
             }
-            "s3" => {
-                let s3 = self.resolve_s3(file_storage, file_storage_s3)?;
-                MapTilesStorageKind::S3(s3)
-            }
-            other => {
-                bail!(
-                    "map_tiles_storage {other:?} is not supported; use \"none\", \"local\", or \"s3\""
-                )
-            }
+            "s3" => MapTilesStorageKind::S3(self.resolve_s3(file_storage, file_storage_s3)?),
+            other => bail!(
+                "map_tiles_storage {other:?} is not supported; use \"none\", \"local\", or \"s3\""
+            ),
         };
+        if !matches!(storage, MapTilesStorageKind::None) && base_path != DEFAULT_MAP_BASE_PATH {
+            bail!(
+                "map_tiles_storage {:?} only serves {DEFAULT_MAP_BASE_PATH:?}; set map_base_path \
+                 to {DEFAULT_MAP_BASE_PATH:?} or set map_tiles_storage to \"none\" when serving \
+                 tiles at {base_path:?}",
+                self.map_tiles_storage.trim()
+            );
+        }
         Ok(MapTilesPlan {
             base_path,
             storage,
@@ -195,41 +210,34 @@ impl MapTilesSettings {
         if bucket.is_empty() {
             bail!("map_tiles_s3_bucket must be non-empty when map_tiles_storage is \"s3\"");
         }
-        let endpoint = if self.map_tiles_s3_endpoint.trim().is_empty() {
-            file_storage_s3.endpoint.trim().to_owned()
-        } else {
-            self.map_tiles_s3_endpoint.trim().to_owned()
-        };
-        let region = if self.map_tiles_s3_region.trim().is_empty() {
-            file_storage_s3.region.trim().to_owned()
-        } else {
-            self.map_tiles_s3_region.trim().to_owned()
-        };
-        let https = if self.map_tiles_s3_endpoint.trim().is_empty() {
-            file_storage_s3.https
-        } else {
+        let endpoint = pick_non_empty(&self.map_tiles_s3_endpoint, &file_storage_s3.endpoint);
+        let region = pick_non_empty(&self.map_tiles_s3_region, &file_storage_s3.region);
+        let custom_ep = !self.map_tiles_s3_endpoint.trim().is_empty();
+        let https = if custom_ep {
             self.map_tiles_s3_https
+        } else {
+            file_storage_s3.https
         };
-        let key_prefix = self
-            .map_tiles_s3_key_prefix
-            .trim()
-            .trim_matches('/')
-            .to_owned();
-        if file_storage == "s3"
-            && endpoint.eq_ignore_ascii_case(file_storage_s3.endpoint.trim())
-            && bucket == file_storage_s3.bucket.trim()
-        {
-            let org_prefix = file_storage_s3.key_prefix.trim().trim_matches('/');
-            if prefixes_overlap(&key_prefix, org_prefix) {
-                bail!(
-                    "map_tiles_s3_bucket ({bucket:?}) must be separate from file_storage_s3.bucket \
-                     (use a dedicated bucket such as \"fvoci-maps\" or disjoint key prefixes)"
-                );
-            }
-        }
-        Ok(S3Config {
-            access_key_id: file_storage_s3.access_key_id.clone(),
-            secret_access_key: file_storage_s3.secret_access_key.clone(),
+        let key_prefix = checked_s3_prefix(&self.map_tiles_s3_key_prefix)?;
+
+        let map_key_id = self.map_tiles_s3_access_key_id.trim();
+        let map_secret = self.map_tiles_s3_secret_access_key.trim();
+        let (access_key_id, secret_access_key) =
+            match (map_key_id.is_empty(), map_secret.is_empty()) {
+                (true, true) => (
+                    file_storage_s3.access_key_id.clone(),
+                    file_storage_s3.secret_access_key.clone(),
+                ),
+                (false, false) => (map_key_id.to_owned(), map_secret.to_owned()),
+                _ => bail!(
+                    "map_tiles_s3_access_key_id and map_tiles_s3_secret_access_key must both be \
+                     set or both be empty"
+                ),
+            };
+
+        let resolved = S3Config {
+            access_key_id,
+            secret_access_key,
             bucket: bucket.to_owned(),
             key_prefix,
             region,
@@ -238,7 +246,116 @@ impl MapTilesSettings {
             server_side_encryption: false,
             timeout_ms: file_storage_s3.timeout_ms,
             unread: super::UnreadKeys::default(),
-        })
+        };
+        let same_bucket = resolved
+            .bucket
+            .eq_ignore_ascii_case(file_storage_s3.bucket.trim());
+        let org_prefix = normalize_org_s3_prefix(&file_storage_s3.key_prefix);
+        if file_storage == "s3"
+            && same_bucket
+            && normalized_s3_endpoint(&resolved) == normalized_s3_endpoint(file_storage_s3)
+            && prefixes_overlap(&resolved.key_prefix, &org_prefix)
+        {
+            bail!(
+                "map_tiles_s3_bucket ({bucket:?}) must be separate from file_storage_s3.bucket \
+                 (use a dedicated bucket such as \"fvoci-maps\" or disjoint key prefixes)"
+            );
+        }
+        Ok(resolved)
+    }
+}
+
+fn pick_non_empty(primary: &str, fallback: &str) -> String {
+    let trimmed = primary.trim();
+    if trimmed.is_empty() {
+        fallback.trim().to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Ensures `map_tiles_path` does not overlap organization `file_storage_path` or any
+/// temporary cleanup directory (`tmp_dir`, `tmp_dir/uploads`, `tmp_dir/exports`), even
+/// when organization files use S3.
+fn check_local_isolation(
+    map_tiles_path: &Path,
+    file_storage_path: &str,
+    tmp_dir: &Path,
+) -> anyhow::Result<()> {
+    let files_trimmed = file_storage_path.trim();
+    if !files_trimmed.is_empty() && paths_overlap(map_tiles_path, Path::new(files_trimmed))? {
+        bail!(
+            "map_tiles_path must be outside file_storage_path so basemap assets stay isolated \
+             from organization file storage and garbage collection"
+        );
+    }
+    for (label, reserved) in [
+        ("tmp_path", tmp_dir.to_path_buf()),
+        ("tmp_path/uploads", tmp_dir.join("uploads")),
+        ("tmp_path/exports", tmp_dir.join("exports")),
+    ] {
+        if paths_overlap(map_tiles_path, &reserved)? {
+            bail!(
+                "map_tiles_path must be outside {label} so basemap assets stay isolated from \
+                 temporary upload and export cleanup"
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Validates and normalizes `map_tiles_s3_key_prefix`, rejecting empty internal segments
+/// (`a//b`), `.`, `..`, and backslashes.
+fn checked_s3_prefix(raw: &str) -> anyhow::Result<String> {
+    let trimmed = raw.trim().trim_matches('/');
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if !fvoci_model::is_storage_path(trimmed) {
+        bail!(
+            "map_tiles_s3_key_prefix {raw:?} must not contain empty segments ('//'), '.', '..', \
+             or backslashes"
+        );
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Normalizes `file_storage_s3.key_prefix` the same way `object_store::path::Path` does so
+/// redundant slashes in organization settings cannot bypass prefix-overlap checks.
+fn normalize_org_s3_prefix(raw: &str) -> String {
+    raw.trim()
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Normalizes an S3/R2 endpoint host for overlap comparisons, mapping empty endpoints to
+/// the region's default AWS S3 hostname and stripping default HTTP(S) ports.
+fn normalized_s3_endpoint(s3: &S3Config) -> String {
+    let lower = s3
+        .endpoint
+        .trim()
+        .trim_end_matches('/')
+        .to_ascii_lowercase();
+    let (without_scheme, default_port) = if let Some(rest) = lower.strip_prefix("https://") {
+        (rest, ":443")
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        (rest, ":80")
+    } else {
+        (lower.as_str(), if s3.https { ":443" } else { ":80" })
+    };
+    let host = without_scheme
+        .strip_suffix(default_port)
+        .unwrap_or(without_scheme);
+    let region = s3.region.trim().to_ascii_lowercase();
+    match host {
+        "" if region.is_empty() => "s3.us-east-1.amazonaws.com".to_owned(),
+        "" => format!("s3.{region}.amazonaws.com"),
+        "s3.amazonaws.com" => "s3.us-east-1.amazonaws.com".to_owned(),
+        _ => host
+            .strip_prefix("s3.dualstack.")
+            .map_or_else(|| host.to_owned(), |rest| format!("s3.{rest}")),
     }
 }
 
@@ -308,11 +425,57 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// Whether two local directories overlap (same path or one nested inside the other).
-fn paths_overlap(a: &Path, b: &Path) -> bool {
-    let a = lexical_normalize(a);
-    let b = lexical_normalize(b);
-    a.starts_with(&b) || b.starts_with(&a)
+/// Resolves `path` to an absolute path by canonicalizing its deepest existing ancestor
+/// (resolving symlinks) and lexically normalizing any remaining non-existent tail segments.
+fn resolve_for_overlap(path: &Path) -> anyhow::Result<PathBuf> {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .context("resolving working directory for local basemap isolation check")?
+            .join(path)
+    };
+    let all: Vec<Component<'_>> = absolute.components().collect();
+    let mut cut = all.len();
+    let mut prefix = absolute.clone();
+    let mut tail: Vec<Component<'_>> = Vec::new();
+    let base = loop {
+        match std::fs::canonicalize(&prefix) {
+            Ok(resolved) => break resolved,
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                if cut <= 1 {
+                    break lexical_normalize(&prefix);
+                }
+                cut -= 1;
+                tail.push(all[cut]);
+                prefix = all[..cut].iter().collect();
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!(
+                        "checking symlink ancestry of {} for basemap isolation",
+                        prefix.display()
+                    )
+                });
+            }
+        }
+    };
+    let mut combined = base;
+    combined.extend(tail.into_iter().rev());
+    Ok(lexical_normalize(&combined))
+}
+
+/// Whether two local directories overlap (same path or one nested inside the other) after
+/// normalizing to absolute paths and resolving existing symlink ancestors.
+fn paths_overlap(a: &Path, b: &Path) -> anyhow::Result<bool> {
+    let a = resolve_for_overlap(a)?;
+    let b = resolve_for_overlap(b)?;
+    Ok(a.starts_with(&b) || b.starts_with(&a))
 }
 
 /// Whether two trimmed S3 key prefixes overlap (an empty prefix covers the whole bucket).
@@ -326,98 +489,4 @@ fn prefixes_overlap(a: &str, b: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn map_base_path_refuses_external_hosts_and_accepts_same_origin_paths() {
-        let s3 = S3Config::default();
-        assert_eq!(
-            MapTilesSettings::default()
-                .check("local", "./files", &s3)
-                .expect("default")
-                .base_path,
-            "/api/geo"
-        );
-        let tiles = MapTilesSettings {
-            map_base_path: "/tiles/".to_owned(),
-            ..MapTilesSettings::default()
-        }
-        .check("local", "./files", &s3)
-        .expect("/tiles allowed");
-        assert_eq!(tiles.base_path, "/tiles");
-        assert!(tiles.basemap_available(), "/tiles assumes edge R2 routing");
-
-        let disabled = MapTilesSettings {
-            map_base_path: String::new(),
-            ..MapTilesSettings::default()
-        }
-        .check("local", "./files", &s3)
-        .expect("empty disables");
-        assert!(!disabled.basemap_available());
-
-        for bad in [
-            "https://tiles.example.com",
-            "http://localhost/tiles",
-            "//cdn.example.com/tiles",
-            "/",
-            "/tiles/../secret",
-            "/tiles?foo=1",
-            "tiles",
-        ] {
-            let err = MapTilesSettings {
-                map_base_path: bad.to_owned(),
-                ..MapTilesSettings::default()
-            }
-            .check("local", "./files", &s3)
-            .expect_err("must reject bad map_base_path");
-            assert!(err.to_string().contains("map_base_path"), "{bad}: {err}");
-        }
-    }
-
-    #[test]
-    fn basemap_storage_must_be_isolated_from_org_file_storage() {
-        let org_s3 = S3Config {
-            bucket: "fvoci-files".to_owned(),
-            endpoint: "account.r2.cloudflarestorage.com".to_owned(),
-            region: "auto".to_owned(),
-            https: true,
-            ..S3Config::default()
-        };
-        // Dedicated fvoci-maps bucket passes and inherits endpoint/region.
-        let dedicated = MapTilesSettings {
-            map_tiles_storage: "s3".to_owned(),
-            map_tiles_s3_bucket: "fvoci-maps".to_owned(),
-            ..MapTilesSettings::default()
-        }
-        .check("s3", "./files", &org_s3)
-        .expect("dedicated bucket ok");
-        assert!(dedicated.basemap_available());
-        let MapTilesStorageKind::S3(resolved) = dedicated.storage else {
-            panic!("expected S3");
-        };
-        assert_eq!(resolved.bucket, "fvoci-maps");
-        assert_eq!(resolved.endpoint, "account.r2.cloudflarestorage.com");
-        assert_eq!(resolved.region, "auto");
-
-        // Same bucket without disjoint prefixes is refused.
-        let overlap = MapTilesSettings {
-            map_tiles_storage: "s3".to_owned(),
-            map_tiles_s3_bucket: "fvoci-files".to_owned(),
-            ..MapTilesSettings::default()
-        }
-        .check("s3", "./files", &org_s3)
-        .expect_err("overlapping S3 bucket refused");
-        assert!(overlap.to_string().contains("separate"));
-
-        // Local basemap inside org file_storage_path is refused.
-        let nested_local = MapTilesSettings {
-            map_tiles_storage: "local".to_owned(),
-            map_tiles_path: "./files/maps".to_owned(),
-            ..MapTilesSettings::default()
-        }
-        .check("local", "./files", &S3Config::default())
-        .expect_err("nested local path refused");
-        assert!(nested_local.to_string().contains("isolated"));
-    }
-}
+mod tests;

@@ -4,13 +4,22 @@
 //! Board/Trip share-token authorization (never Diary), and `O(1)` isolated S3/R2 storage.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use axum::Router;
+use axum::extract::State;
+use axum::http::header::{CONTENT_LENGTH, CONTENT_RANGE, ETAG, LAST_MODIFIED};
+use axum::http::{HeaderValue, StatusCode as AxumStatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::any;
 use fvoci_model::{Container, PublicLink, new_id};
 use fvoci_server::app::Unrecorded;
 use fvoci_server::auth::now_millis;
-use reqwest::header::{IF_MATCH, IF_NONE_MATCH, RANGE};
+use reqwest::header::{IF_MATCH, IF_NONE_MATCH, IF_RANGE, RANGE};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use tokio::net::TcpListener;
 
 use crate::common::{Client, ROOT_WS, Setup};
 use crate::fake_s3::FakeS3;
@@ -33,8 +42,14 @@ impl TempDir {
 }
 
 impl Drop for TempDir {
+    #[expect(
+        clippy::print_stderr,
+        reason = "test cleanup reports leftover temporary directories instead of swallowing errors"
+    )]
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("left {} behind: {error}", self.0.display());
+        }
     }
 }
 
@@ -195,6 +210,84 @@ async fn pmtiles_bounded_range_headers_etag_and_416_caps() {
         assert_eq!(resp.header("accept-ranges"), "bytes");
         assert_eq!(resp.header("content-range"), expected_cr);
     }
+
+    th.teardown().await;
+}
+
+/// `If-Range` honors `Range` on strong `ETag` match and ignores `Range` on mismatch
+/// (refusing full `.pmtiles` with `416` and serving full small sprites with `200`).
+#[tokio::test]
+async fn if_range_mismatch_ignores_range_for_pmtiles_and_sprites() {
+    let expected =
+        std::fs::read(fixture_dir().join("planet.pmtiles")).expect("fixture planet.pmtiles");
+    let th = Setup::local_mode()
+        .configure(with_local_fixture)
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    let initial = pmtiles_get(&th.client, Some("bytes=0-126")).await;
+    assert_eq!(initial.status, StatusCode::PARTIAL_CONTENT);
+    let etag = initial.header("etag").clone();
+
+    let matched = Client::send(
+        th.client
+            .raw_request(Method::GET, "/api/geo/planet.pmtiles")
+            .bearer_auth(&th.client.token)
+            .header(RANGE, "bytes=0-126")
+            .header(IF_RANGE, &etag),
+    )
+    .await;
+    assert_eq!(matched.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(matched.body, &expected[..127]);
+
+    for non_matching in ["\"stale-etag\"".to_owned(), format!("W/{etag}")] {
+        let ignored = Client::send(
+            th.client
+                .raw_request(Method::GET, "/api/geo/planet.pmtiles")
+                .bearer_auth(&th.client.token)
+                .header(RANGE, "bytes=0-126")
+                .header(IF_RANGE, &non_matching),
+        )
+        .await;
+        assert_eq!(
+            ignored.status,
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            "non-matching If-Range {non_matching} must ignore Range and refuse full .pmtiles"
+        );
+    }
+
+    let sprite_full = Client::send(
+        th.client
+            .raw_request(Method::GET, "/api/geo/sprites/light.json")
+            .bearer_auth(&th.client.token),
+    )
+    .await;
+    assert_eq!(sprite_full.status, StatusCode::OK);
+    let sprite_etag = sprite_full.header("etag").clone();
+
+    let sprite_stale = Client::send(
+        th.client
+            .raw_request(Method::GET, "/api/geo/sprites/light.json")
+            .bearer_auth(&th.client.token)
+            .header(RANGE, "bytes=0-1")
+            .header(IF_RANGE, "\"stale-sprite\""),
+    )
+    .await;
+    assert_eq!(sprite_stale.status, StatusCode::OK);
+    assert_eq!(sprite_stale.body, sprite_full.body);
+
+    let sprite_match = Client::send(
+        th.client
+            .raw_request(Method::GET, "/api/geo/sprites/light.json")
+            .bearer_auth(&th.client.token)
+            .header(RANGE, "bytes=0-1")
+            .header(IF_RANGE, &sprite_etag),
+    )
+    .await;
+    assert_eq!(sprite_match.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(sprite_match.body, &sprite_full.body[..2]);
 
     th.teardown().await;
 }
@@ -397,6 +490,107 @@ async fn access_policy_enforces_org_wall_share_tokens_and_public_flag() {
     th_pub.teardown().await;
 }
 
+async fn create_shared_container(
+    client: &Client,
+    kind_path: &str,
+    title: &str,
+) -> (Container, PublicLink) {
+    let container: Container = client
+        .post(
+            &format!("{ROOT_WS}/{kind_path}"),
+            &json!({ "visibility": "open", "title": title }),
+        )
+        .await
+        .created_json();
+    let link: PublicLink = client
+        .post(
+            &format!("{ROOT_WS}/containers/{}/public-link", container.id),
+            &json!({ "enabled": true }),
+        )
+        .await
+        .ok_json();
+    (container, link)
+}
+
+/// Share-token boundaries: Board tokens return `206`, while Wiki, Diary, cross-container,
+/// and revoked Board tokens all return `401 Unauthorized`.
+#[tokio::test]
+async fn share_token_boundaries_allow_board_and_refuse_wiki_diary_revoked_and_cross_container() {
+    let th = Setup::local_mode()
+        .configure(with_local_fixture)
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    let share_range = |share_id: &str, token: &str| {
+        Client::send(
+            th.client
+                .raw_request(
+                    Method::GET,
+                    &format!("/api/geo/planet.pmtiles?share={share_id}&readToken={token}"),
+                )
+                .header(RANGE, "bytes=0-126"),
+        )
+    };
+
+    let (board, board_link) =
+        create_shared_container(&th.client, "boards", "Shared Field Map").await;
+    let board_ok = share_range(&board.id, &board_link.token).await;
+    assert_eq!(board_ok.status, StatusCode::PARTIAL_CONTENT);
+    assert_eq!(board_ok.header("cache-control"), "private, max-age=3600");
+
+    let (_trip, trip_link) = create_shared_container(&th.client, "trips", "Other Trip").await;
+    assert_eq!(
+        share_range(&board.id, &trip_link.token).await.status,
+        StatusCode::UNAUTHORIZED,
+        "cross-container share token must be refused"
+    );
+
+    let (wiki, wiki_link) = create_shared_container(&th.client, "wikis", "Shared Docs").await;
+    assert_eq!(
+        share_range(&wiki.id, &wiki_link.token).await.status,
+        StatusCode::UNAUTHORIZED,
+        "wiki share token must not grant basemap access"
+    );
+
+    let own_ws = crate::own_space::own_workspace(&th.client).await.id;
+    let diary_path = crate::diaries::a_diary(&th.client, &format!("/w/{own_ws}")).await;
+    let diary_id = crate::diaries::last_of(&diary_path);
+    let diary_share = th
+        .client
+        .post(
+            &format!("/w/{own_ws}/containers/{diary_id}/public-link"),
+            &json!({ "enabled": true }),
+        )
+        .await;
+    assert!(
+        diary_share.status.is_client_error(),
+        "diary must never be shared publicly: {}",
+        diary_share.status
+    );
+    assert_eq!(
+        share_range(diary_id, &board_link.token).await.status,
+        StatusCode::UNAUTHORIZED,
+        "diary container ID must never authorize basemap access"
+    );
+
+    th.client
+        .post(
+            &format!("{ROOT_WS}/containers/{}/public-link", board.id),
+            &json!({ "enabled": false }),
+        )
+        .await
+        .check_ok();
+    assert_eq!(
+        share_range(&board.id, &board_link.token).await.status,
+        StatusCode::UNAUTHORIZED,
+        "revoked share token must immediately return 401"
+    );
+
+    th.teardown().await;
+}
+
 /// Dedicated S3/R2 basemap bucket streams exact byte slices in `O(1)` memory without
 /// buffering the archive, writing/deleting objects, or counting against org quotas/GC.
 #[tokio::test]
@@ -411,14 +605,15 @@ async fn s3_basemap_streams_exact_slice_and_stays_isolated_from_org_quotas_and_g
 
     let th = Setup::local_mode()
         .configure(move |config| {
-            config.file_storage_s3.access_key_id = maps_cfg.access_key_id;
-            config.file_storage_s3.secret_access_key = maps_cfg.secret_access_key;
+            // Verify dedicated map_tiles_s3 credentials work independently of file_storage_s3.
             "s3".clone_into(&mut config.map_tiles.map_tiles_storage);
             config.map_tiles.map_tiles_s3_bucket = maps_cfg.bucket;
             "v4".clone_into(&mut config.map_tiles.map_tiles_s3_key_prefix);
             config.map_tiles.map_tiles_s3_endpoint = maps_cfg.endpoint;
             config.map_tiles.map_tiles_s3_region = maps_cfg.region;
             config.map_tiles.map_tiles_s3_https = false;
+            config.map_tiles.map_tiles_s3_access_key_id = maps_cfg.access_key_id;
+            config.map_tiles.map_tiles_s3_secret_access_key = maps_cfg.secret_access_key;
         })
         .start()
         .await
@@ -475,4 +670,101 @@ async fn s3_basemap_streams_exact_slice_and_stays_isolated_from_org_quotas_and_g
 
     th.teardown().await;
     drop(fake_maps);
+}
+
+#[derive(Default)]
+struct DriftingS3State {
+    enforce_if_match: AtomicBool,
+}
+
+async fn drifting_s3_handler(
+    State(state): State<Arc<DriftingS3State>>,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Response {
+    let payload = [0x42u8; 256];
+    let last_modified = HeaderValue::from_static("Wed, 01 Jan 2025 00:00:00 GMT");
+    if method == axum::http::Method::HEAD {
+        return (
+            AxumStatusCode::OK,
+            [
+                (CONTENT_LENGTH, HeaderValue::from_static("256")),
+                (ETAG, HeaderValue::from_static("\"v1\"")),
+                (LAST_MODIFIED, last_modified),
+            ],
+        )
+            .into_response();
+    }
+    if state.enforce_if_match.load(Ordering::SeqCst)
+        && headers
+            .get(axum::http::header::IF_MATCH)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|tag| tag != "\"v2\"")
+    {
+        return AxumStatusCode::PRECONDITION_FAILED.into_response();
+    }
+    // Simulate same-size object replacement between HEAD ("v1") and GET ("v2").
+    (
+        AxumStatusCode::PARTIAL_CONTENT,
+        [
+            (CONTENT_LENGTH, HeaderValue::from_static("127")),
+            (CONTENT_RANGE, HeaderValue::from_static("bytes 0-126/256")),
+            (ETAG, HeaderValue::from_static("\"v2\"")),
+            (LAST_MODIFIED, last_modified),
+        ],
+        payload[..127].to_vec(),
+    )
+        .into_response()
+}
+
+/// Same-size object replacement between `HEAD` and `GET` returns `412 Precondition Failed`,
+/// whether S3 enforces `If-Match` directly or returns a mismatched `ETag` on `GET`.
+#[tokio::test]
+async fn same_size_version_replacement_between_head_and_open_returns_412() {
+    let state = Arc::new(DriftingS3State::default());
+    let app = Router::new()
+        .route("/{bucket}/{*key}", any(drifting_s3_handler))
+        .with_state(Arc::clone(&state));
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind drifting S3 stub");
+    let endpoint = listener.local_addr().expect("stub addr").to_string();
+    let stub = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let th = Setup::local_mode()
+        .configure(move |config| {
+            "s3".clone_into(&mut config.map_tiles.map_tiles_storage);
+            "fvoci-maps".clone_into(&mut config.map_tiles.map_tiles_s3_bucket);
+            config.map_tiles.map_tiles_s3_endpoint = endpoint;
+            "us-east-1".clone_into(&mut config.map_tiles.map_tiles_s3_region);
+            config.map_tiles.map_tiles_s3_https = false;
+            "maps-key".clone_into(&mut config.map_tiles.map_tiles_s3_access_key_id);
+            "maps-secret".clone_into(&mut config.map_tiles.map_tiles_s3_secret_access_key);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    // Mode 1: S3 returns 206 with the exact same size (256) but drifted ETag ("v2" != "v1").
+    let drifted = pmtiles_get(&th.client, Some("bytes=0-126")).await;
+    assert_eq!(
+        drifted.status,
+        StatusCode::PRECONDITION_FAILED,
+        "open_verified must reject same-size ETag drift with 412"
+    );
+
+    // Mode 2: S3 enforces If-Match ("v1" != "v2") and responds 412 Precondition Failed.
+    state.enforce_if_match.store(true, Ordering::SeqCst);
+    let precondition = pmtiles_get(&th.client, Some("bytes=0-126")).await;
+    assert_eq!(
+        precondition.status,
+        StatusCode::PRECONDITION_FAILED,
+        "S3 If-Match Precondition error must surface as 412"
+    );
+
+    th.teardown().await;
+    stub.abort();
 }

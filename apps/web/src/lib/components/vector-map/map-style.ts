@@ -65,8 +65,14 @@ function normalizeOrigin(raw: string): string {
   return parsed.origin;
 }
 
-function shareQuerySuffix(shareAuth: MapShareAuth | undefined): string {
-  if (!shareAuth?.containerId || !shareAuth.readToken) return '';
+function usesServerGeoAuth(normalizedBasePath: string): boolean {
+  return normalizedBasePath === '/api/geo' || normalizedBasePath.endsWith('/api/geo');
+}
+
+function shareQuerySuffix(normalizedBasePath: string, shareAuth: MapShareAuth | undefined): string {
+  if (!usesServerGeoAuth(normalizedBasePath) || !shareAuth?.containerId || !shareAuth.readToken) {
+    return '';
+  }
   const params = new URLSearchParams({
     share: shareAuth.containerId,
     readToken: shareAuth.readToken,
@@ -78,8 +84,8 @@ function shareQuerySuffix(shareAuth: MapShareAuth | undefined): string {
 export function buildBasemapUrls(input: Omit<BasemapStyleInput, 'palette'>): BasemapUrls {
   const origin = normalizeOrigin(input.origin);
   const basePath = normalizeSameOriginBasePath(input.basePath);
-  const query = shareQuerySuffix(input.shareAuth);
-  const root = `${origin}${basePath}`;
+  const query = shareQuerySuffix(basePath, input.shareAuth);
+  const root = new URL(`${basePath}/`, origin).href.replace(/\/$/, '');
   const archiveHttpUrl = `${root}/planet.pmtiles${query}`;
   return {
     archiveHttpUrl,
@@ -91,7 +97,7 @@ export function buildBasemapUrls(input: Omit<BasemapStyleInput, 'palette'>): Bas
 
 /**
  * Defense-in-depth `transformRequest` guard ensuring zero requests can leave `origin`
- * and attaching `share`/`readToken` to same-origin sprite/glyph requests when shared.
+ * and attaching `share`/`readToken` only to server-authed `/api/geo` requests when shared.
  */
 export function createSameOriginTransformRequest(
   origin: string,
@@ -99,7 +105,9 @@ export function createSameOriginTransformRequest(
   shareAuth?: MapShareAuth,
 ): (url: string) => { url: string; credentials?: 'same-origin' } {
   const safeOrigin = normalizeOrigin(origin);
-  const safePrefix = `${safeOrigin}${normalizeSameOriginBasePath(basePath)}/`;
+  const normalizedBasePath = normalizeSameOriginBasePath(basePath);
+  const safePrefix = new URL(`${normalizedBasePath}/`, safeOrigin).href;
+  const serverShareAuth = usesServerGeoAuth(normalizedBasePath) ? shareAuth : undefined;
   return (rawUrl: string) => {
     if (rawUrl.startsWith('blob:') || rawUrl.startsWith(`pmtiles://${safeOrigin}/`)) {
       return { url: rawUrl };
@@ -108,11 +116,12 @@ export function createSameOriginTransformRequest(
     if (parsed.origin !== safeOrigin) {
       throw new Error(`Blocked cross-origin vector map request: ${parsed.origin}`);
     }
-    if (shareAuth && parsed.href.startsWith(safePrefix)) {
-      if (!parsed.searchParams.has('share'))
-        parsed.searchParams.set('share', shareAuth.containerId);
+    if (serverShareAuth && parsed.href.startsWith(safePrefix)) {
+      if (!parsed.searchParams.has('share')) {
+        parsed.searchParams.set('share', serverShareAuth.containerId);
+      }
       if (!parsed.searchParams.has('readToken')) {
-        parsed.searchParams.set('readToken', shareAuth.readToken);
+        parsed.searchParams.set('readToken', serverShareAuth.readToken);
       }
     }
     return { url: parsed.href, credentials: 'same-origin' };

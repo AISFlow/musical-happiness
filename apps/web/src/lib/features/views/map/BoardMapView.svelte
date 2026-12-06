@@ -79,20 +79,32 @@
 
   const pointById = $derived(new Map(locations.points.map((point) => [point.id, point])));
   const mappedCards = $derived.by(() => {
-    const list: { cardId: string; title: string; count: number; lat: number; lng: number }[] = [];
-    for (const point of locations.points) {
-      if (list.some((item) => item.cardId === point.cardId)) continue;
-      const count = locations.points.filter((item) => item.cardId === point.cardId).length;
-      list.push({
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local temporary accumulator, not reactive state
+    const byCard = new Map<
+      string,
+      { cardId: string; title: string; count: number; firstPin: number; lat: number; lng: number }
+    >();
+    for (const [index, point] of locations.points.entries()) {
+      const existing = byCard.get(point.cardId);
+      if (existing) {
+        existing.count += 1;
+        continue;
+      }
+      byCard.set(point.cardId, {
         cardId: point.cardId,
         title: point.cardTitle || m['KanbanCard.untitled'](),
-        count,
+        count: 1,
+        firstPin: index + 1,
         lat: point.lat,
         lng: point.lng,
       });
     }
-    return list;
+    return [...byCard.values()];
   });
+
+  const fitKey = $derived(
+    `${view.id}:${pins.map((pin) => `${pin.lat.toFixed(5)},${pin.lng.toFixed(5)}`).join('|')}`,
+  );
 
   function selectPin(pinId: string): void {
     const found = pointById.get(pinId);
@@ -109,7 +121,7 @@
         {basemap}
         {pins}
         {routes}
-        fitKey={`${view.id}:${String(pins.length)}`}
+        {fitKey}
         ariaLabel={view.title || m.viewheader_new_map_title()}
         emptyMessage={m.trip_map_board_empty()}
         pinTestIdPrefix="board-map"
@@ -143,7 +155,7 @@
         {/if}
       </div>
       <ul class="board-map-cards">
-        {#each mappedCards as item, index (item.cardId)}
+        {#each mappedCards as item (item.cardId)}
           <li>
             <a
               href={cardHref(item.cardId)}
@@ -157,7 +169,7 @@
                 onOpenCard(item.cardId);
               }}
             >
-              <span class="board-map-badge">{index + 1}</span>
+              <span class="board-map-badge">{item.firstPin}</span>
               <span class="min-w-0 flex-1 truncate">{item.title}</span>
               <span class="board-map-coords">
                 {item.lat.toFixed(3)}, {item.lng.toFixed(3)}
@@ -254,7 +266,7 @@
     justify-content: center;
     width: 1.5rem;
     height: 1.5rem;
-    flex-shrink: 0;
+    flex: none;
     border-radius: 9999px;
     background: var(--primary);
     color: var(--primary-foreground);
@@ -262,7 +274,7 @@
     font-weight: 700;
   }
   .board-map-coords {
-    flex-shrink: 0;
+    flex: none;
     font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
     color: var(--muted-foreground);

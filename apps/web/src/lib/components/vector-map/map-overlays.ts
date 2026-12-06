@@ -12,6 +12,7 @@ import type { MapTheme, VectorBasemapConfig, VectorMapPin } from './types.ts';
 export interface ActiveMarker {
   marker: maplibregl.Marker;
   button: HTMLButtonElement;
+  onSelectPin: ((pinId: string) => void) | undefined;
 }
 
 export function pinTestId(prefix: string, kind: VectorMapPin['kind']): string {
@@ -51,6 +52,7 @@ export function syncMapMarkers(
   for (const pin of pins) {
     const existing = activeMarkers.get(pin.id);
     if (existing) {
+      existing.onSelectPin = onSelectPin;
       updatePinButton(existing.button, pin, prefix);
       existing.marker.setLngLat([pin.lng, pin.lat]);
       continue;
@@ -59,13 +61,14 @@ export function syncMapMarkers(
     button.type = 'button';
     button.className = 'vm-pin';
     updatePinButton(button, pin, prefix);
-    button.addEventListener('click', () => {
-      onSelectPin?.(pin.id);
-    });
     const marker = new engine.maplibregl.Marker({ element: button, anchor: 'center' })
       .setLngLat([pin.lng, pin.lat])
       .addTo(instance);
-    activeMarkers.set(pin.id, { marker, button });
+    const entry: ActiveMarker = { marker, button, onSelectPin };
+    button.addEventListener('click', () => {
+      entry.onSelectPin?.(pin.id);
+    });
+    activeMarkers.set(pin.id, entry);
   }
 }
 

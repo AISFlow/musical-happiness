@@ -29,15 +29,35 @@ export interface AsyncEngineLifecycle {
  */
 export function createAsyncEngineLifecycle(): AsyncEngineLifecycle {
   let attempt = 0;
+  let activeDispose: (() => void) | undefined;
 
   return {
     mount<Engine, Instance>(spec: AsyncEngineMount<Engine, Instance>): () => void {
+      // Dispose any still-active or in-flight prior mount before starting a new attempt.
+      activeDispose?.();
+      activeDispose = undefined;
+
       const mine = ++attempt;
       const controller = new AbortController();
       let instance: Instance | undefined;
       let disposed = false;
 
       const isCurrent = (): boolean => !disposed && !controller.signal.aborted && mine === attempt;
+
+      const dispose = (): void => {
+        if (disposed) return;
+        disposed = true;
+        controller.abort();
+        if (mine === attempt) attempt += 1;
+        if (activeDispose === dispose) activeDispose = undefined;
+        if (instance !== undefined) {
+          const toDestroy = instance;
+          instance = undefined;
+          spec.destroy(toDestroy);
+        }
+      };
+
+      activeDispose = dispose;
 
       void (async () => {
         try {
@@ -54,17 +74,7 @@ export function createAsyncEngineLifecycle(): AsyncEngineLifecycle {
         }
       })();
 
-      return () => {
-        if (disposed) return;
-        disposed = true;
-        controller.abort();
-        attempt += 1;
-        if (instance !== undefined) {
-          const toDestroy = instance;
-          instance = undefined;
-          spec.destroy(toDestroy);
-        }
-      };
+      return dispose;
     },
   };
 }

@@ -10,7 +10,7 @@ type SpyFn = ReturnType<typeof vi.fn<(...args: unknown[]) => void>>;
 interface FakeMapRecord {
   options: Record<string, unknown>;
   listeners: Map<string, ((event: unknown) => void)[]>;
-  setData: SpyFn;
+  setData: ReturnType<typeof vi.fn<(...args: unknown[]) => Promise<void>>>;
   fitBounds: SpyFn;
   easeTo: SpyFn;
   zoomIn: SpyFn;
@@ -50,7 +50,7 @@ function createFakeEngine() {
       this._record = {
         options,
         listeners: new Map(),
-        setData: vi.fn(),
+        setData: vi.fn(async () => undefined),
         fitBounds: vi.fn(),
         easeTo: vi.fn(),
         zoomIn: vi.fn(),
@@ -263,5 +263,157 @@ describe('VectorMap lifecycle, teardown, and fallback', () => {
       expect(onUnavailable).toHaveBeenCalledTimes(1);
     });
     expect(loadEngine).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      name: '500 Internal Server Error on basemap source',
+      event: { error: new Error('HTTP status 500'), sourceId: 'basemap' },
+    },
+    {
+      name: '429 Too Many Requests on basemap source',
+      event: { error: new Error('HTTP status 429'), sourceId: 'basemap' },
+    },
+    {
+      name: '200 HTML (Bad magic) without sourceId',
+      event: { error: new Error('Bad magic number in PMTiles header') },
+    },
+  ])(
+    'triggers onUnavailable and prevents subsequent load from marking ready on $name',
+    async ({ event }) => {
+      const fake = createFakeEngine();
+      const onUnavailable = vi.fn();
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      try {
+        const rendered = render(VectorMap, {
+          props: {
+            basemap: { basePath: '/api/geo', available: true },
+            pins: samplePins,
+            routes: sampleRoutes,
+            ariaLabel: 'Failing basemap',
+            loadEngine: async () => fake.engine,
+            checkWebGL: () => true,
+            onUnavailable,
+          },
+        });
+
+        await waitFor(() => {
+          expect(fake.maps).toHaveLength(1);
+        });
+        const rec = fake.maps[0];
+        if (!rec) throw new Error('expected fake map');
+
+        for (const cb of rec.listeners.get('error') ?? []) cb(event);
+        // Even if MapLibre emits a subsequent `load` event after source failure, ready stays false.
+        for (const cb of rec.listeners.get('load') ?? []) cb({});
+
+        await waitFor(() => {
+          expect(onUnavailable).toHaveBeenCalledTimes(1);
+        });
+        expect(rendered.getByTestId('vector-map').dataset.ready).toBe('false');
+        expect(consoleError).toHaveBeenCalledWith(event.error);
+      } finally {
+        consoleError.mockRestore();
+      }
+    },
+  );
+
+  it('logs post-load non-fatal errors and setData rejections without triggering onUnavailable', async () => {
+    const fake = createFakeEngine();
+    const onUnavailable = vi.fn();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    try {
+      const rendered = render(VectorMap, {
+        props: {
+          basemap: { basePath: '/api/geo', available: true },
+          pins: samplePins,
+          routes: sampleRoutes,
+          ariaLabel: 'Runtime error map',
+          loadEngine: async () => fake.engine,
+          checkWebGL: () => true,
+          onUnavailable,
+        },
+      });
+
+      await waitFor(() => {
+        expect(fake.maps).toHaveLength(1);
+      });
+      const rec = fake.maps[0];
+      if (!rec) throw new Error('expected fake map');
+
+      const routeError = new Error('geojson worker failed');
+      rec.setData.mockRejectedValueOnce(routeError);
+      for (const cb of rec.listeners.get('load') ?? []) cb({});
+
+      await waitFor(() => {
+        expect(rendered.getByTestId('vector-map').dataset.ready).toBe('true');
+      });
+
+      const tileError = new Error('transient tile decode error');
+      for (const cb of rec.listeners.get('error') ?? []) {
+        cb({ error: tileError, sourceId: 'basemap' });
+      }
+
+      await waitFor(() => {
+        expect(consoleError).toHaveBeenCalledWith(routeError);
+        expect(consoleError).toHaveBeenCalledWith(tileError);
+      });
+      expect(onUnavailable).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
+  it('updates onSelectPin on reused pin buttons when callback changes from undefined', async () => {
+    const fake = createFakeEngine();
+    const firstHandler = vi.fn();
+    const secondHandler = vi.fn();
+    const loadEngine = async () => fake.engine;
+    const checkWebGL = () => true;
+    const basemap = { basePath: '/api/geo', available: true };
+
+    const rendered = render(VectorMap, {
+      props: {
+        basemap,
+        pins: samplePins,
+        routes: sampleRoutes,
+        ariaLabel: 'Reused pin callback map',
+        pinTestIdPrefix: 'trip-map',
+        onSelectPin: undefined,
+        loadEngine,
+        checkWebGL,
+      },
+    });
+
+    await waitFor(() => {
+      expect(fake.maps).toHaveLength(1);
+    });
+    const rec = fake.maps[0];
+    if (!rec) throw new Error('expected fake map');
+    for (const cb of rec.listeners.get('load') ?? []) cb({});
+
+    await waitFor(() => {
+      expect(rendered.getAllByTestId('trip-map-pin')).toHaveLength(2);
+    });
+
+    const firstPin = rendered.getAllByTestId('trip-map-pin')[0];
+    if (!firstPin) throw new Error('expected first pin');
+    await fireEvent.click(firstPin);
+    expect(firstHandler).not.toHaveBeenCalled();
+
+    await rendered.rerender({ onSelectPin: firstHandler });
+    expect(fake.maps).toHaveLength(1);
+    expect(rendered.getAllByTestId('trip-map-pin')[0]).toBe(firstPin);
+    await fireEvent.click(firstPin);
+    expect(firstHandler).toHaveBeenCalledWith('s1');
+
+    await rendered.rerender({ onSelectPin: secondHandler });
+    expect(fake.maps).toHaveLength(1);
+    expect(rendered.getAllByTestId('trip-map-pin')[0]).toBe(firstPin);
+    await fireEvent.click(firstPin);
+    expect(secondHandler).toHaveBeenCalledWith('s1');
+    expect(firstHandler).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { computeBounds } from '$lib/components/vector-map/map-engine.ts';
 import {
   buildBasemapUrls,
   buildVectorMapStyle,
@@ -118,5 +119,62 @@ describe('runtime same-origin vector basemap style generation', () => {
     });
 
     expect(() => transform('https://evil.example/tile.pbf')).toThrow(/cross-origin/i);
+  });
+
+  it('never leaks share/readToken query params onto public edge /tiles paths', () => {
+    const shareAuth = { containerId: 'b123', readToken: 'secret_tok' };
+    const edgeUrls = buildBasemapUrls({
+      origin: 'https://app.fvoci.example',
+      basePath: '/tiles',
+      theme: 'light',
+      shareAuth,
+    });
+    expect(edgeUrls.archiveHttpUrl).toBe('https://app.fvoci.example/tiles/planet.pmtiles');
+    expect(edgeUrls.glyphsUrl).toBe(
+      'https://app.fvoci.example/tiles/fonts/{fontstack}/{range}.pbf',
+    );
+    expect(edgeUrls.spriteUrl).toBe('https://app.fvoci.example/tiles/sprites/light');
+
+    const edgeTransform = createSameOriginTransformRequest(
+      'https://app.fvoci.example',
+      '/tiles',
+      shareAuth,
+    );
+    expect(edgeTransform('https://app.fvoci.example/tiles/sprites/light.json')).toEqual({
+      url: 'https://app.fvoci.example/tiles/sprites/light.json',
+      credentials: 'same-origin',
+    });
+  });
+
+  it('normalizes percent-encoded Unicode basePath prefixes when matching safePrefix', () => {
+    const shareAuth = { containerId: 'b9', readToken: 'tok9' };
+    const transform = createSameOriginTransformRequest(
+      'https://app.fvoci.example',
+      '/지도/api/geo',
+      shareAuth,
+    );
+    const sprite = transform('https://app.fvoci.example/지도/api/geo/sprites/light.json');
+    expect(sprite).toEqual({
+      url: 'https://app.fvoci.example/%EC%A7%80%EB%8F%84/api/geo/sprites/light.json?share=b9&readToken=tok9',
+      credentials: 'same-origin',
+    });
+  });
+
+  it('computes shortest longitude bounds across the antimeridian', () => {
+    const bounds = computeBounds(
+      [
+        { id: 'tyo', lat: 35.6762, lng: 139.6503, label: 'Tokyo', kind: 'stop' },
+        { id: 'hnl', lat: 21.3069, lng: -157.8583, label: 'Honolulu', kind: 'stop' },
+      ],
+      [],
+    );
+    expect(bounds).toBeDefined();
+    if (!bounds) throw new Error('expected bounds');
+    const [[minLng, minLat], [maxLng, maxLat]] = bounds;
+    expect(minLat).toBeCloseTo(21.3069, 4);
+    expect(maxLat).toBeCloseTo(35.6762, 4);
+    expect(minLng).toBeCloseTo(139.6503, 4);
+    expect(maxLng).toBeCloseTo(202.1417, 4);
+    expect(maxLng - minLng).toBeCloseTo(62.4914, 3);
   });
 });

@@ -11,9 +11,10 @@ use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_MATCH,
-    RANGE, X_CONTENT_TYPE_OPTIONS,
+    IF_RANGE, RANGE, X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware;
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -27,7 +28,7 @@ use super::session::{self, optional_session_of};
 use crate::app::App;
 use crate::client_address::ClientAddress;
 use crate::error::AppError;
-use crate::storage::{BasemapMeta, BasemapStore, StorageError};
+use crate::storage::{BasemapMeta, BasemapStore, OpenedBasemap, StorageError};
 
 /// Route prefix where the server serves self-hosted basemap assets.
 pub(crate) const PREFIX: &str = "/api/geo";
@@ -81,78 +82,56 @@ pub(crate) fn router() -> Router<App> {
         .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
-async fn handle_pmtiles(
-    State(app): State<App>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    extensions: Extensions,
-) -> ApiResult {
-    let scope = authorize_basemap(&app, &uri, &headers, &extensions).await?;
-    let store = basemap_store(&app)?;
-    let key = &app.settings().map_tiles().pmtiles_key;
-    serve_asset(
-        store,
-        key,
-        "application/vnd.pmtiles",
-        RequireRange::Required,
-        scope,
-        &method,
-        &headers,
-    )
-    .await
+struct Asset<'a> {
+    key: &'a str,
+    content_type: &'static str,
+    require_range: RequireRange,
+}
+
+async fn handle_pmtiles(State(app): State<App>, parts: Parts) -> ApiResult {
+    let (store, scope) = authorized_basemap(&app, &parts).await?;
+    let spec = Asset {
+        key: &app.settings().map_tiles().pmtiles_key,
+        content_type: "application/vnd.pmtiles",
+        require_range: RequireRange::Required,
+    };
+    serve_asset(store, spec, scope, &parts).await
 }
 
 async fn handle_font_glyphs(
     State(app): State<App>,
     Path((fontstack, range)): Path<(String, String)>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    extensions: Extensions,
+    parts: Parts,
 ) -> ApiResult {
-    let scope = authorize_basemap(&app, &uri, &headers, &extensions).await?;
-    let store = basemap_store(&app)?;
+    let (store, scope) = authorized_basemap(&app, &parts).await?;
     if !is_valid_fontstack(&fontstack) || !is_valid_glyph_range(&range) {
         return Err(AppError::not_found("basemap font"));
     }
     let key = format!("fonts/{fontstack}/{range}");
-    serve_asset(
-        store,
-        &key,
-        "application/x-protobuf",
-        RequireRange::Optional,
-        scope,
-        &method,
-        &headers,
-    )
-    .await
+    let spec = Asset {
+        key: &key,
+        content_type: "application/x-protobuf",
+        require_range: RequireRange::Optional,
+    };
+    serve_asset(store, spec, scope, &parts).await
 }
 
 async fn handle_sprite(
     State(app): State<App>,
     Path(file): Path<String>,
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    extensions: Extensions,
+    parts: Parts,
 ) -> ApiResult {
-    let scope = authorize_basemap(&app, &uri, &headers, &extensions).await?;
-    let store = basemap_store(&app)?;
+    let (store, scope) = authorized_basemap(&app, &parts).await?;
     let Some(content_type) = sprite_content_type(&file) else {
         return Err(AppError::not_found("basemap sprite"));
     };
     let key = format!("sprites/{file}");
-    serve_asset(
-        store,
-        &key,
+    let spec = Asset {
+        key: &key,
         content_type,
-        RequireRange::Optional,
-        scope,
-        &method,
-        &headers,
-    )
-    .await
+        require_range: RequireRange::Optional,
+    };
+    serve_asset(store, spec, scope, &parts).await
 }
 
 /// Whether `GET` requires a bounded `Range` header (always true for `.pmtiles`).
@@ -164,15 +143,13 @@ enum RequireRange {
 
 async fn serve_asset(
     store: &BasemapStore,
-    key: &str,
-    content_type: &'static str,
-    require_range: RequireRange,
+    spec: Asset<'_>,
     scope: CacheScope,
-    method: &Method,
-    request_headers: &HeaderMap,
+    parts: &Parts,
 ) -> ApiResult {
+    let request_headers = &parts.headers;
     let meta = store
-        .head(key)
+        .head(spec.key)
         .await
         .map_err(map_storage_error)?
         .ok_or_else(|| AppError::not_found("basemap asset"))?;
@@ -188,15 +165,17 @@ async fn serve_asset(
     if if_none_match_matches(request_headers, &meta.etag) {
         return Ok((StatusCode::NOT_MODIFIED, headers, Body::empty()).into_response());
     }
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(spec.content_type));
 
-    if *method == Method::HEAD {
+    if parts.method == Method::HEAD {
         headers.insert(CONTENT_LENGTH, HeaderValue::from(meta.size));
         return Ok((StatusCode::OK, headers, Body::empty()).into_response());
     }
 
-    let range_header = request_headers.get(RANGE);
-    match (range_header, require_range) {
+    let range_header = if_range_allows_range(request_headers, &meta.etag)
+        .then(|| request_headers.get(RANGE))
+        .flatten();
+    match (range_header, spec.require_range) {
         (None, RequireRange::Required) => range_refused(
             meta.size,
             "pmtiles requires a bounded Range: bytes=start-end request (at most 4 MiB)",
@@ -208,7 +187,7 @@ async fn serve_asset(
                     "basemap asset exceeds the 4 MiB single-request limit; send a bounded Range",
                 );
             }
-            let opened = open_verified(store, key, None, meta.size).await?;
+            let opened = open_verified(store, spec.key, None, &meta).await?;
             headers.insert(CONTENT_LENGTH, HeaderValue::from(meta.size));
             Ok((StatusCode::OK, headers, Body::from_stream(opened.stream)).into_response())
         }
@@ -218,19 +197,14 @@ async fn serve_asset(
             };
             match parse_bounded_range(text, meta.size, MAX_RANGE_BYTES) {
                 BoundedRange::Satisfiable { start, end } => {
-                    let opened = open_verified(store, key, Some(start..end + 1), meta.size).await?;
-                    let length = end - start + 1;
-                    headers.insert(CONTENT_LENGTH, HeaderValue::from(length));
-                    headers.insert(
-                        CONTENT_RANGE,
-                        header_value(&format!("bytes {start}-{end}/{}", meta.size))?,
-                    );
-                    Ok((
-                        StatusCode::PARTIAL_CONTENT,
-                        headers,
-                        Body::from_stream(opened.stream),
-                    )
-                        .into_response())
+                    let opened =
+                        open_verified(store, spec.key, Some(start..end + 1), &meta).await?;
+                    headers.insert(CONTENT_LENGTH, HeaderValue::from(end - start + 1));
+                    let content_range =
+                        header_value(&format!("bytes {start}-{end}/{}", meta.size))?;
+                    headers.insert(CONTENT_RANGE, content_range);
+                    let body = Body::from_stream(opened.stream);
+                    Ok((StatusCode::PARTIAL_CONTENT, headers, body).into_response())
                 }
                 BoundedRange::Oversized => range_refused(
                     meta.size,
@@ -253,10 +227,13 @@ async fn open_verified(
     store: &BasemapStore,
     key: &str,
     range: Option<std::ops::Range<u64>>,
-    expected_size: u64,
-) -> Result<crate::storage::OpenedFile, AppError> {
-    let opened = store.open(key, range).await.map_err(map_storage_error)?;
-    if opened.size != expected_size {
+    expected: &BasemapMeta,
+) -> Result<OpenedBasemap, AppError> {
+    let opened = store
+        .open(key, range, expected.raw_etag.as_deref())
+        .await
+        .map_err(map_storage_error)?;
+    if opened.meta.size != expected.size || opened.meta.etag != expected.etag {
         return Err(AppError::precondition_failed(
             "the basemap asset changed while serving the request",
         ));
@@ -264,43 +241,36 @@ async fn open_verified(
     Ok(opened)
 }
 
-fn basemap_store(app: &App) -> Result<&BasemapStore, AppError> {
-    app.basemap()
-        .ok_or_else(|| AppError::not_found("basemap asset"))
+async fn authorized_basemap<'a>(
+    app: &'a App,
+    parts: &Parts,
+) -> Result<(&'a BasemapStore, CacheScope), AppError> {
+    let scope = authorize_basemap(app, parts).await?;
+    let store = app
+        .basemap()
+        .ok_or_else(|| AppError::not_found("basemap asset"))?;
+    Ok((store, scope))
 }
 
 /// Enforces `map_tiles_public`, active session (`org_wall`), or valid Board/Trip public
 /// link read token (never exposing basemap access via `Diary` containers).
-async fn authorize_basemap(
-    app: &App,
-    uri: &Uri,
-    headers: &HeaderMap,
-    extensions: &Extensions,
-) -> Result<CacheScope, AppError> {
+async fn authorize_basemap(app: &App, parts: &Parts) -> Result<CacheScope, AppError> {
     if app.settings().map_tiles().public {
         return Ok(CacheScope::Public);
     }
-    if optional_session_of(app, headers, extensions)
+    if optional_session_of(app, &parts.headers, &parts.extensions)
         .await?
         .is_some()
     {
         return Ok(CacheScope::Private);
     }
-    let query = parse_query_map(uri.query());
-    let share = query
-        .get("share")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let token = query
-        .get("readToken")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let query = parse_query_map(parts.uri.query());
+    let param = |key| query.get(key).and_then(Value::as_str).unwrap_or_default();
+    let (share, token) = (param("share"), param("readToken"));
     if !share.is_empty() && !token.is_empty() {
-        let address = extensions
-            .get::<ClientAddress>()
-            .and_then(|client| client.0);
+        let address = parts.extensions.get::<ClientAddress>().and_then(|c| c.0);
         app.shared_reads().admit(address)?;
-        let shared = session::reading(app, extensions)
+        let shared = session::reading(app, &parts.extensions)
             .enter_shared_container(share, token)
             .await?;
         if let Some(scoped) = shared
@@ -335,21 +305,17 @@ fn range_refused(size: u64, detail: &str) -> ApiResult {
 
 /// Parses a single explicit `Range: bytes=start-end` header bounded by `max_bytes`.
 fn parse_bounded_range(header: &str, size: u64, max_bytes: u64) -> BoundedRange {
-    let Some(spec) = header.trim().strip_prefix("bytes=") else {
+    let Some(spec) = header.trim().strip_prefix("bytes=").map(str::trim) else {
         return BoundedRange::Invalid;
     };
-    let spec = spec.trim();
-    if spec.is_empty() || spec.contains(',') {
-        return BoundedRange::Invalid;
-    }
-    let Some((start_raw, end_raw)) = spec.split_once('-') else {
+    // Require explicit start and end; suffix (`bytes=-N`), open-ended (`bytes=0-`), and
+    // multi-range requests are refused so multi-GB archives cannot be streamed unboundedly.
+    let Some((start_raw, end_raw)) = (!spec.contains(','))
+        .then(|| spec.split_once('-'))
+        .flatten()
+    else {
         return BoundedRange::Invalid;
     };
-    // Require both explicit start and explicit end: suffix (`bytes=-N`) and open-ended
-    // (`bytes=0-`) ranges are refused so multi-GB archives cannot be streamed unboundedly.
-    if start_raw.is_empty() || end_raw.is_empty() {
-        return BoundedRange::Invalid;
-    }
     let (Ok(start), Ok(raw_end)) = (start_raw.parse::<u64>(), end_raw.parse::<u64>()) else {
         return BoundedRange::Invalid;
     };
@@ -365,8 +331,25 @@ fn parse_bounded_range(header: &str, size: u64, max_bytes: u64) -> BoundedRange 
     if size == 0 || start >= size {
         return BoundedRange::OutOfBounds;
     }
-    let end = raw_end.min(size - 1);
-    BoundedRange::Satisfiable { start, end }
+    BoundedRange::Satisfiable {
+        start,
+        end: raw_end.min(size - 1),
+    }
+}
+
+/// Evaluates an optional `If-Range` header using strong `ETag` comparison (RFC 9110 §13.1.5).
+///
+/// Returns `true` when `Range` may be honored (absent `If-Range`, or a single exact strong
+/// `ETag` matching `current_etag`); returns `false` when `Range` must be ignored.
+fn if_range_allows_range(headers: &HeaderMap, current_etag: &str) -> bool {
+    let mut values = headers.get_all(IF_RANGE).iter();
+    let Some(first) = values.next() else {
+        return true;
+    };
+    if values.next().is_some() {
+        return false;
+    }
+    first.as_bytes().trim_ascii() == current_etag.as_bytes()
 }
 
 /// Evaluates an optional `If-Match` precondition header against `current_etag` (RFC 9110 §13.1.1).
@@ -399,22 +382,13 @@ fn is_valid_fontstack(fontstack: &str) -> bool {
 }
 
 fn is_valid_glyph_range(range: &str) -> bool {
-    let Some(stem) = range.strip_suffix(".pbf") else {
+    let Some((start, end)) = range.strip_suffix(".pbf").and_then(|s| s.split_once('-')) else {
         return false;
     };
-    let Some((start, end)) = stem.split_once('-') else {
-        return false;
-    };
-    if start.is_empty()
-        || end.is_empty()
-        || start.len() > 7
-        || end.len() > 7
-        || !start.bytes().all(|b| b.is_ascii_digit())
-        || !end.bytes().all(|b| b.is_ascii_digit())
-    {
-        return false;
-    }
-    matches!((start.parse::<u32>(), end.parse::<u32>()), (Ok(a), Ok(b)) if a <= b)
+    let ok_num = |s: &str| !s.is_empty() && s.len() <= 7 && s.bytes().all(|b| b.is_ascii_digit());
+    ok_num(start)
+        && ok_num(end)
+        && matches!((start.parse::<u32>(), end.parse::<u32>()), (Ok(a), Ok(b)) if a <= b)
 }
 
 fn sprite_content_type(file: &str) -> Option<&'static str> {
@@ -438,6 +412,9 @@ fn map_storage_error(error: StorageError) -> AppError {
         StorageError::NotFound(_) | StorageError::InvalidPath(_) => {
             AppError::not_found("basemap asset")
         }
+        StorageError::ObjectStore(object_store::Error::Precondition { .. }) => {
+            AppError::precondition_failed("the basemap asset changed while serving the request")
+        }
         other => other.into(),
     }
 }
@@ -454,20 +431,9 @@ mod tests {
     #[test]
     fn bounded_range_enforces_4_mib_cap_and_clamps_small_archives() {
         let check = |h, sz| parse_bounded_range(h, sz, MAX_RANGE_BYTES);
-        assert_eq!(
-            check("bytes=0-16383", 4096),
-            BoundedRange::Satisfiable {
-                start: 0,
-                end: 4095
-            }
-        );
-        assert_eq!(
-            check("bytes=0-4194303", 10_000_000),
-            BoundedRange::Satisfiable {
-                start: 0,
-                end: 4_194_303
-            }
-        );
+        let ok = |start, end| BoundedRange::Satisfiable { start, end };
+        assert_eq!(check("bytes=0-16383", 4096), ok(0, 4095));
+        assert_eq!(check("bytes=0-4194303", 10_000_000), ok(0, 4_194_303));
         assert_eq!(check("bytes=0-4194304", 4096), BoundedRange::Oversized);
         for invalid in ["bytes=0-", "bytes=-512", "bytes=0-10, 20-30", "bytes=50-10"] {
             assert_eq!(check(invalid, 4096), BoundedRange::Invalid, "{invalid}");
@@ -489,5 +455,28 @@ mod tests {
         );
         assert_eq!(sprite_content_type("../light.json"), None);
         assert_eq!(sprite_content_type("light.svg"), None);
+    }
+
+    #[test]
+    fn if_range_requires_single_exact_strong_etag() {
+        let tag = "\"abc123\"";
+        assert!(if_range_allows_range(&HeaderMap::new(), tag));
+        let check = |values: &[&str]| {
+            let mut headers = HeaderMap::new();
+            for value in values {
+                headers.append(IF_RANGE, HeaderValue::from_str(value).expect("header"));
+            }
+            if_range_allows_range(&headers, tag)
+        };
+        assert!(check(&[tag]) && check(&["  \"abc123\"  "]));
+        for bad in [
+            "\"stale\"",
+            "W/\"abc123\"",
+            "*",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+        ] {
+            assert!(!check(&[bad]), "{bad}");
+        }
+        assert!(!check(&[tag, tag]));
     }
 }

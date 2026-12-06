@@ -80,6 +80,13 @@ export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: s
   }
 }
 
+/** Replaces a cached `PMTiles` entry so a transient header error does not poison retries. */
+export function resetArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
+  if (!protocolInstance) return;
+  const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
+  protocolInstance.add(new engine.pmtiles.PMTiles(source));
+}
+
 /** Converts `VectorMapRoute[]` into a GeoJSON FeatureCollection for the `fvoci-routes` source. */
 export function routesToGeoJson(
   routes: readonly VectorMapRoute[],
@@ -103,20 +110,21 @@ export function routesToGeoJson(
   };
 }
 
-/** Computes initial center/zoom or bounds covering all pins and route vertices. */
+/**
+ * Computes initial center/zoom or bounds covering all pins and route vertices,
+ * using the shortest eastward longitude span across the antimeridian when needed.
+ */
 export function computeBounds(
   pins: readonly VectorMapPin[],
   routes: readonly VectorMapRoute[],
 ): [[number, number], [number, number]] | undefined {
-  let minLng = Infinity;
-  let maxLng = -Infinity;
+  const lngs: number[] = [];
   let minLat = Infinity;
   let maxLat = -Infinity;
 
   const include = (lat: number, lng: number): void => {
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-    if (lng < minLng) minLng = lng;
-    if (lng > maxLng) maxLng = lng;
+    lngs.push(lng);
     if (lat < minLat) minLat = lat;
     if (lat > maxLat) maxLat = lat;
   };
@@ -125,7 +133,32 @@ export function computeBounds(
   for (const route of routes) {
     for (const pt of route.points) include(pt.lat, pt.lng);
   }
-  if (!Number.isFinite(minLng)) return undefined;
+  if (lngs.length === 0) return undefined;
+
+  const normalized = lngs
+    .map((lng) => {
+      const wrapped = ((((lng + 180) % 360) + 360) % 360) - 180;
+      return wrapped === -180 && lng > 0 ? 180 : wrapped;
+    })
+    .sort((a, b) => a - b);
+
+  const first = normalized[0] ?? 0;
+  const last = normalized.at(-1) ?? 0;
+  let widestGap = first + 360 - last;
+  let minLng = first;
+  let maxLng = last;
+
+  for (let i = 1; i < normalized.length; i += 1) {
+    const prev = normalized[i - 1] ?? 0;
+    const curr = normalized[i] ?? 0;
+    const gap = curr - prev;
+    if (gap > widestGap) {
+      widestGap = gap;
+      minLng = curr;
+      maxLng = prev + 360;
+    }
+  }
+
   return [
     [minLng, minLat],
     [maxLng, maxLat],

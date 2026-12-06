@@ -34,13 +34,39 @@ export interface BoardLocations {
 
 const LOCATION_PROPERTY_TYPES = new Set(['text', 'url']);
 
+/** Splits a single line on `;` outside `http://` and `https://` URLs. */
+function splitNonUrlSemicolons(line: string): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let inUrl = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i] ?? '';
+    if (inUrl) {
+      if (/\s/.test(ch)) inUrl = false;
+      continue;
+    }
+    if ((ch === 'h' || ch === 'H') && /^https?:\/\//i.test(line.slice(i, i + 8))) {
+      inUrl = true;
+      continue;
+    }
+    if (ch === ';') {
+      const part = line.slice(start, i).trim();
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  const tail = line.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 /** Splits a multi-line or semicolon-delimited property value into candidate location strings. */
 function candidateLines(raw: string): string[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
   const lines = trimmed
-    .split(/\r?\n|;/)
-    .map((part) => part.trim())
+    .split(/\r?\n/)
+    .flatMap((line) => splitNonUrlSemicolons(line.trim()))
     .filter(Boolean);
   return lines.length > 0 ? lines : [trimmed];
 }

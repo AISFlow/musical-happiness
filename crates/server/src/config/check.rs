@@ -71,6 +71,7 @@ impl Configuration {
         let map_tiles = self.map_tiles.check(
             &self.file_storage,
             &self.file_storage_path,
+            &self.tmp_dir(),
             &self.file_storage_s3,
         )?;
         self.webhooks.check()?;

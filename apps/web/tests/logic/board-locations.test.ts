@@ -57,4 +57,20 @@ describe('offline board card location & route extraction', () => {
     expect(result.routes[0]?.cardId).toBe('c2');
     expect(result.routes[0]?.points.map((p) => p.order)).toEqual([1, 2, 3]);
   });
+
+  it('preserves semicolons inside http(s) map URLs while still splitting plain text on semicolons', () => {
+    const card = cardWith('c5', 'Matrix URL & Plain Coords', {
+      link: 'https://www.google.com/maps/place/Cafe;Bar/@37.5665,126.9780,15z',
+      loc: '36.3504, 127.3845; 35.1796, 129.0756\nhttp://maps.apple.com/?q=Stop;One&ll=33.4996,126.5312',
+    });
+
+    const points = extractCardLocations(card, templates);
+    expect(points).toHaveLength(4);
+    expect(points[0]?.lat).toBeCloseTo(36.3504, 4);
+    expect(points[1]?.lat).toBeCloseTo(35.1796, 4);
+    expect(points[2]).toMatchObject({ label: 'Stop;One' });
+    expect(points[2]?.lat).toBeCloseTo(33.4996, 4);
+    expect(points[3]).toMatchObject({ label: 'Cafe;Bar' });
+    expect(points[3]?.lat).toBeCloseTo(37.5665, 4);
+  });
 });

@@ -444,14 +444,16 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
-| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류다 |
-| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값은 시작 오류다 |
-| `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 조직 파일 저장소(`file_storage_path`)와 겹치면(같거나 서로 포함하면) 시작 오류다 |
-| `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 조직 파일 저장소(`file_storage_s3.bucket`)와 같은 버킷은 버킷 격리를 어기므로 시작 오류다 |
-| `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽는다 |
+| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류다 |
+| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류다 |
+| `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 심볼릭 링크를 푼 절대 경로 기준으로 조직 파일 저장소(`file_storage_path`)나 임시 정리 디렉터리(`tmp_path`·`.tmp`의 `uploads`/`exports`)와 겹치면(`file_storage`가 `"s3"`일 때도 포함) 시작 오류다 |
+| `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 전용 버킷(`fvoci-maps` 등) 사용을 권장하며, 같은 엔드포인트의 `file_storage_s3.bucket`을 공유할 때는 `map_tiles_s3_key_prefix`와 `file_storage_s3.key_prefix`가 서로 겹치지 않아야 한다(겹치면 시작 오류다) |
+| `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽는다. 빈 조각(`//`)·`.`·`..`·역슬래시는 시작 오류다 |
 | `map_tiles_s3_endpoint` | `FVOCI_MAP_TILES_S3_ENDPOINT` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 엔드포인트(`호스트[:포트]`). 비어 있으면 `file_storage_s3.endpoint`를 이어받는다 |
 | `map_tiles_s3_region` | `FVOCI_MAP_TILES_S3_REGION` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 리전(R2는 `"auto"`). 비어 있으면 `file_storage_s3.region`을 이어받는다 |
 | `map_tiles_s3_https` | `FVOCI_MAP_TILES_S3_HTTPS` | 참·거짓 | `true` | `map_tiles_s3_endpoint`가 설정됐을 때 HTTPS 사용 여부(`false`는 로컬 테스트용 평문 HTTP). `map_tiles_s3_endpoint`가 비어 있으면 `file_storage_s3.https`를 이어받는다 |
+| `map_tiles_s3_access_key_id` | `FVOCI_MAP_TILES_S3_ACCESS_KEY_ID` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 액세스 키 ID. `map_tiles_s3_secret_access_key`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받고, 하나만 채우면 시작 오류다 |
+| `map_tiles_s3_secret_access_key` | `FVOCI_MAP_TILES_S3_SECRET_ACCESS_KEY` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 비밀 키(`Debug` 출력에서 제외). `map_tiles_s3_access_key_id`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받는다 |
 | `map_tiles_pmtiles_key` | `FVOCI_MAP_TILES_PMTILES_KEY` | 문자열 | `"planet.pmtiles"` | `/api/geo/planet.pmtiles` 요청이 베이스맵 저장소에서 읽는 실제 객체 키(예: `"planet-2026.pmtiles"`). 경로 이탈(`..`, 역슬래시, 빈 조각)은 시작 오류다 |
 | `map_tiles_public` | `FVOCI_MAP_TILES_PUBLIC` | 참·거짓 | `false` | `false`(기본)이면 `/api/geo/*`는 로그인 세션(`org_wall`) 또는 보드·여행 공유 링크(`?share=<id>&readToken=<token>`, 일기 제외)만 허용하고 `Cache-Control: private, max-age=3600`으로 답한다. `true`이면 공개 OSM/Protomaps 베이스맵으로 익명 읽기와 `Cache-Control: public, max-age=86400`을 허용한다 |
 
