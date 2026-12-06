@@ -79,7 +79,7 @@ fn the_front_of_an_answer_cut_short_gives_its_whole_pages() {
         })
     };
     assert_eq!(pages(&two), Some((vec![1, 2], 1)));
-    // A frame the bytes end in is left; so is all after an end.
+    // A frame the bytes end in is left.
     let mut cut = written(|out| write_page(out, page(1), "one"));
     cut.extend_from_slice(b"P\x02\x00");
     assert_eq!(pages(&cut), Some((vec![1], 0)));
@@ -95,6 +95,14 @@ fn the_front_of_an_answer_cut_short_gives_its_whole_pages() {
     let refused = written(|out| write_refusal(out, &Refusal::Encrypted));
     assert_eq!(pages(&refused), None);
     assert_eq!(pages(b"FVPD"), None);
+    // A refusal cut short is a refusal still: the pages before it count for nothing.
+    let mut refusing = written(|out| write_page(out, page(1), "one"));
+    refusing.extend_from_slice(b"R\x01");
+    assert_eq!(pages(&refusing), None);
+    // Nothing follows an end.
+    let mut followed = ended;
+    followed.extend_from_slice(b"GARBAGE");
+    assert_eq!(pages(&followed), None);
 }
 
 #[test]

@@ -223,7 +223,8 @@ pub(crate) fn decode_reply(bytes: &[u8], limits: &Limits) -> Result<Answer, Prot
 /// The pages whole at the front of the answer of a child that ended before it
 /// finished it: those before the frame the bytes end in, or before the end of the
 /// answer, the pages and those of them unreadable. `None` if the bytes are not the
-/// front of an answer of pages: garbled, or a refusal.
+/// front of an answer of pages: garbled (something after the end among them), or a
+/// refusal, whole or cut short.
 pub(crate) fn decode_front(
     bytes: &[u8],
     limits: &Limits,
@@ -232,9 +233,11 @@ pub(crate) fn decode_front(
     loop {
         match frames.next() {
             Ok(None) => {}
-            Ok(Some(Ending::End(_))) | Err(Stop::Cut(_)) => {
-                return Some((frames.pages, frames.unreadable));
+            Ok(Some(Ending::End(_))) => {
+                let whole = frames.reader.finish().is_ok();
+                return whole.then_some((frames.pages, frames.unreadable));
             }
+            Err(Stop::Cut(_)) => return Some((frames.pages, frames.unreadable)),
             Ok(Some(Ending::Refused(_))) | Err(Stop::Garbled(_)) => return None,
         }
     }
@@ -301,7 +304,12 @@ impl<'bytes, 'limits> Frames<'bytes, 'limits> {
                 };
                 Ok(Some(Ending::End(limit)))
             }
-            b'R' => refusal(&mut self.reader).map(|refusal| Some(Ending::Refused(refusal))),
+            // A refusal cut short is no front of pages: it garbles the answer.
+            b'R' => refusal(&mut self.reader)
+                .map(|refusal| Some(Ending::Refused(refusal)))
+                .map_err(|stop| match stop {
+                    Stop::Cut(reason) | Stop::Garbled(reason) => Stop::Garbled(reason),
+                }),
             _ => Err(Stop::Garbled("a frame is unknown")),
         }
     }
