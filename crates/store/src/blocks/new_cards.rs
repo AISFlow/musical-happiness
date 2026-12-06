@@ -49,24 +49,13 @@ pub(crate) async fn insert_new_cards(
     store_new_cards(scope, board, cards, user_id, how, Posting::Each).await
 }
 
-/// Stores `cards` as [`insert_new_cards`] does, made with `board` itself: nobody is
-/// told, and no webhook is posted.
+/// Stores `cards` as [`insert_new_cards`] does, posted to the webhooks as `posting`
+/// says: one by one, or not at all for the cards a new board is made with.
 ///
 /// # Errors
 ///
 /// As [`insert_new_cards`].
-pub(crate) async fn insert_new_cards_with_their_board(
-    scope: &mut Scope<'_>,
-    board: &Container,
-    cards: &mut [Block],
-    user_id: &str,
-    new_files: NewBodyFiles,
-) -> Result<(), StoreError> {
-    let how = (new_files, Telling::Nobody);
-    store_new_cards(scope, board, cards, user_id, how, Posting::WithTheirBoard).await
-}
-
-async fn store_new_cards(
+pub(crate) async fn store_new_cards(
     scope: &mut Scope<'_>,
     board: &Container,
     cards: &mut [Block],

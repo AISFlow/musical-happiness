@@ -385,7 +385,8 @@ pub(crate) async fn create_containers<E>(
         // Parents first, wherever in the list they are: a copied board hands its blocks
         // over oldest first, and a block may be older than the block it is on.
         NewBlocks::Whole(blocks) => {
-            blocks::insert_blocks_with_their_board(scope, blocks, user_id, body_files).await?;
+            let how = (body_files, Telling::Nobody);
+            blocks::store_blocks(scope, blocks, user_id, how, Posting::WithTheirBoard).await?;
         }
         NewBlocks::Streamed(batches) => {
             stream_block_batches_in_tx(scope, user_id, body_files, batches, abort).await?;
@@ -398,8 +399,16 @@ pub(crate) async fn create_containers<E>(
                 first.container_id, first.id
             )));
         };
-        blocks::insert_new_cards_with_their_board(scope, board, new_cards, user_id, body_files)
-            .await?;
+        let how = (body_files, Telling::Nobody);
+        blocks::store_new_cards(
+            scope,
+            board,
+            new_cards,
+            user_id,
+            how,
+            Posting::WithTheirBoard,
+        )
+        .await?;
     }
     insert_schedules(scope, containers, schedules).await?;
     add_members(scope, containers, creator, members).await

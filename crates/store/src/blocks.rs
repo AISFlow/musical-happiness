@@ -936,11 +936,10 @@ mod new_cards;
 mod previews;
 mod renumbering;
 mod write;
-pub(crate) use new_cards::{insert_new_cards, insert_new_cards_with_their_board};
+pub(crate) use new_cards::{insert_new_cards, store_new_cards};
 use write::{BodyColumns, push_body};
 pub(crate) use write::{
-    insert_block_row, insert_blocks, insert_blocks_with_their_board, parents_first, patch_block,
-    patch_block_naming,
+    insert_block_row, insert_blocks, parents_first, patch_block, patch_block_naming, store_blocks,
 };
 
 #[cfg(test)]
