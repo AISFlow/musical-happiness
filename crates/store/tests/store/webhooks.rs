@@ -208,6 +208,21 @@ impl Gate {
         .await
     }
 
+    /// Holds the statement that notes a change again under the endpoint `endpoint_id`
+    /// once it holds the row, before the row is written, with what it holds by then.
+    async fn before_the_change_under(test: &TestStore, endpoint_id: &str) -> Self {
+        Self::with_seam(test, |key| {
+            format!(
+                "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NEW; END $$; \
+                 CREATE TRIGGER hold_outbox BEFORE UPDATE ON webhook_deliveries \
+                 FOR EACH ROW WHEN (OLD.endpoint_id = '{endpoint_id}'::uuid) \
+                 EXECUTE FUNCTION hold_outbox()"
+            )
+        })
+        .await
+    }
+
     /// A gate the test holds, and the seam `seam` makes of its key.
     async fn with_seam(test: &TestStore, seam: impl FnOnce(i64) -> String) -> Self {
         let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
@@ -1590,4 +1605,61 @@ async fn a_member_taken_out_left_by_the_hand_of_the_administrator() {
          WHERE event_type = 'member.left'",
     );
     assert_eq!(actors.await.expect("read"), [alice.as_str()]);
+}
+
+/// An account erased while a write notes again a change it made, under endpoints it
+/// registered and others, waits for the write, and the write for nothing the erasure
+/// holds: both hold the endpoints before the rows, in one order.
+#[tokio::test]
+async fn an_account_erased_while_a_change_it_made_is_noted_again_waits_its_turn() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let instance = format!("UPDATE users SET is_admin = true WHERE id = '{alice}'");
+    test.execute_unchecked(&instance).await.expect("set");
+    let first = endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let carol = admin(&test, "carol").await;
+    let second = endpoint(&test, &carol, &[WebhookEventType::CardUpdated]).await;
+    assert!(first < second, "held in this order");
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut one = card(&board_id, "c");
+    test.insert_block(&mut one, &alice).await.expect("stored");
+    let titled = |title: &str| BlockPatch {
+        title: Some(title.to_owned()),
+        ..BlockPatch::default()
+    };
+    test.patch_block(&one.id, &titled("by carol"), &carol)
+        .await
+        .expect("a change of carol's is owed to both");
+    let begun = test.begin_account_erasure(&carol, T0, Erasing::AtOnce);
+    assert!(matches!(
+        begun.await.expect("begun"),
+        ErasureStart::Begun(_)
+    ));
+    crate::account_erasure::erase_from_organizations(&test, &carol, Erasing::AtOnce).await;
+
+    let mut gate = Gate::before_the_change_under(&test, &first).await;
+    let (store, user, card_id) = (test.store.clone(), alice.clone(), one.id.clone());
+    let patching = tokio::spawn(async move {
+        store
+            .patch_block(&card_id, &titled("by alice"), &user)
+            .await
+    });
+    gate.wait_for_waiting(1).await;
+    let (store, user) = (test.store.clone(), carol.clone());
+    let erasing = tokio::spawn(async move { store.finish_account_erasure(&user, T0).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let patched = patching.await.expect("ends");
+    let erased = erasing.await.expect("ends");
+    assert!(
+        matches!((&patched, &erased), (Ok(_), Ok(ErasureEnd::Erased))),
+        "{patched:?} {erased:?}"
+    );
+    let actors =
+        test.texts_unchecked("SELECT coalesce(actor_id::text, 'nobody') FROM webhook_deliveries");
+    assert_eq!(
+        actors.await.expect("read"),
+        ["nobody", "nobody"],
+        "forgotten"
+    );
 }

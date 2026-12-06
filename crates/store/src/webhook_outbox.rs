@@ -289,10 +289,12 @@ pub(crate) async fn note_member(
         .bind(kind.as_str())
         .push_bind("::text) WHERE o.id = ", scope.org()?)
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
-        // As a change of a card holds them (`note_board_events`).
-        .push_lock(
-            scope.unranked_row_lock(Unranked::EndpointsOfNotedEvents, RowLock::Share.of("e")),
-        );
+        // As a change of a card holds them (`note_board_events`), in one order.
+        .push(" ORDER BY e.id")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::Share.of("e"),
+        ));
     scope.execute(sql).await?;
     Ok(())
 }
@@ -305,7 +307,22 @@ pub(crate) async fn note_member(
 /// is what a receiver ends the member's access by, and names nothing but the
 /// identifier its row of `users` keeps.
 pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
-    // The endpoints' rows before the deliveries', as a settling holds them.
+    // The endpoints' rows before the deliveries', as a settling holds them, and all of
+    // them at once, in the order a write that notes events holds them: a write may
+    // hold a row naming the account and wait for another endpoint of the account's.
+    let mut sql = scope.sql("SELECT e.id FROM webhook_endpoints AS e WHERE e.created_by = ");
+    sql.bind(Id(user_id))
+        .push(
+            " OR EXISTS (SELECT 1 FROM webhook_deliveries AS d \
+             WHERE d.org_id = e.org_id AND d.endpoint_id = e.id AND d.actor_id = ",
+        )
+        .bind(Id(user_id))
+        .push(") ORDER BY e.id")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::NoKeyUpdate.of("e"),
+        ));
+    scope.execute(sql).await?;
     let mut sql = scope.sql("UPDATE webhook_endpoints SET created_by = NULL WHERE created_by = ");
     sql.bind(Id(user_id));
     scope.execute(sql).await?;
@@ -383,15 +400,17 @@ async fn note_board_events(
         )
         .push(&scope.json_is_not_true("t.fields", TEMPLATE_FIELD))
         .push("))")
-        // In the order the events happened, each to the endpoints in one order: two
-        // writes hold the rows of changes they meet in the same order. Meeting one, a
-        // write holds it (an update that changes nothing) and notes nothing more. Each
-        // endpoint is held before a row of it is met, as its deletion, its turning off
-        // and a settling hold it; one turned off or deleted meanwhile is passed by.
-        .push(" ORDER BY ev.ord, e.id")
-        .push_lock(
-            scope.unranked_row_lock(Unranked::EndpointsOfNotedEvents, RowLock::Share.of("e")),
-        )
+        // Endpoint by endpoint in the order of their identifiers, each one's events in
+        // the order they happened: each endpoint is held before a row of it is met, in
+        // the order an erasure holds those it forgets, and as its deletion, its turning
+        // off and a settling hold it; one turned off or deleted meanwhile is passed by.
+        // Two writes hold the rows of changes they meet in the same order. Meeting one,
+        // a write holds it (an update that changes nothing) and notes nothing more.
+        .push(" ORDER BY e.id, ev.ord")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::Share.of("e"),
+        ))
         .push(
             " ON CONFLICT (org_id, endpoint_id, card_id) \
              WHERE event_type = 'card.updated' AND state = 'pending' \
