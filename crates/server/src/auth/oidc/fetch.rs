@@ -16,7 +16,7 @@ use reqwest::Url;
 use serde::de::DeserializeOwned;
 use thiserror::Error;
 
-use crate::egress::{Addresses, guarded_client, is_refused_address, literal_address};
+use crate::egress::{Addresses, Refusal, check_target, guarded_client, is_refused_address};
 
 /// How long a request to a provider may take, from connecting to the last byte.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -38,6 +38,9 @@ pub enum FetchError {
     /// The host is, or resolves to, an address that is not public.
     #[error("the host is not at a public address")]
     NotPublic,
+    /// The address carries a user or a password.
+    #[error("the address carries credentials")]
+    Credentials,
     /// The host could not be reached, or did not answer in time.
     #[error("the host could not be reached")]
     Unreachable,
@@ -110,22 +113,19 @@ impl Fetcher {
         self.json(request).await
     }
 
-    /// Checks what can be checked of an address before it is resolved: that it is
-    /// `https`, and that a host that is an address is a public one.
+    /// Checks what can be checked of an address before it is resolved, as every
+    /// guarded request is ([`check_target`]), and that it is `https`: also where any
+    /// address is allowed, a provider is asked over `https` alone.
     fn check(&self, url: &str) -> Result<Url, FetchError> {
         let url = Url::parse(url).map_err(|_| FetchError::NotHttps)?;
         if url.scheme() != "https" {
             return Err(FetchError::NotHttps);
         }
-        // An address in the URL is connected to as it is, without the resolver.
-        if url.host_str().is_none() {
-            return Err(FetchError::NotHttps);
-        }
-        if let Some(address) = literal_address(&url)
-            && !self.addresses.allows(address)
-        {
-            return Err(FetchError::NotPublic);
-        }
+        check_target(&url, self.addresses).map_err(|refusal| match refusal {
+            Refusal::NoHost | Refusal::NotHttps => FetchError::NotHttps,
+            Refusal::Credentials => FetchError::Credentials,
+            Refusal::NotPublic => FetchError::NotPublic,
+        })?;
         Ok(url)
     }
 
@@ -189,6 +189,7 @@ mod tests {
             ("https://[::ffff:127.0.0.1]/x", FetchError::NotPublic),
             ("https://[::ffff:7f00:1]/x", FetchError::NotPublic),
             ("https://169.254.169.254/latest", FetchError::NotPublic),
+            ("https://user:pw@example.com/x", FetchError::Credentials),
         ] {
             assert_eq!(public_only.check(url).err(), Some(refusal), "{url}");
         }

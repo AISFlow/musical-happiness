@@ -11,8 +11,8 @@
 //!   resolution: what a name resolves to later does not move a connection;
 //! * does not follow a redirect, and takes no proxy.
 //!
-//! An address written in the URL is connected to without the resolver: who takes such
-//! a URL checks it first ([`literal_address`]).
+//! An address written in the URL is connected to without the resolver: every caller
+//! checks a target first ([`check_target`]), and may refuse more on top of it.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -54,6 +54,49 @@ pub(crate) fn guarded_client_with(resolver: CheckedResolver) -> reqwest::ClientB
         .redirect(reqwest::redirect::Policy::none())
         .no_proxy()
         .dns_resolver(Arc::new(resolver))
+}
+
+/// Why [`check_target`] refuses a target.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum Refusal {
+    /// It has no host.
+    #[error("the address has no host")]
+    NoHost,
+    /// It is not `https`, nor `http` where any address is allowed.
+    #[error("the address is not https")]
+    NotHttps,
+    /// It carries a user or a password.
+    #[error("the address carries credentials")]
+    Credentials,
+    /// Its host is an address that is not allowed.
+    #[error("the address is not public")]
+    NotPublic,
+}
+
+/// Checks what can be checked of a target before it is resolved: a host; `https`, or
+/// `http` too where `addresses` is [`Addresses::Any`]; no user or password; a host that,
+/// if it is an address, is one `addresses` allows. Any port of a host that is allowed.
+///
+/// # Errors
+///
+/// Returns why the target is refused.
+pub fn check_target(url: &Url, addresses: Addresses) -> Result<(), Refusal> {
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(Refusal::NoHost);
+    }
+    match (addresses, url.scheme()) {
+        (_, "https") | (Addresses::Any, "http") => {}
+        _ => return Err(Refusal::NotHttps),
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Refusal::Credentials);
+    }
+    if let Some(address) = literal_address(url)
+        && !addresses.allows(address)
+    {
+        return Err(Refusal::NotPublic);
+    }
+    Ok(())
 }
 
 /// The address a URL names as its host, if it names one rather than a name: such a
@@ -320,20 +363,26 @@ mod tests {
         }
     }
 
+    /// An address in the URL is read in its plain form, and refused unless it is allowed.
     #[test]
-    fn an_address_written_in_the_url_is_read_in_its_plain_form() {
-        for (url, address) in [
-            ("https://127.0.0.1/x", Some("127.0.0.1")),
-            ("https://0x7f.1/x", Some("127.0.0.1")),
-            ("https://2130706433/x", Some("127.0.0.1")),
-            ("https://[::1]/x", Some("::1")),
-            ("https://[::ffff:127.0.0.1]/x", Some("::ffff:127.0.0.1")),
-            ("https://169.254.169.254/latest", Some("169.254.169.254")),
-            ("https://hooks.example.com/x", None),
+    fn a_target_is_https_without_credentials_at_an_address_that_is_allowed() {
+        use Refusal::{Credentials, NoHost, NotHttps, NotPublic};
+        let (public, any) = (Addresses::PublicOnly, Addresses::Any);
+        for (url, to, refused) in [
+            ("HTTPS://hooks.example.com:5432/x", public, None),
+            ("http://hooks.example.com/x", public, Some(NotHttps)),
+            ("https://u@hooks.example.com/x", any, Some(Credentials)),
+            ("https://0x7f.1/x", public, Some(NotPublic)),
+            ("https://2130706433/x", public, Some(NotPublic)),
+            ("https://[::ffff:127.0.0.1]/x", public, Some(NotPublic)),
+            ("unix:/run/socket", any, Some(NoHost)),
+            ("http://[::1]:9/x", any, None),
         ] {
             let url = Url::parse(url).expect("a URL");
-            assert_eq!(literal_address(&url), address.map(ip), "{url}");
+            assert_eq!(check_target(&url, to).err(), refused, "{url}");
         }
+        let url = Url::parse("https://0x7f.1/x").expect("a URL");
+        assert_eq!(literal_address(&url), Some(ip("127.0.0.1")));
     }
 
     /// A name that resolves to an address that is not public, or to such an address among

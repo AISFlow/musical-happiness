@@ -14,7 +14,7 @@ use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 
 use crate::auth::oidc::fetch::CONNECT_TIMEOUT;
-use crate::egress::{Addresses, guarded_client};
+use crate::egress::{Addresses, check_target, guarded_client};
 
 /// The most bytes of a certificate's PEM.
 const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
@@ -186,9 +186,11 @@ impl Certificates {
             tracing::warn!(host = url.host_str(), %cause, "a fetch from SNS failed: {what}");
             failure
         };
-        // A host named by an address would be connected to as it is, without the
-        // resolver that keeps the fetches to public addresses.
-        if self.test_origin.is_none() && url.domain().is_none() {
+        // Checked as every guarded request is ([`check_target`]); and SNS names its
+        // certificates by a name, never by an address, public or not.
+        if self.test_origin.is_none()
+            && (check_target(url, Addresses::PublicOnly).is_err() || url.domain().is_none())
+        {
             return Err(failed("an address", &url.as_str(), FetchFailed::Permanent));
         }
         let mut response = self
@@ -268,6 +270,8 @@ mod tests {
             "https://127.0.0.1:9/SimpleNotificationService-a.pem",
             "https://[::1]:9/SimpleNotificationService-a.pem",
             "https://0x7f.1:9/SimpleNotificationService-a.pem",
+            // A name, but with credentials: refused as every guarded request refuses it.
+            "https://u:p@sns.invalid:9/SimpleNotificationService-a.pem",
         ] {
             let url = Url::parse(url).expect("a URL");
             assert_eq!(
