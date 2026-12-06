@@ -4,13 +4,15 @@
 //! through the provider of a full organization is sent back to the login page with
 //! `plan-limit`, and no account is made.
 
-use serde_json::json;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
 
 use crate::common::{Setup, TestServer};
 use crate::fake_oidc::{FakeProvider, Person};
 use crate::oidc::{Browser, Outcome, org_of, set_provider, with_key_and_private_addresses};
 use crate::plans::{check_plan_limit, grant, on, operator, set_plan};
 use crate::sso::{Passwords, admin_through_provider, require_sso};
+use crate::sso_carry_over::{Moved, Visitor, held_page, moved_with};
 
 /// A server with the plans on, its organization's provider the fake one.
 async fn server_on(fake: &FakeProvider) -> (TestServer, String) {
@@ -91,4 +93,38 @@ async fn a_newcomer_to_a_full_organization_is_refused_at_the_login_page() {
     assert_eq!(count().await, before, "no account is made");
 
     ts.teardown().await;
+}
+
+/// A held sign-in (the organization moved to another provider) that would end in a
+/// newcomer of a full organization is refused as the plan's: 403 `plan_limit` naming
+/// the members, as every other way in says it.
+#[tokio::test]
+async fn a_held_newcomer_to_a_full_organization_is_refused_by_the_plan() {
+    let (old, new) = (FakeProvider::start().await, FakeProvider::start().await);
+    let Moved { ts, org_id, .. } = moved_with(&old, &new, on).await;
+    set_plan(
+        &ts,
+        "max_members",
+        "(SELECT count(*) FROM organization_members AS m \
+         WHERE m.org_id = org_entitlements.org_id)",
+    )
+    .await;
+    let newcomer = Visitor::new(&ts, &[&old, &new]);
+    new.sign_in_as(Person::new("a newcomer", "newcomer@new.example.com"));
+    assert_eq!(newcomer.sign_in(&org_id).await, held_page(&org_id));
+
+    let refused = newcomer
+        .post(&format!("/auth/oidc/held/sign-in?org={org_id}"))
+        .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let problem: Value = refused.json().await.expect("a problem");
+    assert_eq!(
+        (&problem["reason"], &problem["capability"]),
+        (&json!("plan_limit"), &json!("max_members")),
+        "{problem}"
+    );
+
+    ts.teardown().await;
+    old.stop();
+    new.stop();
 }

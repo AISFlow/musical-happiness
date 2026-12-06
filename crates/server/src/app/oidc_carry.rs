@@ -15,6 +15,7 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use fvoci_model::Capability;
 use fvoci_store::{CarryOver, FlowPurpose, HeldSignIn, Identity, StoreError, StoredProvider};
 
 use super::oidc::{Callback, Ending, FinishedLogin, LoginFailure, StartedLogin, logged};
@@ -232,7 +233,8 @@ impl App {
     /// sign-in of the organization that has not ended, or the provider changed since;
     /// 409 with the reason a first sign-in is refused with (`oidc_join_closed`,
     /// `oidc_email_missing`, `oidc_email_unverified`, `oidc_email_taken`,
-    /// `oidc_unavailable`); and 429 for too many sign-ins from `address`.
+    /// `oidc_unavailable`); 403 `plan_limit` (`max_members`) for a newcomer the
+    /// organization's plan has no room for; and 429 for too many sign-ins from `address`.
     ///
     /// The account that is made comes into the organization and is given its welcome
     /// board (`App::welcome_member`, by `device`).
@@ -294,6 +296,10 @@ impl App {
         .await
         .map_err(|LoginFailure::Reason(reason)| {
             tracing::info!(org_id, failure = %reason.name(), "a held sign-in did not end in an account");
+            // The plan's refusal is told as it is on every other way in.
+            if matches!(reason, Reason::PlanLimit) {
+                return AppError::plan_limit(Capability::MaxMembers);
+            }
             AppError::conflict("the sign-in did not end in an account").with_reason(reason)
         })?;
         if ended.joined {
