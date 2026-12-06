@@ -4,56 +4,12 @@
 //! in `audit_log`, and uses that record's `(created_at, id)` as an immutable upper
 //! bound so subsequent cursor pages terminate deterministically in bounded memory.
 
-use fvoci_model::{AuditAction, AuditRecord, Organization, OrganizationPatch, new_id};
+use fvoci_model::{AuditAction, AuditRecord, new_id};
 
 use crate::Store;
-use crate::audit::{self, AuditEntry, INSERT_ENTRY, Identities, push_entry_with_id, record};
-use crate::db::{Id, Scope, Time};
+use crate::audit::{AuditEntry, INSERT_ENTRY, Identities, push_entry_with_id, record};
+use crate::db::{Id, Time};
 use crate::error::StoreError;
-
-/// Records organization-level audit entries for every boolean toggle changed by `patch`.
-pub(crate) async fn record_org_toggles(
-    scope: &mut Scope<'_>,
-    actor_id: &str,
-    before: &Organization,
-    patch: &OrganizationPatch,
-) -> Result<(), StoreError> {
-    let toggles = [
-        (
-            patch.public_links,
-            before.public_links,
-            AuditAction::PublicLinksEnabled,
-            AuditAction::PublicLinksDisabled,
-        ),
-        (
-            patch.allow_copy_out,
-            before.allow_copy_out,
-            AuditAction::CopyOutEnabled,
-            AuditAction::CopyOutDisabled,
-        ),
-        (
-            patch.allow_api_tokens,
-            before.allow_api_tokens,
-            AuditAction::ApiTokensEnabled,
-            AuditAction::ApiTokensDisabled,
-        ),
-        (
-            patch.hide_form_badge,
-            before.hide_form_badge,
-            AuditAction::FormBadgeHidden,
-            AuditAction::FormBadgeShown,
-        ),
-    ];
-    for (next, prev, enabled, disabled) in toggles {
-        if let Some(on) = next
-            && on != prev
-        {
-            let action = if on { enabled } else { disabled };
-            audit::record_entry(scope, &AuditEntry::new("", actor_id, action, &before.id)).await?;
-        }
-    }
-    Ok(())
-}
 
 /// Composite cursor bounding a streamed organization audit-log export.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -87,6 +87,7 @@ async fn get_client_config() {
             "termsVersion": "",
             "privacyVersion": "",
             "allowHwpViewer": true,
+            "formBadgeUrl": "https://fvoci.com",
         }),
         "the client configuration"
     );

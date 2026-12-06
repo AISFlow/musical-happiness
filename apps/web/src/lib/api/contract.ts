@@ -15599,14 +15599,15 @@ export interface components {
         };
         /**
          * @description One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count
-         *     (`null` when fewer than 5 organizations fall in the cell).
+         *     (`null` when fewer than 5 organizations fall in the cell or secondary suppression hides
+         *     the cell).
          */
         ProductDailyStat: {
             /** @description Which closed bucket within `metric`. */
             bucket: components["schemas"]["ProductStatBucket"];
             /**
              * Format: int64
-             * @description Count of organizations when at least 5; `null` when suppressed (`< 5`).
+             * @description Count of organizations when published (`>= 5`); `null` when suppressed.
              */
             count: number | null;
             /** @description UTC calendar day (`YYYY-MM-DD`). */
@@ -15620,9 +15621,7 @@ export interface components {
          */
         ProductStatBucket: "free" | "edu" | "team" | "enterprise" | "0_25" | "25_50" | "50_75" | "75_90" | "90_100" | "over_100" | "all";
         /**
-         * @description Closed set of de-identified daily product metrics.
-         *
-         *     Wave 25A extends this single enum to add WebDAV daily active organizations.
+         * @description Closed set of de-identified daily product metrics across live shared organizations.
          * @enum {string}
          */
         ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "edu_conversions";

@@ -12587,14 +12587,14 @@
       },
       "ProductDailyStat": {
         "additionalProperties": false,
-        "description": "One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count\n(`null` when fewer than 5 organizations fall in the cell).",
+        "description": "One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count\n(`null` when fewer than 5 organizations fall in the cell or secondary suppression hides\nthe cell).",
         "properties": {
           "bucket": {
             "$ref": "#/components/schemas/ProductStatBucket",
             "description": "Which closed bucket within `metric`."
           },
           "count": {
-            "description": "Count of organizations when at least 5; `null` when suppressed (`< 5`).",
+            "description": "Count of organizations when published (`>= 5`); `null` when suppressed.",
             "format": "int64",
             "type": [
               "integer",
@@ -12636,7 +12636,7 @@
         "type": "string"
       },
       "ProductStatMetric": {
-        "description": "Closed set of de-identified daily product metrics.\n\nWave 25A extends this single enum to add WebDAV daily active organizations.",
+        "description": "Closed set of de-identified daily product metrics across live shared organizations.",
         "enum": [
           "orgs_by_tier",
           "storage_utilization",

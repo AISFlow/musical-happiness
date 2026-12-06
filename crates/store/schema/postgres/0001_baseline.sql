@@ -2055,7 +2055,9 @@ CREATE TABLE mail_outbox (
         ELSE 0 END),
     CONSTRAINT mail_outbox_recipient_check
         CHECK ((kind = 'edu_verification' AND outcome IS NOT NULL AND recipient = '')
-               OR (length(recipient) BETWEEN 3 AND 320 AND recipient !~ '[[:space:][:cntrl:]]')),
+               OR ((kind <> 'edu_verification' OR outcome IS NULL)
+                   AND length(recipient) BETWEEN 3 AND 320
+                   AND recipient !~ '[[:space:][:cntrl:]]')),
     CONSTRAINT mail_outbox_org_check
         CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification'))
                = (org_id IS NOT NULL)),
@@ -3296,7 +3298,7 @@ CREATE POLICY org_wall ON org_usage USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Wave 24C: EDU self-service verification, per-day surface activity for aggregate stats,
+-- EDU self-service verification, per-day surface activity for aggregate stats,
 -- and cookieless de-identified product statistics (`product_daily_stats`).
 --
 -- Neither `edu_verification_requests` nor `edu_verifications` ever stores an academic
@@ -3353,8 +3355,8 @@ CREATE POLICY org_wall ON edu_verifications USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Per-organization UTC calendar day surface activity (`forms`, `mcp`; 25A adds `webdav`),
--- holding no user, IP, or content identifiers and never written for diaries.
+-- Per-organization UTC calendar day surface activity (`forms`, `mcp`),
+-- holding no user, IP, or content identifiers and never written for personal spaces or diaries.
 CREATE TABLE org_daily_activity (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     day date NOT NULL,

@@ -8,6 +8,42 @@ use super::{
 };
 
 impl Store {
+    /// Connects to the database of the server's `database_connection` setting and brings its
+    /// schema up to date, as [`Store::migrate`] does: an empty database gets the whole
+    /// schema, an older one the migrations it lacks. A role that does not own the tables
+    /// opens only a schema that is up to date.
+    ///
+    /// The tables have fixed names. To keep them apart from other tables in one database,
+    /// give the server a schema of its own with `search_path` in `database_connection`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Config`] if `database_connection` cannot be used or the
+    /// database server runs a PostgreSQL older than 17, [`StoreError::Schema`] if the
+    /// database is not this server's to open (one with this server's tables but no
+    /// migration record, one migrated by a newer server) or the role may not read and
+    /// write its tables, [`StoreError::SchemaNotOwned`] if the schema is to be changed and
+    /// the role does not own the tables, and [`StoreError::Database`] if the database
+    /// cannot be reached.
+    pub async fn connect(connection: &str) -> Result<Self, StoreError> {
+        Self::connect_with_max_connections(connection, DEFAULT_MAX_CONNECTIONS).await
+    }
+
+    /// Connects to the database with an explicit pool size limit (`max_connections`) and
+    /// brings its schema up to date.
+    ///
+    /// # Errors
+    ///
+    /// As [`Store::connect`].
+    pub async fn connect_with_max_connections(
+        connection: &str,
+        max_connections: u32,
+    ) -> Result<Self, StoreError> {
+        let store = Self::open_with_max_connections(connection, max_connections).await?;
+        store.migrate().await?;
+        Ok(store)
+    }
+
     /// Brings the database's schema to this server's, when the connected role may
     /// change it: applies the migrations the database does not have yet; nothing for a
     /// schema that is this server's.

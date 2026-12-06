@@ -61,12 +61,6 @@ impl Tier {
     pub const fn can_self_verify_edu(self) -> bool {
         matches!(self, Self::Free)
     }
-
-    /// The EDU tier an eligible organization upgrades to on academic verification.
-    #[must_use]
-    pub const fn edu_target() -> Self {
-        Self::Edu
-    }
 }
 
 /// What a plan grants: a number of something, or a thing it lets an organization do.
