@@ -4,8 +4,8 @@
 use anyhow::bail;
 
 use super::{
-    Configuration, DATABASE_KIND, MAX_WEBSOCKET_PING_SECONDS, OrgCreation, ServerUrl, Settings,
-    TrustedProxies, settings,
+    ClientLog, Configuration, DATABASE_KIND, MAX_WEBSOCKET_PING_SECONDS, OrgCreation, ServerUrl,
+    Settings, TrustedProxies, settings,
 };
 
 /// The most days a setting that is a number of days may have: a million, some 2,700
@@ -56,6 +56,7 @@ impl Configuration {
         let server_url: ServerUrl = self.server_url.parse()?;
         let trusted_proxies =
             TrustedProxies::parse(&self.trusted_proxies).map_err(anyhow::Error::msg)?;
+        let client_log = ClientLog::parse(&self.log_client_address, self.secret_key.as_ref())?;
         self.check_login_limits()?;
         self.check_days()?;
         let largest = self.check_upload_limits()?;
@@ -65,6 +66,7 @@ impl Configuration {
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
+        self.webhooks.check()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
         self.check_metrics_token()?;
@@ -83,6 +85,7 @@ impl Configuration {
             server_url,
             origins,
             trusted_proxies,
+            client_log,
             largest_file: largest.file,
             largest_import: largest.import,
             legal,

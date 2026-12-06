@@ -18,7 +18,9 @@ use crate::common::{self, TestStore};
 /// The gate of the tests: a rule runs while its owner administers its board, and tells
 /// the people of the board's workspace (whose boards here are open).
 pub(crate) const BOARD_ADMINS: AutomationGate = AutomationGate {
-    may_run: |standing| standing.board_role == Some(ContainerRole::Admin),
+    may_run: |standing| {
+        standing.workspace_role.is_some() && standing.board_role == Some(ContainerRole::Admin)
+    },
     reads: |standing| standing.workspace_role.is_some(),
 };
 

@@ -48,6 +48,23 @@ impl PartialSchema for PerPageCount {
     }
 }
 
+/// The schema of `x-amz-sns-message-type`: the `Type` of a message SNS posts to an
+/// HTTPS subscription, one of three.
+struct SnsMessageTypes;
+
+impl PartialSchema for SnsMessageTypes {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .enum_values(Some([
+                "Notification",
+                "SubscriptionConfirmation",
+                "UnsubscribeConfirmation",
+            ]))
+            .into()
+    }
+}
+
 // -- in the path -----------------------------------------------------------------------
 
 parameter!(WorkspaceId: Path "workspaceId", String, True, "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.");
@@ -119,12 +136,15 @@ parameter!(PartNumber: Path "partNumber", i64, True, "The number of the part, fr
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
+parameter!(WebhookId: Path "webhookId", String, True, "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.");
+parameter!(WebhookEventId: Path "eventId", String, True, "The identifier of an event delivered to the endpoint: `fvoci-event-id` of its posts.");
 
 // -- in the headers --------------------------------------------------------------------
 
 parameter!(AcceptLanguage: Header "Accept-Language", String, False, "The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English.");
 parameter!(DeviceTimeZone: Header "X-Fvoci-Time-Zone", String, False, "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.");
 parameter!(SnapshotIfNoneMatch: Header "If-None-Match", String, False, "The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at.");
+parameter!(SnsMessageType: Header "x-amz-sns-message-type", SnsMessageTypes, True, "The message's `Type`, as SNS names it; a message without it, or naming another type than its body's, is refused.");
 parameter!(ContentDigest: Header "Content-Digest", String, True, "The SHA-256 digest of the part, as RFC 9530 writes it: `sha-256=:<base64 of the 32 bytes>:`. Other algorithms in the header are not looked at.");
 
 // -- in the query ----------------------------------------------------------------------
@@ -137,7 +157,7 @@ parameter!(OidcState: Query "state", String, False, "The `state` the sign-in was
 parameter!(OidcCode: Query "code", String, False, "The authorization code the provider gives.");
 parameter!(OidcError: Query "error", String, False, "The provider's code of why it did not let the person sign in.");
 parameter!(SharedReadToken: Query "readToken", String, True, "The read token of the board, as `getPublicLink` answers it while the board's public link is enabled.");
-parameter!(DisableNotify: Query "disableNotify", bool, False, "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.");
+parameter!(DisableNotify: Query "disableNotify", bool, False, "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.");
 parameter!(BodyFormat: Query "format", String, False, "`markdown` gives the body in Markdown (`bodyMarkdown`, with `hasComplexBlocks` and `complexBlocks`) in place of `body`; `json`, or left out, gives `body`. Any other value is refused (400).");
 parameter!(CardText: Query "q", String, False, "Only the cards whose title holds this text, whatever the case of its letters; `#12` the card of that number.");
 parameter!(CardParent: Query "parentId", String, False, "`root` gives only the top-level cards, a card's identifier only the cards right below it.");

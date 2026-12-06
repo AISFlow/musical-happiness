@@ -67,7 +67,7 @@ cargo xtask docker   # 이미지 둘(서버+웹앱, 검색 서버)을 빌드해 
 
 | 컨테이너 | 주소 | 접속 |
 |---|---|---|
-| `fvoci-test-postgres` (`postgres:18`) | `127.0.0.1:15434` | 역할 `fvoci`(`NOSUPERUSER NOBYPASSRLS`, xtask가 만든다)와 슈퍼유저 `postgres`, 비밀번호 `fvoci-test`, DB `fvoci`: `postgres://fvoci:fvoci-test@localhost:15434/fvoci?sslmode=disable`, `postgres://postgres:fvoci-test@localhost:15434/fvoci?sslmode=disable` |
+| `fvoci-test-postgres` (pgvector의 18 이미지, `xtask/src/containers/images.rs`의 `POSTGRES_IMAGE`) | `127.0.0.1:15434` | 역할 `fvoci`(`NOSUPERUSER NOBYPASSRLS`, xtask가 만든다)와 슈퍼유저 `postgres`, 비밀번호 `fvoci-test`, DB `fvoci`: `postgres://fvoci:fvoci-test@localhost:15434/fvoci?sslmode=disable`, `postgres://postgres:fvoci-test@localhost:15434/fvoci?sslmode=disable` |
 | `fvoci-test-s3` (S3 호환) | `127.0.0.1:18333` | 인증 없음, 버킷 `fvoci-test` |
 
 - 여러 묶음을 나란히 돌릴 때는 `FVOCI_TEST_PG_CONTAINER`·`FVOCI_TEST_PG_PORT`·`FVOCI_TEST_S3_CONTAINER`·`FVOCI_TEST_S3_PORT`를 묶음마다 다르게 준다.

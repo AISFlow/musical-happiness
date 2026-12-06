@@ -1,41 +1,58 @@
 /**
- * How high each row of a long table or gallery was when it was last drawn,
- * told by one ResizeObserver over the rows drawn (as `CardHeights` does for
- * a column of a board, kanban/column-window.ts).
+ * How high each row of a long table or gallery, or each card of a long
+ * column of a board, was when it was last drawn, told by one ResizeObserver
+ * over those drawn.
  *
  * A row that grows or shrinks above what is in sight moves what is in
  * sight: the box scrolls by as much at once, in the observer, so that
  * nothing seems to move. WebKit cuts a scroll down to a whole pixel, and the
  * rows' heights are not whole: what a scroll could not take is owed to the
  * next, so that the pixels lost do not add up. The window is told of the new heights a frame
- * later: drawn in the observer, the rows it would add or take away would be
+ * later (`reader`): drawn in the observer, the rows it would add or take away would be
  * measured in the same pass, which a browser stops and reports as a loop
- * ("ResizeObserver loop completed with undelivered notifications").
+ * ("ResizeObserver loop completed with undelivered notifications"). For the
+ * same reason `afterShift`, called in the observer, changes nothing the
+ * window draws from: the window follows the box's scroll at its scroll event.
+ * What changes no row drawn may follow a height at once (`readerNow`): the
+ * room of the rows left out, the height of the whole, which, a frame behind,
+ * would let a browser cut the scroll down to what they were.
  */
 import { createSubscriber } from 'svelte/reactivity';
 
 export class WindowHeights {
   readonly #measured = new Map<string, number>();
   readonly #keys = new Map<Element, string>();
-  readonly #guess: () => number;
+  readonly #guess: (key: string) => number | undefined;
   readonly #afterShift: (() => void) | undefined;
   /** Tells whoever read `reader` in an effect, a frame after a row was measured anew. */
   readonly #subscribe: () => void;
   #update: (() => void) | undefined;
+  /** Tells whoever read `readerNow` in an effect, as soon as a row was measured anew. */
+  readonly #subscribeNow: () => void;
+  #updateNow: (() => void) | undefined;
   #frame = 0;
   /** What the last scroll for a row could not take, less than a pixel. */
   #owed = 0;
   #observer: ResizeObserver | undefined;
   #box: HTMLElement | undefined;
 
-  /** `guess`: how high a row not measured yet is taken to be; `afterShift`: after the box scrolled for a row. */
-  constructor(guess: () => number, afterShift?: () => void) {
+  /**
+   * `guess`: how high a row not measured yet is taken to be, none to take it as high as it is
+   * first measured; `afterShift`: after the box scrolled for a row.
+   */
+  constructor(guess: (key: string) => number | undefined, afterShift?: () => void) {
     this.#guess = guess;
     this.#afterShift = afterShift;
     this.#subscribe = createSubscriber((update) => {
       this.#update = update;
       return () => {
         this.#update = undefined;
+      };
+    });
+    this.#subscribeNow = createSubscriber((update) => {
+      this.#updateNow = update;
+      return () => {
+        this.#updateNow = undefined;
       };
     });
   }
@@ -51,6 +68,16 @@ export class WindowHeights {
     return (key) => this.#measured.get(key);
   }
 
+  /**
+   * The same, told at once, in the observer: for what changes no row drawn
+   * (the room of those left out, the height of the whole), never for which
+   * rows are drawn.
+   */
+  readerNow(): (key: string) => number | undefined {
+    this.#subscribeNow();
+    return (key) => this.#measured.get(key);
+  }
+
   /** Forgets every height: the rows are of another shape. */
   clear(): void {
     this.#measured.clear();
@@ -63,7 +90,7 @@ export class WindowHeights {
   }
 
   /** Follows the box the rows scroll in. */
-  watch(box: HTMLElement): () => void {
+  readonly watch = (box: HTMLElement): (() => void) => {
     this.#box = box;
     this.#owed = 0;
     return () => {
@@ -74,10 +101,10 @@ export class WindowHeights {
       if (this.#frame !== 0) cancelAnimationFrame(this.#frame);
       this.#frame = 0;
     };
-  }
+  };
 
   /** Measures a row's box while it is drawn. */
-  measure(element: HTMLElement, key: string): () => void {
+  readonly measure = (element: HTMLElement, key: string): (() => void) => {
     this.#keys.set(element, key);
     this.#observer ??= new ResizeObserver(this.#onResized);
     this.#observer.observe(element);
@@ -85,7 +112,7 @@ export class WindowHeights {
       this.#keys.delete(element);
       this.#observer?.unobserve(element);
     };
-  }
+  };
 
   readonly #onResized = (entries: readonly ResizeObserverEntry[]): void => {
     const top = this.#box?.scrollTop ?? 0;
@@ -95,7 +122,7 @@ export class WindowHeights {
       const key = this.#keys.get(entry.target);
       const height = entry.borderBoxSize[0]?.blockSize ?? 0;
       if (key === undefined || height === 0) continue;
-      const before = this.#measured.get(key) ?? this.#guess();
+      const before = this.#measured.get(key) ?? this.#guess(key) ?? height;
       if (Math.abs(height - before) < 0.5 && this.#measured.has(key)) continue;
       this.#measured.set(key, height);
       changed = true;
@@ -119,8 +146,9 @@ export class WindowHeights {
     this.#owed = Math.abs(off) < 1 ? off : 0;
   }
 
-  /** Tells the window of new heights in the next frame, once however many come in this one. */
+  /** Tells `readerNow` of new heights at once, and the window in the next frame, once however many come in this one. */
   #changed(): void {
+    this.#updateNow?.();
     if (typeof requestAnimationFrame === 'undefined') {
       this.#update?.();
       return;

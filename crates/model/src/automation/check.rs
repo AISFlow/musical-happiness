@@ -317,6 +317,7 @@ impl<'b> Check<'b> {
                 RefusalReason::TooLong,
                 format!("at most {AUTOMATION_NOTIFY_MAX} people"),
             );
+            return;
         }
         for (index, user_id) in user_ids.iter().enumerate() {
             self.user(&format!("{at}/userIds/{index}"), user_id);

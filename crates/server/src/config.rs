@@ -27,6 +27,7 @@ pub const DEFAULT_MAX_REQUEST_BYTES: u64 = 12 * 1024 * 1024;
 
 pub mod ai;
 mod check;
+mod client_log;
 pub mod collab;
 mod defaults;
 mod environment;
@@ -46,8 +47,10 @@ mod settings;
 pub mod smtp;
 mod trusted_proxies;
 mod upload_limits;
+pub mod webhooks;
 pub mod wiki;
 
+pub use client_log::ClientLog;
 use environment::{ENV_KEYS, EnvKind, env_value};
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
@@ -168,8 +171,6 @@ pub struct Configuration {
     /// The bearer token a scrape of the metrics must send; empty for none. Never
     /// written by `Debug` ([`Configuration::metrics_scrape_token`]).
     pub metrics_token: String,
-    /// URLs that receive a POST with every changed block.
-    pub block_change_webhooks: Vec<String>,
     /// Further origins whose pages may send requests that change something and open
     /// websocket connections, next to the origin of `server_url`. For development,
     /// where the web app is served by a tool of its own on another port.
@@ -282,6 +283,10 @@ pub struct Configuration {
     /// address the proxy names in `X-Forwarded-For`; that header is believed from
     /// nobody else. Empty if clients reach the server directly.
     pub trusted_proxies: Vec<String>,
+    /// How the request log shows a client's address: `full` (the address), `hmac` (an
+    /// HMAC of it under a key derived from `secret_key`, which it needs) or `off`
+    /// (nothing of it). The limits that count by address count by the address itself.
+    pub log_client_address: String,
     /// How many failed logins in a row an address has for free at one account before it
     /// is made to wait.
     pub login_pair_free_failures: u32,
@@ -335,6 +340,9 @@ pub struct Configuration {
     /// The keys `google_maps_*`, `google_*_api_url`, and `geo_*` (Trip geo proxy).
     #[serde(flatten)]
     pub geo: geo::GeoSettings,
+    /// The keys `webhook_*`: the delivery of the organizations' webhooks.
+    #[serde(flatten)]
+    pub webhooks: webhooks::WebhookSettings,
     /// Whether to skip importing the built-in templates at startup. Not a configuration
     /// file key; the test harness sets it so a server that does not need templates
     /// starts quickly.
@@ -351,11 +359,6 @@ pub struct Configuration {
     /// set `upkeep_by_hand` of the search.
     #[serde(skip)]
     pub notifications_by_hand: bool,
-    /// Whether `block_change_webhooks` may reach loopback/private addresses over plain
-    /// HTTP. Not a configuration file key: integration tests set it for local mock
-    /// webhook receivers.
-    #[serde(skip)]
-    pub webhook_allow_private_addresses: bool,
     /// The keys of the file that no setting reads. Last: it takes what the others,
     /// the flattened ones among them, leave.
     #[serde(flatten)]
@@ -472,6 +475,7 @@ impl Configuration {
             .chain(legal::ENV_KEYS)
             .chain(ai::ENV_KEYS)
             .chain(geo::ENV_KEYS)
+            .chain(webhooks::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)

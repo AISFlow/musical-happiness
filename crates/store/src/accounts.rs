@@ -607,7 +607,11 @@ pub(crate) async fn join_organization(
         .push_bind(", ", role.as_str())
         .push_bind(", ", Time(now))
         .push(") ON CONFLICT DO NOTHING");
-    Ok(scope.execute(sql).await? > 0)
+    let joined = scope.execute(sql).await? > 0;
+    if joined {
+        crate::webhook_outbox::note_member(scope, user_id, Some(role), user_id).await?;
+    }
+    Ok(joined)
 }
 
 /// Makes the user a member, in `role`, of a workspace in use of the scope's

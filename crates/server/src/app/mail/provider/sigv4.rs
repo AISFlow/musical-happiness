@@ -6,6 +6,7 @@
 use std::fmt::Write as _;
 
 use aws_lc_rs::hmac;
+use fvoci_model::lower_hex;
 use sha2::{Digest as _, Sha256};
 
 use super::clock::Moment;
@@ -31,14 +32,6 @@ pub(super) struct Request<'a> {
     /// any case.
     pub(super) headers: &'a [(&'a str, &'a str)],
     pub(super) body: &'a [u8],
-}
-
-/// The lower-case hexadecimal of `bytes`.
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
 }
 
 fn sign(key: &[u8], data: &str) -> hmac::Tag {
@@ -73,7 +66,7 @@ impl Request<'_> {
             "{}\n{}\n\n{canonical_headers}\n{signed}\n{}",
             self.method,
             self.path,
-            hex(&Sha256::digest(self.body))
+            lower_hex(&Sha256::digest(self.body))
         );
         (signed, canonical)
     }
@@ -102,7 +95,7 @@ impl Signer<'_> {
         let region = sign(date.as_ref(), self.region);
         let service = sign(region.as_ref(), self.service);
         let signing = sign(service.as_ref(), "aws4_request");
-        hex(sign(signing.as_ref(), string_to_sign).as_ref())
+        lower_hex(sign(signing.as_ref(), string_to_sign).as_ref())
     }
 
     /// The `Authorization` header of `request`, made `at`: the request's `X-Amz-Date`

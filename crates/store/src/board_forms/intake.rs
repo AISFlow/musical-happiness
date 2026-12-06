@@ -141,6 +141,7 @@ impl Store {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
             let mut renumbered = board_automations::settle_written(scope, &mut blocks).await?;
+            crate::webhook_outbox::note_form_submitted(scope, form_id, &blocks[0]).await?;
             renumbered.extend(card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?);
             let [card] = blocks;
             Ok(FormTaken {

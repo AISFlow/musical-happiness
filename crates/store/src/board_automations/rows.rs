@@ -6,6 +6,7 @@ use std::str::FromStr;
 use fvoci_model::{
     AUTOMATION_RUNS_KEPT, Automation, AutomationEffect, AutomationPause, AutomationRun,
     AutomationRunOutcome, AutomationRunReason, AutomationSettings, ParseAutomationWordError,
+    TimeZone,
 };
 use serde::de::DeserializeOwned;
 
@@ -44,34 +45,60 @@ fn parsed<T: DeserializeOwned>(
     })
 }
 
-/// Reads a rule as [`RULE_COLUMNS`] has it.
-pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
+/// A rule as the admins read it, with whether its stored time zone is no longer known
+/// to the server's time zone database (`unknown_time_zone`: shown as `auto` and paused
+/// until an admin saves a known zone).
+pub(super) struct StoredRule {
+    pub(super) rule: Automation,
+    pub(super) unknown_time_zone: bool,
+}
+
+/// Reads a rule as [`RULE_COLUMNS`] has it, tolerating a stored time zone the time zone
+/// database no longer knows so admins can still list, disable, or repair it.
+pub(super) fn stored_rule_of(row: &Row) -> Result<StoredRule, StoreError> {
+    let (time_zone, unknown_time_zone) = match row.text(7)?.parse::<TimeZone>() {
+        Ok(zone) => (zone, false),
+        Err(_) => (TimeZone::default(), true),
+    };
+    let enabled = row.bool(3)?;
     let paused = row
         .opt_text(9)?
         .map(|word| word_of(&word, "board_automations.paused_reason"))
-        .transpose()?;
-    Ok(Automation {
-        id: row.id(0)?,
-        board_id: row.id(1)?,
-        settings: AutomationSettings {
-            name: row.text(2)?,
-            enabled: row.bool(3)?,
-            trigger: parsed(row, 4, "board_automations.trigger")?,
-            conditions: parsed(row, 5, "board_automations.conditions")?,
-            actions: parsed(row, 6, "board_automations.actions")?,
-            // A zone the time zone database no longer knows makes the row unreadable:
-            // the rule pauses as one whose settings no longer fit.
-            time_zone: row.text(7)?.parse().map_err(|_| StoreError::Corrupt {
-                column: "board_automations.time_zone",
-                reason: "no time zone the server knows".to_owned(),
-            })?,
+        .transpose()?
+        .or_else(|| (enabled && unknown_time_zone).then_some(AutomationPause::StaleSettings));
+    Ok(StoredRule {
+        rule: Automation {
+            id: row.id(0)?,
+            board_id: row.id(1)?,
+            settings: AutomationSettings {
+                name: row.text(2)?,
+                enabled,
+                trigger: parsed(row, 4, "board_automations.trigger")?,
+                conditions: parsed(row, 5, "board_automations.conditions")?,
+                actions: parsed(row, 6, "board_automations.actions")?,
+                time_zone,
+            },
+            owner_id: row.opt_id(8)?.unwrap_or_default(),
+            paused,
+            created_by: row.opt_id(10)?.unwrap_or_default(),
+            created_at: row.time(11)?,
+            updated_at: row.time(12)?,
         },
-        owner_id: row.opt_id(8)?.unwrap_or_default(),
-        paused,
-        created_by: row.opt_id(10)?.unwrap_or_default(),
-        created_at: row.time(11)?,
-        updated_at: row.time(12)?,
+        unknown_time_zone,
     })
+}
+
+/// Reads a rule as [`RULE_COLUMNS`] has it, refusing a zone the time zone database no
+/// longer knows: the rule pauses as one whose settings no longer fit.
+pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
+    let stored = stored_rule_of(row)?;
+    if stored.unknown_time_zone {
+        return Err(StoreError::Corrupt {
+            column: "board_automations.time_zone",
+            reason: "no time zone the server knows".to_owned(),
+        });
+    }
+    Ok(stored.rule)
 }
 
 /// Reads a run as [`RUN_COLUMNS`] has it.
@@ -91,12 +118,13 @@ pub(super) fn run_of(row: &Row) -> Result<AutomationRun, StoreError> {
     })
 }
 
-/// The rule `automation_id` of the board `board_id`, if it has it.
-pub(super) async fn find_rule(
+/// The rule `automation_id` of the board `board_id`, if it has it, tolerating an
+/// unrecognized stored time zone for admin reads and repairs.
+pub(super) async fn find_stored_rule(
     scope: &mut Scope<'_>,
     board_id: &str,
     automation_id: &str,
-) -> Result<Option<Automation>, StoreError> {
+) -> Result<Option<StoredRule>, StoreError> {
     let mut sql = scope.sql([
         "SELECT ",
         RULE_COLUMNS,
@@ -108,7 +136,7 @@ pub(super) async fn find_rule(
         .fetch_optional(sql)
         .await?
         .as_ref()
-        .map(automation_of)
+        .map(stored_rule_of)
         .transpose()
 }
 
@@ -162,13 +190,13 @@ pub(super) async fn insert_rule(
     Ok(())
 }
 
-/// Writes the settings of a rule; with `owner`, makes them its owner and runs it again
-/// if it was paused.
+/// Writes the settings of a rule, making `owner` its owner and running it again if it
+/// was paused.
 pub(super) async fn write_rule(
     scope: &mut Scope<'_>,
     automation_id: &str,
     settings: &AutomationSettings,
-    owner: Option<&str>,
+    owner: &str,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql("UPDATE board_automations SET name = ");
     sql.changing_no_access()
@@ -178,12 +206,24 @@ pub(super) async fn write_rule(
         .push_bind(", conditions = ", Param::jsonb(&settings.conditions)?)
         .push_bind(", actions = ", Param::jsonb(&settings.actions)?)
         .push_bind(", time_zone = ", settings.time_zone.as_str())
-        .push_bind(", updated_at = ", Time(scope.now_millis()));
-    if let Some(owner) = owner {
-        sql.push_bind(", owner_id = ", OptId(owner))
-            .push(", paused_reason = NULL");
-    }
-    sql.push_bind(" WHERE id = ", Id(automation_id));
+        .push_bind(", updated_at = ", Time(scope.now_millis()))
+        .push_bind(", owner_id = ", OptId(owner))
+        .push(", paused_reason = NULL")
+        .push_bind(" WHERE id = ", Id(automation_id));
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Turns a rule off without altering its owner, pause state, or stored settings (so an
+/// unrecognized time zone stays flagged until an admin saves a valid one).
+pub(super) async fn disable_rule(
+    scope: &mut Scope<'_>,
+    automation_id: &str,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("UPDATE board_automations SET enabled = false, updated_at = ");
+    sql.changing_no_access()
+        .bind(Time(scope.now_millis()))
+        .push_bind(" WHERE id = ", Id(automation_id));
     scope.execute(sql).await?;
     Ok(())
 }

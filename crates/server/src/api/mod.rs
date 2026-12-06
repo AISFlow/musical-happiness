@@ -62,6 +62,7 @@ mod org;
 mod org_admin;
 mod org_ai;
 mod org_geo;
+mod org_webhooks;
 mod organizations;
 mod overview;
 mod page_comments;
@@ -211,6 +212,7 @@ fn routes() -> Routes {
         .merge(org_admin::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
+        .merge(org_webhooks::routes())
         .merge(ai::routes())
         .merge(trips::routes())
         .merge(trip_tabs::routes())

@@ -157,6 +157,109 @@ async fn a_rule_that_cannot_be_read_pauses_and_the_dry_run_says_so() {
     }
 }
 
+/// One rule whose stored `time_zone` is no longer known does not break listing,
+/// reading runs, disabling, or repairing rules on the board; re-enabling without
+/// providing a valid time zone is refused at `/timeZone`.
+#[tokio::test]
+async fn an_unrecognized_time_zone_can_still_be_listed_disabled_and_repaired() {
+    let scene = scene().await;
+    let healthy = scene.make(moves_bugs()).await;
+    let broken = scene.make(moves_bugs()).await;
+    scene
+        .test
+        .execute_unchecked(&format!(
+            "UPDATE board_automations SET time_zone = 'Mars/Olympus' WHERE id = '{}'",
+            broken.id
+        ))
+        .await
+        .expect("unknown zone");
+    let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
+    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+    assert_eq!(value(&card, "status"), Some(&json!("doing")), "R1 ran");
+
+    let listed = scene
+        .test
+        .board_automations(&scene.board_id)
+        .await
+        .expect("list survives unknown zone");
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].id, healthy.id);
+    assert_eq!(listed[1].id, broken.id);
+    assert_eq!(listed[1].paused, Some(AutomationPause::StaleSettings));
+
+    let runs = scene
+        .test
+        .board_automation_runs(&scene.board_id, &broken.id, 10)
+        .await
+        .expect("runs survive unknown zone");
+    assert_eq!(runs, []);
+
+    let disabled = scene
+        .test
+        .update_board_automation(
+            &scene.board_id,
+            &broken.id,
+            fvoci_model::AutomationPatch {
+                enabled: Some(false),
+                ..fvoci_model::AutomationPatch::default()
+            },
+            &scene.admin,
+        )
+        .await
+        .expect("disable survives unknown zone");
+    assert!(!disabled.settings.enabled);
+
+    let refused = scene
+        .test
+        .update_board_automation(
+            &scene.board_id,
+            &broken.id,
+            fvoci_model::AutomationPatch {
+                enabled: Some(true),
+                ..fvoci_model::AutomationPatch::default()
+            },
+            &scene.admin,
+        )
+        .await
+        .expect_err("re-enabling without a valid zone is refused");
+    assert_eq!(crate::board_forms::refused_at(&refused), ["/timeZone"]);
+
+    let repaired = scene
+        .test
+        .update_board_automation(
+            &scene.board_id,
+            &broken.id,
+            fvoci_model::AutomationPatch {
+                enabled: Some(true),
+                time_zone: Some(fvoci_model::TimeZone::default()),
+                ..fvoci_model::AutomationPatch::default()
+            },
+            &scene.admin,
+        )
+        .await
+        .expect("patching timeZone repairs the rule");
+    assert!(repaired.settings.enabled);
+    assert_eq!(repaired.paused, None);
+    assert_eq!(repaired.settings.time_zone.as_str(), "auto");
+
+    // `board_automation_runs` checks existence without decoding actions JSON either.
+    scene
+        .test
+        .execute_unchecked(&format!(
+            "UPDATE board_automations SET actions = '[{{\"type\": \"nope\"}}]' WHERE id = '{}'",
+            broken.id
+        ))
+        .await
+        .expect("corrupt actions");
+    scene
+        .test
+        .board_automation_runs(&scene.board_id, &broken.id, 10)
+        .await
+        .expect("runs check existence without decoding settings");
+
+    scene.test.teardown().await;
+}
+
 /// A board that came to be a template (nothing of the server makes one so; the
 /// database could) runs none of its rules.
 #[tokio::test]
@@ -421,5 +524,57 @@ async fn a_write_that_fires_twenty_rules_stays_within_its_budget() {
     assert_eq!(value(&card, "status"), Some(&json!("doing")));
     println!("a write that fired 20 rules took {took:?}");
     assert!(took < TWENTY_RULES_BUDGET, "{took:?}");
+    scene.test.teardown().await;
+}
+
+/// A rule whose condition references a deleted property pauses with `staleSettings` even
+/// when the card's current properties do not satisfy that condition (and dry-run reports
+/// `paused` rather than `unmet`).
+#[tokio::test]
+async fn a_condition_naming_a_deleted_property_pauses_instead_of_returning_unmet() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Only bugs on status change",
+            "trigger": {"type": "propertyChanged", "propertyId": "status", "to": "doing"},
+            "conditions": [{"type": "propertyEquals", "propertyId": "kind", "value": "bug"}],
+            "actions": [{"type": "addComment", "text": "Started bug."}],
+        }))
+        .await;
+    let (card, _) = scene.card("Plain task", json!({"status": "todo"})).await;
+
+    let patch = fvoci_model::ContainerPatch {
+        deleted_card_properties: vec!["kind".to_owned()],
+        ..fvoci_model::ContainerPatch::default()
+    };
+    scene
+        .test
+        .patch_container(&scene.board_id, &patch, &scene.admin)
+        .await
+        .expect("kind removed");
+
+    let dry = scene
+        .test
+        .dry_run_board_automations(
+            &scene.board_id,
+            &AutomationDryRunRequest {
+                card_id: card.id.clone(),
+                properties: Some(json!({"status": "doing"}).as_object().expect("map").clone()),
+            },
+        )
+        .await
+        .expect("dry run");
+    assert_eq!(dry.rules[0].verdict, DryRunVerdict::Paused);
+
+    scene.set(&card.id, json!({"status": "doing"})).await;
+    assert_eq!(
+        scene.rule_now(&rule).await.paused,
+        Some(fvoci_model::AutomationPause::StaleSettings)
+    );
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Paused]);
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [Some(fvoci_model::AutomationRunReason::StaleSettings)]
+    );
     scene.test.teardown().await;
 }

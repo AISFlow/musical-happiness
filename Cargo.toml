@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/model", "crates/store", "crates/collab", "crates/server", "xtask"]
+members = ["crates/model", "crates/store", "crates/collab", "crates/webdav", "crates/server", "crates/analyzer", "crates/pdf-text", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,6 +15,7 @@ mail-builder = { version = "2.0.1", default-features = false }
 lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-platform-verifier"] }
 fvoci-collab = { path = "crates/collab" }
 fvoci-model = { path = "crates/model" }
+fvoci-pdf-text = { path = "crates/pdf-text" }
 fvoci-store = { path = "crates/store" }
 
 anyhow = "1"
@@ -36,7 +37,13 @@ csv = "1"
 # Character encodings besides UTF-8 (CP949/EUC-KR, UTF-16), for spreadsheet imports.
 # License: (Apache-2.0 OR MIT) AND BSD-3-Clause.
 encoding_rs = "0.8"
-# The pure-Rust DEFLATE backend (miniz_oxide) that `zip` uses. License: MIT OR Apache-2.0.
+# DEFLATE, pure Rust, for the server's gzip and its `zip`. `rust_backend` asks for
+# miniz_oxide, but flate2 deflates and inflates with zlib-rs once anything turns that on,
+# and office_oxide does (pdf_oxide's dependency, not optional, through zip's `deflate`):
+# zlib-rs serves every user of flate2 in the server, the archive's xlsx, docx, hwp and
+# zip included, and miniz_oxide is built unused. The option to ask upstream for is
+# office_oxide's `deflate` of zip made optional, so that the server chooses its own
+# backend again. License: MIT OR Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = "0.3"
 # The operating system's random number generator, for secrets. License: MIT OR Apache-2.0.
@@ -47,9 +54,27 @@ httpdate = "1"
 # set as their time zone is the same on every installation, whatever the host has in
 # /usr/share/zoneinfo. License: Unlicense OR MIT.
 jiff = { version = "1.0.3", default-features = false, features = ["std", "tzdb-bundle-always"] }
+# The PDF reader's child shuts itself out of every file, TCP and the signals of other
+# processes (Linux's Landlock, at the newest ABI the kernel has). Pure Rust, over the
+# kernel's system calls. License: MIT OR Apache-2.0.
+landlock = "0.4.8"
 # The limits of the worker processes of editing together (setrlimit, prctl), on Unix.
 # License: MIT OR Apache-2.0.
 libc = "0.2"
+# Korean morphological analysis (crates/analyzer): the Viterbi segmenter over the ko-dic
+# dictionary, without the crate's own dictionary features, whose build scripts download
+# the dictionary. The dictionary is vendored as the release archive of this exact version
+# (crates/analyzer/dictionary/), whose format the version reads: raise both together.
+# License: MIT; the dictionary's data (mecab-ko-dic) Apache-2.0.
+lindera = { version = "=7.3.0", default-features = false }
+# The Unicode properties of characters (crates/analyzer: which are ideographs, of which
+# script, which are decimal digits), with ICU4X's compiled data. Already in the graph
+# through `idna`.
+# License: Unicode-3.0.
+icu_properties = "2"
+# Its compiled data, to name the version of Unicode it was made from (crates/analyzer's
+# tests). Already in the graph through `icu_properties`. License: Unicode-3.0.
+icu_properties_data = "2"
 # The signatures of the ID tokens of the OpenID Connect providers, checked with aws-lc-rs.
 # The `openidconnect` crate is not used: its 4.x line depends on `rsa` 0.9, which has an
 # advisory (RUSTSEC-2023-0071) with no fixed 0.9 release, and on reqwest 0.12. License: MIT.
@@ -58,6 +83,33 @@ clap = { version = "4", features = ["derive"] }
 # Ctrl-C, SIGTERM and SIGHUP in xtask, so that a test run stops the containers it
 # started. License: MIT OR Apache-2.0.
 ctrlc = { version = "3", features = ["termination"] }
+# The text of PDF pages (crates/pdf-text), read only in the child process that crate
+# starts. Pure Rust; of the crates that were measured it alone read Korean in the CID
+# fonts of TeX (Adobe-Korea1 without /ToUnicode) and kept Korean word spaces, and it
+# reads the body of a two-column paper column by column (the measurements are in the
+# PR of Wave 25B-1). Without its default features: no colour management, rendering,
+# OCR or threads; `legacy-crypto` (MD5, RC4) opens a file whose user password is empty,
+# as every viewer does. License: MIT OR Apache-2.0; the CID-to-Unicode tables of Adobe's
+# CMap resources and the Adobe Glyph List compiled into it are BSD-3-Clause (their
+# notice is in about.hbs, as cargo-about sees the crate's own license only). Its
+# office_oxide turns on the zlib-rs backend of `flate2` (see flate2), which then serves
+# every user of `flate2` in the server (zip, gzip) in place of miniz_oxide: the same
+# streams inflate the same, and deflating gives other sizes at the same level.
+#
+# Its fonts stay out of the server only because nothing calls them: `src/fonts/bundled.rs`
+# includes the two DejaVu Sans of `src/fonts/assets/` with an unconditional
+# `include_bytes!`, and the linker drops what nothing references; no feature guards it
+# (Droid Sans Fallback and Noto Emoji, in `form_fallback.rs`, are behind features that
+# are off). A raise of this version (`Cargo.lock` holds 0.3.78) searches the release
+# binary again for runs of bytes from each file of `src/fonts/assets/`, and of
+# `srgb_profile_placeholder.bin` (`compliance/converter.rs`), and finds none.
+#
+# Its first `extract_text` reads every page of the document, to find running headers
+# and footers (`ensure_running_artifact_signatures`, `document.rs:16849` in 0.3.78), and
+# no option turns that off: a limit of pages bounds what comes back, not the work. The
+# option to ask upstream for is a field of `ConversionOptions` that turns the pass off,
+# or holds it to the pages read.
+pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 # The metrics: a registry per server, the Prometheus text format and the process
 # metrics (procfs, Linux). License: Apache-2.0.
 prometheus = { version = "0.14", default-features = false, features = ["process"] }
@@ -73,6 +125,15 @@ quick-xml = { version = "0.41", default-features = false }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "rustls"] }
+# The system calls of the PDF reader's child and of what holds it, safe: its limits, its
+# death with the server, no new privileges, the memory of the host (fvoci-pdf-text).
+# The version in the tree already (procfs).
+# License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+rustix = { version = "0.38.44", default-features = false, features = ["std", "process", "system", "thread"] }
+# The PDF reader's child loads its filter of system calls with it (seccomp); the filter
+# is built by hand (fvoci-pdf-text's child/confine/seccomp.rs), not by its compiler.
+# Pure Rust, no libseccomp. License: Apache-2.0 OR BSD-3-Clause.
+seccompiler = { version = "0.5.0", default-features = false }
 # The key of SNS's signing certificates, read by the X.509 parser rustls uses already.
 # License: ISC.
 rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
@@ -121,8 +182,9 @@ unicode-normalization = "0.1"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 unicode-segmentation = "1"
 uuid = { version = "1", features = ["v7"] }
-# Pure-Rust ZIP, DEFLATE via flate2/miniz_oxide only (no AES/bzip2/zstd/lzma), for the
-# board archive format. License: MIT.
+# Pure-Rust ZIP, for the board archive format: DEFLATE through flate2, with zlib-rs (see
+# flate2), and no AES, bzip2, zstd or lzma. office_oxide's `deflate` adds zopfli, which
+# runs only above level 9, which nothing here asks for. License: MIT.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # The Yjs CRDT in Rust: the Y document of a body that people edit together. Only
 # `crates/collab` uses it. License: MIT.
@@ -214,6 +276,15 @@ debug = "line-tables-only"
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# The PDF reader runs in the child of the tests as it runs for the server; unoptimized
+# it takes several times as long, and the tests hold it to a time limit. So does the
+# inflater it decodes streams with (flate2's zlib-rs backend).
+[profile.dev.package.pdf_oxide]
+opt-level = 3
+
+[profile.dev.package.zlib-rs]
+opt-level = 3
 
 # Password hashing is deliberately slow; unoptimized it makes every test that signs a
 # user in take seconds.

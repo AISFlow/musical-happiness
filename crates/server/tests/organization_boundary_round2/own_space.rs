@@ -174,6 +174,7 @@ impl Space {
     fn items(&self) -> Items<'_> {
         Items {
             board: &self.board,
+            automation: UNKNOWN_ID,
             card: &self.card,
             page: &self.page,
             comment: &self.comment,
@@ -1159,9 +1160,60 @@ async fn write_in_the_diary(in_space: &App, space: &Space) {
         .expect("a changed unit of the space");
 }
 
+/// A key to seal the secrets of webhooks with, and leave to post to a loopback
+/// receiver.
+fn with_webhooks(config: &mut fvoci_server::config::Configuration) {
+    use base64::Engine as _;
+    config.secret_key = Some(
+        fvoci_server::auth::sealed::SecretKey::from_base64(
+            &base64::engine::general_purpose::STANDARD.encode([9_u8; 32]),
+        )
+        .expect("a key"),
+    );
+    config.webhooks.webhook_allow_private_addresses = true;
+}
+
+/// Makes a card of `space` titled with the secret, changes it, and deletes it.
+async fn make_change_and_delete_a_card_of(space: &Space) {
+    let mut secret = Block {
+        id: new_id(),
+        container_id: space.board.id.clone(),
+        block_type: BlockType::Card,
+        title: format!("{SECRET} posted"),
+        ..Block::default()
+    };
+    let in_space = &space.app;
+    in_space
+        .insert_block_unchecked(&mut secret, &space.owner_id, ChangeNotification::Suppress)
+        .await
+        .expect("a card of the space");
+    let patch = fvoci_model::BlockPatch {
+        title: Some(format!("{SECRET} changed")),
+        ..fvoci_model::BlockPatch::default()
+    };
+    in_space
+        .patch_block_unchecked(
+            &secret.id,
+            &patch,
+            &space.owner_id,
+            ChangeNotification::Suppress,
+        )
+        .await
+        .expect("the card is changed");
+    in_space
+        .delete_block_unchecked(&secret.id, &space.owner_id, ChangeNotification::Suppress)
+        .await
+        .expect("the card is deleted");
+}
+
 #[tokio::test]
-async fn nothing_of_a_space_is_posted_to_the_operators_webhooks() {
-    let ts = Setup::native().start().await.init_basic().await;
+async fn nothing_of_a_space_is_posted_to_a_webhook() {
+    let ts = Setup::native()
+        .configure(with_webhooks)
+        .start()
+        .await
+        .init_basic()
+        .await;
     let space = Space::of_a_new_member(&ts).await;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -1180,43 +1232,41 @@ async fn nothing_of_a_space_is_posted_to_the_operators_webhooks() {
             .await
             .expect("the receiver serves");
     });
-    let mut config = ts.app.config().clone();
-    config.block_change_webhooks = vec![format!("http://{address}/hook")];
-    let (settings, _) = config.check().expect("the configuration with the hook");
-    let hooked = App::new(settings, ts.app.store().clone(), ts.app.files().clone())
-        .expect("a server with the hook");
-    let in_space = hooked.scoped(space.app.store().tenant());
-
-    let mut secret = Block {
-        id: new_id(),
-        container_id: space.board.id.clone(),
-        block_type: BlockType::Card,
-        title: format!("{SECRET} posted"),
-        ..Block::default()
-    };
-    in_space
-        .insert_block_unchecked(&mut secret, &space.owner_id, ChangeNotification::Suppress)
-        .await
-        .expect("a card of the space");
-    write_in_the_diary(&in_space, &space).await;
-    let patch = fvoci_model::BlockPatch {
-        title: Some(format!("{SECRET} changed")),
-        ..fvoci_model::BlockPatch::default()
-    };
-    in_space
-        .patch_block_unchecked(
-            &secret.id,
-            &patch,
-            &space.owner_id,
-            ChangeNotification::Suppress,
+    let every = [
+        "card.created",
+        "card.updated",
+        "card.deleted",
+        "comment.added",
+        "form.submitted",
+        "member.joined",
+        "member.left",
+    ];
+    let workspaces: Vec<Value> = ts.client.get("/users/me/workspaces").await.ok_json();
+    let org_id = workspaces
+        .iter()
+        .find(|workspace| workspace["id"] == ROOT_WORKSPACE_ID)
+        .and_then(|workspace| workspace["orgId"].as_str())
+        .expect("the organization")
+        .to_owned();
+    ts.client
+        .post(
+            &format!("/org/{org_id}/webhooks"),
+            &json!({"url": format!("http://{address}/hook"), "events": every}),
         )
         .await
-        .expect("the card is changed");
-    in_space
-        .delete_block_unchecked(&secret.id, &space.owner_id, ChangeNotification::Suppress)
+        .check_created();
+    // Nobody administers a space: its owner registers no endpoint of it.
+    let space_org = space.app.store().tenant().org_id().expect("the space");
+    space
+        .owner
+        .post(
+            &format!("/org/{space_org}/webhooks"),
+            &json!({"url": format!("http://{address}/hook"), "events": every}),
+        )
         .await
-        .expect("the card is deleted");
-    assert!(in_space.finish_background(Duration::from_secs(5)).await);
+        .check_status(StatusCode::NOT_FOUND);
+    make_change_and_delete_a_card_of(&space).await;
+    write_in_the_diary(&space.app, &space).await;
 
     let board = ts
         .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Private)
@@ -1228,7 +1278,10 @@ async fn nothing_of_a_space_is_posted_to_the_operators_webhooks() {
         title: "posted".to_owned(),
         ..Block::default()
     };
-    hooked
+    let in_org = ts
+        .app
+        .scoped(Tenant::org(&org_id).expect("an organization"));
+    in_org
         .insert_block_unchecked(
             &mut open,
             &ts.client.me().await.id,
@@ -1236,18 +1289,25 @@ async fn nothing_of_a_space_is_posted_to_the_operators_webhooks() {
         )
         .await
         .expect("a card of the organization");
-    assert!(hooked.finish_background(Duration::from_secs(5)).await);
-    let first = tokio::time::timeout(Duration::from_secs(5), received.recv())
-        .await
-        .expect("a webhook arrives")
-        .expect("the receiver is open");
-    assert_eq!(
-        first["id"],
-        json!(open.id),
-        "the organization's card: {first}"
-    );
-    let more = tokio::time::timeout(Duration::from_millis(300), received.recv()).await;
-    assert!(more.is_err(), "nothing else was posted: {more:?}");
+    assert!(ts.app.finish_background(Duration::from_secs(5)).await);
+    fvoci_server::app::tend_webhooks(&ts.app).await;
+    let mut heard = Vec::new();
+    while let Ok(Some(body)) =
+        tokio::time::timeout(Duration::from_millis(300), received.recv()).await
+    {
+        heard.push(body);
+    }
+    // The new member joined the organization before the endpoint was registered:
+    // what is heard is the organization's card, and nothing of the space.
+    let cards: Vec<&Value> = heard
+        .iter()
+        .filter(|body| body["type"] != "member.joined")
+        .collect();
+    assert_eq!(cards.len(), 1, "{heard:?}");
+    assert_eq!(cards[0]["data"]["cardId"], json!(open.id), "{heard:?}");
+    let text = serde_json::to_string(&heard).expect("JSON");
+    assert!(!text.contains(SECRET), "{text}");
+    assert!(!text.contains(&space.board.id), "{text}");
     let _ = stop.send(());
     serving.await.expect("the receiver stops");
     ts.teardown().await;

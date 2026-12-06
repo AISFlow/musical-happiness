@@ -203,6 +203,11 @@ impl Noted<'_> {
         for (automation, users) in assigning_rules(scope, values, &board.card_properties, &assigned)
         {
             let by_rule = Noted {
+                agent: if automation.is_some() {
+                    None
+                } else {
+                    self.agent
+                },
                 automation,
                 ..self.clone()
             };

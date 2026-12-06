@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use fvoci_model::{ContainerKinds, OrgKind};
+use fvoci_model::ContainerKinds;
 use fvoci_store::Tenant;
 
 use super::{App, Reuse};
@@ -117,7 +117,6 @@ impl App {
             ws,
             store,
             reach: self.reach.elsewhere(),
-            org_kind: Arc::new(tokio::sync::OnceCell::new()),
         }
     }
 
@@ -127,14 +126,6 @@ impl App {
     #[must_use]
     pub(crate) fn writing_for(mut self, delegation: &crate::auth::api_token::Delegation) -> Self {
         self.reach.agent = Some(Arc::new(delegation.clone()));
-        self
-    }
-
-    /// Records the immutable kind of this handle's organization so later checks
-    /// ([`App::tell_webhooks`]) do not query it again.
-    #[must_use]
-    pub(super) fn with_org_kind(mut self, kind: OrgKind) -> Self {
-        self.org_kind = Arc::new(tokio::sync::OnceCell::new_with(Some(kind)));
         self
     }
 

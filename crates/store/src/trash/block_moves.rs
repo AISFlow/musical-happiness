@@ -54,6 +54,7 @@ pub(crate) async fn delete_block(
     let now = scope.now_millis();
     put_blocks_in_trash(scope, &doomed, &new_id(), now, user_id).await?;
     block_derived::trashed(scope, &doomed).await?;
+    crate::webhook_outbox::note_trashed(scope, &doomed, user_id).await?;
 
     // One statement for parents and children: the reference from a block to its parent
     // is checked when the statement is done.

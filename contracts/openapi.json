@@ -1706,7 +1706,7 @@
             "type": "object"
           },
           {
-            "description": "The card's due date (the board's date property of deadlines) was reached: its\nday began in the rule's time zone, or its time came. Found by the server's sweep\nof deadlines, at most a quarter of an hour late, for deadlines of the last two\ndays; a card that is done is not swept.",
+            "description": "The card's due date (the board's date property of deadlines) was reached: its\nday began in the rule's time zone, or its time came. Found by the server's sweep\nof deadlines, at most a quarter of an hour late, for deadlines of the last three\ndays; a card that is done is not swept.",
             "properties": {
               "type": {
                 "enum": [
@@ -6586,6 +6586,24 @@
         ],
         "type": "object"
       },
+      "IssuedWebhookEndpoint": {
+        "description": "An endpoint with its signing secret: the one answer that shows the secret, to its\nregistration and to the rotation of its secret.",
+        "properties": {
+          "endpoint": {
+            "$ref": "#/components/schemas/WebhookEndpoint",
+            "description": "The endpoint."
+          },
+          "secret": {
+            "description": "The secret its deliveries are signed with (`whsec_…`): shown this once. The\nreceiver keys HMAC-SHA256 by this text, whole.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint",
+          "secret"
+        ],
+        "type": "object"
+      },
       "KeptBodyVersion": {
         "description": "The answer to an editor who asked to keep a body as a version now.",
         "properties": {
@@ -7492,6 +7510,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": "array"
           },
           "conditions": {
@@ -7499,28 +7519,22 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "maxItems": 10,
+            "type": "array"
           },
           "enabled": {
             "description": "Whether the rule runs; `true` if left out.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "name": {
             "description": "What the rule is called: 1 to 100 characters, not blank.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "timeZone": {
-            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
+            "type": "string"
           },
           "trigger": {
             "$ref": "#/components/schemas/AutomationTrigger",
@@ -8916,6 +8930,38 @@
         ],
         "type": "object"
       },
+      "NewWebhookEndpoint": {
+        "additionalProperties": false,
+        "description": "An endpoint to register.",
+        "properties": {
+          "description": {
+            "description": "What it is for.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "events": {
+            "description": "What to tell it of: at least one.",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventType"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "Where to post: `https`, at a public address, unless the server lets its webhooks\nreach private addresses.",
+            "maxLength": 2048,
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace whose boards it is to hear of; left out for the whole organization.\nAn endpoint of a workspace is told of no member.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "events"
+        ],
+        "type": "object"
+      },
       "NewWiki": {
         "additionalProperties": false,
         "description": "A wiki to make.",
@@ -9006,7 +9052,8 @@
           "due_soon",
           "due_today",
           "added_to_container",
-          "automation"
+          "automation",
+          "webhook_disabled"
         ],
         "type": "string"
       },
@@ -11398,6 +11445,26 @@
             "type": "/problems/too-many-uploads"
           },
           {
+            "reason": "webhook_limit",
+            "title": "Too many webhook endpoints",
+            "type": "/problems/webhook-limit"
+          },
+          {
+            "reason": "webhook_url_refused",
+            "title": "Webhook address refused",
+            "type": "/problems/webhook-url-refused"
+          },
+          {
+            "reason": "webhook_redeliveries_pending",
+            "title": "Too many webhook deliveries asked again",
+            "type": "/problems/webhook-redeliveries-pending"
+          },
+          {
+            "reason": "webhook_test_pending",
+            "title": "A webhook test is still to be posted",
+            "type": "/problems/webhook-test-pending"
+          },
+          {
             "reason": "uploads_pending",
             "title": "Open uploads hold too much",
             "type": "/problems/uploads-pending"
@@ -12487,7 +12554,7 @@
         "description": "An event a relay signed with `mail_events_secret`.",
         "properties": {
           "id": {
-            "description": "The provider's identifier of the event, the same however often it is sent: 1 to\n200 characters without control characters. The same `id` of a provider is taken\nonce.",
+            "description": "The provider's identifier of the event, the same however often it is sent: 1 to\n200 characters without control characters. The same `id` of a provider is taken\nonce within the 30 days its record is kept.",
             "maxLength": 200,
             "minLength": 1,
             "type": "string"
@@ -18027,6 +18094,575 @@
         ],
         "type": "string"
       },
+      "WebhookCard": {
+        "description": "A card an event is about.",
+        "properties": {
+          "boardId": {
+            "description": "The board it is on.",
+            "type": "string"
+          },
+          "cardId": {
+            "description": "The card.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "boardId",
+          "cardId"
+        ],
+        "type": "object"
+      },
+      "WebhookComment": {
+        "description": "A comment an event is about.",
+        "properties": {
+          "boardId": {
+            "description": "The board of the card.",
+            "type": "string"
+          },
+          "cardId": {
+            "description": "The card it is on.",
+            "type": "string"
+          },
+          "commentId": {
+            "description": "The comment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "boardId",
+          "cardId",
+          "commentId"
+        ],
+        "type": "object"
+      },
+      "WebhookDelivery": {
+        "description": "One event's delivery to an endpoint, as its log lists it.",
+        "properties": {
+          "attempts": {
+            "description": "How many times it was posted.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "When it happened, in milliseconds since the epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deliveredAt": {
+            "description": "When the endpoint took it.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "eventId": {
+            "description": "The event's identifier (`fvoci-event-id`).",
+            "type": "string"
+          },
+          "lastAttemptAt": {
+            "description": "When it was posted last.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastError": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebhookDeliveryError",
+                "description": "Why the last attempt failed, if it did."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lastLatencyMs": {
+            "description": "How long the last attempt took, in milliseconds.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "lastStatus": {
+            "description": "The status the endpoint answered last; `null` where it gave none.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "nextAttemptAt": {
+            "description": "When it is posted next, while it is pending; none while its endpoint is off.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/WebhookDeliveryState",
+            "description": "How it stands."
+          },
+          "type": {
+            "$ref": "#/components/schemas/WebhookDeliveryType",
+            "description": "What happened; `webhook.test` for a test."
+          }
+        },
+        "required": [
+          "attempts",
+          "createdAt",
+          "deliveredAt",
+          "eventId",
+          "lastAttemptAt",
+          "lastError",
+          "lastLatencyMs",
+          "lastStatus",
+          "nextAttemptAt",
+          "state",
+          "type"
+        ],
+        "type": "object"
+      },
+      "WebhookDeliveryError": {
+        "description": "Why an attempt failed, in the server's words: never the receiver's.",
+        "enum": [
+          "timeout",
+          "unreachable",
+          "refused_address",
+          "status",
+          "redirect",
+          "secret_unreadable"
+        ],
+        "type": "string"
+      },
+      "WebhookDeliveryState": {
+        "description": "How a delivery stands.",
+        "enum": [
+          "pending",
+          "delivered",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "WebhookDeliveryType": {
+        "description": "What a delivery of the log is of: an event of a type an endpoint hears of\n(`WebhookEventType`), or a test.",
+        "enum": [
+          "card.created",
+          "card.updated",
+          "card.deleted",
+          "comment.added",
+          "form.submitted",
+          "member.joined",
+          "member.left",
+          "webhook.test"
+        ],
+        "type": "string"
+      },
+      "WebhookDisabledReason": {
+        "description": "Why an endpoint is told nothing for now.",
+        "enum": [
+          "manual",
+          "failing"
+        ],
+        "type": "string"
+      },
+      "WebhookEndpoint": {
+        "description": "An endpoint, as its organization's administrators read it: never its secret.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was registered, in milliseconds since the epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who registered it; `null` once that account is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "description": "What it is for, in the administrators' words; empty for nothing.",
+            "type": "string"
+          },
+          "disabledReason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WebhookDisabledReason",
+                "description": "Why it is not, while it is not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "enabled": {
+            "description": "Whether it is posted to now.",
+            "type": "boolean"
+          },
+          "events": {
+            "description": "What it is told of.",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventType"
+            },
+            "type": "array"
+          },
+          "failures": {
+            "description": "How many attempts to post to it failed in a row since the last that did not.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "secretRotatedAt": {
+            "description": "When its secret was made: at registration, and at each rotation.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "When it was last changed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Where the events are posted.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace whose boards it hears of; `null` for the whole organization, which\nalso hears of its members.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "createdAt",
+          "createdBy",
+          "description",
+          "disabledReason",
+          "enabled",
+          "events",
+          "failures",
+          "id",
+          "secretRotatedAt",
+          "updatedAt",
+          "url",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "WebhookEndpointPatch": {
+        "additionalProperties": false,
+        "description": "A change of an endpoint: the members left out stay as they are; none is `null`.",
+        "properties": {
+          "description": {
+            "description": "A new description.",
+            "maxLength": 500,
+            "type": "string"
+          },
+          "enabled": {
+            "description": "`false` stops posting to it; `true` starts again, from now on, and forgets the\nfailures that turned it off.",
+            "type": "boolean"
+          },
+          "events": {
+            "description": "What to tell it of from now on.",
+            "items": {
+              "$ref": "#/components/schemas/WebhookEventType"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "A new address.",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "WebhookEvent": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WebhookPayload",
+            "description": "What happened, and to what."
+          },
+          {
+            "properties": {
+              "actorId": {
+                "description": "Who did it, where they are a member of the organization; `null` for a guest, a\nform's sender, the server, or an account that is gone: an account erased before\nits event is delivered is forgotten from it, and the attempts after are posted\nwith `null` where those before carried the identifier.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "description": "When it happened, in milliseconds since the epoch.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "id": {
+                "description": "The event's identifier.",
+                "type": "string"
+              },
+              "organizationId": {
+                "description": "The organization it happened in.",
+                "type": "string"
+              },
+              "workspaceId": {
+                "description": "The workspace it happened in; `null` for an event of the organization's members\nand for a test.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "createdAt",
+              "organizationId"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "What is posted to an endpoint: the body of every delivery, signed\n(`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.\nThe same event is posted with the same body every time it is tried, but that\n`actorId` turns `null` once its account is erased; a receiver that has an event's\n`id` already has it, whatever the bytes of the body."
+      },
+      "WebhookEventType": {
+        "description": "What an endpoint may be told of: a closed list.",
+        "enum": [
+          "card.created",
+          "card.updated",
+          "card.deleted",
+          "comment.added",
+          "form.submitted",
+          "member.joined",
+          "member.left"
+        ],
+        "type": "string"
+      },
+      "WebhookFormSubmission": {
+        "description": "A form's submission an event is about.",
+        "properties": {
+          "boardId": {
+            "description": "The board of the form.",
+            "type": "string"
+          },
+          "cardId": {
+            "description": "The card it made.",
+            "type": "string"
+          },
+          "formId": {
+            "description": "The form.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "boardId",
+          "cardId",
+          "formId"
+        ],
+        "type": "object"
+      },
+      "WebhookMember": {
+        "description": "A member an event is about.",
+        "properties": {
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/OrgRole",
+                "description": "What they are in the organization: given for `member.joined`, `null` for\n`member.left`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "userId": {
+            "description": "The member's identifier.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "WebhookPayload": {
+        "description": "What an event is about, by its type: the `type` and `data` members of a\n`WebhookEvent`.",
+        "oneOf": [
+          {
+            "description": "A card was made, or came back from the trash.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookCard",
+                "description": "A card was made, or came back from the trash."
+              },
+              "type": {
+                "enum": [
+                  "card.created"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A card was changed (not moved in the order of a view alone). Several changes of it\nbefore the first was posted are one.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookCard",
+                "description": "A card was changed (not moved in the order of a view alone). Several changes of it\nbefore the first was posted are one."
+              },
+              "type": {
+                "enum": [
+                  "card.updated"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A card went to the trash.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookCard",
+                "description": "A card went to the trash."
+              },
+              "type": {
+                "enum": [
+                  "card.deleted"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A comment was added to a card.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookComment",
+                "description": "A comment was added to a card."
+              },
+              "type": {
+                "enum": [
+                  "comment.added"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A public form made a card.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookFormSubmission",
+                "description": "A public form made a card."
+              },
+              "type": {
+                "enum": [
+                  "form.submitted"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Somebody became a member.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookMember",
+                "description": "Somebody became a member."
+              },
+              "type": {
+                "enum": [
+                  "member.joined"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A member left, or was removed.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookMember",
+                "description": "A member left, or was removed."
+              },
+              "type": {
+                "enum": [
+                  "member.left"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An administrator asked for a test: nothing happened.",
+            "properties": {
+              "data": {
+                "$ref": "#/components/schemas/WebhookTest",
+                "description": "An administrator asked for a test: nothing happened."
+              },
+              "type": {
+                "enum": [
+                  "webhook.test"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "data",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "WebhookTest": {
+        "additionalProperties": true,
+        "description": "The data of a test: nothing.",
+        "type": "object"
+      },
       "WeekStart": {
         "description": "The day a week starts on.",
         "enum": [
@@ -18401,7 +19037,7 @@
     }
   },
   "info": {
-    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`completeUpload`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## Cards of a board\n\nA board has at most 10000 cards that are no templates, sub-cards among them; those in the trash are not counted. Every write that would add one more (`createCard`, a template made a card, `duplicateCard`, the next card of a completed card that repeats, `batchRestoreCards`, `importArchive`) is refused with 400, the reason `too_many_cards` and the `limit`; a template is not counted. The board's manual order is the cards' own: each card has its place (`order`), which the server gives it (last, for a new card), and which only `moveViewCards`, `duplicateCard` and `revertCards` change. Cards are listed in it by `order` and identifier, and those without one after them, oldest first.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: the server's operator is posted no block of it (`block_change_webhooks`), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes. `search_not_configured` comes from none of these operations: only from the reindex of the administration socket, on a server configured without a search server (a search there searches its database).\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
+    "description": "The API of an fvoci server.\n\n## Signing in\n\n`login` answers with a `Set-Cookie` header that carries the session: the cookie `__Host-fvoci_session` where the server is reached over HTTPS, `fvoci_session` over plain HTTP. It is `HttpOnly`, so a page's scripts never see it, and a browser sends it by itself. A client that is no browser may send the cookie's value as `Authorization: Bearer <value>` instead. The operations under `/shared/{containerId}` need no session: they read a shared board with its `readToken`, and look at no session that comes along.\n\n## Personal API tokens\n\nA user makes a personal API token (`createApiToken`) for an agent, which sends it as `Authorization: Bearer fvoci_pat_...`, never in a cookie. A token reaches the workspaces it names, of those its owner works in (no guest's), and the owner's own space if it was given that, but never a diary. It reads (`scope` `read`), or reads and writes the content of cards, pages, units, their comments and files (`write`): an operation says in its description whether a token is taken, and which. Every other operation answers a token with 403 and the reason `token_forbidden_endpoint`, the websocket too: what is of the account, of who is on what, of what is shared, and of an administrator is done by a person. A token that reads only is answered 403 with the reason `token_scope_insufficient` where an operation writes. A token sends at most 120 requests a minute, and the tokens that reach one organization 600 together; past that it is answered 429 with `Retry-After` and the reason `token_rate_limited`. It lasts as long as it was made for (90 days unless asked, at most 365, at most 90 where it reaches an organization that takes only sessions made through its provider), and ends with what ends its owner's sessions: a password changed, set or reset, the identity it was made through unlinked, the provider it was made through changed or removed, the account put out of use. An organization that takes only sessions made through its provider holds to its 90 days a token made before it did: older, the token is answered 401 there with the reason `token_expired_for_organization`.\n\nAn agent may instead speak the Model Context Protocol to `POST /api/v1/mcp` (`postMcp`), which takes a token and nothing else: its tools read and write as the operations above do, for the same token, with the same limits and refusals, and a token that reads only is told of no tool that writes.\n\n## Requests that change something\n\nEvery request whose method is not `GET`, `HEAD` or `OPTIONS` needs the header `X-Requested-With: XMLHttpRequest`, unless it has a bearer token, and is refused with 403 and the reason `csrf` without it. If it has an `Origin` header, the origin must be the server's own (or one the server was configured to accept); otherwise it is refused with 403 and the reason `foreign_origin`.\n\nA page should make these requests with `fetch` in its default mode, `cors`. The server sends its pages with `Referrer-Policy: no-referrer`, and under that policy a browser writes `Origin: null` on a changing request of any other mode (`same-origin`, `no-cors`, or a form the browser posts itself), which is refused as a foreign origin.\n\n## Answers\n\nAn operation answers 200 with a body, 201 with what it made, or 204 with no body. Every other status comes with a `Problem`, the problem details of RFC 9457, as `application/problem+json`: `type` names the kind of the problem and is the same for every problem of the kind, `title` is its name, `status` repeats the status and `detail` says what went wrong this time. `type` is `/problems/<name>` under the path the server is served at, the address of a page of text about the kind; `/problems` lists them, and so does `x-problem-types` of the schema `Problem`, as they are on a server at the root of its host (a server under a path has that path before each). `reason` tells apart causes a client must tell apart; a problem with a `reason` has the `type` of that name, written with hyphens, and any other the `type` of its status. `errors` lists what of the request was refused, each by a JSON Pointer into the body (`pointer`), the name of a parameter of the query or the path (`parameter`), or the name of a header (`header`). `limit` is the limit that was exceeded: bytes for a body that was too large (413), a count for too many of something. `instance` is the request, `urn:uuid:` and its `requestId`. A session that is missing or over is 401. What the user may not see is 404, as if it were not there; what they may see but not do is 403. A path that is no operation is 404 too, and a method an operation's path does not have is 405.\n\nA request without a session whose JSON body has more than 64 KiB is 413 before it is 401. A body larger than its route reads is 413 with the reason `request_too_large` and the `limit` in bytes.\n\nAny request may be answered 503 with the reason `database_busy`: the database did not take one of its statements in time (another write held the file, or no connection to it was to be had). That statement did nothing and may be taken a moment later. A request of one step may be sent again as it is; of one of several (`completeUpload`, `importArchive`) what was done before stays done, and sent again it is answered as its operation says.\n\nThe identifiers of users, workspaces, boards, blocks and categories are UUIDs, written lower-case with hyphens; a client takes every identifier as an opaque string. A `fileId` is no UUID: it is an unguessable name that ends in the file's extension. Times are milliseconds since the Unix epoch.\n\n## Lists\n\nEvery list comes in an order, and the description of each operation says which. Where it says nothing else, the order is that of creation, oldest first, and by identifier among what was created in the same millisecond.\n\n## Cards of a board\n\nA board has at most 10000 cards that are no templates, sub-cards among them; those in the trash are not counted. Every write that would add one more (`createCard`, a template made a card, `duplicateCard`, the next card of a completed card that repeats, `batchRestoreCards`, `importArchive`) is refused with 400, the reason `too_many_cards` and the `limit`; a template is not counted. The board's manual order is the cards' own: each card has its place (`order`), which the server gives it (last, for a new card), and which only `moveViewCards`, `duplicateCard` and `revertCards` change. Cards are listed in it by `order` and identifier, and those without one after them, oldest first.\n\n## The user's own space\n\nEvery account has a space of its own from the moment it is made, however it was made: an organization of the `kind` `personal` with the account as its only member and one workspace, which `getMyWorkspaces` lists with that `kind`. Its workspace is a workspace like another to the operations under `/w/{workspaceId}`: boards, wikis, files, search, the trash, export and import, and sharing by a public link (`setPublicLink`) work in it as anywhere. It has no name (a client calls it by the reader's language) and takes none.\n\nWhat it has not is other people, and anybody to administer it. Its identifier is 404 for every operation under `/org/{orgId}` (the organization and its settings, its members, its workspaces, joining one as an administrator, its audit log, its provider of sign-ins), for its owner as for anybody else, and no answer of those operations names it. Under its workspace these are 404, as for a workspace that is not there: `createInvitation`, `getInvitations`, `revokeInvitation`, `emailInvitation`, `setGuestInvitations`, `setWorkspaceRole`, `removeWorkspaceMember`, the operations on teams (`/w/{workspaceId}/teams` and what is under it) and on the teams of a board or a wiki (`/w/{workspaceId}/containers/{containerId}/teams`). It has no login page (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is moved to or from another organization but by export and import, and no reference reaches into it from outside or out of it. What changes in it is told to nobody else: it has no webhook endpoint (`createWebhook` is 404 for it, as `OrgAdmin` is), and it is in no audit log anybody but its owner reads.\n\nAn account that was made by a sign-in through an organization's provider has no password (`hasPassword` of `getMe`), and until it has one its space is reached by any session of the account. It is given one by `setPassword`, so that its person reaches the space when they are no longer in that organization. Once the account has a password, the space takes only sessions that have shown it: one made with it (`login`), and one made through a provider that gave it since (`confirmPassword`). A provider is an organization's, and whoever holds it could make a session of the account. To a session made through a provider that has not given the password, the routes under the space's `/w/{workspaceId}` then answer 401 with the reason `password_sign_in_required`, `getMyWorkspaces` lists the space with `passwordRequired` true, `getMyMemberships` leaves its boards out, `getAccountDeletion` names it without what is in it, and the websocket follows nothing of it for such a session (`contracts/websocket.md`). The session stays and opens what it opened of the organizations.\n\nThere are two ways in from there. `confirmPassword` keeps the session: it gives the password once, and from then until it ends the session opens the space beside what it opened before, so that somebody whose organization takes only sessions made through its provider (`sso_required`) goes between that organization and the space without signing in again. Signing in with the password (`login`) opens the space too, in a new session, which such an organization then asks to sign in through its provider again. What a session confirmed opens the account's own space and nothing else: not what is another account's, and nothing of an organization that takes only sessions made through a provider other than the session's own. It goes with the session: a change of the password (`changePassword`, a reset, the operator's) ends the account's other sessions, as it always did, and what they confirmed with them. What is shared from the space by a public link is read without a session, and is not closed so.\n\nIt goes with its account: `getAccountDeletion` names it among `organizations` always, and while the account waits to be deleted it is closed with the account: what is shared from it by a public link answers 404 as a link that is not there, and answers again if the deletion is cancelled.\n\n## Bodies edited together\n\nWhile people edit a card's body together the server holds it as a Y document. What it refuses of an editor has the reason `update_refused`, `update_out_of_step`, `update_too_large`, `document_too_large` or `table_too_large` (`table_too_large` also comes from writing a body whole over HTTP when a table has more than 200 rows or more than 20 columns); `too_many_documents` and `document_unavailable` say that it cannot take the document for now. A write of a card's whole body here (a patch of the card or of blocks, a card stored again) first writes to the card what its editors typed: a `readAt` from before that is refused with 409, and if it cannot be written the write is refused with `document_unavailable`. The editors themselves speak to the server over the websocket, whose messages name the same reasons (`contracts/websocket.md`); `document_read_only`, `connection_too_slow`, `too_many_documents_joined`, `document_full`, `too_many_connections_joined` and `too_many_frames` come only there. The page of each kind says when it comes. `search_not_configured` comes from none of these operations: only from the reindex of the administration socket, on a server configured without a search server (a search there searches its database).\n\n## Request bodies\n\nA request schema lists the members a request is for. A member that is not required may be left out. `null` is a value only of a member whose schema allows it, and is then none; `null` for any other member is refused with 400, as a value of another type is. A member the schema marks as required is one the request cannot do without; where the server takes a missing one as empty instead of refusing the request, the result is that of the empty value (a login without a password is a failed login). A body with members the schema does not list is mostly not refused for them. The exceptions: `patchUserSettings`, `patchMe` and `createSubscription` refuse every member they do not know, `createBoard` and `createCategory` refuse an `id`, and `setPublicLink` refuses a `token`.",
     "license": {
       "identifier": "MIT",
       "name": "MIT"
@@ -19579,7 +20215,7 @@
     },
     "/api/v1/mail-events/signed": {
       "post": {
-        "description": "A bounce or a complaint of a provider whose own events cannot be verified here (OCI\nEmail Delivery, Cloudflare Email Service), sent by a relay the operator runs. The\nrelay signs it with `mail_events_secret`: `Fvoci-Mail-Event-Timestamp` is the Unix\ntime in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,\nin lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more\nthan five minutes from the server's clock is refused. The event is taken as SES's\nare (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike; only\nevents signed with the secret count toward their address's limit, since a relay may\nsend from addresses others share. A relay sends again on 429 (after `Retry-After`)\nand 503, and drops what is answered 403.",
+        "description": "A bounce or a complaint of a provider whose own events cannot be verified here (OCI\nEmail Delivery, Cloudflare Email Service), sent by a relay the operator runs. The\nrelay signs it with `mail_events_secret`: `Fvoci-Mail-Event-Timestamp` is the Unix\ntime in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,\nin lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more\nthan five minutes from the server's clock is refused. The event is taken as SES's\nare (`takeSnsMailEvent`), and refused alike. The same `provider` and `id` is taken\nonce while its record is kept: a duplicate then is answered 204 and changes\nnothing. Once the periodic prune has deleted the record, the same body signed again\nis taken again. Only\nevents signed with the secret count toward their address's limit, since a relay may\nsend from addresses others share. A relay sends again on 429 (after `Retry-After`)\nand 503, and drops what is answered 403.",
         "operationId": "takeSignedMailEvent",
         "parameters": [
           {
@@ -19637,15 +20273,20 @@
     },
     "/api/v1/mail-events/sns": {
       "post": {
-        "description": "The HTTPS subscription of an SNS topic that Amazon SES publishes its bounces and\ncomplaints to (`mail_events_sns_topic_arns`). The message is taken only if SNS\nsigned it (`SignatureVersion` 1 or 2, with the certificate of SNS in the topic's\nregion), within a day of its `Timestamp`, for a configured topic. A permanent bounce\nor a complaint puts its recipients on the suppression list; any other bounce is\ncounted, and `mail_soft_bounce_threshold` of them within\n`mail_soft_bounce_window_days` put the address on the list. The same bounce or\ncomplaint is taken once. A `SubscriptionConfirmation` of a configured topic is\nconfirmed. Whatever is not taken is answered with the same 403, which says nothing\nof why; an address with too many requests, or too many refused, within a minute is\nanswered 429 (a message of no configured topic is not counted: SNS sends every AWS\naccount's topics from the same addresses); a message whose certificate SNS could\nnot give now (no answer, its error, 408 or 429), a confirmation SNS did not take,\nor a verified message that could not be taken, 503, and SNS tries it again.",
+        "description": "The HTTPS subscription of an SNS topic that Amazon SES publishes its bounces and\ncomplaints to (`mail_events_sns_topic_arns`). The message is taken only if SNS\nsigned it (`SignatureVersion` 1 or 2, with the certificate of SNS in the topic's\nregion), within a day of its `Timestamp`, for a configured topic. A permanent bounce\nor a complaint puts its recipients on the suppression list; any other bounce is\ncounted, and `mail_soft_bounce_threshold` of them within\n`mail_soft_bounce_window_days` put the address on the list. The same bounce or\ncomplaint is taken once while its record is kept, which the periodic prune deletes\nno sooner than 30 days on, longer than SNS's signature is taken for. It is known by\nSES's `feedbackId`, the same in every topic that carries it; by SNS's `MessageId`\nwhen the notification has none, or one that is empty, longer than 200 characters or\nholds a control character. A `SubscriptionConfirmation` of a\nconfigured topic is confirmed. Whatever is not taken is answered with the same 403,\nwhich says nothing of why; an address with too many requests, or too many refused,\nwithin a minute is answered 429 (a message of no configured topic is not counted: SNS sends every AWS\naccount's topics from the same addresses); a message whose certificate SNS could\nnot give now (no answer, its error, 408 or 429), a confirmation SNS did not take,\nor a verified message that could not be taken, 503, and SNS tries it again.",
         "operationId": "takeSnsMailEvent",
         "parameters": [
           {
-            "description": "The message's `Type`, as SNS names it; a message without it, or naming another, is refused.",
+            "description": "The message's `Type`, as SNS names it; a message without it, or naming another type than its body's, is refused.",
             "in": "header",
             "name": "x-amz-sns-message-type",
             "required": true,
             "schema": {
+              "enum": [
+                "Notification",
+                "SubscriptionConfirmation",
+                "UnsubscribeConfirmation"
+              ],
               "type": "string"
             }
           }
@@ -19803,7 +20444,8 @@
                 "due_soon",
                 "due_today",
                 "added_to_container",
-                "automation"
+                "automation",
+                "webhook_disabled"
               ],
               "type": "string"
             }
@@ -21968,6 +22610,513 @@
         "summary": "Try the pending settings of an organization's provider",
         "tags": [
           "auth"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks": {
+      "get": {
+        "description": "The oldest first. A secret is never among them.",
+        "operationId": "listWebhooks",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookEndpoint"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The endpoints."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The webhook endpoints of an organization",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "post": {
+        "description": "Posts the events of `events` to `url` from now on: of the whole organization, or of\nthe workspace `workspaceId` alone (which hears of no member). The address is\n`https` and at a public address (400 `webhook_url_refused` otherwise; a server that\nallows private addresses takes `http` too). The answer has the signing secret, this\nonce: it is stored sealed with the server's key (409 `secret_key_required` without\none). An organization has at most 10 endpoints (409 `webhook_limit`); an account's\nown space has none: it has no administrator here, and is answered 404, as every\nroute of the webhooks is.",
+        "operationId": "createWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWebhookEndpoint"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedWebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint, and its secret told this once."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Register a webhook endpoint",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks/{webhookId}": {
+      "delete": {
+        "description": "With its log. What it was owed is not posted.",
+        "operationId": "deleteWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is gone."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Delete a webhook endpoint",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "get": {
+        "operationId": "getWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "A webhook endpoint",
+        "tags": [
+          "webhooks"
+        ]
+      },
+      "patch": {
+        "description": "What is left out stays; a member is never `null` (400). `enabled` true turns it on\nagain and forgets its failures, and what it is owed is due at once; false turns it\noff, and nothing is posted to it until it is on (its deliveries are due at no time,\n`nextAttemptAt` none). A change reaches every delivery but one whose post is under\nway as it is made, which goes out as it began: at the address before, and signed\nwith the secret it had.",
+        "operationId": "patchWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebhookEndpointPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Change a webhook endpoint",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries": {
+      "get": {
+        "description": "One page of its deliveries, the newest first: each with its state, how many times\nit was tried, and how the latest try went (the status the endpoint answered, how\nlong it took, why it failed). A delivery is kept `webhook_retention_days` after it\nwas settled.",
+        "operationId": "listWebhookDeliveries",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400.",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page.",
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/WebhookDelivery"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The deliveries of the page."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The log of a webhook endpoint",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver": {
+      "post": {
+        "description": "Makes the delivery due now, with every try again, however it went: under the same\nevent identifier, which a receiver that took it already knows. 409 for an endpoint\nthat is off, and `webhook_test_pending` for a test while another test of the endpoint\nis still to be posted; 429 while the organization has 100 deliveries asked for\nagain that are not yet delivered or failed for good.",
+        "operationId": "redeliverWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an event delivered to the endpoint: `fvoci-event-id` of its posts.",
+            "in": "path",
+            "name": "eventId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is due."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many deliveries asked for again (`webhook_redeliveries_pending`). `retryAfter`, and the `Retry-After` header, say how long to wait.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Deliver an event again",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/rotate-secret": {
+      "post": {
+        "description": "The answer has it, this once. For a day the old one signs beside it: every post has a\nsecond `v1`, by the old secret, so that a receiver not yet given the new one still\ntakes it; then the new one signs alone. Rotated again within the day, the one it\nreplaces signs beside the new one and the one before that signs no more: a rotation\nends a secret that may have leaked. A post under way as it is rotated goes out\nsigned as it began (409 `secret_key_required` without the server's key).",
+        "operationId": "rotateWebhookSecret",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedWebhookEndpoint"
+                }
+              }
+            },
+            "description": "The endpoint, and its new secret told this once."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Give a webhook endpoint a new secret",
+        "tags": [
+          "webhooks"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/test": {
+      "post": {
+        "description": "An event of the type `webhook.test`, posted within seconds as any event is, and\nlogged with the others. The answer is the event. An endpoint has one test still to\nbe posted at most: asked for another, the answer is that one, made due now unless\nits post is under way. 409 for an endpoint that is off.",
+        "operationId": "testWebhook",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.",
+            "in": "path",
+            "name": "webhookId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebhookEvent"
+                }
+              }
+            },
+            "description": "The event, owed to the endpoint."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Send a webhook endpoint a test",
+        "tags": [
+          "webhooks"
         ]
       }
     },
@@ -26307,7 +27456,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26379,7 +27528,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26443,7 +27592,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26580,7 +27729,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26786,7 +27935,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26876,7 +28025,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27072,7 +28221,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27162,7 +28311,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27233,7 +28382,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28401,7 +29550,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28522,7 +29671,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28602,7 +29751,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28945,7 +30094,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -43176,6 +44325,10 @@
     {
       "description": "What an organization's administrators manage: the organization, its members' roles, its workspaces and their trash, joining a workspace, and the audit logs.",
       "name": "organization"
+    },
+    {
+      "description": "The webhooks of an organization, for its administrators: the endpoints the server posts its events to, signed (`fvoci-signature: t=<unix seconds>,v1=<hex>`, the HMAC-SHA256 under the endpoint's secret of `t`, a dot, and the body) and named (`fvoci-event-id`, the same every time the event is posted), and the log of what was posted. The body of a post is a `WebhookEvent`, which names what happened by identifiers alone. An account's own space has no webhooks.",
+      "name": "webhooks"
     },
     {
       "description": "Personal API tokens: what a user gives an agent to read, or read and write, the content of some of their workspaces on their behalf (see \"Personal API tokens\" above).",

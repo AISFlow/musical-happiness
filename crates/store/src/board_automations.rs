@@ -40,7 +40,7 @@ pub(crate) use engine::{
     ActingRule, Automating, mark_from_form, note_written, settle_left, settle_written,
 };
 pub use owner::{AutomationGate, AutomationStanding};
-use rows::{RULE_COLUMNS, automation_of, find_rule, run_of};
+use rows::{RULE_COLUMNS, find_stored_rule, run_of, stored_rule_of};
 
 impl Store {
     /// Lets the writes of every handle of this store run the boards' automations, with
@@ -66,7 +66,7 @@ impl Store {
                 .fetch_all(sql)
                 .await?
                 .iter()
-                .map(automation_of)
+                .map(|row| stored_rule_of(row).map(|stored| stored.rule))
                 .collect()
         })
         .await
@@ -82,8 +82,12 @@ impl Store {
         board_id: &str,
         automation_id: &str,
     ) -> Result<Option<Automation>, StoreError> {
-        self.with_conn(async |scope| find_rule(scope, board_id, automation_id).await)
-            .await
+        self.with_conn(async |scope| {
+            Ok(find_stored_rule(scope, board_id, automation_id)
+                .await?
+                .map(|stored| stored.rule))
+        })
+        .await
     }
 
     /// Makes a rule of a board, `id` its identifier and `owner_id` both who made it and
@@ -118,8 +122,9 @@ impl Store {
                 return Err(refused.into());
             }
             rows::insert_rule(scope, board_id, id, settings, owner_id).await?;
-            find_rule(scope, board_id, id)
+            find_stored_rule(scope, board_id, id)
                 .await?
+                .map(|stored| stored.rule)
                 .ok_or_else(|| StoreError::not_found(format_args!("automation ID={id}")))
         })
         .await
@@ -144,7 +149,7 @@ impl Store {
         self.transaction(async |scope| {
             let board = hold_board(scope, board_id).await?;
             let not_found = || StoreError::not_found(format_args!("automation ID={automation_id}"));
-            let rule = find_rule(scope, board_id, automation_id)
+            let stored = find_stored_rule(scope, board_id, automation_id)
                 .await?
                 .ok_or_else(not_found)?;
             let turns_off = patch
@@ -152,14 +157,24 @@ impl Store {
                     enabled: Some(false),
                     ..AutomationPatch::default()
                 };
-            let settings = rule.settings.patched(patch);
-            if !turns_off {
-                settings.check(&board)?;
+            if turns_off {
+                rows::disable_rule(scope, automation_id).await?;
+            } else {
+                let missing_valid_zone = stored.unknown_time_zone && patch.time_zone.is_none();
+                let settings = stored.rule.settings.patched(patch);
+                let mut refused = match settings.check(&board) {
+                    Ok(()) => Refusals::new(),
+                    Err(refused) => refused,
+                };
+                if missing_valid_zone {
+                    refused.refuse_at("/timeZone", RefusalReason::Invalid, "no time zone");
+                }
+                refused.into_result()?;
+                rows::write_rule(scope, automation_id, &settings, user_id).await?;
             }
-            let owner = (!turns_off).then_some(user_id);
-            rows::write_rule(scope, automation_id, &settings, owner).await?;
-            find_rule(scope, board_id, automation_id)
+            find_stored_rule(scope, board_id, automation_id)
                 .await?
+                .map(|stored| stored.rule)
                 .ok_or_else(not_found)
         })
         .await
@@ -205,7 +220,11 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<AutomationRun>, StoreError> {
         self.with_conn(async |scope| {
-            if find_rule(scope, board_id, automation_id).await?.is_none() {
+            let mut exists = scope.sql("SELECT 1 FROM board_automations WHERE id = ");
+            exists
+                .bind(Id(automation_id))
+                .push_bind(" AND container_id = ", Id(board_id));
+            if scope.fetch_optional(exists).await?.is_none() {
                 return Err(StoreError::not_found(format_args!(
                     "automation ID={automation_id}"
                 )));

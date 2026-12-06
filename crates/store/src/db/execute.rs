@@ -7,7 +7,7 @@ use futures_util::TryStreamExt as _;
 use sqlx::AssertSqlSafe;
 
 use super::time::PgTime;
-use super::{Param, Row, Scope, Sql, is_plain_select, locks};
+use super::{LockRank, Param, Row, RowLock, Scope, Sql, is_plain_select, locks};
 use crate::error::StoreError;
 
 /// Binds every parameter of `$params` to `$query`: an identifier as a `uuid`, a time as
@@ -148,6 +148,28 @@ impl Scope<'_> {
         self.fetch_optional(sql).await?;
         let mut sql = self.sql("SELECT set_config('lock_timeout', ");
         sql.bind(previous).push(", true)");
+        self.fetch_optional(sql).await?;
+        Ok(())
+    }
+
+    /// Takes the turn of the address of `digest` on the suppression list until the
+    /// transaction ends: an advisory lock keyed by the address. Every change that puts
+    /// the address on the list, counts a bounce of it or lifts it takes the turn first,
+    /// so that reading whether the address is there and changing it is one step to the
+    /// others, whether its row is there yet or not; a prune, which deletes ended rows
+    /// by age without reading them first, takes none. The wait is held to the
+    /// transaction's `lock_timeout` ([`crate::LOCK_TIMEOUT`]) as a row's is: a turn is
+    /// held for the few statements of one event. One statement, per recipient, in the
+    /// order of their digests ([`LockRank::MailAddress`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the statement fails.
+    pub(crate) async fn take_address_turn(&mut self, digest: &str) -> Result<(), StoreError> {
+        self.record_lock(LockRank::MailAddress, digest, RowLock::Update);
+        let mut sql =
+            self.sql("SELECT pg_advisory_xact_lock(hashtext('mail_suppressions'), hashtext(");
+        sql.bind(digest).push("))");
         self.fetch_optional(sql).await?;
         Ok(())
     }

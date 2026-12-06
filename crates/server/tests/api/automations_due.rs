@@ -1,9 +1,6 @@
 //! The sweep of deadlines through the server: what the rules of `dueReached` change is
 //! told through the handle of the organization of its board, to the listeners of the
-//! board's workspace alone, and to the operator's webhooks, as a person's write is.
-
-use std::sync::OnceLock;
-use std::time::Duration;
+//! board's workspace alone, and to the organization's webhooks, as a person's write is.
 
 use fvoci_model::{
     AutomationSettings, Block, BlockType, CardPropertyDefinition, Container, ContainerVisibility,
@@ -15,9 +12,7 @@ use serde_json::{Value, json};
 
 use crate::board_broadcasts::WorkspaceSocket;
 use crate::common::{Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
-
-/// Where the webhook of [`a_deadline_the_rules_settle_is_posted_to_the_webhooks`] is.
-static WEBHOOK_URL: OnceLock<String> = OnceLock::new();
+use crate::webhook_sink::{WebhookSink, deliver, hear_everything, with_webhooks};
 
 /// The application as the server's upkeep sweeps with it: of no organization, as the
 /// handle a test works through is of its own.
@@ -169,64 +164,42 @@ async fn a_deadline_the_rules_settle_is_told_in_its_organization_alone() {
     ts.teardown().await;
 }
 
-/// The webhooks hear of what the rules of a deadline wrote, in each organization, as
-/// of a person's write: the handle that tells of it knows whose the board is.
+/// An organization's webhooks hear of what the rules of a deadline wrote in its
+/// organization, and nothing of another organization's deadlines.
 #[tokio::test]
 async fn a_deadline_the_rules_settle_is_posted_to_the_webhooks() {
-    let (url, mut posted) = webhook_receiver().await;
-    WEBHOOK_URL.set(url).expect("one test sets it");
+    let sink = WebhookSink::start().await;
     let ts = Setup::local_mode()
-        .configure(|config| {
-            config.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    hear_everything(&ts, &sink.url).await;
     let (ours, theirs, now) = both_due(&ts).await;
+    deliver(&ts).await;
+    sink.clear();
 
     assert_eq!(
         upkeep(&ts).fire_due_automations(now).await.expect("swept"),
         2
     );
-    let mut heard = Vec::new();
-    while heard.len() < 2 {
-        let Ok(Some(body)) = tokio::time::timeout(Duration::from_secs(10), posted.recv()).await
-        else {
-            panic!("both comments are posted: {heard:?}");
-        };
-        // The writes that made the boards and cards are posted too, before.
-        let block: Value = serde_json::from_str(&body).expect("JSON");
-        if block["type"] == json!("comment") {
-            heard.push(block["parentId"].as_str().unwrap_or_default().to_owned());
-        }
-    }
-    heard.sort();
-    let mut both = vec![ours, theirs];
-    both.sort();
-    assert_eq!(heard, both);
+    deliver(&ts).await;
+    let comments: Vec<String> = sink
+        .heard()
+        .into_iter()
+        .filter(|heard| heard.kind() == "comment.added")
+        .filter_map(|heard| heard.body()["data"]["cardId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(comments, [ours]);
+    let heard = serde_json::to_string(
+        &sink
+            .heard()
+            .iter()
+            .map(crate::webhook_sink::Heard::body)
+            .collect::<Vec<_>>(),
+    )
+    .expect("JSON");
+    assert!(!heard.contains(&theirs), "nothing of theirs: {heard}");
     ts.teardown().await;
-}
-
-/// An HTTP server that passes on each body posted to it: its address, and the bodies.
-async fn webhook_receiver() -> (String, tokio::sync::mpsc::UnboundedReceiver<String>) {
-    let (keep, posted) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let hook = axum::Router::new().route(
-        "/hook",
-        axum::routing::post(move |body: String| {
-            let keep = keep.clone();
-            async move {
-                let _ = keep.send(body);
-                axum::http::StatusCode::OK
-            }
-        }),
-    );
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("a local port is free");
-    let url = format!("http://{}/hook", listener.local_addr().expect("an address"));
-    tokio::spawn(async move {
-        axum::serve(listener, hook).await.expect("it serves");
-    });
-    (url, posted)
 }

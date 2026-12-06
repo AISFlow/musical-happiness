@@ -163,7 +163,7 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       http.request<Schemas['User'][]>(
         underWorkspace('/users'),
         { workspaceId },
-        { method: 'POST', json, signal },
+        { method: 'POST', json, signal, reads: true },
       ),
     );
     this.people = new ServerPeople(http);

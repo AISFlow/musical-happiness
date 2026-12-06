@@ -4,8 +4,7 @@
 //! scope while it writes).
 
 use fvoci_model::{
-    AutomationPlan, Block, BlockPatch, BlockType, Body, JsonMap, NotificationKind, OrgKind,
-    PropertyChanges, new_id,
+    Block, BlockPatch, BlockType, Body, JsonMap, NotificationKind, OrgKind, PropertyChanges, new_id,
 };
 use serde_json::{Value, json};
 
@@ -45,32 +44,34 @@ pub(super) async fn write_values(
     written.map(|_| ())
 }
 
-/// Writes the comments `plan` makes on `card` and notes whom it tells, as `rule`'s
-/// doing; returns the comments made, and whom the notification list took.
+/// Writes the `comments` on `card` as `rule`'s doing; returns the identifiers of the
+/// comments made.
 ///
 /// # Errors
 ///
 /// Returns the store's error; the write it is part of fails with it.
-pub(super) async fn comment_and_tell(
+pub(super) async fn write_comments(
     scope: &mut Scope<'_>,
     rule: &ActingRule,
     card: &Block,
-    plan: &AutomationPlan,
-) -> Result<(Vec<String>, Vec<String>), StoreError> {
+    comments: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if comments.is_empty() {
+        return Ok(Vec::new());
+    }
     scope.act_as_rule(Some(rule.clone()));
-    let result = comments_and_notices(scope, rule, card, plan).await;
+    let result = insert_comments(scope, card, comments).await;
     scope.act_as_rule(None);
     result
 }
 
-async fn comments_and_notices(
+async fn insert_comments(
     scope: &mut Scope<'_>,
-    rule: &ActingRule,
     card: &Block,
-    plan: &AutomationPlan,
-) -> Result<(Vec<String>, Vec<String>), StoreError> {
-    let mut made = Vec::with_capacity(plan.comments.len());
-    for text in &plan.comments {
+    comments: &[String],
+) -> Result<Vec<String>, StoreError> {
+    let mut made = Vec::with_capacity(comments.len());
+    for text in comments {
         // Signed by the rule as it is stored, under `act_as_rule` (`comment_places::sign`).
         let mut comment = Block {
             id: new_id(),
@@ -83,12 +84,7 @@ async fn comments_and_notices(
         blocks::insert_block(scope, &mut comment, "").await?;
         made.push(comment.id);
     }
-    let told = if plan.notify.is_empty() {
-        Vec::new()
-    } else {
-        notify(scope, rule, card, &plan.notify).await?
-    };
-    Ok((made, told))
+    Ok(made)
 }
 
 /// The patch that sets `values` among those of a card, `null` taking one away.
@@ -128,7 +124,7 @@ fn body_of(text: &str) -> Body {
 /// when it works the row off, if they read the card then. The card is where it
 /// happened: a row of it that waits is noted again, and a line made of it within the
 /// hour counts it already. Answers whom the list took, in the order of their ids.
-async fn notify(
+pub(super) async fn notify(
     scope: &mut Scope<'_>,
     rule: &ActingRule,
     card: &Block,
@@ -150,7 +146,9 @@ async fn notify(
         .push(" JOIN organizations AS o ON o.id = w.org_id JOIN users AS u ON u.id IN (")
         .bind_list(users.iter().map(|user| Id(user)))
         .push_bind(
-            ") WHERE u.erased_at IS NULL AND bo.id = ",
+            ") WHERE u.deleted_at IS NULL AND u.erased_at IS NULL \
+             AND u.processing_suspended_at IS NULL AND w.deleted_at IS NULL \
+             AND o.deleted_at IS NULL AND bo.id = ",
             Id(&card.container_id),
         )
         .push_bind(" AND bo.is_template = ", false)
