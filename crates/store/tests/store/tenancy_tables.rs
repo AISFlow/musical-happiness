@@ -290,7 +290,7 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
     digest_bytes[..sb.len().min(32)].copy_from_slice(&sb[..sb.len().min(32)]);
     let digest = fvoci_model::Sha256Digest::from(digest_bytes);
     store
-        .commit_uploaded_blob(&new_id(), digest, 16, &res.id, 1024)
+        .commit_uploaded_blob(&new_id(), digest, 16, &res.id, 1024, None)
         .await
         .expect("blob");
     store

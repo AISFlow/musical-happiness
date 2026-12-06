@@ -456,7 +456,7 @@ impl Setup {
         } else {
             None
         };
-        let mut server = match Server::new(config.clone(), &self.base_path).await {
+        let mut server = match Box::pin(Server::new(config.clone(), &self.base_path)).await {
             Ok(server) => server,
             Err(error) => {
                 // The database of a server that did not start is of no further use.

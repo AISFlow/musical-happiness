@@ -20,6 +20,7 @@
 //! that no block shows any more.
 
 mod diff_text;
+mod head;
 #[cfg(test)]
 mod tests;
 
@@ -31,6 +32,7 @@ use self::diff_text::read_file_search_text;
 pub use self::diff_text::{
     FileVersionPair, FileVersionText, MAX_VERSION_SEARCH_TEXT_BYTES, VersionSearchText,
 };
+pub(crate) use self::head::forget;
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, LockRank, OptId, Param, Row, RowLock, Scope, SqlFragment, Time};
@@ -40,9 +42,6 @@ use crate::loose_objects::{self, LooseState};
 
 /// How many versions of a file the store keeps unless told otherwise.
 pub const DEFAULT_FILE_VERSIONS_KEPT: u32 = 50;
-
-/// How many records one statement of [`forget`] names.
-const FORGET_BATCH: usize = 300;
 
 /// A version of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,20 +599,24 @@ async fn write(
         },
     )
     .await?;
-    diff_text::update_file_head(
+    head::update_file_head(
         scope,
-        &file.id,
-        file.version,
-        version,
-        bytes.path,
-        bytes.size,
-        created_at,
-        (file_text, file_extracted, file_truncated),
-        bytes.blob_id,
+        &head::HeadUpdate {
+            file_id: &file.id,
+            prev_version: file.version,
+            next_version: version,
+            path: bytes.path,
+            size: bytes.size,
+            updated_at: created_at,
+            search_text: file_text,
+            search_text_extracted: file_extracted,
+            search_text_truncated: file_truncated,
+            blob_id: bytes.blob_id,
+        },
     )
     .await?;
     note_referencing_blocks(scope, container_id, stored_name).await?;
-    let pruned_bytes = diff_text::prune_old_versions(
+    let pruned_bytes = head::prune_old_versions(
         scope,
         &file.id,
         file.org_id.as_deref(),
@@ -706,40 +709,6 @@ async fn note_referencing_blocks(
         crate::search_outbox::note_blocks(scope, &refs).await?;
     }
     Ok(())
-}
-
-/// Forgets the versions of files whose records go for good, returning per-file version
-/// byte sums (`file_id -> sum(size)`) and decrementing any blob refs in the same tx.
-pub(crate) async fn forget(
-    scope: &mut Scope<'_>,
-    file_ids: &[&str],
-) -> Result<std::collections::HashMap<String, i64>, StoreError> {
-    let org = loose_objects::org_column(scope);
-    let mut by_file = std::collections::HashMap::new();
-    for batch in file_ids.chunks(FORGET_BATCH) {
-        let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id IN (");
-        sql.bind_list(batch.iter().map(|id| Id(id)))
-            .push(") RETURNING file_id, path, size, blob_id");
-        if let Some(column) = org {
-            sql.push([", ", column]);
-        }
-        let mut doomed = Vec::new();
-        let mut blob_refs = Vec::new();
-        for row in scope.fetch_all(sql).await? {
-            let file_id = row.id(0)?;
-            let size = row.int(2)?;
-            *by_file.entry(file_id).or_insert(0) += size;
-            let row_org = org.map(|_| row.id(4)).transpose()?;
-            if let Some(blob_id) = row.opt_id(3)? {
-                blob_refs.push((blob_id, row_org));
-            } else {
-                doomed.push((row.text(1)?, row_org));
-            }
-        }
-        loose_objects::doom(scope, &doomed).await?;
-        crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
-    }
-    Ok(by_file)
 }
 
 /// The SQL condition that the user `users.id` uploaded a file of the board `b`, or

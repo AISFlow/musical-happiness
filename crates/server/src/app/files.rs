@@ -19,7 +19,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
-use super::blob_sink::{BlobCapture, SinkOutcome, StreamingBlobSink};
+use super::blob_sink::{BlobCapture, StreamingBlobSink};
 use super::loose_objects::WrittenPlace;
 use super::plans::StorageReservationGuard;
 use crate::auth::now_millis;
@@ -192,52 +192,7 @@ impl App {
                 }
             }
         }
-        let outcome = sink.finish().await?;
-        self.record_sink_file(outcome, container_id, filename, user_id)
-            .await
-    }
-
-    /// Attaches a finalized [`SinkOutcome`] to `container_id` as a new `files` record.
-    pub(crate) async fn record_sink_file(
-        &self,
-        outcome: SinkOutcome,
-        container_id: &str,
-        filename: &CleanFilename,
-        user_id: &str,
-    ) -> Result<String, AppError> {
-        let extension = stored_extension(filename.as_str());
-        let stored_name = format!("{}{extension}", new_secret());
-        let extraction = extract_captured_upload(outcome.captured).await;
-        let mut record = FileRecord {
-            id: new_id(),
-            container_id: container_id.to_owned(),
-            stored_name: stored_name.clone(),
-            name: filename.as_str().to_owned(),
-            extension,
-            size: outcome.blob.size,
-            path: outcome.blob.path(),
-            created_at: now_millis(),
-            updated_at: None,
-            version: 1,
-            created_by: user_id.to_owned(),
-            search_text: String::new(),
-            search_text_extracted: false,
-            search_text_truncated: false,
-            blob_id: Some(outcome.blob.blob_id.clone()),
-        };
-        apply_text_extraction(&mut record, extraction);
-        if let Err(error) = self.store().record_blob_file(&record, None).await {
-            if let Ok(Some(path)) = self
-                .store()
-                .release_unattached_blob(&outcome.blob.blob_id, outcome.blob.size)
-                .await
-                && let Err(del_err) = self.files().delete(&path).await
-            {
-                tracing::warn!(%del_err, path, "failed to delete released unattached blob");
-            }
-            return Err(error.into());
-        }
-        Ok(stored_name)
+        sink.finish_file(container_id, filename, user_id).await
     }
 
     /// Pre-copies storage objects for `file_ids` from `source_app`'s `source_container_id`

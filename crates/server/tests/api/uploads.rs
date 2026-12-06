@@ -1010,7 +1010,7 @@ pub(crate) fn configure_s3(config: &mut Configuration, bucket: &str) {
         access_key_id: or("FVOCI_S3_TEST_ACCESS_KEY", "any"),
         secret_access_key: or("FVOCI_S3_TEST_SECRET_KEY", "any"),
         bucket: bucket.to_owned(),
-        key_prefix: "upload-tests".to_owned(),
+        key_prefix: format!("upload-tests/{}", fvoci_model::new_id()),
         region: or("FVOCI_S3_TEST_REGION", "us-east-1"),
         endpoint: var("FVOCI_S3_TEST_ENDPOINT"),
         https: var("FVOCI_S3_TEST_SSL") == "true",

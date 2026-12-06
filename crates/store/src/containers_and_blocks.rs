@@ -250,14 +250,8 @@ impl Store {
                 .body_files(NewBodyFiles::Unchecked)
                 .creator(Creator::Nobody);
             create_whole(scope, made, "").await?;
-            for file in files {
-                if !loose_objects::record_written(scope, file).await? {
-                    return Err(StoreError::NotFound(format!(
-                        "mark of the template file {}",
-                        file.path
-                    )));
-                }
-            }
+            loose_objects::stage_written_files(scope, files, "template").await?;
+            loose_objects::commit_written_files(scope, files).await?;
             Ok(Some(removed))
         })
         .await
@@ -380,7 +374,7 @@ pub(crate) async fn create_containers<E>(
     // Taken again now that the new ones are there to be held: what is written of them
     // below finds them held.
     containers::lock_containers(scope, containers.iter().map(|made| made.id.as_str())).await?;
-    record_files(scope, files).await?;
+    loose_objects::stage_written_files(scope, files, "imported").await?;
     match blocks {
         // Parents first, wherever in the list they are: a copied board hands its blocks
         // over oldest first, and a block may be older than the block it is on.
@@ -411,7 +405,9 @@ pub(crate) async fn create_containers<E>(
         .await?;
     }
     insert_schedules(scope, containers, schedules).await?;
-    add_members(scope, containers, creator, members).await
+    let made_members = add_members(scope, containers, creator, members).await?;
+    loose_objects::commit_written_files(scope, files).await?;
+    Ok(made_members)
 }
 
 /// Makes `new`, whose blocks come whole, in the transaction of `scope`, as
@@ -498,18 +494,6 @@ fn map_stream_outcome<T, E>(
             None => Err(StreamCreateError::Store(store_error)),
         },
     }
-}
-
-async fn record_files(scope: &mut Scope<'_>, files: &[FileRecord]) -> Result<(), StoreError> {
-    for file in files {
-        if !loose_objects::record_written(scope, file).await? {
-            return Err(StoreError::NotFound(format!(
-                "mark of the imported file {}",
-                file.path
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Makes members of `containers` as `creator` says, and then of `members` each who is

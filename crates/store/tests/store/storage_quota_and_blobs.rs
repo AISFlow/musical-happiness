@@ -125,7 +125,7 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
             let path = BlobKey::for_id(&blob_id);
             s.mark_writing(&path, expires).await.unwrap();
             b.wait().await;
-            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap)
+            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap, None)
                 .await
                 .unwrap()
         }));
@@ -273,5 +273,63 @@ async fn reap_expired_reservations_returns_bytes_to_org_storage() {
         200
     );
 
+    test.teardown().await;
+}
+
+/// Regression test (P2-3): committing a blob with an attached `files` row whose container
+/// is missing rolls back the entire transaction atomically (no orphan blob row, no settled
+/// quota, reservation remains untouched for release).
+#[tokio::test]
+async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let cap = 100_000_i64;
+    let size = 4_096_i64;
+    let expires = now_millis() + 60_000;
+    let res = store.reserve_storage(size, cap, expires).await.unwrap();
+    let blob_id = new_id();
+    let path = BlobKey::for_id(&blob_id);
+    store.mark_writing(&path, expires).await.unwrap();
+    let missing_file = FileRecord {
+        id: new_id(),
+        container_id: new_id(),
+        stored_name: "missing.bin".to_owned(),
+        name: "missing.bin".to_owned(),
+        extension: ".bin".to_owned(),
+        size,
+        path: path.clone(),
+        created_at: now_millis(),
+        ..FileRecord::default()
+    };
+    let err = store
+        .commit_uploaded_blob(
+            &blob_id,
+            Sha256Digest::from([0xCD; 32]),
+            size,
+            &res.id,
+            cap,
+            Some(fvoci_store::CommitBlobFile {
+                file: &missing_file,
+                delete_upload_id: None,
+            }),
+        )
+        .await
+        .expect_err("missing container must fail commit");
+    assert!(err.is_not_found(), "expected NotFound, got {err:?}");
+    assert_eq!(
+        store.blob_ref_count(&blob_id).await.unwrap(),
+        None,
+        "blob row rolled back with files insert"
+    );
+    let counters = store.org_storage_counters().await.unwrap();
+    assert_eq!(
+        (counters.used_bytes, counters.reserved_bytes),
+        (0, size),
+        "reservation stays untouched until caller releases it"
+    );
+    assert!(
+        store.release_storage_reservation(&res.id).await.unwrap(),
+        "caller can still release the reservation"
+    );
     test.teardown().await;
 }

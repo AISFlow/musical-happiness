@@ -154,7 +154,7 @@ pub use account_erasure::{
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
-pub use blobs::BlobCommitOutcome;
+pub use blobs::{BlobCommitOutcome, CommitBlobFile};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };

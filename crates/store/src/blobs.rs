@@ -7,7 +7,7 @@
 //! doomed in `loose_objects` in the same transaction; callers also delete the object
 //! immediately after commit so storage is reclaimed without waiting for housekeeping.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
@@ -17,6 +17,16 @@ use crate::error::StoreError;
 use crate::files;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
+
+/// Optional `files` row (and completed upload session) committed atomically inside the
+/// same transaction as blob deduplication/insertion and storage-reservation settlement.
+#[derive(Debug, Clone, Copy)]
+pub struct CommitBlobFile<'a> {
+    /// File metadata to record (`path`, `size`, and `blob_id` are set from the committed blob).
+    pub file: &'a FileRecord,
+    /// Optional completed upload session identifier to delete in the same transaction.
+    pub delete_upload_id: Option<&'a str>,
+}
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +207,12 @@ pub(crate) async fn dec_refs_in_tx(
             .entry((blob_id.as_str(), org_id.as_deref()))
             .or_default() += 1;
     }
-    let unique_ids: Vec<&str> = counts.keys().map(|(id, _)| *id).collect();
+    let unique_ids: Vec<&str> = counts
+        .keys()
+        .map(|(id, _)| *id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let mut lock = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id IN (");
     lock.bind_list(unique_ids.iter().map(|id| Id(id)))
         .push(") ORDER BY blob_id")
@@ -299,12 +314,77 @@ pub(crate) async fn adjust_refs_in_tx(
     Ok(true)
 }
 
+/// Completes a staged file batch at the end of a transaction: takes one sorted
+/// `LockRank::Blob` pass, attaches `files.blob_id`, and updates `org_storage.used_bytes`.
+pub(crate) async fn attach_staged_files_in_tx(
+    scope: &mut Scope<'_>,
+    staged: &[FileRecord],
+) -> Result<(), StoreError> {
+    if staged.is_empty() {
+        return Ok(());
+    }
+    let blob_links: Vec<(&str, &str)> = staged
+        .iter()
+        .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
+        .collect();
+    if !blob_links.is_empty() {
+        let blob_ids: Vec<&str> = blob_links.iter().map(|(_, blob_id)| *blob_id).collect();
+        if !inc_refs_in_tx(scope, &blob_ids).await? {
+            return Err(StoreError::not_found("blob"));
+        }
+        for chunk in blob_links.chunks(500) {
+            let mut sql = scope.sql("UPDATE files AS f SET blob_id = v.blob_id FROM (VALUES ");
+            for (index, &(file_id, blob_id)) in chunk.iter().enumerate() {
+                sql.push_bind(if index == 0 { "(" } else { ", (" }, Id(file_id))
+                    .push_bind(", ", Id(blob_id))
+                    .push(")");
+            }
+            sql.push(") AS v (id, blob_id) WHERE f.id = v.id");
+            scope.execute(sql).await?;
+        }
+    }
+    let total_bytes = staged
+        .iter()
+        .map(|file| file.size)
+        .fold(0_i64, i64::saturating_add);
+    storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
+}
+
+/// Inserts the attached `files` row (bound to `blob`) and deletes any completed upload row
+/// inside the caller's settle transaction.
+async fn commit_attached_file_in_tx(
+    scope: &mut Scope<'_>,
+    blob: &BlobRef,
+    attach: Option<CommitBlobFile<'_>>,
+) -> Result<(), StoreError> {
+    let Some(CommitBlobFile {
+        file,
+        delete_upload_id,
+    }) = attach
+    else {
+        return Ok(());
+    };
+    let mut record = file.clone();
+    record.path = blob.path();
+    record.size = blob.size;
+    record.blob_id = Some(blob.blob_id.clone());
+    files::check_new_path(&record.path)?;
+    files::save_file_record(scope, &record).await?;
+    if let Some(upload_id) = delete_upload_id {
+        let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
+        del.bind(Id(upload_id));
+        scope.execute(del).await?;
+    }
+    Ok(())
+}
+
 impl Store {
     /// Checks for an existing blob matching `sha256` in the handle's organization,
-    /// increments its `ref_count` under `FOR UPDATE`, and settles `reservation_id` into
-    /// `used_bytes` in one transaction (short-stream zero-`PutObject` dedup hit).
+    /// increments its `ref_count` under `FOR UPDATE`, records any attached `files` row
+    /// (and deletes its completed upload session), and settles `reservation_id` into
+    /// `used_bytes` in one atomic transaction (short-stream zero-`PutObject` dedup hit).
     ///
-    /// Returns `Ok(None)` on a miss without touching the reservation.
+    /// Returns `Ok(None)` on a miss without touching the reservation or writing any file row.
     ///
     /// # Errors
     ///
@@ -316,11 +396,13 @@ impl Store {
         logical_bytes: i64,
         reservation_id: &str,
         cap: i64,
+        attach: Option<CommitBlobFile<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
             let Some(blob) = find_and_inc_in_tx(scope, sha256).await? else {
                 return Ok(None);
             };
+            commit_attached_file_in_tx(scope, &blob, attach).await?;
             storage_quota::settle_in_tx(scope, reservation_id, logical_bytes, cap).await?;
             Ok(Some(blob))
         })
@@ -328,7 +410,8 @@ impl Store {
     }
 
     /// Atomically deduplicates or inserts `new_blob_id` (already written at
-    /// `blobs/{new_blob_id}`), clears any `writing` loose-object mark, and settles
+    /// `blobs/{new_blob_id}`), clears any `writing` loose-object mark, records any
+    /// attached `files` row (and deletes its completed upload session), and settles
     /// `reservation_id` into `org_storage.used_bytes` in one transaction.
     ///
     /// # Errors
@@ -342,6 +425,7 @@ impl Store {
         size: i64,
         reservation_id: &str,
         cap: i64,
+        attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
             let path = BlobKey::for_id(new_blob_id);
@@ -351,6 +435,7 @@ impl Store {
                 .push_bind(" AND state = ", LooseState::Writing.as_str());
             scope.execute(clear_mark).await?;
             let outcome = dedup_or_insert_in_tx(scope, new_blob_id, sha256, size).await?;
+            commit_attached_file_in_tx(scope, outcome.blob_ref(), attach).await?;
             storage_quota::settle_in_tx(scope, reservation_id, size, cap).await?;
             Ok(outcome)
         })
@@ -361,9 +446,8 @@ impl Store {
     /// `org_storage.used_bytes` in one transaction.
     ///
     /// Used when a caller successfully committed a [`BlobRef`] via `StreamingBlobSink`
-    /// but failed to attach it to a domain row (for example, the target container was
-    /// deleted while the stream finished). Returns `Some(path)` if `ref_count` dropped to
-    /// `0` and the caller should delete `path` from storage after commit.
+    /// without attaching it in the same transaction and later rolled back. Returns
+    /// `Some(path)` if `ref_count` dropped to `0` so the caller can delete `path`.
     ///
     /// # Errors
     ///
@@ -381,32 +465,6 @@ impl Store {
         .await
     }
 
-    /// Inserts a `files` record whose blob reference and `org_storage.used_bytes` have
-    /// already been committed by `StreamingBlobSink::finish`, optionally removing the
-    /// completed TUS upload session in the same transaction.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::InvalidId`], [`StoreError::InvalidPath`],
-    /// [`StoreError::NotFound`], or [`StoreError::Database`].
-    pub async fn record_blob_file(
-        &self,
-        file: &FileRecord,
-        delete_upload_id: Option<&str>,
-    ) -> Result<(), StoreError> {
-        files::check_new_path(&file.path)?;
-        self.transaction(async |scope| {
-            files::save_file_record(scope, file).await?;
-            if let Some(upload_id) = delete_upload_id {
-                let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
-                del.bind(Id(upload_id));
-                scope.execute(del).await?;
-            }
-            Ok(())
-        })
-        .await
-    }
-
     /// Reads the `ref_count` of `blob_id` in the handle's organization, or `None` if gone.
     ///
     /// # Errors
@@ -419,36 +477,5 @@ impl Store {
             scope.first(sql).await
         })
         .await
-    }
-
-    /// Sweeps any `blobs` rows whose `ref_count = 0` across all organizations, deleting
-    /// the rows and dooming their `blobs/{blob_id}` paths in `loose_objects`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] on query failure.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "reaps zero-ref blobs across orgs during housekeeping"
-    )]
-    pub async fn reap_zero_ref_blobs(&self) -> Result<Vec<String>, StoreError> {
-        self.system()
-            .transaction(async |scope| {
-                let sql =
-                    scope.sql("DELETE FROM blobs WHERE ref_count = 0 RETURNING blob_id, org_id");
-                let rows = scope.fetch_all(sql).await?;
-                let mut paths = Vec::with_capacity(rows.len());
-                let mut doomed = Vec::with_capacity(rows.len());
-                for row in &rows {
-                    let blob_id = row.id(0)?;
-                    let org_id = row.id(1)?;
-                    let path = BlobKey::for_id(&blob_id);
-                    doomed.push((path.clone(), Some(org_id)));
-                    paths.push(path);
-                }
-                loose_objects::doom(scope, &doomed).await?;
-                Ok(paths)
-            })
-            .await
     }
 }

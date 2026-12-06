@@ -135,8 +135,8 @@ impl App {
     }
 
     /// Recomputes `org_storage` (`used_bytes`, `reserved_bytes`) from the authoritative
-    /// source tables across all organizations, fixes any drift, exports the drift gauge
-    /// and fix counter metrics, and reaps any zero-refcount `blobs` rows.
+    /// source tables across all organizations, fixes any drift, and exports the drift
+    /// gauge and fix counter metrics.
     ///
     /// # Errors
     ///
@@ -153,10 +153,6 @@ impl App {
                 reserved_drift_bytes = report.reserved_drift_bytes,
                 "fixed org_storage counter drift"
             );
-        }
-        let reaped = self.store().reap_zero_ref_blobs().await?;
-        if !reaped.is_empty() {
-            tracing::info!(reaped = reaped.len(), "reaped zero-refcount blobs");
         }
         Ok(usize::try_from(report.orgs_fixed).unwrap_or(usize::MAX))
     }

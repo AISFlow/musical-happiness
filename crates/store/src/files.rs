@@ -297,6 +297,14 @@ pub(crate) async fn save_file_record(
     scope: &mut Scope<'_>,
     file: &FileRecord,
 ) -> Result<(), StoreError> {
+    save_file_record_with_blob(scope, file, file.blob_id.as_deref()).await
+}
+
+pub(crate) async fn save_file_record_with_blob(
+    scope: &mut Scope<'_>,
+    file: &FileRecord,
+    blob_id: Option<&str>,
+) -> Result<(), StoreError> {
     // A new file is shown by no block until one is written that shows it.
     let mut sql = scope.sql([
         "INSERT INTO files (",
@@ -318,7 +326,7 @@ pub(crate) async fn save_file_record(
         .push_bind(", ", &file.search_text)
         .push_bind(", ", extracted)
         .push_bind(", ", file.search_text_truncated)
-        .push_bind(", ", OptId(file.blob_id.as_deref().unwrap_or_default()))
+        .push_bind(", ", OptId(blob_id.unwrap_or_default()))
         .push_bind(", ", Time(file.created_at))
         .push(")");
     scope

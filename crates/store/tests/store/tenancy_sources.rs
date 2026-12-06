@@ -122,11 +122,10 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 21] = [
+    const ALLOWED: [&str; 20] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
-        "store/src/blobs.rs",
         "store/src/notifications.rs",
         "store/src/notification_triage.rs",
         "store/src/storage_quota.rs",
@@ -684,7 +683,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/notifications.rs", 2),
         ("app/privacy_notice.rs", 2),
         ("app/webhook_drain.rs", 1),
-        ("lib.rs", 7),
+        ("lib.rs", 8),
         ("search/upkeep.rs", 3),
     ];
     let server = Path::new(env!("CARGO_MANIFEST_DIR"))

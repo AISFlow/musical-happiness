@@ -27,7 +27,7 @@ use std::fmt;
 use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
-pub(crate) use capture::{CaptureReader, CaptureSpill, CapturedUpload, TempSpillFile};
+pub(crate) use capture::{CaptureSpill, CapturedUpload, TempSpillFile};
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
     MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
@@ -230,22 +230,32 @@ pub(crate) async fn extract_file_text_async_with_status(
 pub(crate) async fn extract_file_text_from_spill_async(
     spill: TempSpillFile,
 ) -> Result<ExtractedText, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || extract_from_spill_sync(&spill)).await
+    tokio::task::spawn_blocking(move || {
+        extract_from_path_sync(spill.path(), u64::try_from(spill.len()).unwrap_or(u64::MAX))
+    })
+    .await
 }
 
-fn extract_from_spill_sync(spill: &TempSpillFile) -> ExtractedText {
+/// Extracts searchable plain text directly from an already-staged local file on a blocking
+/// worker thread without copying or deleting `path`.
+///
+/// # Errors
+///
+/// Returns `Err` only if the blocking worker task panicked or was cancelled.
+pub(crate) async fn extract_file_text_from_path_async(
+    path: std::path::PathBuf,
+    len: u64,
+) -> Result<ExtractedText, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || extract_from_path_sync(&path, len)).await
+}
+
+fn extract_from_path_sync(path: &std::path::Path, len: u64) -> ExtractedText {
     use std::io::{Read as _, Seek as _, SeekFrom};
 
-    if spill.len() < 4 {
+    if len < 4 {
         return ExtractedText::EMPTY;
     }
-    if spill.len() > MAX_EXTRACT_INPUT_BYTES {
-        return ExtractedText {
-            text: String::new(),
-            truncated: true,
-        };
-    }
-    let Ok(mut file) = std::fs::File::open(spill.path()) else {
+    let Ok(mut file) = std::fs::File::open(path) else {
         return ExtractedText::EMPTY;
     };
     let mut head = [0_u8; MAGIC_PREFIX_LEN];
@@ -256,6 +266,12 @@ fn extract_from_spill_sync(spill: &TempSpillFile) -> ExtractedText {
             Ok(n) => head_len += n,
             Err(_) => return ExtractedText::EMPTY,
         }
+    }
+    if len > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
+        return ExtractedText {
+            text: String::new(),
+            truncated: may_have_extractable_text(&head[..head_len]),
+        };
     }
     if file.seek(SeekFrom::Start(0)).is_err() {
         return ExtractedText::EMPTY;
@@ -269,7 +285,10 @@ fn extract_from_spill_sync(spill: &TempSpillFile) -> ExtractedText {
         return ExtractedText::EMPTY;
     }
     if head_len >= CFB_SIGNATURE.len() && head[..8] == CFB_SIGNATURE {
-        let mut bytes = Vec::with_capacity(spill.len().min(MAX_EXTRACT_INPUT_BYTES));
+        let cap = usize::try_from(len)
+            .unwrap_or(MAX_EXTRACT_INPUT_BYTES)
+            .min(MAX_EXTRACT_INPUT_BYTES);
+        let mut bytes = Vec::with_capacity(cap);
         if file
             .take(u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX))
             .read_to_end(&mut bytes)

@@ -3346,7 +3346,6 @@ CREATE TABLE blobs (
     CONSTRAINT blobs_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
 ) WITH (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
-CREATE INDEX blobs_zero_ref_idx ON blobs (created_at) WHERE ref_count = 0;
 ALTER TABLE blobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE blobs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON blobs USING (

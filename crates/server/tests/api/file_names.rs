@@ -8,7 +8,7 @@ use std::io::Cursor;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use fvoci_model::{Block, BlockPatch, BlockPatchBatch, ContainerVisibility, FileKey};
+use fvoci_model::{BlobKey, Block, BlockPatch, BlockPatchBatch, ContainerVisibility, FileKey};
 use fvoci_server::app::ChangeNotification;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -227,8 +227,8 @@ async fn a_name_comes_back_as_every_system_takes_it() {
     ts.teardown().await;
 }
 
-/// The key a file is stored under is the server's: its organization, its board and a
-/// secret, none of which has anything of the name it was uploaded with.
+/// The key a file is stored under is the server's: a UUID blob key (`blobs/{uuid}`) or
+/// its organization/board/secret key, none of which has anything of the uploaded name.
 #[tokio::test]
 async fn no_key_holds_anything_of_a_name() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -247,24 +247,44 @@ async fn no_key_holds_anything_of_a_name() {
                 "{}",
                 record.stored_name
             );
-            let key = FileKey::parse(&record.path).expect("a key of the server's making");
-            assert_eq!(key.container_id, board_id);
-            assert_eq!(
-                record.path,
-                format!("{}/{board_id}/{}", key.org_id, key.secret)
-            );
-            assert!(
-                record.stored_name.starts_with(key.secret) && key.secret.len() == 43,
-                "the secret and an extension: {}",
-                record.stored_name
-            );
-            assert!(
-                key.secret
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
-                "{}",
-                record.path
-            );
+            if let Some(blob) = BlobKey::parse(&record.path) {
+                assert_eq!(record.path, format!("blobs/{}", blob.blob_id));
+                let stem = record
+                    .stored_name
+                    .strip_suffix(&record.extension)
+                    .unwrap_or(&record.stored_name);
+                assert_eq!(
+                    stem.len(),
+                    43,
+                    "43-char secret stem: {}",
+                    record.stored_name
+                );
+                assert!(
+                    stem.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+                    "{}",
+                    record.stored_name
+                );
+            } else {
+                let key = FileKey::parse(&record.path).expect("a key of the server's making");
+                assert_eq!(key.container_id, board_id);
+                assert_eq!(
+                    record.path,
+                    format!("{}/{board_id}/{}", key.org_id, key.secret)
+                );
+                assert!(
+                    record.stored_name.starts_with(key.secret) && key.secret.len() == 43,
+                    "the secret and an extension: {}",
+                    record.stored_name
+                );
+                assert!(
+                    key.secret
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+                    "{}",
+                    record.path
+                );
+            }
             let name = &record.name;
             let shown: Vec<char> = name
                 .chars()

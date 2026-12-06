@@ -14,12 +14,12 @@ use tokio::fs;
 use crate::app::App;
 use crate::app::container_copies::counted_as;
 use crate::app::doomed::Doomed;
-use crate::app::files::{StoredTextExtraction, extract_captured_upload};
+use crate::app::files::StoredTextExtraction;
 use crate::app::loose_objects::WrittenPlace;
 use crate::app::plans::StorageReservationGuard;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
-use crate::file_text::CaptureReader;
+use crate::file_text::extract_file_text_from_path_async;
 use crate::metrics::{ContainerWork, CourseSource};
 
 /// Stored size and extracted plain text outcome produced by [`StagedFiles::store`].
@@ -119,20 +119,42 @@ impl StagedFiles {
                 )));
             }
         };
-        let mut capture = CaptureReader::new(&mut file, self.app.config().tmp_dir());
-        let written = marked.write(&mut capture).await;
-        remove_unpacked(&unpacked).await;
-        let written = written?;
+        let written = marked.write(&mut file).await;
+        drop(file);
+        let written = match written {
+            Ok(written) => written,
+            Err(error) => {
+                remove_unpacked(&unpacked).await;
+                return Err(error);
+            }
+        };
         let size = written.size();
         self.written.push(written);
         if !self.pre_reserved {
-            if let Some(res) = &mut self.reservation {
-                res.grow(size).await?;
+            let reserved = if let Some(res) = &mut self.reservation {
+                res.grow(size).await
             } else {
-                self.reservation = Some(self.app.reserve_org_storage(size).await?);
+                match self.app.reserve_org_storage(size).await {
+                    Ok(res) => {
+                        self.reservation = Some(res);
+                        Ok(())
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            if let Err(error) = reserved {
+                remove_unpacked(&unpacked).await;
+                return Err(error);
             }
         }
-        let extraction = extract_captured_upload(capture.into_captured()).await;
+        let extraction = match extract_file_text_from_path_async(unpacked.clone(), size).await {
+            Ok(extracted) => StoredTextExtraction::Completed(extracted),
+            Err(error) => {
+                tracing::warn!(%error, "staged import text extraction task failed; leaving unextracted");
+                StoredTextExtraction::TransientFailure
+            }
+        };
+        remove_unpacked(&unpacked).await;
         Ok(StoredStagedFile { size, extraction })
     }
 

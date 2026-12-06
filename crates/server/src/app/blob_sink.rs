@@ -16,16 +16,19 @@ mod finalize;
 use std::path::PathBuf;
 
 use bytes::Bytes;
-use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, new_id};
+use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, CleanFilename, FileRecord, new_id};
+use fvoci_store::CommitBlobFile;
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
 use self::finalize::{abort_reason_for, cleanup_aborted_sink};
 use super::App;
+use super::files::{apply_text_extraction, extract_captured_upload, stored_extension};
 use super::plans::FileLimits;
 use super::upload_limits::LargeUploadSlot;
 use crate::auth::now_millis;
+use crate::auth::secret::new_secret;
 use crate::error::AppError;
 use crate::file_text::{CaptureSpill, CapturedUpload};
 use crate::metrics::UploadAbortReason;
@@ -47,8 +50,6 @@ pub enum BlobCapture {
 pub struct SinkOutcome {
     /// Committed, deduplicated organization blob reference (`blobs/{blob_id}`).
     pub blob: BlobRef,
-    /// Optional disk-spilled document text capture (or `NotCandidate`/`TooLarge`).
-    pub(crate) captured: CapturedUpload,
 }
 
 struct LocalTempStream {
@@ -186,7 +187,7 @@ impl StreamingBlobSink {
             let slice = &chunk[..take_len];
             self.hasher.update(slice);
             if let Some(capture) = &mut self.capture {
-                capture.observe(slice);
+                capture.observe(slice).await;
             }
             if self.buffer.is_empty() && self.buffer.capacity() == 0 {
                 let cap = self
@@ -209,7 +210,7 @@ impl StreamingBlobSink {
     ///
     /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
     pub async fn finish(mut self) -> Result<SinkOutcome, AppError> {
-        let result = self.finish_inner().await;
+        let result = self.finish_inner(None).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;
@@ -217,6 +218,59 @@ impl StreamingBlobSink {
         }
         self.finished = true;
         result
+    }
+
+    /// Finalizes the upload and records its `files` row inside the same atomic database
+    /// transaction as blob deduplication/insertion and quota settlement, eliminating any
+    /// crash or error leak window between blob commit and file attachment.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if `container_id` is gone, `507 storage_full`, or storage/DB errors.
+    pub async fn finish_file(
+        mut self,
+        container_id: &str,
+        filename: &CleanFilename,
+        user_id: &str,
+    ) -> Result<String, AppError> {
+        let captured = match self.capture.take() {
+            Some(spill) => spill.into_captured().await,
+            None => CapturedUpload::NotCandidate,
+        };
+        let extraction = extract_captured_upload(captured).await;
+        let extension = stored_extension(filename.as_str());
+        let stored_name = format!("{}{extension}", new_secret());
+        let mut record = FileRecord {
+            id: new_id(),
+            container_id: container_id.to_owned(),
+            stored_name: stored_name.clone(),
+            name: filename.as_str().to_owned(),
+            extension,
+            size: i64::try_from(self.total_written)
+                .map_err(|_| AppError::internal("upload size overflow"))?,
+            path: self.blob_path.clone(),
+            created_at: now_millis(),
+            updated_at: None,
+            version: 1,
+            created_by: user_id.to_owned(),
+            search_text: String::new(),
+            search_text_extracted: false,
+            search_text_truncated: false,
+            blob_id: None,
+        };
+        apply_text_extraction(&mut record, extraction);
+        let attach = CommitBlobFile {
+            file: &record,
+            delete_upload_id: None,
+        };
+        let result = self.finish_inner(Some(attach)).await;
+        if let Err(error) = result {
+            let reason = abort_reason_for(&error);
+            self.abort_internal(reason).await;
+            return Err(error);
+        }
+        self.finished = true;
+        Ok(stored_name)
     }
 
     /// Explicitly aborts the upload, releasing the reservation and cleaning up parts/files.

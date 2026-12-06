@@ -1,14 +1,12 @@
 //! Constant-memory streaming document capture that spills ZIP/OLE2 candidate uploads to
 //! a bounded temporary file under `tmp_path` instead of buffering up to 32 MiB in RAM.
 
-use std::fs::{self, File};
-use std::io::{self, BufWriter, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
-use std::task::{Context, Poll};
 
 use fvoci_model::new_id;
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::fs::{self, File};
+use tokio::io::{AsyncWriteExt as _, BufWriter};
 
 use super::{MAGIC_PREFIX_LEN, MAX_EXTRACT_INPUT_BYTES, may_have_extractable_text};
 
@@ -44,11 +42,7 @@ impl std::fmt::Debug for TempSpillFile {
 
 impl Drop for TempSpillFile {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_file(&self.path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(%error, path = %self.path.display(), "could not remove text-capture spill file");
-        }
+        remove_on_drop(std::mem::take(&mut self.path));
     }
 }
 
@@ -71,8 +65,9 @@ enum CaptureState {
     TooLarge,
 }
 
-/// Constant-memory byte observer that sniffs the leading magic header and spills candidate
-/// ZIP/OLE2 payloads (`<= MAX_EXTRACT_INPUT_BYTES`) to a temp file under `tmp_dir`.
+/// Constant-memory async byte observer that sniffs the leading magic header and spills
+/// candidate ZIP/OLE2 payloads (`<= MAX_EXTRACT_INPUT_BYTES`) to a temp file under
+/// `tmp_dir` without blocking Tokio worker threads.
 ///
 /// Holds at most 8 KiB in memory regardless of upload size. Any spill file is deleted
 /// immediately if the stream exceeds [`MAX_EXTRACT_INPUT_BYTES`] or if dropped early.
@@ -88,12 +83,7 @@ pub(crate) struct CaptureSpill {
 
 impl CaptureSpill {
     /// Creates a new capture observer targeting `tmp_dir`.
-    ///
-    /// When `declared_len` already exceeds [`MAX_EXTRACT_INPUT_BYTES`], no spill file is
-    /// ever opened; only the leading magic bytes are sniffed to distinguish `TooLarge`
-    /// from `NotCandidate`.
-    pub(crate) fn new(tmp_dir: PathBuf, declared_len: Option<u64>) -> Self {
-        let _ = declared_len;
+    pub(crate) fn new(tmp_dir: PathBuf) -> Self {
         Self {
             tmp_dir,
             head: [0; MAGIC_PREFIX_LEN],
@@ -110,7 +100,7 @@ impl CaptureSpill {
     pub(crate) fn with_declared_len(tmp_dir: PathBuf, declared_len: Option<u64>) -> Self {
         let over_limit = declared_len
             .is_some_and(|n| n > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX));
-        let mut spill = Self::new(tmp_dir, declared_len);
+        let mut spill = Self::new(tmp_dir);
         if over_limit {
             // Still sniff the first 8 bytes so non-document large files report NotCandidate
             // (not truncated), while oversized ZIP/OLE2 skip spilling immediately.
@@ -119,8 +109,8 @@ impl CaptureSpill {
         spill
     }
 
-    /// Feeds the next streamed chunk into the sniffer / bounded disk spill.
-    pub(crate) fn observe(&mut self, mut chunk: &[u8]) {
+    /// Feeds the next streamed chunk into the sniffer / bounded async disk spill.
+    pub(crate) async fn observe(&mut self, mut chunk: &[u8]) {
         if matches!(
             self.state,
             CaptureState::NotCandidate | CaptureState::TooLarge
@@ -146,20 +136,20 @@ impl CaptureSpill {
                 self.state = CaptureState::TooLarge;
                 return;
             }
-            if !self.open_spill_and_write_head() {
+            if !self.open_spill_and_write_head().await {
                 return;
             }
         }
         if self.state == CaptureState::Spilling && !chunk.is_empty() {
             if self.written.saturating_add(chunk.len()) > MAX_EXTRACT_INPUT_BYTES {
-                self.discard_spill();
+                self.discard_spill_async().await;
                 self.state = CaptureState::TooLarge;
                 return;
             }
             if let Some(writer) = self.writer.as_mut() {
-                if let Err(error) = writer.write_all(chunk) {
+                if let Err(error) = writer.write_all(chunk).await {
                     tracing::warn!(%error, "text-capture spill write failed; skipping extraction");
-                    self.discard_spill();
+                    self.discard_spill_async().await;
                     self.state = CaptureState::NotCandidate;
                 } else {
                     self.written += chunk.len();
@@ -169,31 +159,12 @@ impl CaptureSpill {
     }
 
     /// Flushes and consumes the observer, returning the captured file (if any).
-    pub(crate) fn into_captured(mut self) -> CapturedUpload {
+    pub(crate) async fn into_captured(mut self) -> CapturedUpload {
         match self.state {
-            CaptureState::Spilling => {
-                if let Some(mut writer) = self.writer.take()
-                    && let Err(error) = writer.flush()
-                {
-                    tracing::warn!(%error, "text-capture spill flush failed; skipping extraction");
-                    self.discard_spill();
-                    return CapturedUpload::NotCandidate;
-                }
-                match self.spill_path.take() {
-                    Some(path) if self.written > 0 => CapturedUpload::Spilled(TempSpillFile {
-                        path,
-                        len: self.written,
-                    }),
-                    Some(path) => {
-                        remove_quietly(&path);
-                        CapturedUpload::NotCandidate
-                    }
-                    None => CapturedUpload::NotCandidate,
-                }
-            }
+            CaptureState::Spilling => self.finish_spilled().await,
             CaptureState::Peeking if may_have_extractable_text(&self.head[..self.head_len]) => {
-                if self.open_spill_and_write_head() {
-                    self.into_captured()
+                if self.open_spill_and_write_head().await {
+                    self.finish_spilled().await
                 } else {
                     CapturedUpload::NotCandidate
                 }
@@ -203,19 +174,41 @@ impl CaptureSpill {
         }
     }
 
-    fn open_spill_and_write_head(&mut self) -> bool {
-        let head = self.head;
-        self.open_spill_and_write_slice(&head[..self.head_len])
+    async fn finish_spilled(&mut self) -> CapturedUpload {
+        if let Some(mut writer) = self.writer.take()
+            && let Err(error) = writer.flush().await
+        {
+            tracing::warn!(%error, "text-capture spill flush failed; skipping extraction");
+            self.discard_spill_async().await;
+            return CapturedUpload::NotCandidate;
+        }
+        match self.spill_path.take() {
+            Some(path) if self.written > 0 => CapturedUpload::Spilled(TempSpillFile {
+                path,
+                len: self.written,
+            }),
+            Some(path) => {
+                remove_quietly_async(&path).await;
+                CapturedUpload::NotCandidate
+            }
+            None => CapturedUpload::NotCandidate,
+        }
     }
 
-    fn open_spill_and_write_slice(&mut self, initial: &[u8]) -> bool {
-        if let Err(error) = fs::create_dir_all(&self.tmp_dir) {
+    async fn open_spill_and_write_head(&mut self) -> bool {
+        let head = self.head;
+        let len = self.head_len;
+        self.open_spill_and_write_slice(&head[..len]).await
+    }
+
+    async fn open_spill_and_write_slice(&mut self, initial: &[u8]) -> bool {
+        if let Err(error) = fs::create_dir_all(&self.tmp_dir).await {
             tracing::warn!(%error, dir = %self.tmp_dir.display(), "cannot create text-capture tmp_dir");
             self.state = CaptureState::NotCandidate;
             return false;
         }
         let path = self.tmp_dir.join(format!("capture-{}", new_id()));
-        let file = match File::create(&path) {
+        let file = match File::create(&path).await {
             Ok(file) => file,
             Err(error) => {
                 tracing::warn!(%error, path = %path.display(), "cannot create text-capture spill file");
@@ -224,10 +217,10 @@ impl CaptureSpill {
             }
         };
         let mut writer = BufWriter::with_capacity(SPILL_BUF_BYTES, file);
-        if let Err(error) = writer.write_all(initial) {
+        if let Err(error) = writer.write_all(initial).await {
             tracing::warn!(%error, path = %path.display(), "cannot write text-capture header");
             drop(writer);
-            remove_quietly(&path);
+            remove_quietly_async(&path).await;
             self.state = CaptureState::NotCandidate;
             return false;
         }
@@ -238,10 +231,10 @@ impl CaptureSpill {
         true
     }
 
-    fn discard_spill(&mut self) {
+    async fn discard_spill_async(&mut self) {
         self.writer = None;
         if let Some(path) = self.spill_path.take() {
-            remove_quietly(&path);
+            remove_quietly_async(&path).await;
         }
         self.written = 0;
     }
@@ -249,53 +242,33 @@ impl CaptureSpill {
 
 impl Drop for CaptureSpill {
     fn drop(&mut self) {
-        self.discard_spill();
+        self.writer = None;
+        if let Some(path) = self.spill_path.take() {
+            remove_on_drop(path);
+        }
+        self.written = 0;
     }
 }
 
-fn remove_quietly(path: &Path) {
-    if let Err(error) = fs::remove_file(path)
+async fn remove_quietly_async(path: &Path) {
+    if let Err(error) = fs::remove_file(path).await
         && error.kind() != io::ErrorKind::NotFound
     {
         tracing::warn!(%error, path = %path.display(), "could not delete text-capture spill file");
     }
 }
 
-/// [`AsyncRead`] tee wrapper backed by [`CaptureSpill`] for streaming readers.
-pub(crate) struct CaptureReader<'a> {
-    inner: &'a mut (dyn AsyncRead + Send + Unpin),
-    spill: CaptureSpill,
-}
-
-impl<'a> CaptureReader<'a> {
-    /// Wraps `inner` without allocating until a candidate document header is observed.
-    pub(crate) fn new(inner: &'a mut (dyn AsyncRead + Send + Unpin), tmp_dir: PathBuf) -> Self {
-        Self {
-            inner,
-            spill: CaptureSpill::new(tmp_dir, None),
-        }
+fn remove_on_drop(path: PathBuf) {
+    if path.as_os_str().is_empty() {
+        return;
     }
-
-    /// Consumes the reader and returns the captured spill outcome.
-    pub(crate) fn into_captured(self) -> CapturedUpload {
-        self.spill.into_captured()
-    }
-}
-
-impl AsyncRead for CaptureReader<'_> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        let before = buf.filled().len();
-        let poll = Pin::new(&mut *self.inner).poll_read(cx, buf);
-        if let Poll::Ready(Ok(())) = &poll {
-            let filled = buf.filled();
-            if filled.len() > before {
-                self.spill.observe(&filled[before..]);
-            }
-        }
-        poll
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(async move {
+            remove_quietly_async(&path).await;
+        });
+    } else if let Err(error) = std::fs::remove_file(&path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %path.display(), "could not delete text-capture spill file");
     }
 }

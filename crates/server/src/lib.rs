@@ -725,6 +725,10 @@ fn start_trash_purge(app: &App) -> RecurringTask {
             let collected = collect_unreferenced_files(&app).await;
             // After both: what they doomed is removed in the same run.
             let removed = remove_doomed_objects(&app).await;
+            #[expect(clippy::disallowed_methods, reason = "hourly storage reconciliation")]
+            if let Err(error) = app.housekeeping().reconcile_org_storage().await {
+                tracing::error!(%error, "unable to reconcile org_storage counters");
+            }
             app.metrics()
                 .job_ran(Job::PurgeTrash, purged.and(collected).and(removed));
         }
@@ -749,9 +753,6 @@ async fn clean_up_uploads(app: &App) {
             JobOutcome::Failed
         }
     };
-    if let Err(error) = app.reconcile_org_storage().await {
-        tracing::error!(%error, "unable to reconcile org_storage counters");
-    }
     app.metrics().job_ran(Job::CleanUpUploads, outcome);
 }
 
