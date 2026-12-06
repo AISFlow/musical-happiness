@@ -48,7 +48,7 @@ EOF
 chmod +x "$WORK/bin/gh"
 
 RUST='"rust-postgres","rust-postgres-versions"'
-WEB='"web-check","web-e2e","web-e2e-apple","web-storybook","web-unit"'
+WEB='"web-check","web-e2e","web-e2e-apple","web-unit"'
 BUILD='"web-build","web-e2e","web-e2e-apple","web-e2e-live"'
 # Artifacts as GitHub lists them: of a run (11) of this repository's branch, of a fork's
 # run (12), expired (13), of a run (14) whose later attempt failed, missing repo ids (16),
@@ -168,7 +168,7 @@ expect_plan "the workflow skips nothing" "" EVENT=pull_request
 repo review-settings
 merge_change .coderabbit.yaml=x
 expect_plan "the review bot's settings alone skip every job but the check" \
-  '"rust-postgres","rust-postgres-versions","web-build","web-check","web-e2e","web-e2e-apple","web-e2e-live","web-storybook","web-unit"' \
+  '"rust-postgres","rust-postgres-versions","web-build","web-check","web-e2e","web-e2e-apple","web-e2e-live","web-unit"' \
   EVENT=pull_request
 
 repo review-settings-and-web
@@ -458,13 +458,13 @@ expect_verdict "the store's tests on PostgreSQL 17 or 19 failing fails ci-done" 
 expect_verdict "the store's tests on PostgreSQL 17 and 19 skipped without the plan fail ci-done" 1 \
   "$(full_needs '["rust-postgres"]' rust-postgres=skipped rust-postgres-versions=skipped)"
 expect_verdict "every web job skipped by a Rust-only plan" 0 \
-  "$(full_needs "[$WEB]" web-check=skipped web-unit=skipped web-storybook=skipped \
+  "$(full_needs "[$WEB]" web-check=skipped web-unit=skipped \
     web-e2e=skipped web-e2e-apple=skipped)"
 expect_verdict "the unit tests failing in one time zone fail ci-done" 1 \
   "$(full_needs '[]' web-unit=failure)"
-expect_verdict "the stories skipped without the plan fail ci-done" 1 \
+expect_verdict "the web check and stories skipped without the plan fail ci-done" 1 \
   "$(full_needs "[$RUST]" rust-postgres=skipped rust-postgres-versions=skipped \
-    web-storybook=skipped)"
+    web-check=skipped)"
 expect_verdict "one group of the live servers failing fails ci-done" 1 \
   "$(full_needs '[]' web-e2e-live=failure)"
 

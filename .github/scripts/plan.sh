@@ -59,7 +59,7 @@ skip_by_files() {
   if ! $any; then return 0; fi
   if ! $job_reads; then skip+=(web-build web-e2e-live); fi
   if $web_only; then skip+=(rust-postgres rust-postgres-versions); fi
-  if $rust_only; then skip+=(web-check web-unit web-storybook web-e2e web-e2e-apple); fi
+  if $rust_only; then skip+=(web-check web-unit web-e2e web-e2e-apple); fi
 }
 
 # Whether a pull request's run of .github/workflows/ci.yml on a branch of this repository
