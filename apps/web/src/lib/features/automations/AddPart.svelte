@@ -29,7 +29,7 @@
 </script>
 
 <div class="flex min-w-0 flex-wrap items-end gap-2">
-  <div class="min-w-0 flex-1 basis-40">
+  <div class="min-w-0 flex-1 basis-56">
     <Choice
       {label}
       value={kind ?? ''}
