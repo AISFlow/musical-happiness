@@ -194,25 +194,25 @@ pub(crate) async fn is_open(scope: &mut Scope<'_>, id: &str) -> Result<bool, Sto
     scope.exists(sql).await
 }
 
-/// Pushes, as a value, whether a message of `mail`'s kind for the same link was queued
-/// after it: of its account for a change of address, else to its address (a
-/// registration's). That one's link stands: the attempt at `mail` makes none.
-pub(crate) fn push_newer_queued(sql: &mut Sql, mail: &ClaimedMail) {
+/// Pushes, after the link's own columns in the `SET` of a renewal for `mail`, that the
+/// link is `mail`'s: `token_mail_id` and `token_mail_queued_at`, the message that made
+/// it and when it was queued.
+pub(crate) fn push_link_maker(sql: &mut Sql, mail: &ClaimedMail) {
+    sql.push_bind(", token_mail_id = ", Id(&mail.id))
+        .push_bind(", token_mail_queued_at = ", Time(mail.created_at));
+}
+
+/// Pushes, into the `WHERE` of a renewal for `mail`, that no message queued after it
+/// made the link: that one's link stands, and an older message's attempt, a retry or
+/// one let go of and claimed again, makes none. The condition is on the row the
+/// renewal writes, so one that waited for a newer renewal's commit reads it again.
+pub(crate) fn push_no_newer_maker(sql: &mut Sql, mail: &ClaimedMail) {
     sql.push_bind(
-        "EXISTS (SELECT 1 FROM mail_outbox AS n WHERE n.kind = ",
-        mail.kind.as_str(),
-    );
-    match mail.user_id.as_deref() {
-        Some(user_id) if mail.kind == MailKind::EmailChange => {
-            sql.push_bind(" AND n.user_id = ", Id(user_id))
-        }
-        _ => sql
-            .push_bind(" AND lower(n.recipient) = lower(", mail.recipient.as_str())
-            .push(")"),
-    };
-    sql.push_bind(" AND (n.created_at, n.id) > (", Time(mail.created_at))
-        .push_bind(", ", Id(&mail.id))
-        .push("))");
+        " AND (token_mail_id IS NULL OR (token_mail_queued_at, token_mail_id) <= (",
+        Time(mail.created_at),
+    )
+    .push_bind(", ", Id(&mail.id))
+    .push("))");
 }
 
 /// Withdraws the messages of `user_id` that make a link anew at each attempt under what

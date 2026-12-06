@@ -6,7 +6,8 @@ use fvoci_model::{MailKind, OrgRole, User, new_id};
 use fvoci_store::{Erasing, ErasureEnd, ErasureStart, MailPayload, NewMail};
 
 use crate::common;
-use crate::mail_outbox::{NOW, outbox, queue};
+use crate::lock_gate::Gate;
+use crate::mail_outbox::{NOW, claim_of, outbox, queue};
 use crate::signups::signup;
 
 /// A message that cannot be queued takes its cause with it: the registration it was to
@@ -222,5 +223,75 @@ async fn an_erased_account_takes_the_messages_to_its_address_with_it() {
         ErasureEnd::Erased
     );
     assert_eq!(outbox(&test).await, ["bob@example.test waits 0"]);
+    test.teardown().await;
+}
+
+/// A link stands against the attempts of older messages: an older message's attempt
+/// makes its link while no newer one has made one (each asking is mailed), and none
+/// once a newer one has, though it waited for that renewal's commit. The newer one's
+/// own retry renews its link.
+#[tokio::test]
+async fn an_older_message_makes_no_link_over_a_newer_ones() {
+    let test = common::setup().await;
+    let mut pending = signup("pia", "pia@example.test", NOW);
+    test.create_signup(&mut pending, None, NOW, None, None)
+        .await
+        .expect("a registration");
+    let confirmation = async |at| {
+        let id = queue(
+            &test,
+            MailKind::EmailVerification,
+            "pia@example.test",
+            None,
+            at,
+        )
+        .await;
+        claim_of(&test, &id, at).await.expect("claimed")
+    };
+    let older = confirmation(NOW).await;
+    let newer = confirmation(NOW + 1).await;
+    assert_eq!(
+        test.renew_signup_link_for(&older, &pending.id, "older", NOW)
+            .await
+            .expect("renewed")
+            .as_deref(),
+        Some("pia"),
+        "the newer message has made no link"
+    );
+    // The newer message's renewal, not yet committed as the older one's comes again.
+    let mut gate = Gate::holding(
+        &test,
+        &format!(
+            "UPDATE signups SET token_hash = 'newer', token_expires_at = expires_at, \
+             token_mail_id = m.id, token_mail_queued_at = m.created_at \
+             FROM mail_outbox AS m WHERE signups.id = '{}' AND m.id = '{}'",
+            pending.id, newer.id
+        ),
+    )
+    .await;
+    let store = gate.second_store(&test).await;
+    let signup_id = pending.id.clone();
+    let again = tokio::spawn(async move {
+        store
+            .renew_signup_link_for(&older, &signup_id, "older again", NOW)
+            .await
+    });
+    gate.stopped(&again).await;
+    gate.commit().await;
+    let renewed = again.await.expect("the renewal ends").expect("read");
+    assert_eq!(renewed, None, "the newer message's link stands");
+    assert!(
+        test.signup_link_stands(&pending.id, "newer", NOW)
+            .await
+            .expect("read")
+    );
+    assert_eq!(
+        test.renew_signup_link_for(&newer, &pending.id, "newer again", NOW)
+            .await
+            .expect("renewed")
+            .as_deref(),
+        Some("pia"),
+        "a message renews its own link"
+    );
     test.teardown().await;
 }

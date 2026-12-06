@@ -1285,10 +1285,16 @@ CREATE TABLE email_changes (
     new_email text NOT NULL,
     token_hash text,
     token_expires_at timestamptz,
+    -- The message whose attempt made the link, and when it was queued: an older
+    -- message's attempt makes none over it (`mail_outbox::push_no_newer_maker`).
+    token_mail_id uuid,
+    token_mail_queued_at timestamptz,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     CONSTRAINT email_changes_pkey PRIMARY KEY (user_id),
     CONSTRAINT email_changes_check CHECK ((token_hash IS NULL) = (token_expires_at IS NULL)),
+    CONSTRAINT email_changes_check1
+        CHECK ((token_mail_id IS NULL) = (token_mail_queued_at IS NULL)),
     CONSTRAINT email_changes_user_id_fkey
         FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
 );
@@ -1932,10 +1938,6 @@ CREATE INDEX mail_outbox_user_id_idx ON mail_outbox (user_id) WHERE user_id IS N
 CREATE UNIQUE INDEX mail_outbox_notice_key ON mail_outbox (user_id, notice_year)
     WHERE outcome IS NULL AND notice_year IS NOT NULL;
 CREATE INDEX mail_outbox_org_id_idx ON mail_outbox (org_id) WHERE org_id IS NOT NULL;
--- The messages to an address, in any letter case: those an erased account takes with
--- it, and a newer confirmation of a registration's link, whose link a stale retry of
--- an older one leaves standing.
-CREATE INDEX mail_outbox_recipient_idx ON mail_outbox (lower(recipient));
 CREATE TRIGGER mail_outbox_outcome_is_kept
     BEFORE UPDATE ON mail_outbox
     FOR EACH ROW EXECUTE FUNCTION mail_outbox_outcome_is_kept();
@@ -1983,6 +1985,10 @@ CREATE TABLE signups (
     invitation_org_id uuid,
     token_hash text,
     token_expires_at timestamptz,
+    -- The message whose attempt made the link, and when it was queued: an older
+    -- message's attempt makes none over it (`mail_outbox::push_no_newer_maker`).
+    token_mail_id uuid,
+    token_mail_queued_at timestamptz,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     browser_hash text,
@@ -1994,6 +2000,7 @@ CREATE TABLE signups (
     CONSTRAINT signups_check CHECK ((organization_name IS NULL) <> (invitation_id IS NULL)),
     CONSTRAINT signups_check1 CHECK ((invitation_id IS NULL) = (invitation_org_id IS NULL)),
     CONSTRAINT signups_check2 CHECK ((token_hash IS NULL) = (token_expires_at IS NULL)),
+    CONSTRAINT signups_check3 CHECK ((token_mail_id IS NULL) = (token_mail_queued_at IS NULL)),
     CONSTRAINT signups_invitation_org_fkey
         FOREIGN KEY (invitation_org_id, invitation_id) REFERENCES invitations (org_id, id)
         ON DELETE CASCADE
