@@ -15,9 +15,18 @@ import type { ContainerKind } from '../logic/wire.ts';
 import type { SearchKind } from './content-search.ts';
 import type { Paging } from './trash-reads.ts';
 
-/** What a notification tells of, including personal due-review, due-day, course meeting, and container-add notifications. */
+/**
+ * What a notification tells of, including personal due-review, due-day, course meeting,
+ * and container-add notifications, and an organization's forms reaching the month's
+ * answers of its plan (`form_quota_reached`, to its administrators).
+ */
 export type NotificationKind =
-  NotifySettingKind | 'due_today' | 'review_due' | 'meeting_upcoming' | 'added_to_container';
+  | NotifySettingKind
+  | 'due_today'
+  | 'review_due'
+  | 'meeting_upcoming'
+  | 'added_to_container'
+  | 'form_quota_reached';
 
 /** What a notification is about, for a reader who reads it now. */
 export interface NotificationSubject {

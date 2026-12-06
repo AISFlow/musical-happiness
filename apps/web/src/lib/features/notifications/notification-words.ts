@@ -53,6 +53,8 @@ export function notificationText(
       return m.notifications_due_today({ title });
     case 'added_to_container':
       return m.notifications_added_to_container({ who, title });
+    case 'form_quota_reached':
+      return m.notifications_form_quota_reached({ title });
   }
 }
 
