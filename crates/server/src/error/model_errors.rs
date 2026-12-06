@@ -18,7 +18,9 @@ impl From<BlockError> for AppError {
             | BlockError::FileBlockInComment
             | BlockError::BoardViewNotAllowed
             | BlockError::BodyTooLarge => Self::bad_request(error).with_field("body"),
-            BlockError::NulInTitle => Self::bad_request(error).with_field("title"),
+            BlockError::NulInTitle | BlockError::AttachmentTitleNotAName => {
+                Self::bad_request(error).with_field("title")
+            }
             BlockError::InvalidCardField { .. }
             | BlockError::InvalidViewField { .. }
             | BlockError::InvalidPageField { .. }

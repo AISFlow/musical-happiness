@@ -1420,6 +1420,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "unicode-properties",
+ "unicode-segmentation",
  "utoipa",
  "utoipa-axum",
  "uuid",

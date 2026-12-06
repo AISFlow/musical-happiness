@@ -3,29 +3,13 @@
  * server takes a large one, and a file read through its board or wiki only.
  */
 import type { FileDetails } from '../../editor/files.ts';
+import { cleanFilename } from '../../save.ts';
 import type { UploadedFile, UploadOptions } from '../backend.ts';
 
 import { memberRole } from './container-access.ts';
 import { fail } from './refuse.ts';
 import { LIMITS } from './shapes.ts';
 import type { StoredFile, World } from './world.ts';
-
-/**
- * Whether a name is one the server takes for a file: at most 255
- * characters, without U+0000, and with a last segment, parted by `/` or
- * `\`, that is neither blank nor `.` or `..`. Blank is what the server
- * calls so (Unicode's `White_Space`, which is not quite what `trim` takes).
- */
-function fitsAFile(name: string): boolean {
-  const last = name.split(/[/\\]/).at(-1) ?? '';
-  return (
-    Array.from(name).length <= 255 &&
-    !name.includes('\0') &&
-    !/^\p{White_Space}*$/u.test(last) &&
-    last !== '.' &&
-    last !== '..'
-  );
-}
 
 /**
  * Stores `file` with the board or wiki `containerId` as its reader's upload,
@@ -40,8 +24,10 @@ export async function storeUpload(
   options: UploadOptions,
   enter: (signal?: AbortSignal) => Promise<void>,
 ): Promise<UploadedFile> {
-  const normalizedName = file.name.normalize('NFC');
-  if (!fitsAFile(normalizedName)) fail(400, 'the name is none of a file');
+  // The name the server keeps (`CleanFilename::parse`).
+  const fitted = cleanFilename(file.name);
+  if (!('name' in fitted)) fail(400, `the name is none of a file: ${fitted.unfit}`);
+  const { name } = fitted;
   if (file.size > LIMITS.fileBytes) {
     fail(413, 'the file is too large', { limit: LIMITS.fileBytes, reason: 'file_too_large' });
   }
@@ -56,8 +42,7 @@ export async function storeUpload(
   const stored = {
     fileId: world.newId(),
     containerId,
-    // What the server keeps of a name: what follows its last `/`, normalized to NFC.
-    name: normalizedName.slice(normalizedName.lastIndexOf('/') + 1),
+    name,
     size: file.size,
     contentType: file.type || 'application/octet-stream',
     blob: file as Blob,

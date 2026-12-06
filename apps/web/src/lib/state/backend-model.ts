@@ -211,6 +211,7 @@ export interface DownloadedFile {
 
 export interface UploadedFile {
   fileId: string;
+  /** The name the server keeps the file under (`UploadedFile.name`), which an attachment of it is called by. */
   name: string;
   size: number;
   contentType: string;

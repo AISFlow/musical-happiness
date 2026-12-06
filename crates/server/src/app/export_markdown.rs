@@ -32,7 +32,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use self::board_csv::{CellNames, board_csv, related_cards};
 use self::layout::{FILES_FOLDER, Placed, layout};
-use self::names::{Folder, front_matter, name_of};
+use self::names::{Folder, file_name_of, front_matter, name_of};
 use super::App;
 use super::body_markdown::{ExportPlaces, Exported, MarkdownReader, relative};
 use super::export::{ArchiveWriter, ExportedArchive, is_stored_name, utc};
@@ -284,22 +284,11 @@ fn file_places(
         if !is_stored_name(&stored) || !seen.insert(stored.clone()) {
             continue;
         }
-        let normalized_name: String = uploaded
-            .get(stored.as_str())
-            .copied()
-            .unwrap_or(stored.as_str())
-            .nfc()
-            .collect();
-        let name = normalized_name.as_str();
-        let (stem, extension) = match name.rsplit_once('.') {
-            Some((stem, extension)) if !stem.is_empty() => {
-                (stem, format!(".{}", name_of(extension, "bin")))
-            }
-            _ => (name, String::new()),
-        };
+        let name = uploaded.get(stored.as_str()).copied();
+        let (stem, extension) = file_name_of(name.unwrap_or(stored.as_str()));
         let mut path = root.to_vec();
         path.push(FILES_FOLDER.to_owned());
-        path.push(folder.take(&name_of(stem, "file"), &extension));
+        path.push(folder.take(&stem, extension));
         files.push((stored, path));
     }
     files

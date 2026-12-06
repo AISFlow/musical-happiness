@@ -4,12 +4,14 @@
 
 use std::borrow::Cow;
 use std::io::{self, Read, Seek, SeekFrom, Write as _};
+use std::ops::{Deref, DerefMut};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use bytes::Bytes;
 
+use super::zip_name::{EntryName, EntryPath, Unmarked, entry_name as decoded_name};
 use super::{MAX_ENTRIES, MAX_JSONL_BYTES, MAX_VERSION_BYTES};
 use crate::error::{AppError, Reason};
 
@@ -31,8 +33,41 @@ const MAX_EOCD_TAIL_BYTES: u64 = 22 + 65_535 + 20;
 /// How much of an archive is read at a time to count its central headers.
 pub(super) const SCAN_CHUNK_BYTES: usize = 1024 * 1024;
 
-/// The archive as it is read while it is imported. Cloning it copies no content.
-pub(super) type Archive = zip::ZipArchive<SharedFile>;
+/// The archive as it is read while it is imported, with how the names that bit 11 does
+/// not mark are read, decided once for all of them ([`Unmarked`]). Cloning it copies no
+/// content.
+#[derive(Debug, Clone)]
+pub(super) struct Archive {
+    zip: zip::ZipArchive<SharedFile>,
+    unmarked: Unmarked,
+}
+
+impl Archive {
+    /// `zip`, whose names are read as its names say ([`Unmarked::of`]).
+    pub(super) fn new(zip: zip::ZipArchive<SharedFile>) -> Self {
+        let unmarked = Unmarked::of(zip.file_names_raw());
+        Self { zip, unmarked }
+    }
+
+    /// How the names that bit 11 does not mark are read.
+    pub(super) fn unmarked(&self) -> Unmarked {
+        self.unmarked
+    }
+}
+
+impl Deref for Archive {
+    type Target = zip::ZipArchive<SharedFile>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.zip
+    }
+}
+
+impl DerefMut for Archive {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.zip
+    }
+}
 
 /// A file read at positions of its own: each clone has its own position over the one
 /// open file, so that the archive can be cloned into each task that reads an entry.
@@ -133,7 +168,9 @@ pub(super) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
         }
         check_declared_eocd_entries(&mut file, len, headers, MAX_ENTRIES)?;
         file.position = 0;
-        zip::ZipArchive::new(file).map_err(|error| zip_error(&error))
+        zip::ZipArchive::new(file)
+            .map(Archive::new)
+            .map_err(|error| zip_error(&error))
     })
     .await
     .map_err(|error| AppError::internal(format_args!("archive task failed: {error}")))?
@@ -290,13 +327,25 @@ pub(super) fn entry_limit(dir: &str, filename: &str, largest_file: u64) -> u64 {
 }
 
 /// Returns the cleaned directory and the base file name of an archive entry, without
-/// reading its content.
+/// reading its content: its name read as every archive's is ([`decoded_name`]).
 pub(super) fn entry_name(zip: &Archive, index: usize) -> Result<(String, String), AppError> {
-    let name = zip
-        .name_for_index(index)
-        .ok_or_else(|| AppError::bad_request("invalid archive entry"))?
-        .map_err(|_| AppError::bad_request("invalid archive entry name"))?;
-    Ok(split_entry_name(&name))
+    Ok(split_entry_name(&read_name(zip, index)?.path))
+}
+
+/// The path of an archive entry, `{dir}/{filename}` of [`entry_name`], with the name it was
+/// written with: what a refusal names it by.
+pub(super) fn entry_path(zip: &Archive, index: usize) -> Result<EntryPath, AppError> {
+    let name = read_name(zip, index)?;
+    let (dir, filename) = split_entry_name(&name.path);
+    Ok(EntryPath::default().join(format!("{dir}/{filename}"), &name))
+}
+
+fn read_name(zip: &Archive, index: usize) -> Result<EntryName, AppError> {
+    let entry = zip
+        .by_index_data(index)
+        .map_err(|_| AppError::bad_request("invalid archive entry"))?;
+    decoded_name(entry.name_raw(), entry.flags().as_u16(), zip.unmarked)
+        .map_err(|_| AppError::bad_request("invalid archive entry name"))
 }
 
 /// Reads the content of an archive entry, at most `limit` bytes of it. Decompression is

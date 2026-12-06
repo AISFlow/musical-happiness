@@ -177,7 +177,12 @@ async fn versioned_card(th: &TestServer, board_id: &str, owner: &str, leaver: &s
 async fn versioned_file(th: &TestServer, board_id: &str, owner: &str, leaver: &str) {
     let upload = async |by: &str| {
         th.app
-            .save_file_by(&mut &b"some bytes"[..], board_id, "paper.txt", by)
+            .save_file_by(
+                &mut &b"some bytes"[..],
+                board_id,
+                &"paper.txt".parse().expect("a name"),
+                by,
+            )
             .await
             .expect("a file is stored")
     };
