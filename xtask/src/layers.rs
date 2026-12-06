@@ -72,6 +72,12 @@ impl Layer {
 ///   dictionary compiled in, and only it names `lindera` and `icu_properties`. It
 ///   reads the dictionary once, then names no file, socket, process, thread or clock;
 ///   the store and the logic name it once they do, outside a write's transaction.
+/// * **`pdf_text`** is the text of a PDF page by page. It reads a PDF only in a child
+///   process it starts and holds to limits, and names of the rest only what its entry
+///   lists: the process, its pipes and the clock, no file, socket or database. The
+///   server's `main` runs the child; the logic is to ask it for text.
+/// * **`pdf_reader`** is `pdf_oxide`, which reads PDFs. Only `pdf_text` may name it,
+///   so that no other code reads a PDF in its own process.
 ///
 /// A module of the server that is not listed under another layer is HTTP: the one that
 /// may do least with the data.
@@ -101,7 +107,8 @@ pub(crate) const LAYERS: &[Layer] = &[
             "reqwest::StatusCode",
             "reqwest::Version",
         ],
-        may_use: &["logic", "metrics", "model"],
+        // `pdf_text`: `main` runs the child of the PDF reader before anything else.
+        may_use: &["logic", "metrics", "model", "pdf_text"],
         handles: &[],
         unlayered: None,
     },
@@ -197,6 +204,81 @@ pub(crate) const LAYERS: &[Layer] = &[
         ]),
     },
     Layer {
+        name: "pdf_text",
+        owns: &["fvoci_pdf_text"],
+        may_use: &["pdf_reader"],
+        handles: &[],
+        // The parent starts the child and speaks to it through pipes under a clock; the
+        // child reads its standard input, writes its standard output and sets its own
+        // limits (`libc`, `rustix`). Neither opens a file or a socket. The parent names
+        // the server's own executable, which it starts as the child, holds how many
+        // children run at once (a semaphore, the host's cores and memory), and starts
+        // them on a thread of its own, on a runtime of one thread. The child confines
+        // itself by the ids of its process and its parent, Landlock and a filter of
+        // system calls. The acts the tests' probe tries on files and sockets are in the
+        // tests' executable, not here.
+        unlayered: Some(&[
+            "std::env::args_os",
+            "std::env::current_exe",
+            "std::ffi::OsString",
+            "std::fmt",
+            "std::io",
+            "std::num::NonZeroU32",
+            "std::num::NonZeroU64",
+            "std::num::NonZeroUsize",
+            "std::os::unix::process::ExitStatusExt",
+            "std::os::unix::process::parent_id",
+            "std::panic::resume_unwind",
+            "std::path::Path",
+            "std::path::PathBuf",
+            "std::process::ExitStatus",
+            "std::process::id",
+            "std::process::Stdio",
+            "std::str::Chars",
+            "std::str::from_utf8",
+            "std::sync::Arc",
+            "std::sync::atomic",
+            "std::sync::mpsc::sync_channel",
+            "std::thread::Builder",
+            "std::thread::available_parallelism",
+            "std::time::Duration",
+            "landlock",
+            "libc",
+            "rustix::process::Resource",
+            "rustix::process::Rlimit",
+            "rustix::process::Signal::Kill",
+            "rustix::process::getrlimit",
+            "rustix::process::parent_process_death_signal",
+            "rustix::process::set_parent_process_death_signal",
+            "rustix::process::setrlimit",
+            "rustix::system::sysinfo",
+            "rustix::thread::set_no_new_privs",
+            "seccompiler::apply_filter",
+            "seccompiler::sock_filter",
+            "thiserror",
+            "tokio::io",
+            "tokio::process",
+            "tokio::runtime::Builder",
+            "tokio::runtime::Handle",
+            "tokio::sync::OwnedSemaphorePermit",
+            "tokio::sync::Semaphore",
+            "tokio::sync::oneshot",
+            "tokio::task::JoinHandle",
+            "tokio::try_join",
+            "tokio::time::timeout",
+            "tracing",
+            "unicode_normalization",
+        ]),
+    },
+    Layer {
+        name: "pdf_reader",
+        owns: &["pdf_oxide"],
+        may_use: &[],
+        handles: &[],
+        // No code of the workspace is in it: the crate is named, not read.
+        unlayered: Some(&[]),
+    },
+    Layer {
         name: "metrics",
         owns: &["fvoci_server::metrics", "prometheus"],
         may_use: &[],
@@ -250,6 +332,7 @@ pub(crate) const CRATES: &[(&str, &str)] = &[
     ("fvoci_webdav", "crates/webdav/src"),
     ("fvoci_model", "crates/model/src"),
     ("fvoci_analyzer", "crates/analyzer/src"),
+    ("fvoci_pdf_text", "crates/pdf-text/src"),
 ];
 
 /// The crates the code of [`CRATES`] depends on that are in no layer: any layer may
@@ -270,12 +353,15 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "jiff",
     "libc",
     "jsonwebtoken",
+    "landlock",
     "md_5",
     "object_store",
     "percent_encoding",
     "quick_xml",
     "reqwest",
+    "rustix",
     "rustls_webpki",
+    "seccompiler",
     "serde",
     "serde_json",
     "sha2",
@@ -650,18 +736,58 @@ fn undecided_dependencies(root: &Path) -> Result<Vec<String>> {
     Ok(problems)
 }
 
-/// The names under `[dependencies]` of a manifest, as paths write them (`tower_http`).
+/// The names of a manifest's dependencies, as paths write them (`tower_http`): those
+/// under `[dependencies]` and under `[target.'cfg(…)'.dependencies]`, and each with a
+/// table of its own (`[dependencies.tokio]`). Those of the tests and the build are not.
 fn dependencies(manifest: &str) -> Vec<String> {
-    manifest
-        .lines()
-        .map(str::trim)
-        .skip_while(|line| *line != "[dependencies]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| line.split(['=', '.', ' ']).next())
+    let mut names = Vec::new();
+    let mut listing = false;
+    for line in manifest.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            let table = Table::of(header.trim_end_matches(']').trim());
+            listing = table == Table::Dependencies;
+            if let Table::Dependency(name) = table {
+                names.push(name);
+            }
+        } else if listing && line.starts_with(|first: char| first.is_ascii_alphanumeric()) {
+            // A dependency's line, not a comment or a line of a list it spreads over.
+            names.extend(line.split(['=', '.', ' ']).next());
+        }
+    }
+    names
+        .into_iter()
         .map(|name| name.replace('-', "_"))
         .collect()
+}
+
+/// A table of a manifest, as [`dependencies`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Table<'manifest> {
+    /// The crate's dependencies, for every platform or one.
+    Dependencies,
+    /// One of them, with a table of its own.
+    Dependency(&'manifest str),
+    /// Anything else, those of the tests and the build among them.
+    Other,
+}
+
+impl<'manifest> Table<'manifest> {
+    /// The table whose header is `header`, without its brackets.
+    fn of(header: &'manifest str) -> Self {
+        let table = match header.strip_prefix("target.") {
+            // A platform's `cfg(…)`, then `.dependencies` and perhaps a dependency's name.
+            Some(platform) => match platform.find(".dependencies") {
+                Some(at) => &platform[at + 1..],
+                None => return Self::Other,
+            },
+            None => header,
+        };
+        match table.strip_prefix("dependencies") {
+            Some("") => Self::Dependencies,
+            Some(name) => name.strip_prefix('.').map_or(Self::Other, Self::Dependency),
+            None => Self::Other,
+        }
+    }
 }
 
 /// The layer whose handle `name` is, if `from` may not name that layer.
