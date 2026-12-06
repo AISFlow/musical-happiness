@@ -1105,24 +1105,31 @@ async fn a_webhook_endpoint_is_its_organizations_administrators_alone() {
         .value();
     let event = test["id"].as_str().expect("the test event").to_owned();
     let unknown = new_id();
+    let ask = async |client: &Client, (method, path, body): (Method, String, Value)| {
+        let request = client.request(method, &path);
+        let request = if body.is_null() {
+            request
+        } else {
+            request.json(&body)
+        };
+        Client::send(request).await
+    };
 
-    // The member who does not administer the organization.
+    // The member who does not administer the organization is told what they are told
+    // of an organization that is not there.
     for which in [&endpoint, &unknown] {
-        for (method, path, body) in webhook_requests(&org, which) {
-            let request = th.client2.request(method.clone(), &path);
-            let request = if body.is_null() {
-                request
-            } else {
-                request.json(&body)
-            };
-            let answer = Client::send(request).await;
+        let nowhere = webhook_requests(&new_id(), which);
+        for (asked, of_nothing) in webhook_requests(&org, which).into_iter().zip(nowhere) {
+            let what = format!("{} {}", asked.0, asked.1);
+            let answer = ask(&th.client2, asked).await;
             assert_eq!(
                 answer.status,
                 StatusCode::NOT_FOUND,
-                "{method} {path}: {}",
+                "{what}: {}",
                 answer.text()
             );
-            assert_eq!(answer.error_message(), "organization not found");
+            let answer_of_nothing = ask(&th.client2, of_nothing).await;
+            assert_eq!(answer.problem(), answer_of_nothing.problem(), "{what}");
         }
     }
     th.client2
@@ -1155,12 +1162,24 @@ async fn a_webhook_endpoint_is_its_organizations_administrators_alone() {
         .get(&format!("/org/{their_org}/webhooks"))
         .await
         .check_ok();
-    let asked = th
-        .client
-        .get(&format!("/org/{their_org}/webhooks/{endpoint}"))
-        .await;
-    asked.check_not_found();
-    assert_eq!(asked.error_message(), "webhook endpoint not found");
+    // Every route of an endpoint of one organization asked under another tells what it
+    // tells of an endpoint that is not there.
+    let nowhere = webhook_requests(&their_org, &unknown);
+    for (asked, of_nothing) in webhook_requests(&their_org, &endpoint)
+        .into_iter()
+        .zip(nowhere)
+    {
+        let what = format!("{} {}", asked.0, asked.1);
+        let answer = ask(&th.client, asked).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{what}: {}",
+            answer.text()
+        );
+        let answer_of_nothing = ask(&th.client, of_nothing).await;
+        assert_eq!(answer.problem(), answer_of_nothing.problem(), "{what}");
+    }
     th.teardown().await;
 }
 
