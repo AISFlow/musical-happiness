@@ -107,6 +107,10 @@ quick-xml = { version = "0.41", default-features = false }
 object_store = { version = "0.14", default-features = false, features = ["aws"] }
 rcgen = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["form", "json", "multipart", "rustls"] }
+# The system calls of the PDF reader's child and of what holds it, safe: its limits, the
+# memory of the host (fvoci-pdf-text). The version in the tree already (procfs).
+# License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
+rustix = { version = "0.38.44", default-features = false, features = ["std", "system"] }
 # The key of SNS's signing certificates, read by the X.509 parser rustls uses already.
 # License: ISC.
 rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }

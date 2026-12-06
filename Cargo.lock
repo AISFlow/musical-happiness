@@ -1337,6 +1337,7 @@ dependencies = [
  "fvoci-pdf-text",
  "libc",
  "pdf_oxide",
+ "rustix",
  "thiserror",
  "tokio",
  "tracing",

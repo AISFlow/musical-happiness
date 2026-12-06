@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use fvoci_pdf_text::{ChildCommand, Limits};
+use fvoci_pdf_text::{ChildCommand, Extractor, Limits};
 
 /// A PDF of one page that says `text` in Helvetica.
 fn one_page(text: &str) -> Vec<u8> {
@@ -44,13 +44,10 @@ fn one_page(text: &str) -> Vec<u8> {
 #[tokio::test]
 async fn the_servers_executable_reads_the_text_of_a_pdf() {
     let command = ChildCommand::of_executable(PathBuf::from(env!("CARGO_BIN_EXE_fvoci-server")));
-    let extraction = fvoci_pdf_text::extract(
-        &command,
-        &Limits::default(),
-        &one_page("read by the server"),
-    )
-    .await
-    .expect("the server's executable is the child");
+    let extraction = Extractor::new(command, Limits::default())
+        .extract(&one_page("read by the server"))
+        .await
+        .expect("the server's executable is the child");
     let pages: Vec<(u32, &str)> = extraction
         .pages()
         .iter()

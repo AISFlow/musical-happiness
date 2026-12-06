@@ -2,17 +2,18 @@
 //!
 //! A PDF from a tenant is untrusted: a deflate bomb, an object graph nested past any
 //! stack, a cycle of references or a font that inflates can exhaust or end whatever
-//! reads it. This crate never reads a PDF in the caller's process. [`extract`] starts a
-//! child (the server's own executable, [`ChildCommand::this_executable`]), hands it the
-//! bytes on its standard input and reads its answer from its standard output up to a
-//! bound. The child sets its own limits of address space and CPU time before it reads
+//! reads it. This crate never reads a PDF in the caller's process. An [`Extractor`],
+//! built once, starts a child for each PDF (the server's own executable,
+//! [`ChildCommand::this_executable`]), no more children at once than it holds, hands it
+//! the bytes on its standard input and reads its answer from its standard output up
+//! to a bound. The child sets its own limits of address space and CPU time before it reads
 //! a byte of the PDF, and the parent kills it when the wall clock runs out
 //! ([`Limits`]). Whatever the child does, dies, hangs, writes garbage or writes too
 //! much, comes back as an [`ExtractError`], never as a panic of the caller; the pages a
 //! child wrote before it died or ran out of time come back, marked by how the reading
 //! ended ([`Truncation::Killed`], [`Truncation::TimedOut`]).
 //!
-//! The crate holds both ends of the protocol: [`extract`] in the parent, and
+//! The crate holds both ends of the protocol: [`Extractor`] in the parent, and
 //! [`run_if_child`] in the child, which the executable calls first thing in `main`.
 //! The PDF library is named in one private module of the child's, so that nothing in
 //! the parent can call it in its own process.
@@ -35,6 +36,7 @@ compile_error!("fvoci-pdf-text starts its child with the process limits of Unix"
 
 mod child;
 mod error;
+mod extractor;
 mod limits;
 mod page;
 mod parent;
@@ -43,6 +45,7 @@ mod wire;
 
 pub use child::{ChildError, run_if_child};
 pub use error::{Death, ExtractError, ProtocolError};
+pub use extractor::Extractor;
 pub use limits::Limits;
 pub use page::{Extraction, PageNumber, PageText, Truncation};
-pub use parent::{ChildCommand, extract};
+pub use parent::ChildCommand;

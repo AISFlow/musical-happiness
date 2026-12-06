@@ -19,12 +19,13 @@ doc = false
 [dependencies]
 pdf_oxide.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "process", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "process", "sync", "time"] }
 tracing.workspace = true
 unicode-normalization.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [features]
 # The child executable of this crate's tests.

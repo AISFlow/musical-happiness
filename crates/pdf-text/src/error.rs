@@ -2,12 +2,12 @@
 
 use std::fmt;
 use std::io;
-use std::num::NonZeroU64;
+use std::num::{NonZeroU64, NonZeroUsize};
 use std::time::Duration;
 
 use thiserror::Error;
 
-/// Why [`crate::extract`] gave no text.
+/// Why [`crate::Extractor::extract`] gave no text.
 #[derive(Debug, Error)]
 pub enum ExtractError {
     /// The PDF is encrypted with a password other than the empty one.
@@ -43,6 +43,14 @@ pub enum ExtractError {
     /// The child wrote what the protocol does not allow; it was killed.
     #[error("the reader broke the protocol: {0}")]
     Protocol(ProtocolError),
+    /// Every child of the [`crate::Extractor`] was reading, and the call could not wait
+    /// for one: too many were waiting, or none ended within the wall time. No child was
+    /// started; the PDF may be read later.
+    #[error("the reader is busy: {max_children} children are reading")]
+    Busy {
+        /// The most children of the extractor at once.
+        max_children: NonZeroUsize,
+    },
 }
 
 impl ExtractError {
@@ -59,6 +67,7 @@ impl ExtractError {
             Self::NoTextLayer => "no_text_layer",
             Self::Unavailable(_) => "unavailable",
             Self::Protocol(_) => "protocol",
+            Self::Busy { .. } => "busy",
         }
     }
 }

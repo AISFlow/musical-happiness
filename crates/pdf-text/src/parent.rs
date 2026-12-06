@@ -55,21 +55,8 @@ impl ChildCommand {
     }
 }
 
-/// Reads the text of `pdf`, page by page, in a child that `command` starts, within
-/// `limits`. Dropping the future kills the child.
-///
-/// # Errors
-///
-/// Says why there is no text: the PDF ([`ExtractError::Encrypted`],
-/// [`ExtractError::Malformed`], [`ExtractError::NoTextLayer`]), a limit
-/// ([`ExtractError::TooLarge`], [`ExtractError::TimedOut`], [`ExtractError::Killed`]),
-/// the machine ([`ExtractError::Unavailable`]) or the child
-/// ([`ExtractError::Protocol`]).
-pub async fn extract(
-    command: &ChildCommand,
-    limits: &Limits,
-    pdf: &[u8],
-) -> Result<Extraction, ExtractError> {
+/// Refuses a PDF larger than [`Limits::input_bytes`], before any child is started.
+pub(crate) fn check_size(limits: &Limits, pdf: &[u8]) -> Result<(), ExtractError> {
     let bytes = u64::try_from(pdf.len()).unwrap_or(u64::MAX);
     if bytes > limits.input_bytes.get() {
         return Err(ExtractError::TooLarge {
@@ -77,6 +64,18 @@ pub async fn extract(
             limit: limits.input_bytes,
         });
     }
+    Ok(())
+}
+
+/// Reads the text of `pdf`, page by page, in a child that `command` starts, within
+/// `limits`; [`crate::Extractor`] has checked its size and holds the right to start the
+/// child. Dropping the future kills the child.
+pub(crate) async fn read(
+    command: &ChildCommand,
+    limits: &Limits,
+    pdf: &[u8],
+) -> Result<Extraction, ExtractError> {
+    let bytes = u64::try_from(pdf.len()).unwrap_or(u64::MAX);
     let mut child = Command::new(&command.program)
         .args(&command.args)
         .env_clear()

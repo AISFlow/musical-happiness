@@ -4,7 +4,7 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 
-use fvoci_pdf_text::{ChildCommand, ExtractError, Limits, Truncation};
+use fvoci_pdf_text::{ChildCommand, ExtractError, Extractor, Limits, Truncation};
 
 use crate::fixtures::{document, korean_line, line};
 use crate::{extract, extract_within, texts};
@@ -165,14 +165,16 @@ async fn a_pdf_over_the_input_limit_starts_no_child() {
     };
     // A child that cannot be started would say so: the limit answers before.
     let nowhere = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-pdf-text"));
-    let error = fvoci_pdf_text::extract(&nowhere, &small, &pdf)
+    let error = Extractor::new(nowhere.clone(), small)
+        .extract(&pdf)
         .await
         .expect_err("over the limit");
     assert!(
         matches!(error, ExtractError::TooLarge { bytes, .. } if Ok(bytes) == u64::try_from(pdf.len())),
         "{error:?}"
     );
-    let error = fvoci_pdf_text::extract(&nowhere, &Limits::default(), &pdf)
+    let error = Extractor::new(nowhere, Limits::default())
+        .extract(&pdf)
         .await
         .expect_err("no child");
     assert!(matches!(error, ExtractError::Unavailable(_)), "{error:?}");

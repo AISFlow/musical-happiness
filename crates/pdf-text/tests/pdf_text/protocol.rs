@@ -6,12 +6,14 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{ChildCommand, Death, ExtractError, Limits, ProtocolError, Truncation};
+use fvoci_pdf_text::{
+    ChildCommand, Death, ExtractError, Extractor, Limits, ProtocolError, Truncation,
+};
 
 use crate::fixtures::{document, line};
 
 /// A child that runs `script` in the shell.
-fn shell(script: &str) -> ChildCommand {
+pub(crate) fn shell(script: &str) -> ChildCommand {
     ChildCommand {
         program: PathBuf::from("/bin/sh"),
         args: vec![OsString::from("-c"), OsString::from(script)],
@@ -21,7 +23,8 @@ fn shell(script: &str) -> ChildCommand {
 /// What the parent makes of the child `script`, within `limits`.
 async fn misbehave(script: &str, limits: &Limits) -> ExtractError {
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
-    fvoci_pdf_text::extract(&shell(script), limits, &pdf)
+    Extractor::new(shell(script), *limits)
+        .extract(&pdf)
         .await
         .expect_err("a child that misbehaves gives no text")
 }
@@ -60,7 +63,8 @@ async fn the_pages_a_child_wrote_before_it_died_come_back() {
         format!("{}; kill -XCPU $$", page_one_then("")),
         format!("{}; kill -XCPU $$", page_one_then("P\\002\\000")),
     ] {
-        let extraction = fvoci_pdf_text::extract(&shell(&script), &Limits::default(), &pdf)
+        let extraction = Extractor::new(shell(&script), Limits::default())
+            .extract(&pdf)
             .await
             .expect("page 1");
         let pages: Vec<(u32, &str)> = extraction
@@ -93,7 +97,8 @@ async fn the_pages_a_child_wrote_before_the_wall_time_come_back() {
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
     let script = format!("{}; exec sleep 30", page_one_then(""));
     let started = Instant::now();
-    let extraction = fvoci_pdf_text::extract(&shell(&script), &limits, &pdf)
+    let extraction = Extractor::new(shell(&script), limits)
+        .extract(&pdf)
         .await
         .expect("page 1");
     assert!(
@@ -182,7 +187,8 @@ async fn a_child_that_writes_too_much_and_reads_nothing_is_cut_off_at_once() {
     let pdf = vec![b'%'; 8 << 20];
     let started = Instant::now();
     let script = "head -c 1000000 /dev/zero; exec sleep 30";
-    let error = fvoci_pdf_text::extract(&shell(script), &limits, &pdf)
+    let error = Extractor::new(shell(script), limits)
+        .extract(&pdf)
         .await
         .expect_err("too much");
     assert!(
@@ -200,7 +206,8 @@ async fn a_child_that_writes_too_much_and_reads_nothing_is_cut_off_at_once() {
 async fn a_child_that_cannot_be_started_is_unavailable() {
     let command = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-server"));
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
-    let error = fvoci_pdf_text::extract(&command, &Limits::default(), &pdf)
+    let error = Extractor::new(command, Limits::default())
+        .extract(&pdf)
         .await
         .expect_err("no child");
     assert!(matches!(error, ExtractError::Unavailable(_)), "{error:?}");

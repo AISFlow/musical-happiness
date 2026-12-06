@@ -211,7 +211,8 @@ pub(crate) const LAYERS: &[Layer] = &[
         // The parent starts the child and speaks to it through pipes under a clock; the
         // child reads its standard input, writes its standard output and sets its own
         // limits (`libc`). Neither opens a file or a socket. The parent names the
-        // server's own executable, which it starts as the child.
+        // server's own executable, which it starts as the child, and holds how many
+        // children run at once (a semaphore, the host's cores and memory).
         unlayered: Some(&[
             "std::env::args_os",
             "std::env::current_exe",
@@ -220,6 +221,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::io",
             "std::num::NonZeroU32",
             "std::num::NonZeroU64",
+            "std::num::NonZeroUsize",
             "std::os::unix::process::ExitStatusExt",
             "std::path::Path",
             "std::path::PathBuf",
@@ -227,11 +229,15 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::process::Stdio",
             "std::str::Chars",
             "std::str::from_utf8",
+            "std::sync::atomic",
+            "std::thread::available_parallelism",
             "std::time::Duration",
             "libc",
             "thiserror",
             "tokio::io",
             "tokio::process",
+            "tokio::sync::Semaphore",
+            "tokio::sync::SemaphorePermit",
             "tokio::try_join",
             "tokio::time::timeout",
             "tracing",

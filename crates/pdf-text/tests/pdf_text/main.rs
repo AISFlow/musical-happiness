@@ -1,6 +1,7 @@
 //! The crate as the server uses it: a real child, PDFs made in the tests (hostile ones
 //! among them), and children that misbehave on purpose.
 
+mod concurrency;
 mod fixtures;
 mod hostile;
 mod protocol;
@@ -8,7 +9,7 @@ mod reading;
 
 use std::path::PathBuf;
 
-use fvoci_pdf_text::{ChildCommand, ExtractError, Extraction, Limits};
+use fvoci_pdf_text::{ChildCommand, ExtractError, Extraction, Extractor, Limits};
 
 /// The child of this crate's tests.
 fn child() -> ChildCommand {
@@ -17,7 +18,7 @@ fn child() -> ChildCommand {
 
 /// The text of `pdf` read by the tests' child within `limits`.
 async fn extract_within(limits: &Limits, pdf: &[u8]) -> Result<Extraction, ExtractError> {
-    fvoci_pdf_text::extract(&child(), limits, pdf).await
+    Extractor::new(child(), *limits).extract(pdf).await
 }
 
 /// The text of `pdf` read by the tests' child within the default limits.
