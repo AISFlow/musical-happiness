@@ -404,8 +404,8 @@ impl Store {
     /// with the same due date, records `(org_id, user_id, block_id, local_due_date,
     /// reminder_kind)` in `due_reminder_sent`, and inserts one in-app notification
     /// (`due_soon` for `D-1`, `due_today` for due day), and queues `mail`, the reminder's
-    /// message, if one is given. Returns `false` if already sent, if the user disabled
-    /// `notify_due`, or if eligibility changed concurrently: nothing is written then.
+    /// message, if one is given. Returns whether the plan held that (`over_quota`), or
+    /// `None` if already sent, `notify_due` is off or eligibility changed: no write then.
     ///
     /// # Errors
     ///
@@ -418,21 +418,21 @@ impl Store {
         now: i64,
         most_of_a_person: i64,
         mail: Option<NewMail<'_>>,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<bool>, StoreError> {
         self.transaction(async |scope| {
             let mut pref_sql = scope.sql("SELECT notify_due FROM user_settings WHERE user_id = ");
             pref_sql.bind(Id(&candidate.user_id));
             if let Some(row) = scope.fetch_optional(pref_sql).await?
                 && !row.bool(0)?
             {
-                return Ok(false);
+                return Ok(None);
             }
 
             if card_still_eligible(scope, candidate, ReminderWay::InApp)
                 .await?
                 .is_none()
             {
-                return Ok(false);
+                return Ok(None);
             }
 
             let claimed = claim_due_reminder_in_tx(
@@ -449,7 +449,7 @@ impl Store {
             )
             .await?;
             if !claimed {
-                return Ok(false);
+                return Ok(None);
             }
 
             let notif_id = new_id();
@@ -472,10 +472,10 @@ impl Store {
                 .push(", 1, '[]', '[]', NULL)");
             scope.execute(insert).await?;
             keep_newest(scope, &candidate.user_id, most_of_a_person).await?;
-            if let Some(mail) = mail {
-                mail_outbox::insert_mail(scope, &mail).await?;
-            }
-            Ok(true)
+            Ok(Some(match mail {
+                Some(mail) => mail_outbox::insert_mail(scope, &mail).await?,
+                None => false,
+            }))
         })
         .await
     }

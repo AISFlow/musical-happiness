@@ -644,3 +644,61 @@ async fn reminders_made_before_take_none_of_the_hours_mail() {
     th.teardown().await;
     smtp.stop().await;
 }
+
+/// A reminder whose message the organization's plan holds (`over_quota`) is counted so
+/// and gives its assignee's hour back: held all the hour, the plan raised, the next
+/// reminder is mailed.
+#[tokio::test]
+async fn a_reminder_the_plan_holds_gives_the_hour_back() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .metrics_at("127.0.0.1:0")
+        .configure(crate::plans::on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    crate::plans::set_plan(&th, "workspace_mail_per_month", "0").await;
+    let me = th.client.me().await;
+    let noon_utc: i64 = 1_789_041_600_000;
+    let due_day = "2026-09-10";
+    let board = create_reminder_board(&th.client, ROOT_WS, "open", "Held Board").await;
+    // As many as an assignee is mailed in an hour.
+    for n in 0..60 {
+        let title = format!("Held {n}");
+        create_assigned_card(&th.client, ROOT_WS, &board, &title, &me.id, due_day, "todo").await;
+    }
+    assert_eq!(
+        th.app.notify_due_reminders(noon_utc).await.expect("sweep"),
+        60
+    );
+    let held = th
+        .app
+        .store()
+        .texts_unchecked("SELECT count(*)::text FROM mail_outbox WHERE outcome = 'over_quota'")
+        .await
+        .expect("the outbox is read");
+    assert_eq!(held, ["60"], "the plan holds every one");
+    let labels = [("kind", "due_reminder"), ("outcome", "over_quota")];
+    let counted = crate::metrics::scrape(&th).await;
+    let counted = crate::metrics::sample(&counted, "fvoci_mail_outcomes_total", &labels);
+    assert_eq!(counted, Some(60.0), "each is counted as held");
+
+    crate::plans::set_plan(&th, "workspace_mail_per_month", "1000").await;
+    create_assigned_card(
+        &th.client, ROOT_WS, &board, "Mailed", &me.id, due_day, "todo",
+    )
+    .await;
+    assert_eq!(
+        th.app
+            .notify_due_reminders(noon_utc + 60_000)
+            .await
+            .expect("sweep"),
+        1
+    );
+    let mailed = smtp.received(1).await;
+    assert_eq!(mailed[0].recipient, "user1@sample.com");
+    th.teardown().await;
+    smtp.stop().await;
+}
