@@ -67,7 +67,7 @@ impl Account {
             .api(
                 "POST",
                 "/api/v1/login",
-                Some(&json!({"username": USERNAME, "password": password})),
+                Some(&json!({"email": EMAIL, "password": password})),
             )?
             .expect_success("the login")?;
         let workspaces = browser
@@ -500,7 +500,7 @@ fn require_sso(rig: &Rig<'_>, sso: &Browser) -> Result<()> {
         .api(
             "POST",
             "/api/v1/login",
-            Some(&json!({"username": USERNAME, "password": account.password})),
+            Some(&json!({"email": EMAIL, "password": account.password})),
         )?
         .expect_success("a new login with the password")?;
     fresh

@@ -27,6 +27,7 @@ pub const DEFAULT_MAX_REQUEST_BYTES: u64 = 12 * 1024 * 1024;
 
 pub mod ai;
 mod check;
+mod client_log;
 pub mod collab;
 mod defaults;
 mod environment;
@@ -49,6 +50,7 @@ mod upload_limits;
 pub mod webhooks;
 pub mod wiki;
 
+pub use client_log::ClientLog;
 use environment::{ENV_KEYS, EnvKind, env_value};
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
@@ -281,6 +283,10 @@ pub struct Configuration {
     /// address the proxy names in `X-Forwarded-For`; that header is believed from
     /// nobody else. Empty if clients reach the server directly.
     pub trusted_proxies: Vec<String>,
+    /// How the request log shows a client's address: `full` (the address), `hmac` (an
+    /// HMAC of it under a key derived from `secret_key`, which it needs) or `off`
+    /// (nothing of it). The limits that count by address count by the address itself.
+    pub log_client_address: String,
     /// How many failed logins in a row an address has for free at one account before it
     /// is made to wait.
     pub login_pair_free_failures: u32,

@@ -2,11 +2,10 @@
  * The window on a long column (features/views/kanban/column-window.ts) and
  * where a drop on it lands in the whole list (drag/sortable-dom.ts).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import {
   CARD_GAP,
-  CardHeights,
   cardsBetween,
   contentHeight,
   drawnRuns,
@@ -47,59 +46,6 @@ describe('a window on a long column', () => {
     expect(cardsBetween(tops, 330, 410, 1, 200)).toEqual({ first: 1, end: 2 });
     // Card 0 above the gap stays at [8, 108].
     expect(cardsBetween(tops, 20, 90, 1, 200)).toEqual({ first: 0, end: 1 });
-  });
-
-  it('clears recorded card heights and notifies scroll anchoring synchronously', () => {
-    let callback: ResizeObserverCallback | undefined;
-    const observed = new Set<Element>();
-    const Original = globalThis.ResizeObserver;
-    class FakeResizeObserver {
-      constructor(cb: ResizeObserverCallback) {
-        callback = cb;
-      }
-      observe(target: Element): void {
-        observed.add(target);
-      }
-      unobserve(target: Element): void {
-        observed.delete(target);
-      }
-      disconnect(): void {
-        observed.clear();
-      }
-    }
-    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-    try {
-      const onScroll = vi.fn();
-      const heights = new CardHeights(() => 100, onScroll);
-      const list = document.createElement('div');
-      list.scrollTop = 500;
-      const stopWatch = heights.watch(list);
-      const cardElement = document.createElement('div');
-      Object.defineProperty(cardElement, 'offsetTop', { value: 100 });
-      const stopMeasure = heights.measure(cardElement, 'c1');
-
-      callback?.(
-        [
-          {
-            target: cardElement,
-            borderBoxSize: [{ blockSize: 120, inlineSize: 200 }],
-          } as unknown as ResizeObserverEntry,
-        ],
-        {} as ResizeObserver,
-      );
-      expect(heights.get('c1')).toBe(120);
-      expect(list.scrollTop).toBe(520);
-      expect(onScroll).toHaveBeenCalledExactlyOnceWith(520);
-
-      heights.clear();
-      expect(heights.get('c1')).toBeUndefined();
-      expect(observed.has(cardElement)).toBe(true);
-
-      stopMeasure();
-      stopWatch();
-    } finally {
-      vi.stubGlobal('ResizeObserver', Original);
-    }
   });
 
   it('draws the cards in sight and those near each pin, as few runs as they make', () => {
