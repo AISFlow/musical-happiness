@@ -80,9 +80,14 @@ pub(super) struct Mailer {
     invitation_address_per_hour: u32,
     /// Recovery messages per email address and hour, up to `mail_reset_per_account_hour`.
     reset_quota: Arc<quota::HourlyQuota>,
-    /// Messages that confirm an address (a registration's, or the new one of an
-    /// account), per address and hour, up to the same number.
+    /// Messages that confirm an address (a registration's first link, or the new one of
+    /// an account), per address and hour, up to the same number.
     verification_quota: Arc<quota::HourlyQuota>,
+    /// Resends of a registration's confirmation link, per address and hour, up to the
+    /// same number: kept apart from `verification_quota` so the k-th resend takes the
+    /// same count-and-turn decision whether or not a registration waits, and anonymous
+    /// resends never block a first confirmation.
+    verification_resend_quota: Arc<quota::HourlyQuota>,
     /// Askings for a link that confirms an account's change of its address, per account
     /// and hour, up to the same number: every asking counts, whether or not a link is
     /// mailed for it; a link that is counts at its address too (`verification_quota`).
@@ -153,7 +158,16 @@ impl Mailer {
         };
         let sealing = match secret {
             Some(secret) => secret.derived(SEALING_PURPOSE),
-            None => SecretKey::random(),
+            None => {
+                if outbound.is_some() {
+                    tracing::warn!(
+                        "mail is enabled without FVOCI_SECRET_KEY: sealed messages in \
+                         mail_outbox (member invitations and email-change revert notices) \
+                         will become unreadable and given up after a restart"
+                    );
+                }
+                SecretKey::random()
+            }
         };
         Self::with_outbound(settings, outbound, metrics, sealing)
     }
@@ -190,6 +204,7 @@ impl Mailer {
             invitation_address_per_hour: settings.invitation_mail_per_address_hour,
             reset_quota: Arc::default(),
             verification_quota: Arc::default(),
+            verification_resend_quota: Arc::default(),
             change_quota: Arc::default(),
             due_reminder_quota: Arc::default(),
             reset_per_hour: settings.mail_reset_per_account_hour,
@@ -297,12 +312,25 @@ impl Mailer {
         )
     }
 
-    /// Counts one message that confirms the address `email` (of a registration, or the
-    /// new one of an account) in the address's hour: an address is sent no more than
-    /// `mail_reset_per_account_hour` a hour, whoever asks. False once it had them.
+    /// Counts one message that confirms the address `email` (of a registration's first
+    /// link, or the new one of an account) in the address's hour: an address is sent no
+    /// more than `mail_reset_per_account_hour` an hour, whoever asks. False once it had
+    /// them.
     pub(super) fn count_verification(&self, email: &str) -> bool {
         counted(
             &self.verification_quota,
+            &email.to_lowercase(),
+            self.reset_per_hour,
+        )
+    }
+
+    /// Counts one resend of a confirmation link for `email` (in any letter case) in its
+    /// own hourly bucket, consulted identically before looking up whether a registration
+    /// waits. False once the address had `mail_reset_per_account_hour` resends in the
+    /// hour.
+    pub(super) fn count_verification_resend(&self, email: &str) -> bool {
+        counted(
+            &self.verification_resend_quota,
             &email.to_lowercase(),
             self.reset_per_hour,
         )

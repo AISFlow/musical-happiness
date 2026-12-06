@@ -125,13 +125,14 @@ impl App {
 
     /// Admits a request for a new confirmation link identically whether or not a
     /// registration has the address, and returns unstarted work: the HTTP
-    /// adapter releases it only after handing off its response. An address no
-    /// registration has is counted, and takes the turn of the pace, as its link would.
-    /// The registration's address is sent no more than an account's recovery messages
-    /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
-    /// answered the same and lock nothing. Requests are limited by where they come from
-    /// (`address`), with the requests for a reset link. A registration made while
-    /// `email_verification` was on still gets its link once it is off, while mail is sent.
+    /// adapter releases it only after handing off its response. Every resend counts in
+    /// its own per-address hourly bucket (`mail_reset_per_account_hour`, apart from the
+    /// registration's first link and address-change links) before looking up whether a
+    /// registration waits: within the limit, an address with no registration takes the
+    /// turn of the pace its link would; past it, further requests are answered the same
+    /// and lock nothing. Requests are limited by where they come from (`address`), with
+    /// the requests for a reset link. A registration made while `email_verification` was
+    /// on still gets its link once it is off, while mail is sent.
     ///
     /// # Errors
     ///
@@ -163,16 +164,16 @@ impl App {
         // HTTP releases the work after the request's span has closed: it goes on in it,
         // so that its lines, and the message it queues, name the request.
         Ok(async move {
+            if !app.inner.mail.count_verification_resend(&email) {
+                tracing::info!("confirmation resend dropped: the address's hourly limit");
+                return;
+            }
             match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
-                // As a link would be: counted at the address, and given the turn of the
-                // pace, so that neither how many are mailed nor how long the next
-                // message to anybody waits tells that no registration waits for it.
-                Ok(None) => {
-                    if app.inner.mail.count_verification(&email) {
-                        app.inner.mail.pass(MailKind::EmailVerification).await;
-                    }
-                }
+                // As a link would be: given the turn of the pace, so that neither how
+                // many are mailed nor how long the next message to anybody waits tells
+                // that no registration waits for it.
+                Ok(None) => app.inner.mail.pass(MailKind::EmailVerification).await,
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
             }
         }
@@ -191,16 +192,16 @@ impl App {
 
     /// Mails the registration a new link that confirms it: the link it had confirms
     /// nothing any more. The registration was written before, by another transaction:
-    /// the message is queued alone. What became of it is logged, never told: the
-    /// answer that started it is the same whatever it was.
+    /// the message is queued alone, after the caller counted the resend's hourly limit.
+    /// What became of it is logged, never told: the answer that started it is the same
+    /// whatever it was.
     async fn mail_signup_link(&self, signup: &Signup, requested: Option<Language>) {
-        let queued = match self.confirmation(signup, requested) {
-            Ok(Some(confirmation)) => self
+        let queued = match Self::confirmation_message(signup, requested) {
+            Ok(confirmation) => self
                 .store()
                 .queue_mail(&[confirmation.mail(now_millis())])
                 .await
                 .map_err(AppError::from),
-            Ok(None) => return,
             Err(error) => Err(error),
         };
         match queued {
@@ -211,7 +212,8 @@ impl App {
 
     /// The message that confirms the address of `signup`, in the registration's
     /// language if the mail is written in it, else in `requested`: `None` once the
-    /// address had `mail_reset_per_account_hour` messages within the hour.
+    /// address had `mail_reset_per_account_hour` first confirmations / address changes
+    /// within the hour.
     fn confirmation(
         &self,
         signup: &Signup,
@@ -221,16 +223,24 @@ impl App {
             tracing::info!("confirmation mail dropped: the address's hourly limit");
             return Ok(None);
         }
+        Self::confirmation_message(signup, requested).map(Some)
+    }
+
+    /// Builds the confirmation message of `signup` without touching any hourly quota.
+    fn confirmation_message(
+        signup: &Signup,
+        requested: Option<Language>,
+    ) -> Result<Confirmation, AppError> {
         let language = Language::first_of([Language::written_in(&signup.language), requested]);
         let payload = Mailer::payload(&ConfirmationMail {
             signup_id: signup.id.clone(),
             language: language.tag().to_owned(),
         })?;
-        Ok(Some(Confirmation {
+        Ok(Confirmation {
             id: new_id(),
             to: signup.email.clone(),
             payload,
-        }))
+        })
     }
 
     /// Writes the confirmation `mail` as its attempt comes, with a new link for its

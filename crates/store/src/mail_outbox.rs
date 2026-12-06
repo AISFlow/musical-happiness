@@ -182,8 +182,14 @@ pub(crate) async fn insert_mail(
         .push_bind(", ", Time(mail.now))
         .push(")");
     scope.execute(sql).await?;
-    tracing::info!(mail_id = %mail.id, kind = mail.kind.as_str(), "mail queued");
+    log_queued(mail.id, mail.kind);
     Ok(())
+}
+
+/// Logs that the message `id` of `kind` was queued into `mail_outbox`, in the current
+/// span so the drain's `mail_id` lines join back to what queued it.
+pub(crate) fn log_queued(id: &str, kind: MailKind) {
+    tracing::info!(mail_id = %id, kind = kind.as_str(), "mail queued");
 }
 
 /// Whether the message `id` is queued without an outcome, as the transaction of

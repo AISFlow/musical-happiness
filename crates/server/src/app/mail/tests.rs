@@ -115,6 +115,12 @@ fn every_recovery_hour_is_its_own_and_counts_any_letter_case() {
         mailer.count_verification("pia@example.test"),
         "giving back frees the verification slot case-insensitively"
     );
+    assert!(
+        mailer.count_verification_resend("pia@example.test"),
+        "verification resends have their own hourly bucket"
+    );
+    assert!(mailer.count_verification_resend("PIA@EXAMPLE.TEST"));
+    assert!(!mailer.count_verification_resend("pia@example.test"));
     assert!(mailer.count_email_change("account"));
     assert!(mailer.count_email_change("account"));
     assert!(!mailer.count_email_change("account"));

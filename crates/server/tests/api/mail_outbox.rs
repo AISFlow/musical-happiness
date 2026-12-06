@@ -15,6 +15,7 @@ use tokio::sync::oneshot;
 
 use crate::common::{PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::email_revert::moved;
+use crate::email_verification::registration;
 use crate::fake_smtp::{FakeSmtp, Received};
 use crate::metrics::{sample, scrape};
 use crate::oidc::secret_key;
@@ -584,6 +585,119 @@ async fn a_recovery_message_timing_out_on_an_open_pace_preserves_last_error() {
         smtp.received(2).await.len(),
         2,
         "the way stayed open and delivered user2's second reset"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// Verification resends keep pace parity with unknown addresses through the hourly
+/// limit: the 3rd resend for a freshly registered address still takes a pace turn, and
+/// the 4th resend takes no turn for either a registered or an unknown address.
+#[tokio::test]
+async fn resend_keeps_pace_parity_through_the_third_resend_at_the_hours_limit() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let mut settings = smtp.settings();
+    settings.mail_per_second = 1;
+    let mut th = Setup::native()
+        .configure(|config| {
+            fvoci_server::config::ORG_CREATION_OPEN.clone_into(&mut config.org_creation);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    th.config.smtp = settings;
+    th.config.mail.email_verification = true;
+    let th = th.killed_and_started_again(async |_| {}).await;
+    th.anonymous()
+        .post("/register", &registration("fresh", "en"))
+        .await
+        .check_status(reqwest::StatusCode::ACCEPTED);
+    smtp.received(1).await;
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+
+    for n in 1..=2 {
+        th.anonymous()
+            .post(
+                "/email-verification/request",
+                &json!({"email": "fresh@example.test", "language": "en"}),
+            )
+            .await
+            .check_no_content();
+        smtp.received(1 + n).await;
+        assert!(th.app.finish_background(Duration::from_secs(10)).await);
+        th.anonymous()
+            .post(
+                "/email-verification/request",
+                &json!({"email": "unknown@example.test", "language": "en"}),
+            )
+            .await
+            .check_no_content();
+        assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    }
+
+    let probe = async |target: &str, probe_account: &str, expected_for_probe: usize| {
+        tokio::time::sleep(Duration::from_millis(1_200)).await;
+        let asked = tokio::time::Instant::now();
+        th.anonymous()
+            .post(
+                "/email-verification/request",
+                &json!({"email": target, "language": "en"}),
+            )
+            .await
+            .check_no_content();
+        assert!(th.app.finish_background(Duration::from_secs(10)).await);
+        reset(&th, probe_account).await;
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let count = smtp
+                    .messages()
+                    .await
+                    .iter()
+                    .filter(|m| m.recipient == probe_account)
+                    .count();
+                if count >= expected_for_probe {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("probe reset arrives");
+        asked.elapsed()
+    };
+
+    // 3rd resend: both registered and unknown take a pace turn (~1s).
+    let fresh_third = probe("fresh@example.test", "user1@sample.com", 1).await;
+    assert!(
+        fresh_third >= Duration::from_millis(850),
+        "3rd resend for registered address must still take a pace turn: {fresh_third:?}"
+    );
+    let unknown_third = probe("unknown@example.test", "user2@sample.com", 1).await;
+    assert!(
+        unknown_third >= Duration::from_millis(850),
+        "3rd resend for unknown address must take a pace turn: {unknown_third:?}"
+    );
+
+    // 4th resend (over the hourly resend limit): neither takes a pace turn nor mails.
+    let fresh_fourth = probe("fresh@example.test", "user1@sample.com", 2).await;
+    assert!(
+        fresh_fourth < Duration::from_millis(600),
+        "4th resend for registered address should not take a pace turn: {fresh_fourth:?}"
+    );
+    let unknown_fourth = probe("unknown@example.test", "user2@sample.com", 2).await;
+    assert!(
+        unknown_fourth < Duration::from_millis(600),
+        "4th resend for unknown address should not take a pace turn: {unknown_fourth:?}"
+    );
+    assert_eq!(
+        smtp.messages()
+            .await
+            .iter()
+            .filter(|m| m.recipient == "fresh@example.test")
+            .count(),
+        4,
+        "1 initial confirmation plus 3 resends"
     );
     th.teardown().await;
     smtp.stop().await;

@@ -70,13 +70,18 @@ async fn a_new_link_ends_the_one_before_and_an_address_gets_three_an_hour() {
     ended.check_status(StatusCode::BAD_REQUEST);
     assert_eq!(ended.refused_at(), "/token", "the first link ended");
 
-    // Then once more than the hour takes, answered the same.
-    for _ in 0..2 {
+    // Two more resends fit within the three-per-hour resend bucket; a fourth is dropped.
+    for count in 3..=4 {
         th.anonymous()
             .post(RESEND, &json!({"email": "Kim@Example.test"}))
             .await
             .check_no_content();
+        smtp.received(count).await;
     }
+    th.anonymous()
+        .post(RESEND, &json!({"email": "Kim@Example.test"}))
+        .await
+        .check_no_content();
     // Nobody's address, and none: the one answer, and a refusal of the form. A
     // registration's handle is no address.
     th.anonymous()
@@ -89,14 +94,14 @@ async fn a_new_link_ends_the_one_before_and_an_address_gets_three_an_hour() {
         assert_eq!(refused.refused_at(), "/email", "{nothing}");
     }
     let messages = settled(&th, &smtp).await;
-    assert_eq!(messages.len(), 3, "three an hour, the first counted");
-    let third = link_token(&messages[2]);
+    assert_eq!(messages.len(), 4, "first confirmation plus three resends");
+    let fourth = link_token(&messages[3]);
     th.anonymous()
         .post(COMPLETE, &json!({"token": second}))
         .await
         .check_status(StatusCode::BAD_REQUEST);
     // The browser is the registration's, whichever of its links it opens.
-    let confirmed = complete_with_marker(&th, &third, &marker).await;
+    let confirmed = complete_with_marker(&th, &fourth, &marker).await;
     confirmed.check_status(StatusCode::OK);
     assert!(confirmed.session_cookie().is_some(), "signed in");
 
@@ -105,7 +110,7 @@ async fn a_new_link_ends_the_one_before_and_an_address_gets_three_an_hour() {
         .post(RESEND, &json!({"email": "kim@example.test"}))
         .await
         .check_no_content();
-    assert_eq!(settled(&th, &smtp).await.len(), 3, "nothing for an account");
+    assert_eq!(settled(&th, &smtp).await.len(), 4, "nothing for an account");
     th.teardown().await;
     smtp.stop().await;
 }
@@ -404,6 +409,55 @@ async fn a_new_account_at_the_address_its_guest_link_was_mailed_to_needs_no_conf
         .await
         .check_no_content();
     assert_eq!(settled(&th, &smtp).await.len(), 1, "the invitation alone");
+    th.teardown().await;
+    smtp.stop().await;
+}
+
+/// Three anonymous verification resends for an unregistered address do not consume the
+/// registration confirmation quota and therefore do not block the address's first
+/// confirmation email on signup.
+#[tokio::test]
+async fn anonymous_resends_before_registration_do_not_block_first_confirmation() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = verifying(&smtp).await;
+    for _ in 0..3 {
+        th.anonymous()
+            .post(RESEND, &json!({"email": "later@example.test"}))
+            .await
+            .check_no_content();
+    }
+    assert_eq!(
+        settled(&th, &smtp).await.len(),
+        0,
+        "no registration waits yet"
+    );
+
+    th.anonymous()
+        .post("/register", &registration("later", "en"))
+        .await
+        .check_status(StatusCode::ACCEPTED);
+    let messages = settled(&th, &smtp).await;
+    assert_eq!(
+        messages.len(),
+        1,
+        "the first confirmation email must still be sent after prior anonymous resends"
+    );
+    assert!(
+        messages[0].decoded.contains("/verify-email#"),
+        "{}",
+        messages[0].decoded
+    );
+
+    // The resend bucket itself is still exhausted by the three earlier resends.
+    th.anonymous()
+        .post(RESEND, &json!({"email": "later@example.test"}))
+        .await
+        .check_no_content();
+    assert_eq!(
+        settled(&th, &smtp).await.len(),
+        1,
+        "a fourth resend within the hour is dropped"
+    );
     th.teardown().await;
     smtp.stop().await;
 }
