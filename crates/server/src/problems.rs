@@ -295,6 +295,11 @@ fn describe_webhooks(reason: Reason) -> Option<&'static str> {
             "Status 409, registering a webhook endpoint (`createWebhook`): the organization \
              has as many as one may, 10. Delete one first."
         }
+        Reason::WebhookRedeliveriesPending => {
+            "Status 429, asking for a webhook delivery again (`redeliverWebhook`): the \
+             organization has 100 deliveries asked for again that are not yet delivered or \
+             failed for good. Try again once they are; `Retry-After` says when to."
+        }
         Reason::WebhookUrlRefused => {
             "Status 400, registering or changing a webhook endpoint: its `url` is not one \
              the server posts to. It is `https` (or, on a server that allows private \

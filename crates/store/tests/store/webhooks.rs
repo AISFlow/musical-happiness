@@ -1,9 +1,13 @@
 //! The webhooks of an organization: an event is noted in the transaction of its write
-//! and goes with it; a claim holds its row for a lease, and one never settled comes
-//! back under the same event; failures are retried, then failed for good; an endpoint
-//! that keeps failing is turned off and its administrators noted to be told; a
-//! board copied whole posts none of its cards, which a card copied alone does; a
-//! delivery asked for again while it is posted is posted again; a settled delivery is
+//! and goes with it; a change noted while a claim is made is posted after its write; a
+//! claim holds its row for a lease, and one never settled comes back under the same
+//! event; a claim takes no more of an endpoint or an organization than may be under way;
+//! failures are retried, then failed for good; an endpoint that keeps failing is turned
+//! off and its administrators noted to be told; an endpoint that is off has its rows due
+//! at no time; a board copied whole posts none of its cards, which a card copied alone
+//! does; a delivery asked for again while it is posted is posted again, and an
+//! organization asks again for so many at once; an endpoint has one test still to be
+//! posted; a rotated secret signs beside the new one for a day; a settled delivery is
 //! kept from when it settled; settling and deleting an endpoint wait for each other; an
 //! erased account registered no endpoint; an account's own space has no endpoint;
 //! nothing crosses from one organization to another.
@@ -13,8 +17,8 @@ use fvoci_model::{
     WebhookEventType, WebhookPayload, new_id,
 };
 use fvoci_store::{
-    Attempt, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointMade, Erasing,
-    NewEndpointRow, Redelivery, Settled, Store,
+    Attempt, ClaimLimits, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointChange,
+    EndpointMade, Erasing, NewEndpointRow, Redelivery, Settled, Store,
 };
 
 use crate::common::{self, TestStore};
@@ -123,12 +127,53 @@ async fn one_delivery(test: &TestStore) -> (String, String) {
     (alice, endpoint_id)
 }
 
-async fn claim(store: &Store, now: i64) -> Vec<ClaimedDelivery> {
+/// Room for every row the tests note, where how many are under way is not what is tried.
+const OPEN: ClaimLimits = ClaimLimits {
+    rows: 10,
+    per_endpoint: 10,
+    per_org: 10,
+};
+
+async fn claim_as(store: &Store, now: i64, limits: ClaimLimits) -> Vec<ClaimedDelivery> {
     store
         .system()
-        .claim_webhook_deliveries(now, now + 60_000, 10)
+        .claim_webhook_deliveries(now, now + 60_000, limits)
         .await
         .expect("claimed")
+}
+
+async fn claim(store: &Store, now: i64) -> Vec<ClaimedDelivery> {
+    claim_as(store, now, OPEN).await
+}
+
+/// Whether an endpoint is turned on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turned {
+    On,
+    Off,
+}
+
+/// Turns the endpoint `endpoint_id` on or off, as `actor`.
+async fn turn(store: &Store, endpoint_id: &str, to: Turned, actor: &str) {
+    let change = EndpointChange {
+        enabled: Some(to == Turned::On),
+        ..EndpointChange::default()
+    };
+    store
+        .change_webhook_endpoint(endpoint_id, change, actor)
+        .await
+        .expect("changed")
+        .expect("there");
+}
+
+/// How many rows still to be posted are due at no time.
+async fn due_at_no_time(test: &TestStore) -> Vec<String> {
+    test.texts_unchecked(
+        "SELECT CAST(count(*) AS TEXT) FROM webhook_deliveries \
+         WHERE state = 'pending' AND due_at IS NULL",
+    )
+    .await
+    .expect("read")
 }
 
 #[tokio::test]
@@ -178,7 +223,7 @@ async fn a_claim_never_settled_comes_back_under_the_same_event() {
     let now = T0 * 2;
     let first = test
         .system()
-        .claim_webhook_deliveries(now, now + 1000, 10)
+        .claim_webhook_deliveries(now, now + 1000, OPEN)
         .await
         .expect("claimed");
     assert_eq!(first.len(), 1);
@@ -278,17 +323,14 @@ async fn failures_are_retried_then_failed_and_a_failing_endpoint_is_turned_off()
         assert_eq!(delivery.last_status, Some(500));
         assert_eq!(delivery.last_latency_ms, Some(5));
         assert_eq!(delivery.last_error, Some(WebhookDeliveryError::Status));
-        assert!(delivery.next_attempt_at.is_some(), "{delivery:?}");
+        assert_eq!(
+            delivery.next_attempt_at, None,
+            "due at no time: {delivery:?}"
+        );
     }
 
     // Turned on again, with its failures forgotten, what it was owed is posted.
-    let change = fvoci_store::EndpointChange {
-        enabled: Some(true),
-        ..fvoci_store::EndpointChange::default()
-    };
-    test.change_webhook_endpoint(&endpoint_id, change, &alice)
-        .await
-        .expect("changed");
+    turn(&test, &endpoint_id, Turned::On, &alice).await;
     let claimed = claim(&test, now + 10_000_000).await;
     assert_eq!(claimed.len(), 2);
     for claimed in claimed {
@@ -372,7 +414,7 @@ async fn a_delivery_asked_for_again_while_it_is_posted_is_posted_again() {
     // Asked for again while its post is under way, which then goes through: what that
     // settles is the request before.
     let asked = test
-        .redeliver_webhook(&endpoint_id, &first[0].event.id)
+        .redeliver_webhook(&endpoint_id, &first[0].event.id, 100)
         .await;
     assert_eq!(asked.expect("asked"), Redelivery::Queued);
     let system = test.system();
@@ -502,4 +544,350 @@ async fn a_board_copied_whole_posts_none_of_its_cards() {
         3,
         "a card copied alone, on a board that is there"
     );
+}
+
+/// A change of a card whose earlier change is still to be posted holds that row until
+/// its write commits: a claim made meanwhile passes it by, and it is posted after the
+/// write, when what it tells of is there to be read.
+#[tokio::test]
+async fn a_change_noted_while_a_claim_is_made_is_posted_after_its_write() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut made = card(&board_id, "a");
+    test.insert_block(&mut made, &alice).await.expect("stored");
+    made.title = "b".to_owned();
+    test.insert_block(&mut made, &alice).await.expect("changed");
+    assert_eq!(rows(&test).await, 1, "a change still to be posted");
+
+    // The next change's write stops once its outbox statement is done, until let go.
+    let mut gate = common::connect_past_the_store(&test.owner_database_connection()).await;
+    let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
+        .fetch_one(&mut gate)
+        .await
+        .expect("the connection has an identifier");
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(key)
+        .execute(&mut gate)
+        .await
+        .expect("the test closes the gate");
+    let seam = format!(
+        "CREATE FUNCTION pause_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+         BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NULL; END $$; \
+         CREATE TRIGGER pause_outbox AFTER INSERT ON webhook_deliveries \
+         FOR EACH STATEMENT EXECUTE FUNCTION pause_outbox()"
+    );
+    sqlx::raw_sql(sqlx::AssertSqlSafe(seam))
+        .execute(&mut gate)
+        .await
+        .expect("the test-only seam is installed");
+    let writer = test.store.clone();
+    let (mut changed, by) = (made.clone(), alice.clone());
+    changed.title = "c".to_owned();
+    let write = tokio::spawn(async move { writer.insert_block(&mut changed, &by).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
+                 AND objid::bigint = $1 AND NOT granted)",
+            )
+            .bind(key)
+            .fetch_one(&mut gate)
+            .await
+            .expect("the waiting write can be observed");
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the write reaches its outbox statement");
+
+    let now = T0 * 2;
+    assert!(
+        claim(&test, now).await.is_empty(),
+        "the row the open write holds is passed by"
+    );
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(key)
+        .execute(&mut gate)
+        .await
+        .expect("the write can finish");
+    write
+        .await
+        .expect("the write task ends")
+        .expect("the change is stored");
+    let claimed = claim(&test, now + 1).await;
+    assert_eq!(claimed.len(), 1, "posted after the write");
+    assert!(matches!(
+        claimed[0].event.payload,
+        WebhookPayload::CardUpdated(_)
+    ));
+}
+
+/// A claim goes from endpoint to endpoint: each organization's first row before any
+/// one's second, no more of one endpoint than [`ClaimLimits::per_endpoint`] under way,
+/// nor of one organization than [`ClaimLimits::per_org`], whatever its backlog.
+#[tokio::test]
+async fn a_claim_takes_no_more_of_an_endpoint_or_an_organization_than_may_be_under_way() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let busy = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let quiet = endpoint(&test, &alice, &[WebhookEventType::CardDeleted]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut backlog: Vec<Block> = (0..6).map(|n| card(&board_id, &n.to_string())).collect();
+    test.insert_blocks(&mut backlog, &alice)
+        .await
+        .expect("stored");
+    // Due after the whole backlog of the other endpoint.
+    test.delete_block(&backlog[5].id, &alice)
+        .await
+        .expect("trashed");
+    let (other_org, other_workspace) = common::organization(&test.system(), "other").await;
+    let other = test.for_org(&other_org).expect("a handle");
+    let bob = common::user(&other, "bob").await;
+    let admin_bob =
+        format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{bob}'");
+    test.system()
+        .execute_unchecked(&admin_bob)
+        .await
+        .expect("bob administers the other organization");
+    let theirs = endpoint(&other, &bob, &[WebhookEventType::CardCreated]).await;
+    let their_board = board(&other, &other_workspace, &bob).await;
+    other
+        .insert_block(&mut card(&their_board, "x"), &bob)
+        .await
+        .expect("stored");
+    let of = |claimed: &[ClaimedDelivery], endpoint_id: &str| {
+        claimed
+            .iter()
+            .filter(|one| one.endpoint_id == endpoint_id)
+            .count()
+    };
+    let limits = |per_org| ClaimLimits {
+        rows: 16,
+        per_endpoint: 2,
+        per_org,
+    };
+    let now = T0 * 2;
+
+    let first = claim_as(&test, now, limits(2)).await;
+    assert_eq!(
+        (of(&first, &busy), of(&first, &quiet), of(&first, &theirs)),
+        (1, 1, 1),
+        "two of the organization's: the busy endpoint's first, then the other's"
+    );
+    let second = claim_as(&test, now + 1, limits(10)).await;
+    assert_eq!(
+        (second.len(), of(&second, &busy)),
+        (1, 1),
+        "two of the busy endpoint's under way"
+    );
+    assert!(
+        claim_as(&test, now + 2, limits(10)).await.is_empty(),
+        "two under way, no more"
+    );
+    let system = test.system();
+    let settled = system.settle_webhook_delivery(&second[0], delivered(now + 3), now, LIMITS);
+    assert_eq!(settled.await.expect("settled"), Settled::Done);
+    let third = claim_as(&test, now + 4, limits(10)).await;
+    assert_eq!(
+        (third.len(), of(&third, &busy)),
+        (1, 1),
+        "one ended, one more"
+    );
+    // A lease that ran out is a post under way no more: a server that stopped holds
+    // up nothing past it.
+    let later = claim_as(&test, now + 120_000, limits(10)).await;
+    assert_eq!((of(&later, &busy), of(&later, &quiet)), (2, 1), "{later:?}");
+}
+
+/// An endpoint turned off has the rows still to be posted to it due at no time, but a
+/// post under way, which settles as it goes; turned on again, they are due at once.
+#[tokio::test]
+async fn an_endpoint_that_is_off_has_its_rows_due_at_no_time_until_it_is_on() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards: Vec<Block> = (0..4).map(|n| card(&board_id, &n.to_string())).collect();
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let two = ClaimLimits { rows: 2, ..OPEN };
+    let under_way = claim_as(&test, now, two).await;
+    assert_eq!(under_way.len(), 2);
+
+    turn(&test, &endpoint_id, Turned::Off, &alice).await;
+    assert_eq!(
+        due_at_no_time(&test).await,
+        ["2"],
+        "but the posts under way"
+    );
+    let system = test.system();
+    system
+        .make_webhook_deliveries_due(now)
+        .await
+        .expect("made due");
+    assert!(
+        claim(&test, now + 1).await.is_empty(),
+        "nothing is posted to it"
+    );
+    // The posts under way settle: one goes through, one waits with the rest.
+    let went = system.settle_webhook_delivery(&under_way[0], delivered(now + 2), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    let failed_one = system.settle_webhook_delivery(&under_way[1], failed(now + 2), now, LIMITS);
+    assert_eq!(failed_one.await.expect("settled"), Settled::Done);
+    assert_eq!(due_at_no_time(&test).await, ["3"]);
+    let paging = fvoci_store::Paging {
+        page: 0,
+        per_page: std::num::NonZeroU32::new(10).expect("ten"),
+    };
+    let log = test
+        .webhook_deliveries(&endpoint_id, paging)
+        .await
+        .expect("the log reads rows due at no time");
+    let waiting = log
+        .iter()
+        .filter(|one| one.state == fvoci_model::WebhookDeliveryState::Pending);
+    assert!(
+        waiting.clone().all(|one| one.next_attempt_at.is_none()),
+        "{log:?}"
+    );
+    assert_eq!(waiting.count(), 3);
+
+    turn(&test, &endpoint_id, Turned::On, &alice).await;
+    assert_eq!(due_at_no_time(&test).await, ["0"]);
+    assert_eq!(claim(&test, now + 3).await.len(), 3, "due at once");
+}
+
+/// An endpoint has one test at most still to be posted: asked for another, that one
+/// is answered, due now unless its post is under way.
+#[tokio::test]
+async fn an_endpoint_has_one_test_still_to_be_posted() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let ask = || async {
+        test.note_webhook_test(&endpoint_id, &new_id())
+            .await
+            .expect("noted")
+            .expect("the endpoint is on")
+    };
+    let first = ask().await;
+    assert_eq!(ask().await, first, "the same test");
+    assert_eq!(rows(&test).await, 1);
+
+    let now = T0 * 2;
+    let system = test.system();
+    let tried = claim(&test, now).await;
+    let backed_off = system.settle_webhook_delivery(&tried[0], failed(now), T0 * 3, LIMITS);
+    assert_eq!(backed_off.await.expect("settled"), Settled::Done);
+    assert!(
+        claim(&test, now + 1).await.is_empty(),
+        "waiting to be tried again"
+    );
+    assert_eq!(ask().await.event_id, first.event_id);
+    let again = claim(&test, now + 2).await;
+    assert_eq!(again.len(), 1, "due now, asked for again");
+    assert_eq!(ask().await.event_id, first.event_id);
+    assert!(
+        claim(&test, now + 3).await.is_empty(),
+        "its post under way, it is left to it"
+    );
+    let went = system.settle_webhook_delivery(&again[0], delivered(now + 4), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    assert_ne!(
+        ask().await.event_id,
+        first.event_id,
+        "a new test once it went"
+    );
+    assert_eq!(rows(&test).await, 2);
+}
+
+/// An organization has no more deliveries asked for again and not yet settled than it
+/// may: one asked for again twice counts once, and one that settles makes room.
+#[tokio::test]
+async fn an_organization_asks_again_for_so_many_deliveries_at_once() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards: Vec<Block> = (0..3).map(|n| card(&board_id, &n.to_string())).collect();
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let system = test.system();
+    let mut events = Vec::new();
+    for claimed in claim(&test, now).await {
+        let went = system.settle_webhook_delivery(&claimed, delivered(now), now, LIMITS);
+        assert_eq!(went.await.expect("settled"), Settled::Done);
+        events.push(claimed.event.id);
+    }
+    let ask = async |event: &str| {
+        test.redeliver_webhook(&endpoint_id, event, 2)
+            .await
+            .expect("asked")
+    };
+    assert_eq!(ask(&events[0]).await, Redelivery::Queued);
+    assert_eq!(ask(&events[1]).await, Redelivery::Queued);
+    assert_eq!(ask(&events[2]).await, Redelivery::TooMany);
+    assert_eq!(ask(&events[0]).await, Redelivery::Queued, "counted once");
+    let again = claim(&test, now + 1).await;
+    let first = again
+        .iter()
+        .find(|one| one.event.id == events[0])
+        .expect("asked for again");
+    let went = system.settle_webhook_delivery(first, delivered(now + 2), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    assert_eq!(
+        ask(&events[2]).await,
+        Redelivery::Queued,
+        "room once one settled"
+    );
+}
+
+/// For a day after a rotation the secret it replaced is claimed with the new one, to
+/// sign beside it; then it is not, and the drain's retention forgets it.
+#[tokio::test]
+async fn a_rotated_secret_signs_beside_the_new_one_for_a_day() {
+    const DAY: i64 = 24 * 60 * 60 * 1000;
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    let rotate = async |sealed: &str| {
+        let change = EndpointChange {
+            secret_sealed: Some(sealed),
+            ..EndpointChange::default()
+        };
+        test.change_webhook_endpoint(&endpoint_id, change, &alice)
+            .await
+            .expect("rotated")
+            .expect("there")
+            .secret_rotated_at
+    };
+    let rotated_at = rotate("sealed again").await;
+    let system = test.system();
+    let within = claim(&test, rotated_at + 1000).await;
+    assert_eq!(within[0].secret_sealed, "sealed again");
+    assert_eq!(within[0].previous_secret_sealed.as_deref(), Some("sealed"));
+    let retry_at = rotated_at + DAY + 2000;
+    let failing = system.settle_webhook_delivery(&within[0], failed(rotated_at), retry_at, LIMITS);
+    assert_eq!(failing.await.expect("settled"), Settled::Done);
+    let past = claim(&test, retry_at).await;
+    assert_eq!(past[0].previous_secret_sealed, None, "a day on");
+
+    rotate("sealed a third time").await;
+    let kept = "SELECT COALESCE(previous_secret_sealed, 'none') FROM webhook_endpoints";
+    let previous = async || test.texts_unchecked(kept).await.expect("read");
+    assert_eq!(previous().await, ["sealed again"]);
+    system.purge_webhook_deliveries(0).await.expect("purged");
+    assert_eq!(previous().await, ["sealed again"], "kept a day");
+    let a_day_ago = "UPDATE webhook_endpoints SET secret_rotated_at = now() - interval '25 hours'";
+    test.execute_unchecked(a_day_ago).await.expect("set");
+    system.purge_webhook_deliveries(0).await.expect("purged");
+    assert_eq!(previous().await, ["none"], "forgotten");
 }

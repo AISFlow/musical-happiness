@@ -1,8 +1,14 @@
 //! Posting what the webhooks of the organizations are owed (`webhook_deliveries`),
-//! every few seconds, by the server that holds the lock: claimed a round at a time
-//! ([`Store::claim_webhook_deliveries`](fvoci_store::Store::claim_webhook_deliveries)),
-//! a few posted at once, each settled as it went, and the log kept no longer than
-//! `webhook_retention_days`.
+//! every few seconds, by the server that holds the lock: a few posted at once, each
+//! settled as it went, and the log kept no longer than `webhook_retention_days`.
+//!
+//! A run claims ([`Store::claim_webhook_deliveries`](fvoci_store::Store::claim_webhook_deliveries))
+//! as many rows as there are posts free ([`POSTS_AT_ONCE`]), and claims again as posts
+//! end, and every interval while they last, so that a row due meanwhile waits for no
+//! slow post: up to [`POSTS_A_RUN`] posts, before the next run takes over. The claim is
+//! fair: no more than [`POSTS_PER_ENDPOINT`] posts are under way to one endpoint, nor
+//! [`POSTS_PER_ORG`] to one organization's. An endpoint that answers slowly, but in
+//! time, is never counted as failing; it holds up its own deliveries alone.
 //!
 //! A delivery that fails is tried again after a wait that doubles from
 //! [`FIRST_RETRY_MILLIS`] up to [`LONGEST_RETRY_MILLIS`], less up to a fifth of it at
@@ -14,15 +20,16 @@
 //! posts under way at once, so that a receiver that does not answer holds up no
 //! shutdown; its rows come back the same way.
 //!
-//! A round claims no more rows than are posted at once, so that no row waits for
+//! A run claims no more rows than are posted at once, so that no row waits for
 //! another's post: what an administrator changes once a row is claimed (the endpoint
 //! turned off or deleted, its address or its secret) reaches every row but those whose
 //! post is under way, which go out as they were claimed.
 
 use std::time::Duration;
 
-use futures_util::StreamExt as _;
-use fvoci_store::{Attempt, ClaimedDelivery, DeliveryLimits, Settled};
+use futures_util::stream::FuturesUnordered;
+use futures_util::{FutureExt as _, StreamExt as _};
+use fvoci_store::{Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, Settled};
 use tokio_util::sync::CancellationToken;
 
 use super::App;
@@ -35,14 +42,17 @@ use crate::webhook::secret_context;
 /// How often the deliveries are worked off.
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(2);
 
-/// How many deliveries one round claims: as many as are posted at once.
-const ROUND: i64 = 8;
-
-/// How many rounds one run works off at most, before the next run takes over.
-const ROUNDS_A_RUN: usize = 32;
-
 /// How many posts are under way at once.
-const POSTS_AT_ONCE: usize = 8;
+const POSTS_AT_ONCE: usize = 16;
+
+/// How many posts are under way at once to one endpoint.
+const POSTS_PER_ENDPOINT: i64 = 2;
+
+/// How many posts are under way at once to the endpoints of one organization.
+const POSTS_PER_ORG: i64 = 4;
+
+/// How many posts one run makes at most, before the next run takes over.
+const POSTS_A_RUN: usize = 256;
 
 /// How long past the time of a post a claim holds its row: past it, a server that
 /// stopped meanwhile has its rows posted again.
@@ -67,11 +77,15 @@ pub(crate) fn retry_at(now: i64, attempt: i64, jitter: u32) -> i64 {
 }
 
 /// A number from 0 to `u32::MAX`, at random.
+///
+/// # Panics
+///
+/// Panics if the operating system cannot supply random bytes, as
+/// [`new_signing_secret`](crate::webhook::new_signing_secret) does.
 fn jitter() -> u32 {
     let mut bytes = [0_u8; 4];
-    if getrandom::fill(&mut bytes).is_err() {
-        return u32::MAX / 2;
-    }
+    getrandom::fill(&mut bytes)
+        .expect("the operating system's random number generator supplies bytes");
     u32::from_le_bytes(bytes)
 }
 
@@ -86,21 +100,25 @@ async fn deliver(
         return Ok(Settled::Stale);
     }
     let settings = &app.config().webhooks;
-    let secret = app.config().secret_key.as_ref().and_then(|key| {
-        key.open(
-            &claimed.secret_sealed,
-            &secret_context(&claimed.org_id, &claimed.endpoint_id),
-        )
-        .ok()
-    });
-    let attempt = match secret {
+    let context = secret_context(&claimed.org_id, &claimed.endpoint_id);
+    let open = |sealed: &str| {
+        let key = app.config().secret_key.as_ref()?;
+        key.open(sealed, &context).ok()
+    };
+    let attempt = match open(&claimed.secret_sealed) {
         Some(secret) => {
             let body = serde_json::to_vec(&claimed.event)
                 .map_err(|error| AppError::internal(format!("an event as JSON: {error}")))?;
+            // The secret a rotation replaced signs too, while it does; one that does not
+            // open signs nothing, and the post goes out signed with the new one.
+            let previous = claimed.previous_secret_sealed.as_deref().and_then(open);
+            let secrets: Vec<&str> = std::iter::once(secret.as_str())
+                .chain(previous.as_deref())
+                .collect();
             let posting = app.inner.webhooks.post(
                 &claimed.url,
                 &claimed.event.id,
-                &secret,
+                &secrets,
                 body,
                 now_millis() / 1000,
             );
@@ -144,8 +162,9 @@ async fn deliver(
     Ok(settled)
 }
 
-/// Works off what is due, a round at a time, and forgets what is past the retention;
-/// claims nothing more once `stop` is cancelled or the lock of the server is lost.
+/// Works off what is due, claiming as posts end, and forgets what is past the
+/// retention; claims nothing more once `stop` is cancelled or the lock of the server is
+/// lost.
 async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, AppError> {
     let settings = &app.config().webhooks;
     let retention = i64::try_from(settings.retention().as_millis()).unwrap_or(i64::MAX);
@@ -156,31 +175,61 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
         .unwrap_or(i64::MAX)
         .saturating_add(LEASE_MARGIN_MILLIS);
     let mut outcome = JobOutcome::Done;
-    for _ in 0..ROUNDS_A_RUN {
-        if stop.is_cancelled() || !app.holds_server_lock() {
+    let mut posts = FuturesUnordered::new();
+    let mut budget = POSTS_A_RUN;
+    // A claim that fails ends the claims of the run, not the posts under way.
+    let mut unclaimed = None;
+    // A claim is made as posts end: one that finds fewer rows than places is made again
+    // once a post ends (its endpoint may take another), or an interval has passed.
+    loop {
+        let free = POSTS_AT_ONCE.saturating_sub(posts.len()).min(budget);
+        if free > 0 && !stop.is_cancelled() && app.holds_server_lock() {
+            let now = now_millis();
+            let limits = ClaimLimits {
+                rows: i64::try_from(free).unwrap_or(i64::MAX),
+                per_endpoint: POSTS_PER_ENDPOINT,
+                per_org: POSTS_PER_ORG,
+            };
+            let claiming =
+                app.store()
+                    .claim_webhook_deliveries(now, now.saturating_add(lease), limits);
+            match claiming.await {
+                Ok(claimed) => {
+                    budget = budget.saturating_sub(claimed.len());
+                    posts.extend(
+                        claimed
+                            .into_iter()
+                            .map(|claimed| deliver(app, claimed, stop)),
+                    );
+                }
+                Err(error) => {
+                    unclaimed = Some(error);
+                    budget = 0;
+                }
+            }
+        }
+        if posts.is_empty() {
             break;
         }
-        let now = now_millis();
-        let claimed = app
-            .store()
-            .claim_webhook_deliveries(now, now.saturating_add(lease), ROUND)
-            .await?;
-        if claimed.is_empty() {
-            break;
+        let ended = tokio::select! {
+            ended = posts.next() => ended,
+            () = tokio::time::sleep(UPKEEP_INTERVAL), if budget > 0 => None,
+        };
+        // Every post that has ended by now, so that one claim fills their places.
+        let mut ended: Vec<_> = ended.into_iter().collect();
+        while let Some(Some(next)) = posts.next().now_or_never() {
+            ended.push(next);
         }
-        let failures = futures_util::stream::iter(claimed)
-            .map(|claimed| deliver(app, claimed, stop))
-            .buffer_unordered(POSTS_AT_ONCE)
-            .filter_map(|settled| async move { settled.err() })
-            .collect::<Vec<_>>()
-            .await;
-        for error in failures {
+        for error in ended.into_iter().filter_map(Result::err) {
             // Its row is due again once its lease is past.
             tracing::warn!(%error, "a webhook delivery could not be settled");
             outcome = JobOutcome::Failed;
         }
     }
-    Ok(outcome)
+    match unclaimed {
+        Some(error) => Err(error.into()),
+        None => Ok(outcome),
+    }
 }
 
 /// Posts what the webhooks are owed, once, now: what the server's task does every
@@ -233,8 +282,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_round_claims_no_more_than_are_posted_at_once() {
-        assert_eq!(usize::try_from(ROUND), Ok(POSTS_AT_ONCE));
+    fn no_endpoint_nor_organization_takes_every_post() {
+        let at_once = i64::try_from(POSTS_AT_ONCE).expect("a few");
+        assert!(POSTS_PER_ENDPOINT < POSTS_PER_ORG && POSTS_PER_ORG < at_once);
+        const { assert!(POSTS_A_RUN >= POSTS_AT_ONCE) };
     }
 
     #[test]

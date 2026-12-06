@@ -20,6 +20,13 @@ use super::list_page::ListPage;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::webhook::{UrlRefusal, new_signing_secret, secret_context};
 
+/// How many deliveries of an organization may be asked for again and not yet settled:
+/// what an administrator asks again is posted as fairly as the rest, a few at a time.
+const REDELIVERIES_AT_ONCE: i64 = 100;
+
+/// How long one is told to wait who asked for more: a while for those asked to be posted.
+const REDELIVERIES_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
 impl App {
     /// The endpoints of the handle's organization, the oldest first.
     ///
@@ -132,7 +139,9 @@ impl App {
     }
 
     /// Gives the endpoint `endpoint_id` a new signing secret, answered once, on behalf
-    /// of the administrator `actor_id`. The old one signs nothing more.
+    /// of the administrator `actor_id`. The one it replaces signs beside it for a day
+    /// ([`PREVIOUS_SECRET_SIGNS_MILLIS`](fvoci_store::PREVIOUS_SECRET_SIGNS_MILLIS)),
+    /// for the receiver to take the new one; the one before that signs nothing more.
     ///
     /// # Errors
     ///
@@ -188,7 +197,9 @@ impl App {
     }
 
     /// Notes a test event for the endpoint `endpoint_id` of the organization `org_id`,
-    /// due now, and answers it as it is posted.
+    /// due now, and answers it as it is posted. An endpoint has one test at most still
+    /// to be posted: while one is, it is answered, and made due now unless its post is
+    /// under way.
     ///
     /// # Errors
     ///
@@ -203,17 +214,16 @@ impl App {
         if !endpoint.enabled {
             return Err(AppError::conflict("the webhook endpoint is turned off"));
         }
-        let event_id = new_id();
-        let Some(created_at) = self
+        let Some(test) = self
             .store()
-            .note_webhook_test(endpoint_id, &event_id)
+            .note_webhook_test(endpoint_id, &new_id())
             .await?
         else {
             return Err(AppError::conflict("the webhook endpoint is turned off"));
         };
         Ok(WebhookEvent {
-            id: event_id,
-            created_at,
+            id: test.event_id,
+            created_at: test.created_at,
             organization_id: org_id.to_owned(),
             workspace_id: None,
             actor_id: None,
@@ -239,12 +249,14 @@ impl App {
     }
 
     /// Makes the delivery of the event `event_id` to the endpoint `endpoint_id` due now,
-    /// with every attempt again.
+    /// with every attempt again: no more than 100 of an organization's at once, asked
+    /// for again and not yet settled.
     ///
     /// # Errors
     ///
-    /// Returns 404 if there is no such delivery, 409 if the endpoint is turned off, and
-    /// the store's error.
+    /// Returns 404 if there is no such delivery, 409 if the endpoint is turned off, 429
+    /// while the organization has as many asked for again as it may
+    /// (`webhook_redeliveries_pending`), and the store's error.
     pub async fn redeliver_webhook(
         &self,
         endpoint_id: &str,
@@ -254,7 +266,7 @@ impl App {
         named(event_id, "webhook delivery")?;
         match self
             .store()
-            .redeliver_webhook(endpoint_id, event_id)
+            .redeliver_webhook(endpoint_id, event_id, REDELIVERIES_AT_ONCE)
             .await?
         {
             Redelivery::Queued => Ok(()),
@@ -262,6 +274,11 @@ impl App {
             Redelivery::EndpointDisabled => {
                 Err(AppError::conflict("the webhook endpoint is turned off"))
             }
+            Redelivery::TooMany => Err(AppError::quota_reached(
+                "the organization has as many webhook deliveries asked for again as it may",
+                Reason::WebhookRedeliveriesPending,
+                REDELIVERIES_WAIT,
+            )),
         }
     }
 

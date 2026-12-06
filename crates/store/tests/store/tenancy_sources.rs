@@ -807,7 +807,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 20] = [
+    const ALLOWED: [&str; 21] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -828,6 +828,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",
         "store/tests/store/trash_file_race.rs",
+        "store/tests/store/webhooks.rs",
     ];
     let acting = files_naming(&["owner_database_connection", "execute_as_owner"]);
     assert_eq!(

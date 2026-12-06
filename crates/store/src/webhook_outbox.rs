@@ -20,7 +20,10 @@
 //! repeats, are made on a board that is there, and posted. The bodies a copy is given
 //! once its files are copied are the rest of the copy, no change. A card changed again
 //! before its change was first tried is told of once
-//! (`webhook_deliveries_unsent_change_key`).
+//! (`webhook_deliveries_unsent_change_key`): the second change holds that row until it
+//! commits, so that the drain, which skips the rows a write holds, posts it only after.
+//! Were the row taken and posted meanwhile, the change would be told of by a post sent
+//! before it was there to be read.
 
 use fvoci_model::{Block, BlockType, OrgKind, OrgRole, WebhookEventType, new_id};
 
@@ -243,6 +246,16 @@ async fn note_board_events(
     actor_id: &str,
 ) -> Result<(), StoreError> {
     let now = scope.now_millis();
+    // One statement may not take the row it noted a change of a card in twice: a card's
+    // change is noted once, the first time it comes.
+    let mut changed = std::collections::HashSet::new();
+    let events: Vec<BoardEvent<'_>> = events
+        .iter()
+        .filter(|event| {
+            event.kind != WebhookEventType::CardUpdated || changed.insert(event.card_id)
+        })
+        .copied()
+        .collect();
     for batch in events.chunks(BATCH) {
         let mut sql = scope.sql(
             "INSERT INTO webhook_deliveries (org_id, endpoint_id, event_id, event_type, \
@@ -284,12 +297,14 @@ async fn note_board_events(
         .push_bind(" AND bo.is_template = ", false)
         .push_bind(" AND bo.is_builtin = ", false)
         .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
-        // In the order the events happened, each to the endpoints in one order.
+        // In the order the events happened, each to the endpoints in one order: two
+        // writes hold the rows of changes they meet in the same order. Meeting one, a
+        // write holds it (an update that changes nothing) and notes nothing more.
         .push(
             " ORDER BY ev.ord, e.id ON CONFLICT (org_id, endpoint_id, card_id) \
              WHERE event_type = 'card.updated' AND state = 'pending' \
              AND last_attempt_at IS NULL \
-             DO NOTHING",
+             DO UPDATE SET due_at = webhook_deliveries.due_at",
         );
         scope.execute(sql).await?;
     }

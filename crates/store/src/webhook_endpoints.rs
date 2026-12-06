@@ -5,14 +5,21 @@
 //! the organization ([`org_admin::held_by_admin`]): one who stopped being an
 //! administrator meanwhile changes nothing, and two registrations do not both find
 //! room for the last endpoint. The signing secret is stored as the server sealed it,
-//! and read only by the drain ([`crate::webhook_deliveries`]).
+//! and read only by the drain ([`crate::webhook_deliveries`]); a rotation keeps the one
+//! it replaces, which signs beside it for a day.
+//!
+//! An endpoint turned off, by an administrator or for its failures, has the rows still
+//! to be posted to it due at no time (`due_at` NULL), out of the drain's index, but for
+//! those whose post is under way, which settle as they go; turned on again, they are
+//! due at once.
 
 use fvoci_model::{
-    WEBHOOK_ENDPOINTS_PER_ORG, WebhookDisabledReason, WebhookEndpoint, WebhookEventType,
+    NotificationKind, OrgRole, WEBHOOK_ENDPOINTS_PER_ORG, WebhookDisabledReason, WebhookEndpoint,
+    WebhookEventType,
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
+use crate::db::{FromRow, Id, OptId, OptTime, Param, Row, Scope, Time};
 use crate::error::StoreError;
 use crate::org_admin;
 
@@ -48,7 +55,7 @@ pub struct EndpointChange<'a> {
     pub events: Option<&'a [WebhookEventType]>,
     /// Turned on (forgetting its failures) or off.
     pub enabled: Option<bool>,
-    /// A new sealed secret.
+    /// A new sealed secret; the one it replaces signs beside it for a day.
     pub secret_sealed: Option<&'a str>,
 }
 
@@ -225,7 +232,8 @@ impl Store {
                 sql.push_bind(", events = ", events_param(events)?);
             }
             if let Some(sealed) = change.secret_sealed {
-                sql.push_bind(", secret_sealed = ", sealed)
+                sql.push(", previous_secret_sealed = secret_sealed")
+                    .push_bind(", secret_sealed = ", sealed)
                     .push_bind(", secret_rotated_at = ", Time(now));
             }
             match change.enabled {
@@ -250,6 +258,11 @@ impl Store {
                 .push_bind(" AND id = ", Id(endpoint_id));
             if scope.execute(sql).await? == 0 {
                 return Ok(None);
+            }
+            if let Some(enabled) = change.enabled {
+                let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+                let due_at = enabled.then_some(now);
+                park_deliveries(scope, &org_id, endpoint_id, due_at, now).await?;
             }
             find(scope, endpoint_id).await
         })
@@ -277,6 +290,88 @@ impl Store {
         })
         .await
     }
+}
+
+/// Makes the rows still to be posted to the endpoint `endpoint_id` of `org_id` due at
+/// `due_at`: at no time (`None`) for one turned off, but for those whose post is under
+/// way at `now`, which settle as they go; at once for one turned on again, those due at
+/// no time.
+pub(crate) async fn park_deliveries(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    endpoint_id: &str,
+    due_at: Option<i64>,
+    now: i64,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("UPDATE webhook_deliveries SET due_at = ");
+    sql.bind(OptTime(due_at))
+        .push_bind(" WHERE org_id = ", Id(org_id))
+        .push_bind(" AND endpoint_id = ", Id(endpoint_id))
+        .push(" AND state = 'pending'");
+    if due_at.is_some() {
+        sql.push(" AND due_at IS NULL");
+    } else {
+        sql.push_bind(
+            " AND due_at IS NOT NULL AND (leased_until IS NULL OR leased_until <= ",
+            Time(now),
+        )
+        .push(")");
+    }
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Turns the endpoint `endpoint_id` of `org_id` off for its failures in a row, at `at`,
+/// takes the rows still to be posted to it out of the drain's way, and notes its
+/// administrators to be told.
+pub(crate) async fn turn_off_failing(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    endpoint_id: &str,
+    at: i64,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "UPDATE webhook_endpoints SET enabled = false, disabled_reason = 'failing', \
+         disabled_at = ",
+    );
+    sql.bind(Time(at))
+        .push_bind(", updated_at = ", Time(at))
+        .push_bind(" WHERE org_id = ", Id(org_id))
+        .push_bind(" AND id = ", Id(endpoint_id));
+    scope.execute(sql).await?;
+    park_deliveries(scope, org_id, endpoint_id, None, at).await?;
+    note_disabled(scope, org_id, endpoint_id, at).await
+}
+
+/// Notes each administrator of the organization `org_id` to be told its endpoint
+/// `endpoint_id` was turned off: of the endpoint itself, which a notification of it
+/// names in every place.
+async fn note_disabled(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    endpoint_id: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, block_id, \
+         container_id, seq, due_at) SELECT om.org_id, om.user_id, ",
+    );
+    sql.bind(NotificationKind::WebhookDisabled.as_str())
+        .push_bind(", ", Id(endpoint_id))
+        .push_bind(", ", Id(endpoint_id))
+        .push_bind(", ", Id(endpoint_id))
+        .push_bind(", ", now)
+        .push_bind(", ", Time(now))
+        .push(" FROM organization_members AS om JOIN users AS u ON u.id = om.user_id")
+        .push_bind(" WHERE om.org_id = ", Id(org_id))
+        .push_bind(" AND om.role = ", OrgRole::Admin.as_str())
+        .push(
+            " AND u.erased_at IS NULL ORDER BY om.user_id \
+             ON CONFLICT (org_id, recipient_id, kind, source_id) DO UPDATE SET \
+             seq = notification_outbox.seq + 1, due_at = excluded.due_at, attempts = 0",
+        );
+    scope.execute(sql).await?;
+    Ok(())
 }
 
 /// The endpoint `endpoint_id` of the scope's organization.

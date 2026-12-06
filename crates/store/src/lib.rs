@@ -254,7 +254,10 @@ pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{OpenUploads, PartRecord, UploadUsage};
 pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
-pub use webhook_deliveries::{Attempt, ClaimedDelivery, DeliveryLimits, Redelivery, Settled};
+pub use webhook_deliveries::{
+    Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, NotedTest, PREVIOUS_SECRET_SIGNS_MILLIS,
+    Redelivery, Settled,
+};
 pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};

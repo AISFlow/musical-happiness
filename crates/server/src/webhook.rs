@@ -4,8 +4,14 @@
 //!
 //! A post carries `fvoci-event-id`, the event's identifier, the same every time it is
 //! posted, and `fvoci-signature: t=<unix seconds>,v1=<hex>`, the HMAC-SHA256 under the
-//! secret of `t`, a dot, and the body as it is sent. An endpoint takes it with a 2xx;
-//! anything else, a redirect among them, is a failure, and the answer is not read.
+//! secret of `t`, a dot, and the body as it is sent. For a day after a rotation the
+//! secret it replaced signs too, in a second `v1` after the first (`t=…,v1=<new>,v1=<old>`):
+//! a receiver takes a post that one of them verifies, and is given the day to take the
+//! new secret. An endpoint takes it with a 2xx; anything else, a redirect among them, is
+//! a failure, and the answer is not read.
+//!
+//! An address is `https` at a public host ([`crate::egress::check_target`]), at whatever
+//! port its receiver named: one at a public host is the receiver's to open.
 //!
 //! What a log says of an endpoint is its host: the rest of its address may be a secret
 //! of its receiver.
@@ -17,12 +23,13 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fvoci_model::{
     WEBHOOK_EVENT_ID_HEADER, WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WebhookDeliveryError,
+    lower_hex,
 };
 use reqwest::Url;
 
 use crate::egress::{
-    Addresses, CheckedResolver, RefusedAddress, guarded_client_with, is_refused_address,
-    literal_address,
+    Addresses, CheckedResolver, Refusal, RefusedAddress, check_target, guarded_client_with,
+    is_refused_address, literal_address,
 };
 
 /// The most time connecting to an endpoint may take, within the time of a post.
@@ -96,30 +103,20 @@ impl WebhookClient {
         })
     }
 
-    /// Checks what can be checked of an address before it is resolved: a URL with a
-    /// host, `https` (or `http` where any address is allowed), no credentials, and a
-    /// host that, if it is an address, is an allowed one.
+    /// Checks what can be checked of an address before it is resolved: a URL that
+    /// [`check_target`] takes.
     ///
     /// # Errors
     ///
     /// Returns why the address is refused.
     pub fn check_url(&self, url: &str) -> Result<Url, UrlRefusal> {
         let parsed = Url::parse(url).map_err(|_| UrlRefusal::NotAUrl)?;
-        if parsed.host_str().is_none_or(str::is_empty) {
-            return Err(UrlRefusal::NotAUrl);
-        }
-        match (self.addresses, parsed.scheme()) {
-            (_, "https") | (Addresses::Any, "http") => {}
-            _ => return Err(UrlRefusal::NotHttps),
-        }
-        if !parsed.username().is_empty() || parsed.password().is_some() {
-            return Err(UrlRefusal::Credentials);
-        }
-        if let Some(address) = literal_address(&parsed)
-            && !self.addresses.allows(address)
-        {
-            return Err(UrlRefusal::NotPublic);
-        }
+        check_target(&parsed, self.addresses).map_err(|refusal| match refusal {
+            Refusal::NoHost => UrlRefusal::NotAUrl,
+            Refusal::NotHttps => UrlRefusal::NotHttps,
+            Refusal::Credentials => UrlRefusal::Credentials,
+            Refusal::NotPublic => UrlRefusal::NotPublic,
+        })?;
         Ok(parsed)
     }
 
@@ -147,13 +144,13 @@ impl WebhookClient {
         }
     }
 
-    /// Posts `body`, the event `event_id`, to `url`, signed with `secret` at
-    /// `unix_seconds`.
+    /// Posts `body`, the event `event_id`, to `url`, signed with each of `secrets` (the
+    /// endpoint's, then the one a rotation replaced, while it signs) at `unix_seconds`.
     pub async fn post(
         &self,
         url: &str,
         event_id: &str,
-        secret: &str,
+        secrets: &[&str],
         body: Vec<u8>,
         unix_seconds: i64,
     ) -> Posted {
@@ -169,7 +166,7 @@ impl WebhookClient {
             Err(_) => return refused(WebhookDeliveryError::Unreachable),
         };
         let host = parsed.host_str().unwrap_or_default().to_owned();
-        let signature = signature(secret, unix_seconds, &body);
+        let signature = signature(secrets, unix_seconds, &body);
         let sent = self
             .http
             .post(parsed)
@@ -215,21 +212,21 @@ impl WebhookClient {
     }
 }
 
-/// The value of `fvoci-signature` for `body` posted at `unix_seconds` with `secret`.
+/// The value of `fvoci-signature` for `body` posted at `unix_seconds`, signed with each
+/// of `secrets` in turn: `t=<unix seconds>`, then a `v1=<hex>` a secret.
 #[must_use]
-pub fn signature(secret: &str, unix_seconds: i64, body: &[u8]) -> String {
-    let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
-    let mut context = hmac::Context::with_key(&key);
-    context.update(unix_seconds.to_string().as_bytes());
-    context.update(b".");
-    context.update(body);
-    let tag = context.sign();
-    let mut hex = String::with_capacity(tag.as_ref().len() * 2);
-    for byte in tag.as_ref() {
-        use std::fmt::Write as _;
-        let _ = write!(hex, "{byte:02x}");
+pub fn signature(secrets: &[&str], unix_seconds: i64, body: &[u8]) -> String {
+    let mut value = format!("t={unix_seconds}");
+    for secret in secrets {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
+        let mut context = hmac::Context::with_key(&key);
+        context.update(unix_seconds.to_string().as_bytes());
+        context.update(b".");
+        context.update(body);
+        value.push_str(",v1=");
+        value.push_str(&lower_hex(context.sign().as_ref()));
     }
-    format!("t={unix_seconds},v1={hex}")
+    value
 }
 
 /// How long the check of an address registered waits for its host to resolve.
@@ -275,11 +272,23 @@ mod tests {
         let body = br#"{"id":"evt","type":"webhook.test"}"#;
         assert_eq!(
             signature(
-                "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+                &["whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"],
                 1_767_225_600,
                 body
             ),
             "t=1767225600,v1=ff82aad935da14fb4f6d69979fa475a559add26ea8e2ff5fb7219919fc6edc0f"
+        );
+        // After a rotation, the secret it replaced signs after the new one.
+        let both = signature(
+            &["whsec_new", "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"],
+            1_767_225_600,
+            body,
+        );
+        let (new, old) = both.rsplit_once(",v1=").expect("two signatures");
+        assert_eq!(new, signature(&["whsec_new"], 1_767_225_600, body));
+        assert_eq!(
+            old,
+            "ff82aad935da14fb4f6d69979fa475a559add26ea8e2ff5fb7219919fc6edc0f"
         );
     }
 
@@ -362,7 +371,7 @@ mod tests {
             .post(
                 &format!("http://hooks.example.test:{}/hook", receiver.port),
                 "event-1",
-                "whsec_s",
+                &["whsec_s"],
                 b"{\"a\":1}".to_vec(),
                 1_767_225_600,
             )
@@ -376,7 +385,7 @@ mod tests {
         assert_eq!(heard.header("content-type"), Some("application/json"));
         assert_eq!(
             heard.header("fvoci-signature"),
-            Some(signature("whsec_s", 1_767_225_600, b"{\"a\":1}").as_str())
+            Some(signature(&["whsec_s"], 1_767_225_600, b"{\"a\":1}").as_str())
         );
     }
 
@@ -385,7 +394,7 @@ mod tests {
         let any = client(Addresses::Any, "127.0.0.1");
         let failing = Receiver::start(|_| Answer::Status(500)).await;
         let url = format!("http://hooks.example.test:{}/hook", failing.port);
-        let posted = any.post(&url, "e", "s", Vec::new(), 0).await;
+        let posted = any.post(&url, "e", &["s"], Vec::new(), 0).await;
         assert_eq!(
             (posted.status, posted.error),
             (Some(500), Some(WebhookDeliveryError::Status))
@@ -400,7 +409,7 @@ mod tests {
         })
         .await;
         let url = format!("http://hooks.example.test:{}/hook", moved.port);
-        let posted = any.post(&url, "e", "s", Vec::new(), 0).await;
+        let posted = any.post(&url, "e", &["s"], Vec::new(), 0).await;
         assert_eq!(
             (posted.status, posted.error),
             (Some(308), Some(WebhookDeliveryError::Redirect))
@@ -416,16 +425,22 @@ mod tests {
         )
         .expect("a client");
         let url = format!("http://hooks.example.test:{}/hook", late.port);
-        let posted = hasty.post(&url, "e", "s", Vec::new(), 0).await;
+        let posted = hasty.post(&url, "e", &["s"], Vec::new(), 0).await;
         assert_eq!(posted.error, Some(WebhookDeliveryError::Timeout));
 
         // A name that resolves to loopback where only public addresses are allowed.
         let posted = client(Addresses::PublicOnly, "127.0.0.1")
-            .post("https://hooks.example.test/hook", "e", "s", Vec::new(), 0)
+            .post(
+                "https://hooks.example.test/hook",
+                "e",
+                &["s"],
+                Vec::new(),
+                0,
+            )
             .await;
         assert_eq!(posted.error, Some(WebhookDeliveryError::RefusedAddress));
         let posted = client(Addresses::PublicOnly, "93.184.216.34")
-            .post("https://169.254.169.254/latest", "e", "s", Vec::new(), 0)
+            .post("https://169.254.169.254/latest", "e", &["s"], Vec::new(), 0)
             .await;
         assert_eq!(posted.error, Some(WebhookDeliveryError::RefusedAddress));
     }

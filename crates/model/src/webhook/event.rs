@@ -80,7 +80,7 @@ pub struct WebhookDelivery {
     pub state: WebhookDeliveryState,
     /// How many times it was posted.
     pub attempts: i64,
-    /// When it is posted next, while it is pending.
+    /// When it is posted next, while it is pending; none while its endpoint is off.
     pub next_attempt_at: Option<i64>,
     /// When it was posted last.
     pub last_attempt_at: Option<i64>,

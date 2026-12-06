@@ -3,6 +3,7 @@
 //! it heard.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::http::{HeaderMap, StatusCode};
@@ -32,6 +33,8 @@ pub(crate) struct Heard {
     pub(crate) headers: HeaderMap,
     /// Its body, as it was sent.
     pub(crate) raw: Vec<u8>,
+    /// When it came, before it was answered.
+    pub(crate) at: Instant,
 }
 
 impl Heard {
@@ -66,8 +69,13 @@ pub(crate) struct WebhookSink {
 }
 
 impl WebhookSink {
-    /// A sink that answers 204.
+    /// A sink that answers 204 at once.
     pub(crate) async fn start() -> Self {
+        Self::answering_after(Duration::ZERO).await
+    }
+
+    /// A sink that answers 204 `delay` after each post came.
+    pub(crate) async fn answering_after(delay: Duration) -> Self {
         let heard: Arc<Mutex<Vec<Heard>>> = Arc::default();
         let status = Arc::new(Mutex::new(StatusCode::NO_CONTENT));
         let router = Router::new().route(
@@ -79,7 +87,9 @@ impl WebhookSink {
                     heard.lock().expect("the sink").push(Heard {
                         headers,
                         raw: body.to_vec(),
+                        at: Instant::now(),
                     });
+                    tokio::time::sleep(delay).await;
                     *status.lock().expect("the status")
                 }
             }),

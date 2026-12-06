@@ -3,7 +3,8 @@
 //! secret and names its event; an endpoint that keeps failing is tried again later,
 //! then turned off, and its administrators are told; a delivery may be asked for again;
 //! an address that is not public is refused, and so is a member that is `null`; a
-//! receiver that does not answer holds up no shutdown.
+//! receiver that does not answer holds up no shutdown; a slow endpoint holds up its own
+//! deliveries alone; an organization asks again for so many deliveries at once.
 
 use aws_lc_rs::hmac;
 use fvoci_model::Notification;
@@ -33,33 +34,43 @@ async fn webhooks_server() -> (TestServer, String) {
     (th, org)
 }
 
-/// Whether `heard` is signed with `secret`, as a receiver checks it: the HMAC-SHA256
-/// of `t`, a dot and the body, by the secret's text.
+/// The signatures of `heard`, `v1` by `v1`.
+fn signatures(heard: &Heard) -> Vec<String> {
+    let header = heard
+        .headers
+        .get("fvoci-signature")
+        .and_then(|value| value.to_str().ok())
+        .expect("a signature");
+    header.split(",v1=").skip(1).map(str::to_owned).collect()
+}
+
+/// Whether `heard` is signed with `secret`, as a receiver checks it: one of its `v1` is
+/// the HMAC-SHA256 of `t`, a dot and the body, by the secret's text.
 fn signed_with(heard: &Heard, secret: &str) -> bool {
     let header = heard
         .headers
         .get("fvoci-signature")
         .and_then(|value| value.to_str().ok())
         .expect("a signature");
-    let (Some(t), Some(v1)) = (
-        header
-            .strip_prefix("t=")
-            .and_then(|rest| rest.split(',').next()),
-        header.split(",v1=").nth(1),
-    ) else {
+    let Some(t) = header
+        .strip_prefix("t=")
+        .and_then(|rest| rest.split(',').next())
+    else {
         panic!("t=<seconds>,v1=<hex>: {header}");
     };
     let key = hmac::Key::new(hmac::HMAC_SHA256, secret.as_bytes());
     let mut signed = format!("{t}.").into_bytes();
     signed.extend_from_slice(&heard.raw);
-    let Ok(tag) = (0..v1.len())
-        .step_by(2)
-        .map(|at| u8::from_str_radix(&v1[at..at + 2], 16))
-        .collect::<Result<Vec<u8>, _>>()
-    else {
-        return false;
-    };
-    hmac::verify(&key, &signed, &tag).is_ok()
+    signatures(heard).iter().any(|v1| {
+        (0..v1.len())
+            .step_by(2)
+            .map(|at| {
+                v1.get(at..at + 2)
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            })
+            .collect::<Option<Vec<u8>>>()
+            .is_some_and(|tag| hmac::verify(&key, &signed, &tag).is_ok())
+    })
 }
 
 async fn deliveries(th: &TestServer, org: &str, endpoint: &str, query: &str) -> Vec<Value> {
@@ -203,7 +214,8 @@ async fn a_delivery_is_signed_with_the_secret_and_names_its_event() {
     assert_eq!(log[0]["lastStatus"], json!(204));
     assert!(log[0]["lastLatencyMs"].as_i64() >= Some(0), "{log:?}");
 
-    // The test event, signed with the new secret once it is rotated.
+    // The test event, signed with the new secret once it is rotated, and with the one it
+    // replaced beside it for a day. Asked for twice before it is posted, it is one.
     sink.clear();
     let rotated: Value = th
         .client
@@ -215,6 +227,12 @@ async fn a_delivery_is_signed_with_the_secret_and_names_its_event() {
         .post_empty(&format!("/org/{org}/webhooks/{endpoint}/test"))
         .await
         .value();
+    let tested_again: Value = th
+        .client
+        .post_empty(&format!("/org/{org}/webhooks/{endpoint}/test"))
+        .await
+        .value();
+    assert_eq!(tested_again, tested, "the test still to be posted");
     deliver(&th).await;
     let heard = sink.heard();
     assert_eq!(sink.kinds(), ["webhook.test"]);
@@ -229,9 +247,11 @@ async fn a_delivery_is_signed_with_the_secret_and_names_its_event() {
         rotated["secret"].as_str().expect("a secret")
     ));
     assert!(
-        !signed_with(&heard[0], &secret),
-        "the old secret signs nothing"
+        signed_with(&heard[0], &secret),
+        "the one it replaced, beside it"
     );
+    assert_eq!(signatures(&heard[0]).len(), 2, "{heard:?}");
+    assert!(!signed_with(&heard[0], "whsec_another"));
 
     // The log, a page at a time, the newest first.
     let first = deliveries(&th, &org, &endpoint, "?page=0&perPage=1").await;
@@ -482,4 +502,105 @@ async fn a_receiver_that_does_not_answer_holds_up_no_shutdown() {
     let took = started.elapsed();
     assert!(took < std::time::Duration::from_secs(30), "{took:?}");
     receiver.abort();
+}
+
+/// An endpoint that answers in time, but slowly, holds up its own deliveries alone:
+/// no more than two of its posts are under way, and the other endpoint's deliveries,
+/// noted after its whole backlog, are posted while its first two wait, one taking the
+/// place of another as it ends. (Its backlog is more than the posts under way at once:
+/// in the order they are due, the other endpoint's would wait for it.)
+#[tokio::test]
+async fn a_slow_endpoint_holds_up_its_own_deliveries_alone() {
+    let (th, org) = webhooks_server().await;
+    let slow = WebhookSink::answering_after(std::time::Duration::from_millis(600)).await;
+    let fast = WebhookSink::start().await;
+    register(&th.client, &org, &slow.url, &["card.created"], None).await;
+    register(&th.client, &org, &fast.url, &["card.deleted"], None).await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+        .await;
+    let mut cards = Vec::new();
+    for n in 0..17 {
+        let card: Value = th
+            .client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards", board.id),
+                &json!({"title": format!("card {n}")}),
+            )
+            .await
+            .created_json();
+        cards.push(card["id"].as_str().expect("an id").to_owned());
+    }
+    th.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards/batch-delete", board.id),
+            &json!({ "cardIds": cards[..4] }),
+        )
+        .await
+        .check_no_content();
+    deliver(&th).await;
+
+    let (slow_heard, fast_heard) = (slow.heard(), fast.heard());
+    assert_eq!((slow_heard.len(), fast_heard.len()), (17, 4));
+    let last_fast = fast_heard
+        .iter()
+        .map(|heard| heard.at)
+        .max()
+        .expect("heard");
+    let slow_before = slow_heard
+        .iter()
+        .filter(|heard| heard.at < last_fast)
+        .count();
+    assert!(
+        slow_before <= 2,
+        "{slow_before} slow posts came before the last fast one"
+    );
+    th.teardown().await;
+}
+
+/// An organization asks for no more deliveries again than are posted a few at a time:
+/// past 100 asked for again and not yet settled, it is told to wait (429).
+#[tokio::test]
+async fn an_organization_asks_again_for_so_many_deliveries_at_once() {
+    let (th, org) = webhooks_server().await;
+    let sink = WebhookSink::start().await;
+    let (endpoint, _) = register(&th.client, &org, &sink.url, &["card.created"], None).await;
+    let tested: Value = th
+        .client
+        .post_empty(&format!("/org/{org}/webhooks/{endpoint}/test"))
+        .await
+        .value();
+    deliver(&th).await;
+    // A hundred asked for again before, due tomorrow.
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "INSERT INTO webhook_deliveries (org_id, endpoint_id, event_id, event_type, \
+             board_id, card_id, created_at, due_at, attempts, claim) \
+             SELECT '{org}', '{endpoint}', gen_random_uuid(), 'card.created', \
+             gen_random_uuid(), gen_random_uuid(), now(), now() + interval '1 day', 0, 1 \
+             FROM generate_series(1, 100)"
+        ))
+        .await
+        .expect("asked for before");
+    let event = tested["id"].as_str().expect("the test event");
+    let redeliver = format!("/org/{org}/webhooks/{endpoint}/deliveries/{event}/redeliver");
+    let refused = th.client.post_empty(&redeliver).await;
+    refused.check_status(StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(refused.error_reason(), "webhook_redeliveries_pending");
+    assert_eq!(refused.header("retry-after"), "30");
+    th.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "DELETE FROM webhook_deliveries WHERE endpoint_id = '{endpoint}' \
+             AND event_id <> '{event}' AND event_id IN (SELECT event_id \
+             FROM webhook_deliveries WHERE endpoint_id = '{endpoint}' \
+             AND event_id <> '{event}' LIMIT 1)"
+        ))
+        .await
+        .expect("one of them settled");
+    th.client.post_empty(&redeliver).await.check_no_content();
+    th.teardown().await;
 }

@@ -5,7 +5,7 @@
 use axum::body::Bytes;
 use axum::extract::Path;
 use fvoci_model::{
-    IssuedWebhookEndpoint, NewWebhookEndpoint, WebhookDelivery, WebhookEndpoint,
+    IssuedWebhookEndpoint, NewWebhookEndpoint, Problem, WebhookDelivery, WebhookEndpoint,
     WebhookEndpointPatch, WebhookEvent,
 };
 use utoipa_axum::router::OpenApiRouter;
@@ -94,10 +94,11 @@ async fn handle_get_webhook(
 /// Change a webhook endpoint
 ///
 /// What is left out stays; a member is never `null` (400). `enabled` true turns it on
-/// again and forgets its failures; false turns it off, and nothing is posted to it until
-/// it is on. A change reaches every delivery but one whose post is under way as it is
-/// made, which goes out as it began: at the address before, and signed with the secret
-/// it had.
+/// again and forgets its failures, and what it is owed is due at once; false turns it
+/// off, and nothing is posted to it until it is on (its deliveries are due at no time,
+/// `nextAttemptAt` none). A change reaches every delivery but one whose post is under
+/// way as it is made, which goes out as it began: at the address before, and signed
+/// with the secret it had.
 #[utoipa::path(
     patch,
     path = "/org/{orgId}/webhooks/{webhookId}",
@@ -143,9 +144,10 @@ async fn handle_delete_webhook(
 
 /// Give a webhook endpoint a new secret
 ///
-/// The answer has it, this once; the old one signs nothing more, deliveries that are
-/// owed among them, but for one whose post is under way as it is rotated, which goes
-/// out signed with the old one (409 `secret_key_required` without the server's key).
+/// The answer has it, this once. For a day the old one signs beside it: every post has a
+/// second `v1`, by the old secret, so that a receiver not yet given the new one still
+/// takes it; then the new one signs alone. A post under way as it is rotated goes out
+/// signed as it began (409 `secret_key_required` without the server's key).
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks/{webhookId}/rotate-secret",
@@ -168,7 +170,9 @@ async fn handle_rotate_webhook_secret(
 /// Send a webhook endpoint a test
 ///
 /// An event of the type `webhook.test`, posted within seconds as any event is, and
-/// logged with the others. The answer is the event. 409 for an endpoint that is off.
+/// logged with the others. The answer is the event. An endpoint has one test still to
+/// be posted at most: asked for another, the answer is that one, made due now unless
+/// its post is under way. 409 for an endpoint that is off.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks/{webhookId}/test",
@@ -220,14 +224,24 @@ async fn handle_list_webhook_deliveries(
 ///
 /// Makes the delivery due now, with every try again, however it went: under the same
 /// event identifier, which a receiver that took it already knows. 409 for an endpoint
-/// that is off.
+/// that is off; 429 while the organization has 100 deliveries asked for again that are
+/// not yet delivered or failed for good.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver",
     operation_id = "redeliverWebhook",
     tag = tag::WEBHOOKS,
     params(OrgId, WebhookId, WebhookEventId),
-    responses((status = 204, description = "It is due.")),
+    responses(
+        (status = 204, description = "It is due."),
+        (
+            status = 429,
+            description = "Too many deliveries asked for again (`webhook_redeliveries_pending`). `retryAfter`, and the `Retry-After` header, say how long to wait.",
+            body = Problem,
+            content_type = "application/problem+json",
+            headers(("Retry-After" = u64, description = "How many seconds to wait before trying again.")),
+        ),
+    ),
 )]
 async fn handle_redeliver_webhook(
     org: OrgAdmin,

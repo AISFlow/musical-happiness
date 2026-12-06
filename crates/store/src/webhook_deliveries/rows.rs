@@ -1,5 +1,5 @@
-//! How the rows of `webhook_deliveries` are read: a claimed one, with its endpoint's
-//! address and secret and the event to post, and one of an endpoint's log.
+//! How the rows of `webhook_deliveries` are claimed and read: a claimed one, with its
+//! endpoint's address and secrets and the event to post, and one of an endpoint's log.
 
 use fvoci_model::{
     OrgRole, WebhookCard, WebhookComment, WebhookDelivery, WebhookDeliveryError,
@@ -7,9 +7,100 @@ use fvoci_model::{
     WebhookTest,
 };
 
-use super::ClaimedDelivery;
-use crate::db::{FromRow, Row};
+use super::{ClaimLimits, ClaimedDelivery, PREVIOUS_SECRET_SIGNS_MILLIS};
+use crate::db::{FromRow, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
+
+/// The columns of a claimed row, as [`ClaimedDelivery::from_row`] reads them, but the
+/// secret it was signed with before the last rotation, which comes last.
+const CLAIMED_COLUMNS: &str = "d.org_id, d.endpoint_id, d.event_id, d.event_type, \
+     d.workspace_id, d.board_id, d.card_id, d.comment_id, d.form_id, d.member_id, \
+     d.member_role, d.actor_id, d.created_at, d.attempts, d.claim, e.url, \
+     e.secret_sealed";
+
+/// Which endpoints have rows still to be posted, an endpoint at a time, from the drain's
+/// index (`webhook_deliveries_due_idx`), each found from the one before it: as many
+/// steps as there are such endpoints, however many rows each has.
+const ENDPOINTS_WITH_ROWS: &str = "WITH RECURSIVE owing (org_id, endpoint_id) AS (\
+     (SELECT f.org_id, f.endpoint_id FROM webhook_deliveries AS f \
+     WHERE f.state = 'pending' AND f.due_at IS NOT NULL \
+     ORDER BY f.org_id, f.endpoint_id LIMIT 1) \
+     UNION ALL SELECT n.org_id, n.endpoint_id FROM owing AS o CROSS JOIN LATERAL (\
+     SELECT x.org_id, x.endpoint_id FROM webhook_deliveries AS x \
+     WHERE x.state = 'pending' AND x.due_at IS NOT NULL \
+     AND (x.org_id, x.endpoint_id) > (o.org_id, o.endpoint_id) \
+     ORDER BY x.org_id, x.endpoint_id LIMIT 1) AS n)";
+
+/// The statement of [`crate::Store::claim_webhook_deliveries`]: the rows due at `now`
+/// that `limits` allows, leased until `lease_until`, read as [`ClaimedDelivery`].
+pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: ClaimLimits) -> Sql {
+    let skip_held = scope.skipping_held(RowLock::Update.of("q"));
+    let mut sql = scope.sql([
+        ENDPOINTS_WITH_ROWS,
+        // The posts under way, few: each endpoint's, and each organization's.
+        ", busy AS (SELECT b.org_id, b.endpoint_id, count(*) AS posts \
+         FROM webhook_deliveries AS b WHERE b.leased_until > ",
+    ]);
+    sql.bind(Time(now))
+        .push(
+            " GROUP BY b.org_id, b.endpoint_id), \
+             busy_orgs AS (SELECT org_id, sum(posts) AS posts FROM busy \
+             GROUP BY org_id), \
+             ready AS (SELECT r.org_id, r.endpoint_id, r.event_id, r.due_at, r.nth \
+             FROM owing AS o JOIN webhook_endpoints AS e \
+             ON e.org_id = o.org_id AND e.id = o.endpoint_id AND e.enabled \
+             LEFT JOIN busy AS b ON b.org_id = o.org_id \
+             AND b.endpoint_id = o.endpoint_id CROSS JOIN LATERAL (\
+             SELECT w.org_id, w.endpoint_id, w.event_id, w.due_at, \
+             row_number() OVER (ORDER BY w.due_at, w.event_id) AS nth \
+             FROM webhook_deliveries AS w \
+             WHERE w.org_id = o.org_id AND w.endpoint_id = o.endpoint_id \
+             AND w.state = 'pending' AND w.due_at IS NOT NULL AND w.due_at <= ",
+        )
+        .bind(Time(now))
+        .push_bind(
+            " ORDER BY w.due_at, w.event_id LIMIT GREATEST(",
+            limits.per_endpoint,
+        )
+        .push(
+            " - COALESCE(b.posts, 0), 0)) AS r), \
+             ranked AS (SELECT y.org_id, y.endpoint_id, y.event_id, y.due_at, y.nth, \
+             COALESCE(bo.posts, 0) + row_number() OVER (PARTITION BY y.org_id \
+             ORDER BY y.nth, y.due_at, y.endpoint_id) AS org_nth FROM ready AS y \
+             LEFT JOIN busy_orgs AS bo ON bo.org_id = y.org_id), \
+             picked AS (SELECT org_id, endpoint_id, event_id FROM ranked \
+             WHERE org_nth <= ",
+        )
+        .bind(limits.per_org)
+        .push_bind(
+            " ORDER BY org_nth, nth, due_at, endpoint_id, event_id LIMIT ",
+            limits.rows,
+        )
+        .push_bind(
+            ") UPDATE webhook_deliveries AS d SET due_at = ",
+            Time(lease_until),
+        )
+        .push_bind(", leased_until = ", Time(lease_until))
+        .push_bind(", last_attempt_at = ", Time(now))
+        .push(
+            ", attempts = d.attempts + 1, claim = d.claim + 1 \
+             FROM webhook_endpoints AS e \
+             WHERE e.org_id = d.org_id AND e.id = d.endpoint_id \
+             AND (d.org_id, d.endpoint_id, d.event_id) IN (\
+             SELECT q.org_id, q.endpoint_id, q.event_id FROM webhook_deliveries AS q \
+             JOIN picked AS p ON p.org_id = q.org_id AND p.endpoint_id = q.endpoint_id \
+             AND p.event_id = q.event_id WHERE q.state = 'pending' AND q.due_at <= ",
+        )
+        .bind(Time(now))
+        .push_lock(skip_held)
+        .push([") RETURNING ", CLAIMED_COLUMNS])
+        .push_bind(
+            ", CASE WHEN e.secret_rotated_at > ",
+            Time(now.saturating_sub(PREVIOUS_SECRET_SIGNS_MILLIS)),
+        )
+        .push(" THEN e.previous_secret_sealed END");
+    sql
+}
 
 impl FromRow for ClaimedDelivery {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
@@ -66,6 +157,7 @@ impl FromRow for ClaimedDelivery {
             claim: row.int(14)?,
             url: row.text(15)?,
             secret_sealed: row.text(16)?,
+            previous_secret_sealed: row.opt_text(17)?,
             event: WebhookEvent {
                 id: row.id(2)?,
                 created_at: row.time(12)?,
@@ -126,8 +218,9 @@ impl FromRow for WebhookDelivery {
             event_id: row.id(0)?,
             event_type,
             created_at: row.time(2)?,
+            // None for one of an endpoint that is off, which is due at no time.
             next_attempt_at: if state == WebhookDeliveryState::Pending {
-                Some(row.time(5)?)
+                row.opt_time(5)?
             } else {
                 None
             },

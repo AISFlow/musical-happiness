@@ -10389,6 +10389,11 @@
             "type": "/problems/webhook-url-refused"
           },
           {
+            "reason": "webhook_redeliveries_pending",
+            "title": "Too many webhook deliveries asked again",
+            "type": "/problems/webhook-redeliveries-pending"
+          },
+          {
             "reason": "uploads_pending",
             "title": "Open uploads hold too much",
             "type": "/problems/uploads-pending"
@@ -17108,7 +17113,7 @@
             ]
           },
           "nextAttemptAt": {
-            "description": "When it is posted next, while it is pending.",
+            "description": "When it is posted next, while it is pending; none while its endpoint is off.",
             "format": "int64",
             "type": [
               "integer",
@@ -21710,7 +21715,7 @@
         ]
       },
       "patch": {
-        "description": "What is left out stays; a member is never `null` (400). `enabled` true turns it on\nagain and forgets its failures; false turns it off, and nothing is posted to it until\nit is on. A change reaches every delivery but one whose post is under way as it is\nmade, which goes out as it began: at the address before, and signed with the secret\nit had.",
+        "description": "What is left out stays; a member is never `null` (400). `enabled` true turns it on\nagain and forgets its failures, and what it is owed is due at once; false turns it\noff, and nothing is posted to it until it is on (its deliveries are due at no time,\n`nextAttemptAt` none). A change reaches every delivery but one whose post is under\nway as it is made, which goes out as it began: at the address before, and signed\nwith the secret it had.",
         "operationId": "patchWebhook",
         "parameters": [
           {
@@ -21850,7 +21855,7 @@
     },
     "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver": {
       "post": {
-        "description": "Makes the delivery due now, with every try again, however it went: under the same\nevent identifier, which a receiver that took it already knows. 409 for an endpoint\nthat is off.",
+        "description": "Makes the delivery due now, with every try again, however it went: under the same\nevent identifier, which a receiver that took it already knows. 409 for an endpoint\nthat is off; 429 while the organization has 100 deliveries asked for again that are\nnot yet delivered or failed for good.",
         "operationId": "redeliverWebhook",
         "parameters": [
           {
@@ -21885,6 +21890,26 @@
           "204": {
             "description": "It is due."
           },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Too many deliveries asked for again (`webhook_redeliveries_pending`). `retryAfter`, and the `Retry-After` header, say how long to wait.",
+            "headers": {
+              "Retry-After": {
+                "description": "How many seconds to wait before trying again.",
+                "schema": {
+                  "format": "int64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              }
+            }
+          },
           "default": {
             "content": {
               "application/problem+json": {
@@ -21904,7 +21929,7 @@
     },
     "/api/v1/org/{orgId}/webhooks/{webhookId}/rotate-secret": {
       "post": {
-        "description": "The answer has it, this once; the old one signs nothing more, deliveries that are\nowed among them, but for one whose post is under way as it is rotated, which goes\nout signed with the old one (409 `secret_key_required` without the server's key).",
+        "description": "The answer has it, this once. For a day the old one signs beside it: every post has a\nsecond `v1`, by the old secret, so that a receiver not yet given the new one still\ntakes it; then the new one signs alone. A post under way as it is rotated goes out\nsigned as it began (409 `secret_key_required` without the server's key).",
         "operationId": "rotateWebhookSecret",
         "parameters": [
           {
@@ -21956,7 +21981,7 @@
     },
     "/api/v1/org/{orgId}/webhooks/{webhookId}/test": {
       "post": {
-        "description": "An event of the type `webhook.test`, posted within seconds as any event is, and\nlogged with the others. The answer is the event. 409 for an endpoint that is off.",
+        "description": "An event of the type `webhook.test`, posted within seconds as any event is, and\nlogged with the others. The answer is the event. An endpoint has one test still to\nbe posted at most: asked for another, the answer is that one, made due now unless\nits post is under way. 409 for an endpoint that is off.",
         "operationId": "testWebhook",
         "parameters": [
           {

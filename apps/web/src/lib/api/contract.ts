@@ -1880,10 +1880,11 @@ export interface paths {
         /**
          * Change a webhook endpoint
          * @description What is left out stays; a member is never `null` (400). `enabled` true turns it on
-         *     again and forgets its failures; false turns it off, and nothing is posted to it until
-         *     it is on. A change reaches every delivery but one whose post is under way as it is
-         *     made, which goes out as it began: at the address before, and signed with the secret
-         *     it had.
+         *     again and forgets its failures, and what it is owed is due at once; false turns it
+         *     off, and nothing is posted to it until it is on (its deliveries are due at no time,
+         *     `nextAttemptAt` none). A change reaches every delivery but one whose post is under
+         *     way as it is made, which goes out as it began: at the address before, and signed
+         *     with the secret it had.
          */
         patch: operations["patchWebhook"];
         trace?: never;
@@ -1924,7 +1925,8 @@ export interface paths {
          * Deliver an event again
          * @description Makes the delivery due now, with every try again, however it went: under the same
          *     event identifier, which a receiver that took it already knows. 409 for an endpoint
-         *     that is off.
+         *     that is off; 429 while the organization has 100 deliveries asked for again that are
+         *     not yet delivered or failed for good.
          */
         post: operations["redeliverWebhook"];
         delete?: never;
@@ -1944,9 +1946,10 @@ export interface paths {
         put?: never;
         /**
          * Give a webhook endpoint a new secret
-         * @description The answer has it, this once; the old one signs nothing more, deliveries that are
-         *     owed among them, but for one whose post is under way as it is rotated, which goes
-         *     out signed with the old one (409 `secret_key_required` without the server's key).
+         * @description The answer has it, this once. For a day the old one signs beside it: every post has a
+         *     second `v1`, by the old secret, so that a receiver not yet given the new one still
+         *     takes it; then the new one signs alone. A post under way as it is rotated goes out
+         *     signed as it began (409 `secret_key_required` without the server's key).
          */
         post: operations["rotateWebhookSecret"];
         delete?: never;
@@ -1967,7 +1970,9 @@ export interface paths {
         /**
          * Send a webhook endpoint a test
          * @description An event of the type `webhook.test`, posted within seconds as any event is, and
-         *     logged with the others. The answer is the event. 409 for an endpoint that is off.
+         *     logged with the others. The answer is the event. An endpoint has one test still to
+         *     be posted at most: asked for another, the answer is that one, made due now unless
+         *     its post is under way. 409 for an endpoint that is off.
          */
         post: operations["testWebhook"];
         delete?: never;
@@ -17547,7 +17552,7 @@ export interface components {
             lastStatus: number | null;
             /**
              * Format: int64
-             * @description When it is posted next, while it is pending.
+             * @description When it is posted next, while it is pending; none while its endpoint is off.
              */
             nextAttemptAt: number | null;
             /** @description How it stands. */
@@ -20583,6 +20588,17 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Too many deliveries asked for again (`webhook_redeliveries_pending`). `retryAfter`, and the `Retry-After` header, say how long to wait. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

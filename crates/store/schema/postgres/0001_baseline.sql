@@ -1855,7 +1855,8 @@ CREATE POLICY org_wall ON search_outbox USING (
 -- administrators register (`webhook_endpoints`), and what each is to be posted
 -- (`webhook_deliveries`), noted in the transaction of the write it tells of and posted
 -- afterwards by the server that holds the lock. A delivery names what happened by
--- identifiers alone. The secret an endpoint signs with is sealed with the server's key.
+-- identifiers alone. The secret an endpoint signs with is sealed with the server's key;
+-- the one it replaced (`previous_secret_sealed`) signs beside it for a while after.
 CREATE FUNCTION webhook_endpoints_of_shared_organizations() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -1878,6 +1879,7 @@ CREATE TABLE webhook_endpoints (
     description text NOT NULL DEFAULT '',
     events jsonb NOT NULL,
     secret_sealed text NOT NULL,
+    previous_secret_sealed text,
     enabled boolean NOT NULL DEFAULT true,
     disabled_reason text,
     disabled_at timestamptz,
@@ -1907,6 +1909,9 @@ CREATE TABLE webhook_endpoints (
 );
 CREATE INDEX webhook_endpoints_workspace_idx ON webhook_endpoints (org_id, workspace_id)
     WHERE workspace_id IS NOT NULL;
+-- The secrets that rotations replaced, forgotten a day after.
+CREATE INDEX webhook_endpoints_rotated_idx ON webhook_endpoints (secret_rotated_at)
+    WHERE previous_secret_sealed IS NOT NULL;
 CREATE INDEX webhook_endpoints_created_by_idx ON webhook_endpoints (created_by)
     WHERE created_by IS NOT NULL;
 CREATE TRIGGER webhook_endpoints_of_shared_organizations
@@ -1922,8 +1927,11 @@ CREATE POLICY org_wall ON webhook_endpoints USING (
 -- it, and in every attempt (`fvoci-event-id`). What happened is named by the columns of
 -- its type alone; `actor_id` only where the doer is a member of the organization.
 -- `claim` counts the claims of the row and the times it was asked for again: an attempt
--- is settled only under the claim it was made under. `settled_at` is when it was
--- delivered or failed for good, from which the retention counts.
+-- is settled only under the claim it was made under, and a row asked for again has more
+-- claims than attempts. `leased_until` is how long the post of a claimed row may take:
+-- set while it is under way. `settled_at` is when it was delivered or failed for good,
+-- from which the retention counts. A row still to be posted to an endpoint that is off
+-- is due at no time (`due_at` NULL), out of the drain's index, until the endpoint is on.
 CREATE TABLE webhook_deliveries (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     endpoint_id uuid NOT NULL,
@@ -1941,7 +1949,8 @@ CREATE TABLE webhook_deliveries (
     state text NOT NULL DEFAULT 'pending',
     attempts bigint NOT NULL DEFAULT 0,
     claim bigint NOT NULL DEFAULT 0,
-    due_at timestamptz NOT NULL,
+    due_at timestamptz,
+    leased_until timestamptz,
     last_attempt_at timestamptz,
     last_status bigint,
     last_latency_ms bigint,
@@ -1955,6 +1964,7 @@ CREATE TABLE webhook_deliveries (
         CHECK ((state = 'delivered') = (delivered_at IS NOT NULL)),
     CONSTRAINT webhook_deliveries_settled_check
         CHECK ((state = 'pending') = (settled_at IS NULL)),
+    CONSTRAINT webhook_deliveries_lease_check CHECK (leased_until IS NULL OR state = 'pending'),
     CONSTRAINT webhook_deliveries_attempts_check CHECK (attempts >= 0),
     CONSTRAINT webhook_deliveries_claim_check CHECK (claim >= 0),
     CONSTRAINT webhook_deliveries_status_check
@@ -1981,10 +1991,17 @@ CREATE TABLE webhook_deliveries (
     CONSTRAINT webhook_deliveries_endpoint_fkey FOREIGN KEY (org_id, endpoint_id)
         REFERENCES webhook_endpoints (org_id, id) ON DELETE CASCADE
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
--- In the order the drain reads: the rows that are still to be posted, the longest due
--- first.
-CREATE INDEX webhook_deliveries_due_idx ON webhook_deliveries (due_at, org_id, endpoint_id)
-    WHERE state = 'pending';
+-- What is due, an endpoint's together: the claim goes from endpoint to endpoint.
+CREATE INDEX webhook_deliveries_due_idx
+    ON webhook_deliveries (org_id, endpoint_id, due_at, event_id)
+    WHERE state = 'pending' AND due_at IS NOT NULL;
+-- The posts under way, a few in the whole server: how many more a claim may take.
+CREATE INDEX webhook_deliveries_leased_idx
+    ON webhook_deliveries (leased_until, org_id, endpoint_id)
+    WHERE leased_until IS NOT NULL;
+-- The rows asked for again and not yet settled, an organization's together.
+CREATE INDEX webhook_deliveries_redelivered_idx ON webhook_deliveries (org_id)
+    WHERE state = 'pending' AND claim > attempts;
 -- An endpoint's log, the newest first.
 CREATE INDEX webhook_deliveries_log_idx
     ON webhook_deliveries (org_id, endpoint_id, created_at DESC, event_id DESC);
@@ -1995,6 +2012,10 @@ CREATE INDEX webhook_deliveries_settled_idx ON webhook_deliveries (settled_at)
 CREATE UNIQUE INDEX webhook_deliveries_unsent_change_key
     ON webhook_deliveries (org_id, endpoint_id, card_id)
     WHERE event_type = 'card.updated' AND state = 'pending' AND last_attempt_at IS NULL;
+-- An endpoint has one test at most still to be posted.
+CREATE UNIQUE INDEX webhook_deliveries_pending_test_key
+    ON webhook_deliveries (org_id, endpoint_id)
+    WHERE event_type = 'webhook.test' AND state = 'pending';
 CREATE INDEX webhook_deliveries_actor_idx ON webhook_deliveries (actor_id)
     WHERE actor_id IS NOT NULL;
 CREATE INDEX webhook_deliveries_member_idx ON webhook_deliveries (member_id)
