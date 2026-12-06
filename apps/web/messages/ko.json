@@ -2878,7 +2878,6 @@
   "operator_plans_cap_forms": "월별 양식 응답",
   "operator_plans_cap_mail": "월별 워크스페이스 메일",
   "operator_plans_cap_tokens": "구성원당 API 토큰",
-  "operator_plans_cap_webhooks": "웹훅",
   "operator_plans_cap_sso": "SSO 강제",
   "operator_plans_sso_tier": "등급대로",
   "operator_plans_sso_yes": "허용",

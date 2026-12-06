@@ -2878,7 +2878,6 @@
   "operator_plans_cap_forms": "Form answers a month",
   "operator_plans_cap_mail": "Workspace mail a month",
   "operator_plans_cap_tokens": "API tokens per member",
-  "operator_plans_cap_webhooks": "Webhooks",
   "operator_plans_cap_sso": "Requiring single sign-on",
   "operator_plans_sso_tier": "As the tier",
   "operator_plans_sso_yes": "Allowed",

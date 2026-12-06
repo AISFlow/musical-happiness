@@ -60,7 +60,6 @@
       [m.operator_plans_cap_forms(), most(view.formSubmissionsPerMonth, count)],
       [m.operator_plans_cap_mail(), most(view.workspaceMailPerMonth, count)],
       [m.operator_plans_cap_tokens(), most(view.maxApiTokensPerMember, count)],
-      [m.operator_plans_cap_webhooks(), most(view.maxOrgWebhooks, count)],
       [
         m.operator_plans_cap_sso(),
         view.canRequireSso ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),

@@ -42,7 +42,6 @@
     ['formSubmissionsPerMonth', m.operator_plans_cap_forms],
     ['workspaceMailPerMonth', m.operator_plans_cap_mail],
     ['maxApiTokensPerMember', m.operator_plans_cap_tokens],
-    ['maxOrgWebhooks', m.operator_plans_cap_webhooks],
   ] as const;
   type NumberKey = (typeof NUMBERS)[number][0];
   type SsoChoice = 'tier' | 'yes' | 'no';
@@ -65,7 +64,11 @@
 
   /** The overrides the form holds; undefined if one is no whole number it may be. */
   function overridesOf(): EntitlementOverrides | undefined {
-    const overrides: EntitlementOverrides = { ...NO_OVERRIDES };
+    // No endpoint is bounded by the webhooks of a plan yet: the form keeps what is set.
+    const overrides: EntitlementOverrides = {
+      ...NO_OVERRIDES,
+      maxOrgWebhooks: initial.overrides.maxOrgWebhooks,
+    };
     for (const [key] of NUMBERS) {
       const text = numbers[key].trim();
       if (text === '') continue;
