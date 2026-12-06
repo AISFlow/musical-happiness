@@ -1581,7 +1581,7 @@ async fn a_batch_and_a_deletion_of_its_endpoint_wait_for_each_other() {
     let patched = patching.await.expect("ends");
     let deleted = deleting.await.expect("ends");
     assert!(
-        matches!((&patched, &deleted), (Ok(_), Ok(true))),
+        matches!((&patched, &deleted), (Ok(()), Ok(true))),
         "{patched:?} {deleted:?}"
     );
     assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
