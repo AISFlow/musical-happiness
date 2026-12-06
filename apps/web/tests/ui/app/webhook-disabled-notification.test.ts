@@ -47,7 +47,6 @@ describe('a webhook endpoint turned off', () => {
     const made = setup();
     await made.workspace.load();
     const { notifications } = made.backend;
-    if (!notifications) throw new Error('the memory backend keeps notifications');
     vi.spyOn(notifications, 'list').mockResolvedValue([
       turnedOff('org-1', 'https://hooks.example.com/a'),
     ]);
