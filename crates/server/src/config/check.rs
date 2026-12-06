@@ -68,6 +68,12 @@ impl Configuration {
         self.search.server()?;
         self.ai.service()?;
         self.geo.service()?;
+        let map_tiles = self.map_tiles.check(
+            &self.file_storage,
+            &self.file_storage_path,
+            &self.tmp_dir(),
+            &self.file_storage_s3,
+        )?;
         self.webhooks.check()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
@@ -92,6 +98,7 @@ impl Configuration {
             largest_file: largest.file,
             largest_import: largest.import,
             legal,
+            map_tiles,
         };
         Ok((Settings::new(self, read), warnings))
     }

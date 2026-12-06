@@ -11,7 +11,7 @@
   import { shownOf, type TripShown, type TripTabName } from '$lib/features/trip/trip-format.ts';
   import TripScreen from '$lib/features/trip/TripScreen.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { isBackendError, type Backend } from '$lib/state/backend.ts';
+  import { isBackendError, type Backend, type MapBasemapConfig } from '$lib/state/backend.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import NotFound from './NotFound.svelte';
@@ -27,6 +27,7 @@
   let { backend, containerId, locale, router }: Props = $props();
 
   let trip = $state.raw<TripShown | undefined>(undefined);
+  let basemap = $state<MapBasemapConfig | undefined>(undefined);
   let status = $state<'loading' | 'ready' | 'missing' | 'failed'>('loading');
   let tab = $state<TripTabName>('plan');
   const files = $derived(tripFiles(backend, containerId, m.trip_voucher()));
@@ -52,6 +53,26 @@
       else if (!trip) status = 'failed';
     }
   }
+
+  $effect(() => {
+    const source = backend;
+    if (!source.mapBasemap) {
+      basemap = undefined;
+      return;
+    }
+    let active = true;
+    void source
+      .mapBasemap()
+      .then((resolved) => {
+        if (active) basemap = resolved;
+      })
+      .catch(() => {
+        if (active) basemap = undefined;
+      });
+    return () => {
+      active = false;
+    };
+  });
 
   $effect(() => {
     void load();
@@ -83,6 +104,13 @@
   </div>
 {:else}
   <div class="h-full min-h-0" data-testid="shared-trip">
-    <TripScreen {trip} {files} {locale} {tab} onTab={(next: TripTabName) => (tab = next)} />
+    <TripScreen
+      {trip}
+      {files}
+      {locale}
+      {tab}
+      {basemap}
+      onTab={(next: TripTabName) => (tab = next)}
+    />
   </div>
 {/if}

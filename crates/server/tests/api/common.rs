@@ -164,14 +164,14 @@ async fn test_database(role: DatabaseRole) -> TestDatabase {
     }
 }
 
-/// How a test server differs from the default one.
-#[derive(Debug, Default)]
+type ConfigChange = Box<dyn FnOnce(&mut Configuration)>;
+#[derive(Default)]
 pub(crate) struct Setup {
     /// Whether `user1` is registered and signed in on both clients at the start.
     one_user: bool,
     allow_public_links: bool,
     base_path: String,
-    configure: Vec<fn(&mut Configuration)>,
+    configure: Vec<ConfigChange>,
     admin_socket: Option<PathBuf>,
     smtp: Option<fvoci_server::config::smtp::SmtpSettings>,
     mail: Option<fvoci_server::config::mail::MailSettings>,
@@ -268,8 +268,8 @@ impl Setup {
     }
 
     /// Changes the configuration before the server starts.
-    pub(crate) fn configure(mut self, change: fn(&mut Configuration)) -> Self {
-        self.configure.push(change);
+    pub(crate) fn configure(mut self, change: impl FnOnce(&mut Configuration) + 'static) -> Self {
+        self.configure.push(Box::new(change));
         self
     }
 
@@ -434,7 +434,7 @@ impl Setup {
                 .expect("valid test secret key")
             });
         }
-        for change in &self.configure {
+        for change in self.configure.drain(..) {
             change(&mut config);
         }
         config

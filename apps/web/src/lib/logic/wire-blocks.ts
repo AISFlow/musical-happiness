@@ -275,7 +275,7 @@ export function createFilterGroup(source?: FilterGroup): FilterGroup {
 
 // ------------------------------------------------------------------ views
 
-export type ViewType = 'board' | 'table' | 'gallery' | 'calendar' | 'gantt' | 'canvas';
+export type ViewType = 'board' | 'table' | 'gallery' | 'calendar' | 'gantt' | 'canvas' | 'map';
 export const TITLE_COLUMN_ID = '__title';
 export type SortOption = { propertyId: string; reversed: boolean };
 export type GroupCalculation = { calculation: string; propertyId: string };

@@ -119,6 +119,7 @@ mod file_names;
 mod file_versions;
 mod files;
 mod first_password;
+mod geo_tiles;
 mod guests;
 mod handle_limits;
 mod handles;

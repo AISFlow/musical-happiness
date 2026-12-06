@@ -1,5 +1,6 @@
 //! File storage (local directory or S3-compatible object store with shared relative keys).
 
+pub mod basemap;
 #[cfg(feature = "test-util")]
 mod faults;
 mod local;
@@ -15,6 +16,7 @@ use futures_util::stream::BoxStream;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp};
 pub use local::{LocalFiles, WRITING_DIR};

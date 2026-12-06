@@ -45,6 +45,7 @@ mod file_leases;
 mod file_part;
 mod file_versions;
 mod files;
+pub(crate) mod geo_tiles;
 mod graph;
 mod invitation_mail;
 mod invitations;

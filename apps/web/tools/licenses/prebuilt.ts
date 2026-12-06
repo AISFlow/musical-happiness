@@ -10,6 +10,28 @@ const PREBUILT: Record<string, string[][]> = {
   // `browser` maps jszip to dist/jszip.min.js, which has pako, lie (with
   // immediate) and setimmediate in it (the Word renderer of the file viewer).
   jszip: [['pako'], ['lie'], ['lie', 'immediate'], ['setimmediate']],
+  // `maplibre-gl` ships prebuilt dist/maplibre-gl.mjs and dist/maplibre-gl-worker.mjs
+  // with its permissive runtime dependencies bundled inside.
+  'maplibre-gl': [
+    ['@mapbox/point-geometry'],
+    ['@mapbox/tiny-sdf'],
+    ['@mapbox/unitbezier'],
+    ['@mapbox/vector-tile'],
+    ['@maplibre/geojson-vt'],
+    ['@maplibre/maplibre-gl-style-spec'],
+    ['@maplibre/mlt'],
+    ['@maplibre/vt-pbf'],
+    ['bidi-js'],
+    ['earcut'],
+    ['gl-matrix'],
+    ['kdbush'],
+    ['murmurhash-js'],
+    ['pbf'],
+    ['potpack'],
+    ['quickselect'],
+    ['tinyqueue'],
+    ['zustand'],
+  ],
 };
 
 /** The licences of the packages inside the prebuilt bundles of `bundled`. */
