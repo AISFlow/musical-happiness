@@ -621,17 +621,19 @@ export interface paths {
         /**
          * What the login page shows
          * @description The organization the login page is for, and whether people sign in through its
-         *     provider: the one `org` names, or without it the only organization of a server that
-         *     holds one. Its identifier, its name and whether it has a provider that is on, and
-         *     nothing else. An identifier that names no organization in use answers as none
-         *     (`organization` is `null`), and so does a server that takes in several
-         *     organizations when none is named.
+         *     provider: the one `org` names, or without `org` the organization that holds a
+         *     verified SSO claim on `email`'s domain with an enabled provider, or without either
+         *     the only organization of a server that holds one. Its identifier, its name and
+         *     whether it has a provider that is on, and nothing else. An identifier that names no
+         *     organization in use, an email whose domain has no verified SSO claim or enabled
+         *     provider, and a server that takes in several organizations when neither is named all
+         *     answer as none (`organization` is `null`).
          *
          *     `registrationOpen` says whether `register` takes somebody without an invitation:
-         *     always on a server where everybody starts an organization of their own, and until the first
-         *     user registered on a server that holds one organization. `emailVerification` says
-         *     whether a registration waits for the link mailed to its address
-         *     (`completeEmailVerification`) before there is an account.
+         *     always on a server where everybody starts an organization of their own, and until
+         *     the first user registered on a server that holds one organization.
+         *     `emailVerification` says whether a registration waits for the link mailed to its
+         *     address (`completeEmailVerification`) before there is an account.
          */
         get: operations["getLoginOptions"];
         put?: never;
@@ -1765,6 +1767,75 @@ export interface paths {
          *     with the reason `sso_enforced`.
          */
         delete: operations["deleteOidcProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/oidc/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verified and pending SSO email domains of an organization
+         * @description Listed oldest first. Each pending claim includes the DNS TXT record name and token
+         *     required to prove domain ownership.
+         */
+        get: operations["listOrgVerifiedDomains"];
+        put?: never;
+        /**
+         * Claim an email domain for organization SSO
+         * @description Creates a pending domain claim with a unique DNS TXT verification token. Requires
+         *     the organization's plan to include enterprise SSO (`can_require_sso`, 403
+         *     `plan_limit` otherwise). Returns 409 `domain_claimed` if this organization already
+         *     claimed the domain or another organization already holds a verified claim on it,
+         *     and 409 `domain_limit` when the organization reaches 20 claimed domains.
+         */
+        post: operations["createOrgVerifiedDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/oidc/domains/{domainId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a claimed or verified SSO email domain */
+        delete: operations["deleteOrgVerifiedDomain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/oidc/domains/{domainId}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify ownership of a claimed SSO email domain
+         * @description Proves ownership by checking DNS TXT records on `_fvoci-sso.<domain>` (or
+         *     `<domain>`) for `verificationToken` (`dns_txt`). Requires `can_require_sso` (403
+         *     `plan_limit` otherwise). Returns 409 `domain_verification_failed` if proof fails,
+         *     or 409 `domain_claimed` if another organization verified the domain first.
+         */
+        post: operations["verifyOrgVerifiedDomain"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -12070,6 +12141,11 @@ export interface components {
              */
             firstAt: number;
         };
+        /**
+         * @description How an administrator proves control over a claimed email domain.
+         * @enum {string}
+         */
+        DomainVerificationMethod: "dns_txt";
         /** @description Rule on a board defining when one of its cards counts as completed (`done`). */
         DoneWhen: {
             /**
@@ -13742,6 +13818,11 @@ export interface components {
             /** @description The identifier of the user, who must be able to see the board's workspace. */
             userId: string;
         };
+        /** @description Request body to claim an email domain for an organization's OIDC SSO. */
+        NewOrgVerifiedDomain: {
+            /** @description Email domain to claim (such as `acme.example`). */
+            domain: string;
+        };
         /** @description A request of an account to start an organization. */
         NewOrganization: {
             /**
@@ -14137,6 +14218,8 @@ export interface components {
             description?: string;
             /** @description What to tell it of: at least one. */
             events: components["schemas"]["WebhookEventType"][];
+            /** @description How deliveries to this endpoint are formatted (`fvoci` by default, `slack`, or `discord`). */
+            payloadFormat?: components["schemas"]["WebhookPayloadFormat"];
             /**
              * @description Where to post: `https`, at a public address, unless the server lets its webhooks
              *     reach private addresses.
@@ -14821,6 +14904,27 @@ export interface components {
             tier: components["schemas"]["Tier"];
             /** @description What it used. */
             usage: components["schemas"]["UsageMeters"];
+        };
+        /** @description An email domain claimed by an organization for OIDC SSO routing. */
+        OrgVerifiedDomain: {
+            /**
+             * Format: int64
+             * @description When the domain claim was added, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Normalized lowercase ASCII domain name (`acme.example`). */
+            domain: string;
+            /** @description The domain claim's identifier. */
+            id: string;
+            /** @description Full DNS TXT hostname where the token may be published (`_fvoci-sso.acme.example`). */
+            txtRecordName: string;
+            /** @description Verification token to publish in DNS TXT (`fvoci-sso-verify=…`). */
+            verificationToken: string;
+            /**
+             * Format: int64
+             * @description When ownership was verified, in milliseconds since the Unix epoch; `null` while pending.
+             */
+            verifiedAt: number | null;
         };
         /**
          * @description A workspace of an organization as its administrators list it: whether or not they
@@ -18333,6 +18437,11 @@ export interface components {
              */
             ssoRequired: boolean;
         };
+        /** @description Request body to verify a claimed email domain. */
+        VerifyOrgDomainRequest: {
+            /** @description Verification proof method (`dns_txt`). */
+            method?: components["schemas"]["DomainVerificationMethod"];
+        };
         /**
          * @description Layout kind of a board view.
          * @enum {string}
@@ -18443,6 +18552,8 @@ export interface components {
             failures: number;
             /** @description Its identifier. */
             id: string;
+            /** @description How deliveries to this endpoint are formatted (`fvoci`, `slack`, or `discord`). */
+            payloadFormat: components["schemas"]["WebhookPayloadFormat"];
             /**
              * Format: int64
              * @description When its secret was made: at registration, and at each rotation.
@@ -18472,6 +18583,8 @@ export interface components {
             enabled?: boolean;
             /** @description What to tell it of from now on. */
             events?: components["schemas"]["WebhookEventType"][];
+            /** @description A new payload format preset (`fvoci`, `slack`, or `discord`). */
+            payloadFormat?: components["schemas"]["WebhookPayloadFormat"];
             /** @description A new address. */
             url?: string;
         };
@@ -18573,6 +18686,15 @@ export interface components {
             /** @enum {string} */
             type: "webhook.test";
         };
+        /**
+         * @description How a webhook endpoint formats each delivered event's HTTP JSON body.
+         *
+         *     Every format carries only event identifiers and metadata — never card titles, bodies,
+         *     comment text, or member email addresses — and is signed identically with
+         *     `fvoci-signature` (HMAC-SHA256) and `fvoci-event-id`.
+         * @enum {string}
+         */
+        WebhookPayloadFormat: "fvoci" | "slack" | "discord";
         /** @description The data of a test: nothing. */
         WebhookTest: {
             [key: string]: unknown;
@@ -19449,6 +19571,8 @@ export interface operations {
             query?: {
                 /** @description The identifier of the organization the login page is for. A user's own space has no login page: its identifier is that of no organization here. */
                 org?: string;
+                /** @description An email address or domain used to discover an organization with a verified SSO domain claim and an enabled OIDC provider when `org` is omitted. */
+                email?: string;
             };
             header?: never;
             path?: never;
@@ -21132,6 +21256,144 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listOrgVerifiedDomains: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization's claimed SSO domains. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgVerifiedDomain"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createOrgVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewOrgVerifiedDomain"];
+            };
+        };
+        responses: {
+            /** @description The pending domain claim. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgVerifiedDomain"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteOrgVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization. */
+                domainId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The domain claim was removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyOrgVerifiedDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization. */
+                domainId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VerifyOrgDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description The verified domain. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrgVerifiedDomain"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

@@ -69,6 +69,7 @@ mod notifications;
 mod oidc;
 mod oidc_account;
 mod oidc_carry;
+mod oidc_domains;
 mod oidc_link;
 mod oidc_pending;
 mod oidc_purpose;
@@ -240,6 +241,7 @@ use self::reach::Reach;
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::LoginLimiter;
+use crate::auth::oidc::dns_txt::TxtResolver;
 use crate::auth::oidc::fetch::Fetcher;
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
@@ -280,6 +282,8 @@ struct Inner {
     posting_webhooks: tokio::sync::Mutex<()>,
     /// The client of the organizations' providers.
     oidc: Fetcher,
+    /// DNS TXT resolver for verifying organization SSO email domains.
+    dns_txt: TxtResolver,
     /// The Prometheus metrics, kept if `metrics_address` is set.
     metrics: Metrics,
     /// Work that continues after a response was sent: websocket broadcasts and webhooks.
@@ -399,6 +403,11 @@ impl App {
     /// The client of the organizations' providers.
     pub(crate) fn oidc_fetcher(&self) -> &Fetcher {
         &self.inner.oidc
+    }
+
+    /// DNS TXT resolver for verifying organization SSO email domains.
+    pub(crate) fn dns_txt(&self) -> &TxtResolver {
+        &self.inner.dns_txt
     }
 
     /// The session and read-token checks.

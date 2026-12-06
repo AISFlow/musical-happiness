@@ -11,7 +11,7 @@ import type { MemberApiToken } from './api-tokens.ts';
 import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
-import type { OidcProvider, OidcSettings } from './oidc.ts';
+import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
 import type {
   AuditRecord,
   Organization,
@@ -214,6 +214,22 @@ export class OrgAdmin {
   /** The address of the provider for a sign-in through the pending settings. */
   startOidcTrial(): Promise<string> {
     return this.#api.startOidcTrial(this.orgId);
+  }
+
+  oidcDomains(): Promise<OrgVerifiedDomain[]> {
+    return this.#api.oidcDomains(this.orgId);
+  }
+
+  claimOidcDomain(domain: string): Promise<OrgVerifiedDomain> {
+    return this.#api.claimOidcDomain(this.orgId, domain);
+  }
+
+  verifyOidcDomain(domainId: string): Promise<OrgVerifiedDomain> {
+    return this.#api.verifyOidcDomain(this.orgId, domainId);
+  }
+
+  deleteOidcDomain(domainId: string): Promise<void> {
+    return this.#api.deleteOidcDomain(this.orgId, domainId);
   }
 
   renameWorkspace(workspaceId: string, name: string): Promise<boolean> {

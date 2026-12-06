@@ -17,6 +17,7 @@ use super::{
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::{Limits, LoginLimiter};
+use crate::auth::oidc::dns_txt::TxtResolver;
 use crate::auth::oidc::fetch::Fetcher;
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
@@ -94,6 +95,7 @@ impl App {
                 webhooks,
                 posting_webhooks: tokio::sync::Mutex::new(()),
                 oidc,
+                dns_txt: TxtResolver::new(),
                 metrics,
                 background: TaskTracker::new(),
                 default_category: tokio::sync::Mutex::new(()),

@@ -1336,6 +1336,7 @@ dependencies = [
 name = "fvoci-model"
 version = "0.1.0"
 dependencies = [
+ "idna",
  "jiff",
  "percent-encoding",
  "serde",

@@ -79,6 +79,7 @@ impl App {
             url: &new.url,
             description: &new.description,
             events: &new.events,
+            payload_format: new.payload_format,
             secret_sealed: &sealed,
         };
         match self
@@ -117,6 +118,7 @@ impl App {
                 url: endpoint.url.clone(),
                 description: String::new(),
                 events: events.clone(),
+                payload_format: patch.payload_format.unwrap_or(endpoint.payload_format),
                 workspace_id: endpoint.workspace_id.clone(),
             }
             .validate()?;
@@ -128,6 +130,7 @@ impl App {
             url: patch.url.as_deref(),
             description: patch.description.as_deref(),
             events: patch.events.as_deref(),
+            payload_format: patch.payload_format,
             enabled: patch.enabled,
             secret_sealed: None,
         };

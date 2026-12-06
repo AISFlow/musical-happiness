@@ -16,6 +16,8 @@
 //! What a log says of an endpoint is its host: the rest of its address may be a secret
 //! of its receiver.
 
+pub mod format;
+
 use std::time::{Duration, Instant};
 
 use aws_lc_rs::hmac;

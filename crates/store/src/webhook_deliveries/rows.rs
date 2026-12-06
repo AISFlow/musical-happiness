@@ -16,7 +16,7 @@ use crate::error::StoreError;
 const CLAIMED_COLUMNS: &str = "d.org_id, d.endpoint_id, d.event_id, d.event_type, \
      d.workspace_id, d.board_id, d.card_id, d.comment_id, d.form_id, d.member_id, \
      d.member_role, d.actor_id, d.created_at, d.attempts, d.claim, e.url, \
-     e.secret_sealed";
+     e.secret_sealed, e.payload_format";
 
 /// Which endpoints have rows still to be posted, an endpoint at a time, from the drain's
 /// index (`webhook_deliveries_due_idx`), each found from the one before it: as many
@@ -300,7 +300,8 @@ impl FromRow for ClaimedDelivery {
             claim: row.int(14)?,
             url: row.text(15)?,
             secret_sealed: row.text(16)?,
-            previous_secret_sealed: row.opt_text(17)?,
+            payload_format: crate::webhook_endpoints::payload_format(&row.text(17)?)?,
+            previous_secret_sealed: row.opt_text(18)?,
             event: WebhookEvent {
                 id: row.id(2)?,
                 created_at: row.time(12)?,

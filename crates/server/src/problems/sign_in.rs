@@ -190,6 +190,28 @@ fn describe_linking_and_enforcing(reason: Reason) -> Option<&'static str> {
              server releases the organization on its administration socket \
              (`POST /api/v1/admin/orgs/{orgId}/sso/release`)."
         }
+        other => return describe_domains(other),
+    })
+}
+
+/// The descriptions of the reasons of claiming and verifying SSO email domains.
+fn describe_domains(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::DomainClaimed => {
+            "Status 409, claiming or verifying an SSO email domain (`createOrgVerifiedDomain`, \
+             `verifyOrgVerifiedDomain`): this organization already has a claim on the domain, \
+             or another organization already holds a verified claim on it."
+        }
+        Reason::DomainLimit => {
+            "Status 409, claiming an SSO email domain (`createOrgVerifiedDomain`): the \
+             organization already holds as many claimed domains as allowed (20). Remove one \
+             first."
+        }
+        Reason::DomainVerificationFailed => {
+            "Status 409, verifying an SSO email domain (`verifyOrgVerifiedDomain`): ownership \
+             could not be proven. Publish the verification token as a DNS TXT record on \
+             `_fvoci-sso.<domain>` (or `<domain>`) and retry."
+        }
         _ => return None,
     })
 }

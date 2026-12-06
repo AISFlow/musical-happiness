@@ -86,6 +86,7 @@ mod notification_triage;
 mod notifications;
 mod observe;
 mod oidc;
+mod oidc_domains;
 mod oidc_flows;
 mod oidc_former;
 mod oidc_held;
@@ -222,6 +223,7 @@ pub use notifications::{
 };
 pub use observe::{Access, Call, Observer, Outcome};
 pub use oidc::{Identity, OidcAccount, OidcRefusal, Removal, StoredProvider};
+pub use oidc_domains::{DomainClaimResult, DomainVerifyResult};
 pub use oidc_flows::{FlowPurpose, LoginFlow};
 pub use oidc_former::{FormerEnd, FormerProvider};
 pub use oidc_held::{CarriedOver, CarryOver, CarryOverRefusal, HeldSignIn};

@@ -11,15 +11,17 @@
   import {
     isOfAWorkspace,
     WEBHOOK_EVENT_TYPES,
+    WEBHOOK_PAYLOAD_FORMATS,
     type NewWebhookEndpoint,
     type WebhookEndpoint,
     type WebhookEventType,
+    type WebhookPayloadFormat,
   } from '$lib/state/org-webhooks.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Checkbox } from '$lib/ui/checkbox/index.js';
   import { Input } from '$lib/ui/input/index.js';
 
-  import { eventLabel } from './words.ts';
+  import { eventLabel, formatHint, formatLabel } from './words.ts';
 
   interface Props {
     /** The endpoint to change; none to register a new one. */
@@ -39,6 +41,7 @@
   let url = $state(start?.url ?? '');
   let description = $state(start?.description ?? '');
   let events = $state<WebhookEventType[]>(start ? [...start.events] : ['card.created']);
+  let payloadFormat = $state<WebhookPayloadFormat>(start?.payloadFormat ?? 'fvoci');
   let workspaceId = $state(start?.workspaceId ?? '');
 
   /**
@@ -66,6 +69,7 @@
       url: url.trim(),
       description: description.trim(),
       events: chosen,
+      payloadFormat,
       ...(scope ? { workspaceId: scope } : {}),
     });
   }
@@ -99,6 +103,23 @@
       class="text-base md:text-sm roomy:h-touch"
       data-testid="org-webhook-description"
     />
+  </div>
+  <div class="grid gap-1">
+    <label for="{uid}-format" class="text-sm">{m.org_webhooks_format()}</label>
+    <select
+      id="{uid}-format"
+      bind:value={payloadFormat}
+      disabled={busy}
+      class="h-9 rounded-md border bg-background px-2 text-base md:text-sm roomy:h-touch"
+      data-testid="org-webhook-format"
+    >
+      {#each WEBHOOK_PAYLOAD_FORMATS as format (format)}
+        <option value={format}>{formatLabel(format)}</option>
+      {/each}
+    </select>
+    <p class="text-xs text-muted-foreground" data-testid="org-webhook-format-hint">
+      {formatHint(payloadFormat)}
+    </p>
   </div>
   {#if !endpoint}
     <div class="grid gap-1">

@@ -136,6 +136,7 @@ parameter!(PartNumber: Path "partNumber", i64, True, "The number of the part, fr
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
+parameter!(OrgDomainId: Path "domainId", String, True, "The identifier of a claimed or verified SSO email domain of the organization. 404 for one of any other organization.");
 parameter!(WebhookId: Path "webhookId", String, True, "The identifier of a webhook endpoint of the organization. 404 for one of no other organization.");
 parameter!(WebhookEventId: Path "eventId", String, True, "The identifier of an event delivered to the endpoint: `fvoci-event-id` of its posts.");
 
@@ -150,6 +151,7 @@ parameter!(ContentDigest: Header "Content-Digest", String, True, "The SHA-256 di
 // -- in the query ----------------------------------------------------------------------
 
 parameter!(LoginOrg: Query "org", String, False, "The identifier of the organization the login page is for. A user's own space has no login page: its identifier is that of no organization here.");
+parameter!(LoginEmail: Query "email", String, False, "An email address or domain used to discover an organization with a verified SSO domain claim and an enabled OIDC provider when `org` is omitted.");
 parameter!(StartOrg: Query "org", String, True, "The identifier of the organization whose provider the person signs in through. A user's own space has no provider.");
 parameter!(CallbackOrg: Path "orgId", String, True, "The organization the sign-in was started for: each has an address of its own to come back to (its provider's `redirectUri`).");
 parameter!(OidcIssuer: Query "iss", String, False, "The issuer that answered (RFC 9207), if the provider says: it must be the provider's.");
