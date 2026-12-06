@@ -651,6 +651,7 @@ async fn a_link_into(ts: &crate::common::TestServer, workspace_id: &str, maker: 
 /// workspace that the paths name, and who is named in them.
 pub(super) struct Items<'a> {
     pub(super) board: &'a Container,
+    pub(super) automation: &'a str,
     pub(super) card: &'a Block,
     /// A page of a wiki of the same workspace; its `board_id` is the wiki.
     pub(super) page: &'a Block,
@@ -711,6 +712,7 @@ impl Items<'_> {
             .replace("{boardId}", &pick(&self.board.id, UNKNOWN_ID))
             .replace("{viewId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{formId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
@@ -1020,6 +1022,27 @@ pub(super) async fn a_unit_in(
         .first
 }
 
+/// A rule on the board, made by `owner`: its identifier.
+async fn an_automation_on(store: &fvoci_store::Store, board: &Container, owner: &str) -> String {
+    let settings = fvoci_model::AutomationSettings {
+        name: "Hidden rule".to_owned(),
+        enabled: true,
+        trigger: fvoci_model::AutomationTrigger::CardCreated {
+            from: fvoci_model::CreatedFrom::Anywhere,
+        },
+        conditions: Vec::new(),
+        actions: vec![fvoci_model::AutomationAction::AddComment {
+            text: "Hidden note".to_owned(),
+        }],
+        time_zone: fvoci_model::TimeZone::default(),
+    };
+    store
+        .create_board_automation(&board.id, &new_id(), &settings, owner)
+        .await
+        .expect("an automation of the board")
+        .id
+}
+
 /// A comment on the page, by its maker.
 pub(super) async fn a_comment_on(store: &fvoci_store::Store, page: &Block) -> Block {
     let mut comment = Block {
@@ -1095,10 +1118,12 @@ async fn identifier_only_inventory_hides_resources_of_an_unjoined_workspace() {
     let team = a_team_in(&ts, &board.workspace_id, &board.created_by).await;
     let page = a_page_in(ts.app.store(), &board.workspace_id, &board.created_by).await;
     let unit = a_unit_in(ts.app.store(), &board.workspace_id, &board.created_by).await;
+    let automation = an_automation_on(ts.app.store(), &board, &owner).await;
     let comment = a_comment_on(ts.app.store(), &page).await;
     let unit_comment = a_comment_on(ts.app.store(), &unit).await;
     let items = Items {
         board: &board,
+        automation: &automation,
         card: &card,
         page: &page,
         comment: &comment,
@@ -1195,10 +1220,12 @@ async fn what_is_of_one_workspace_is_not_there_under_another() {
     let unit = a_unit_in(ts.app.store(), &board.workspace_id, &board.created_by).await;
     let invitation = a_link_into(&ts, TEST_WORKSPACE_ID, &me).await;
     let team = a_team_in(&ts, &board.workspace_id, &board.created_by).await;
+    let automation = an_automation_on(ts.app.store(), &board, &me).await;
     let comment = a_comment_on(ts.app.store(), &page).await;
     let unit_comment = a_comment_on(ts.app.store(), &unit).await;
     let items = Items {
         board: &board,
+        automation: &automation,
         card: &card,
         page: &page,
         comment: &comment,
@@ -1237,6 +1264,10 @@ async fn assert_reachable_in_workspace(
 ) {
     for path in [
         format!("/w/{workspace_id}/containers/{}", items.board.id),
+        format!(
+            "/w/{workspace_id}/boards/{}/automations/{}/runs",
+            items.board.id, items.automation
+        ),
         format!(
             "/w/{workspace_id}/wikis/{}/pages/{}",
             items.page.container_id, items.page.id

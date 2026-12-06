@@ -10,6 +10,7 @@ use super::{
     find_container_ids, insert_block, insert_blocks, patch_block, patch_block_naming,
 };
 use crate::Store;
+use crate::board_automations::settle_written;
 use crate::body_versions::ByAgent;
 use crate::webhook_outbox;
 
@@ -28,7 +29,9 @@ impl Store {
     ) -> Result<Vec<Block>, StoreError> {
         self.transaction(async |scope| {
             insert_block(scope, block, user_id).await?;
-            card_room::take_renumbered(scope, [block.id.as_str()]).await
+            let mut changed = settle_written(scope, std::slice::from_mut(block)).await?;
+            changed.extend(card_room::take_renumbered(scope, [block.id.as_str()]).await?);
+            Ok(changed)
         })
         .await
     }
@@ -52,7 +55,10 @@ impl Store {
         self.transaction(async |scope| {
             let telling = Telling::of(scope);
             insert_blocks(scope, blocks, user_id, NewBodyFiles::Recorded, telling).await?;
-            card_room::take_renumbered(scope, blocks.iter().map(|block| block.id.as_str())).await
+            let mut changed = settle_written(scope, blocks).await?;
+            let written = blocks.iter().map(|block| block.id.as_str());
+            changed.extend(card_room::take_renumbered(scope, written).await?);
+            Ok(changed)
         })
         .await
     }
@@ -76,9 +82,11 @@ impl Store {
         let body_write = agent.map_or(BodyWrite::Whole, BodyWrite::ByAgent);
         self.transaction(async |scope| {
             let telling = Telling::of(scope);
-            let block = patch_block(scope, block_id, patch, user_id, body_write, telling).await?;
-            let renumbered = card_room::take_renumbered(scope, [block.id.as_str()]).await?;
-            Ok((block, renumbered))
+            let mut block =
+                patch_block(scope, block_id, patch, user_id, body_write, telling).await?;
+            let mut changed = settle_written(scope, std::slice::from_mut(&mut block)).await?;
+            changed.extend(card_room::take_renumbered(scope, [block.id.as_str()]).await?);
+            Ok((block, changed))
         })
         .await
     }
@@ -116,7 +124,16 @@ impl Store {
             }
             webhook_outbox::note_held_changes(scope, holding).await?;
             card_values::check_named_cards(scope, &named).await?;
-            card_room::take_renumbered(scope, batch.block_ids.iter().map(String::as_str)).await
+            // The blocks of the batch are read again as they are told: those the rules
+            // changed are among them, and only the comments they made are answered.
+            let mut changed: Vec<Block> = settle_written(scope, &mut [])
+                .await?
+                .into_iter()
+                .filter(|block| !batch.block_ids.contains(&block.id))
+                .collect();
+            let written = batch.block_ids.iter().map(String::as_str);
+            changed.extend(card_room::take_renumbered(scope, written).await?);
+            Ok(changed)
         })
         .await
     }

@@ -890,6 +890,936 @@
           }
         ]
       },
+      "Automation": {
+        "allOf": [
+          {
+            "description": "What the admins set.",
+            "properties": {
+              "actions": {
+                "description": "What it does, in order; at least one.",
+                "items": {
+                  "$ref": "#/components/schemas/AutomationAction"
+                },
+                "maxItems": 10,
+                "minItems": 1,
+                "type": "array"
+              },
+              "conditions": {
+                "description": "What the card must be, all of it. Left out, nothing.",
+                "items": {
+                  "$ref": "#/components/schemas/AutomationCondition"
+                },
+                "maxItems": 10,
+                "type": "array"
+              },
+              "enabled": {
+                "description": "Whether the rule runs. Left out when it is made, true.",
+                "type": "boolean"
+              },
+              "name": {
+                "description": "What the rule is called; not blank.",
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              "timeZone": {
+                "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
+                "type": "string"
+              },
+              "trigger": {
+                "$ref": "#/components/schemas/AutomationTrigger",
+                "description": "What fires it."
+              }
+            },
+            "required": [
+              "actions",
+              "conditions",
+              "enabled",
+              "name",
+              "timeZone",
+              "trigger"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "boardId": {
+                "description": "The board it runs on.",
+                "type": "string"
+              },
+              "createdAt": {
+                "description": "When it was made, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              },
+              "createdBy": {
+                "description": "Who made it; empty once their account is gone.",
+                "type": "string"
+              },
+              "id": {
+                "description": "The rule's identifier.",
+                "type": "string"
+              },
+              "ownerId": {
+                "description": "The admin whose rights the rule runs with: whoever last saved it or turned it\non; empty once their account is gone.",
+                "type": "string"
+              },
+              "paused": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/AutomationPause",
+                    "description": "Why it does not run while it is on; left out while it runs."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "updatedAt": {
+                "description": "When it was last saved, in milliseconds since the Unix epoch.",
+                "format": "int64",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "boardId",
+              "createdAt",
+              "createdBy",
+              "id",
+              "ownerId",
+              "updatedAt"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A rule as the admins of its board read it."
+      },
+      "AutomationAction": {
+        "description": "What a rule does to the card, in its order.",
+        "oneOf": [
+          {
+            "description": "Sets the value of a property.",
+            "properties": {
+              "propertyId": {
+                "description": "The property: of a text, a number, a `checkbox`, a `select`, a `multiSelect`\nor a date.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "setProperty"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/components/schemas/AutomationValue",
+                "description": "The value."
+              }
+            },
+            "required": [
+              "propertyId",
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Takes the value of a property away.",
+            "properties": {
+              "propertyId": {
+                "description": "The property: one a person may set.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "clearProperty"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Gives the card to a user: a person property takes them (a `person` property in\nplace of whom it held).",
+            "properties": {
+              "propertyId": {
+                "description": "The person property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "addAssignee"
+                ],
+                "type": "string"
+              },
+              "userId": {
+                "description": "The user, a person of the board's workspace.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "userId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Takes the card from a user: a person property lets go of them.",
+            "properties": {
+              "propertyId": {
+                "description": "The person property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "removeAssignee"
+                ],
+                "type": "string"
+              },
+              "userId": {
+                "description": "The user.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "userId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Writes a comment on the card, signed by the rule and by no person.",
+            "properties": {
+              "text": {
+                "description": "What the comment says, as plain text.",
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "addComment"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Tells people of the card, in their notifications: the users named and, with\n`assignees`, everybody the card is given to.",
+            "properties": {
+              "assignees": {
+                "description": "Whether the card's assignees are told too.",
+                "type": "boolean"
+              },
+              "type": {
+                "enum": [
+                  "notifyUsers"
+                ],
+                "type": "string"
+              },
+              "userIds": {
+                "description": "The users.",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Moves the card to another column of the board: the option of a `select`\nproperty its views group by. The card stays on its board.",
+            "properties": {
+              "optionId": {
+                "description": "The option, the column.",
+                "type": "string"
+              },
+              "propertyId": {
+                "description": "The `select` property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "moveToColumn"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "optionId",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AutomationCondition": {
+        "description": "What a card must be for a rule to act on it.",
+        "oneOf": [
+          {
+            "description": "The value of a property is `value`: an option of a `select` (or one among a\n`multiSelect`'s), `\"true\"` or `\"false\"` of a `checkbox`, the very text of a text.",
+            "properties": {
+              "propertyId": {
+                "description": "The property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "propertyEquals"
+                ],
+                "type": "string"
+              },
+              "value": {
+                "description": "The value.",
+                "maxLength": 2000,
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "value",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The property has no value.",
+            "properties": {
+              "propertyId": {
+                "description": "The property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "propertyEmpty"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The property has a value.",
+            "properties": {
+              "propertyId": {
+                "description": "The property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "propertyNotEmpty"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The card is given to the user: a person property holds them.",
+            "properties": {
+              "propertyId": {
+                "description": "The person property; left out, any.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "assigneeIncludes"
+                ],
+                "type": "string"
+              },
+              "userId": {
+                "description": "The user.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "userId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The card is at the top of its board, below no other card.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "isTopLevel"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The card is below another card.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "isChild"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AutomationDryRun": {
+        "description": "What a dry run answers: each rule of the board, in the order they run.",
+        "properties": {
+          "cardId": {
+            "description": "The card.",
+            "type": "string"
+          },
+          "rules": {
+            "description": "The rules.",
+            "items": {
+              "$ref": "#/components/schemas/DryRunRule"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cardId",
+          "rules"
+        ],
+        "type": "object"
+      },
+      "AutomationDryRunRequest": {
+        "additionalProperties": false,
+        "description": "A dry run: which rules of the board a write of a card would fire, and what they\nwould do, as the card is now. Nothing is written.",
+        "properties": {
+          "cardId": {
+            "description": "The card, of the board.",
+            "type": "string"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "description": "The values a write would set (`null` takes one away). Left out, every rule is\nasked as if what fires it had happened to the card.",
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cardId"
+        ],
+        "type": "object"
+      },
+      "AutomationEffect": {
+        "description": "One thing a rule did to a card, or would do.",
+        "oneOf": [
+          {
+            "description": "A property took a value (`null`: none).",
+            "properties": {
+              "after": {
+                "description": "The value it took."
+              },
+              "before": {
+                "description": "The value it had."
+              },
+              "propertyId": {
+                "description": "The property.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "set"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "before",
+              "after",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "A comment was written.",
+            "properties": {
+              "text": {
+                "description": "What it says.",
+                "type": "string"
+              },
+              "type": {
+                "enum": [
+                  "commented"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "People were told: those the rule names who read the board, whom the server\ntells (it says nothing of a rule that told nobody).",
+            "properties": {
+              "type": {
+                "enum": [
+                  "notified"
+                ],
+                "type": "string"
+              },
+              "userIds": {
+                "description": "Who.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "userIds",
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AutomationPatch": {
+        "additionalProperties": false,
+        "description": "A change of a rule's `AutomationSettings`: each member that is sent replaces what\nthe rule had.",
+        "properties": {
+          "actions": {
+            "description": "The new actions, all of them.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "conditions": {
+            "description": "The new conditions, all of them.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "maxItems": 10,
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "enabled": {
+            "description": "Whether it runs.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The new name.",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "timeZone": {
+            "description": "The new time zone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "trigger": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationTrigger",
+                "description": "The new trigger."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AutomationPause": {
+        "description": "Why a rule that is on does not run: it waits for an admin to save it or turn it on\nagain, which makes them its owner.",
+        "enum": [
+          "ownerLostAccess",
+          "staleSettings"
+        ],
+        "type": "string"
+      },
+      "AutomationRun": {
+        "description": "One run of a rule, as its log keeps it (`super::AUTOMATION_RUNS_KEPT` a rule).",
+        "properties": {
+          "automationId": {
+            "description": "The rule.",
+            "type": "string"
+          },
+          "cardId": {
+            "description": "The card it ran on.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it ran, in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "effects": {
+            "description": "What it did.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationEffect"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "The run's identifier.",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AutomationRunOutcome",
+            "description": "How it ended."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationRunReason",
+                "description": "Why it was skipped or paused; left out where it applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "automationId",
+          "cardId",
+          "createdAt",
+          "effects",
+          "id",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "AutomationRunOutcome": {
+        "description": "How a run of a rule ended.",
+        "enum": [
+          "applied",
+          "skipped",
+          "paused"
+        ],
+        "type": "string"
+      },
+      "AutomationRunReason": {
+        "description": "Why a run of a rule did nothing: one of a closed set, which the reader's language\nnames.",
+        "enum": [
+          "ownerLostAccess",
+          "staleSettings",
+          "actionCap",
+          "completesRepeating",
+          "cardRefused",
+          "writeFailed"
+        ],
+        "type": "string"
+      },
+      "AutomationSettings": {
+        "additionalProperties": false,
+        "description": "What a board's admins set of a rule.",
+        "properties": {
+          "actions": {
+            "description": "What it does, in order; at least one.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "conditions": {
+            "description": "What the card must be, all of it. Left out, nothing.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "enabled": {
+            "description": "Whether the rule runs. Left out when it is made, true.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "What the rule is called; not blank.",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AutomationTrigger",
+            "description": "What fires it."
+          }
+        },
+        "required": [
+          "actions",
+          "conditions",
+          "enabled",
+          "name",
+          "timeZone",
+          "trigger"
+        ],
+        "type": "object"
+      },
+      "AutomationTrigger": {
+        "description": "What happened to a card that fires a rule.",
+        "oneOf": [
+          {
+            "description": "The card was made: by anybody, or only through one of the board's intake forms.",
+            "properties": {
+              "from": {
+                "$ref": "#/components/schemas/CreatedFrom",
+                "description": "Where the card came from. Left out, from anywhere."
+              },
+              "type": {
+                "enum": [
+                  "cardCreated"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The value of a property changed: to anything, or to `to` (an option of a\n`select` or one newly among a `multiSelect`'s, `\"true\"` or `\"false\"` of a\n`checkbox`, the very text of a text).",
+            "properties": {
+              "propertyId": {
+                "description": "The property.",
+                "type": "string"
+              },
+              "to": {
+                "description": "The value it changed to; left out, any.",
+                "maxLength": 2000,
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "propertyChanged"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "propertyId",
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Somebody was given the card: a person property took a user it did not hold.",
+            "properties": {
+              "propertyId": {
+                "description": "The person property; left out, any.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "assigned"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Somebody was taken off the card: a person property let go of a user.",
+            "properties": {
+              "propertyId": {
+                "description": "The person property; left out, any.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "enum": [
+                  "unassigned"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The card's due date (the board's date property of deadlines) was reached: its\nday began in the rule's time zone, or its time came. Found by the server's sweep\nof deadlines, at most a quarter of an hour late, for deadlines of the last three\ndays; a card that is done is not swept.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "dueReached"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "Somebody commented on the card.",
+            "properties": {
+              "type": {
+                "enum": [
+                  "commentAdded"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "AutomationValue": {
+        "description": "A value `AutomationAction::SetProperty` sets.",
+        "oneOf": [
+          {
+            "description": "A text, of a property of text, number, URL, email, phone or `checkbox`\n(`\"true\"` or `\"false\"`).",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "text"
+                ],
+                "type": "string"
+              },
+              "text": {
+                "description": "The text.",
+                "maxLength": 2000,
+                "type": "string"
+              }
+            },
+            "required": [
+              "text",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "An option of a `select` (in place of the one it had) or of a `multiSelect`\n(added to those it has).",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "option"
+                ],
+                "type": "string"
+              },
+              "optionId": {
+                "description": "The option.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "optionId",
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The time the rule runs, of a date property.",
+            "properties": {
+              "kind": {
+                "enum": [
+                  "now"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The day the rule runs in its time zone, `days` later (earlier, negative), of a\ndate property.",
+            "properties": {
+              "days": {
+                "description": "How many days after today.",
+                "format": "int32",
+                "maximum": 3650,
+                "minimum": -3650,
+                "type": "integer"
+              },
+              "kind": {
+                "enum": [
+                  "today"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "Block": {
         "description": "The basic data unit of a board.",
         "properties": {
@@ -1837,6 +2767,17 @@
           "after": {
             "description": "What it became, as `before` says it."
           },
+          "automation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CardEventAutomation",
+                "description": "The board automation that did it, with no person (`actorId` is `null`); left\nout for anybody else's doing. It stays when the rule is deleted."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "before": {
             "description": "What it was: the title, the value of the property as the card held it (`null`\nfor none), the parent card's identifier (`null` for the top of the board), or\nwhether the card was a template. `null` for `created` and `restored`."
           },
@@ -1876,6 +2817,24 @@
           "kind",
           "propertyId",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "CardEventAutomation": {
+        "description": "The board automation that did what a line of a card's activity says.",
+        "properties": {
+          "id": {
+            "description": "The rule's identifier.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The rule's name, as it was called then.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ],
         "type": "object"
       },
@@ -3874,6 +4833,14 @@
         ],
         "type": "object"
       },
+      "CreatedFrom": {
+        "description": "Where a card that fires `AutomationTrigger::CardCreated` came from.",
+        "enum": [
+          "anywhere",
+          "form"
+        ],
+        "type": "string"
+      },
       "Credential": {
         "description": "A degree or a professional qualification written after a person's name.",
         "enum": [
@@ -4335,6 +5302,51 @@
           "propertyId"
         ],
         "type": "object"
+      },
+      "DryRunRule": {
+        "description": "What a dry run says of one rule.",
+        "properties": {
+          "automationId": {
+            "description": "The rule.",
+            "type": "string"
+          },
+          "effects": {
+            "description": "What it would do; none unless it fires.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationEffect"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/DryRunVerdict",
+            "description": "Whether it would run."
+          }
+        },
+        "required": [
+          "automationId",
+          "effects",
+          "name",
+          "verdict"
+        ],
+        "type": "object"
+      },
+      "DryRunVerdict": {
+        "description": "Whether a rule would run, in a dry run.",
+        "enum": [
+          "fires",
+          "disabled",
+          "paused",
+          "notTriggered",
+          "conditionsUnmet",
+          "actionCap",
+          "completesRepeating",
+          "cardRefused"
+        ],
+        "type": "string"
       },
       "EmailVerified": {
         "description": "Where a confirmed registration's account was let in.",
@@ -6490,6 +7502,52 @@
         ],
         "type": "object"
       },
+      "NewAutomation": {
+        "description": "A rule of a board to make, as `AutomationSettings` says it, with what may be left\nout.",
+        "properties": {
+          "actions": {
+            "description": "What it does, in order: 1 to 10.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationAction"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "type": "array"
+          },
+          "conditions": {
+            "description": "What the card must be, all of it: at most 10. Left out, nothing.",
+            "items": {
+              "$ref": "#/components/schemas/AutomationCondition"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "enabled": {
+            "description": "Whether the rule runs; `true` if left out.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "What the rule is called: 1 to 100 characters, not blank.",
+            "maxLength": 100,
+            "minLength": 1,
+            "type": "string"
+          },
+          "timeZone": {
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
+            "type": "string"
+          },
+          "trigger": {
+            "$ref": "#/components/schemas/AutomationTrigger",
+            "description": "What fires it."
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "actions"
+        ],
+        "type": "object"
+      },
       "NewBoard": {
         "description": "A board to make.",
         "properties": {
@@ -7986,6 +9044,7 @@
           "due_soon",
           "due_today",
           "added_to_container",
+          "automation",
           "webhook_disabled"
         ],
         "type": "string"
@@ -7999,6 +9058,13 @@
           },
           "agentTokenName": {
             "description": "The name of the personal API token through which an agent of `actorId` did the\nlatest of it; left out where `actorId` did it themselves. A token that tells its\nowner (`notifySelf`) names them as `actorId` of their own notifications.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "automationName": {
+            "description": "The name of the board automation that did the latest of it, with no person\n(`actorId` is empty); left out for anybody else's doing.",
             "type": [
               "string",
               "null"
@@ -19363,6 +20429,7 @@
                 "due_soon",
                 "due_today",
                 "added_to_container",
+                "automation",
                 "webhook_disabled"
               ],
               "type": "string"
@@ -25652,6 +26719,492 @@
         "x-fvoci-api-token": "read"
       }
     },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations": {
+      "get": {
+        "description": "The rules of the board, in the order they run (the oldest first), each with its\nowner (`ownerId`), whose rights it runs with, and why it does not run while it is\non (`paused`). For the board's admins (403 for anybody else who sees it); a board of\nthe user's own space has none, and is not there (404).",
+        "operationId": "listBoardAutomations",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Automation"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The rules."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The automations of a board",
+        "tags": [
+          "automations"
+        ]
+      },
+      "post": {
+        "description": "Makes a rule: when its `trigger` happens to a card of the board, if every one of its\n`conditions` holds of the card, it runs its `actions` in order, in the transaction\nof the write. Each part is one of a closed set; a part that names a property, an\noption or a value the board does not have is refused (400) at the member at fault.\nA rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the\nrules run at most 25 actions on each card of a write. The admin who makes it owns it: it\nruns with their rights, and pauses once they may no longer manage the board's\nautomations. What a rule writes is its own doing, never a person's, and fires no\nrule. For the board's admins (403 for anybody else).",
+        "operationId": "createBoardAutomation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewAutomation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Automation"
+                }
+              }
+            },
+            "description": "The rule."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Make an automation of a board",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/dry-run": {
+      "post": {
+        "description": "Says of every rule of the board, in the order they run, whether a write of the card\nwould run it and what it would do: with `properties`, a write that sets those\nvalues; without, as if what fires each rule had happened. Nothing is written, and\nnobody is told. For the board's admins; a card of another board is not there (404).",
+        "operationId": "dryRunBoardAutomations",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationDryRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutomationDryRun"
+                }
+              }
+            },
+            "description": "What each rule would do."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Try the automations of a board on a card",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}": {
+      "delete": {
+        "description": "Deletes the rule and its log; what it did stays. For the board's admins; a rule of\nanother board is not there (404).",
+        "operationId": "deleteBoardAutomation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The rule is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Delete an automation of a board",
+        "tags": [
+          "automations"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the patch sends of the rule's settings, as `createBoardAutomation`\ntakes them, and keeps the rest; the settings are checked against the board as it is\nnow. Who changes it owns it from then on, and a paused rule runs again; a patch that\nonly turns it off (`{\"enabled\": false}`) leaves its owner. For the board's admins; a\nrule of another board is not there (404).",
+        "operationId": "updateBoardAutomation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Automation"
+                }
+              }
+            },
+            "description": "The rule as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Change an automation of a board",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/disable": {
+      "post": {
+        "description": "Turns the rule off; its owner stays. For the board's admins; a rule of another board\nis not there (404).",
+        "operationId": "disableBoardAutomation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Automation"
+                }
+              }
+            },
+            "description": "The rule as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Turn an automation of a board off",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/enable": {
+      "post": {
+        "description": "Turns the rule on, checked against the board as it is now (400 where it no longer\nfits): who turns it on owns it from then on, and a paused rule runs again. For the\nboard's admins; a rule of another board is not there (404).",
+        "operationId": "enableBoardAutomation",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Automation"
+                }
+              }
+            },
+            "description": "The rule as it is now."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Turn an automation of a board on",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/runs": {
+      "get": {
+        "description": "The rule's last 100 runs, the newest first: the card each ran on, what it did\n(`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).\nFor the board's admins; a rule of another board is not there (404).",
+        "operationId": "listBoardAutomationRuns",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the board.",
+            "in": "path",
+            "name": "boardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of the automation: a rule of the board of the path. 404 for a rule of another board.",
+            "in": "path",
+            "name": "automationId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AutomationRun"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The runs."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "The log of an automation of a board",
+        "tags": [
+          "automations"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
       "get": {
         "description": "For whoever reads the board: of each card that is no template and whose body has an\nimage or text, what `getCards` with `preview=true` gives as its `preview` (the file of\nthe body's first image, which `getFile` gives, and the beginning of its text), and\nnothing else of the card. A card without either is left out. Oldest first, all of\nthem at once: read from what was worked out of each body when it was stored, without\nreading a body.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -25888,7 +27441,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -25960,7 +27513,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26024,7 +27577,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26161,7 +27714,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26367,7 +27920,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26457,7 +28010,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26653,7 +28206,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26743,7 +28296,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26814,7 +28367,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27982,7 +29535,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28103,7 +29656,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28183,7 +29736,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28526,7 +30079,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -42717,6 +44270,10 @@
     {
       "description": "The intake forms of a board: its admins make them, and whoever holds a form's address sends the board a card through it, without an account.",
       "name": "forms"
+    },
+    {
+      "description": "The automations of a board: rules its admins set, \"when this happens to a card, if the card is so, then do this\", which run on every write of a card of the board, in the write's transaction, with the rights of the admin who last saved them.",
+      "name": "automations"
     },
     {
       "description": "The blocks of type `card`, as cards.",

@@ -1,0 +1,292 @@
+//! What a write of cards leaves to the rules of their boards, and how the rules run on
+//! it: once the write is stored, in its transaction, each event of the write in its
+//! order and each rule of the board in its own.
+//!
+//! What fires a rule and whether its conditions hold is asked of the card as the write
+//! left it; what it does is planned on the card as the rules before it left it. While
+//! the rules write, the scope notes nothing, so what they write fires nothing: the
+//! loop stops at one step. A non-matching write asks one query of rules, by the board's
+//! index, and reads its board only where a rule runs at all.
+
+use std::collections::BTreeSet;
+
+use fvoci_model::{AUTOMATION_ACTIONS_PER_CARD, Block, BlockType, ContainerKind};
+
+use super::due::Due;
+use super::owner::AutomationGate;
+use super::run::Run;
+use crate::blocks;
+use crate::db::{Id, Scope};
+use crate::error::StoreError;
+use crate::notification_noting::Telling;
+
+/// The rule whose writes a scope's are, while it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActingRule {
+    pub(crate) id: String,
+    pub(crate) name: String,
+}
+
+/// What the writes of a scope left to the rules of their boards.
+#[derive(Debug)]
+pub(crate) struct Automating {
+    gate: AutomationGate,
+    events: Vec<Event>,
+    /// Whether the cards written from here on came through an intake form.
+    from_form: bool,
+}
+
+impl Automating {
+    pub(crate) fn new(gate: AutomationGate) -> Self {
+        Self {
+            gate,
+            events: Vec::new(),
+            from_form: false,
+        }
+    }
+}
+
+/// What happened to a card.
+#[derive(Debug)]
+pub(super) enum Happened {
+    Written {
+        before: Option<Box<Block>>,
+        from_form: bool,
+    },
+    Commented,
+    DueReached {
+        due: Due,
+        only_rule: Option<String>,
+    },
+}
+
+#[derive(Debug)]
+pub(super) struct Event {
+    pub(super) board_id: String,
+    pub(super) card_id: String,
+    /// The card as the write left it; `None` where it is read when the rules run.
+    pub(super) after: Option<Block>,
+    pub(super) happened: Happened,
+}
+
+/// Notes what a write of `after`, which was `before`, did to a card for the rules of its
+/// board, if the scope automates and the write tells people: a card made or changed,
+/// or a comment made on a card. A template is no card here.
+pub(crate) fn note_written(
+    scope: &mut Scope<'_>,
+    kind: ContainerKind,
+    before: Option<&Block>,
+    after: &Block,
+    telling: Telling,
+) {
+    if kind != ContainerKind::Board {
+        return;
+    }
+    let Some(automating) = scope.automating_mut() else {
+        return;
+    };
+    if after.block_type == BlockType::Card
+        && let Some(pos) = automating.events.iter().position(|event| {
+            event.card_id == after.id && matches!(event.happened, Happened::Written { .. })
+        })
+    {
+        // Keep any queued `Written` event synchronized with later writes to the same
+        // card in this transaction (e.g., `Telling::Nobody` restoring `recurrence` on a
+        // revert, or a later batch patch turning the card into a template).
+        if after.is_template() {
+            automating.events.remove(pos);
+        } else {
+            automating.events[pos].after = Some(after.clone());
+        }
+        return;
+    }
+    if !matches!(telling, Telling::Written | Telling::Typed { .. }) {
+        return;
+    }
+    match after.block_type {
+        BlockType::Card if !after.is_template() => {
+            let before = before
+                .filter(|before| !before.is_template())
+                .map(|before| Box::new(before.clone()));
+            let from_form = automating.from_form;
+            automating.events.push(Event {
+                board_id: after.container_id.clone(),
+                card_id: after.id.clone(),
+                after: Some(after.clone()),
+                happened: Happened::Written { before, from_form },
+            });
+        }
+        BlockType::Comment if before.is_none() && !after.parent_id.is_empty() => {
+            automating.events.push(Event {
+                board_id: after.container_id.clone(),
+                card_id: after.parent_id.clone(),
+                after: None,
+                happened: Happened::Commented,
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Notes that the cards the scope writes from here on come through an intake form.
+pub(crate) fn mark_from_form(scope: &mut Scope<'_>) {
+    if let Some(automating) = scope.automating_mut() {
+        automating.from_form = true;
+    }
+}
+
+/// Notes that the deadline `due` of the card `card_id` of the board `board_id` may have
+/// been reached, for every due rule (`only_rule: None`) or one rule alone.
+pub(super) fn note_due(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    card_id: &str,
+    due: Due,
+    only_rule: Option<String>,
+) {
+    if let Some(automating) = scope.automating_mut() {
+        automating.events.push(Event {
+            board_id: board_id.to_owned(),
+            card_id: card_id.to_owned(),
+            after: None,
+            happened: Happened::DueReached { due, only_rule },
+        });
+    }
+}
+
+/// What the rules a scope ran changed: the cards they wrote, the comments they made,
+/// and how many actions ran.
+#[derive(Debug, Default)]
+pub(super) struct Settled {
+    pub(super) changed: BTreeSet<String>,
+    pub(super) made: Vec<String>,
+    pub(super) actions_spent: usize,
+}
+
+/// Runs the rules on what the writes of the scope left them at `now`, with at most
+/// `action_cap` actions per card, and forgets it: the scope automates its next writes
+/// again.
+pub(super) async fn settle_at(
+    scope: &mut Scope<'_>,
+    now: i64,
+    action_cap: usize,
+) -> Result<Settled, StoreError> {
+    let Some(mut automating) = scope.take_automating() else {
+        return Ok(Settled::default());
+    };
+    let events = std::mem::take(&mut automating.events);
+    let result = if events.is_empty() {
+        Ok(Settled::default())
+    } else {
+        let mut run = Run::new(automating.gate, now, action_cap);
+        let mut result = Ok(());
+        for event in events {
+            // Boxed: the writes of the rules are a large future, which every write that
+            // settles them would hold inline.
+            result = Box::pin(run.event(scope, event)).await;
+            if result.is_err() {
+                break;
+            }
+        }
+        match result {
+            Ok(()) => run.finish(scope).await,
+            Err(error) => Err(error),
+        }
+    };
+    automating.from_form = false;
+    scope.restore_automating(automating);
+    result
+}
+
+/// Runs the rules on what the writes of the scope left them, and forgets it: the scope
+/// automates its next writes again.
+pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError> {
+    settle_at(scope, scope.now_millis(), AUTOMATION_ACTIONS_PER_CARD).await
+}
+
+/// Settles what the writes of the scope left the rules ([`settle`]) and answers with
+/// what they changed: the blocks of `written` they changed are read again in place,
+/// and the others they changed or made are returned, as they are stored.
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn settle_written(
+    scope: &mut Scope<'_>,
+    written: &mut [Block],
+) -> Result<Vec<Block>, StoreError> {
+    let settled = settle(scope).await?;
+    fetch_settled(scope, &settled, written).await
+}
+
+/// Settles a due-date event noted on `scope` at `now` with `action_cap`, returning the
+/// blocks changed or made and how many actions ran.
+pub(super) async fn settle_due_at(
+    scope: &mut Scope<'_>,
+    now: i64,
+    action_cap: usize,
+) -> Result<(Vec<Block>, usize), StoreError> {
+    let settled = settle_at(scope, now, action_cap).await?;
+    let blocks = fetch_settled(scope, &settled, &mut []).await?;
+    Ok((blocks, settled.actions_spent))
+}
+
+async fn fetch_settled(
+    scope: &mut Scope<'_>,
+    settled: &Settled,
+    written: &mut [Block],
+) -> Result<Vec<Block>, StoreError> {
+    let ids: Vec<&String> = settled.changed.iter().chain(&settled.made).collect();
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = blocks::select_blocks(scope);
+    sql.push(" WHERE id IN (")
+        .bind_list(ids.iter().map(|id| Id(id)))
+        .push(") ORDER BY created_at, id");
+    let mut others = Vec::new();
+    for block in blocks::fetch_blocks(scope, sql).await? {
+        match written.iter_mut().find(|known| known.id == block.id) {
+            Some(known) => *known = block,
+            None => others.push(block),
+        }
+    }
+    Ok(others)
+}
+
+/// Settles what a write left unsettled before its transaction commits: written all the
+/// same, but answered by nobody, so its watchers hear of it when they read again. Every
+/// write a person makes settles its rules itself and tells what they did; under test, a
+/// write that leaves the rules something to change panics, so that a way of writing
+/// that does not is found.
+///
+/// # Errors
+///
+/// Returns the store's error.
+pub(crate) async fn settle_left(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let settled = settle(scope).await?;
+    if !settled.changed.is_empty() || !settled.made.is_empty() {
+        untold(&settled);
+    }
+    Ok(())
+}
+
+/// What the rules changed on a write that does not tell of it, under test: a way of
+/// writing to settle the rules on.
+#[cfg(feature = "test-util")]
+fn untold(settled: &Settled) {
+    panic!(
+        "automations changed {:?} and made {:?} on a write that does not tell of it",
+        settled.changed, settled.made
+    );
+}
+
+/// What the rules changed on a write that does not tell of it: logged.
+#[cfg(not(feature = "test-util"))]
+fn untold(settled: &Settled) {
+    tracing::warn!(
+        changed = settled.changed.len(),
+        made = settled.made.len(),
+        "automations ran on a write that does not answer with what they changed"
+    );
+}

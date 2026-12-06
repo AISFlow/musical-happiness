@@ -185,6 +185,7 @@ impl App {
             before,
             updated,
             companions,
+            made: commented,
         } = self
             .write_blocks(vec![board_id.to_owned()], whole, async move |app| {
                 let request = app.read_moves_past_body_writes(&read, owned).await?;
@@ -207,7 +208,7 @@ impl App {
         let made = super::blocks::cards_made_after(&before, &updated);
         self.tell(
             Changes::in_workspace(&container.workspace_id)
-                .changed(updated.into_iter().chain(companions))
+                .changed(updated.into_iter().chain(companions).chain(commented))
                 .reread(made),
         );
         Ok(CardMovesResult {

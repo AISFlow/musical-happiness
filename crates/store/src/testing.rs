@@ -16,6 +16,7 @@
 //! the migrations, so that the test runs of one build, in any process, share it, and a
 //! build whose migrations differ makes its own.
 
+mod automations;
 mod databases;
 
 use sqlx::types::Uuid;

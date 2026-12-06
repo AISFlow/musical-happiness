@@ -13,9 +13,10 @@
 )]
 
 use fvoci_model::{
-    BlockType, Body, CardOpen, CardPropertyDefinition, CategoryType, ContainerRole,
-    ContainerVisibility, Credential, Density, DoneWhen, FormField, HourCycle, JsonMap, MinimumRole,
-    NameShown, NewBoardView, RandomAssignment, Theme, Title, WeekStart,
+    AutomationAction, AutomationCondition, AutomationTrigger, BlockType, Body, CardOpen,
+    CardPropertyDefinition, CategoryType, ContainerRole, ContainerVisibility, Credential, Density,
+    DoneWhen, FormField, HourCycle, JsonMap, MinimumRole, NameShown, NewBoardView,
+    RandomAssignment, Theme, Title, WeekStart,
 };
 use utoipa::ToSchema;
 
@@ -237,6 +238,32 @@ pub(crate) struct NewBoardForm {
     consent_text: Option<String>,
     /// The option of a `select` property drawn for each card.
     random_assignment: Option<RandomAssignment>,
+}
+
+/// A rule of a board to make, as `AutomationSettings` says it, with what may be left
+/// out.
+#[derive(Debug, ToSchema)]
+#[schema(rename_all = "camelCase")]
+pub(crate) struct NewAutomation {
+    /// What the rule is called: 1 to 100 characters, not blank.
+    #[schema(min_length = 1, max_length = 100)]
+    name: String,
+    /// Whether the rule runs; `true` if left out.
+    #[schema(nullable = false)]
+    enabled: Option<bool>,
+    /// What fires it.
+    trigger: AutomationTrigger,
+    /// What the card must be, all of it: at most 10. Left out, nothing.
+    #[schema(nullable = false, max_items = 10)]
+    conditions: Option<Vec<AutomationCondition>>,
+    /// What it does, in order: 1 to 10.
+    #[schema(min_items = 1, max_items = 10)]
+    actions: Vec<AutomationAction>,
+    /// The time zone whose day `today` and a deadline of a day are of: an IANA name
+    /// the server's time zone database knows, or `auto` (UTC: the server knows no
+    /// device). Left out, `auto`.
+    #[schema(nullable = false)]
+    time_zone: Option<String>,
 }
 
 /// A subscription to make.

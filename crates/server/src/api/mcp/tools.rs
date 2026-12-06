@@ -20,8 +20,9 @@ use super::arguments::{
     PostCommentArguments, RecordUnitReviewArguments, SaveCardArguments, SaveCardsArguments,
     SavePageOrUnitArguments, SaveTimeEntryArguments, SearchArguments, WorkspaceArguments,
 };
+use super::automations::{ListAutomationsArguments, SetAutomationEnabledArguments};
 use super::rpc::{INTERNAL_ERROR, RpcError};
-use super::{reads, reviews, time, writes};
+use super::{automations, reads, reviews, time, writes};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::error::{AppError, ErrorKind};
@@ -43,6 +44,7 @@ pub(super) enum Tool {
     GetToday,
     ListTimeEntries,
     ListUnitReviews,
+    ListAutomations,
     SaveCard,
     SaveCards,
     SavePageOrUnit,
@@ -50,10 +52,11 @@ pub(super) enum Tool {
     SaveTimeEntry,
     DeleteTimeEntry,
     RecordUnitReview,
+    SetAutomationEnabled,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 21] = [
+pub(super) const TOOLS: [Tool; 23] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -68,6 +71,7 @@ pub(super) const TOOLS: [Tool; 21] = [
     Tool::GetToday,
     Tool::ListTimeEntries,
     Tool::ListUnitReviews,
+    Tool::ListAutomations,
     Tool::SaveCard,
     Tool::SaveCards,
     Tool::SavePageOrUnit,
@@ -75,6 +79,7 @@ pub(super) const TOOLS: [Tool; 21] = [
     Tool::SaveTimeEntry,
     Tool::DeleteTimeEntry,
     Tool::RecordUnitReview,
+    Tool::SetAutomationEnabled,
 ];
 
 impl Tool {
@@ -100,6 +105,7 @@ impl Tool {
             Self::GetToday => "get_today",
             Self::ListTimeEntries => "list_time_entries",
             Self::ListUnitReviews => "list_unit_reviews",
+            Self::ListAutomations => "list_automations",
             Self::SaveCard => "save_card",
             Self::SaveCards => "save_cards",
             Self::SavePageOrUnit => "save_page_or_unit",
@@ -107,6 +113,7 @@ impl Tool {
             Self::SaveTimeEntry => "save_time_entry",
             Self::DeleteTimeEntry => "delete_time_entry",
             Self::RecordUnitReview => "record_unit_review",
+            Self::SetAutomationEnabled => "set_automation_enabled",
         }
     }
 
@@ -119,7 +126,8 @@ impl Tool {
             | Self::PostComment
             | Self::SaveTimeEntry
             | Self::DeleteTimeEntry
-            | Self::RecordUnitReview => ApiTokenScope::Write,
+            | Self::RecordUnitReview
+            | Self::SetAutomationEnabled => ApiTokenScope::Write,
             _ => ApiTokenScope::Read,
         }
     }
@@ -141,6 +149,7 @@ impl Tool {
             Self::GetToday => "Today",
             Self::ListTimeEntries => "List time entries",
             Self::ListUnitReviews => "List unit reviews",
+            Self::ListAutomations => "List automations of a board",
             Self::SaveCard => "Save a card",
             Self::SaveCards => "Change cards alike",
             Self::SavePageOrUnit => "Save a page or unit",
@@ -148,6 +157,7 @@ impl Tool {
             Self::SaveTimeEntry => "Save a time entry",
             Self::DeleteTimeEntry => "Delete a time entry",
             Self::RecordUnitReview => "Record a unit review",
+            Self::SetAutomationEnabled => "Turn an automation on or off",
         }
     }
 
@@ -229,6 +239,11 @@ impl Tool {
                  or, when courseId is left out, pending reviews due today or overdue across every \
                  enrolled course of the workspace."
             }
+            Self::ListAutomations => {
+                "The automations of a board, for its admins: each rule's name, whether it is on \
+                 (enabled) or paused and why, what fires it (trigger), what must hold of the card \
+                 (conditions) and what it does (actions), in the order the rules run."
+            }
             other => other.write_description(),
         }
     }
@@ -273,6 +288,11 @@ impl Tool {
                  scheduleNextIntervalDays and returning suggestedNextIntervalDays), or schedule a \
                  new review on a live unit by unitId with intervalDays and/or scheduledDate."
             }
+            Self::SetAutomationEnabled => {
+                "Turn a rule of a board on or off, for its admins: turned on, it is checked against \
+                 the board as it is now and runs with the caller's rights from then on; turned \
+                 off, it keeps its owner."
+            }
             _ => unreachable!("only write tools reach write_description"),
         }
     }
@@ -293,6 +313,7 @@ impl Tool {
             Self::GetFileText => GetFileTextArguments::schema(),
             Self::ListTimeEntries => ListTimeEntriesArguments::schema(),
             Self::ListUnitReviews => ListUnitReviewsArguments::schema(),
+            Self::ListAutomations => ListAutomationsArguments::schema(),
             Self::SaveCard => SaveCardArguments::schema(),
             Self::SaveCards => SaveCardsArguments::schema(),
             Self::SavePageOrUnit => SavePageOrUnitArguments::schema(),
@@ -300,6 +321,7 @@ impl Tool {
             Self::SaveTimeEntry => SaveTimeEntryArguments::schema(),
             Self::DeleteTimeEntry => DeleteTimeEntryArguments::schema(),
             Self::RecordUnitReview => RecordUnitReviewArguments::schema(),
+            Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
         };
         serde_json::to_value(schema).expect("a schema is JSON")
     }
@@ -523,6 +545,9 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::GetToday => reads::today(app, caller, decode(arguments)?).await,
         Tool::ListTimeEntries => time::list_time_entries(app, caller, decode(arguments)?).await,
         Tool::ListUnitReviews => reviews::list_unit_reviews(app, caller, decode(arguments)?).await,
+        Tool::ListAutomations => {
+            automations::list_automations(app, caller, decode(arguments)?).await
+        }
         Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
         Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
         Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,
@@ -531,6 +556,9 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::DeleteTimeEntry => time::delete_time_entry(app, caller, decode(arguments)?).await,
         Tool::RecordUnitReview => {
             reviews::record_unit_review(app, caller, decode(arguments)?).await
+        }
+        Tool::SetAutomationEnabled => {
+            automations::set_automation_enabled(app, caller, decode(arguments)?).await
         }
     }
 }

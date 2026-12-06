@@ -96,6 +96,8 @@ pub struct StoredNotification {
     /// The name of the token an agent of `actor_id` did the latest of it through, if
     /// one did.
     pub actor_token_name: Option<String>,
+    /// The name of the board automation that did the latest of it, if one did.
+    pub automation_name: Option<String>,
     /// When it was made: when the first of it happened.
     pub created_at: i64,
     /// When the latest of it happened.
@@ -143,7 +145,7 @@ pub struct ContainerNotificationPlace {
 
 pub(crate) const NOTIFICATION_COLUMNS: &str = "id, org_id, kind, source_id, block_id, \
      container_id, actor_id, created_at, updated_at, times, doers, read_at, actor_token_name, \
-     archived_at";
+     archived_at, automation_name";
 
 impl Store {
     /// A page of the notifications of a reader's inbox (those not put away), of every
@@ -451,6 +453,7 @@ impl FromRow for StoredNotification {
             read_at: row.opt_time(11)?,
             actor_token_name: row.opt_text(12)?,
             archived_at: row.opt_time(13)?,
+            automation_name: row.opt_text(14)?,
         })
     }
 }

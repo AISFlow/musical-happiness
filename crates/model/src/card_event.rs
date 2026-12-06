@@ -107,11 +107,25 @@ pub struct CardEvent {
     /// called then; `null` for a person's own doing, and once the token's owner is
     /// erased.
     pub actor_token_name: Option<String>,
+    /// The board automation that did it, with no person (`actorId` is `null`); left
+    /// out for anybody else's doing. It stays when the rule is deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automation: Option<CardEventAutomation>,
     /// When it was done, in milliseconds since the Unix epoch.
     pub created_at: i64,
     /// When it was last done again: the same person changing the same thing again
     /// within five minutes changes the line rather than adding one.
     pub updated_at: i64,
+}
+
+/// The board automation that did what a line of a card's activity says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CardEventAutomation {
+    /// The rule's identifier.
+    pub id: String,
+    /// The rule's name, as it was called then.
+    pub name: String,
 }
 
 /// A change of a card that its activity records, as [`card_changes`] finds it.

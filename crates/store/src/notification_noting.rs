@@ -13,8 +13,10 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::{
-    Block, BlockType, CardPropertyDefinition, Container, NotificationKind, OrgKind, assigned_users,
+    Block, BlockType, CardPropertyDefinition, Container, JsonMap, NotificationKind, OrgKind,
+    assigned_users,
 };
+use serde_json::Value;
 
 use crate::body_docs::{self, TypedUpdate, TypingAgent};
 use crate::body_versions::AgentOfHandle;
@@ -126,6 +128,7 @@ pub(crate) async fn note_named(
                 writer,
                 agent: None,
                 typed: &[],
+                automation: None,
             };
             event.watch(scope, &[writer]).await?;
         }
@@ -154,6 +157,7 @@ pub(crate) async fn note_named(
         writer,
         agent: agent.as_ref().map(AgentOfHandle::by),
         typed: &typed,
+        automation: scope.rule().map(|rule| rule.name.clone()),
     };
     event
         .note(scope, NotificationKind::Mention, &mentioned)
@@ -165,32 +169,95 @@ pub(crate) async fn note_named(
         event.watch(scope, &[writer]).await?;
     }
 
-    // The definitions are read only for a card whose values changed: most writes
-    // change none.
-    let values = block.card_values();
-    let values_before = before.and_then(Block::card_values);
-    let (BlockType::Card, Some(values)) = (&block.block_type, values) else {
-        return Ok(());
-    };
-    if values.is_empty() || values_before == Some(values) {
-        return Ok(());
+    event.note_assigned(scope, before).await
+}
+
+impl Noted<'_> {
+    /// Notes whom the person properties of the card newly name against `before`, each
+    /// told as the doing of the rule that set the property that names them, where the
+    /// rules that fired on it wrote their values together; who gives the card to
+    /// themselves watches it.
+    async fn note_assigned(
+        &self,
+        scope: &mut Scope<'_>,
+        before: Option<&Block>,
+    ) -> Result<(), StoreError> {
+        // The definitions are read only for a card whose values changed: most writes
+        // change none.
+        let block = self.block;
+        let values_before = before.and_then(Block::card_values);
+        let (BlockType::Card, Some(values)) = (&block.block_type, block.card_values()) else {
+            return Ok(());
+        };
+        if values.is_empty() || values_before == Some(values) {
+            return Ok(());
+        }
+        let Some(board) = containers::find_container(scope, &block.container_id).await? else {
+            return Ok(());
+        };
+        let held = assigned_before(before, &board.card_properties);
+        let assigned: Vec<&str> = assigned_users(values, &board.card_properties)
+            .into_iter()
+            .filter(|user| !held.contains(user))
+            .collect();
+        for (automation, users) in assigning_rules(scope, values, &board.card_properties, &assigned)
+        {
+            let by_rule = Noted {
+                agent: if automation.is_some() {
+                    None
+                } else {
+                    self.agent
+                },
+                automation,
+                ..self.clone()
+            };
+            by_rule
+                .note(scope, NotificationKind::Assignment, &users)
+                .await?;
+        }
+        // Nobody is told of their own doing, and so nothing else makes them watch it.
+        if assigned.contains(&self.writer) {
+            self.watch(scope, &[self.writer]).await?;
+        }
+        Ok(())
     }
-    let Some(board) = containers::find_container(scope, &block.container_id).await? else {
-        return Ok(());
-    };
-    let held = assigned_before(before, &board.card_properties);
-    let assigned: Vec<&str> = assigned_users(values, &board.card_properties)
-        .into_iter()
-        .filter(|user| !held.contains(user))
-        .collect();
-    event
-        .note(scope, NotificationKind::Assignment, &assigned)
-        .await?;
-    // Nobody is told of their own doing, and so nothing else makes them watch it.
-    if assigned.contains(&writer) {
-        event.watch(scope, &[writer]).await?;
+}
+
+/// The users of `assigned`, newly named by the person properties among `values`,
+/// grouped by the name of the rule whose doing each is: the rule of the first property
+/// (in the order of `definitions`) that names them ([`Scope::rule_of`]).
+fn assigning_rules<'u>(
+    scope: &Scope<'_>,
+    values: &JsonMap,
+    definitions: &[CardPropertyDefinition],
+    assigned: &[&'u str],
+) -> Vec<(Option<String>, Vec<&'u str>)> {
+    let mut groups: Vec<(Option<String>, Vec<&'u str>)> = Vec::new();
+    for user in assigned {
+        let property = definitions.iter().find(|definition| {
+            definition.property_type.is_assigned_person()
+                && values
+                    .get(&definition.id)
+                    .is_some_and(|value| names(value, user))
+        });
+        let rule = scope
+            .rule_of(property.map(|definition| definition.id.as_str()))
+            .map(|rule| rule.name.clone());
+        match groups.iter_mut().find(|(by, _)| *by == rule) {
+            Some((_, users)) => users.push(user),
+            None => groups.push((rule, vec![user])),
+        }
     }
-    Ok(())
+    groups
+}
+
+/// Whether the value of a person property names `user`.
+fn names(value: &Value, user: &str) -> bool {
+    match value {
+        Value::String(named) => named == user,
+        Value::Array(named) => named.iter().any(|named| named.as_str() == Some(user)),
+        _ => false,
+    }
 }
 
 /// Whether `bytes` hold `word` somewhere. An update of a document holds the text of
@@ -207,10 +274,12 @@ const NOTED_AGAIN: &str = " ORDER BY u.id ON CONFLICT (org_id, recipient_id, kin
      DO UPDATE SET seq = CASE WHEN notification_outbox.seq >= excluded.seq \
      THEN notification_outbox.seq + 1 ELSE excluded.seq END, \
      due_at = excluded.due_at, attempts = 0, actor_id = excluded.actor_id, \
-     actor_token_name = excluded.actor_token_name, block_id = excluded.block_id, \
+     actor_token_name = excluded.actor_token_name, \
+     automation_name = excluded.automation_name, block_id = excluded.block_id, \
      container_id = excluded.container_id";
 
 /// A write of a block that names people.
+#[derive(Clone)]
 struct Noted<'a> {
     /// The block that was written: where it happened.
     block: &'a Block,
@@ -223,6 +292,8 @@ struct Noted<'a> {
     /// first, each with who sent it ([`Telling::Typed`]); none for a block that was
     /// written as it is.
     typed: &'a [TypedUpdate],
+    /// The name of the rule of a board whose doing it is, if a rule's.
+    automation: Option<String>,
 }
 
 /// Who did what a row of the list tells: the user, and the agent they did it through.
@@ -256,14 +327,15 @@ impl Noted<'_> {
         let now = scope.now_millis();
         let mut sql = scope.sql(
             "INSERT INTO notification_outbox (org_id, recipient_id, kind, source_id, \
-             block_id, container_id, actor_id, actor_token_name, seq, due_at) \
-             SELECT w.org_id, u.id, ",
+             block_id, container_id, actor_id, actor_token_name, automation_name, seq, \
+             due_at) SELECT w.org_id, u.id, ",
         );
         sql.bind(kind.as_str())
             .push_bind(", ", Id(&self.block.id))
             .push_bind(", ", Id(self.about))
             .push_bind(", bo.id, ", OptId(doer))
             .push_bind(", ", Param::OptText(token.map(str::to_owned)))
+            .push_bind(", ", Param::OptText(self.automation.clone()))
             .push_bind(", ", now)
             .push_bind(", ", Time(now))
             .push(" FROM containers AS bo JOIN workspaces AS w ON w.id = bo.workspace_id")
@@ -340,7 +412,8 @@ impl Noted<'_> {
             .push(&scope.same_organization(&[("s", "bo")]))
             .push(" JOIN users AS u ON u.id = s.user_id");
         self.push_noted(&mut sql, NotificationKind::Comment);
-        if !self.agent.is_some_and(|agent| agent.notify_self) {
+        // A rule's comment is nobody's: every watcher is told of it.
+        if !self.agent.is_some_and(|agent| agent.notify_self) && fvoci_model::is_id(self.writer) {
             sql.push_bind(" AND u.id <> ", Id(self.writer));
         }
         let named: Vec<&str> = mentioned

@@ -235,6 +235,7 @@ pub(super) async fn exercise(
     shared::exercise_wiki(case).await;
     shared::exercise_course(case).await;
     shared::exercise_forms(case).await;
+    shared::exercise_automations(case).await;
     invitation(case, server, smtp).await;
     recovery(case, server, smtp).await;
     identity::exercise(case, server, fake).await;

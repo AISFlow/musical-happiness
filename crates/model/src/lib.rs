@@ -12,6 +12,7 @@ mod allowlist;
 mod api_token;
 mod archive;
 mod auth;
+mod automation;
 mod block;
 mod block_ids;
 mod board_form;
@@ -127,12 +128,22 @@ pub use auth::{
     RegisterRequest, Registration, SetPasswordRequest, USERNAME_MAX_LENGTH, check_new_password,
     check_new_password_for, display_name, is_email_valid, organization_name,
 };
+pub use automation::{
+    AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_CARD, AUTOMATION_CONDITIONS_MAX,
+    AUTOMATION_DAYS_MAX, AUTOMATION_NAME_MAX_CHARS, AUTOMATION_NOTIFY_MAX, AUTOMATION_RUNS_KEPT,
+    AUTOMATION_TEXT_MAX_CHARS, AUTOMATIONS_PER_BOARD, Automation, AutomationAction,
+    AutomationCondition, AutomationDryRun, AutomationDryRunRequest, AutomationEffect,
+    AutomationEvent, AutomationPatch, AutomationPause, AutomationPlan, AutomationRun,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings, AutomationTrigger,
+    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, ParseAutomationWordError, PlanRefusal,
+    plan as plan_automation,
+};
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
     Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, BlockType, CARD_FIELDS_MAX_CHARS,
-    CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, CONTENT_ORDER_FIELD, DEFAULT_TEMPLATE_FIELD,
-    OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges, TEMPLATE_FIELD,
-    VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
+    CARD_VALUES_FIELD, COMMENT_AGENT_TOKEN_NAME, COMMENT_AUTOMATION_FIELD, CONTENT_ORDER_FIELD,
+    DEFAULT_TEMPLATE_FIELD, OLD_ATTACHMENT_FILE_FIELD, ParseBlockTypeError, PropertyChanges,
+    TEMPLATE_FIELD, VIEW_FILTER_FIELD, VIEW_TYPE_FIELD, card_number_as_sent, drop_attachments,
     stamp_modification_metadata,
 };
 pub use block_ids::{
@@ -169,7 +180,10 @@ pub use card::{
     CARD_ICON_FIELD, CARD_PREVIEW_TEXT_LENGTH, CARDS_PER_BOARD, Card, CardError, CardPatch,
     CardPreview, CardPreviewEntry, CompactCard, MAX_CARD_DEPTH,
 };
-pub use card_event::{CardChange, CardEvent, CardEventKind, ParseCardEventKindError, card_changes};
+pub use card_event::{
+    CardChange, CardEvent, CardEventAutomation, CardEventKind, ParseCardEventKindError,
+    card_changes,
+};
 pub use card_order::{
     CARD_ORDER_MAX_CHARS, CARD_ORDER_STORED_MAX_CHARS, CardPlacing, PlacedCard, card_order_of,
     is_card_order, place_cards_at, sort_placed,

@@ -63,6 +63,13 @@
 
   let { board, card, readVersions, reactions, heading = 'h3' }: Props = $props();
 
+  /** The name of the board automation that wrote a comment (its field `automation`, `{ id, name }`). */
+  function automationNameOf(comment: { fields: Record<string, unknown> }): string | undefined {
+    const rule: unknown = comment.fields.automation;
+    if (typeof rule !== 'object' || rule === null || !('name' in rule)) return undefined;
+    return typeof rule.name === 'string' && rule.name !== '' ? rule.name : undefined;
+  }
+
   /** The comment whose emoji to answer it with are open. */
   let reacting = $state<string | undefined>();
 
@@ -192,7 +199,9 @@
     aria-relevant="additions"
   >
     {#each card.comments as comment (comment.id)}
-      {@const author = workspace.userName(comment.createdBy) ?? m['centerPanel.unknown-user']()}
+      {@const rule = automationNameOf(comment)}
+      {@const author =
+        rule ?? workspace.userName(comment.createdBy) ?? m['centerPanel.unknown-user']()}
       {@const text = commentText(comment.body)}
       {@const agent = agentTokenNameOf(comment)}
       <!-- A long press that can react takes the press; one that cannot leaves the browser's own. -->
@@ -216,6 +225,14 @@
         <div class="min-w-0 flex-1">
           <p class="flex flex-wrap items-baseline gap-x-2">
             <span class="font-medium">{author}</span>
+            {#if rule}
+              <span
+                class="rounded-sm bg-muted px-1 text-xs font-medium"
+                data-testid="comment-automation"
+              >
+                {m.automation_badge()}
+              </span>
+            {/if}
             {#if agent}
               <span
                 class="rounded-sm bg-muted px-1 text-xs font-medium"

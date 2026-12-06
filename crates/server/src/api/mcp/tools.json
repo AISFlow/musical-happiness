@@ -689,6 +689,37 @@
     },
     {
       "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "List automations of a board"
+      },
+      "description": "The automations of a board, for its admins: each rule's name, whether it is on (enabled) or paused and why, what fires it (trigger), what must hold of the card (conditions) and what it does (actions), in the order the rules run.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "The automations of a board.",
+        "properties": {
+          "boardId": {
+            "description": "The board.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "boardId"
+        ],
+        "type": "object"
+      },
+      "name": "list_automations",
+      "title": "List automations of a board"
+    },
+    {
+      "annotations": {
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
@@ -1314,6 +1345,47 @@
       },
       "name": "record_unit_review",
       "title": "Record a unit review"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Turn an automation on or off"
+      },
+      "description": "Turn a rule of a board on or off, for its admins: turned on, it is checked against the board as it is now and runs with the caller's rights from then on; turned off, it keeps its owner.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "A rule of a board to turn on or off.",
+        "properties": {
+          "automationId": {
+            "description": "The rule, as `list_automations` names it.",
+            "type": "string"
+          },
+          "boardId": {
+            "description": "The board.",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "Whether it runs: `true` turns it on (checked against the board as it is now, and\nthe caller owns it from then on), `false` off.",
+            "type": "boolean"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "boardId",
+          "automationId",
+          "enabled"
+        ],
+        "type": "object"
+      },
+      "name": "set_automation_enabled",
+      "title": "Turn an automation on or off"
     }
   ]
 }
