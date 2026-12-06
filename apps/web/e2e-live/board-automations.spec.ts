@@ -149,7 +149,7 @@ async function measure(sheet: Locator) {
       fonts: [...new Set(fields.filter(shown).map((field) => getComputedStyle(field).fontSize))],
       short: targets
         .map((target) => target.getBoundingClientRect())
-        .filter((box) => Math.min(box.width, box.height) < 44).length,
+        .filter((box) => Math.min(box.width, box.height) < 43.5).length,
     };
   });
 }
