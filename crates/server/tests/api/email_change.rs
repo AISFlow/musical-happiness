@@ -57,6 +57,29 @@ fn token_in(message: &Received, page: &str) -> String {
 }
 
 /// The messages to `recipient` so far, once the server has nothing more to send.
+/// Waits until `recipient` was mailed `count` messages. A change's link is made as its
+/// message is sent, and an asking that comes first leaves the message unsent: one for
+/// another address ends the change it was of, and one for the same address makes the
+/// change anew under a renewal that waited for the old one. A test that counts each
+/// asking's message waits for it before the next.
+async fn mailed(smtp: &FakeSmtp, recipient: &str, count: usize) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while smtp
+        .messages()
+        .await
+        .iter()
+        .filter(|message| message.recipient == recipient)
+        .count()
+        < count
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{recipient} is mailed {count}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 async fn mailed_to(th: &TestServer, smtp: &FakeSmtp, recipient: &str) -> Vec<Received> {
     assert!(
         th.app.finish_background(Duration::from_secs(10)).await,
@@ -337,6 +360,7 @@ async fn the_mail_that_follows_does_not_tell_whether_an_address_is_taken() {
     let asking = cases.len();
     for (client, own, taken) in cases {
         ask(client, own).await;
+        mailed(&smtp, own, 1).await;
         ask(client, taken).await;
         client.post(RESEND, &json!({})).await.check_no_content();
         assert_eq!(
@@ -523,18 +547,17 @@ async fn an_asking_for_an_address_that_has_had_its_links_counts_as_any_other() {
     const FULL: &str = "full@example.test";
     let smtp = FakeSmtp::start_on(0).await;
     let th = mailing(&smtp).await;
-    for _ in 0..3 {
+    for count in 1..=3 {
         ask(&th.client2, FULL).await;
+        mailed(&smtp, FULL, count).await;
     }
     assert_eq!(mailed_to(&th, &smtp, FULL).await.len(), 3);
-    for email in [
-        "mine@example.test",
-        FULL,
-        "mine@example.test",
-        "mine@example.test",
-    ] {
-        ask(&th.client, email).await;
-    }
+    ask(&th.client, "mine@example.test").await;
+    mailed(&smtp, "mine@example.test", 1).await;
+    ask(&th.client, FULL).await;
+    ask(&th.client, "mine@example.test").await;
+    mailed(&smtp, "mine@example.test", 2).await;
+    ask(&th.client, "mine@example.test").await;
     assert_eq!(mailed_to(&th, &smtp, FULL).await.len(), 3, "no fourth");
     assert_eq!(
         mailed_to(&th, &smtp, "mine@example.test").await.len(),
