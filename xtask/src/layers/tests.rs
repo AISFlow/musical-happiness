@@ -685,6 +685,24 @@ fn what_the_reading_cannot_follow_is_refused() {
 }
 
 #[test]
+fn the_dependencies_of_every_platform_are_read() {
+    let manifest = "[package]\nname = \"x\"\n\n\
+        [dependencies]\n# a comment\ntokio = { workspace = true, features = [\n  \"rt\",\n] }\n\
+        this-one.workspace = true\n\n\
+        [target.'cfg(unix)'.dependencies]\nrustix.workspace = true\n\n\
+        [target.'cfg(target_os = \"linux\")'.dependencies]\nlandlock = \"0.4\"\n\n\
+        [dependencies.serde]\nversion = \"1\"\n\n\
+        [target.'cfg(unix)'.dependencies.nix]\nversion = \"1\"\n\n\
+        [dev-dependencies]\nflate2 = \"1\"\n\n\
+        [target.'cfg(unix)'.dev-dependencies]\ntempfile = \"3\"\n\n\
+        [build-dependencies]\ncc = \"1\"\n\n[[bin]]\nname = \"y\"\n";
+    assert_eq!(
+        dependencies(manifest),
+        ["tokio", "this_one", "rustix", "landlock", "serde", "nix"]
+    );
+}
+
+#[test]
 fn every_dependency_of_the_read_crates_is_placed() {
     assert_eq!(
         undecided_dependencies(&crate::workspace_root()).expect("the manifests read"),

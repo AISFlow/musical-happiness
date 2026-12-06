@@ -353,12 +353,15 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "jiff",
     "libc",
     "jsonwebtoken",
+    "landlock",
     "md_5",
     "object_store",
     "percent_encoding",
     "quick_xml",
     "reqwest",
+    "rustix",
     "rustls_webpki",
+    "seccompiler",
     "serde",
     "serde_json",
     "sha2",
@@ -733,18 +736,58 @@ fn undecided_dependencies(root: &Path) -> Result<Vec<String>> {
     Ok(problems)
 }
 
-/// The names under `[dependencies]` of a manifest, as paths write them (`tower_http`).
+/// The names of a manifest's dependencies, as paths write them (`tower_http`): those
+/// under `[dependencies]` and under `[target.'cfg(…)'.dependencies]`, and each with a
+/// table of its own (`[dependencies.tokio]`). Those of the tests and the build are not.
 fn dependencies(manifest: &str) -> Vec<String> {
-    manifest
-        .lines()
-        .map(str::trim)
-        .skip_while(|line| *line != "[dependencies]")
-        .skip(1)
-        .take_while(|line| !line.starts_with('['))
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .filter_map(|line| line.split(['=', '.', ' ']).next())
+    let mut names = Vec::new();
+    let mut listing = false;
+    for line in manifest.lines().map(str::trim) {
+        if let Some(header) = line.strip_prefix('[') {
+            let table = Table::of(header.trim_end_matches(']').trim());
+            listing = table == Table::Dependencies;
+            if let Table::Dependency(name) = table {
+                names.push(name);
+            }
+        } else if listing && line.starts_with(|first: char| first.is_ascii_alphanumeric()) {
+            // A dependency's line, not a comment or a line of a list it spreads over.
+            names.extend(line.split(['=', '.', ' ']).next());
+        }
+    }
+    names
+        .into_iter()
         .map(|name| name.replace('-', "_"))
         .collect()
+}
+
+/// A table of a manifest, as [`dependencies`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Table<'manifest> {
+    /// The crate's dependencies, for every platform or one.
+    Dependencies,
+    /// One of them, with a table of its own.
+    Dependency(&'manifest str),
+    /// Anything else, those of the tests and the build among them.
+    Other,
+}
+
+impl<'manifest> Table<'manifest> {
+    /// The table whose header is `header`, without its brackets.
+    fn of(header: &'manifest str) -> Self {
+        let table = match header.strip_prefix("target.") {
+            // A platform's `cfg(…)`, then `.dependencies` and perhaps a dependency's name.
+            Some(platform) => match platform.find(".dependencies") {
+                Some(at) => &platform[at + 1..],
+                None => return Self::Other,
+            },
+            None => header,
+        };
+        match table.strip_prefix("dependencies") {
+            Some("") => Self::Dependencies,
+            Some(name) => name.strip_prefix('.').map_or(Self::Other, Self::Dependency),
+            None => Self::Other,
+        }
+    }
 }
 
 /// The layer whose handle `name` is, if `from` may not name that layer.
