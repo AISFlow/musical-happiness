@@ -23,7 +23,7 @@ use crate::guards::{Found, Workspace};
 use crate::production::Source;
 use crate::web_sources::{self, WebSource};
 
-use self::pattern::{branches, opens_tag};
+use self::pattern::{Budget, branches, opens_tag};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "markup escaped or parsed by hand",
@@ -225,8 +225,19 @@ fn web_findings(
             .rfind('/')
             .filter(|close| *close > 0)
             .map_or("", |close| &literal[1..close]);
-        if branches(body).into_iter().any(opens_tag) {
-            found.push((start, "a regular expression reads markup"));
+        let budget = Budget::new();
+        if branches(body)
+            .into_iter()
+            .any(|branch| opens_tag(branch, &budget))
+        {
+            found.push((
+                start,
+                if budget.spent() {
+                    "a regular expression too complex to tell it reads no markup"
+                } else {
+                    "a regular expression reads markup"
+                },
+            ));
         }
     }
     found

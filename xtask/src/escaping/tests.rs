@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use super::*;
 
 /// What a probe that passes finds.
@@ -174,6 +176,13 @@ fn a_web_regex_over_tags_is_refused() {
         "/(<|\\w)+/",
         "/(?:<|[a-z])*>/",
         "/(|<)+a/",
+        // `\1` refers back to a group, and matches nothing before it is matched.
+        "/^<\\1(a)/",
+        // A space a class may match is passed over, as `\s` is.
+        "/^<[\\s]+script/",
+        "/<[ \\d]a/",
+        // A class escape begins no range: `[\d-a]` holds `a`.
+        "/^<[\\d-a]/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")).len(), 1, "{regex}");
     }
@@ -220,8 +229,26 @@ fn a_web_regex_of_a_lone_less_than_passes() {
         "/^(<=|>=|<>|<|>|=)\\s*(-?\\d+(?:\\.\\d+)?(?:e[+-]?\\d+)?)$/i",
         "/(<=)+x/",
         "/(?=<=)<=/",
+        "/<[\\s\\d]*=/",
+        "/<[ -]/",
     ] {
         assert_eq!(web(&format!("const r = {regex};\n")), NONE, "{regex}");
+    }
+}
+
+#[test]
+fn a_regular_expression_too_complex_to_read_is_refused_at_once() {
+    // Each `(…)+` is read on with itself once more, and each `(?:\d?)?` read with and
+    // without what it may leave out: the reading doubles with each, and stops at the budget.
+    let nested = format!("/{}a{}/", "(".repeat(30), ")+".repeat(30));
+    let chained = format!("/<{}=/", "(?:\\d?)?".repeat(30));
+    for regex in [nested, chained] {
+        let begun = Instant::now();
+        let found = web(&format!("const r = {regex};\n"));
+        let took = begun.elapsed();
+        assert!(took < Duration::from_secs(1), "{regex}: {took:?}");
+        assert_eq!(found.len(), 1, "{regex}");
+        assert!(found[0].contains("too complex"), "{regex}: {found:?}");
     }
 }
 
