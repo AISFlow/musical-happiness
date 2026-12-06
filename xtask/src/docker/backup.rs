@@ -567,7 +567,7 @@ impl Kept {
         client.expect(
             "POST",
             "/api/v1/login",
-            Some(&json!({"username": "keeper", "password": password})),
+            Some(&json!({"email": "keeper@example.com", "password": password})),
         )?;
         let workspaces = client.expect("GET", "/api/v1/users/me/workspaces", None)?;
         let workspace = scenario::text(
@@ -630,7 +630,7 @@ impl Kept {
         client.expect(
             "POST",
             "/api/v1/login",
-            Some(&json!({"username": "keeper", "password": self.password})),
+            Some(&json!({"email": "keeper@example.com", "password": self.password})),
         )?;
         let file = client.send("GET", &self.file_path, None)?;
         ensure!(

@@ -16,6 +16,7 @@
 | `crates/model` (`fvoci-model`) | Pure domain types and validation (`Refusals`), the rich-text `Body` schema and sanitization, card properties, board forms, CSV formula hardening. No I/O, no database or HTTP. |
 | `crates/store` (`fvoci-store`) | PostgreSQL 17–19 persistence (`sqlx`, offline `.sqlx/`), the baseline and migration runner, tenant-scoped `Scope` (`SET LOCAL fvoci.org`), cross-org directory lookups (`directory/`), object storage (local disk, S3/R2), `REPEATABLE READ READ ONLY` snapshot reads. |
 | `crates/collab` (`fvoci-collab`) | Yjs body engine. Untrusted binary updates are pre-scanned (`scan.rs`) and decoded in child worker processes with no database, socket or file access. |
+| `crates/webdav` (`fvoci-webdav`) | WebDAV as RFC 4918, 4331 and 5689 write it, without input or output: methods, `Depth`/`Overwrite`/`Timeout`/`Lock-Token`, the `If` header, `<D:href>` and the XML bodies. One bounded `quick-xml` reader refuses document types, deep or large bodies, and bodies whose values would hold more than eight times their cap once read (namespace URIs and `xml:lang` are shared, not copied); a `207` declares each namespace of the names it gives back once per response and stops at 32 MiB with 507; storage, routes and names are 25A's. |
 | `crates/server` (`fvoci-server`) | Axum HTTP + WebSocket API (`api/`), services and authorization (`app/`), session/OIDC/API token/MCP authentication, embedded templates (`assets/templates/`), search indexing, mail, AI and geo proxies, the `/metrics` listener and the Unix admin socket. |
 | `xtask` | `cargo xtask check` (zero-exception static gate), `test` (containers), `openapi [--write]`, `docker`, `guards`. |
 | `contracts/` | Generated `openapi.json`, the WebSocket protocol (`websocket.md`, `websocket.json`), conformance vectors (`*-vectors.json`). |
@@ -46,12 +47,13 @@ All database state starts from one baseline migration, `crates/store/schema/post
 
 ### 3.1 Clean-Room Local Bootstrap & Full Verification
 
-Prerequisites: Rust `1.100+`, Docker (for `postgres:18` and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`, and `sqlx-cli` `0.9.1` (only for step 5: `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls`).
+Prerequisites: Rust `1.100+`, Docker (for the PostgreSQL 18 image with pgvector's `vector` available, `POSTGRES_IMAGE` in `xtask/src/containers/images.rs`, and S3 test containers), Node `26`, `pnpm@12.23.0`, Playwright browsers (`chromium`, `webkit`), `cargo-deny`, and `sqlx-cli` `0.9.1` (only for step 5: `cargo install sqlx-cli --version 0.9.1 --locked --no-default-features --features postgres,rustls`).
 
 ```bash
 # 1. Verify clean-room PG18 0001_baseline.sql bootstrap from an empty database
-docker run -d --name fvoci-pg-clean -e POSTGRES_PASSWORD=fvoci-test -e POSTGRES_DB=fvoci -p 127.0.0.1:15434:5432 postgres:18
-until docker exec fvoci-pg-clean pg_isready -U postgres -d fvoci; do sleep 1; done
+docker run -d --name fvoci-pg-clean -e POSTGRES_PASSWORD=fvoci-test -e POSTGRES_DB=fvoci -p 127.0.0.1:15434:5432 \
+  "$(sed -n "s/^POSTGRES_IMAGE='\(.*\)'$/\1/p" .github/scripts/test-services.sh)"
+until docker exec fvoci-pg-clean pg_isready -h 127.0.0.1 -U postgres -d fvoci; do sleep 1; done
 docker exec -i fvoci-pg-clean psql -U postgres -d fvoci -v ON_ERROR_STOP=1 < crates/store/schema/postgres/0001_baseline.sql
 docker rm -f fvoci-pg-clean
 
@@ -171,7 +173,7 @@ Every key, its environment variable and default is in `docs/configuration.md` (i
   - Card, wiki page, and course unit summarization/drafting/self-check quizzes via operator key or org-level AES-256-GCM sealed BYOK (`Diary` 0% excluded).
 - **Mail Bounce/Complaint Suppression**: SES via SNS (`POST /api/v1/mail-events/sns`, SignatureVersion 1 & 2, region-pinned certificate fetch, configured topics only) and relay-signed OCI/Cloudflare events (`POST /api/v1/mail-events/signed`, HMAC-SHA256 ±5 min) feed a global keyed-digest suppression list the outbox's drain checks before every send (a listed recipient's message ends `suppressed`), with soft-bounce thresholds and `/admin` list/lookup/suppress/lift behind step-up + audited reason.
 - **Durable Mail Outbox**: every message is one row of `mail_outbox` (global, no `org_wall`: recovery mail has no organization and the drain reads across all), inserted in the same transaction as its cause where the cause is the store's (signup and a registration by an invitation link, the address-change request, its notice and revert, due reminders, the yearly privacy notice with its ledger), drained by the server-lock holder with `FOR UPDATE SKIP LOCKED` claims and a 1 h lease (claims and the check before each message ask the database for the lock's session, `ServerFence`, so a server that lost its lock sends nothing more; each claim marks the lease as its own, `leased_by`, and its retry and every outcome but `sent` are written only under that mark), exponential backoff with jitter up to `mail_attempts` (default 8), recovery first and per-organization shares of `mail_drain_concurrency`. One write-once outcome per row (`sent`/`refused`/`suppressed`/`given_up`/`withdrawn`, a trigger keeps it); bearer links are minted at each attempt or AES-256-GCM sealed (`mail-outbox/v1` from `FVOCI_SECRET_KEY`; without the key a restart gives the sealed ones up, `unreadable`: member invitations and the address-change notice with its revert link), and recipients go `mail_outbox_retention_days` (default 7) after the outcome. Logs: `mail queued` with `mail_id` in the span of the request that queued it (released recovery work included), and every line of a sending in a span `mail{mail_id}`. Metrics: `fvoci_mail_outcomes_total{kind,outcome}`, `fvoci_mail_outbox_waiting{lane}`, `fvoci_mail_outbox_oldest_due_seconds{lane}` (alert `FvociMailOutboxBehind`).
-- **Logs**: compose rotates every container's log (`driver: local`, `FVOCI_LOG_MAX_SIZE` 20m × `FVOCI_LOG_MAX_FILE` 5 = 100 MB per container), defaults `FVOCI_LOG_FORMAT=json`, and `log_client_address` (`full`/`hmac`/`off`) decides how a request line shows the client; retention guidance is `docs/configuration.md` "로그".
+- **Logs**: compose caps the log of every service but `offsite`, which keeps none (`driver: none`): `logging: *logging`, `driver: local`, `FVOCI_LOG_MAX_SIZE` 20m × `FVOCI_LOG_MAX_FILE` 5 = 100 MB per container (xtask `every_compose_service_says_how_its_log_is_kept`), defaults `FVOCI_LOG_FORMAT=json`, and `log_client_address` (`full`/`hmac`/`off`) decides how a request line shows the client; retention guidance is `docs/configuration.md` "로그".
 
 ---
 
