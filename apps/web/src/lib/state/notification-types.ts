@@ -20,12 +20,7 @@ import type { Paging } from './trash-reads.ts';
  * container-add notifications, and what a board's automation told the reader of.
  */
 export type NotificationKind =
-  | NotifySettingKind
-  | 'due_today'
-  | 'review_due'
-  | 'meeting_upcoming'
-  | 'added_to_container'
-  | 'automation';
+  NotifySettingKind | 'due_today' | 'review_due' | 'meeting_upcoming' | 'added_to_container';
 
 /** What a notification is about, for a reader who reads it now. */
 export interface NotificationSubject {

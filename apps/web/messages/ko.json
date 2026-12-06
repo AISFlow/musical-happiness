@@ -2447,6 +2447,8 @@
   "course_exams_error_note": "메모는 최대 1000자까지 입력할 수 있습니다.",
   "shell_settings_notify_due": "일정 알림",
   "shell_settings_notify_due_hint": "맡은 카드의 마감일이 오늘이거나 내일일 때, 그리고 복습할 날이 되었을 때.",
+  "shell_settings_notify_automation": "자동화 알림",
+  "shell_settings_notify_automation_hint": "보드의 규칙이 카드에 대해 알릴 때.",
   "notifications_due_soon": "내일 마감: {title}",
   "notifications_due_today": "오늘 마감: {title}",
   "notifications_added_to_container": "{who} 나를 {title}의 구성원으로 넣었습니다",

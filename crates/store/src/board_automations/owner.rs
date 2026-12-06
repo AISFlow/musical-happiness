@@ -84,6 +84,22 @@ fn role<R: std::str::FromStr>(word: &str) -> Result<R, StoreError> {
     })
 }
 
+/// Those of `users` who switched off what the rules of boards tell them
+/// (`notify_automations`): whom a rule tells nothing.
+pub(super) async fn muting(
+    scope: &mut Scope<'_>,
+    users: &[String],
+) -> Result<Vec<String>, StoreError> {
+    if users.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sql = scope.sql(
+        "SELECT user_id::text FROM user_settings WHERE NOT notify_automations AND user_id IN (",
+    );
+    sql.bind_list(users.iter().map(|user| Id(user))).push(")");
+    scope.all(sql).await
+}
+
 /// Whether every user of `users` is a person of the workspace whose account is not
 /// gone: whom a rule may give a card to.
 pub(super) async fn all_people_of(

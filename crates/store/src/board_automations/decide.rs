@@ -15,7 +15,7 @@ use fvoci_model::{
 };
 
 use super::apply;
-use super::owner::{AutomationGate, all_people_of, standing};
+use super::owner::{AutomationGate, all_people_of, muting, standing};
 use crate::blocks;
 use crate::card_values;
 use crate::db::Scope;
@@ -128,7 +128,8 @@ impl Standings {
         Ok(says)
     }
 
-    /// Those of `users` who read the board now: whom a notice of it reaches.
+    /// Those of `users` who read the board now and are told what its rules do (they did
+    /// not switch it off): whom a notice of it reaches.
     async fn readers(
         &mut self,
         scope: &mut Scope<'_>,
@@ -141,6 +142,8 @@ impl Standings {
                 readers.push(user.clone());
             }
         }
+        let muted = muting(scope, &readers).await?;
+        readers.retain(|user| !muted.contains(user));
         Ok(readers)
     }
 }

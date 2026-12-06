@@ -1391,7 +1391,7 @@
             "type": "object"
           },
           {
-            "description": "People were told: those the rule names who read the board, whom the server\ntells (it says nothing of a rule that told nobody).",
+            "description": "People were told: those the rule names who read the board and did not switch\noff what rules tell them, whom the server tells (it says nothing of a rule that\ntold nobody).",
             "properties": {
               "type": {
                 "enum": [
@@ -12932,6 +12932,13 @@
               "null"
             ]
           },
+          "notifyAutomations": {
+            "description": "Whether the user is told when a rule of a board tells them (`automation`).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "notifyComments": {
             "description": "Whether the user is told of the new comments on what they watch (`comment`).",
             "type": [
@@ -17919,6 +17926,10 @@
             "description": "Whether the user is told when somebody gives them a card (`assignment`).",
             "type": "boolean"
           },
+          "notifyAutomations": {
+            "description": "Whether the user is told when a rule of a board tells them (`automation`).",
+            "type": "boolean"
+          },
           "notifyComments": {
             "description": "Whether the user is told of the new comments on what they watch (`comment`).",
             "type": "boolean"
@@ -17956,7 +17967,8 @@
           "notifyMentions",
           "notifyAssignments",
           "notifyComments",
-          "notifyDue"
+          "notifyDue",
+          "notifyAutomations"
         ],
         "type": "object"
       },

@@ -2447,6 +2447,8 @@
   "course_exams_error_note": "Note must be at most 1000 characters.",
   "shell_settings_notify_due": "Schedule reminders",
   "shell_settings_notify_due_hint": "When a card given to you is due today or tomorrow, and when a review comes due.",
+  "shell_settings_notify_automation": "Automations",
+  "shell_settings_notify_automation_hint": "When a rule of a board tells you of a card.",
   "notifications_due_soon": "Due tomorrow: {title}",
   "notifications_due_today": "Due today: {title}",
   "notifications_added_to_container": "{who} added you to {title}",

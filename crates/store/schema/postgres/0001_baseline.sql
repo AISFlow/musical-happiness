@@ -2674,6 +2674,7 @@ CREATE TABLE user_settings (
     notify_reviews boolean NOT NULL DEFAULT true,
     notify_meetings boolean NOT NULL DEFAULT true,
     notify_due boolean NOT NULL DEFAULT true,
+    notify_automations boolean NOT NULL DEFAULT true,
     CONSTRAINT user_settings_pkey PRIMARY KEY (user_id),
     CONSTRAINT user_settings_card_open_check CHECK (card_open IN ('center', 'side', 'full')),
     CONSTRAINT user_settings_density_check
