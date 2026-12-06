@@ -119,7 +119,7 @@
 </script>
 
 <form class="grid gap-4" onsubmit={save} data-testid="operator-plan-form">
-  <div class="grid gap-3 sm:grid-cols-2">
+  <div class="grid items-end gap-3 sm:grid-cols-2">
     <div class="grid gap-1.5">
       <Label for="{uid}-tier">{m.operator_plans_tier_label()}</Label>
       <select
@@ -137,7 +137,7 @@
         {/each}
       </select>
     </div>
-    <label class="flex items-center gap-2 self-end text-sm roomy:min-h-touch">
+    <label class="flex items-center gap-2 text-sm roomy:min-h-touch">
       <Switch bind:checked={alpha} disabled={working} data-testid="operator-plan-alpha" />
       <span>{m.operator_plans_alpha()}</span>
     </label>
