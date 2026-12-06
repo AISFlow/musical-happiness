@@ -58,6 +58,9 @@ mod transfers;
 #[path = "organization_boundary_round2/webhooks.rs"]
 mod webhooks;
 
+#[path = "organization_boundary_round2/oidc_domains.rs"]
+mod oidc_domains;
+
 #[path = "organization_boundary_round2/wiki_transfers.rs"]
 mod wiki_transfers;
 

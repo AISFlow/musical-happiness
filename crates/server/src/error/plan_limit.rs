@@ -38,11 +38,6 @@ impl AppError {
         .with_reason(Reason::FormQuota)
     }
 
-    /// A bare 507 Insufficient Storage error without a specific `reason`.
-    pub fn insufficient_storage(message: impl std::fmt::Display) -> Self {
-        Self::new(ErrorKind::InsufficientStorage, message)
-    }
-
     /// A 507 `storage_full` error naming the organization's storage ceiling in bytes.
     pub fn storage_full(limit: u64) -> Self {
         let mut error = Self::new(

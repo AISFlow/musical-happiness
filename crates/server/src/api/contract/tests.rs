@@ -717,6 +717,7 @@ const ORDERS: &[(&str, &str)] = &[
         "Ordered by `scheduledDate` ascending",
     ),
     ("listMyUnitNotes", "Ordered by `createdAt` descending"),
+    ("listOrgVerifiedDomains", "Listed oldest first"),
     (
         "listTripBookings",
         "ordered by `startAt` ascending, then `sortOrder`, then `id`",

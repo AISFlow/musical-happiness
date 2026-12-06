@@ -20,6 +20,7 @@ function endpoint(id: string): WebhookEndpoint {
     url: `https://${id}.example.com/in`,
     description: '',
     events: ['card.created'],
+    payloadFormat: 'fvoci',
     enabled: true,
     disabledReason: null,
     failures: 0,
@@ -40,6 +41,7 @@ async function adminOf(orgId: string): Promise<OrgAdmin> {
       Promise.resolve([{ userId: 'u1', username: 'ada', displayName: 'Ada', role: 'admin' }]),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(undefined),
+    oidcDomains: () => Promise.resolve([]),
     webhooks: webhooks as unknown as OrgWebhooks,
   } as unknown as Organizations;
   const admin = new OrgAdmin(api, orgId);

@@ -377,9 +377,7 @@ async fn store_field(
             }
         }
     }
-    let outcome = sink.finish().await?;
-    app.record_sink_file(outcome, container_id, filename, user_id)
-        .await
+    sink.finish_file(container_id, filename, user_id).await
 }
 
 /// A refused form, read field by field to be thrown away.

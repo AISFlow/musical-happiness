@@ -2,5 +2,6 @@
 //! provider and the checks of what it answers. What a sign-in does with the answer is
 //! the application's (`crate::app`).
 
+pub mod dns_txt;
 pub mod fetch;
 pub mod provider;

@@ -2,7 +2,12 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/lists.rs"]
+mod lists;
+
 use std::collections::BTreeMap;
+
+use lists::NOT_THERE_FOR_A_MEMBER;
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -64,96 +69,6 @@ struct Named {
     /// A running time entry the member started on the card.
     time_entry: String,
 }
-
-/// What a plain member who is on the board is answered 404 in the first organization
-/// too, for what the sweep names: one board and one card for every operation. Any
-/// other 404 fails the test, as an answer of the second organization equal to a
-/// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 71] = [
-    // No workspace of an organization has a diary: a diary is of a user's own space.
-    "getDiaries",
-    "createDiary",
-    "getDiaryDays",
-    "getDiaryRuns",
-    "getDiaryEntriesOn",
-    "createDiaryEntry",
-    "getDiaryEntry",
-    "patchDiaryEntry",
-    "deleteDiaryEntry",
-    "getDeletedDiaryEntries",
-    "restoreDiaryEntry",
-    "getDiaryEntryBodyVersions",
-    "keepDiaryEntryBodyVersion",
-    "getDiaryEntryBodyVersion",
-    "restoreDiaryEntryBodyVersion",
-    // The organization's own routes are its administrators'.
-    "createOrgWorkspace",
-    "deleteOidcFormerProvider",
-    "deleteOidcPending",
-    "deleteOidcProvider",
-    "deleteOrgWorkspace",
-    "getOidcProvider",
-    "getOrgApiTokens",
-    "getOrgAiSettings",
-    "getOrgGeoSettings",
-    "getOrgAudit",
-    "getOrgMembers",
-    "getOrgUsage",
-    "getOrgWorkspaces",
-    "getOrganization",
-    "joinOrgWorkspace",
-    "leaveOrgWorkspace",
-    "patchOrganization",
-    "putOidcProvider",
-    "putOrgAiSettings",
-    "putOrgGeoSettings",
-    "deleteOrgGeoSettings",
-    "putOrgRole",
-    "removeOrgMember",
-    "renameOrgWorkspace",
-    "restoreOrgWorkspace",
-    "revokeOrgApiToken",
-    "startOidcTrial",
-    "testOrgAi",
-    "createWebhook",
-    "deleteWebhook",
-    "getWebhook",
-    "listWebhookDeliveries",
-    "listWebhooks",
-    "patchWebhook",
-    "redeliverWebhook",
-    "rotateWebhookSecret",
-    "testWebhook",
-    // A token the member never made.
-    "revokeApiToken",
-    "getCalendarFeedIcs",
-    // An intake form's address the member was never given.
-    "getPublicForm",
-    "submitPublicForm",
-    // A link the member did not make, and the empty body of the sweep.
-    "acceptInvitation",
-    "revokeInvitation",
-    // The board is not in the trash, nor the card, nor its view, nor the wiki's page, nor
-    // its comment.
-    "restoreContainer",
-    "restoreBoardView",
-    "restorePage",
-    "restorePageComment",
-    "restoreCardComment",
-    "restoreUnit",
-    "restoreUnitComment",
-    // The member's subscription is to the card, by its own identifier.
-    "deleteSubscription",
-    // The sweep may take a star off the card before it puts one on.
-    "deleteFavorite",
-    // The upload asked of is done with by then, or was never begun in parts.
-    "completeUpload",
-    "putUploadPart",
-    "importArchive",
-    // The member's account waits for no change of its address: the sweep asked for
-    // none it could, with its empty body.
-    "resendEmailChange",
-];
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
 async fn commented(founder: &Client, at: &str, board: &str, card: &Value) -> String {
@@ -332,9 +247,10 @@ impl Named {
             .replace("{token}", "a-token-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
             .replace("{suppressionId}", "a-suppression-never-made")
-            // An endpoint and an event never made: the routes are the administrators'.
+            // An endpoint, event, and domain never made: the routes are the administrators'.
             .replace("{webhookId}", "a-webhook-never-made")
             .replace("{eventId}", "an-event-never-made")
+            .replace("{domainId}", "a-domain-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

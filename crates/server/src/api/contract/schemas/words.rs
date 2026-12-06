@@ -39,4 +39,11 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("WeekStart", Members::AsWritten),
     ("Capability", Members::AsWritten),
     ("Tier", Members::AsWritten),
+    ("DomainVerificationMethod", Members::AsWritten),
+    ("WebhookEventType", Members::AsWritten),
+    ("WebhookDisabledReason", Members::AsWritten),
+    ("WebhookDeliveryState", Members::AsWritten),
+    ("WebhookDeliveryType", Members::AsWritten),
+    ("WebhookDeliveryError", Members::AsWritten),
+    ("WebhookPayloadFormat", Members::AsWritten),
 ];

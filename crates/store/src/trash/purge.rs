@@ -62,12 +62,17 @@ pub(crate) async fn remove_containers(
     }
     loose_objects::doom(scope, &doomed).await?;
     let gone_files: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
-    let fv_bytes = crate::file_versions::forget(scope, &gone_files).await?;
+    let forgotten = crate::file_versions::forget(scope, &gone_files).await?;
+    blob_refs.extend(forgotten.blob_refs);
     crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
     let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
         std::collections::BTreeMap::new();
     for (file, org_id) in files.iter().zip(file_orgs) {
-        let bytes = fv_bytes.get(&file.id).copied().unwrap_or(file.size);
+        let bytes = forgotten
+            .bytes_by_file
+            .get(&file.id)
+            .copied()
+            .unwrap_or(file.size);
         *freed_by_org.entry(org_id).or_default() += bytes;
     }
     for (org_id, bytes) in freed_by_org {

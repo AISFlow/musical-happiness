@@ -288,6 +288,7 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
             16,
             &res.id,
             1024,
+            None,
         )
         .await
         .expect("blob");
@@ -479,6 +480,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     ai_settings_set(store, &user_id, username).await;
     geo_settings_set(store, &user_id, username).await;
     webhook_tested(store, &user_id).await;
+    crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
@@ -509,28 +511,24 @@ async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
 /// An endpoint of the organization hearing of everything, and a test noted for it.
 async fn webhook_tested(store: &Store, user_id: &str) {
     let id = fvoci_model::new_id();
+    let row = fvoci_store::NewEndpointRow {
+        id: &id,
+        workspace_id: None,
+        url: "https://hooks.example.com/in",
+        description: "",
+        events: &fvoci_model::WebhookEventType::ALL,
+        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
+        secret_sealed: "sealed",
+    };
     store
-        .create_webhook_endpoint(
-            fvoci_store::NewEndpointRow {
-                id: &id,
-                workspace_id: None,
-                url: "https://hooks.example.com/in",
-                description: "",
-                events: &fvoci_model::WebhookEventType::ALL,
-                secret_sealed: "sealed",
-            },
-            user_id,
-        )
+        .create_webhook_endpoint(row, user_id)
         .await
         .expect("the endpoint is registered");
-    assert!(
-        store
-            .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
-            .await
-            .expect("the test is noted")
-            .is_some(),
-        "the endpoint is on"
-    );
+    let noted = store
+        .note_webhook_test(&id, &fvoci_model::new_id(), user_id)
+        .await
+        .expect("test");
+    assert!(noted.is_some(), "the endpoint is on");
 }
 
 async fn geo_settings_set(store: &Store, user_id: &str, username: &str) {
@@ -806,7 +804,9 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             "oidc_former_providers",
             "oidc_pending_providers",
         ];
-        if one_of_each.contains(&table.as_str()) || table.starts_with("org_") {
+        if one_of_each.contains(&table.as_str())
+            || (table.starts_with("org_") && table != "org_verified_domains")
+        {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");
         } else {
             assert!(

@@ -246,7 +246,7 @@ impl std::error::Error for AppError {
 }
 
 impl AppError {
-    fn new(kind: ErrorKind, message: impl std::fmt::Display) -> Self {
+    pub(crate) fn new(kind: ErrorKind, message: impl std::fmt::Display) -> Self {
         Self {
             kind,
             message: message.to_string(),

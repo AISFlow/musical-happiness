@@ -17,13 +17,14 @@ use super::{
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::{Limits, LoginLimiter};
+use crate::auth::oidc::dns_txt::TxtResolver;
 use crate::auth::oidc::fetch::Fetcher;
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
 use crate::egress::Addresses;
 use crate::realtime::Hub;
 use crate::search::Search;
-use crate::storage::FileBackend;
+use crate::storage::{BasemapStore, FileBackend};
 use crate::webhook::WebhookClient;
 
 impl App {
@@ -70,19 +71,13 @@ impl App {
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
             .context("unable to set up the Google Maps geo proxy")?;
+        let basemap = BasemapStore::from_plan(settings.map_tiles())
+            .context("unable to initialize the basemap tiles storage")?;
         // From before the first request: what changes is noted for the search server.
         if search.configured() {
             store.keep_search_outbox();
         }
-        let mail_events = mail_events::MailEvents::new(config)?;
-        let mail = mail::Mailer::new(
-            &config.smtp,
-            &config.mail,
-            settings.server_url().as_str(),
-            metrics.clone(),
-            config.secret_key.as_ref(),
-        )?
-        .suppressing(mail_events.digests(), &store);
+        let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
         Ok(Self {
             store,
             ws,
@@ -99,6 +94,7 @@ impl App {
                 webhooks,
                 posting_webhooks: tokio::sync::Mutex::new(()),
                 oidc,
+                dns_txt: TxtResolver::new(),
                 metrics,
                 background: TaskTracker::new(),
                 default_category: tokio::sync::Mutex::new(()),
@@ -122,6 +118,7 @@ impl App {
                 search,
                 assistant,
                 geo,
+                basemap,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
@@ -140,6 +137,24 @@ impl App {
         store.set_file_versions_kept(config.max_file_versions);
         store.set_entitlement_mode(settings.entitlements());
         store.run_automations(automations::GATE);
+    }
+
+    fn build_mailer(
+        settings: &Settings,
+        store: &Store,
+        metrics: &crate::metrics::Metrics,
+    ) -> anyhow::Result<(mail_events::MailEvents, mail::Mailer)> {
+        let config = settings.config();
+        let mail_events = mail_events::MailEvents::new(config)?;
+        let mail = mail::Mailer::new(
+            &config.smtp,
+            &config.mail,
+            settings.server_url().as_str(),
+            metrics.clone(),
+            config.secret_key.as_ref(),
+        )?
+        .suppressing(mail_events.digests(), store);
+        Ok((mail_events, mail))
     }
 
     fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {

@@ -207,7 +207,7 @@ mod tests {
                 "not ready: database",
             ),
             (
-                AppError::insufficient_storage("storage full"),
+                AppError::new(ErrorKind::InsufficientStorage, "storage full"),
                 507,
                 "insufficient-storage",
                 "storage full",

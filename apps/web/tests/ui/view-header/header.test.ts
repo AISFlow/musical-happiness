@@ -196,6 +196,7 @@ describe('the whole row', () => {
       'Add calendar view',
       'Add Gantt view',
       'Add canvas view',
+      'Add map view',
       'Rename view',
       'Duplicate view',
       'Delete view',

@@ -32,6 +32,7 @@ function apiWith(
     members: () => Promise.resolve([...members]),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(undefined),
+    oidcDomains: () => Promise.resolve([]),
     usage:
       usage ??
       (() =>
@@ -235,6 +236,7 @@ function policyApi(provider: OidcProvider | undefined): {
     members: () => Promise.resolve([ADA]),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(provider),
+    oidcDomains: () => Promise.resolve([]),
     apiTokens: { list: () => Promise.resolve([]) },
     changeOrganization,
   } as unknown as Organizations;

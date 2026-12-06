@@ -69,6 +69,7 @@ mod notifications;
 mod oidc;
 mod oidc_account;
 mod oidc_carry;
+mod oidc_domains;
 mod oidc_link;
 mod oidc_pending;
 mod oidc_purpose;
@@ -241,13 +242,14 @@ use self::reach::Reach;
 use crate::auth::Authenticator;
 use crate::auth::hash_queue::HashQueue;
 use crate::auth::limiter::LoginLimiter;
+use crate::auth::oidc::dns_txt::TxtResolver;
 use crate::auth::oidc::fetch::Fetcher;
 use crate::collab::Collab;
 use crate::config::{Configuration, Settings};
 use crate::metrics::Metrics;
 use crate::realtime::Hub;
 use crate::search::Search;
-use crate::storage::FileBackend;
+use crate::storage::{BasemapStore, FileBackend};
 use crate::webhook::WebhookClient;
 
 /// The shared state of the server. Cloning is cheap; every clone is the same server.
@@ -281,6 +283,8 @@ struct Inner {
     posting_webhooks: tokio::sync::Mutex<()>,
     /// The client of the organizations' providers.
     oidc: Fetcher,
+    /// DNS TXT resolver for verifying organization SSO email domains.
+    dns_txt: TxtResolver,
     /// The Prometheus metrics, kept if `metrics_address` is set.
     metrics: Metrics,
     /// Work that continues after a response was sent: websocket broadcasts and webhooks.
@@ -326,6 +330,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
+    basemap: Option<BasemapStore>,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -392,6 +398,11 @@ impl App {
         &self.inner.oidc
     }
 
+    /// DNS TXT resolver for verifying organization SSO email domains.
+    pub(crate) fn dns_txt(&self) -> &TxtResolver {
+        &self.inner.dns_txt
+    }
+
     /// The session and read-token checks.
     pub fn authenticator(&self) -> &Authenticator {
         &self.inner.auth
@@ -435,6 +446,11 @@ impl App {
     /// The file storage.
     pub fn files(&self) -> &FileBackend {
         &self.inner.files
+    }
+
+    /// Isolated read-only basemap object store for `/api/geo/*`, if configured.
+    pub fn basemap(&self) -> Option<&BasemapStore> {
+        self.inner.basemap.as_ref()
     }
 
     /// Waits for the turn to create a user's default category.

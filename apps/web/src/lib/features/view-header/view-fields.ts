@@ -29,6 +29,7 @@ export const ADDABLE_VIEW_TYPES = [
   'calendar',
   'gantt',
   'canvas',
+  'map',
 ] as const;
 export type AddableViewType = (typeof ADDABLE_VIEW_TYPES)[number];
 
@@ -38,9 +39,9 @@ export function groupingOf(viewType: ViewType): { offered: boolean; optional: bo
   return { offered: viewType === 'board' || optional, optional };
 }
 
-/** A calendar places its cards by date, a canvas where they were put: neither has a sort. */
+/** A calendar places its cards by date, a canvas/map by coordinates: none has a sort. */
 export function sortOffered(viewType: ViewType): boolean {
-  return viewType !== 'calendar' && viewType !== 'canvas';
+  return viewType !== 'calendar' && viewType !== 'canvas' && viewType !== 'map';
 }
 
 /** The properties a view can be grouped by. */

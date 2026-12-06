@@ -1,64 +1,37 @@
-//! File storage (local directory or S3-compatible object store with shared relative keys).
+//! File storage: where uploaded images and attachments live.
+//!
+//! Two backends exist, selected by the `file_storage` setting: a directory on the local
+//! disk and an S3-compatible object store. Both use the same relative key layout so data
+//! can be migrated between a local directory and an object bucket.
+//!
+//! A backend given the metrics (`FileBackend::measured`) measures every operation, by
+//! the backend and the operation, at this boundary; but the listing, which is no
+//! operation of a request's.
 
+pub mod basemap;
 #[cfg(feature = "test-util")]
 mod faults;
 mod local;
 mod measure;
 mod s3;
+mod types;
 
-use std::fmt;
 use std::ops::Range;
 use std::time::Duration;
 
 use bytes::Bytes;
-use futures_util::stream::BoxStream;
-use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp};
 pub use local::{LocalFiles, WRITING_DIR};
 pub use s3::{OpenMultipartUpload, S3Files, validate_r2_part_sizes};
+use types::is_storage_failure;
+pub use types::{FileStream, ObjectListing, OpenedFile, StorageError, StoredObject};
 
 use crate::config::Configuration;
 use crate::metrics::{FilesBackend, FilesOperation, Metrics};
-
-/// An error of a file backend.
-#[derive(Debug, Error)]
-pub enum StorageError {
-    /// No file exists at the path.
-    #[error("file not found: {0}")]
-    NotFound(String),
-    /// The path is not a place spelled the one way ([`fvoci_model::is_storage_path`]):
-    /// one that could leave the storage root, or another spelling of a place.
-    #[error("invalid file path: {0}")]
-    InvalidPath(String),
-    /// The backend cannot be set up from the configuration.
-    #[error("invalid file storage configuration: {0}")]
-    Config(String),
-    /// A local file operation failed.
-    #[error("file storage I/O error: {0}")]
-    Io(#[from] std::io::Error),
-    /// The object store reported an error.
-    #[error("object store error: {0}")]
-    ObjectStore(#[source] object_store::Error),
-    /// Cloudflare R2 strict equal non-trailing part-length invariant violation (`400 InvalidPart`).
-    #[error("{0}")]
-    InvalidPart(String),
-}
-
-/// Whether `error` represents a real storage or transport failure rather than an expected
-/// missing object or invalid path: a missing object as the object store reports it
-/// (`NoSuchKey`, or `NoSuchUpload` for an upload in parts that is gone) is no failure of
-/// the storage either.
-pub(super) fn is_storage_failure(error: &StorageError) -> bool {
-    !matches!(
-        error,
-        StorageError::NotFound(_)
-            | StorageError::InvalidPath(_)
-            | StorageError::ObjectStore(object_store::Error::NotFound { .. })
-    )
-}
 
 /// How long a request of the object store may go unanswered before the readiness check
 /// probes the bucket again rather than keep a passing answer: twice the two seconds a
@@ -71,41 +44,6 @@ const READY_PATH: &str = ".fvoci-ready";
 
 /// What the readiness check writes and expects to read back.
 const READY_BYTES: &[u8] = b"fvoci readiness check";
-
-/// The bytes of a stored file, as a stream of chunks.
-pub type FileStream = BoxStream<'static, Result<Bytes, StorageError>>;
-
-/// A stored file opened for reading ([`FileBackend::open`]): the bytes asked for, and
-/// the length of the whole file as the backend found it in opening it, with no request
-/// of its own.
-pub struct OpenedFile {
-    /// The bytes of the range asked for, or of the whole file.
-    pub stream: FileStream,
-    /// The length in bytes of the whole stored file, whatever range is read.
-    pub size: u64,
-}
-
-impl fmt::Debug for OpenedFile {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("OpenedFile")
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
-}
-
-/// A stored file as a listing of the storage finds it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredObject {
-    /// Its place: the path a record names it by.
-    pub path: String,
-    /// When it was last written, in milliseconds since the Unix epoch.
-    pub modified_at: i64,
-}
-
-/// Every stored file, as a stream: read as it is taken, a page or a directory at a
-/// time, in no order.
-pub type ObjectListing = BoxStream<'static, Result<StoredObject, StorageError>>;
 
 /// Opaque metrics handle carried by [`FileBackend::Faulty`] under `test-util`.
 #[cfg(feature = "test-util")]
@@ -272,11 +210,13 @@ impl FileBackend {
         result
     }
 
-    /// Stores everything `reader` yields at `path` and returns the bytes written.
+    /// Stores everything `reader` yields at `path`, replacing any existing file, and
+    /// returns the number of bytes written.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] or the backend's error.
+    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
+    /// storage, or the backend's error if reading or writing fails.
     pub async fn write(
         &self,
         path: &str,
@@ -315,11 +255,12 @@ impl FileBackend {
         }
     }
 
-    /// Returns the size in bytes of the file at `path`, or `None` if missing.
+    /// Returns the size in bytes of the file at `path`, or `None` if there is none.
     ///
     /// # Errors
     ///
-    /// Returns [`StorageError::InvalidPath`] or the backend's error.
+    /// Returns [`StorageError::InvalidPath`] for a path that is no place of the
+    /// storage, or the backend's error if the lookup fails.
     pub async fn size(&self, path: &str) -> Result<Option<u64>, StorageError> {
         let result = self
             .measure(FilesOperation::Head, async {
@@ -494,7 +435,11 @@ impl FileBackend {
         }
     }
 
-    /// Lists every stored file across local disk or the object store under the prefix.
+    /// Lists every stored file: on the local disk, the files under the root but for
+    /// those in a directory at the root whose name starts with a dot (the files being
+    /// written, the temporary files), in a directory the server may not read, or whose
+    /// name is no text; in the object store, the objects under the path prefix, by
+    /// their keys as the object store encodes them.
     pub fn list(&self) -> ObjectListing {
         match self {
             Self::Local(files) => files.list(),
@@ -504,43 +449,14 @@ impl FileBackend {
         }
     }
 
-    /// The object store multipart handle, if the backend is S3-backed.
+    /// The object store that takes uploads part by part across requests, if the backend
+    /// is one: the local disk is not.
     pub fn multipart(&self) -> Option<&S3Files> {
         match self {
             Self::Local(_) => None,
             Self::S3(files) => Some(files),
             #[cfg(feature = "test-util")]
             Self::Faulty(inner, _, _) => inner.multipart(),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{StorageError, is_storage_failure};
-    #[test]
-    fn storage_failure_excludes_not_found_and_invalid_path() {
-        for (err, expected) in [
-            (StorageError::NotFound("a/b".into()), false),
-            (StorageError::InvalidPath("../x".into()), false),
-            (StorageError::Config("bad".into()), true),
-            (StorageError::Io(std::io::Error::other("io")), true),
-            (
-                StorageError::ObjectStore(object_store::Error::NotFound {
-                    path: "a/b".into(),
-                    source: "NoSuchUpload".into(),
-                }),
-                false,
-            ),
-            (
-                StorageError::ObjectStore(object_store::Error::PermissionDenied {
-                    path: "a/b".into(),
-                    source: "AccessDenied".into(),
-                }),
-                true,
-            ),
-        ] {
-            assert_eq!(is_storage_failure(&err), expected);
         }
     }
 }

@@ -96,6 +96,7 @@ export class MemoryOrgWebhooks implements OrgWebhooks {
         url: made.url,
         description: made.description,
         events: [...made.events],
+        payloadFormat: made.payloadFormat ?? 'fvoci',
         enabled: true,
         disabledReason: null,
         failures: 0,
@@ -122,6 +123,7 @@ export class MemoryOrgWebhooks implements OrgWebhooks {
         ...(patch.url === undefined ? {} : { url: patch.url }),
         ...(patch.description === undefined ? {} : { description: patch.description }),
         ...(patch.events === undefined ? {} : { events: [...patch.events] }),
+        ...(patch.payloadFormat === undefined ? {} : { payloadFormat: patch.payloadFormat }),
         enabled,
         disabledReason: enabled
           ? null

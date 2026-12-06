@@ -59,7 +59,7 @@ pub struct RemovedObjects {
 
 /// How far a write that is given up got: whether its object may yet appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Written {
+pub(super) enum Written {
     /// The write is over, and what is there is all there will be: the record failed.
     Settled,
     /// The write failed, and the storage may have taken it all the same, its answer
@@ -403,7 +403,7 @@ impl App {
 
     /// Gives up the object being written at `path`, which will not be recorded, and
     /// dooms it.
-    async fn give_up_writing(&self, path: &str, written: Written) {
+    pub(super) async fn give_up_writing(&self, path: &str, written: Written) {
         let now = now_millis();
         let remove_at = match written {
             Written::Settled => now,

@@ -6,13 +6,27 @@
 //! before sending `CompleteMultipartUpload` (and mirrors the server-side check in
 //! `FakeS3` so tests cannot drift).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
+
+use bytes::Bytes;
 
 use crate::storage::StorageError;
 
+/// Sums byte lengths across chunk buffers without overflowing.
+pub(super) fn sum_chunk_bytes(chunks: &[Bytes]) -> u64 {
+    chunks
+        .iter()
+        .map(|chunk| u64::try_from(chunk.len()).unwrap_or(u64::MAX))
+        .sum()
+}
+
 /// Minimum byte length of every non-trailing S3 / Cloudflare R2 multipart part (5 MiB).
 pub(crate) const R2_MIN_PART_BYTES: u64 = 5 * 1024 * 1024;
+
+/// Maximum aborted multipart IDs remembered as tombstones so a late in-flight `put_part`
+/// cannot re-create a leaked tracker entry after `abort_multipart`.
+const MAX_ABORTED_TOMBSTONES: usize = 4096;
 
 /// Validates Cloudflare R2's equal non-trailing part-length invariant over ordered part
 /// sizes `part_sizes` (for parts `1..=N`).
@@ -45,20 +59,41 @@ pub fn validate_r2_part_sizes(part_sizes: &[u64]) -> Result<(), StorageError> {
     Ok(())
 }
 
+#[derive(Debug, Default)]
+struct TrackerState {
+    uploads: HashMap<String, BTreeMap<usize, u64>>,
+    aborted: HashSet<String>,
+    aborted_order: VecDeque<String>,
+}
+
 /// Per-upload tracker of uploaded part byte lengths for [`super::S3Files`].
 #[derive(Debug, Default, Clone)]
 pub(super) struct PartLengthTracker {
-    uploads: Arc<Mutex<HashMap<String, BTreeMap<usize, u64>>>>,
+    state: Arc<Mutex<TrackerState>>,
 }
 
 impl PartLengthTracker {
-    /// Records `byte_len` for 0-based `index` of `upload_id`.
-    pub(super) fn record(&self, upload_id: &str, index: usize, byte_len: u64) {
-        let mut map = self
-            .uploads
+    /// Clears any stale tombstone for a freshly created `upload_id`.
+    pub(super) fn clear_aborted(&self, upload_id: &str) {
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.entry(upload_id.to_owned())
+        state.aborted.remove(upload_id);
+    }
+
+    /// Records `byte_len` for 0-based `index` of `upload_id` unless it was already aborted.
+    pub(super) fn record(&self, upload_id: &str, index: usize, byte_len: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if state.aborted.contains(upload_id) {
+            return;
+        }
+        state
+            .uploads
+            .entry(upload_id.to_owned())
             .or_default()
             .insert(index, byte_len);
     }
@@ -72,11 +107,12 @@ impl PartLengthTracker {
         explicit_sizes: Option<&[u64]>,
     ) -> Result<(), StorageError> {
         let tracked = {
-            let mut map = self
-                .uploads
+            let mut state = self
+                .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            map.remove(upload_id)
+            state.aborted.remove(upload_id);
+            state.uploads.remove(upload_id)
         };
         if let Some(sizes) = explicit_sizes {
             validate_r2_part_sizes(sizes)?;
@@ -97,13 +133,22 @@ impl PartLengthTracker {
         Ok(())
     }
 
-    /// Drops tracked state for an aborted upload.
-    pub(super) fn remove(&self, upload_id: &str) {
-        let mut map = self
-            .uploads
+    /// Drops tracked state for an aborted upload and records a bounded tombstone so a late
+    /// in-flight `put_part` completion cannot re-create a leaked entry.
+    pub(super) fn mark_aborted(&self, upload_id: &str) {
+        let mut state = self
+            .state
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        map.remove(upload_id);
+        state.uploads.remove(upload_id);
+        if state.aborted.insert(upload_id.to_owned()) {
+            state.aborted_order.push_back(upload_id.to_owned());
+            while state.aborted_order.len() > MAX_ABORTED_TOMBSTONES {
+                if let Some(oldest) = state.aborted_order.pop_front() {
+                    state.aborted.remove(&oldest);
+                }
+            }
+        }
     }
 }
 
@@ -157,5 +202,18 @@ mod tests {
         let err = validate_r2_part_sizes(&[4 * 1024 * 1024, 4 * 1024 * 1024, 1024])
             .expect_err("non-trailing part under 5 MiB must fail");
         assert!(matches!(err, StorageError::InvalidPart(_)), "{err:?}");
+    }
+
+    #[test]
+    fn late_record_after_abort_does_not_leak_tracker_entry() {
+        let tracker = PartLengthTracker::default();
+        tracker.record("up-1", 0, 10 * 1024 * 1024);
+        tracker.mark_aborted("up-1");
+        tracker.record("up-1", 1, 10 * 1024 * 1024);
+        let state = tracker.state.lock().expect("lock");
+        assert!(
+            !state.uploads.contains_key("up-1"),
+            "aborted upload must not be re-created by a late put_part record"
+        );
     }
 }

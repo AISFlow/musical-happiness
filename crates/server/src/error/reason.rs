@@ -225,6 +225,13 @@ reasons! {
     SsoUnproven => "sso_unproven", "Provider not signed in through";
     /// The organization takes no password, and its provider stays as it is meanwhile.
     SsoEnforced => "sso_enforced", "Provider held while no password is taken";
+    /// Another claim already holds this email domain (either this organization or another
+    /// organization's verified claim).
+    DomainClaimed => "domain_claimed", "Domain already claimed";
+    /// The organization already holds as many verified or pending SSO domains as allowed.
+    DomainLimit => "domain_limit", "Too many domains";
+    /// Ownership of the email domain could not be verified by the requested method.
+    DomainVerificationFailed => "domain_verification_failed", "Domain verification failed";
     /// A personal API token was sent to a route that is not open to tokens: what is of
     /// the account, of who is on what, of what is shared, or of an administrator.
     TokenForbiddenEndpoint => "token_forbidden_endpoint", "Not open to a personal API token";

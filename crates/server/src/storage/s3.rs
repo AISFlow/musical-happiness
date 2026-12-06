@@ -414,6 +414,9 @@ impl S3Files {
                 .await
             })
             .await;
+        if let Ok(upload_id) = &result {
+            self.part_lengths.clear_aborted(upload_id);
+        }
         self.record_result(&result);
         result
     }
@@ -429,10 +432,7 @@ impl S3Files {
         index: usize,
         chunks: Vec<Bytes>,
     ) -> Result<String, StorageError> {
-        let byte_len: u64 = chunks
-            .iter()
-            .map(|c| u64::try_from(c.len()).unwrap_or(u64::MAX))
-            .sum();
+        let byte_len = r2_guard::sum_chunk_bytes(&chunks);
         let result = self
             .measure(FilesOperation::MultipartPart, async {
                 let key = self.key(path)?;
@@ -511,7 +511,7 @@ impl S3Files {
     ///
     /// Returns [`StorageError::InvalidPath`] or the object store's error.
     pub async fn abort_multipart(&self, path: &str, upload_id: &str) -> Result<(), StorageError> {
-        self.part_lengths.remove(upload_id);
+        self.part_lengths.mark_aborted(upload_id);
         let result = self
             .measure(FilesOperation::MultipartAbort, async {
                 let key = self.key(path)?;
