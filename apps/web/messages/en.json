@@ -3887,6 +3887,8 @@
   "automation_every_card": "Every card",
   "automation_add_condition": "Add a condition",
   "automation_add_action": "Add an action",
+  "automation_condition_kind": "Kind of condition",
+  "automation_action_kind": "Kind of action",
   "automation_remove_condition": "Remove condition {number}",
   "automation_remove_action": "Remove action {number}",
   "automation_action_up": "Move action {number} up",

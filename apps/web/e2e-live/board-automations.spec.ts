@@ -78,7 +78,8 @@ test('a rule made in the sheet runs on a card moved on the board, and the other 
   await sheet.getByTestId('automation-trigger-property').selectOption('status');
   await sheet.getByTestId('automation-trigger-to').selectOption(board.options.Done ?? '');
   await sheet.getByTestId('automation-action-comment').fill('Shipped, closed by the rule.');
-  await sheet.getByTestId('automation-add-action').selectOption('setProperty');
+  await sheet.getByTestId('automation-add-action-kind').selectOption('setProperty');
+  await sheet.getByTestId('automation-add-action').click();
   const then = sheet.getByRole('group', { name: 'Then 2' });
   await then.getByTestId('automation-action-property').selectOption('note');
   await then.getByTestId('automation-action-value').fill('Released');
@@ -206,8 +207,10 @@ test('on a phone every screen of the sheet fits, with 16px fields and a fingerâ€
   await sheet.getByTestId('automation-back').click();
 
   await sheet.getByTestId('automation-new').click();
-  await sheet.getByTestId('automation-add-condition').selectOption('propertyEquals');
-  await sheet.getByTestId('automation-add-action').selectOption('notifyUsers');
+  await sheet.getByTestId('automation-add-condition-kind').selectOption('propertyEquals');
+  await sheet.getByTestId('automation-add-condition').click();
+  await sheet.getByTestId('automation-add-action-kind').selectOption('notifyUsers');
+  await sheet.getByTestId('automation-add-action').click();
   expect(await measure(sheet), 'the builder').toEqual(fits);
   await expect(page.locator('body')).toHaveJSProperty('scrollWidth', 390);
   await api.dispose();

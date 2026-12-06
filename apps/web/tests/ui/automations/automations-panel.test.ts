@@ -185,16 +185,17 @@ describe('the builder', () => {
     await fireEvent.change(screen.getByTestId('automation-trigger-to'), {
       target: { value: 'done' },
     });
-    await fireEvent.change(screen.getByTestId('automation-add-condition'), {
+    await fireEvent.change(screen.getByTestId('automation-add-condition-kind'), {
       target: { value: 'isTopLevel' },
     });
+    await fireEvent.click(screen.getByTestId('automation-add-condition'));
     await fireEvent.input(screen.getByTestId('automation-action-comment'), {
       target: { value: 'Closed.' },
     });
-    await fireEvent.change(screen.getByTestId('automation-add-action'), {
+    await fireEvent.change(screen.getByTestId('automation-add-action-kind'), {
       target: { value: 'moveToColumn' },
     });
-    expect(screen.getByTestId<HTMLSelectElement>('automation-add-action').value).toBe('');
+    await fireEvent.click(screen.getByTestId('automation-add-action'));
     await fireEvent.click(screen.getByTestId('automation-save'));
     await waitFor(() => {
       expect(create).toHaveBeenCalledOnce();
@@ -211,6 +212,22 @@ describe('the builder', () => {
       timeZone: 'Asia/Seoul',
     });
     expect(await screen.findAllByTestId('automation-rule')).toHaveLength(2);
+  });
+
+  it('adds a part only when asked, whatever kind is chosen on the way', async () => {
+    shown({});
+    await fireEvent.click(await screen.findByTestId('automation-new'));
+    const kind = screen.getByTestId<HTMLSelectElement>('automation-add-condition-kind');
+    expect(kind.value).toBe('propertyEquals');
+    // As arrow keys on a closed select do: each kind passed is a change.
+    for (const passed of ['propertyEmpty', 'propertyNotEmpty', 'isChild']) {
+      await fireEvent.change(kind, { target: { value: passed } });
+    }
+    expect(screen.queryAllByRole('button', { name: /^Remove condition/ })).toHaveLength(0);
+    expect(kind.value).toBe('isChild');
+    await fireEvent.click(screen.getByTestId('automation-add-condition'));
+    expect(screen.getAllByRole('button', { name: /^Remove condition/ })).toHaveLength(1);
+    expect(screen.getByTestId<HTMLSelectElement>('automation-condition').value).toBe('isChild');
   });
 
   it('keeps the days after today as they are typed, and sends them once they are a number', async () => {

@@ -3887,6 +3887,8 @@
   "automation_every_card": "모든 카드",
   "automation_add_condition": "조건 추가",
   "automation_add_action": "동작 추가",
+  "automation_condition_kind": "조건 종류",
+  "automation_action_kind": "동작 종류",
   "automation_remove_condition": "조건 {number} 제거",
   "automation_remove_action": "동작 {number} 제거",
   "automation_action_up": "동작 {number} 위로",

@@ -25,7 +25,7 @@
   import { Input } from '$lib/ui/input/index.js';
 
   import ActionFields from './ActionFields.svelte';
-  import Choice from './Choice.svelte';
+  import AddPart from './AddPart.svelte';
   import ConditionFields from './ConditionFields.svelte';
   import { automationProblem } from './problems.ts';
   import {
@@ -35,7 +35,6 @@
     CONDITION_TYPES,
     CONDITIONS_MAX,
     conditionOf,
-    kindOf,
     NAME_MAX,
     newRule,
     ruleReady,
@@ -76,10 +75,9 @@
   let failure = $state('');
   const ready = $derived(ruleReady(draft));
 
-  const addable = (kinds: readonly string[], names: Record<string, () => string>, add: string) => [
-    { value: '', label: add },
-    ...kinds.map((kind) => ({ value: kind, label: names[kind]?.() ?? kind })),
-  ];
+  /** The kinds a part may be added as, each by its name. */
+  const kindsOf = <Kind extends string>(kinds: readonly Kind[], names: Record<Kind, () => string>) =>
+    kinds.map((kind) => ({ value: kind, label: names[kind]() }));
   const firstPerson = $derived(people[0]?.id ?? '');
 
   /** What a member of the rule the server refused is called in the editor. */
@@ -169,14 +167,12 @@
         </div>
       {/each}
       {#if draft.conditions.length < CONDITIONS_MAX}
-        <Choice
-          label={m.automation_add_condition()}
-          value=""
-          options={addable(CONDITION_TYPES, CONDITION_NAMES, m.automation_add_condition())}
+        <AddPart
+          label={m.automation_condition_kind()}
+          add={m.automation_add_condition()}
+          kinds={kindsOf(CONDITION_TYPES, CONDITION_NAMES)}
           testId="automation-add-condition"
-          onchange={(value: string) => {
-            const type = kindOf(CONDITION_TYPES, value);
-            if (!type) return;
+          onadd={(type: AutomationCondition['type']) => {
             draft.conditions.push(conditionOf(type, properties, firstPerson));
             conditionKeys.push(made++);
           }}
@@ -225,14 +221,12 @@
         </div>
       {/each}
       {#if draft.actions.length < ACTIONS_MAX}
-        <Choice
-          label={m.automation_add_action()}
-          value=""
-          options={addable(ACTION_TYPES, ACTION_NAMES, m.automation_add_action())}
+        <AddPart
+          label={m.automation_action_kind()}
+          add={m.automation_add_action()}
+          kinds={kindsOf(ACTION_TYPES, ACTION_NAMES)}
           testId="automation-add-action"
-          onchange={(value: string) => {
-            const type = kindOf(ACTION_TYPES, value);
-            if (!type) return;
+          onadd={(type: AutomationAction['type']) => {
             draft.actions.push(actionOf(type, properties, firstPerson));
             actionKeys.push(made++);
           }}
