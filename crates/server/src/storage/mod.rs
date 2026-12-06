@@ -8,6 +8,7 @@
 //! the backend and the operation, at this boundary; but the listing, which is no
 //! operation of a request's.
 
+pub mod basemap;
 #[cfg(feature = "test-util")]
 mod faults;
 mod local;
@@ -23,6 +24,7 @@ use futures_util::stream::BoxStream;
 use thiserror::Error;
 use tokio::io::AsyncRead;
 
+pub use basemap::{BasemapMeta, BasemapStore};
 #[cfg(feature = "test-util")]
 pub use faults::{Faults, FaultyOp};
 pub use local::{LocalFiles, WRITING_DIR};
@@ -510,37 +512,25 @@ mod tests {
 
     #[test]
     fn storage_failure_excludes_not_found_and_invalid_path() {
-        assert!(
-            !is_storage_failure(&StorageError::NotFound("a/b".to_owned())),
-            "NotFound is an expected miss, not a storage failure"
-        );
-        assert!(
-            !is_storage_failure(&StorageError::InvalidPath("../x".to_owned())),
-            "InvalidPath is a caller/record path bug, not a storage failure"
-        );
-        assert!(
-            is_storage_failure(&StorageError::Config("bad".to_owned())),
-            "Config error is a storage failure"
-        );
-        assert!(
-            is_storage_failure(&StorageError::Io(std::io::Error::other("io"))),
-            "I/O error is a storage failure"
-        );
+        assert!(!is_storage_failure(&StorageError::NotFound(
+            "a/b".to_owned()
+        )));
+        assert!(!is_storage_failure(&StorageError::InvalidPath(
+            "../x".to_owned()
+        )));
+        assert!(is_storage_failure(&StorageError::Config("bad".to_owned())));
+        assert!(is_storage_failure(&StorageError::Io(
+            std::io::Error::other("io")
+        )));
         let missing = object_store::Error::NotFound {
             path: "a/b".to_owned(),
             source: "NoSuchUpload".into(),
         };
-        assert!(
-            !is_storage_failure(&StorageError::ObjectStore(missing)),
-            "a missing object or upload as the object store says it is no storage failure"
-        );
+        assert!(!is_storage_failure(&StorageError::ObjectStore(missing)));
         let denied = object_store::Error::PermissionDenied {
             path: "a/b".to_owned(),
             source: "AccessDenied".into(),
         };
-        assert!(
-            is_storage_failure(&StorageError::ObjectStore(denied)),
-            "a refusal of the object store is a storage failure"
-        );
+        assert!(is_storage_failure(&StorageError::ObjectStore(denied)));
     }
 }

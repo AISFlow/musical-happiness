@@ -42,6 +42,8 @@ describe('the inline scripts of a page', () => {
     const policy = contentSecurityPolicy(["'sha256-abc='"]);
     const scripts = policy.split('; ').find((part) => part.startsWith('script-src'));
     expect(scripts).toBe("script-src 'self' 'sha256-abc='");
+    expect(policy).toContain("connect-src 'self'");
+    expect(policy).toContain("worker-src 'self' blob:");
     expect(policy).toContain("object-src 'none'");
     expect(policy).toContain("frame-ancestors 'none'");
   });

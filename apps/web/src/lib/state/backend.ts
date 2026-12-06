@@ -368,4 +368,15 @@ export interface Backend
    * backend that hears every workspace's (the one in memory) has none.
    */
   enter?(workspaceId: string): void;
+  /** Self-hosted same-origin vector basemap routing metadata (`ClientConfig`). */
+  mapBasemap?(): Promise<MapBasemapConfig>;
+}
+
+export interface MapBasemapConfig {
+  /** Normalized same-origin path prefix (e.g. `"/api/geo"`, `"/tiles"`), or `""` when disabled. */
+  basePath: string;
+  /** Whether a self-hosted vector basemap is configured and available. */
+  available: boolean;
+  /** Optional public-link credentials for shared boards and trips. */
+  shareAuth?: { containerId: string; readToken: string } | undefined;
 }

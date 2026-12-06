@@ -11159,6 +11159,18 @@ export interface components {
                 [key: string]: string;
             };
             /**
+             * @description Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
+             *     glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
+             *     `"/tiles"` behind a Cloudflare R2 route, or empty when disabled).
+             */
+            mapBasePath: string;
+            /**
+             * @description Whether a self-hosted vector basemap is configured and available at `mapBasePath`.
+             *     When false, clients stay on the offline SVG fallback without loading vector map
+             *     bundles.
+             */
+            mapBasemapAvailable: boolean;
+            /**
              * Format: int64
              * @description The largest upload the server accepts, in bytes; always more than zero (100 MiB
              *     unless the server is configured otherwise): the setting `max_file_bytes`.
@@ -13549,7 +13561,7 @@ export interface components {
             } | null;
             /** @description Display title of the view. */
             title: string;
-            /** @description Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`). */
+            /** @description Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`, `map`). */
             viewType: components["schemas"]["ViewType"];
         };
         /** @description A card to make. */
@@ -15926,6 +15938,11 @@ export interface components {
             commit: string;
             /** @description The version string of the PostgreSQL the server runs on. */
             dbVersion: string;
+            /**
+             * @description Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),
+             *     such as `"/api/geo"` or `"/tiles"`, or empty when disabled.
+             */
+            mapBasePath: string;
             /** @description The version of the server, the one the contract's `info.version` gives too. */
             version: string;
         };
@@ -18328,7 +18345,7 @@ export interface components {
          * @description Layout kind of a board view.
          * @enum {string}
          */
-        ViewType: "board" | "table" | "gallery" | "calendar" | "gantt" | "canvas";
+        ViewType: "board" | "table" | "gallery" | "calendar" | "gantt" | "canvas" | "map";
         /** @description A card an event is about. */
         WebhookCard: {
             /** @description The board it is on. */

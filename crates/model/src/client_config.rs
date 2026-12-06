@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The part of the server configuration that the web client needs.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "wire DTO exposes independent server feature flags"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ClientConfig {
@@ -45,4 +49,12 @@ pub struct ClientConfig {
     /// edited (`allow_hwp_viewer`, on unless the server is configured otherwise). Off, a
     /// client offers them as downloads only.
     pub allow_hwp_viewer: bool,
+    /// Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
+    /// glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
+    /// `"/tiles"` behind a Cloudflare R2 route, or empty when disabled).
+    pub map_base_path: String,
+    /// Whether a self-hosted vector basemap is configured and available at `mapBasePath`.
+    /// When false, clients stay on the offline SVG fallback without loading vector map
+    /// bundles.
+    pub map_basemap_available: bool,
 }

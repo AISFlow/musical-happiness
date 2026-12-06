@@ -9,25 +9,25 @@
   service of its organization (`picture`), a picture of the map can be shown
   instead; without one, or offline, the vectors are the map.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const vectorMapChunk = new LazyChunk(() => import('$lib/components/vector-map/VectorMap.svelte'));
+</script>
+
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
-  import {
-    fitView,
-    midpointOf,
-    panBy,
-    pathOf,
-    toScreen,
-    zoomAt,
-    type MapView,
-  } from '$lib/logic/trip-map.ts';
+  import { fitView, panBy, toScreen, zoomAt, type MapView } from '$lib/logic/trip-map.ts';
   import { decodePolyline, geodesicPoints } from '$lib/logic/trip-polyline.ts';
-  import { circled } from '$lib/logic/trip-timeline.ts';
+  import type { MapBasemapConfig } from '$lib/state/backend.ts';
   import type { GeoPoint, TripStop } from '$lib/state/trip-types.ts';
 
-  import { duration, km, type MapMark } from './trip-format.ts';
+  import { type MapMark } from './trip-format.ts';
+  import { tripVectorPins, tripVectorRoutes } from './trip-map-pins.ts';
+  import TripRouteSvg from './TripRouteSvg.svelte';
 
   interface Props {
     /** The stops shown, each day in order; those without a place are left out. */
@@ -41,6 +41,8 @@
     fitKey: string;
     /** A picture of the map from the organization's map service; none where the trip keeps to itself. */
     picture?: ((width: number, height: number) => Promise<Blob>) | undefined;
+    /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
+    basemap?: MapBasemapConfig | undefined;
   }
 
   interface Shot {
@@ -48,7 +50,12 @@
     url: string;
   }
 
-  let { stops, numbers, lodgings, planB, selected, onSelect, fitKey, picture }: Props = $props();
+  let { stops, numbers, lodgings, planB, selected, onSelect, fitKey, picture, basemap }: Props =
+    $props();
+
+  const canVector = $derived(Boolean(basemap?.available && basemap.basePath));
+  let preferSvg = $state(false);
+  let vectorFailed = $state(false);
 
   const box = new Room();
   const placed = $derived(
@@ -74,6 +81,10 @@
   const off = (_allowed: boolean): boolean => false;
   const none = (_allowed: boolean): Shot | undefined => undefined;
   let showPicture = $derived(off(allowed));
+  const showVector = $derived(canVector && !preferSvg && !vectorFailed && !showPicture);
+  $effect(() => {
+    if (showVector) vectorMapChunk.ensure();
+  });
   /** The last picture come, and the days (`fitKey`) it is of. */
   let shot = $derived(none(allowed));
   /** A picture is of the days it was asked for: other days shown, it is not theirs. */
@@ -99,10 +110,6 @@
     release();
   });
 
-  const at = (point: GeoPoint): { x: number; y: number } =>
-    toScreen(point, view, box.width, box.height);
-
-  /** The legs between consecutive stops of a day: the measured route, else a curve. */
   const legs = $derived(
     placed.flatMap((stop, index) => {
       const before = placed[index - 1];
@@ -112,6 +119,11 @@
       return [{ id: stop.id, line, stop }];
     }),
   );
+
+  const vectorPins = $derived(
+    showVector ? tripVectorPins(placed, numbers, lodgings, planB, selected) : [],
+  );
+  const vectorRoutes = $derived(showVector ? tripVectorRoutes(legs) : []);
 
   // Brings the pin of a stop selected (from its card) to the middle when it is off the map.
   $effect(() => {
@@ -198,145 +210,120 @@
       alt={m.trip_map_picture()}
       data-testid="trip-map-picture"
     />
+  {:else if showVector && basemap && vectorMapChunk.value}
+    {@const VectorMap = vectorMapChunk.value}
+    <VectorMap
+      {basemap}
+      pins={vectorPins}
+      routes={vectorRoutes}
+      fitKey={shownKey}
+      ariaLabel={m.trip_route_map()}
+      emptyMessage={m.trip_map_empty()}
+      pinTestIdPrefix="trip-map"
+      onSelectPin={(id: string) => {
+        if (!id.startsWith('lodging:') && !id.startsWith('planb:')) onSelect(id);
+      }}
+      onUnavailable={() => {
+        vectorFailed = true;
+      }}
+    >
+      {#snippet tools()}
+        <button
+          type="button"
+          class="map-tool map-fit"
+          data-testid="trip-map-vector-toggle"
+          onclick={() => (preferSvg = true)}
+        >
+          {m.trip_map_svg_toggle()}
+        </button>
+        {#if picture}
+          <button
+            type="button"
+            class="map-tool map-fit"
+            aria-pressed={showPicture}
+            data-testid="trip-map-picture-toggle"
+            onclick={() => (showPicture = !showPicture)}
+          >
+            {m.trip_map_picture_toggle()}
+          </button>
+        {/if}
+      {/snippet}
+    </VectorMap>
   {:else}
-    <svg
-      class="map-svg"
+    <TripRouteSvg
       width={box.width}
       height={box.height}
-      role="group"
-      aria-label={m.trip_route_map()}
+      {view}
+      {placed}
+      {numbers}
+      {lodgings}
+      {planB}
+      {legs}
+      {selected}
+      empty={everything.length === 0}
+      {onSelect}
       {onpointerdown}
       {onpointermove}
       {onpointerup}
-      onpointercancel={onpointerup}
       {onwheel}
-    >
-      {#if box.width > 0}
-        {#each legs as leg (leg.id)}
-          {@const points = leg.line.map(at)}
-          {@const middle = midpointOf(points)}
-          <path class="map-leg" d={pathOf(points)} data-mode={leg.stop.transitMode} />
-          {#if typeof leg.stop.transitMinutes === 'number' || typeof leg.stop.distanceKm === 'number'}
-            <g
-              class="map-badge"
-              transform={`translate(${middle.x.toFixed(1)} ${middle.y.toFixed(1)})`}
-              data-testid="trip-map-leg"
-            >
-              <rect x="-38" y="-10" width="76" height="20" rx="10" />
-              <text text-anchor="middle" dy="4">
-                {[
-                  typeof leg.stop.transitMinutes === 'number'
-                    ? duration(leg.stop.transitMinutes)
-                    : '',
-                  typeof leg.stop.distanceKm === 'number' ? km(leg.stop.distanceKm) : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </text>
-            </g>
-          {/if}
-        {/each}
-        {#each planB as mark (mark.id)}
-          {@const p = at(mark)}
-          <text
-            class="map-star"
-            x={p.x}
-            y={p.y}
-            text-anchor="middle"
-            dy="6"
-            data-testid="trip-map-planb"
-          >
-            ★<title>{mark.title}</title>
-          </text>
-        {/each}
-        {#each lodgings as mark (mark.id)}
-          {@const p = at(mark)}
-          <text
-            class="map-lodging"
-            x={p.x}
-            y={p.y}
-            text-anchor="middle"
-            dy="7"
-            data-testid="trip-map-lodging"
-          >
-            🏨<title>{mark.title}</title>
-          </text>
-        {/each}
-        {#each placed as stop (stop.id)}
-          {@const p = at(stop)}
-          <g
-            class="map-pin"
-            data-pin={stop.id}
-            data-selected={selected === stop.id ? '' : undefined}
-            data-testid="trip-map-pin"
-            transform={`translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`}
-            role="button"
-            tabindex="0"
-            aria-label={`${circled(numbers.get(stop.id) ?? 0)} ${stop.title}`}
-            aria-pressed={selected === stop.id}
-            onclick={() => {
-              onSelect(stop.id);
-            }}
-            onkeydown={(event: KeyboardEvent) => {
-              if (event.key === 'Enter' || event.key === ' ') {
-                event.preventDefault();
-                onSelect(stop.id);
-              }
-            }}
-          >
-            <!-- A finger's reach round the dot (44 px), drawn in nothing. -->
-            <circle class="pin-hit" r="22" />
-            <circle class="pin-dot" r={selected === stop.id ? 15 : 12} />
-            <text text-anchor="middle" dy="4">{numbers.get(stop.id) ?? ''}</text>
-          </g>
-        {/each}
-      {/if}
-    </svg>
-    {#if everything.length === 0}
-      <p class="map-empty">{m.trip_map_empty()}</p>
-    {/if}
+    />
   {/if}
-  <div class="map-tools">
-    <button
-      type="button"
-      class="map-tool"
-      aria-label={m.trip_zoom_in()}
-      onclick={() => {
-        zoom(1.5);
-      }}
-    >
-      +
-    </button>
-    <button
-      type="button"
-      class="map-tool"
-      aria-label={m.trip_zoom_out()}
-      onclick={() => {
-        zoom(1 / 1.5);
-      }}
-    >
-      −
-    </button>
-    <button
-      type="button"
-      class="map-tool map-fit"
-      data-testid="trip-map-fit"
-      onclick={() => (moved = undefined)}
-    >
-      {m.trip_fit_day()}
-    </button>
-    {#if picture}
+  {#if !(showVector && basemap && vectorMapChunk.value)}
+    <div class="map-tools">
+      <button
+        type="button"
+        class="map-tool"
+        aria-label={m.trip_zoom_in()}
+        onclick={() => {
+          zoom(1.5);
+        }}
+      >
+        +
+      </button>
+      <button
+        type="button"
+        class="map-tool"
+        aria-label={m.trip_zoom_out()}
+        onclick={() => {
+          zoom(1 / 1.5);
+        }}
+      >
+        −
+      </button>
       <button
         type="button"
         class="map-tool map-fit"
-        aria-pressed={showPicture}
-        data-testid="trip-map-picture-toggle"
-        onclick={() => (showPicture = !showPicture)}
+        data-testid="trip-map-fit"
+        onclick={() => (moved = undefined)}
       >
-        {m.trip_map_picture_toggle()}
+        {m.trip_fit_day()}
       </button>
-    {/if}
-  </div>
+      {#if canVector && !vectorFailed}
+        <button
+          type="button"
+          class="map-tool map-fit"
+          data-testid="trip-map-vector-toggle"
+          onclick={() => {
+            showPicture = false;
+            preferSvg = false;
+          }}
+        >
+          {m.trip_map_vector_toggle()}
+        </button>
+      {/if}
+      {#if picture}
+        <button
+          type="button"
+          class="map-tool map-fit"
+          aria-pressed={showPicture}
+          data-testid="trip-map-picture-toggle"
+          onclick={() => (showPicture = !showPicture)}
+        >
+          {m.trip_map_picture_toggle()}
+        </button>
+      {/if}
+    </div>
+  {/if}
   {#if pictureFailed}<p class="map-note" role="status">{m.trip_map_picture_failed()}</p>{/if}
 </div>
 
@@ -351,84 +338,19 @@
     background: color-mix(in oklab, var(--option-blue) 8%, var(--background));
     touch-action: none;
   }
-  .map-svg {
-    display: block;
-    cursor: grab;
-    user-select: none;
-  }
   .map-picture {
     width: 100%;
     height: 100%;
     object-fit: cover;
   }
-  .map-leg {
-    fill: none;
-    stroke: var(--primary);
-    stroke-width: 3;
-    stroke-linecap: round;
-    opacity: 0.75;
-  }
-  .map-leg[data-mode='walk'] {
-    stroke-dasharray: 4 6;
-  }
-  .map-leg[data-mode='flight'],
-  .map-leg[data-mode='ferry'] {
-    stroke-dasharray: 10 6;
-  }
-  .map-badge rect {
-    fill: var(--background);
-    stroke: var(--border);
-  }
-  .map-badge text {
-    fill: var(--foreground);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
-  }
-  .map-pin {
-    cursor: pointer;
-    outline: none;
-  }
-  .pin-hit {
-    fill: transparent;
-  }
-  .pin-dot {
-    fill: var(--primary);
-    stroke: var(--background);
-    stroke-width: 2;
-  }
-  .map-pin[data-selected] .pin-dot {
-    fill: var(--destructive);
-  }
-  .map-pin:focus-visible .pin-dot {
-    stroke: var(--ring);
-    stroke-width: 4;
-  }
-  .map-pin text {
-    fill: var(--primary-foreground);
-    font-size: 12px;
-    font-weight: 700;
-    pointer-events: none;
-  }
-  .map-star {
-    fill: var(--option-yellow);
-    font-size: 20px;
-  }
-  .map-lodging {
-    font-size: 18px;
-  }
-  .map-empty,
   .map-note {
     position: absolute;
     inset-inline: 0;
-    top: 40%;
+    bottom: 3.5rem;
     padding: 0 1rem;
     text-align: center;
     font-size: var(--text-sm);
     color: var(--muted-foreground);
-  }
-  .map-note {
-    top: auto;
-    bottom: 3.5rem;
   }
   .map-tools {
     position: absolute;

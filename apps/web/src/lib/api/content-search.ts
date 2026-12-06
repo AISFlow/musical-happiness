@@ -3,11 +3,30 @@
  * search of the bodies of cards and pages (`searchWorkspaceContent`), which
  * is there where those settings say so.
  */
+import type { MapBasemapConfig } from '../state/backend.ts';
 import type { ContentSearch, SearchAsk, SearchHit } from '../state/content-search.ts';
 
 import type { Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
+
+/** Derives same-origin vector basemap config from server `ClientConfig`. */
+export function mapBasemapOf(
+  appBasePath: string,
+  config: Schemas['ClientConfig'],
+  shareAuth?: MapBasemapConfig['shareAuth'],
+): MapBasemapConfig {
+  const basePath = config.mapBasePath
+    ? config.mapBasePath === '/api/geo'
+      ? `${appBasePath}${config.mapBasePath}`
+      : config.mapBasePath
+    : '';
+  return {
+    basePath,
+    available: config.mapBasemapAvailable && basePath.length > 0,
+    ...(shareAuth ? { shareAuth } : {}),
+  };
+}
 
 export class ClientConfig {
   readonly #http: Http;

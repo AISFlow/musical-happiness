@@ -3,6 +3,7 @@
   import Calendar from '$lib/features/views/calendar/Calendar.svelte';
   import Gantt from '$lib/features/views/gantt/Gantt.svelte';
   import CanvasView from '$lib/features/canvas/CanvasView.svelte';
+  import BoardMapView from '$lib/features/views/map/BoardMapView.svelte';
   import Table from '$lib/features/views/table/Table.svelte';
   import Kanban from '$lib/features/views/kanban/Kanban.svelte';
   import Gallery from '$lib/features/views/gallery/Gallery.svelte';
@@ -48,6 +49,7 @@
       board: Kanban,
       gallery: Gallery,
       canvas: CanvasView,
+      map: BoardMapView,
     }[kind],
   );
 </script>

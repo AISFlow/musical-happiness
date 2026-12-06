@@ -12,6 +12,8 @@ CloudFront와 Cloudflare의 수치, 정책 이름은 2026-11-10에 각 벤더 �
 | `/static/*`, 그 밖의 파일 | `Cache-Control: no-cache`, `ETag`, `Last-Modified` | 저장하더라도 매번 오리진에 재검증한다. | 위와 같고, 조건부 요청 헤더(`If-None-Match`, `If-Modified-Since`). |
 | `/api/v1/*` | `Cache-Control: no-store` | 캐시하지 않는다. | 메서드 `GET`, `HEAD`, `OPTIONS`, `PUT`, `POST`, `PATCH`, `DELETE`. 뷰어 헤더 전부(최소 `Cookie`, `Origin`, `X-Requested-With`, `Content-Type`, 그리고 브라우저가 아닌 클라이언트가 쓰는 `Authorization`). 쿼리 문자열 전부(공유 보드의 `readToken` 포함). 쿠키 `__Host-fvoci_session`(HTTP로 서비스하면 `fvoci_session`). 응답의 `Set-Cookie`와 `Retry-After`를 그대로 돌려준다. |
 | `/api/v1/w/{workspace}/containers/{container}/files/{file}`, `/api/v1/shared/{container}/files/{file}` | `Cache-Control: private, no-cache`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; frame-ancestors 'none'`, `Range` 지원 | 캐시하지 않는다. | 위와 같고 `Range`, `If-Range`. |
+| `/api/geo/*` | `Accept-Ranges: bytes`, `ETag`, `X-Content-Type-Options: nosniff`, `Cache-Control: private, max-age=3600`(`map_tiles_public=true`이면 `public, max-age=86400`). `.pmtiles`는 `<= 4 MiB` 범위만 `206 Partial Content` | `map_tiles_public=true`일 때만 오리진 헤더에 따라 캐시 가능. 기본(`private`)은 캐시하지 않는다. | 메서드 `GET`, `HEAD`. 헤더 `Range`, `If-None-Match`, `If-Match`, 쿠키·쿼리(`share`, `readToken`). |
+| `/tiles/*` (Cloudflare → 전용 `fvoci-maps` R2 버킷, 선택) | `fvoci-server` 오리진 대신 Cloudflare 엣지가 전용 `fvoci-maps` R2 버킷에서 직접 `206 Partial Content` 응답(`FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none`) | 엣지 바이트 범위 캐시(`Cache-Control: public, max-age=86400`). OCI 오리진 트래픽 0. | 오리진 전달 없음(동일 출처에서 R2 직접 서빙, `connect-src 'self'`). |
 | `/ws` | WebSocket(`101 Switching Protocols`) | 캐시하지 않는다. | 메서드 `GET`. 헤더 `Upgrade`, `Connection`, `Sec-WebSocket-*`, 그리고 `Origin`과 `Cookie`. 인증은 핸드셰이크에서 세션 쿠키로 하고, `Origin`이 서버 자신의 것(`server_url`)이나 `allowed_origins`가 아니면 403으로 거절한다. CDN이 `Origin`을 고쳐 쓰거나 쿠키를 떼면 실시간 갱신이 되지 않는다. |
 | 그 밖의 모든 경로 | 웹 앱의 `index.html`, 상태 200, `Cache-Control: no-cache`. `/problems`와 그 아래는 오류의 종류를 설명하는 글(`text/plain`, `Cache-Control: public, max-age=3600`)이다 | 캐시하지 않거나 매번 재검증한다. `/problems`는 캐시해도 된다. | 메서드 `GET`, `HEAD`. 그 외에는 필요 없다. |
 
@@ -189,8 +191,9 @@ Cloudflare의 기본 동작([출처](https://developers.cloudflare.com/cache/con
 
 | 규칙 | 식(expression) | 설정 |
 | --- | --- | --- |
-| API와 WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** |
+| API와 WebSocket 우회 | `starts_with(http.request.uri.path, "/api/") or http.request.uri.path eq "/ws"` | Cache eligibility: **Bypass cache** (단, `map_tiles_public=true`로 `/api/geo/*`를 캐시하려면 `/api/geo/`에 별도 Eligible 규칙을 앞세운다) |
 | 정적 파일 | `starts_with(http.request.uri.path, "/static/")` | Cache eligibility: **Eligible for cache**. Edge TTL: **Use cache-control header if present, bypass cache if not**. Browser TTL: **Respect origin** |
+| 벡터 지도 타일(`/tiles/*`, R2 직접 서빙 시) | `starts_with(http.request.uri.path, "/tiles/")` | Cloudflare Worker/R2 바인딩으로 전용 **`fvoci-maps`** R2 버킷(`planet.pmtiles`, `fonts/`, `sprites/`)을 동일 출처 서빙. Cache eligibility: **Eligible for cache**, `Range` 바이트 캐시 유지. `FVOCI_MAP_BASE_PATH=/tiles`, `FVOCI_MAP_TILES_STORAGE=none` |
 
 - Edge TTL과 Browser TTL을 "Ignore cache-control header and use this TTL"이나 override로 두지 않는다. 그러면 `no-cache`인 파일이 오래 남는다.
 - 모든 경로를 "Eligible for cache"로 만드는 규칙을 추가하려면 우회 규칙이 `/api/*`와 `/ws`에 계속 적용되는지 확인한다.

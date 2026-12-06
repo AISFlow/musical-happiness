@@ -53,6 +53,7 @@ import type {
   DownloadedFile,
   DownloadOptions,
   ImportOptions,
+  MapBasemapConfig,
   PersonalPrivacy,
   PublicLink,
   PublicLinkChange,
@@ -70,7 +71,7 @@ import { KeptSnapshots, readBoardSnapshot } from './board-snapshot.ts';
 import { ServerBlocks } from './block-requests.ts';
 import { ServerBulk } from './bulk-requests.ts';
 import { ServerContainers } from './container-requests.ts';
-import { ClientConfig, ServerContentSearch } from './content-search.ts';
+import { ClientConfig, mapBasemapOf, ServerContentSearch } from './content-search.ts';
 import { settingsChangeOf, settingsOf, userOf, type Schemas } from './convert.ts';
 import { Http } from './http.ts';
 import { LiveChanges } from './live.ts';
@@ -79,6 +80,7 @@ import { ServerSidebar } from './sidebar-requests.ts';
 import { ServerTransfers } from './upload-slot.ts';
 
 export class ServerBackend extends ServerRequests implements Backend, Account {
+  readonly #basePath: string;
   readonly #http: Http;
   readonly #turns = new BlockTurns();
   readonly #live: LiveChanges;
@@ -96,6 +98,7 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
 
   constructor(basePath: string, http = new Http(basePath)) {
     super(http);
+    this.#basePath = basePath;
     this.#http = http;
     this.#config = new ClientConfig(http);
     this.search = new ServerContentSearch(http, this.#config);
@@ -261,6 +264,10 @@ export class ServerBackend extends ServerRequests implements Backend, Account {
   /** Whether Hangul documents are opened (`allowHwpViewer`). */
   async allowsHwpViewer(): Promise<boolean> {
     return (await this.#config.read()).allowHwpViewer;
+  }
+  /** Self-hosted same-origin vector basemap routing metadata (`ClientConfig`). */
+  async mapBasemap(): Promise<MapBasemapConfig> {
+    return mapBasemapOf(this.#basePath, await this.#config.read());
   }
   myPermissions(containerId: string): Promise<ContainerPermissions> {
     return this.#containers.myPermissions(containerId);

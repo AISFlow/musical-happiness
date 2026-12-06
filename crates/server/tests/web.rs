@@ -291,8 +291,8 @@ async fn index_gets_the_base_url_and_must_be_revalidated() {
 fn strict_policy(script_src: &str) -> String {
     format!(
         "default-src 'self'; {script_src}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; \
-         base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+         img-src 'self' blob:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; \
+         object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     )
 }
 

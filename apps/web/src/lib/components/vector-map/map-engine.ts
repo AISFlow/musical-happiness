@@ -1,0 +1,183 @@
+/**
+ * Lazy loader and deterministic WebGL lifecycle adapter for MapLibre GL + PMTiles.
+ *
+ * `maplibre-gl`, its CSS, its same-origin Web Worker URL, and `pmtiles` are imported
+ * exclusively via dynamic `import()` inside `loadMapEngine()`, guaranteeing `+0 B`
+ * impact on every non-map entry chunk.
+ */
+import type * as maplibregl from 'maplibre-gl';
+import type * as pmtilesModule from 'pmtiles';
+
+import {
+  buildBasemapUrls,
+  buildVectorMapStyle,
+  createSameOriginTransformRequest,
+} from './map-style.ts';
+import type { MapTheme, VectorBasemapConfig, VectorMapPin, VectorMapRoute } from './types.ts';
+
+export interface LoadedMapEngine {
+  maplibregl: typeof maplibregl;
+  pmtiles: typeof pmtilesModule;
+}
+
+let enginePromise: Promise<LoadedMapEngine> | undefined;
+let protocolInstance: pmtilesModule.Protocol | undefined;
+
+/** Checks whether the current browser context can create a WebGL rendering context. */
+export function supportsWebGL(): boolean {
+  if (typeof document === 'undefined') return false;
+  try {
+    const canvas = document.createElement('canvas');
+    const gl =
+      canvas.getContext('webgl2') ??
+      canvas.getContext('webgl') ??
+      canvas.getContext('experimental-webgl');
+    if (!gl) return false;
+    const ext = (gl as WebGLRenderingContext).getExtension('WEBGL_lose_context');
+    ext?.loseContext();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Dynamically loads MapLibre GL, its CSS, its same-origin worker script, and PMTiles
+ * on demand, registering the `pmtiles://` protocol once globally.
+ */
+export async function loadMapEngine(): Promise<LoadedMapEngine> {
+  if (!enginePromise) {
+    enginePromise = (async () => {
+      const [mlMod, workerMod, pmMod] = await Promise.all([
+        import('maplibre-gl'),
+        import('maplibre-gl/dist/maplibre-gl-worker.mjs?url'),
+        import('pmtiles'),
+        import('maplibre-gl/dist/maplibre-gl.css'),
+      ]);
+      const ml = mlMod;
+      if (typeof workerMod.default === 'string' && workerMod.default.length > 0) {
+        ml.setWorkerUrl(workerMod.default);
+      }
+      if (!protocolInstance) {
+        protocolInstance = new pmMod.Protocol({ metadata: false });
+        ml.addProtocol('pmtiles', protocolInstance.tile);
+      }
+      return { maplibregl: ml, pmtiles: pmMod };
+    })();
+    enginePromise.catch(() => {
+      enginePromise = undefined;
+    });
+  }
+  return enginePromise;
+}
+
+/** Ensures a `FetchSource` with `credentials: 'same-origin'` is registered for `archiveHttpUrl`. */
+export function registerArchiveSource(engine: LoadedMapEngine, archiveHttpUrl: string): void {
+  if (!protocolInstance) return;
+  if (!protocolInstance.get(archiveHttpUrl)) {
+    const source = new engine.pmtiles.FetchSource(archiveHttpUrl, new Headers(), 'same-origin');
+    protocolInstance.add(new engine.pmtiles.PMTiles(source));
+  }
+}
+
+/** Converts `VectorMapRoute[]` into a GeoJSON FeatureCollection for the `fvoci-routes` source. */
+export function routesToGeoJson(
+  routes: readonly VectorMapRoute[],
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  return {
+    type: 'FeatureCollection',
+    features: routes
+      .filter((route) => route.points.length >= 2)
+      .map((route) => ({
+        type: 'Feature' as const,
+        properties: {
+          id: route.id,
+          dashed: Boolean(route.dashed),
+          label: route.label ?? '',
+        },
+        geometry: {
+          type: 'LineString' as const,
+          coordinates: route.points.map((point) => [point.lng, point.lat]),
+        },
+      })),
+  };
+}
+
+/** Computes initial center/zoom or bounds covering all pins and route vertices. */
+export function computeBounds(
+  pins: readonly VectorMapPin[],
+  routes: readonly VectorMapRoute[],
+): [[number, number], [number, number]] | undefined {
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+
+  const include = (lat: number, lng: number): void => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (lng < minLng) minLng = lng;
+    if (lng > maxLng) maxLng = lng;
+    if (lat < minLat) minLat = lat;
+    if (lat > maxLat) maxLat = lat;
+  };
+
+  for (const pin of pins) include(pin.lat, pin.lng);
+  for (const route of routes) {
+    for (const pt of route.points) include(pt.lat, pt.lng);
+  }
+  if (!Number.isFinite(minLng)) return undefined;
+  return [
+    [minLng, minLat],
+    [maxLng, maxLat],
+  ];
+}
+
+export interface CreateMapInstanceOptions {
+  engine: LoadedMapEngine;
+  container: HTMLElement;
+  origin: string;
+  basemap: VectorBasemapConfig;
+  theme: MapTheme;
+  initialCenter: [number, number];
+  initialZoom: number;
+  pitch3d: boolean;
+}
+
+/** Creates a MapLibre GL `Map` instance locked strictly to same-origin basemap assets. */
+export function createMapInstance(options: CreateMapInstanceOptions): maplibregl.Map {
+  const urls = buildBasemapUrls({
+    origin: options.origin,
+    basePath: options.basemap.basePath,
+    theme: options.theme,
+    shareAuth: options.basemap.shareAuth,
+  });
+  registerArchiveSource(options.engine, urls.archiveHttpUrl);
+
+  const style = buildVectorMapStyle({
+    origin: options.origin,
+    basePath: options.basemap.basePath,
+    theme: options.theme,
+    shareAuth: options.basemap.shareAuth,
+  });
+
+  return new options.engine.maplibregl.Map({
+    container: options.container,
+    style,
+    center: options.initialCenter,
+    zoom: options.initialZoom,
+    pitch: options.pitch3d ? 45 : 0,
+    attributionControl: false,
+    validateStyle: true,
+    transformRequest: createSameOriginTransformRequest(
+      options.origin,
+      options.basemap.basePath,
+      options.basemap.shareAuth,
+    ),
+  });
+}
+
+/** Resets cached engine loader state (for deterministic unit tests only). */
+export function resetMapEngineForTests(): void {
+  enginePromise = undefined;
+  protocolInstance = undefined;
+}

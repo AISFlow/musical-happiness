@@ -3431,6 +3431,14 @@
             },
             "type": "object"
           },
+          "mapBasePath": {
+            "description": "Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF\nglyphs, sprites) are served (`map_base_path`, default `\"/api/geo\"`, switchable to\n`\"/tiles\"` behind a Cloudflare R2 route, or empty when disabled).",
+            "type": "string"
+          },
+          "mapBasemapAvailable": {
+            "description": "Whether a self-hosted vector basemap is configured and available at `mapBasePath`.\nWhen false, clients stay on the offline SVG fallback without loading vector map\nbundles.",
+            "type": "boolean"
+          },
           "maxFileBytes": {
             "description": "The largest upload the server accepts, in bytes; always more than zero (100 MiB\nunless the server is configured otherwise): the setting `max_file_bytes`.",
             "format": "int64",
@@ -3482,6 +3490,8 @@
           "allowHwpViewer",
           "allowPublicLinks",
           "featureFlags",
+          "mapBasePath",
+          "mapBasemapAvailable",
           "maxFileBytes",
           "maxImportBytes",
           "nameDisplay",
@@ -8039,7 +8049,7 @@
           },
           "viewType": {
             "$ref": "#/components/schemas/ViewType",
-            "description": "Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`)."
+            "description": "Layout kind (`board`, `table`, `gallery`, `calendar`, `gantt`, `canvas`, `map`)."
           }
         },
         "required": [
@@ -13315,6 +13325,10 @@
             "description": "The version string of the PostgreSQL the server runs on.",
             "type": "string"
           },
+          "mapBasePath": {
+            "description": "Same-origin path prefix for self-hosted vector basemap assets (`map_base_path`),\nsuch as `\"/api/geo\"` or `\"/tiles\"`, or empty when disabled.",
+            "type": "string"
+          },
           "version": {
             "description": "The version of the server, the one the contract's `info.version` gives too.",
             "type": "string"
@@ -13324,7 +13338,8 @@
           "version",
           "commit",
           "buildDate",
-          "dbVersion"
+          "dbVersion",
+          "mapBasePath"
         ],
         "type": "object"
       },
@@ -18542,7 +18557,8 @@
           "gallery",
           "calendar",
           "gantt",
-          "canvas"
+          "canvas",
+          "map"
         ],
         "type": "string"
       },

@@ -30,6 +30,8 @@ export function kindName(viewType: ViewType): string {
       return m.board_view_kind_gantt();
     case 'canvas':
       return m.board_view_kind_canvas();
+    case 'map':
+      return m.board_view_kind_map();
     default:
       return m.board_view_kind_board();
   }

@@ -17,6 +17,7 @@
   const galleryChunk = new LazyChunk(() => import('$lib/features/views/gallery/Gallery.svelte'));
   const ganttChunk = new LazyChunk(() => import('$lib/features/views/gantt/Gantt.svelte'));
   const canvasChunk = new LazyChunk(() => import('$lib/features/canvas/CanvasView.svelte'));
+  const mapChunk = new LazyChunk(() => import('$lib/features/views/map/BoardMapView.svelte'));
   const calendarChunk = new LazyChunk(() => import('$lib/features/views/calendar/Calendar.svelte'));
   const managedContainerChunk = new LazyChunk(() => import('./ManagedContainer.svelte'));
   const boardCardDialogChunk = new LazyChunk(() => import('./BoardCardDialog.svelte'));
@@ -362,6 +363,20 @@
           {#snippet children(Canvas)}
             {#key shownView.id}
               <Canvas board={shownBoard} view={shownView} {cards} onOpenCard={openCard} />
+            {/key}
+          {/snippet}
+        </LazyView>
+      {:else if view.fields.viewType === 'map'}
+        <LazyView chunk={mapChunk}>
+          {#snippet children(BoardMapView)}
+            {#key shownView.id}
+              <BoardMapView
+                board={shownBoard}
+                view={shownView}
+                {cards}
+                {cardHref}
+                onOpenCard={openCard}
+              />
             {/key}
           {/snippet}
         </LazyView>
