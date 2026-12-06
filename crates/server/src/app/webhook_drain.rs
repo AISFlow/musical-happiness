@@ -8,7 +8,9 @@
 //! slow post: up to [`POSTS_A_RUN`] posts, before the next run takes over. The claim is
 //! fair: no more than [`POSTS_PER_ENDPOINT`] posts are under way to one endpoint, nor
 //! [`POSTS_PER_ORG`] to one organization's. An endpoint that answers slowly, but in
-//! time, is never counted as failing; it holds up its organization's deliveries alone.
+//! time, is never counted as failing; it holds up no more than its organization's
+//! posts, unless the endpoints of so many organizations are that slow at once that their
+//! posts take every place: then the others wait for one to end.
 //!
 //! A delivery that fails is tried again after a wait that doubles from
 //! [`FIRST_RETRY_MILLIS`] up to [`LONGEST_RETRY_MILLIS`], less up to a fifth of it at
@@ -230,6 +232,10 @@ async fn work_off(app: &App, stop: &CancellationToken) -> Result<JobOutcome, App
             outcome = JobOutcome::Failed;
         }
     }
+    // Lost meanwhile, the lock took with it the posts under way and the claims to come.
+    if !app.holds_server_lock() {
+        outcome = JobOutcome::Failed;
+    }
     match unclaimed {
         Some(error) => Err(error.into()),
         None => Ok(outcome),
@@ -258,8 +264,9 @@ async fn beside<T, P: Future>(
 /// for the first. The server does it by itself while it serves; this is for its tests.
 ///
 /// Every call is counted as a run of the job `post_webhooks`: failed if this process
-/// does not hold the lock of the server, if the deliveries could not be read or
-/// written, or if one could not be settled. Returns whether it did all its work.
+/// does not hold the lock of the server, or loses it during the run, if the deliveries
+/// could not be read or written, or if one could not be settled. Returns whether it did
+/// all its work.
 pub async fn tend(app: &App) -> bool {
     tend_until(app, &CancellationToken::new()).await == JobOutcome::Done
 }

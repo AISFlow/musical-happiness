@@ -13,13 +13,13 @@
 //! nothing crosses from one organization to another.
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerVisibility, DuplicateAs, OrgRole, TEMPLATE_FIELD,
-    WebhookDeliveryError, WebhookEventType, WebhookPayload, new_id,
+    Block, BlockPatch, BlockPatchBatch, BlockType, Container, ContainerVisibility, DuplicateAs,
+    OrgRole, TEMPLATE_FIELD, WebhookDeliveryError, WebhookEventType, WebhookPayload, new_id,
 };
 use fvoci_store::{
     Attempt, ClaimLimits, ClaimedDelivery, CopyChanges, CopyTitles, DeliveryLimits, EndpointChange,
-    EndpointMade, Erasing, ErasureEnd, ErasureStart, NewEndpointRow, Redelivery, Settled, Store,
-    StoreError,
+    EndpointMade, Erasing, ErasureEnd, ErasureStart, MemberRemoval, NewEndpointRow, Redelivery,
+    Settled, Store, StoreError,
 };
 
 use crate::common::{self, TestStore};
@@ -27,7 +27,7 @@ use crate::common::{self, TestStore};
 const T0: i64 = 1_800_000_000_000;
 
 /// An administrator of the test's organization.
-async fn admin(test: &TestStore, username: &str) -> String {
+pub(crate) async fn admin(test: &TestStore, username: &str) -> String {
     let user_id = common::user(test, username).await;
     test.execute_unchecked(&format!(
         "UPDATE organization_members SET role = '{}' WHERE user_id = '{user_id}'",
@@ -39,7 +39,7 @@ async fn admin(test: &TestStore, username: &str) -> String {
 }
 
 /// Registers an endpoint of `store`'s organization hearing of `events`.
-async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> String {
+pub(crate) async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> String {
     let id = new_id();
     let made = store
         .create_webhook_endpoint(
@@ -59,7 +59,8 @@ async fn endpoint(store: &Store, actor: &str, events: &[WebhookEventType]) -> St
     id
 }
 
-async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
+/// A board of `workspace_id`, open to who works in it, made by `actor`.
+pub(crate) async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
     common::works_in(store, workspace_id, actor).await;
     let mut board = Container {
         id: new_id(),
@@ -75,7 +76,8 @@ async fn board(store: &Store, workspace_id: &str, actor: &str) -> String {
     board.id
 }
 
-fn card(board_id: &str, title: &str) -> Block {
+/// A card of `board_id` titled `title`, to store.
+pub(crate) fn card(board_id: &str, title: &str) -> Block {
     Block {
         id: new_id(),
         container_id: board_id.to_owned(),
@@ -85,7 +87,8 @@ fn card(board_id: &str, title: &str) -> Block {
     }
 }
 
-async fn rows(store: &Store) -> i64 {
+/// How many deliveries there are, of every organization.
+pub(crate) async fn rows(store: &Store) -> i64 {
     store
         .system()
         .count_rows("webhook_deliveries")
@@ -176,7 +179,52 @@ struct Gate {
 }
 
 impl Gate {
+    /// Holds every statement that writes `event` to the outbox at its end, with what it
+    /// holds.
     async fn close(test: &TestStore, event: &str) -> Self {
+        Self::with_seam(test, |key| {
+            format!(
+                "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NULL; END $$; \
+                 CREATE TRIGGER hold_outbox AFTER {event} ON webhook_deliveries \
+                 FOR EACH STATEMENT EXECUTE FUNCTION hold_outbox()"
+            )
+        })
+        .await
+    }
+
+    /// Holds the statement that writes a row of the card `card_id` to the outbox before
+    /// the row is written, with what the statement holds by then.
+    async fn before_the_row_of(test: &TestStore, card_id: &str) -> Self {
+        Self::with_seam(test, |key| {
+            format!(
+                "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NEW; END $$; \
+                 CREATE TRIGGER hold_outbox BEFORE INSERT ON webhook_deliveries \
+                 FOR EACH ROW WHEN (NEW.card_id = '{card_id}'::uuid) \
+                 EXECUTE FUNCTION hold_outbox()"
+            )
+        })
+        .await
+    }
+
+    /// Holds the statement that notes a change again under the endpoint `endpoint_id`
+    /// once it holds the row, before the row is written, with what it holds by then.
+    async fn before_the_change_under(test: &TestStore, endpoint_id: &str) -> Self {
+        Self::with_seam(test, |key| {
+            format!(
+                "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+                 BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NEW; END $$; \
+                 CREATE TRIGGER hold_outbox BEFORE UPDATE ON webhook_deliveries \
+                 FOR EACH ROW WHEN (OLD.endpoint_id = '{endpoint_id}'::uuid) \
+                 EXECUTE FUNCTION hold_outbox()"
+            )
+        })
+        .await
+    }
+
+    /// A gate the test holds, and the seam `seam` makes of its key.
+    async fn with_seam(test: &TestStore, seam: impl FnOnce(i64) -> String) -> Self {
         let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
         let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
             .fetch_one(&mut conn)
@@ -187,13 +235,7 @@ impl Gate {
             .execute(&mut conn)
             .await
             .expect("the test closes the gate");
-        let seam = format!(
-            "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
-             BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NULL; END $$; \
-             CREATE TRIGGER hold_outbox AFTER {event} ON webhook_deliveries \
-             FOR EACH STATEMENT EXECUTE FUNCTION hold_outbox()"
-        );
-        sqlx::raw_sql(sqlx::AssertSqlSafe(seam))
+        sqlx::raw_sql(sqlx::AssertSqlSafe(seam(key)))
             .execute(&mut conn)
             .await
             .expect("the test-only seam is installed");
@@ -204,23 +246,24 @@ impl Gate {
     /// the gate holds, and those that wait for them.
     async fn wait_for_waiting(&mut self, count: i64) {
         let waiting = async {
-            loop {
-                let waiting: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a \
-                     ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()",
-                )
-                .fetch_one(&mut self.conn)
-                .await
-                .expect("the waiting can be observed");
-                if waiting >= count {
-                    break;
-                }
+            while self.waiting().await < count {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         };
         tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
             .await
             .expect("the writes wait");
+    }
+
+    /// How many connections to the test's database wait for a lock now.
+    async fn waiting(&mut self) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a \
+             ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()",
+        )
+        .fetch_one(&mut self.conn)
+        .await
+        .expect("the waiting can be observed")
     }
 
     /// Lets the statements held go on.
@@ -1221,9 +1264,9 @@ async fn a_delivery_asked_for_again_is_parked_when_its_endpoint_turns_off() {
     assert_eq!(due_at_no_time(&test).await, ["1"], "parked");
 }
 
-/// A change noted while its endpoint is turned off, which the turning off does not
-/// see yet, is posted at no time: the upkeep parks it, and the retention takes it as it
-/// takes the rows the turning off parked.
+/// A change noted as its endpoint is turned off is not left due: the turning off waits
+/// for the write, which holds the endpoint, and parks the row it noted with the rest;
+/// the retention takes it as it takes them.
 #[tokio::test]
 async fn a_change_noted_as_its_endpoint_turns_off_goes_with_the_retention() {
     let test = common::setup().await;
@@ -1235,12 +1278,17 @@ async fn a_change_noted_as_its_endpoint_turns_off_goes_with_the_retention() {
     let writing =
         tokio::spawn(async move { store.insert_block(&mut card(&board, "c"), &actor).await });
     gate.wait_for_waiting(1).await;
-    let off = turn(&test, &endpoint_id, Turned::Off, &alice);
-    tokio::time::timeout(std::time::Duration::from_secs(10), off)
-        .await
-        .expect("the endpoint turns off beside the write");
+    let (store, actor) = (test.store.clone(), alice.clone());
+    let off = tokio::spawn(async move { turn(&store, &endpoint_id, Turned::Off, &actor).await });
+    gate.wait_for_waiting(2).await;
     gate.open().await;
     writing.await.expect("ends").expect("stored");
+    off.await.expect("turned off");
+    assert_eq!(
+        due_at_no_time(&test).await,
+        ["1"],
+        "parked by the turning off"
+    );
     assert!(claim(&test, T0 * 2).await.is_empty(), "posted at no time");
     let purged = test.system().purge_webhook_deliveries(T0 * 2).await;
     assert_eq!((purged.expect("purged"), rows(&test).await), (1, 0));
@@ -1495,4 +1543,166 @@ async fn a_delivery_asked_for_again_and_parked_takes_no_place_of_those_asked_aga
         Redelivery::Queued,
         "the parked one is not counted"
     );
+}
+
+/// A batch that meets a change still owed of one card and notes another's, as the
+/// endpoint they go to is deleted: the two wait for each other, and neither fails. The
+/// batch holds the endpoint before the change it meets, as the deletion does.
+#[tokio::test]
+async fn a_batch_and_a_deletion_of_its_endpoint_wait_for_each_other() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards = vec![card(&board_id, "a"), card(&board_id, "b")];
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    let again = |title: &str| BlockPatch {
+        title: Some(format!("{title} again")),
+        ..BlockPatch::default()
+    };
+    test.patch_block(&cards[0].id, &again("a"), &alice)
+        .await
+        .expect("a change of a is owed");
+    let batch = BlockPatchBatch {
+        block_ids: vec![cards[0].id.clone(), cards[1].id.clone()],
+        block_patches: vec![again("a once more"), again("b")],
+    };
+
+    let mut gate = Gate::before_the_row_of(&test, &cards[1].id).await;
+    let (store, user) = (test.store.clone(), alice.clone());
+    let patching = tokio::spawn(async move { store.patch_blocks(&batch, &user).await });
+    gate.wait_for_waiting(1).await;
+    let (store, user) = (test.store.clone(), alice.clone());
+    let deleting =
+        tokio::spawn(async move { store.delete_webhook_endpoint(&endpoint_id, &user).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let patched = patching.await.expect("ends");
+    let deleted = deleting.await.expect("ends");
+    assert!(
+        matches!((&patched, &deleted), (Ok(()), Ok(true))),
+        "{patched:?} {deleted:?}"
+    );
+    assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
+}
+
+/// A member an administrator takes out of the organization left by that
+/// administrator's hand.
+#[tokio::test]
+async fn a_member_taken_out_left_by_the_hand_of_the_administrator() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    endpoint(&test, &alice, &[WebhookEventType::MemberLeft]).await;
+    let bob = common::user(&test, "bob").await;
+    let removed = test
+        .remove_org_member(&bob, &alice)
+        .await
+        .expect("taken out");
+    assert!(matches!(removed, MemberRemoval::Removed(_)), "{removed:?}");
+    let actors = test.texts_unchecked(
+        "SELECT coalesce(actor_id::text, 'nobody') FROM webhook_deliveries \
+         WHERE event_type = 'member.left'",
+    );
+    assert_eq!(actors.await.expect("read"), [alice.as_str()]);
+}
+
+/// An account erased while a write notes again a change it made, under endpoints it
+/// registered and others, waits for the write, and the write for nothing the erasure
+/// holds: both hold the endpoints before the rows, in one order.
+#[tokio::test]
+async fn an_account_erased_while_a_change_it_made_is_noted_again_waits_its_turn() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let instance = format!("UPDATE users SET is_admin = true WHERE id = '{alice}'");
+    test.execute_unchecked(&instance).await.expect("set");
+    let first = endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let carol = admin(&test, "carol").await;
+    let second = endpoint(&test, &carol, &[WebhookEventType::CardUpdated]).await;
+    assert!(first < second, "held in this order");
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut one = card(&board_id, "c");
+    test.insert_block(&mut one, &alice).await.expect("stored");
+    let titled = |title: &str| BlockPatch {
+        title: Some(title.to_owned()),
+        ..BlockPatch::default()
+    };
+    test.patch_block(&one.id, &titled("by carol"), &carol)
+        .await
+        .expect("a change of carol's is owed to both");
+    let begun = test.begin_account_erasure(&carol, T0, Erasing::AtOnce);
+    assert!(matches!(
+        begun.await.expect("begun"),
+        ErasureStart::Begun(_)
+    ));
+    crate::account_erasure::erase_from_organizations(&test, &carol, Erasing::AtOnce).await;
+
+    let mut gate = Gate::before_the_change_under(&test, &first).await;
+    let (store, user, card_id) = (test.store.clone(), alice.clone(), one.id.clone());
+    let patching = tokio::spawn(async move {
+        store
+            .patch_block(&card_id, &titled("by alice"), &user)
+            .await
+    });
+    gate.wait_for_waiting(1).await;
+    let (store, user) = (test.store.clone(), carol.clone());
+    let erasing = tokio::spawn(async move { store.finish_account_erasure(&user, T0).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let patched = patching.await.expect("ends");
+    let erased = erasing.await.expect("ends");
+    assert!(
+        matches!((&patched, &erased), (Ok(_), Ok(ErasureEnd::Erased))),
+        "{patched:?} {erased:?}"
+    );
+    let actors =
+        test.texts_unchecked("SELECT coalesce(actor_id::text, 'nobody') FROM webhook_deliveries");
+    assert_eq!(
+        actors.await.expect("read"),
+        ["nobody", "nobody"],
+        "forgotten"
+    );
+}
+
+/// A change noted as its endpoint is deleted is no error for want of the endpoint: the
+/// deletion waits for the write, which holds the endpoint, and takes the row along.
+#[tokio::test]
+async fn a_change_noted_as_its_endpoint_is_deleted_goes_with_it() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut one = card(&board_id, "c");
+    test.insert_block(&mut one, &alice).await.expect("stored");
+    assert_eq!(rows(&test).await, 0, "nothing owed");
+    let changed = BlockPatch {
+        title: Some("c again".to_owned()),
+        ..BlockPatch::default()
+    };
+
+    let mut gate = Gate::before_the_row_of(&test, &one.id).await;
+    let (store, user, card_id) = (test.store.clone(), alice.clone(), one.id.clone());
+    let patching = tokio::spawn(async move { store.patch_block(&card_id, &changed, &user).await });
+    gate.wait_for_waiting(1).await;
+    let (store, user) = (test.store.clone(), alice.clone());
+    let deleting =
+        tokio::spawn(async move { store.delete_webhook_endpoint(&endpoint_id, &user).await });
+    // The deletion ends, or waits for the write.
+    let met = async {
+        while !deleting.is_finished() && gate.waiting().await < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), met)
+        .await
+        .expect("the deletion ends or waits");
+    gate.open().await;
+    let patched = patching.await.expect("ends");
+    let deleted = deleting.await.expect("ends");
+    assert!(
+        matches!((&patched, &deleted), (Ok(_), Ok(true))),
+        "{patched:?} {deleted:?}"
+    );
+    assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
 }

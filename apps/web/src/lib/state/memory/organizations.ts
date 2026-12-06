@@ -5,6 +5,7 @@
 import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
 import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
+import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings } from '../oidc.ts';
 import type {
   AuditRecord,
@@ -18,6 +19,7 @@ import type {
 import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
+import { MemoryOrgWebhooks } from './org-webhooks.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_ORG_ID = '00000000-0000-7000-8000-000000000001';
@@ -36,6 +38,7 @@ export class MemoryOrganizations implements Organizations {
   readonly apiTokens: OrgApiTokens;
   readonly ai: OrgAi;
   readonly geo: OrgGeo;
+  readonly webhooks: OrgWebhooks;
 
   constructor(world: World, readerId: string) {
     this.#world = world;
@@ -96,6 +99,7 @@ export class MemoryOrganizations implements Organizations {
     this.apiTokens = this.#buildApiTokens();
     this.ai = this.#buildAi();
     this.geo = this.#buildGeo();
+    this.webhooks = new MemoryOrgWebhooks(world);
   }
 
   #initialRecords(world: World, readerId: string, now: number): AuditRecord[] {
