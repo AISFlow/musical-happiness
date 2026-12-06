@@ -93,6 +93,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The history of the branches, for the ratchet of the lengths: what each file
+          # had at the first parent of a pull request's test merge, or before a push
+          # (BEFORE). The blobs it reads are fetched as it reads them.
+          fetch-depth: 0
+          filter: blob:none
       - uses: $/.github/actions/rust
         with:
           cache: check
@@ -105,6 +110,8 @@ jobs:
             13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d \
             cargo-deny-0.22.1-x86_64-unknown-linux-musl/cargo-deny target/tools/bin
       - run: cargo xtask check
+        env:
+          BEFORE: ${{ github.event.before }}
       # xtask starts PostgreSQL and S3 itself, as on a developer's machine.
       - name: S3 storage tests
         if: ${{ !cancelled() }}

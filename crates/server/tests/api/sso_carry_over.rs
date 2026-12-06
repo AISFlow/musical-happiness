@@ -201,7 +201,16 @@ pub(crate) const ADA: &str = "ada-at-the-old-provider";
 const ADA_NEW: &str = "ada-at-the-new-provider";
 
 pub(crate) async fn moved(old: &FakeProvider, new: &FakeProvider) -> Moved {
-    let ts = server_for_two(old, new, |_| {}).await;
+    moved_with(old, new, |_| {}).await
+}
+
+/// [`moved`], on a server `configure` sets.
+pub(crate) async fn moved_with(
+    old: &FakeProvider,
+    new: &FakeProvider,
+    configure: fn(&mut fvoci_server::config::Configuration),
+) -> Moved {
+    let ts = server_for_two(old, new, configure).await;
     ts.app
         .store()
         .system()

@@ -37,6 +37,8 @@ export function oidcProblem(error: unknown): string {
       return m.org_sso_unproven();
     case 'sso_enforced':
       return m.org_sso_enforced();
+    case 'plan_limit':
+      return m.org_sso_plan_limit();
     case 'oidc_unavailable':
       return m.account_oidc_failed();
   }

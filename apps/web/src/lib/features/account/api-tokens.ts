@@ -60,6 +60,9 @@ export function tokenProblemOf(error: unknown): TokenProblem {
   if (error.reason === 'too_many_api_tokens') {
     return { text: m.account_api_tokens_too_many(), field: undefined };
   }
+  if (error.reason === 'plan_limit') {
+    return { text: m.account_api_tokens_plan_limit(), field: undefined };
+  }
   // 409: the session stays signed in, and one made through the provider as it is now
   // makes the token.
   if (error.reason === 'provider_changed') {

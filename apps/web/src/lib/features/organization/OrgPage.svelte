@@ -6,9 +6,10 @@
   links, of copying out and, while it takes its single sign-on alone, of
   personal API tokens), its AI assistant (`OrgAi.svelte`), the map service of its
   trips (`OrgGeoSettings.svelte`), the members'
-  tokens that reach it (`OrgApiTokens.svelte`), its integrations (the
-  webhooks, `webhooks/OrgWebhooks.svelte`, fetched when they are opened), and
-  what was done to the organization.
+  tokens that reach it (`OrgApiTokens.svelte`), its plan and what it used
+  (`OrgUsage.svelte`), its integrations (the webhooks,
+  `webhooks/OrgWebhooks.svelte`, fetched when they are opened), and what was
+  done to the organization.
   An administrator manages here; what is in a workspace they read by joining
   it. A refused change is told in a line at the top; the lists show what the
   server has.
@@ -45,6 +46,7 @@
   import OrgPolicy from './OrgPolicy.svelte';
   import OrgWorkspaces from './OrgWorkspaces.svelte';
   import OrgSso from './OrgSso.svelte';
+  import OrgUsage from './OrgUsage.svelte';
 
   interface Props {
     admin: OrgAdmin;
@@ -256,6 +258,11 @@
     </section>
 
     <OrgPolicy {admin} />
+
+    <!-- Read again as a member comes or goes: the plan counts them. -->
+    {#key `${admin.orgId}:${String(admin.members.length)}`}
+      <OrgUsage read={() => admin.usage()} />
+    {/key}
 
     {#key admin.orgId}
       <OrgAi

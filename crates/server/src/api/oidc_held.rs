@@ -134,8 +134,9 @@ async fn handle_start_carry_over(
 /// 409 with the reason `oidc_carry_over_refused` if no sign-in of the organization is
 /// held for this browser, or the provider changed since; 409 with the reason a first
 /// sign-in is refused with otherwise (`oidc_join_closed`, `oidc_email_missing`,
-/// `oidc_email_unverified`, `oidc_email_taken`, `oidc_unavailable`); 429 when this
-/// address made too many sign-ins of late.
+/// `oidc_email_unverified`, `oidc_email_taken`, `oidc_unavailable`); 403 `plan_limit`
+/// (`capability` `max_members`) for a newcomer the organization's plan has no room for;
+/// 429 when this address made too many sign-ins of late.
 ///
 /// An account that comes into the organization by this, as a member, is given its
 /// welcome board unless it has one (`onboard` says more): in the language of its
@@ -156,6 +157,12 @@ async fn handle_start_carry_over(
         (
             status = 400,
             description = "No organization named (`org`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+        (
+            status = 403,
+            description = "A newcomer the organization's plan has no room for (`plan_limit`, `max_members`).",
             body = Problem,
             content_type = "application/problem+json",
         ),

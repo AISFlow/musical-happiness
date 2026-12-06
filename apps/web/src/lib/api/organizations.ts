@@ -18,6 +18,7 @@ import type {
 import type { OrgApiTokens } from '../state/api-tokens.ts';
 
 import type { OrgAi } from '../state/assistant.ts';
+import type { OrgUsage } from '../state/plan-types.ts';
 import type { OrgGeo } from '../state/trip-types.ts';
 import type { OrgWebhooks } from '../state/org-webhooks.ts';
 
@@ -74,6 +75,10 @@ export class ServerOrganizations implements Organizations {
       { method: 'POST', json },
     );
     return workspaceOf(made);
+  }
+
+  usage(orgId: string): Promise<OrgUsage> {
+    return this.#http.request<Schemas['OrgUsage']>('/api/v1/org/{orgId}/usage', { orgId });
   }
 
   organization(orgId: string): Promise<Organization> {

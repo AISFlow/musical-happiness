@@ -15,8 +15,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use fvoci_model::{
-    ContainerKinds, DueReminderKind, DueReminderTarget, MailKind, OrgKind, TimeZone, add_days,
-    classify_due_reminder, day_at, new_id,
+    ContainerKinds, DueReminderKind, DueReminderTarget, MailKind, MailOutcome, OrgKind, TimeZone,
+    add_days, classify_due_reminder, day_at, new_id,
 };
 use fvoci_store::{ClaimedMail, DueSoonCardCandidate, MailPayload, NewMail};
 use serde::{Deserialize, Serialize};
@@ -291,21 +291,29 @@ impl App {
                 }),
             )
             .await;
-        // A reminder made concurrently or not made takes none of the hour's mail.
+        let mail_queued = mail.is_some();
+        // A reminder made before, as every sweep of the day reads its card again, one not
+        // made, or one whose message the organization's plan holds (`over_quota`), takes
+        // none of the hour's mail.
         if let Some((_, _, reservation)) = mail
-            && !matches!(made, Ok(true))
+            && !matches!(made, Ok(Some(false)))
         {
             self.inner
                 .mail
                 .give_back_due_reminder(&candidate.user_id, reservation);
         }
-        if !made? {
+        let Some(held) = made? else {
             return Ok(false);
+        };
+        if held {
+            let outcome = MailOutcome::OverQuota.as_str();
+            self.metrics()
+                .mail_outcome(MailKind::DueReminder.as_str(), outcome);
         }
         self.ws()
             .notifications_changed(&candidate.user_id, &[&candidate.org_id])
             .await;
-        if mail.is_some() {
+        if mail_queued && !held {
             self.wake_mail();
         }
         Ok(true)

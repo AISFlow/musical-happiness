@@ -108,6 +108,8 @@
         } else {
           errorMessage = m.shell_copy_to_workspace_disabled();
         }
+      } else if (isBackendError(error) && error.reason === 'plan_limit') {
+        errorMessage = m.app_problem_plan_limit();
       } else if (
         isBackendError(error) &&
         (error.status === 413 || error.reason === 'storage_full')

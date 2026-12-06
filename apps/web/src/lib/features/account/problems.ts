@@ -72,6 +72,8 @@ export function problemOf(error: unknown): string {
       return m.account_invitation_required();
     case 'invitation_unavailable':
       return m.invite_unavailable_title();
+    case 'plan_limit':
+      return m.account_org_full();
     default:
       break;
   }

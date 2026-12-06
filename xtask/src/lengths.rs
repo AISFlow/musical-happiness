@@ -1,9 +1,12 @@
 //! `cargo xtask check`, the step "lengths": how long a Rust file and a function may be.
 //!
 //! The numbers are the constants of this file, and every file and function is held to
-//! them: there is no list of what may be longer. Code that would go over is split.
+//! them: there is no list of what may be longer. Code that would go over is split. A
+//! file grows only while it is short: the step "lengths ratchet" ([`ratchet`]), which
+//! reads git, as this step does not.
 
 mod measure;
+pub(crate) mod ratchet;
 
 use std::path::Path;
 

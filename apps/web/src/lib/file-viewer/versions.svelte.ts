@@ -109,7 +109,7 @@ export interface VersionsSource extends LeaseSource {
  * (`stale`), the version to go back to is kept no more (`gone`), the file
  * picked cannot be a version of this one (`unusable`), or it failed.
  */
-export type WriteRefusal = 'stale' | 'gone' | 'unusable' | 'failed';
+export type WriteRefusal = 'stale' | 'gone' | 'unusable' | 'plan' | 'failed';
 
 export class VersionsList {
   status = $state<'loading' | 'ready' | 'failed'>('loading');

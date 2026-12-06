@@ -6,11 +6,9 @@
 //! holds (`git log HEAD --not --remotes`). Run before a push, it stops the trailer from
 //! leaving the machine; in CI, where every commit came from the remote, it reads none.
 
-use std::path::Path;
-use std::process::Command;
+use anyhow::Result;
 
-use anyhow::{Context as _, Result, bail};
-
+use crate::files::git;
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
 
@@ -76,22 +74,6 @@ pub(crate) fn find(log: &str) -> Vec<Place> {
                 })
         })
         .collect()
-}
-
-fn git(root: &Path, arguments: &[&str]) -> Result<String> {
-    let output = Command::new("git")
-        .args(arguments)
-        .current_dir(root)
-        .output()
-        .context("running git")?;
-    if !output.status.success() {
-        bail!(
-            "git {} failed: {}",
-            arguments.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        );
-    }
-    String::from_utf8(output.stdout).context("git's output is not UTF-8")
 }
 
 #[cfg(test)]

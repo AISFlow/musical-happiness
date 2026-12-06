@@ -25,4 +25,20 @@ describe('the problems told', () => {
       'A board holds at most 10000 cards, its templates aside. Nothing changed.',
     );
   });
+
+  it('tells a refusal of the plan as the plan, on an import as anywhere', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    render(Problems, { workspace });
+    const plan = () => new BackendError(403, { reason: 'plan_limit', detail: 'over the plan' });
+    workspace.report('import', plan());
+    workspace.report('save', plan());
+    await tick();
+    const told = screen.getByTestId('problems');
+    expect(told).not.toHaveTextContent('You may not import');
+    expect(told).not.toHaveTextContent('not allowed');
+    expect(told).toHaveTextContent(
+      "Your organization's plan stores no file this large, or no more files.",
+    );
+  });
 });

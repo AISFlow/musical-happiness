@@ -7,6 +7,7 @@ import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
 import type { OidcProvider, OidcSettings } from '../oidc.ts';
+import type { OrgUsage } from '../plan-types.ts';
 import type {
   AuditRecord,
   Organization,
@@ -20,6 +21,7 @@ import { BackendError } from '../problems.ts';
 import type { WorkspaceInfo } from '../workspace-types.ts';
 
 import { MemoryOrgWebhooks } from './org-webhooks.ts';
+import { usageOf } from './plans.ts';
 import type { World } from './world.ts';
 
 const DEFAULT_ORG_ID = '00000000-0000-7000-8000-000000000001';
@@ -282,6 +284,11 @@ export class MemoryOrganizations implements Organizations {
       kind: 'shared',
       role: 'admin',
     });
+  }
+
+  usage(orgId: string): Promise<OrgUsage> {
+    this.#requireOrg(orgId);
+    return Promise.resolve(usageOf(this.#world, orgId, this.#members.length));
   }
 
   organization(orgId: string): Promise<Organization> {

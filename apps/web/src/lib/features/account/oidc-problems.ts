@@ -20,6 +20,8 @@ export function oidcProblemOf(name: string): string {
       return m.account_oidc_email_taken();
     case 'oidc-join-closed':
       return m.account_oidc_join_closed();
+    case 'plan-limit':
+      return m.account_org_full();
     case 'oidc-identity-taken':
       return m.account_oidc_identity_taken();
     case 'oidc-email-mismatch':

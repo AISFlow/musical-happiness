@@ -76,12 +76,13 @@ pub(crate) const TEXT_GUARDS: [Entry; 3] = [
 ];
 
 /// The guards of the step "layers".
-pub(crate) const CODE_GUARDS: [Entry; 6] = [
+pub(crate) const CODE_GUARDS: [Entry; 7] = [
     (crate::env_reads::GUARD, crate::env_reads::places),
     (crate::migrations::GUARD, crate::migrations::places),
     (crate::json_values::GUARD, crate::json_values::places),
     (crate::escaping::GUARD, crate::escaping::places),
     (crate::swallowed::GUARD, crate::swallowed::places),
+    (crate::tiers::GUARD, crate::tiers::places),
     (
         crate::content_disposition::GUARD,
         crate::content_disposition::places,

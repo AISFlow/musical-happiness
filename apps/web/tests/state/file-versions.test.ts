@@ -265,6 +265,7 @@ describe('why a version was refused', () => {
     expect(versionRefusal(new BackendError(404, {}))).toBe('gone');
     expect(versionRefusal(new BackendError(400, {}))).toBe('unusable');
     expect(versionRefusal(new BackendError(500, {}))).toBe('failed');
+    expect(versionRefusal(new BackendError(403, { reason: 'plan_limit' }))).toBe('plan');
     expect(versionRefusal(new Error('no connection'))).toBe('failed');
   });
 });

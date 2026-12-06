@@ -64,6 +64,7 @@ export {
 import type { AuditRecord } from '../logic/audit.ts';
 import type { OrgApiTokens } from './api-tokens.ts';
 import type { OrgAi } from './assistant.ts';
+import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeo } from './trip-types.ts';
 import type { OidcProvider, OidcSettings } from './oidc.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
@@ -125,6 +126,8 @@ export interface Organizations {
   records(orgId: string): Promise<AuditRecord[]>;
   /** The audit log of a workspace the reader works in, the newest first. */
   workspaceRecords(workspaceId: string): Promise<AuditRecord[]>;
+  /** Its plan, what the plan lets it use, and what it used of that. */
+  usage(orgId: string): Promise<OrgUsage>;
   /** The personal API tokens of its members that reach its workspaces. */
   readonly apiTokens: OrgApiTokens;
   /** Its AI assistant: whether it is on, and whose key it uses. */
