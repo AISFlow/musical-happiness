@@ -811,6 +811,14 @@ impl App {
             created_by: String::new(),
             ..source.clone()
         };
+        let size = u64::try_from(source.size).unwrap_or(0);
+        let turn = match self.lock_org_storage_room(size).await {
+            Ok(turn) => turn,
+            Err(error) => {
+                tracing::warn!(%error, "card file copy refused by storage limit");
+                return None;
+            }
+        };
         let marked = match self.mark_place(&copy.path).await {
             Ok(marked) => marked,
             Err(error) => {
@@ -818,7 +826,6 @@ impl App {
                 return None;
             }
         };
-        let size = u64::try_from(source.size).unwrap_or(0);
         let written = match marked.copy_from(&source.path, size).await {
             Ok(written) => written,
             Err(error) => {
@@ -831,7 +838,7 @@ impl App {
                 return None;
             }
         };
-        if let Err(error) = written.record(&copy).await {
+        if let Err(error) = written.holding(turn).record(&copy).await {
             tracing::error!(%error, "card file copy could not record destination");
             return None;
         }

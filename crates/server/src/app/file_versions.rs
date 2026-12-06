@@ -301,10 +301,38 @@ impl App {
         upload: &str,
         user_id: &str,
     ) -> Result<FileVersion, AppError> {
+        let head = self
+            .file_record(container_id, file_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(FILE))?;
+        if head.version != base {
+            return Err(stale(base, head.version));
+        }
+        let added_bytes = if upload != file_id
+            && let Some(source) = self.file_record(container_id, upload).await?
+        {
+            // `organization_storage_bytes` sums `files.size` and `file_versions.size`:
+            // the first version also records the v1 head in `file_versions` when kept > 1,
+            // while later versions grow the total at most by the head size increase.
+            let growth = if head.version == 1 && self.config().max_file_versions > 1 {
+                source.size
+            } else {
+                source.size.saturating_sub(head.size)
+            };
+            u64::try_from(growth).unwrap_or(0)
+        } else {
+            0
+        };
+        let storage_turn = if added_bytes > 0 {
+            Some(self.lock_org_storage_room(added_bytes).await?)
+        } else {
+            None
+        };
         let added = self
             .store()
             .add_file_version(container_id, file_id, base, upload, user_id)
             .await;
+        drop(storage_turn);
         match added.or_missing(FILE)? {
             VersionAdded::Written(kept) => {
                 self.resize_attachments(container_id, file_id, user_id)

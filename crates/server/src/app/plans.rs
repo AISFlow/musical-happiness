@@ -19,11 +19,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    Capability, Ceilings, EntitlementMode, Entitlements, Limit, OrgUsage, PeriodYm, UsageMeters,
+    Capability, Ceilings, ContainerKind, EntitlementMode, Entitlements, Limit, NotificationKind,
+    OrgUsage, PeriodYm, SearchKind, Session, UsageMeters,
 };
+use fvoci_store::{NotificationPlace, SessionTaken, StoredNotification};
 use tokio::sync::OwnedMutexGuard;
 
 use super::App;
+use super::notifications::{Entry, Named, Seen};
+use super::sso;
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 
@@ -360,5 +364,64 @@ impl App {
             period: period.to_string(),
             resets_at: period.resets_at_millis(),
         })
+    }
+
+    /// Places `form_quota_reached` notifications of `org_id` for an active organization
+    /// administrator whose session opens `org_id`: naming the triggering card when they
+    /// can read it, and falling back to an organization-level notice (without card title
+    /// or private board identifiers) when they cannot.
+    pub(super) async fn place_form_quota_notifications<'stored>(
+        &self,
+        session: &Session,
+        org_id: &str,
+        org_app: &Self,
+        stored: &'stored [StoredNotification],
+        places: &mut HashMap<&'stored str, Seen>,
+    ) -> Result<(), AppError> {
+        let of_quota: Vec<&StoredNotification> = stored
+            .iter()
+            .filter(|told| told.org_id == org_id && told.kind == NotificationKind::FormQuotaReached)
+            .collect();
+        if of_quota.is_empty() {
+            return Ok(());
+        }
+        let user_id = session.user_id.as_str();
+        if !self
+            .org_actor(user_id, org_id)
+            .await?
+            .administers_the_organization()
+        {
+            return Ok(());
+        }
+        let required = self.store().required_provider_for(user_id, org_id).await?;
+        let takes = SessionTaken::of_organization(required);
+        if sso::require_session_opens(session.into(), org_id, &takes).is_err() {
+            return Ok(());
+        }
+        let named: Vec<Named<'_>> = of_quota
+            .iter()
+            .map(|told| Named {
+                block_id: &told.block_id,
+                source_id: &told.source_id,
+            })
+            .collect();
+        let read = org_app
+            .places_read_by(user_id, Entry::Session(session.into()), &named)
+            .await?;
+        for (told, place) in of_quota.into_iter().zip(read) {
+            let seen = place.unwrap_or_else(|| Seen {
+                place: NotificationPlace {
+                    block_id: String::new(),
+                    block_kind: SearchKind::Card,
+                    title: String::new(),
+                    container_id: org_id.to_owned(),
+                    container_kind: ContainerKind::Board,
+                    workspace_id: String::new(),
+                },
+                comment_id: String::new(),
+            });
+            places.insert(told.id.as_str(), seen);
+        }
+        Ok(())
     }
 }

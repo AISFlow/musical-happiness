@@ -2452,6 +2452,7 @@
   "notifications_due_today": "오늘 마감: {title}",
   "notifications_added_to_container": "{who} 나를 {title}의 구성원으로 넣었습니다",
   "notifications_form_quota_reached": "{title} 카드로 조직의 양식이 이번 달 요금제의 응답 한도에 닿았습니다. 한도의 10%까지 더 받은 뒤에는 다음 달까지 받지 않습니다.",
+  "notifications_form_quota_reached_org": "조직의 양식이 이번 달 요금제의 응답 한도에 닿았습니다. 한도의 10%까지 더 받은 뒤에는 다음 달까지 받지 않습니다.",
   "notifications_webhook_disabled": "웹훅 {title}이(가) 계속 실패해 꺼졌습니다",
   "shell_trash_boards_retention": "관리자였던 보드, 위키, 일기, 학습, 여행입니다. 휴지통 항목은 {days}일 뒤 영구 삭제됩니다.",
   "shell_trash_cards_retention": "이 보드에서 지운 카드입니다. 휴지통 항목은 {days}일 뒤 영구 삭제됩니다.",
