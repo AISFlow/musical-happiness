@@ -319,6 +319,8 @@ struct Inner {
     form_submissions: FormSubmissions,
     /// The plans of the organizations read, kept (`plans::PlanCache`).
     plans: plans::PlanCache,
+    /// Per-organization serialization turns for storage-cap checks and file commits.
+    storage_turns: plans::StorageTurns,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
