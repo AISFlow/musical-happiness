@@ -1932,6 +1932,10 @@ CREATE INDEX mail_outbox_user_id_idx ON mail_outbox (user_id) WHERE user_id IS N
 CREATE UNIQUE INDEX mail_outbox_notice_key ON mail_outbox (user_id, notice_year)
     WHERE outcome IS NULL AND notice_year IS NOT NULL;
 CREATE INDEX mail_outbox_org_id_idx ON mail_outbox (org_id) WHERE org_id IS NOT NULL;
+-- The messages to an address, in any letter case: those an erased account takes with
+-- it, and a newer confirmation of a registration's link, whose link a stale retry of
+-- an older one leaves standing.
+CREATE INDEX mail_outbox_recipient_idx ON mail_outbox (lower(recipient));
 CREATE TRIGGER mail_outbox_outcome_is_kept
     BEFORE UPDATE ON mail_outbox
     FOR EACH ROW EXECUTE FUNCTION mail_outbox_outcome_is_kept();

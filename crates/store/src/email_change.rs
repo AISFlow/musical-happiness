@@ -4,8 +4,8 @@
 
 use fvoci_model::MailKind;
 
-use crate::db::{Id, LockRank, OptTime, RowLock, Scope, Time};
-use crate::mail_outbox::{self, MailDraft, NewMail};
+use crate::db::{Id, LockRank, OptTime, RowLock, Scope, Sql, Time};
+use crate::mail_outbox::{self, ClaimedMail, MailDraft, NewMail};
 use crate::signups::{self, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS};
 use crate::{Store, StoreError, Taken, email_revert, password_reset};
 
@@ -126,14 +126,55 @@ impl Store {
             .await
     }
 
-    /// Gives the change to `new_email` that the account waits for the one link under
-    /// `digest`, for a day from `now`: the link of a mail before confirms nothing any
-    /// more. Says whether it did: not once the account waits for another address or for
-    /// none, the change ended, or the account is not in use.
+    /// Gives the change to the address of `mail`, its message, that the account of
+    /// `mail` waits for the one link under `digest`, for a day from `now`, as its
+    /// attempt comes: the link of a mail before confirms nothing any more. Says whether
+    /// it did: not once the account waits for another address or for none, the change
+    /// ended, or the account is not in use; nor once a newer message of the account's
+    /// link was queued, whose link stands (a stale retry ends no link mailed after it).
+    /// The link is replaced only if it is still the one read with that answer: a newer
+    /// message's that came between is not.
     ///
     /// # Errors
     ///
     /// Returns the database error.
+    pub async fn renew_email_change_link_for(
+        &self,
+        mail: &ClaimedMail,
+        digest: &str,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(false);
+        };
+        self.with_write_conn(async |scope| {
+            let mut read = scope.sql("SELECT token_hash, ");
+            mail_outbox::push_newer_queued(&mut read, mail);
+            read.push_bind(" FROM email_changes WHERE user_id = ", Id(user_id));
+            let Some(row) = scope.fetch_optional(read).await? else {
+                return Ok(false);
+            };
+            if row.bool(1)? {
+                return Ok(false);
+            }
+            let mut sql = renewal(scope, user_id, &mail.recipient, digest, now);
+            match row.opt_text(0)? {
+                Some(held) => sql.push_bind(" AND token_hash = ", held),
+                None => sql.push(" AND token_hash IS NULL"),
+            };
+            Ok(scope.execute(sql).await? == 1)
+        })
+        .await
+    }
+
+    /// Gives the change to `new_email` that the account waits for a new link as
+    /// [`Store::renew_email_change_link_for`] does, for no message: for tests of the
+    /// link.
+    ///
+    /// # Errors
+    ///
+    /// Returns the database error.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn renew_email_change_link(
         &self,
         user_id: &str,
@@ -142,19 +183,7 @@ impl Store {
         now: i64,
     ) -> Result<bool, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE email_changes SET token_hash = ");
-            sql.bind(digest)
-                .push_bind(
-                    ", token_expires_at = ",
-                    Time(now.saturating_add(EMAIL_CHANGE_LINK_LIFETIME_MILLIS)),
-                )
-                .push_bind(" WHERE user_id = ", Id(user_id))
-                .push_bind(" AND new_email = ", new_email)
-                .push_bind(" AND expires_at > ", Time(now))
-                .push(
-                    " AND EXISTS (SELECT 1 FROM users \
-                     WHERE users.id = email_changes.user_id AND users.deleted_at IS NULL)",
-                );
+            let sql = renewal(scope, user_id, new_email, digest, now);
             Ok(scope.execute(sql).await? == 1)
         })
         .await
@@ -421,4 +450,24 @@ pub(crate) async fn delete_expired(scope: &mut Scope<'_>, now: i64) -> Result<()
     expired.bind(Time(now));
     scope.execute(expired).await?;
     Ok(())
+}
+
+/// The statement that gives the change to `new_email` that the account `user_id` waits
+/// for the link under `digest` for a day from `now`, while it has not ended and the
+/// account is in use; its condition goes on.
+fn renewal(scope: &Scope<'_>, user_id: &str, new_email: &str, digest: &str, now: i64) -> Sql {
+    let mut sql = scope.sql("UPDATE email_changes SET token_hash = ");
+    sql.bind(digest)
+        .push_bind(
+            ", token_expires_at = ",
+            Time(now.saturating_add(EMAIL_CHANGE_LINK_LIFETIME_MILLIS)),
+        )
+        .push_bind(" WHERE user_id = ", Id(user_id))
+        .push_bind(" AND new_email = ", new_email)
+        .push_bind(" AND expires_at > ", Time(now))
+        .push(
+            " AND EXISTS (SELECT 1 FROM users \
+             WHERE users.id = email_changes.user_id AND users.deleted_at IS NULL)",
+        );
+    sql
 }

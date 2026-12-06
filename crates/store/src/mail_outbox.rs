@@ -34,6 +34,8 @@ use crate::server_lock::{ServerFence, push_fence};
 
 mod upkeep;
 
+pub use upkeep::{LaneDepth, PrunedMail};
+
 /// What a message is written from when its turn comes, as the server serialized it: a
 /// JSON object. The store keeps it as it is given.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,17 +148,6 @@ pub struct ClaimedMail {
     pub lease: String,
 }
 
-/// The messages that wait, in one lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LaneDepth {
-    /// The lane.
-    pub lane: MailLane,
-    /// Messages without an outcome: due, waiting for another attempt, or being sent.
-    pub waiting: i64,
-    /// When the earliest of them that is due became so, if one is.
-    pub oldest_due: Option<i64>,
-}
-
 /// Whether an attempt that did not send its message counts among the message's
 /// attempts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -165,16 +156,6 @@ pub enum Attempt {
     Counted,
     /// It is given back: the way was closed, or the server stopped before it tried.
     GivenBack,
-}
-
-/// What one pruning of the outbox did.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct PrunedMail {
-    /// Rows with an outcome that went, addresses and all.
-    pub removed: u64,
-    /// Messages that waited past the retention without an outcome, given up now, by
-    /// kind.
-    pub given_up: Vec<MailKind>,
 }
 
 /// Queues `mail` in the transaction of `scope`, and logs it by its id and kind (no
@@ -211,6 +192,27 @@ pub(crate) async fn is_open(scope: &mut Scope<'_>, id: &str) -> Result<bool, Sto
     let mut sql = scope.sql("SELECT 1 FROM mail_outbox WHERE id = ");
     sql.bind(Id(id)).push(" AND outcome IS NULL");
     scope.exists(sql).await
+}
+
+/// Pushes, as a value, whether a message of `mail`'s kind for the same link was queued
+/// after it: of its account for a change of address, else to its address (a
+/// registration's). That one's link stands: the attempt at `mail` makes none.
+pub(crate) fn push_newer_queued(sql: &mut Sql, mail: &ClaimedMail) {
+    sql.push_bind(
+        "EXISTS (SELECT 1 FROM mail_outbox AS n WHERE n.kind = ",
+        mail.kind.as_str(),
+    );
+    match mail.user_id.as_deref() {
+        Some(user_id) if mail.kind == MailKind::EmailChange => {
+            sql.push_bind(" AND n.user_id = ", Id(user_id))
+        }
+        _ => sql
+            .push_bind(" AND lower(n.recipient) = lower(", mail.recipient.as_str())
+            .push(")"),
+    };
+    sql.push_bind(" AND (n.created_at, n.id) > (", Time(mail.created_at))
+        .push_bind(", ", Id(&mail.id))
+        .push("))");
 }
 
 /// Withdraws the messages of `user_id` that make a link anew at each attempt under what

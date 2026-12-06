@@ -235,7 +235,8 @@ impl App {
 
     /// Writes the confirmation `mail` as its attempt comes, with a new link for its
     /// registration that ends the link of an attempt before; withdrawn once the
-    /// registration was confirmed or ended.
+    /// registration was confirmed or ended, and once a newer confirmation of it was
+    /// queued: a retry of this one ends no link mailed after it.
     pub(super) async fn write_verification(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<ConfirmationMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -243,7 +244,7 @@ impl App {
         let token = new_secret();
         let Some(username) = self
             .store()
-            .renew_signup_link(&fields.signup_id, &token_digest(&token), now_millis())
+            .renew_signup_link_for(mail, &fields.signup_id, &token_digest(&token), now_millis())
             .await?
         else {
             return Ok(Written::Withdrawn);

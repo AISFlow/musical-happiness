@@ -15,7 +15,7 @@ use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, U
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
-use crate::mail_outbox::{self, NewMail};
+use crate::mail_outbox::{self, ClaimedMail, NewMail};
 use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
 use crate::{Store, handles, users};
 
@@ -120,13 +120,51 @@ impl Store {
     }
 
     /// Gives the registration `signup_id` a new link that confirms it for a day from
-    /// `now`, under the digest `digest`: the link it had before confirms nothing any
-    /// more. Returns the name the registration holds if it did; none for a registration
-    /// that is gone or ended.
+    /// `now`, under the digest `digest`, for its confirmation message `mail` as its
+    /// attempt comes: the link it had before confirms nothing any more. Returns the name
+    /// the registration holds if it did; none for a registration that is gone or ended,
+    /// and none once a newer message of its link was queued, whose link stands (a stale
+    /// retry ends no link mailed after it). The link is replaced only if it is still the
+    /// one read with that answer: a newer message's that came between is not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn renew_signup_link_for(
+        &self,
+        mail: &ClaimedMail,
+        signup_id: &str,
+        digest: &str,
+        now: i64,
+    ) -> Result<Option<String>, StoreError> {
+        self.with_write_conn(async |scope| {
+            let mut read = scope.sql("SELECT token_hash, ");
+            mail_outbox::push_newer_queued(&mut read, mail);
+            read.push_bind(" FROM signups WHERE id = ", Id(signup_id));
+            let Some(row) = scope.fetch_optional(read).await? else {
+                return Ok(None);
+            };
+            if row.bool(1)? {
+                return Ok(None);
+            }
+            let mut sql = renewal(scope, signup_id, digest, now);
+            match row.opt_text(0)? {
+                Some(held) => sql.push_bind(" AND token_hash = ", held),
+                None => sql.push(" AND token_hash IS NULL"),
+            };
+            sql.push(" RETURNING username");
+            scope.first(sql).await
+        })
+        .await
+    }
+
+    /// Gives the registration `signup_id` a new link as
+    /// [`Store::renew_signup_link_for`] does, for no message: for tests of the link.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn renew_signup_link(
         &self,
         signup_id: &str,
@@ -134,15 +172,8 @@ impl Store {
         now: i64,
     ) -> Result<Option<String>, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE signups SET token_hash = ");
-            sql.bind(digest)
-                .push_bind(
-                    ", token_expires_at = ",
-                    Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
-                )
-                .push_bind(" WHERE id = ", Id(signup_id))
-                .push_bind(" AND expires_at > ", Time(now))
-                .push(" RETURNING username");
+            let mut sql = renewal(scope, signup_id, digest, now);
+            sql.push(" RETURNING username");
             scope.first(sql).await
         })
         .await
@@ -837,4 +868,18 @@ async fn give_back_use(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), Sto
         close_wall(scope, wall).await?;
     }
     Ok(())
+}
+
+/// The statement that gives the registration `signup_id` the link under `digest` for
+/// a day from `now`, while it has not ended; its condition goes on.
+fn renewal(scope: &Scope<'_>, signup_id: &str, digest: &str, now: i64) -> Sql {
+    let mut sql = scope.sql("UPDATE signups SET token_hash = ");
+    sql.bind(digest)
+        .push_bind(
+            ", token_expires_at = ",
+            Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
+        )
+        .push_bind(" WHERE id = ", Id(signup_id))
+        .push_bind(" AND expires_at > ", Time(now));
+    sql
 }

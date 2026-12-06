@@ -1,12 +1,33 @@
 //! The outbox's upkeep: what the drain's rest and the metrics read of it, and its
 //! retention.
 
-use fvoci_model::MailOutcome;
+use fvoci_model::{MailKind, MailLane, MailOutcome};
 
-use super::{LaneDepth, PrunedMail, lane_of, parse, push_outcome};
+use super::{lane_of, parse, push_outcome};
 use crate::Store;
 use crate::db::{RowLock, Time};
 use crate::error::StoreError;
+
+/// The messages that wait, in one lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaneDepth {
+    /// The lane.
+    pub lane: MailLane,
+    /// Messages without an outcome: due, waiting for another attempt, or being sent.
+    pub waiting: i64,
+    /// When the earliest of them that is due became so, if one is.
+    pub oldest_due: Option<i64>,
+}
+
+/// What one pruning of the outbox did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PrunedMail {
+    /// Rows with an outcome that went, addresses and all.
+    pub removed: u64,
+    /// Messages that waited past the retention without an outcome, given up now, by
+    /// kind.
+    pub given_up: Vec<MailKind>,
+}
 
 /// The most rows one pass of [`Store::prune_mail_outbox`] deletes in a transaction.
 const PRUNE_BATCH: i64 = 1000;
