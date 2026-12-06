@@ -5,7 +5,6 @@
 #![allow(dead_code, reason = "each provider's tests use a part of it")]
 
 use std::collections::VecDeque;
-use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +19,7 @@ use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use fvoci_model::lower_hex;
 use fvoci_server::config::mail::{MailSettings, MailTransport};
 use fvoci_server::config::smtp::SmtpSettings;
 use mail_parser::MessageParser;
@@ -384,13 +384,6 @@ fn ses_error(status: u16, name: Option<&'static str>) -> Response {
     response
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
-}
-
 /// Whether the request carries a Signature Version 4 that SES would take: made with
 /// [`SES_SECRET`] for the fake's region and the service `ses`, over the content type,
 /// the host and the date, and over the body as it arrived. Written apart from the
@@ -420,11 +413,11 @@ fn ses_signed(headers: &HeaderMap, body: &[u8]) -> bool {
          {signed}\n{}",
         header(headers, "content-type"),
         header(headers, "host"),
-        hex(&Sha256::digest(body))
+        lower_hex(&Sha256::digest(body))
     );
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
-        hex(&Sha256::digest(canonical.as_bytes()))
+        lower_hex(&Sha256::digest(canonical.as_bytes()))
     );
     let sign = |key: &[u8], data: &str| {
         hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, key), data.as_bytes())
@@ -433,7 +426,7 @@ fn ses_signed(headers: &HeaderMap, body: &[u8]) -> bool {
         sign(format!("AWS4{SES_SECRET}").as_bytes(), day),
         |key, part| sign(key.as_ref(), part),
     );
-    hex(sign(key.as_ref(), &string_to_sign).as_ref()) == signature
+    lower_hex(sign(key.as_ref(), &string_to_sign).as_ref()) == signature
 }
 
 /// OCI's error answer of `status`: its `code`, as the API reference gives it.

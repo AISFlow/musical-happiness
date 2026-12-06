@@ -8,9 +8,7 @@ use fvoci_model::{
     MailSuppressionReason,
 };
 
-use super::{
-    SUPPRESSION_COLUMNS, Suppression, hold_address, insert_new_suppression, suppression_from_row,
-};
+use super::{SUPPRESSION_COLUMNS, Suppression, insert_new_suppression, suppression_from_row};
 use crate::db::{Id, Time};
 use crate::operator_compliance::{NewOperatorAudit, record_operator_audit_in_tx};
 use crate::{Store, StoreError};
@@ -121,7 +119,7 @@ impl Store {
                 last_seen: now,
                 events: 1,
             };
-            hold_address(scope, digest).await?;
+            scope.take_address_turn(digest).await?;
             // The count's row first, then the list's, in the order an event that reaches
             // the threshold takes them: the two never wait for each other.
             let mut counted = scope.sql("DELETE FROM mail_soft_bounces WHERE address_digest = ");
@@ -170,7 +168,7 @@ impl Store {
             let Some(digest) = scope.first::<String>(address).await? else {
                 return Ok(None);
             };
-            hold_address(scope, &digest).await?;
+            scope.take_address_turn(&digest).await?;
             let mut lift = scope.sql("DELETE FROM mail_suppressions WHERE id = ");
             lift.bind(Id(id))
                 .push_bind(" AND address_digest = ", digest.as_str())

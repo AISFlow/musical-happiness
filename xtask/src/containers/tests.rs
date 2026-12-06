@@ -332,6 +332,47 @@ fn every_postgres_image_is_pgvectors_of_its_major_and_compose_runs_the_tests_one
     );
 }
 
+/// Every service of `docker/compose.yaml` says how Docker keeps its log: the anchor
+/// `logging: *logging`, which caps it at `FVOCI_LOG_MAX_SIZE` × `FVOCI_LOG_MAX_FILE`, or
+/// a block of its own (`offsite` keeps none). A service without one would keep its log
+/// with the daemon's default, which caps nothing.
+#[test]
+fn every_compose_service_says_how_its_log_is_kept() {
+    let path = crate::workspace_root().join("docker/compose.yaml");
+    let compose = std::fs::read_to_string(&path).expect("docker/compose.yaml is read");
+    let (_, services) = compose
+        .split_once("\nservices:\n")
+        .expect("docker/compose.yaml has services");
+    let mut seen: Vec<(&str, bool)> = Vec::new();
+    for line in services
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with([' ', '#']))
+    {
+        if let Some(name) = line
+            .strip_prefix("  ")
+            .and_then(|rest| rest.strip_suffix(':'))
+            && !name.starts_with([' ', '#'])
+        {
+            seen.push((name, false));
+        } else if let Some(rest) = line.strip_prefix("    logging:")
+            && let Some((_, logged)) = seen.last_mut()
+        {
+            *logged = matches!(rest, " *logging" | "");
+        }
+    }
+    assert!(seen.len() > 5, "the services are read: {seen:?}");
+    let uncapped: Vec<&str> = seen
+        .iter()
+        .filter(|(_, logged)| !logged)
+        .map(|(name, _)| *name)
+        .collect();
+    assert_eq!(
+        uncapped,
+        Vec::<&str>::new(),
+        "services that say nothing of their log"
+    );
+}
+
 #[test]
 fn the_status_code_is_read_from_the_status_line() {
     assert_eq!(

@@ -83,6 +83,7 @@ impl Default for Configuration {
             export_stall_seconds: 60,
             max_concurrent_imports: DEFAULT_MAX_CONCURRENT_ARCHIVES,
             trusted_proxies: Vec::new(),
+            log_client_address: "full".to_owned(),
             login_pair_free_failures: 5,
             login_pair_base_delay_seconds: 30,
             login_pair_max_delay_seconds: 60 * 60,

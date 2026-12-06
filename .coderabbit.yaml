@@ -1,0 +1,18 @@
+# CodeRabbit reviews a pull request when it is asked to (`@coderabbitai review`): once the
+# PR's CI is green and its first review round is in, not at every push. Its reviews per hour
+# are shared by every PR of the one author, and an automatic review of each push spends them
+# on work still changing. Everything not set here comes from the organization's settings.
+inheritance: true
+reviews:
+  auto_review:
+    enabled: false
+    auto_incremental_review: false
+  # Generated, and checked by CI against their sources: kept out of the review and of its
+  # file count. rhwp-studio's hash manifest is written by import.mjs; its tree stays in,
+  # since our patches to it (`rhwp.patched`) are changes of ours.
+  path_filters:
+    - "!.sqlx/**"
+    - "!contracts/openapi.json"
+    - "!apps/web/src/lib/api/contract.ts"
+    - "!crates/server/src/api/mcp/tools.json"
+    - "!vendor/rhwp-studio/upstream.json"

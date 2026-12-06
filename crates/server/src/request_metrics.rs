@@ -335,10 +335,10 @@ mod tests {
                 get(|| async { AppError::conflict("taken").with_reason(Reason::UsernameTaken) }),
             )
             .layer(middleware::from_fn_with_state(
-                Arc::new(crate::request_log::Served {
-                    proxies: crate::config::TrustedProxies::default(),
-                    base_path: "/boards".to_owned(),
-                }),
+                Arc::new(crate::request_log::Served::new(
+                    crate::config::TrustedProxies::default(),
+                    "/boards",
+                )),
                 crate::request_log::log_request,
             ))
             .layer(middleware::from_fn_with_state(
