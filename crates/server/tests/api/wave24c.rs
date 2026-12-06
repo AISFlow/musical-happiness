@@ -13,12 +13,12 @@
 
 use std::time::Duration;
 
-use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
+use fvoci_model::{Container, OrgRole, UtcDay, Workspace, WorkspaceRole, new_id};
 use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::board_forms::{Fixture as FormFixture, agreed, select, settings as form_settings};
-use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
+use crate::common::{ApiResponse, Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::fake_smtp::FakeSmtp;
 use crate::oidc::org_of;
 use crate::plans::{check_plan_limit, grant, on as plans_on, operator, set_plan};
@@ -108,7 +108,13 @@ async fn request_and_confirm_edu(
         .check_no_content();
 }
 
-async fn assert_edu_refused(client: &Client, org_id: &str, email: &str, status: u16, reason: &str) {
+async fn assert_edu_refused(
+    client: &Client,
+    org_id: &str,
+    email: &str,
+    status: u16,
+    reason: &str,
+) -> ApiResponse {
     let resp = client
         .post(
             &format!("/org/{org_id}/edu-verification"),
@@ -123,6 +129,7 @@ async fn assert_edu_refused(client: &Client, org_id: &str, email: &str, status: 
             "expected refusal reason for {email}"
         );
     }
+    resp
 }
 
 async fn setup_intake_form(ts: &TestServer) -> (Container, Value) {
@@ -280,7 +287,7 @@ async fn edu_self_service_rules_exempt_mail_and_anti_sybil_caps() {
     let user1 = ts.client.me().await.id;
     let user2 = ts.client2.me().await.id;
 
-    // 1. Negative domain tests (all 400 naming email).
+    // 1. Negative domain tests and empty pre-'+' sub-addressing (all 400 naming email).
     for bad in [
         "u@x.ac.attacker.com",
         "u@attacker.edu.com",
@@ -290,6 +297,7 @@ async fn edu_self_service_rules_exempt_mail_and_anti_sybil_caps() {
         "u@EDU.",
         "u@x.ｅｄｕ",
         "u@cs.blocked.edu",
+        "+tag@mit.edu",
     ] {
         assert_edu_refused(&ts.client, &org1, bad, 400, "").await;
     }
@@ -318,21 +326,7 @@ async fn edu_self_service_rules_exempt_mail_and_anti_sybil_caps() {
     assert!(usage1["eduVerifiedAt"].as_i64().is_some());
     assert_eq!(usage1["usage"]["workspaceMail"], 0);
 
-    // Raw academic email must not remain in finished mail_outbox.recipient.
-    let leaked = ts
-        .app
-        .store()
-        .system()
-        .texts_unchecked(
-            "SELECT recipient FROM mail_outbox WHERE kind = 'edu_verification' \
-             AND outcome IS NOT NULL AND recipient <> ''",
-        )
-        .await
-        .expect("check outbox scrub");
-    assert!(
-        leaked.is_empty(),
-        "outbox recipient must be scrubbed: {leaked:?}"
-    );
+    assert_edu_outbox_scrubbed(&ts).await;
 
     // 4. EDU never replaces TEAM (409 edu_not_eligible).
     let team_org = make_extra_org(&ts, &user1, "Team Org").await;
@@ -358,14 +352,16 @@ async fn edu_self_service_rules_exempt_mail_and_anti_sybil_caps() {
     )
     .await;
     let org3 = make_extra_org(&ts, &user1, "Org Three").await;
-    assert_edu_refused(&op, &org3, "prof@ox.ac.uk", 409, "edu_limit_reached").await;
+    let user_cap_resp =
+        assert_edu_refused(&op, &org3, "prof@ox.ac.uk", 409, "edu_limit_reached").await;
 
     // 6. Anti-Sybil cap per academic address (cap = 2): user2 reuses alice@snu.ac.kr once,
-    // then a 3rd org using alice@snu.ac.kr is refused.
+    // then a 3rd org using alice@snu.ac.kr is refused with the same uniform detail text
+    // (never acting as a third-party academic email oracle).
     let u2_org1 = make_extra_org(&ts, &user2, "U2 Org One").await;
     request_and_confirm_edu(&ts, &ts.client2, &smtp, &u2_org1, "alice@snu.ac.kr", 2).await;
     let u2_org2 = make_extra_org(&ts, &user2, "U2 Org Two").await;
-    assert_edu_refused(
+    let addr_cap_resp = assert_edu_refused(
         &ts.client2,
         &u2_org2,
         "alice@snu.ac.kr",
@@ -373,8 +369,66 @@ async fn edu_self_service_rules_exempt_mail_and_anti_sybil_caps() {
         "edu_limit_reached",
     )
     .await;
+    assert_eq!(
+        user_cap_resp.json::<Value>()["detail"],
+        addr_cap_resp.json::<Value>()["detail"],
+        "user and address cap refusals must return identical detail text"
+    );
+
+    // 7. Sub-addressing (`+tag`) shares one digest key.
+    check_edu_sub_address_cap(&ts, &smtp, &user_cap_resp.json::<Value>()["detail"]).await;
 
     ts.teardown().await;
+}
+
+async fn assert_edu_outbox_scrubbed(ts: &TestServer) {
+    let leaked = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(
+            "SELECT recipient FROM mail_outbox WHERE kind = 'edu_verification' \
+             AND outcome IS NOT NULL AND recipient <> ''",
+        )
+        .await
+        .expect("check outbox scrub");
+    assert!(
+        leaked.is_empty(),
+        "outbox recipient must be scrubbed: {leaked:?}"
+    );
+}
+
+async fn check_edu_sub_address_cap(ts: &TestServer, smtp: &FakeSmtp, expected_detail: &Value) {
+    let mut clients = Vec::new();
+    let mut orgs = Vec::new();
+    for i in 1..=3 {
+        let client = ts
+            .register_and_login(
+                &format!("edu_sub_{i}"),
+                &format!("edu_sub_{i}@example.com"),
+                PASSWORD,
+            )
+            .await;
+        let user_id = client.me().await.id;
+        verify_email(ts, &user_id).await;
+        orgs.push(make_extra_org(ts, &user_id, &format!("Sub Org {i}")).await);
+        clients.push(client);
+    }
+    request_and_confirm_edu(ts, &clients[0], smtp, &orgs[0], "s+1@mit.edu", 1).await;
+    request_and_confirm_edu(ts, &clients[1], smtp, &orgs[1], "s+2@mit.edu", 1).await;
+    let sub_cap = assert_edu_refused(
+        &clients[2],
+        &orgs[2],
+        "s+3@mit.edu",
+        409,
+        "edu_limit_reached",
+    )
+    .await;
+    assert_eq!(
+        &sub_cap.json::<Value>()["detail"],
+        expected_detail,
+        "sub-address cap refusal must return the uniform detail"
+    );
 }
 
 /// Public form badge (`showBadge`, no `tier`), `Referrer-Policy: no-referrer` on `/forms/{token}`,
@@ -550,6 +604,144 @@ async fn org_audit_export_capability_ndjson_and_self_audit() {
     ts.teardown().await;
 }
 
+async fn call_mcp_tool(agent: &Client, id: u64, name: &str, arguments: Value) -> ApiResponse {
+    let req = agent.request(Method::POST, "/mcp").json(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": { "name": name, "arguments": arguments },
+    }));
+    Client::send(req).await
+}
+
+async fn check_mcp_activity_recording(ts: &TestServer, user1: &str, today_str: &str) {
+    let shared_org_id = org_of(ts).await;
+    let personal_ws = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT default_workspace_id::text FROM organizations \
+             WHERE owner_id = '{user1}' AND kind = 'personal'"
+        ))
+        .await
+        .expect("personal workspace")
+        .pop()
+        .expect("user1 personal workspace");
+    let pat: Value = ts
+        .client
+        .post(
+            "/users/me/api-tokens",
+            &json!({
+                "name": "stats-agent",
+                "scope": "read",
+                "workspaceIds": [TEST_WORKSPACE_ID],
+                "allowPersonalSpace": true,
+                "password": PASSWORD,
+            }),
+        )
+        .await
+        .created_json();
+    let agent = ts.client_with_token(pat["token"].as_str().expect("pat"));
+    call_mcp_tool(
+        &agent,
+        1,
+        "get_workspace_overview",
+        json!({"workspaceId": TEST_WORKSPACE_ID}),
+    )
+    .await
+    .check_ok();
+
+    let shared_activity = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT surface FROM org_daily_activity \
+             WHERE org_id = '{shared_org_id}' AND day = '{today_str}'::date"
+        ))
+        .await
+        .expect("query shared mcp activity");
+    assert_eq!(
+        shared_activity,
+        ["mcp"],
+        "get_workspace_overview must record mcp activity for shared org"
+    );
+
+    call_mcp_tool(
+        &agent,
+        2,
+        "get_workspace_overview",
+        json!({"workspaceId": personal_ws}),
+    )
+    .await
+    .check_ok();
+    let personal_activity = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(
+            "SELECT a.org_id::text FROM org_daily_activity AS a \
+             JOIN organizations AS o ON o.id = a.org_id WHERE o.kind <> 'shared'",
+        )
+        .await
+        .expect("query personal activity");
+    assert!(
+        personal_activity.is_empty(),
+        "personal space MCP call must record zero activity: {personal_activity:?}"
+    );
+}
+
+async fn check_failed_mcp_records_no_activity(ts: &TestServer, user1: &str) {
+    let fail_org = make_extra_org(ts, user1, "Fail MCP Org").await;
+    let fail_ws = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT default_workspace_id::text FROM organizations WHERE id = '{fail_org}'"
+        ))
+        .await
+        .expect("fail ws")
+        .pop()
+        .expect("fail ws id");
+    let fail_pat: Value = ts
+        .client
+        .post(
+            "/users/me/api-tokens",
+            &json!({ "name": "fail-agent", "scope": "read", "workspaceIds": [fail_ws] }),
+        )
+        .await
+        .created_json();
+    let fail_agent = ts.client_with_token(fail_pat["token"].as_str().expect("fail pat"));
+    let fail_resp = call_mcp_tool(
+        &fail_agent,
+        3,
+        "list_cards",
+        json!({"workspaceId": fail_ws, "boardId": new_id()}),
+    )
+    .await;
+    fail_resp.check_ok();
+    assert_eq!(
+        fail_resp.json::<Value>()["result"]["isError"],
+        true,
+        "unknown board must return an MCP tool error"
+    );
+    let fail_activity = ts
+        .app
+        .store()
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT surface FROM org_daily_activity WHERE org_id = '{fail_org}'"
+        ))
+        .await
+        .expect("query failed mcp activity");
+    assert!(
+        fail_activity.is_empty(),
+        "failed MCP tool call must not record activity: {fail_activity:?}"
+    );
+}
+
 /// Operator de-identified product stats (`GET /operator/stats`): admin + step-up required,
 /// `k >= 5` suppression enforced, MCP activity recorded, diaries never read.
 #[tokio::test]
@@ -569,42 +761,13 @@ async fn operator_product_stats_auth_suppression_and_mcp_activity() {
     assert_eq!(no_step_up.status.as_u16(), 403);
     assert_eq!(no_step_up.error_reason(), "password_confirmation_required");
 
-    // Issue a PAT and invoke an MCP tool call so active_orgs_mcp records today's activity.
-    let pat: Value = ts
-        .client
-        .post(
-            "/users/me/api-tokens",
-            &json!({
-                "name": "stats-agent",
-                "scope": "read",
-                "workspaceIds": [TEST_WORKSPACE_ID],
-            }),
-        )
-        .await
-        .created_json();
-    let agent = ts.client_with_token(pat["token"].as_str().expect("pat"));
-    let mcp_req = agent.request(Method::POST, "/mcp").json(&json!({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "tools/call",
-        "params": {
-            "name": "get_workspace_overview",
-            "arguments": {"workspaceId": TEST_WORKSPACE_ID},
-        }
-    }));
-    let mcp_answer = Client::send(mcp_req).await;
-    mcp_answer.check_ok();
+    let today = UtcDay::from(jiff::Timestamp::now());
+    let today_str = today.to_string();
+    check_mcp_activity_recording(&ts, &user1, &today_str).await;
+    check_failed_mcp_records_no_activity(&ts, &user1).await;
 
-    let today = fvoci_model::utc_day_of(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("time")
-            .as_millis()
-            .try_into()
-            .expect("i64"),
-    );
     ts.app
-        .compute_product_daily_stats(&today)
+        .compute_product_daily_stats(today)
         .await
         .expect("compute stats");
 
@@ -614,21 +777,20 @@ async fn operator_product_stats_auth_suppression_and_mcp_activity() {
     assert_eq!(stats["suppressionThreshold"], 5);
     let rows = stats["rows"].as_array().expect("stats rows");
     assert_ne!(rows.len(), 0);
-    // With < 5 orgs, every non-null count must be absent (all suppressed as null).
+    // Only 2 shared FREE orgs exist; personal spaces are excluded, so every cell is suppressed.
     for row in rows {
         assert!(
             row["count"].is_null(),
-            "cells with < 5 orgs must be suppressed: {row}"
+            "cells with < 5 shared orgs must be suppressed: {row}"
         );
     }
 
-    // init_basic() starts with 3 FREE orgs (1 shared + 2 personal -> < 5, suppressed).
-    // Create 2 more shared orgs (total 5 FREE orgs) and recompute -> orgs_by_tier/free = 5.
-    for i in 0..2 {
+    // Create 3 more shared FREE orgs (total 5 shared FREE orgs) and recompute -> free = 5.
+    for i in 0..3 {
         make_extra_org(&ts, &user1, &format!("Stat Org {i}")).await;
     }
     ts.app
-        .compute_product_daily_stats(&today)
+        .compute_product_daily_stats(today)
         .await
         .expect("recompute stats");
     let stats5: Value = op.get("/operator/stats?days=7").await.ok_json();
@@ -636,7 +798,7 @@ async fn operator_product_stats_auth_suppression_and_mcp_activity() {
         .as_array()
         .expect("rows")
         .iter()
-        .find(|r| r["day"] == today && r["metric"] == "orgs_by_tier" && r["bucket"] == "free")
+        .find(|r| r["day"] == today_str && r["metric"] == "orgs_by_tier" && r["bucket"] == "free")
         .expect("free tier row");
     assert_eq!(free_row["count"], 5);
 

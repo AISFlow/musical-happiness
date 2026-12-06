@@ -1,16 +1,17 @@
 //! Cookieless, de-identified daily product statistics (`product_daily_stats`) and
-//! per-day surface activity markers (`org_daily_activity`).
+//! per-day shared-organization surface activity markers (`org_daily_activity`).
 //!
-//! All counts in `product_daily_stats` are computed from database state (never client
-//! beacons or cookies), apply k >= 5 cell suppression (`NULL` when fewer than 5
-//! organizations fall in a cell), are idempotent per UTC day (`ON CONFLICT DO UPDATE`),
-//! and never read diary content or diary activity.
+//! All counts in `product_daily_stats` are computed from database state across live
+//! shared organizations only (never personal spaces, diaries, client beacons, or cookies),
+//! apply primary and secondary k >= 5 cell suppression (`NULL` when fewer than 5
+//! organizations fall in a cell or when needed to prevent complementary subtraction), and
+//! are idempotent per UTC day (`ON CONFLICT DO UPDATE`).
 
 use std::collections::BTreeMap;
 
 use fvoci_model::{
-    OrgActivitySurface, PeriodYm, ProductDailyStat, ProductStatBucket, ProductStatMetric, TimeZone,
-    day_at, suppress_below_k, utc_day_window,
+    OrgActivitySurface, PeriodYm, ProductDailyStat, ProductStatBucket, ProductStatMetric, UtcDay,
+    suppress_partition,
 };
 
 use crate::Store;
@@ -18,34 +19,38 @@ use crate::db::{Id, Param, Scope, Time};
 use crate::error::StoreError;
 
 /// Records that `org_id` was active on `surface` on the UTC day of `at`, inside an
-/// existing transaction. Never called for diaries.
+/// existing transaction. Writes nothing for personal spaces, deleted organizations, or
+/// system organizations.
 pub(crate) async fn record_activity_in_tx(
     scope: &mut Scope<'_>,
     org_id: &str,
     surface: OrgActivitySurface,
     at: i64,
 ) -> Result<(), StoreError> {
-    let Some(day) = day_at(at, &TimeZone::default()) else {
-        return Ok(());
-    };
-    let mut sql = scope.sql("INSERT INTO org_daily_activity (org_id, day, surface) VALUES (");
+    let day = UtcDay::of_millis(at).map_err(|_| StoreError::TimeOutOfRange(at))?;
+    let day_text = day.to_string();
+    let mut sql = scope.sql("INSERT INTO org_daily_activity (org_id, day, surface) SELECT o.id, ");
     sql.changing_no_access()
-        .bind(Id(org_id))
-        .push_bind(", ", day.as_str())
+        .bind(day_text.as_str())
         .push("::date")
         .push_bind(", ", surface.as_str())
-        .push(") ON CONFLICT (org_id, day, surface) DO NOTHING");
+        .push_bind(" FROM organizations AS o WHERE o.id = ", Id(org_id))
+        .push(
+            " AND o.kind = 'shared' AND o.deleted_at IS NULL AND NOT o.is_system \
+             ON CONFLICT (org_id, day, surface) DO NOTHING",
+        );
     scope.execute(sql).await?;
     Ok(())
 }
 
 impl Store {
-    /// Marks the handle's organization active on `surface` on the UTC calendar day of
-    /// `at` (`ON CONFLICT DO NOTHING`). Never called for diaries.
+    /// Marks the handle's shared organization active on `surface` on the UTC calendar day
+    /// of `at` (`ON CONFLICT DO NOTHING`). Personal spaces record nothing.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    /// Returns [`StoreError::NoOrganization`], [`StoreError::TimeOutOfRange`], or
+    /// [`StoreError::Database`].
     pub async fn record_org_daily_activity(
         &self,
         surface: OrgActivitySurface,
@@ -58,26 +63,51 @@ impl Store {
         .await
     }
 
-    /// Computes and idempotently stores all [`ProductStatMetric`] rows for UTC calendar
-    /// `day` (`YYYY-MM-DD`) in `product_daily_stats`.
+    /// Removes `org_daily_activity` rows strictly older than `before` (UTC calendar day).
     ///
-    /// Cells counting fewer than 5 organizations are stored as `NULL` (suppressed).
-    /// Diaries and diary activity are never read.
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the delete fails.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "activity retention sweep prunes expired daily markers across organizations"
+    )]
+    pub async fn prune_org_daily_activity(&self, before: UtcDay) -> Result<u64, StoreError> {
+        let cutoff = before.to_string();
+        self.system()
+            .with_write_conn(async |scope| {
+                let mut sql = scope.sql("DELETE FROM org_daily_activity WHERE day < ");
+                sql.changing_no_access()
+                    .bind(cutoff.as_str())
+                    .push("::date");
+                scope.execute(sql).await
+            })
+            .await
+    }
+
+    /// Computes and idempotently stores all [`ProductStatMetric`] rows for UTC calendar
+    /// `day` in `product_daily_stats` across live shared organizations.
+    ///
+    /// Applies primary and secondary k >= 5 suppression so no cell or subtraction reveals
+    /// fewer than 5 organizations. Personal spaces and diaries are never included.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] on SQL failure, or [`StoreError::Corrupt`] if
-    /// `day` is not a valid `YYYY-MM-DD` date.
+    /// `day` falls outside supported period years.
     #[expect(
         clippy::disallowed_methods,
         reason = "daily aggregate product statistics scan across organizations"
     )]
     pub async fn compute_product_daily_stats(
         &self,
-        day: &str,
+        day: UtcDay,
         server_max_org_storage_bytes: u64,
     ) -> Result<(), StoreError> {
-        let (period, start_ms, end_ms) = day_window(day)?;
+        let (period, start_ms, end_ms) = day.window().map_err(|error| StoreError::Corrupt {
+            column: "day",
+            reason: error.to_string(),
+        })?;
         self.system()
             .transaction(async |scope| {
                 let mut counts: BTreeMap<(ProductStatMetric, ProductStatBucket), i64> =
@@ -107,28 +137,38 @@ impl Store {
             .await
     }
 
-    /// Lists stored `product_daily_stats` rows from `since_day` (`YYYY-MM-DD`, inclusive)
-    /// onwards, newest day first.
+    /// Lists stored `product_daily_stats` rows from `since_day` (inclusive) onwards, newest
+    /// day first.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`].
     pub async fn product_daily_stats(
         &self,
-        since_day: &str,
+        since_day: UtcDay,
     ) -> Result<Vec<ProductDailyStat>, StoreError> {
+        let since = since_day.to_string();
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
                 "SELECT day::text, metric, bucket, count FROM product_daily_stats \
                  WHERE day >= ",
             );
-            sql.bind(since_day)
+            sql.bind(since.as_str())
                 .push("::date ORDER BY day DESC, metric ASC, bucket ASC");
             scope
                 .fetch_all(sql)
                 .await?
                 .iter()
                 .map(|row| {
+                    let day: UtcDay =
+                        row.text(0)?
+                            .parse()
+                            .map_err(|error: fvoci_model::ParseUtcDayError| {
+                                StoreError::Corrupt {
+                                    column: "day",
+                                    reason: error.to_string(),
+                                }
+                            })?;
                     let metric: ProductStatMetric = row.text(1)?.parse().map_err(
                         |error: fvoci_model::ParseProductStatMetricError| StoreError::Corrupt {
                             column: "metric",
@@ -142,7 +182,7 @@ impl Store {
                         },
                     )?;
                     Ok(ProductDailyStat {
-                        day: row.text(0)?,
+                        day,
                         metric,
                         bucket,
                         count: row.opt_int(3)?,
@@ -154,14 +194,6 @@ impl Store {
     }
 }
 
-/// Parses `YYYY-MM-DD` into its UTC month (`PeriodYm`) and `[start_ms, end_ms)` window.
-fn day_window(day: &str) -> Result<(PeriodYm, i64, i64), StoreError> {
-    utc_day_window(day).map_err(|reason| StoreError::Corrupt {
-        column: "day",
-        reason,
-    })
-}
-
 async fn count_orgs_by_tier(
     scope: &mut Scope<'_>,
     counts: &mut BTreeMap<(ProductStatMetric, ProductStatBucket), i64>,
@@ -169,7 +201,7 @@ async fn count_orgs_by_tier(
     let sql = scope.sql(
         "SELECT e.tier, COUNT(*)::bigint FROM organizations AS o \
          JOIN org_entitlements AS e ON e.org_id = o.id \
-         WHERE o.deleted_at IS NULL AND NOT o.is_system \
+         WHERE o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared' \
          GROUP BY e.tier",
     );
     for row in scope.fetch_all(sql).await? {
@@ -198,23 +230,22 @@ async fn count_storage_utilization(
          (COALESCE(f.bytes, 0) + COALESCE(fv.bytes, 0) + COALESCE(u.bytes, 0))::bigint AS used, \
          LEAST(",
     );
-    sql.bind(ceiling).push(
-        ", COALESCE(e.max_storage_bytes, t.max_storage_bytes, ",
-    )
-    .bind(ceiling)
-    .push(
-        "))::bigint AS cap \
-         FROM organizations AS o \
-         JOIN org_entitlements AS e ON e.org_id = o.id \
-         JOIN entitlement_tiers AS t ON t.tier = e.tier \
-         LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM files GROUP BY org_id) AS f \
-           ON f.org_id = o.id \
-         LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM file_versions GROUP BY org_id) AS fv \
-           ON fv.org_id = o.id \
-         LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM uploads WHERE closed_at IS NULL GROUP BY org_id) AS u \
-           ON u.org_id = o.id \
-         WHERE o.deleted_at IS NULL AND NOT o.is_system",
-    );
+    sql.bind(ceiling)
+        .push(", COALESCE(e.max_storage_bytes, t.max_storage_bytes, ")
+        .bind(ceiling)
+        .push(
+            "))::bigint AS cap \
+             FROM organizations AS o \
+             JOIN org_entitlements AS e ON e.org_id = o.id \
+             JOIN entitlement_tiers AS t ON t.tier = e.tier \
+             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM files GROUP BY org_id) AS f \
+               ON f.org_id = o.id \
+             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM file_versions GROUP BY org_id) AS fv \
+               ON fv.org_id = o.id \
+             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM uploads WHERE closed_at IS NULL GROUP BY org_id) AS u \
+               ON u.org_id = o.id \
+             WHERE o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared'",
+        );
     for row in scope.fetch_all(sql).await? {
         let used = u64::try_from(row.int(0)?).unwrap_or(0);
         let cap = u64::try_from(row.int(1)?).unwrap_or(0);
@@ -267,20 +298,21 @@ async fn count_monthly_utilization(
 
 async fn count_active_surface(
     scope: &mut Scope<'_>,
-    day: &str,
+    day: UtcDay,
     surface: OrgActivitySurface,
     metric: ProductStatMetric,
     counts: &mut BTreeMap<(ProductStatMetric, ProductStatBucket), i64>,
 ) -> Result<(), StoreError> {
+    let day_text = day.to_string();
     let mut sql = scope.sql(
         "SELECT COUNT(DISTINCT a.org_id)::bigint FROM org_daily_activity AS a \
          JOIN organizations AS o ON o.id = a.org_id \
          WHERE a.day = ",
     );
-    sql.bind(day)
+    sql.bind(day_text.as_str())
         .push("::date")
         .push_bind(" AND a.surface = ", surface.as_str())
-        .push(" AND o.deleted_at IS NULL AND NOT o.is_system");
+        .push(" AND o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared'");
     let count: i64 = scope.first(sql).await?.unwrap_or(0);
     counts.insert((metric, ProductStatBucket::All), count);
     Ok(())
@@ -299,7 +331,7 @@ async fn count_edu_conversions(
     );
     sql.bind(Time(start_ms))
         .push_bind(" AND ev.verified_at < ", Time(end_ms))
-        .push(" AND o.deleted_at IS NULL AND NOT o.is_system");
+        .push(" AND o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared'");
     let count: i64 = scope.first(sql).await?.unwrap_or(0);
     counts.insert(
         (ProductStatMetric::EduConversions, ProductStatBucket::All),
@@ -310,21 +342,26 @@ async fn count_edu_conversions(
 
 async fn upsert_daily_stats(
     scope: &mut Scope<'_>,
-    day: &str,
+    day: UtcDay,
     counts: &BTreeMap<(ProductStatMetric, ProductStatBucket), i64>,
 ) -> Result<(), StoreError> {
+    let day_text = day.to_string();
     let mut sql = scope.sql("INSERT INTO product_daily_stats (day, metric, bucket, count) VALUES ");
+    sql.changing_no_access();
     let mut first = true;
     for metric in ProductStatMetric::ALL {
-        for &bucket in metric.buckets() {
+        let raw: Vec<(ProductStatBucket, i64)> = metric
+            .buckets()
+            .iter()
+            .map(|&bucket| (bucket, counts.get(&(metric, bucket)).copied().unwrap_or(0)))
+            .collect();
+        for (bucket, stored) in suppress_partition(&raw) {
             if !first {
                 sql.push(", ");
             }
             first = false;
-            let raw = counts.get(&(metric, bucket)).copied().unwrap_or(0);
-            let stored = suppress_below_k(raw);
             sql.push("(")
-                .bind(day)
+                .bind(day_text.as_str())
                 .push("::date")
                 .push_bind(", ", metric.as_str())
                 .push_bind(", ", bucket.as_str())

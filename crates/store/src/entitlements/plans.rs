@@ -316,7 +316,7 @@ pub(crate) async fn upgrade_free_to_edu(
         return Ok(false);
     }
     let mut sql = scope.sql("UPDATE org_entitlements SET tier = ");
-    sql.bind(Tier::edu_target().as_str())
+    sql.bind(Tier::Edu.as_str())
         .push(", alpha_early_adopter = false, granted_by = NULL")
         .push_bind(", granted_at = ", Time(now))
         .push_bind(", reason = ", "edu_self_service")
@@ -338,7 +338,7 @@ pub(crate) async fn count_active_edu_orgs_by_user(
     );
     sql.bind(Id(user_id))
         .push(" AND o.deleted_at IS NULL AND NOT o.is_system")
-        .push_bind(" AND e.tier = ", Tier::edu_target().as_str());
+        .push_bind(" AND e.tier = ", Tier::Edu.as_str());
     let count: i64 = scope.first(sql).await?.unwrap_or(0);
     Ok(u64::try_from(count).unwrap_or(0))
 }
@@ -356,7 +356,7 @@ pub(crate) async fn count_active_edu_orgs_by_digest(
     );
     sql.bind(address_digest)
         .push(" AND o.deleted_at IS NULL AND NOT o.is_system")
-        .push_bind(" AND e.tier = ", Tier::edu_target().as_str());
+        .push_bind(" AND e.tier = ", Tier::Edu.as_str());
     let count: i64 = scope.first(sql).await?.unwrap_or(0);
     Ok(u64::try_from(count).unwrap_or(0))
 }

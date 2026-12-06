@@ -13,8 +13,8 @@ use fvoci_model::{
     AcademicEmail, AuditRecord, CompleteEduVerification, MailKind, RequestEduVerification, new_id,
 };
 use fvoci_store::{
-    AuditExportCutoff, ClaimedMail, EduConfirmOutcome, EduRequestOutcome, EduVerificationRequest,
-    MailRenewal, NewMail, ServerFence,
+    AuditExportCutoff, ClaimedMail, EduConfirmOutcome, EduRequestOutcome, EduRequestRefusal,
+    EduVerificationRequest, MailRenewal, NewMail, ServerFence,
 };
 
 use super::App;
@@ -59,16 +59,16 @@ impl From<&AuditExportCursor> for AuditExportCutoff {
 }
 
 impl App {
-    /// Computes the keyed HMAC-SHA256 hex digest of an academic address under
-    /// `FVOCI_SECRET_KEY` derived with [`EDU_ADDRESS_PURPOSE`].
-    fn edu_address_digest(&self, email: &AcademicEmail) -> Result<String, AppError> {
+    /// Computes the keyed HMAC-SHA256 hex digest of an academic address's sub-address-folded
+    /// digest key under `FVOCI_SECRET_KEY` derived with [`EDU_ADDRESS_PURPOSE`].
+    fn edu_address_digest(&self, digest_key: &str) -> Result<String, AppError> {
         let secret = self.config().secret_key.as_ref().ok_or_else(|| {
             AppError::conflict("a server secret_key is required to verify academic email addresses")
                 .with_reason(Reason::SecretKeyRequired)
         })?;
         let key = hmac::Key::new(hmac::HMAC_SHA256, &secret.derive(EDU_ADDRESS_PURPOSE));
         Ok(fvoci_model::lower_hex(
-            hmac::sign(&key, email.as_str().as_bytes()).as_ref(),
+            hmac::sign(&key, digest_key.as_bytes()).as_ref(),
         ))
     }
 
@@ -118,12 +118,13 @@ impl App {
                 "EDU verification outside an organization",
             ));
         };
-        let digest = self.edu_address_digest(&email)?;
+        let digest_key = email.digest_key();
+        let digest = self.edu_address_digest(&digest_key)?;
         let quota_key = format!("edu:{actor_user_id}");
         let Some(account_quota) = self.inner.mail.count_email_change(&quota_key) else {
             return Err(AppError::rate_limited(EDU_QUOTA_WAIT));
         };
-        let Some(address_quota) = self.inner.mail.count_verification(email.as_str()) else {
+        let Some(address_quota) = self.inner.mail.count_verification(&digest_key) else {
             self.inner
                 .mail
                 .give_back_email_change(&quota_key, account_quota);
@@ -142,7 +143,7 @@ impl App {
                     .give_back_email_change(&quota_key, account_quota);
                 self.inner
                     .mail
-                    .give_back_verification(email.as_str(), address_quota);
+                    .give_back_verification(&digest_key, address_quota);
                 return Err(error);
             }
         };
@@ -172,14 +173,23 @@ impl App {
                 self.wake_mail();
                 Ok(())
             }
-            other => {
+            Ok(EduRequestOutcome::Refused(refusal)) => {
                 self.inner
                     .mail
                     .give_back_email_change(&quota_key, account_quota);
                 self.inner
                     .mail
-                    .give_back_verification(email.as_str(), address_quota);
-                Err(edu_request_error(other?))
+                    .give_back_verification(&digest_key, address_quota);
+                Err(edu_request_error(refusal))
+            }
+            Err(error) => {
+                self.inner
+                    .mail
+                    .give_back_email_change(&quota_key, account_quota);
+                self.inner
+                    .mail
+                    .give_back_verification(&digest_key, address_quota);
+                Err(error.into())
             }
         }
     }
@@ -305,27 +315,21 @@ fn parse_edu_language(explicit: &str, accept_language: Option<&str>) -> Option<L
     })
 }
 
-fn edu_request_error(outcome: EduRequestOutcome) -> AppError {
-    match outcome {
-        EduRequestOutcome::Queued => AppError::internal("unexpected queued outcome"),
-        EduRequestOutcome::AccountEmailUnverified => AppError::forbidden(
+fn edu_request_error(refusal: EduRequestRefusal) -> AppError {
+    match refusal {
+        EduRequestRefusal::AccountEmailUnverified => AppError::forbidden(
             "confirm your account email address before verifying an academic email",
         )
         .with_reason(Reason::EmailUnverified),
-        EduRequestOutcome::NotEligible => {
+        EduRequestRefusal::NotEligible => {
             AppError::conflict("only free shared organizations can self-verify for EDU")
                 .with_reason(Reason::EduNotEligible)
         }
-        EduRequestOutcome::UserCapReached => {
-            AppError::conflict("you have already verified the maximum number of EDU organizations")
+        EduRequestRefusal::UserCapReached | EduRequestRefusal::AddressCapReached => {
+            AppError::conflict("the active EDU organization limit has been reached")
                 .with_reason(Reason::EduLimitReached)
         }
-        EduRequestOutcome::AddressCapReached => AppError::conflict(
-            "this academic email address has already verified the maximum number of \
-             EDU organizations",
-        )
-        .with_reason(Reason::EduLimitReached),
-        EduRequestOutcome::NotFound => AppError::not_found("organization"),
+        EduRequestRefusal::NotFound => AppError::not_found("organization"),
     }
 }
 

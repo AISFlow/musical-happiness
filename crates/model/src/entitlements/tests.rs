@@ -155,15 +155,6 @@ fn a_period_is_the_utc_month_of_an_instant_and_resets_at_the_next() {
 }
 
 #[test]
-fn only_free_can_self_verify_edu() {
-    assert!(Tier::Free.can_self_verify_edu());
-    assert!(!Tier::Edu.can_self_verify_edu());
-    assert!(!Tier::Team.can_self_verify_edu());
-    assert!(!Tier::Enterprise.can_self_verify_edu());
-    assert_eq!(Tier::edu_target(), Tier::Edu);
-}
-
-#[test]
 fn a_period_is_read_from_yyyy_mm_alone() {
     for text in ["2026-12", "0001-01", "9998-12"] {
         let period: PeriodYm = text.parse().expect(text);

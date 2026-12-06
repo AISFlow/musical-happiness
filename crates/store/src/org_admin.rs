@@ -7,16 +7,20 @@
 //! ([`Tenant::Org`](crate::Tenant::Org)). What is changed is recorded in the audit log
 //! in the same transaction.
 
+mod joinings;
+
 use fvoci_model::{
     AuditAction, OrgMember, OrgRole, OrgWorkspace, Organization, OrganizationPatch, Workspace,
     WorkspaceRole,
 };
 
+use self::joinings::end_joining;
+pub(crate) use self::joinings::{leave_joinings, membership, revoke_joinings};
 use crate::audit::{self, AuditActor, AuditEntry};
 use crate::db::{Id, LockRank, OptId, OrganizationHeld, Row, RowLock, Scope, Time};
 use crate::error::{StoreError, Taken};
 use crate::trash::{self, Purged, Trashed};
-use crate::{Paging, Store, directory, joinings, person_names, users, workspaces};
+use crate::{Paging, Store, directory, joinings as role_joinings, person_names, users, workspaces};
 
 /// What became of a change of a member's role in the organization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,17 +87,17 @@ impl Store {
             if patch.hide_form_badge == Some(true) {
                 crate::entitlements::require_hide_form_badge(scope).await?;
             }
-            let changes_public_links = patch
+            let changes_access = patch
                 .public_links
-                .is_some_and(|on| on != before.public_links);
-            let changes_allow_copy_out = patch
-                .allow_copy_out
-                .is_some_and(|on| on != before.allow_copy_out);
-            let changes_allow_api_tokens = patch
-                .allow_api_tokens
-                .is_some_and(|on| on != before.allow_api_tokens);
+                .is_some_and(|on| on != before.public_links)
+                || patch
+                    .allow_copy_out
+                    .is_some_and(|on| on != before.allow_copy_out)
+                || patch
+                    .allow_api_tokens
+                    .is_some_and(|on| on != before.allow_api_tokens);
             let mut sql = scope.sql("UPDATE organizations SET updated_at = ");
-            if !changes_public_links && !changes_allow_copy_out && !changes_allow_api_tokens {
+            if !changes_access {
                 sql.changing_no_access();
             }
             sql.bind(Time(scope.now_millis()));
@@ -114,7 +118,7 @@ impl Store {
             }
             sql.push_bind(" WHERE id = ", scope.org()?);
             scope.execute(sql).await?;
-            crate::audit_export::record_org_toggles(scope, actor_id, &before, patch).await?;
+            record_org_toggles(scope, actor_id, &before, patch).await?;
             organization(scope).await
         })
         .await
@@ -484,7 +488,7 @@ impl Store {
             if matches!(membership, Some((WorkspaceRole::Admin, _))) {
                 return Ok(Joining::Already);
             }
-            let held = joinings::held_roles(scope, workspace_id, user_id).await?;
+            let held = role_joinings::held_roles(scope, workspace_id, user_id).await?;
             if let Some((prior, _)) = membership {
                 let mut sql = scope.sql("UPDATE workspace_members SET role = ");
                 sql.bind(WorkspaceRole::Admin.as_str())
@@ -549,6 +553,52 @@ impl Store {
         })
         .await
     }
+}
+
+/// Records organization-level audit entries for every boolean toggle changed by `p`.
+async fn record_org_toggles(
+    scope: &mut Scope<'_>,
+    actor_id: &str,
+    b: &Organization,
+    p: &OrganizationPatch,
+) -> Result<(), StoreError> {
+    use AuditAction as A;
+    let mut actions = Vec::new();
+    let mut push = |next: Option<bool>, prev: bool, on: A, off: A| {
+        if let Some(val) = next
+            && val != prev
+        {
+            actions.push(if val { on } else { off });
+        }
+    };
+    push(
+        p.public_links,
+        b.public_links,
+        A::PublicLinksEnabled,
+        A::PublicLinksDisabled,
+    );
+    push(
+        p.allow_copy_out,
+        b.allow_copy_out,
+        A::CopyOutEnabled,
+        A::CopyOutDisabled,
+    );
+    push(
+        p.allow_api_tokens,
+        b.allow_api_tokens,
+        A::ApiTokensEnabled,
+        A::ApiTokensDisabled,
+    );
+    push(
+        p.hide_form_badge,
+        b.hide_form_badge,
+        A::FormBadgeHidden,
+        A::FormBadgeShown,
+    );
+    for action in actions {
+        audit::record_entry(scope, &AuditEntry::new("", actor_id, action, &b.id)).await?;
+    }
+    Ok(())
 }
 
 /// The handle's organization as it is stored.
@@ -736,175 +786,6 @@ async fn another_admin(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, Sto
         .push_bind(" AND om.user_id <> ", Id(user_id))
         .push(" LIMIT 1");
     scope.exists(sql).await
-}
-
-/// How a user who joined a workspace as the organization's administrator was in it
-/// before: as what, if a member.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Joined {
-    prior: Option<WorkspaceRole>,
-    /// Their roles on the workspace's boards then (`joinings::held_roles`); `null` for
-    /// none kept.
-    held: serde_json::Value,
-}
-
-/// What the user is in the workspace and, if they joined it as the organization's
-/// administrator, how they were in it before.
-pub(crate) async fn membership(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-) -> Result<Option<(WorkspaceRole, Option<Joined>)>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT role, via_org_admin, prior_role, prior_container_roles FROM workspace_members \
-         WHERE workspace_id = ",
-    );
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND user_id = ", Id(user_id));
-    let Some(row) = scope.fetch_optional(sql).await? else {
-        return Ok(None);
-    };
-    let joined = if row.bool(1)? {
-        let prior = row.text(2)?;
-        Some(Joined {
-            prior: if prior.is_empty() {
-                None
-            } else {
-                Some(role(&row, 2)?)
-            },
-            held: row.json(3, "workspace_members.prior_container_roles")?,
-        })
-    } else {
-        None
-    };
-    Ok(Some((role(&row, 0)?, joined)))
-}
-
-/// Takes back from the user every joining of a workspace of the handle's organization
-/// as the organization's administrator, in use or in the trash, on behalf of
-/// `actor`, recording each in its workspace. Returns the workspaces of the joinings, by
-/// identifier.
-pub(crate) async fn revoke_joinings(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    actor: &AuditActor,
-) -> Result<Vec<String>, StoreError> {
-    end_joinings(scope, user_id, |workspace_id| {
-        AuditEntry::by(
-            actor,
-            workspace_id,
-            AuditAction::OrgAdminRevoked,
-            workspace_id,
-        )
-        .with_subject(user_id)
-    })
-    .await
-}
-
-/// Ends every joining of a workspace of the handle's organization the user made as its
-/// administrator, at their own asking, as they leave the organization: each recorded in
-/// its workspace as leaving it (`leave_workspace_as_org_admin`) is. Returns the
-/// workspaces, by identifier: one they were no member of before is not theirs any more.
-pub(crate) async fn leave_joinings(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-) -> Result<Vec<String>, StoreError> {
-    end_joinings(scope, user_id, |workspace_id| {
-        AuditEntry::new(
-            workspace_id,
-            user_id,
-            AuditAction::OrgAdminLeft,
-            workspace_id,
-        )
-    })
-    .await
-}
-
-/// Ends every joining of the user's of a workspace of the handle's organization, in
-/// use or in the trash, and records each in its workspace as `record` has it. Returns
-/// the workspaces of the joinings, by identifier.
-async fn end_joinings(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    record: impl Fn(&str) -> AuditEntry,
-) -> Result<Vec<String>, StoreError> {
-    let mut sql = scope.sql(
-        "SELECT wm.workspace_id, wm.prior_role, wm.prior_container_roles \
-         FROM workspace_members AS wm \
-         JOIN workspaces AS w ON w.id = wm.workspace_id WHERE wm.user_id = ",
-    );
-    sql.bind(Id(user_id))
-        .push_bind(" AND wm.via_org_admin = ", true)
-        .push_bind(" AND w.org_id = ", scope.org()?)
-        .push(" ORDER BY wm.workspace_id");
-    let rows = scope.fetch_all(sql).await?;
-    let mut ended = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let workspace_id = row.id(0)?;
-        let prior = row.text(1)?;
-        let joined = Joined {
-            prior: if prior.is_empty() {
-                None
-            } else {
-                Some(role(row, 1)?)
-            },
-            held: row.json(2, "workspace_members.prior_container_roles")?,
-        };
-        end_joining(scope, &workspace_id, user_id, joined).await?;
-        audit::record_entry(scope, &record(&workspace_id)).await?;
-        ended.push(workspace_id);
-    }
-    Ok(ended)
-}
-
-/// Ends a joining of a workspace as the organization's administrator: the user is
-/// what they were in it before, or no member if they were none, and has the roles on
-/// its boards they had when they joined, and no other (`joinings::give_back_roles`).
-async fn end_joining(
-    scope: &mut Scope<'_>,
-    workspace_id: &str,
-    user_id: &str,
-    joined: Joined,
-) -> Result<(), StoreError> {
-    joinings::give_back_roles(scope, workspace_id, user_id, joined.held).await?;
-    if joined.prior.is_none() || joined.prior == Some(WorkspaceRole::Guest) {
-        crate::container_team_membership::remove_workspace_teams(scope, workspace_id, user_id)
-            .await?;
-        crate::api_tokens::forget_workspace_of_user(scope, workspace_id, user_id).await?;
-    }
-    let mut sql = match joined.prior {
-        Some(prior) => {
-            let mut sql = scope.sql("UPDATE workspace_members SET role = ");
-            sql.bind(prior.as_str())
-                .push_bind(", via_org_admin = ", false)
-                .push(", prior_role = NULL, prior_container_roles = NULL");
-            sql
-        }
-        None => scope.sql("DELETE FROM workspace_members"),
-    };
-    sql.push_bind(" WHERE workspace_id = ", Id(workspace_id))
-        .push_bind(" AND user_id = ", Id(user_id));
-    scope.execute(sql).await?;
-    if joined.prior.is_none() {
-        crate::favorites::forget_user_in_workspace(scope, workspace_id, user_id).await?;
-        crate::unit_progress::forget_user_in_workspace(scope, workspace_id, user_id).await?;
-        crate::course_exams::forget_user_in_workspace(scope, workspace_id, user_id).await?;
-        crate::unit_reviews::forget_user_in_workspace(scope, workspace_id, user_id).await?;
-    } else {
-        crate::unit_progress::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
-            .await?;
-        crate::course_exams::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
-            .await?;
-        crate::unit_reviews::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
-            .await?;
-        // A guest again: their stars on the open boards they are not invited to go, as
-        // becoming one takes them. One who works there still reads those boards.
-        if joined.prior == Some(WorkspaceRole::Guest) {
-            crate::favorites::forget_user_in_workspace_unjoined(scope, workspace_id, user_id)
-                .await?;
-        }
-    }
-    Ok(())
 }
 
 /// Reads the violation of the unique index of the names of the workspaces in use.

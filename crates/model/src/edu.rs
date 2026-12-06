@@ -195,11 +195,15 @@ impl EduDomainRules {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcademicEmail {
     canonical: String,
+    base_local: String,
     domain: AcademicDomain,
 }
 
 impl AcademicEmail {
     /// Parses `raw` as an email address and parses its domain with [`AcademicDomain::parse`].
+    ///
+    /// Rejects empty local parts and sub-addressed local parts with an empty base before
+    /// `'+'` (such as `+tag@mit.edu`).
     ///
     /// # Errors
     ///
@@ -213,18 +217,33 @@ impl AcademicEmail {
         if local.is_empty() || raw_domain.contains('@') {
             return Err(ParseDomainError::InvalidDns(raw.to_owned()));
         }
+        let base = local.split_once('+').map_or(local, |(prefix, _)| prefix);
+        if base.is_empty() {
+            return Err(ParseDomainError::InvalidDns(raw.to_owned()));
+        }
         let domain = AcademicDomain::parse(raw_domain)?;
         let canonical = format!("{}@{}", local.to_lowercase(), domain.as_str());
         if !is_email_valid(&canonical) {
             return Err(ParseDomainError::InvalidDns(raw.to_owned()));
         }
-        Ok(Self { canonical, domain })
+        Ok(Self {
+            canonical,
+            base_local: base.to_lowercase(),
+            domain,
+        })
     }
 
-    /// Canonical lowercased address (`local@ascii_domain`) used for keyed digesting and mail.
+    /// Canonical lowercased address (`local@ascii_domain`) used for sending mail.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.canonical
+    }
+
+    /// Anti-Sybil digest key (`base_local@ascii_domain`), folding RFC 5233 `+tag`
+    /// sub-addressing so `alice+1@mit.edu` and `alice@mit.edu` produce the same digest.
+    #[must_use]
+    pub fn digest_key(&self) -> String {
+        format!("{}@{}", self.base_local, self.domain.as_str())
     }
 
     /// The parsed DNS domain of this address.
@@ -362,8 +381,29 @@ mod tests {
     fn academic_email_normalizes_case_and_rejects_bad_domains() {
         let email = AcademicEmail::parse("  Alice@MIT.EDU  ").expect("valid");
         assert_eq!(email.as_str(), "alice@mit.edu");
+        assert_eq!(email.digest_key(), "alice@mit.edu");
         assert_eq!(email.domain().as_str(), "mit.edu");
         assert!(AcademicEmail::parse("alice@MIT.EDU.").is_err());
         assert!(AcademicEmail::parse("alice@mit.\u{FF45}\u{FF44}\u{FF55}").is_err());
+    }
+
+    #[test]
+    fn academic_email_folds_sub_addressing_in_digest_key_and_rejects_empty_base() {
+        for (raw, want_mail, want_key) in [
+            ("s+1@mit.edu", "s+1@mit.edu", "s@mit.edu"),
+            ("S+2@MIT.EDU", "s+2@mit.edu", "s@mit.edu"),
+            ("s+3+lab@mit.edu", "s+3+lab@mit.edu", "s@mit.edu"),
+            ("s@mit.edu", "s@mit.edu", "s@mit.edu"),
+        ] {
+            let email = AcademicEmail::parse(raw).expect(raw);
+            assert_eq!(email.as_str(), want_mail, "{raw}");
+            assert_eq!(email.digest_key(), want_key, "{raw}");
+        }
+        for rejected in ["+tag@mit.edu", "+@mit.edu", "++tag@mit.edu"] {
+            assert!(
+                AcademicEmail::parse(rejected).is_err(),
+                "{rejected:?} must be refused"
+            );
+        }
     }
 }

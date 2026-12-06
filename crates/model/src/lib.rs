@@ -368,8 +368,8 @@ pub use problem::{InvalidInput, PROBLEM_MEDIA_TYPE, Problem, json_pointer, point
 pub use product_stats::{
     OperatorProductStats, OrgActivitySurface, PRODUCT_STATS_DEFAULT_DAYS, PRODUCT_STATS_MAX_DAYS,
     PRODUCT_STATS_SUPPRESSION_THRESHOLD, ParseOrgActivitySurfaceError, ParseProductStatBucketError,
-    ParseProductStatMetricError, ProductDailyStat, ProductStatBucket, ProductStatMetric,
-    suppress_below_k, utc_day_of, utc_day_window,
+    ParseProductStatMetricError, ParseUtcDayError, ProductDailyStat, ProductStatBucket,
+    ProductStatMetric, UtcDay, suppress_below_k, suppress_partition,
 };
 pub use public_containers::PublicContainers;
 pub use public_link::{PublicLink, PublicLinkChange};

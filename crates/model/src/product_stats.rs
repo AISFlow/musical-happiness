@@ -5,7 +5,10 @@
 //! No column or struct here holds any identifier, address, email, IP, or free text.
 //!
 //! [`ProductStatMetric`] is the single place to extend when adding a new product
-//! statistic (for example, Wave 25A adds `ActiveOrgsWebdav`).
+//! statistic.
+
+use std::fmt;
+use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
@@ -16,7 +19,7 @@ const MILLIS_PER_DAY: i64 = 24 * 60 * 60 * 1_000;
 
 /// Minimum number of organizations required in a cell before its count is stored; any
 /// cell counting fewer than this is stored as suppressed (`None` / `NULL`).
-pub const PRODUCT_STATS_SUPPRESSION_THRESHOLD: i64 = 5;
+pub const PRODUCT_STATS_SUPPRESSION_THRESHOLD: u32 = 5;
 
 /// Default number of UTC days returned by the operator statistics endpoint.
 pub const PRODUCT_STATS_DEFAULT_DAYS: u32 = 30;
@@ -24,9 +27,98 @@ pub const PRODUCT_STATS_DEFAULT_DAYS: u32 = 30;
 /// Maximum number of UTC days requested in one operator statistics query.
 pub const PRODUCT_STATS_MAX_DAYS: u32 = 90;
 
-/// Closed set of de-identified daily product metrics.
-///
-/// Wave 25A extends this single enum to add WebDAV daily active organizations.
+/// A parsed UTC calendar day (`YYYY-MM-DD`) used for daily product statistics and
+/// activity retention windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct UtcDay(jiff::civil::Date);
+
+/// Text or timestamp that is not a valid UTC calendar day (`YYYY-MM-DD`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid UTC day {0:?}")]
+pub struct ParseUtcDayError(String);
+
+impl UtcDay {
+    /// Converts an epoch-millisecond timestamp into its UTC calendar day.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseUtcDayError`] if `millis` is outside `jiff::Timestamp`'s range.
+    pub fn of_millis(millis: i64) -> Result<Self, ParseUtcDayError> {
+        let ts = jiff::Timestamp::from_millisecond(millis)
+            .map_err(|_| ParseUtcDayError(format!("{millis} ms")))?;
+        Ok(Self::from(ts))
+    }
+
+    /// Returns the UTC calendar day `days` before this day, or `None` if out of range.
+    #[must_use]
+    pub fn minus_days(self, days: i64) -> Option<Self> {
+        let span = jiff::Span::new().try_days(days).ok()?;
+        let date = self.0.checked_sub(span).ok()?;
+        (1..=9999).contains(&date.year()).then_some(Self(date))
+    }
+
+    /// Returns this UTC day's [`PeriodYm`] and half-open `[start_ms, end_ms)`
+    /// epoch-millisecond window.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseUtcDayError`] if the day falls outside [`PeriodYm`]'s supported years.
+    pub fn window(self) -> Result<(PeriodYm, i64, i64), ParseUtcDayError> {
+        let start_ms = jiff::tz::Offset::UTC
+            .to_timestamp(self.0.at(0, 0, 0, 0))
+            .map_err(|_| ParseUtcDayError(self.to_string()))?
+            .as_millisecond();
+        let period =
+            PeriodYm::of_millis(start_ms).map_err(|_| ParseUtcDayError(self.to_string()))?;
+        Ok((period, start_ms, start_ms.saturating_add(MILLIS_PER_DAY)))
+    }
+}
+
+impl From<jiff::Timestamp> for UtcDay {
+    fn from(ts: jiff::Timestamp) -> Self {
+        Self(jiff::tz::Offset::UTC.to_datetime(ts).date())
+    }
+}
+
+impl fmt::Display for UtcDay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{:04}-{:02}-{:02}",
+            self.0.year(),
+            self.0.month(),
+            self.0.day()
+        )
+    }
+}
+
+impl FromStr for UtcDay {
+    type Err = ParseUtcDayError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        if !crate::is_calendar_date(text) {
+            return Err(ParseUtcDayError(text.to_owned()));
+        }
+        text.parse::<jiff::civil::Date>()
+            .map(Self)
+            .map_err(|_| ParseUtcDayError(text.to_owned()))
+    }
+}
+
+impl Serialize for UtcDay {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for UtcDay {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+/// Closed set of de-identified daily product metrics across live shared organizations.
 #[derive(
     Debug,
     Clone,
@@ -42,19 +134,19 @@ pub const PRODUCT_STATS_MAX_DAYS: u32 = 90;
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ProductStatMetric {
-    /// Live non-system organizations grouped by tier.
+    /// Live shared organizations grouped by tier.
     OrgsByTier,
-    /// Live non-system organizations grouped by storage utilization bucket.
+    /// Live shared organizations grouped by storage utilization bucket.
     StorageUtilization,
     /// Live shared organizations grouped by monthly form submission utilization bucket.
     FormsUtilization,
     /// Live shared organizations grouped by monthly workspace mail utilization bucket.
     MailUtilization,
-    /// Live non-system organizations with intake form activity on that UTC day.
+    /// Live shared organizations with intake form activity on that UTC day.
     ActiveOrgsForms,
-    /// Live non-system organizations with non-diary MCP tool activity on that UTC day.
+    /// Live shared organizations with MCP tool activity on that UTC day.
     ActiveOrgsMcp,
-    /// Organizations that completed EDU self-service verification on that UTC day.
+    /// Shared organizations that completed EDU self-service verification on that UTC day.
     EduConversions,
 }
 
@@ -214,50 +306,60 @@ impl ProductStatBucket {
     }
 }
 
-/// Applies k-anonymity cell suppression (`k >= 5`): counts strictly below 5 become `None`.
+/// Applies primary k-anonymity cell suppression (`k >= 5`): counts strictly below 5 become
+/// `None`.
 #[must_use]
-pub const fn suppress_below_k(count: i64) -> Option<i64> {
-    if count >= PRODUCT_STATS_SUPPRESSION_THRESHOLD {
+pub fn suppress_below_k(count: i64) -> Option<i64> {
+    if count >= i64::from(PRODUCT_STATS_SUPPRESSION_THRESHOLD) {
         Some(count)
     } else {
         None
     }
 }
 
-/// Parses a UTC calendar day (`YYYY-MM-DD`) into its [`PeriodYm`] and half-open
-/// `[start_ms, end_ms)` epoch-millisecond window.
+/// Applies primary (`count < 5`) and secondary k-anonymity suppression to a bucket
+/// partition of one metric.
 ///
-/// # Errors
-///
-/// Returns an error message if `day` is not a valid `YYYY-MM-DD` calendar date within
-/// supported years.
-pub fn utc_day_window(day: &str) -> Result<(PeriodYm, i64, i64), String> {
-    let parsed: jiff::civil::Date = day
-        .parse()
-        .map_err(|error| format!("invalid UTC day {day:?}: {error}"))?;
-    let start_ms = jiff::tz::TimeZone::UTC
-        .to_timestamp(parsed.at(0, 0, 0, 0))
-        .map_err(|error| error.to_string())?
-        .as_millisecond();
-    let period = PeriodYm::of_millis(start_ms).map_err(|error| error.to_string())?;
-    Ok((period, start_ms, start_ms.saturating_add(MILLIS_PER_DAY)))
-}
-
-/// Formats an epoch millisecond timestamp as a UTC calendar date (`YYYY-MM-DD`).
+/// Whenever the suppressed non-zero cells sum to `1..5`, the smallest published cell
+/// (`>= 5`) is also suppressed until the total hidden count is `0` or `>= 5`, preventing
+/// recovery of a suppressed cell by subtracting published cells from a partition total.
 #[must_use]
-pub fn utc_day_of(millis: i64) -> String {
-    let ts = jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
-    jiff::tz::TimeZone::UTC.to_datetime(ts).date().to_string()
+pub fn suppress_partition(
+    raw: &[(ProductStatBucket, i64)],
+) -> Vec<(ProductStatBucket, Option<i64>)> {
+    let threshold = i64::from(PRODUCT_STATS_SUPPRESSION_THRESHOLD);
+    let mut out: Vec<(ProductStatBucket, Option<i64>)> = raw
+        .iter()
+        .map(|&(bucket, count)| (bucket, suppress_below_k(count)))
+        .collect();
+    let mut hidden: i64 = raw
+        .iter()
+        .zip(&out)
+        .filter(|(_, (_, published))| published.is_none())
+        .map(|((_, count), _)| (*count).max(0))
+        .sum();
+    while hidden > 0 && hidden < threshold {
+        let Some((idx, smallest)) = out
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, (_, published))| published.map(|count| (idx, count)))
+            .min_by_key(|&(_, count)| count)
+        else {
+            break;
+        };
+        out[idx].1 = None;
+        hidden = hidden.saturating_add(smallest);
+    }
+    out
 }
 
-/// Product surfaces tracked per organization per UTC day for daily active-org counts.
-///
-/// Never written for diaries. Wave 25A extends this with `Webdav`.
+/// Product surfaces tracked per shared organization per UTC day for daily active-org
+/// counts. Never written for personal spaces or diaries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OrgActivitySurface {
     /// Public intake form submission.
     Forms,
-    /// Non-diary MCP workspace tool invocation.
+    /// Shared-organization MCP workspace tool invocation.
     Mcp,
 }
 
@@ -274,17 +376,19 @@ words!(
 );
 
 /// One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count
-/// (`null` when fewer than 5 organizations fall in the cell).
+/// (`null` when fewer than 5 organizations fall in the cell or secondary suppression hides
+/// the cell).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProductDailyStat {
     /// UTC calendar day (`YYYY-MM-DD`).
-    pub day: String,
+    #[schema(value_type = String)]
+    pub day: UtcDay,
     /// Which aggregate metric this row measures.
     pub metric: ProductStatMetric,
     /// Which closed bucket within `metric`.
     pub bucket: ProductStatBucket,
-    /// Count of organizations when at least 5; `null` when suppressed (`< 5`).
+    /// Count of organizations when published (`>= 5`); `null` when suppressed.
     pub count: Option<i64>,
 }
 
@@ -301,61 +405,4 @@ pub struct OperatorProductStats {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_metric_and_bucket_round_trips() {
-        for metric in ProductStatMetric::ALL {
-            assert_eq!(metric.as_str().parse(), Ok(metric), "{metric:?}");
-            assert!(!metric.buckets().is_empty(), "{metric:?}");
-        }
-        for bucket in ProductStatBucket::ALL {
-            assert_eq!(bucket.as_str().parse(), Ok(bucket), "{bucket:?}");
-            assert_eq!(
-                serde_json::to_value(bucket).expect("bucket json"),
-                serde_json::Value::from(bucket.as_str()),
-                "{bucket:?}"
-            );
-        }
-        for surface in OrgActivitySurface::ALL {
-            assert_eq!(surface.as_str().parse(), Ok(surface), "{surface:?}");
-        }
-    }
-
-    #[test]
-    fn utilization_buckets_match_exact_boundaries() {
-        for (used, cap, expected) in [
-            (0, 100, ProductStatBucket::Pct0To25),
-            (24, 100, ProductStatBucket::Pct0To25),
-            (25, 100, ProductStatBucket::Pct25To50),
-            (49, 100, ProductStatBucket::Pct25To50),
-            (50, 100, ProductStatBucket::Pct50To75),
-            (74, 100, ProductStatBucket::Pct50To75),
-            (75, 100, ProductStatBucket::Pct75To90),
-            (89, 100, ProductStatBucket::Pct75To90),
-            (90, 100, ProductStatBucket::Pct90To100),
-            (100, 100, ProductStatBucket::Pct90To100),
-            (101, 100, ProductStatBucket::Over100),
-            (0, 0, ProductStatBucket::Pct0To25),
-            (1, 0, ProductStatBucket::Over100),
-            (u64::MAX, u64::MAX, ProductStatBucket::Pct90To100),
-        ] {
-            assert_eq!(
-                ProductStatBucket::of_utilization(used, cap),
-                expected,
-                "{used}/{cap}"
-            );
-        }
-    }
-
-    #[test]
-    fn k_suppression_hides_counts_under_five() {
-        for small in [0, 1, 2, 3, 4] {
-            assert_eq!(suppress_below_k(small), None, "{small}");
-        }
-        for shown in [5, 6, 100] {
-            assert_eq!(suppress_below_k(shown), Some(shown), "{shown}");
-        }
-    }
-}
+mod tests;

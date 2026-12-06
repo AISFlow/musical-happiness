@@ -4,19 +4,25 @@
 //! statistics (`k >= 5` suppression, idempotence, and diary isolation).
 
 use fvoci_model::{
-    AuditAction, Capability, EntitlementMode, MailKind, MailOutcome, OrgActivitySurface,
-    OrganizationPatch, ProductStatBucket, ProductStatMetric, Tier, WebhookEventType, new_id,
+    AuditAction, Capability, Container, ContainerKind, ContainerVisibility, DiaryDate, DiaryMaking,
+    ENTRIES_PER_DIARY, EntitlementMode, FileRecord, MailKind, MailOutcome, NewDiaryEntry,
+    OrgActivitySurface, OrganizationPatch, ProductStatBucket, ProductStatMetric, Tier, UtcDay,
+    WebhookEventType, new_id,
 };
 use fvoci_store::{
-    EduConfirmOutcome, EduRequestOutcome, EduVerificationRequest, EndpointMade, MailClaim,
-    MailPayload, MailRenewal, NewEndpointRow, NewMail, OverPlan, Store, StoreError, Tenant,
-    testing::time_sql,
+    EduConfirmOutcome, EduRequestOutcome, EduRequestRefusal, EduVerificationRequest, EndpointMade,
+    MailClaim, MailPayload, MailRenewal, NewEndpointRow, NewMail, OverPlan, Store, StoreError,
+    Tenant, testing::time_sql,
 };
 
 use crate::common;
 
 const T0: i64 = 1_796_515_200_000; // 2026-12-06T00:00:00Z
-const DAY: &str = "2026-12-06";
+const DAY_MS: i64 = 86_400_000;
+
+fn utc_day(text: &str) -> UtcDay {
+    text.parse().expect("valid UTC day")
+}
 
 /// Tables that have at most one row per organization in `tenancy_tables`.
 pub(crate) fn is_one_of_each_table(table: &str) -> bool {
@@ -323,7 +329,7 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
     // 1. Unverified account email is refused.
     assert_eq!(
         request_edu(&test, &test.org_id, &user_a, digest1, "student@snu.ac.kr").await,
-        EduRequestOutcome::AccountEmailUnverified
+        EduRequestOutcome::Refused(EduRequestRefusal::AccountEmailUnverified)
     );
 
     verify_user_email(&test, &user_a).await;
@@ -365,7 +371,7 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
     .expect("admin org3");
     assert_eq!(
         request_edu(&test, &org3, &user_a, digest3, "third@ox.ac.uk").await,
-        EduRequestOutcome::UserCapReached
+        EduRequestOutcome::Refused(EduRequestRefusal::UserCapReached)
     );
 
     // 4. Per-address cap: user_b verifies org3 with digest1 (2nd), user_c refused on org4 (3rd).
@@ -386,7 +392,7 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
     verify_user_email(&test, &user_c).await;
     assert_eq!(
         request_edu(&test, &org4, &user_c, digest1, "shared@mit.edu").await,
-        EduRequestOutcome::AddressCapReached
+        EduRequestOutcome::Refused(EduRequestRefusal::AddressCapReached)
     );
 
     // 5. TEAM and ENTERPRISE orgs are never eligible for EDU self-service.
@@ -399,7 +405,7 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
             .expect("paid tier");
         assert_eq!(
             request_edu(&test, &org4, &user_c, digest3, "fresh@pku.edu.cn").await,
-            EduRequestOutcome::NotEligible,
+            EduRequestOutcome::Refused(EduRequestRefusal::NotEligible),
             "{paid}"
         );
     }
@@ -407,20 +413,72 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
 }
 
 #[tokio::test]
+async fn edu_mail_given_up_scrubs_recipient_and_check_constraint_enforces_it() {
+    let test = common::setup().await;
+    let (_lock, fence) = crate::mail_outbox::server_lock(&test).await;
+    let admin = common::user(&test, "edu_expire").await;
+    make_admin(&test, &admin).await;
+    verify_user_email(&test, &admin).await;
+
+    let digest = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+    assert_eq!(
+        request_edu(&test, &test.org_id, &admin, digest, "expire-me@mit.edu").await,
+        EduRequestOutcome::Queued
+    );
+
+    // Pruning past expiry marks the open EDU row `given_up` and clears `recipient`.
+    let pruned = test
+        .prune_mail_outbox_batch(&fence, T0 + 1_000, T0 + 2_000)
+        .await
+        .expect("prune given_up");
+    assert_eq!(pruned.given_up.get(&MailKind::EduVerification), Some(&1));
+
+    let rows = test
+        .system()
+        .texts_unchecked(
+            "SELECT outcome || ':' || recipient FROM mail_outbox WHERE kind = 'edu_verification'",
+        )
+        .await
+        .expect("read outbox");
+    assert_eq!(rows, ["given_up:"], "recipient must be empty on given_up");
+
+    // Re-queue an open EDU mail and verify the SQL CHECK rejects any finished EDU row that
+    // leaves `recipient` non-empty.
+    assert_eq!(
+        request_edu(&test, &test.org_id, &admin, digest, "must-scrub@mit.edu").await,
+        EduRequestOutcome::Queued
+    );
+    let bad_update = test
+        .system()
+        .execute_unchecked(
+            "UPDATE mail_outbox SET outcome = 'given_up', outcome_at = now() \
+             WHERE kind = 'edu_verification' AND outcome IS NULL",
+        )
+        .await;
+    assert!(
+        bad_update.is_err(),
+        "mail_outbox_recipient_check must reject finished edu_verification with non-empty recipient"
+    );
+
+    test.teardown().await;
+}
+
+#[tokio::test]
 async fn product_daily_stats_enforces_k_suppression_idempotence_and_no_identifiers() {
     let test = common::setup().await;
     let unset = test.scoped(Tenant::Unset);
+    let day = utc_day("2026-12-06");
 
-    // Start with 4 live non-system orgs total (test.org_id + 3 more): below k=5, so suppressed!
+    // Start with 4 live shared orgs total (test.org_id + 3 more): below k=5, so suppressed!
     let mut extra_orgs = Vec::new();
     for i in 0..3 {
         let (org_id, _) = common::organization(&unset, &format!("small-{i}")).await;
         extra_orgs.push(org_id);
     }
-    test.compute_product_daily_stats(DAY, 50 * 1024 * 1024 * 1024)
+    test.compute_product_daily_stats(day, 50 * 1024 * 1024 * 1024)
         .await
         .expect("compute stats < 5");
-    let rows_below = test.product_daily_stats(DAY).await.expect("list");
+    let rows_below = test.product_daily_stats(day).await.expect("list");
     let free_below = rows_below
         .iter()
         .find(|r| r.metric == ProductStatMetric::OrgsByTier && r.bucket == ProductStatBucket::Free)
@@ -445,10 +503,10 @@ async fn product_daily_stats_enforces_k_suppression_idempotence_and_no_identifie
             .expect("mcp activity");
     }
 
-    test.compute_product_daily_stats(DAY, 50 * 1024 * 1024 * 1024)
+    test.compute_product_daily_stats(day, 50 * 1024 * 1024 * 1024)
         .await
         .expect("compute stats == 5");
-    let first_run = test.product_daily_stats(DAY).await.expect("list 1");
+    let first_run = test.product_daily_stats(day).await.expect("list 1");
     let free_five = first_run
         .iter()
         .find(|r| r.metric == ProductStatMetric::OrgsByTier && r.bucket == ProductStatBucket::Free)
@@ -463,10 +521,10 @@ async fn product_daily_stats_enforces_k_suppression_idempotence_and_no_identifie
     assert_eq!(mcp_five.count, Some(5));
 
     // Re-running the same day is strictly idempotent.
-    test.compute_product_daily_stats(DAY, 50 * 1024 * 1024 * 1024)
+    test.compute_product_daily_stats(day, 50 * 1024 * 1024 * 1024)
         .await
         .expect("rerun same day");
-    let second_run = test.product_daily_stats(DAY).await.expect("list 2");
+    let second_run = test.product_daily_stats(day).await.expect("list 2");
     assert_eq!(first_run, second_run, "rerun changes nothing");
 
     // Verify table has ONLY the four columns (day, metric, bucket, count) and CHECK refuses < 5.
@@ -488,6 +546,190 @@ async fn product_daily_stats_enforces_k_suppression_idempotence_and_no_identifie
         )
         .await;
     assert!(bad.is_err(), "database CHECK must reject count < 5");
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn product_daily_stats_applies_secondary_suppression_against_subtraction() {
+    let test = common::setup().await;
+    let unset = test.scoped(Tenant::Unset);
+    let day = utc_day("2026-12-06");
+
+    // Exact 1 FREE (`test.org_id`) + 5 TEAM shared orgs.
+    for i in 0..5 {
+        let (org_id, _) = common::organization(&unset, &format!("team-{i}")).await;
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE org_entitlements SET tier = 'team' WHERE org_id = '{org_id}'"
+            ))
+            .await
+            .expect("team tier");
+    }
+
+    test.compute_product_daily_stats(day, 50 * 1024 * 1024 * 1024)
+        .await
+        .expect("compute stats");
+    let rows = test.product_daily_stats(day).await.expect("list");
+
+    let storage_0_25 = rows
+        .iter()
+        .find(|r| {
+            r.metric == ProductStatMetric::StorageUtilization
+                && r.bucket == ProductStatBucket::Pct0To25
+        })
+        .expect("storage 0_25 row");
+    assert_eq!(
+        storage_0_25.count,
+        Some(6),
+        "all 6 orgs sit in 0_25 (hidden sum = 0)"
+    );
+
+    // Every `orgs_by_tier` bucket must be suppressed (`None`): TEAM (5) is secondary-suppressed
+    // because the suppressed FREE cell has count 1 (< 5), preventing 6 - 5 = 1 subtraction.
+    for row in rows
+        .iter()
+        .filter(|r| r.metric == ProductStatMetric::OrgsByTier)
+    {
+        assert_eq!(
+            row.count, None,
+            "orgs_by_tier must hide TEAM alongside FREE to prevent subtraction: {row:?}"
+        );
+    }
+
+    // Place 300 bytes in the 1 FREE org and compute with a 1000-byte ceiling so FREE lands in
+    // `25_50` while the 5 TEAM orgs stay in `0_25`: StorageUtilization must also suppress `0_25`.
+    let owner = common::user(&test, "storage_owner").await;
+    let board_id = new_id();
+    let mut board = Container {
+        id: board_id.clone(),
+        workspace_id: test.workspace_id.clone(),
+        title: "Storage".to_owned(),
+        ..Container::default()
+    };
+    test.insert_container(&mut board, &owner)
+        .await
+        .expect("create board");
+    test.save_file_record(&FileRecord {
+        id: new_id(),
+        container_id: board_id,
+        stored_name: "a.txt".to_owned(),
+        path: "a.txt".to_owned(),
+        name: "a.txt".to_owned(),
+        extension: ".txt".to_owned(),
+        size: 300,
+        created_at: T0,
+        ..FileRecord::default()
+    })
+    .await
+    .expect("seed file");
+    test.compute_product_daily_stats(day, 1_000)
+        .await
+        .expect("compute stats with file");
+    let rows_split = test.product_daily_stats(day).await.expect("list split");
+    for row in rows_split.iter().filter(|r| {
+        matches!(
+            r.metric,
+            ProductStatMetric::OrgsByTier | ProductStatMetric::StorageUtilization
+        )
+    }) {
+        assert_eq!(
+            row.count, None,
+            "neither partition may leak the 1 FREE org: {row:?}"
+        );
+    }
+
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn product_daily_stats_excludes_personal_spaces_diaries_and_prunes_old_activity() {
+    let test = common::setup().await;
+    let day = utc_day("2026-12-06");
+
+    // Create 5 personal spaces and write a diary + entry in one, then attempt to record
+    // activity on every personal space: zero rows may be written, and personal spaces must
+    // not count toward any product_daily_stats metric.
+    for i in 0..5 {
+        let user_id = common::user(&test, &format!("personal_{i}")).await;
+        let (personal_store, personal_ws) = common::in_own_space(&test, &user_id).await;
+        if i == 0 {
+            let diary = Container {
+                id: new_id(),
+                workspace_id: personal_ws.clone(),
+                kind: ContainerKind::Diary,
+                visibility: ContainerVisibility::Private,
+                title: "My Journal".to_owned(),
+                ..Container::default()
+            };
+            let made = personal_store
+                .create_diary(diary, &user_id, DiaryMaking::Another)
+                .await
+                .expect("create diary");
+            let date: DiaryDate = "2026-12-06".parse().expect("diary date");
+            let entry = NewDiaryEntry {
+                date: "2026-12-06".to_owned(),
+                mood: None,
+                weather: String::new(),
+                place: String::new(),
+            };
+            personal_store
+                .create_diary_entry(&made.diary.id, date, entry, ENTRIES_PER_DIARY, &user_id)
+                .await
+                .expect("create diary entry");
+        }
+        personal_store
+            .record_org_daily_activity(OrgActivitySurface::Mcp, T0)
+            .await
+            .expect("personal mcp no-op");
+        personal_store
+            .record_org_daily_activity(OrgActivitySurface::Forms, T0)
+            .await
+            .expect("personal forms no-op");
+    }
+
+    let personal_rows = test
+        .system()
+        .texts_unchecked(
+            "SELECT a.org_id::text FROM org_daily_activity AS a \
+             JOIN organizations AS o ON o.id = a.org_id WHERE o.kind <> 'shared'",
+        )
+        .await
+        .expect("check personal activity");
+    assert!(
+        personal_rows.is_empty(),
+        "personal spaces must never record org_daily_activity: {personal_rows:?}"
+    );
+
+    // Only 1 shared org (`test.org_id`) exists alongside the 5 personal spaces -> every
+    // cell must remain suppressed (`None`).
+    test.compute_product_daily_stats(day, 50 * 1024 * 1024 * 1024)
+        .await
+        .expect("compute stats");
+    let rows = test.product_daily_stats(day).await.expect("list");
+    assert!(
+        rows.iter().all(|r| r.count.is_none()),
+        "personal spaces must be excluded from all metrics: {rows:?}"
+    );
+
+    // Retention pruning: record shared activity across 4 days and prune strictly before
+    // `today - 2` (`2026-12-04`): only `2026-12-03` is removed.
+    for offset in [3, 2, 1, 0] {
+        test.record_org_daily_activity(OrgActivitySurface::Mcp, T0 - offset * DAY_MS)
+            .await
+            .expect("shared activity");
+    }
+    let removed = test
+        .prune_org_daily_activity(utc_day("2026-12-04"))
+        .await
+        .expect("prune");
+    assert_eq!(removed, 1, "only day < 2026-12-04 should be pruned");
+    let kept = test
+        .system()
+        .texts_unchecked("SELECT day::text FROM org_daily_activity ORDER BY day ASC")
+        .await
+        .expect("remaining days");
+    assert_eq!(kept, ["2026-12-04", "2026-12-05", "2026-12-06"]);
 
     test.teardown().await;
 }

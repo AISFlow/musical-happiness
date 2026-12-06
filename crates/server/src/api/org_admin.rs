@@ -12,7 +12,7 @@ use axum::response::IntoResponse as _;
 use futures_util::stream;
 use fvoci_model::{
     AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
-    OrganizationPatch, WorkspaceName, utc_day_of,
+    OrganizationPatch, UtcDay, WorkspaceName,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -396,7 +396,9 @@ async fn handle_get_org_audit(
 )]
 async fn handle_export_org_audit(org: OrgAdmin) -> ApiResult {
     let cutoff = org.app.begin_org_audit_export(&org.session.user_id).await?;
-    let day = utc_day_of(cutoff.created_at);
+    let day = UtcDay::of_millis(cutoff.created_at).map_err(|error| {
+        AppError::internal(format_args!("audit export timestamp out of range: {error}"))
+    })?;
     let filename = CleanFilename::parse(&format!("audit-log-{day}.jsonl"))
         .map_err(|error| AppError::internal(format_args!("invalid export filename: {error}")))?;
     let disposition = content_disposition(Disposition::Attachment, &filename)?;

@@ -47,11 +47,9 @@ pub struct EduVerificationRequest<'a> {
     pub mail: NewMail<'a>,
 }
 
-/// Outcome of [`Store::request_edu_verification`].
+/// Why [`Store::request_edu_verification`] refused to queue a verification request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EduRequestOutcome {
-    /// Verification request stored and email queued.
-    Queued,
+pub enum EduRequestRefusal {
     /// Organization does not exist or caller is no longer its administrator.
     NotFound,
     /// Caller's own account email is not verified (`email_verified_at IS NULL`).
@@ -62,6 +60,15 @@ pub enum EduRequestOutcome {
     UserCapReached,
     /// Academic address already holds EDU on `max_orgs` active organizations.
     AddressCapReached,
+}
+
+/// Outcome of [`Store::request_edu_verification`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EduRequestOutcome {
+    /// Verification request stored and email queued.
+    Queued,
+    /// Verification request was refused before queueing.
+    Refused(EduRequestRefusal),
 }
 
 /// Outcome of [`Store::complete_edu_verification`].
@@ -116,20 +123,26 @@ impl Store {
                 lock_edu_verification(scope).await?;
                 delete_expired_requests(scope, request.now).await?;
                 if !is_live_shared_org_admin(scope, request.org_id, request.user_id).await? {
-                    return Ok(EduRequestOutcome::NotFound);
+                    return Ok(EduRequestOutcome::Refused(EduRequestRefusal::NotFound));
                 }
                 if !account_email_verified(scope, request.user_id).await? {
-                    return Ok(EduRequestOutcome::AccountEmailUnverified);
+                    return Ok(EduRequestOutcome::Refused(
+                        EduRequestRefusal::AccountEmailUnverified,
+                    ));
                 }
                 if !can_self_verify_edu(scope, request.org_id).await? {
-                    return Ok(EduRequestOutcome::NotEligible);
+                    return Ok(EduRequestOutcome::Refused(EduRequestRefusal::NotEligible));
                 }
                 let cap = u64::from(request.max_orgs);
                 if count_active_edu_orgs_by_user(scope, request.user_id).await? >= cap {
-                    return Ok(EduRequestOutcome::UserCapReached);
+                    return Ok(EduRequestOutcome::Refused(
+                        EduRequestRefusal::UserCapReached,
+                    ));
                 }
                 if count_active_edu_orgs_by_digest(scope, request.address_digest).await? >= cap {
-                    return Ok(EduRequestOutcome::AddressCapReached);
+                    return Ok(EduRequestOutcome::Refused(
+                        EduRequestRefusal::AddressCapReached,
+                    ));
                 }
                 upsert_request(scope, &request).await?;
                 withdraw_open_edu_mail(scope, request.org_id, request.now).await?;
