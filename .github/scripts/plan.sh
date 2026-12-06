@@ -26,6 +26,8 @@
 #   the server, are not. The web app reads files of crates/ that are not Rust
 #   (crates/collab/tests/data/, crates/server/assets/) and the root's (deny.toml):
 #   those, like any other file, run everything.
+# - A file no job reads (.coderabbit.yaml, the review bot's settings) counts on neither
+#   side: a change of such files alone skips every job but `cargo xtask check`.
 # - A push whose HEAD is a two-parent merge commit and whose tree is one a pull request's
 #   run of .github/workflows/ci.yml on this repository passed for HEAD^2 with all four
 #   jobs of the build (ci-done keeps the artifact `tested-<tree>` for that), and that run
@@ -37,7 +39,7 @@ skip=()
 
 # Adds the skips of the files changed from $1 to $2.
 skip_by_files() {
-  local list web_only=true rust_only=true any=false path
+  local list web_only=true rust_only=true job_reads=false any=false path
   list=$(mktemp)
   if ! git diff --name-only -z --no-renames "$1" "$2" -- >"$list"; then
     rm -f "$list"
@@ -46,13 +48,16 @@ skip_by_files() {
   fi
   while IFS= read -r -d '' path; do
     any=true
+    case $path in .coderabbit.yaml) continue ;; esac
+    job_reads=true
     case $path in apps/web/*) ;; *) web_only=false ;; esac
     case $path in crates/*.rs | xtask/src/*.rs) ;; *) rust_only=false ;; esac
   done <"$list"
-  echo "plan: $(tr -cd '\0' <"$list" | wc -c) files changed; all the web app's:" \
-    "$web_only; all Rust: $rust_only"
+  echo "plan: $(tr -cd '\0' <"$list" | wc -c) files changed; any a job reads: $job_reads;" \
+    "all the web app's: $web_only; all Rust: $rust_only"
   rm -f "$list"
   if ! $any; then return 0; fi
+  if ! $job_reads; then skip+=(web-build web-e2e-live); fi
   if $web_only; then skip+=(rust-postgres rust-postgres-versions); fi
   if $rust_only; then skip+=(web-check web-unit web-storybook web-e2e web-e2e-apple); fi
 }
