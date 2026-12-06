@@ -74,7 +74,9 @@ impl Scope {
         scope
     }
 
-    /// Takes the names a pattern binds for locals of the scope.
+    /// Takes the names a pattern binds for locals of the scope: not those bound in a type
+    /// or an expression it holds (`let b: [u8; { let var = 1; var }]`), which are a
+    /// block's of their own.
     pub(super) fn bind(&mut self, pattern: &syn::Pat) {
         struct Bindings<'s>(&'s mut HashSet<String>);
         impl<'ast> Visit<'ast> for Bindings<'_> {
@@ -82,6 +84,10 @@ impl Scope {
                 self.0.insert(bound.ident.to_string());
                 visit::visit_pat_ident(self, bound);
             }
+
+            fn visit_type(&mut self, _: &'ast syn::Type) {}
+
+            fn visit_expr(&mut self, _: &'ast syn::Expr) {}
         }
         Bindings(&mut self.locals).visit_pat(pattern);
     }

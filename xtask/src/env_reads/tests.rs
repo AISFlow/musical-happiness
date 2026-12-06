@@ -157,6 +157,10 @@ fn a_parameter_or_a_let_hides_what_a_glob_brings_from_where_it_is_bound() {
         "use std::env::*;\nfn f() {\n    let var = var(\"X\");\n}\n",
         "use std::env::*;\nfn f() {\n    let g = |var: u8| var;\n    var(\"X\");\n}\n",
         "use std::env::*;\nfn f() {\n    fn g() { var(\"X\"); }\n    let var = 1;\n}\n",
+        // What a type of the `let` binds is its block's, not the function's.
+        "use std::env::*;\nfn f() {\n    let b: [u8; { let var = 1; var }] = [0];\n    var(\"X\");\n}\n",
+        // A value hides no module: the glob opens `std::env`.
+        "use std::env as e;\nfn f() {\n    let e = ();\n    use e::*;\n    var(\"X\");\n}\n",
     ] {
         let found = places(&app, read);
         assert_eq!(found.len(), 1, "{read}: {found:?}");

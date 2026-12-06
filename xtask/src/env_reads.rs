@@ -163,7 +163,9 @@ impl Reader {
     /// What `names`, written in the scope `at`, may stand for, followed `depth` names
     /// deep. The scopes in view are asked from the innermost out: in the first where a
     /// name alone is a local, it stands for itself, though only up to the parameters of
-    /// the function it is written in, past which locals are another function's; where
+    /// the function it is written in, past which locals are another function's, and only
+    /// as written in the code: what a `use` or a glob names is a path, which no local
+    /// hides (`let e = (); use e::*;` opens the module `e`); where
     /// its first name is a `use` name, it stands for each path the `use` binds it to;
     /// where it is an item the scope declares, for itself; and each glob of a scope asked
     /// before any of these opens it under the glob's path, as Rust lets a scope's own
@@ -184,7 +186,7 @@ impl Reader {
             };
         }
         let mut paths = Vec::new();
-        let mut locals = true;
+        let mut locals = depth == 0;
         for (index, scope) in self.in_view(at) {
             if rest.is_empty() && locals && scope.locals.contains(first) {
                 paths.push(names.to_vec());
