@@ -17,12 +17,11 @@ import { defineConfig, devices, type Project } from '@playwright/test';
  * the accounts and boards it needs, under names of its own.
  *
  * The servers and their tests come in two groups that share nothing, and
- * `FVOCI_LIVE_SUITE` runs one of them alone (the CI runs each on a machine of
- * its own): `first-use`, the server above and the tests of `first-use`, `desktop`
- * and `sso`; `orgs`, the open server four ports up and the one
- * that confirms registrations by mail eight up, and the tests of
- * `organizations` and `verifying`. Unset or empty, a run has both; any other
- * value stops it.
+ * `FVOCI_LIVE_SUITE` runs one of them alone locally: `first-use`, the server above and
+ * the tests of `first-use`, `desktop` and `sso`; `orgs`, the open server four ports up
+ * and the one that confirms registrations by mail eight up, and the tests of
+ * `organizations` and `verifying`. Unset or empty (what CI runs), a run has both; any
+ * other value stops it.
  */
 const PORT = Number(process.env.FVOCI_LIVE_PORT ?? 18510);
 /** The tests of the first use of a server (e2e-live/first-use.spec.ts). */

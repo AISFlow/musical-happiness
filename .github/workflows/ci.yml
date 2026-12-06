@@ -1,13 +1,12 @@
 # The whole verification of a change: what `cargo xtask check`, `cargo xtask test` and
-# the web app's `check`, `test` (a job for each of its time zones), `build`,
-# `test:storybook`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by
-# the same commands, and the store's tests on the other majors of PostgreSQL the
-# server supports, cut into 29 jobs for runners of four processors. At most 26 run at
-# once (`plan` and `web build` end before the end-to-end jobs start, `ci-done` starts
-# after all): one run fits in the 40 jobs the account runs at once, and a second run
-# at the same time waits for runners as the first one's jobs end. `plan` says which
-# jobs a run may skip, from what it changes (.github/scripts/plan.sh); `ci-done` is
-# the one check that stands for all of them.
+# the web app's `check`, `test:storybook`, `test` (its three time zones in one run),
+# `build`, `e2e`, `e2e:apple` and `e2e:live` do on a developer's machine, by the same
+# commands, and the store's tests on the other majors of PostgreSQL the server supports,
+# cut into 24 jobs for runners of four processors. At most 21 run at once (`plan` and
+# `web build` end before the end-to-end jobs start, `ci-done` starts after all): one run
+# fits cleanly in the 40 concurrent jobs the Pro account runs, and concurrent runs contend
+# less for runners. `plan` says which jobs a run may skip, from what it changes
+# (.github/scripts/plan.sh); `ci-done` is the one check that stands for all of them.
 #
 # The repository is public and anyone may send a pull request, so:
 # - it runs on `pull_request` only, never with more than the right to read, and uses
@@ -229,64 +228,28 @@ jobs:
         if: ${{ !cancelled() && steps.postgres19.outcome == 'success' && steps.sqlx-cli.outcome == 'success' }}
         run: .github/scripts/sqlx-prepare.sh --check
 
-  # The commands that read the source, each on a runner of its own: the check, the
-  # unit tests once per time zone (what tools/test-zones.ts runs one after another on a
-  # developer's machine, and says why those three), and the stories in a browser.
-  # The check is the one of them that saves the caches of the web app's setup (the
-  # pnpm store, the fonts and the browser), so it installs the browser too.
+  # The commands that read the source: `check` and `test:storybook` share one runner
+  # (both need the fonts and Chromium, and `web-check` saves the web app's caches),
+  # and `test` runs all three time zones sequentially (`tools/test-zones.ts`) on another.
   web-check:
-    name: web check
+    name: web check and storybook
     needs: plan
     if: ${{ !contains(needs.plan.outputs.skip, '"web-check"') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: $/.github/actions/web
+      - id: web
+        uses: $/.github/actions/web
         with:
           fonts: 'true'
           browser: chromium
           save: 'true'
       - run: pnpm --filter web run check
-
-  web-unit:
-    name: web test (${{ matrix.tz }})
-    needs: plan
-    if: ${{ !contains(needs.plan.outputs.skip, '"web-unit"') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        tz: [UTC, Asia/Seoul, Pacific/Kiritimati]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/web
-        with:
-          fonts: 'true'
-      - env:
-          TZ: ${{ matrix.tz }}
-        run: pnpm --filter web run test:once
-
-  web-storybook:
-    name: web test:storybook
-    needs: plan
-    if: ${{ !contains(needs.plan.outputs.skip, '"web-storybook"') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: $/.github/actions/web
-        with:
-          fonts: 'true'
-          browser: chromium
-      - run: pnpm --filter web run test:storybook
+      - if: ${{ !cancelled() && steps.web.outcome == 'success' }}
+        run: pnpm --filter web run test:storybook
       - name: Keep the traces of the failed stories
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -295,6 +258,21 @@ jobs:
           path: apps/web/test-results/
           if-no-files-found: ignore
           retention-days: 3
+
+  web-unit:
+    name: web test
+    needs: plan
+    if: ${{ !contains(needs.plan.outputs.skip, '"web-unit"') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: $/.github/actions/web
+        with:
+          fonts: 'true'
+      - run: pnpm --filter web run test
 
   # Built once: every end-to-end job tests this build.
   web-build:
@@ -323,7 +301,7 @@ jobs:
           retention-days: 3
 
   web-e2e:
-    name: web e2e (${{ matrix.shard }}/4)
+    name: web e2e (${{ matrix.shard }}/3)
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e"') }}
     runs-on: ubuntu-24.04
@@ -331,7 +309,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -346,7 +324,7 @@ jobs:
       - name: Unpack the build
         run: tar --extract --gzip --file "$RUNNER_TEMP/web-dist.tar.gz" --directory apps/web
       - env:
-          SHARD: ${{ matrix.shard }}/4
+          SHARD: ${{ matrix.shard }}/3
         run: pnpm --filter web run e2e --shard="$SHARD"
       - name: Keep the traces of the failed tests
         if: ${{ failure() || cancelled() }}
@@ -364,7 +342,7 @@ jobs:
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-apple"') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -393,22 +371,16 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  # The real server, built here, serving the build of `web-build`, each on a PostgreSQL
-  # database of its own. One worker, as playwright.live.config.ts says: the tests share
-  # one server and one database. Its two groups of servers share nothing, and each runs
-  # on a runner of its own (FVOCI_LIVE_SUITE): `first-use`, the server of the first use
-  # and the tests that run beside it; `orgs`, the open server and the one that confirms
-  # registrations by mail.
+  # The real server, built once here, serving the build of `web-build` on PostgreSQL 18.
+  # Runs both live groups (`first-use` and `orgs`, non-overlapping ports in
+  # playwright.live.config.ts) sequentially on one runner so `fvoci-server` is compiled
+  # once instead of twice.
   web-e2e-live:
-    name: web e2e:live (${{ matrix.suite }})
+    name: web e2e:live
     needs: [plan, web-build]
     if: ${{ !contains(needs.plan.outputs.skip, '"web-e2e-live"') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [first-use, orgs]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -428,14 +400,12 @@ jobs:
       - name: Unpack the build
         run: tar --extract --gzip --file "$RUNNER_TEMP/web-dist.tar.gz" --directory apps/web
       - run: .github/scripts/test-services.sh postgres
-      - env:
-          FVOCI_LIVE_SUITE: ${{ matrix.suite }}
-        run: pnpm --filter web run e2e:live
+      - run: pnpm --filter web run e2e:live
       - name: Keep the traces of the failed tests and the servers' logs
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: traces-e2e-live-${{ matrix.suite }}
+          name: traces-e2e-live
           path: |
             apps/web/test-results/
             target/web-live/*/server.log
@@ -457,7 +427,6 @@ jobs:
       - rust-postgres-versions
       - web-check
       - web-unit
-      - web-storybook
       - web-build
       - web-e2e
       - web-e2e-apple
