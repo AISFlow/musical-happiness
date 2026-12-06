@@ -172,7 +172,7 @@ Every key, its environment variable and default is in `docs/configuration.md` (i
 - **Built-in AI Assistant**:
   - Card, wiki page, and course unit summarization/drafting/self-check quizzes via operator key or org-level AES-256-GCM sealed BYOK (`Diary` 0% excluded).
 - **Mail Bounce/Complaint Suppression**: SES via SNS (`POST /api/v1/mail-events/sns`, SignatureVersion 1 & 2, region-pinned certificate fetch, configured topics only) and relay-signed OCI/Cloudflare events (`POST /api/v1/mail-events/signed`, HMAC-SHA256 ±5 min) feed a global keyed-digest suppression list the mail queue checks before every send (`fvoci_mail_suppressed_total{reason}`), with soft-bounce thresholds and `/admin` list/lookup/suppress/lift behind step-up + audited reason.
-- **Logs**: compose rotates every container's log (`driver: local`, `FVOCI_LOG_MAX_SIZE` 20m × `FVOCI_LOG_MAX_FILE` 5 = 100 MB per container), defaults `FVOCI_LOG_FORMAT=json`, and `log_client_address` (`full`/`hmac`/`off`) decides how a request line shows the client; retention guidance is `docs/configuration.md` "로그".
+- **Logs**: compose caps the log of every service but `offsite`, which keeps none (`driver: none`): `logging: *logging`, `driver: local`, `FVOCI_LOG_MAX_SIZE` 20m × `FVOCI_LOG_MAX_FILE` 5 = 100 MB per container (xtask `every_compose_service_says_how_its_log_is_kept`), defaults `FVOCI_LOG_FORMAT=json`, and `log_client_address` (`full`/`hmac`/`off`) decides how a request line shows the client; retention guidance is `docs/configuration.md` "로그".
 
 ---
 
