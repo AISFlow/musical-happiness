@@ -10,7 +10,7 @@
 
 use fvoci_model::{MailEventSource, MailSuppression, MailSuppressionReason, new_id};
 
-use crate::db::{Id, Row, Scope, Time};
+use crate::db::{Id, Row, RowLock, Scope, Time};
 use crate::{Store, StoreError};
 
 pub(crate) mod operator;
@@ -102,13 +102,15 @@ impl Store {
             }
             let mut taken = MailEventTaken::default();
             for digest in digests {
-                hold_address(scope, digest).await?;
+                scope.take_address_turn(digest).await?;
                 let applied = match event.kind {
                     MailEventKind::HardBounce => {
-                        suppress(scope, digest, MailSuppressionReason::HardBounce, event).await?
+                        let reason = MailSuppressionReason::HardBounce;
+                        suppress(scope, digest, reason, event, policy).await?
                     }
                     MailEventKind::Complaint => {
-                        suppress(scope, digest, MailSuppressionReason::Complaint, event).await?
+                        let reason = MailSuppressionReason::Complaint;
+                        suppress(scope, digest, reason, event, policy).await?
                     }
                     MailEventKind::SoftBounce => count_soft(scope, digest, event, policy).await?,
                 };
@@ -146,6 +148,11 @@ impl Store {
     /// Forgets the events taken before `events_before`, and the windows of bounces for
     /// a while that began before `windows_before`. Returns how many rows went.
     ///
+    /// An event changes the windows of its recipients in the order of their digests;
+    /// the prune would delete them in the order of the table, and the two could each
+    /// wait for a window the other holds. The prune passes over a window an event
+    /// holds instead: the event changes it, or the next prune deletes it.
+    ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
@@ -157,8 +164,13 @@ impl Store {
         self.transaction(async |scope| {
             let mut events = scope.sql("DELETE FROM mail_events WHERE received_at < ");
             events.bind(Time(events_before));
-            let mut windows = scope.sql("DELETE FROM mail_soft_bounces WHERE window_started_at < ");
+            let mut windows = scope.sql(
+                "DELETE FROM mail_soft_bounces WHERE address_digest IN (SELECT \
+                 address_digest FROM mail_soft_bounces WHERE window_started_at < ",
+            );
             windows.bind(Time(windows_before));
+            windows.push_lock(scope.skipping_held(RowLock::Update));
+            windows.push(")");
             Ok(scope.execute(events).await? + scope.execute(windows).await?)
         })
         .await
@@ -177,12 +189,14 @@ enum Applied {
 
 /// Puts the address of `digest` on the list for `reason`, or counts one more event of
 /// it if it is there already (keeping why it was put there). A count of bounces for a
-/// while it had goes.
+/// while it had goes: into the record when its window is still open under `policy`, as
+/// it would be had the hourly prune not run yet, and not when the window ended.
 async fn suppress(
     scope: &mut Scope<'_>,
     digest: &str,
     reason: MailSuppressionReason,
     event: &NewMailEvent<'_>,
+    policy: SoftBouncePolicy,
 ) -> Result<Applied, StoreError> {
     let first_seen = event.occurred_at.min(event.received_at);
     if seen_again(scope, digest, first_seen, event.received_at, 1).await? {
@@ -192,9 +206,12 @@ async fn suppress(
     counted
         .bind(digest)
         .push(" RETURNING window_started_at, bounce_count");
+    let window_ended = event.received_at.saturating_sub(policy.window_millis);
     let (first_seen, events) = match scope.fetch_optional(counted).await? {
-        Some(row) => (row.time(0)?.min(first_seen), row.int(1)?.saturating_add(1)),
-        None => (first_seen, 1),
+        Some(row) if row.time(0)? > window_ended => {
+            (row.time(0)?.min(first_seen), row.int(1)?.saturating_add(1))
+        }
+        Some(_) | None => (first_seen, 1),
     };
     insert_suppression(
         scope,
@@ -210,9 +227,13 @@ async fn suppress(
     .await
 }
 
-/// Counts one bounce for a while of the address of `digest`, in its window (a window
-/// that ended starts again), and puts the address on the list when the count reaches
-/// the policy's threshold. An address on the list has one more event counted.
+/// Counts one bounce for a while of the address of `digest`, and puts the address on
+/// the list when the count reaches the policy's threshold: that many bounces within
+/// one window's length. A window that ended starts again with this bounce. Events take
+/// the address's turn in another order than they were received in: one received before
+/// its window began moves the start back to it if the window's latest bounce is within
+/// a window's length of it, and is not counted if not. An address on the list has one
+/// more event counted.
 async fn count_soft(
     scope: &mut Scope<'_>,
     digest: &str,
@@ -223,10 +244,11 @@ async fn count_soft(
     if seen_again(scope, digest, at, at, 1).await? {
         return Ok(Applied::AlreadyThere);
     }
-    let window_ended = at.saturating_sub(policy.window_millis);
+    let ended = Time(at.saturating_sub(policy.window_millis));
+    let fits = Time(at.saturating_add(policy.window_millis));
     let mut count = scope.sql(
-        "INSERT INTO mail_soft_bounces (address_digest, source, window_started_at, \
-         last_bounced_at, bounce_count) VALUES (",
+        "INSERT INTO mail_soft_bounces AS counted (address_digest, source, \
+         window_started_at, last_bounced_at, bounce_count) VALUES (",
     );
     count
         .bind(digest)
@@ -234,27 +256,30 @@ async fn count_soft(
         .push_bind(", ", Time(at))
         .push_bind(", ", Time(at))
         .push(
-            ", 1) ON CONFLICT (address_digest) DO UPDATE SET \
-             source = EXCLUDED.source, \
-             last_bounced_at = GREATEST(mail_soft_bounces.last_bounced_at, \
-                EXCLUDED.last_bounced_at), \
-             bounce_count = CASE WHEN mail_soft_bounces.window_started_at <= ",
+            ", 1) ON CONFLICT (address_digest) DO UPDATE SET source = EXCLUDED.source, \
+             last_bounced_at = GREATEST(counted.last_bounced_at, EXCLUDED.last_bounced_at), \
+             bounce_count = CASE WHEN counted.window_started_at <= ",
         )
-        .bind(Time(window_ended))
+        .bind(ended)
+        .push(" THEN 1 WHEN counted.last_bounced_at < ")
+        .bind(fits)
         .push(
-            " THEN 1 ELSE mail_soft_bounces.bounce_count + 1 END, \
-             window_started_at = CASE WHEN mail_soft_bounces.window_started_at <= ",
+            " THEN counted.bounce_count + 1 ELSE counted.bounce_count END, \
+             window_started_at = CASE WHEN counted.window_started_at <= ",
         )
-        .bind(Time(window_ended))
+        .bind(ended)
+        .push(" THEN EXCLUDED.window_started_at WHEN counted.last_bounced_at < ")
+        .bind(fits)
         .push(
-            " THEN EXCLUDED.window_started_at ELSE mail_soft_bounces.window_started_at END \
-             RETURNING window_started_at, bounce_count",
+            " THEN LEAST(counted.window_started_at, EXCLUDED.window_started_at) \
+             ELSE counted.window_started_at END \
+             RETURNING window_started_at, bounce_count, last_bounced_at",
         );
     let row = scope
         .fetch_optional(count)
         .await?
         .ok_or_else(|| StoreError::not_found("soft bounce count"))?;
-    let (window_started, bounces) = (row.time(0)?, row.int(1)?);
+    let (window_started, bounces, last_bounced) = (row.time(0)?, row.int(1)?, row.time(2)?);
     if policy.threshold == 0 || bounces < i64::from(policy.threshold) {
         return Ok(Applied::Counted);
     }
@@ -268,27 +293,11 @@ async fn count_soft(
             reason: MailSuppressionReason::SoftBounceThreshold,
             source: event.source,
             first_seen: window_started,
-            last_seen: at,
+            last_seen: last_bounced,
             events: bounces,
         },
     )
     .await
-}
-
-/// Waits for the turn of the address of `digest`, and holds it until the transaction
-/// ends. Three writers take it first: an event of the address ([`Store::take_mail_event`],
-/// per recipient, in sorted order), the operator putting it on the list
-/// ([`Store::suppress_mail_by_hand`]) and lifting its suppression
-/// ([`Store::lift_mail_suppression`]). Reading whether the address is there and changing
-/// it, or its count of bounces for a while, is then one step to the others, whether its
-/// row is there yet or not. [`Store::prune_mail_events`], which deletes ended windows
-/// by age without reading them first, takes no turn.
-pub(crate) async fn hold_address(scope: &mut Scope<'_>, digest: &str) -> Result<(), StoreError> {
-    let mut sql =
-        scope.sql("SELECT pg_advisory_xact_lock(hashtext('mail_suppressions'), hashtext(");
-    sql.bind(digest).push("))");
-    scope.fetch_optional(sql).await?;
-    Ok(())
 }
 
 /// Counts `events` more of the address of `digest` if it is on the list, seen from

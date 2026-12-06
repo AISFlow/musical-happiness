@@ -63,6 +63,7 @@ mod last_comments;
 mod link_lock_order;
 mod lock_gate;
 mod loose_objects;
+mod mail_bounce_windows;
 mod mail_suppressions;
 mod notifications;
 mod observe;

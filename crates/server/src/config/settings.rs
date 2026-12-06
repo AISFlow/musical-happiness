@@ -9,7 +9,8 @@ use std::time::Duration;
 use anyhow::bail;
 
 use super::{
-    Configuration, LegalLinks, ORG_CREATION_FIRST_USER_ONLY, ORG_CREATION_OPEN, TrustedProxies,
+    ClientLog, Configuration, LegalLinks, ORG_CREATION_FIRST_USER_ONLY, ORG_CREATION_OPEN,
+    TrustedProxies,
 };
 use crate::auth::token::{Origins, origin_of};
 
@@ -89,6 +90,7 @@ pub struct Settings {
     server_url: ServerUrl,
     origins: Origins,
     trusted_proxies: TrustedProxies,
+    client_log: ClientLog,
     largest_file: NonZeroU64,
     largest_import: NonZeroU64,
     legal: LegalLinks,
@@ -101,6 +103,7 @@ pub(super) struct Read {
     pub(super) server_url: ServerUrl,
     pub(super) origins: Origins,
     pub(super) trusted_proxies: TrustedProxies,
+    pub(super) client_log: ClientLog,
     pub(super) largest_file: NonZeroU64,
     pub(super) largest_import: NonZeroU64,
     pub(super) legal: LegalLinks,
@@ -118,6 +121,7 @@ impl Settings {
             server_url: read.server_url,
             origins: read.origins,
             trusted_proxies: read.trusted_proxies,
+            client_log: read.client_log,
             largest_file: read.largest_file,
             largest_import: read.largest_import,
             legal: read.legal,
@@ -160,6 +164,12 @@ impl Settings {
     #[must_use]
     pub fn trusted_proxies(&self) -> &TrustedProxies {
         &self.trusted_proxies
+    }
+
+    /// How the request log shows a client's address (`log_client_address`).
+    #[must_use]
+    pub fn client_log(&self) -> &ClientLog {
+        &self.client_log
     }
 
     /// The largest file an upload takes, in bytes (`max_file_bytes`).

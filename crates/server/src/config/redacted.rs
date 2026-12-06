@@ -110,6 +110,7 @@ impl std::fmt::Debug for Configuration {
             .field("export_stall_seconds", &self.export_stall_seconds)
             .field("max_concurrent_imports", &self.max_concurrent_imports)
             .field("trusted_proxies", &self.trusted_proxies)
+            .field("log_client_address", &self.log_client_address)
             .field("login_pair_free_failures", &self.login_pair_free_failures)
             .field(
                 "login_pair_base_delay_seconds",

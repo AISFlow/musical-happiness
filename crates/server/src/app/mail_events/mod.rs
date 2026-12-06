@@ -8,8 +8,11 @@
 //! cannot be verified here ([`signed`]). Either refuses alike whatever it does not take
 //! (unsigned, signed wrongly, stale, of a topic not configured, malformed, or with the
 //! endpoint not configured), saying nothing of why; logs name no address. An event is
-//! taken once by its provider's identifier, kept for [`EVENTS_KEPT_MILLIS`], longer
-//! than any event is accepted after it was signed, so that a replay is always known.
+//! taken once by its provider's identifier while that is kept, for
+//! [`EVENTS_KEPT_MILLIS`]: longer than any event is accepted after it was signed, so
+//! that a replay of a signed request is always known. A relay that signs the same body
+//! again after that is taken again, and a bounce for good or a complaint puts its
+//! address on the list again.
 
 mod certificates;
 mod limit;
