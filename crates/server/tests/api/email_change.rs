@@ -477,9 +477,13 @@ async fn the_links_are_limited_by_account_and_by_address() {
         .await
         .init_basic()
         .await;
-    for email in ["one@example.test", "two@example.test", "three@example.test"] {
+    // A change's link is made as its message is sent, and the next asking replaces the
+    // change, whose message then goes unsent: each is waited for before the next.
+    for (count, email) in [(1, "one@example.test"), (2, "two@example.test")] {
         ask(&th.client, email).await;
+        smtp.received(count).await;
     }
+    ask(&th.client, "three@example.test").await;
     for mailed in ["one@example.test", "two@example.test"] {
         assert_eq!(mailed_to(&th, &smtp, mailed).await.len(), 1, "{mailed}");
     }
@@ -492,9 +496,9 @@ async fn the_links_are_limited_by_account_and_by_address() {
         Some("three@example.test")
     );
     // Another account, to an address that has had one link: one more, and no third.
-    for _ in 0..2 {
-        ask(&th.client2, "Two@example.test").await;
-    }
+    ask(&th.client2, "Two@example.test").await;
+    smtp.received(3).await;
+    ask(&th.client2, "Two@example.test").await;
     assert_eq!(
         mailed_to(&th, &smtp, "Two@example.test").await.len()
             + mailed_to(&th, &smtp, "two@example.test").await.len(),
