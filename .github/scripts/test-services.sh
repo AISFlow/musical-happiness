@@ -12,18 +12,30 @@
 # PostgreSQL container and port, as they do for xtask. `postgres-17` and `postgres-19`
 # make the same PostgreSQL from the image of that major, where xtask makes 18 only: the
 # other majors the server supports (docs/configuration.md), for the store's tests on
-# them (ci.yml's `rust-postgres-versions`). Like xtask's, it keeps nothing durable: the
-# databases live for one job. Each has a name and a port of its own, so
-# that no run of xtask takes it for its own. The addresses of the PostgreSQL started
-# last are the ones the job's later steps see. The credentials are the tests' own, of a
-# database that lives for one job on the runner's loopback interface.
+# them (ci.yml's `rust-postgres-versions`). Each image is `pgvector/pgvector`'s: the
+# official `postgres` of its major, on the same Debian (trixie), with pgvector's
+# extension `vector` available. A digest names the image and Docker reads no tag beside
+# it, so each start checks the image itself: that the pin is an index for linux/amd64
+# and linux/arm64 (asking the registry), then in the container the major, `vector` of
+# the tag's version, the Debian and glibc collation of the stock images, and the host's
+# machine. It creates no extension. Like xtask's, it keeps nothing durable: the
+# databases live for one job. Each has a name and a port of its own, so that no run of
+# xtask takes it for its own. The addresses of the PostgreSQL started last are the ones
+# the job's later steps see. The credentials are the tests' own, of a database that
+# lives for one job on the runner's loopback interface.
 set -euo pipefail
 
 POSTGRES=fvoci-test-postgres
 POSTGRES_PORT=15434
-POSTGRES_IMAGE='postgres:18@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
-POSTGRES_17_IMAGE='postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9'
-POSTGRES_19_IMAGE='postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e'
+POSTGRES_IMAGE='pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa'
+POSTGRES_17_IMAGE='pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7'
+POSTGRES_19_IMAGE='pgvector/pgvector:0.8.7-pg19-trixie@sha256:ace863afa68a13560603dc7366fad0adb4f5ddd0a21c8f06418195f32e03fa08'
+# The Debian of the stock `postgres` images and the version of its glibc's collation,
+# which docker/compose.yaml's volumes were made with: an image of another glibc orders
+# text otherwise, and an index over text it opens is misordered. Changing them is a
+# change of how text sorts, never part of a bump.
+POSTGRES_DEBIAN=trixie
+POSTGRES_COLLATION=2.41
 S3=fvoci-test-s3
 S3_PORT=18333
 S3_BUCKET=fvoci-test
@@ -46,10 +58,22 @@ wait_for() {
 # environment names another.
 postgres() {
   local major=$1 image=$2
-  local name=${FVOCI_TEST_PG_CONTAINER:-$3} port=${FVOCI_TEST_PG_PORT:-$4} version
+  local name=${FVOCI_TEST_PG_CONTAINER:-$3} port=${FVOCI_TEST_PG_PORT:-$4}
+  local platforms version vector wanted machine host codename collation
   if ! [[ $port =~ ^[1-9][0-9]{0,4}$ ]] || ((port > 65535)); then
     echo "FVOCI_TEST_PG_PORT is no port: $port" >&2
     return 2
+  fi
+  # The pin is the index of both machines' images, not one machine's manifest: CI runs
+  # amd64, the test server arm64. Asked of the registry, before anything runs.
+  if ! platforms=$(docker buildx imagetools inspect --raw "$image" | jq --raw-output \
+    '[.manifests[]?.platform | select(.os == "linux") | .architecture] | unique | join(",")'); then
+    echo "$name: the registry did not describe $image" >&2
+    return 1
+  fi
+  if [[ ,$platforms, != *,amd64,* || ,$platforms, != *,arm64,* ]]; then
+    echo "$name: $image is no index of linux/amd64 and linux/arm64 (${platforms:-one manifest})" >&2
+    return 1
   fi
   docker run --detach --name "$name" \
     --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD=fvoci-test --env POSTGRES_DB=fvoci \
@@ -66,7 +90,40 @@ postgres() {
     echo "$name runs PostgreSQL $version, not $major" >&2
     return 1
   fi
-  echo "$name: PostgreSQL $version on port $port"
+  # pgvector's `vector`, which the schema is to create: asked after, never created here.
+  vector=$(docker exec "$name" psql --username postgres --dbname fvoci \
+    --tuples-only --no-align --command \
+    "SELECT default_version FROM pg_available_extensions WHERE name = 'vector'")
+  if [[ -z $vector ]]; then
+    echo "$name: the image $image has no extension vector (pgvector)" >&2
+    return 1
+  fi
+  # The version of pgvector the tag names (`pgvector/pgvector:<version>-pg<major>-…`).
+  wanted=${image#pgvector/pgvector:}
+  wanted=${wanted%%-pg*}
+  if [[ $vector != "$wanted" ]]; then
+    echo "$name: the image $image has vector $vector, not $wanted" >&2
+    return 1
+  fi
+  # The machine of the image that runs: the host's, not another's under emulation.
+  machine=$(docker exec "$name" uname -m)
+  host=$(docker info --format '{{.Architecture}}')
+  if [[ $machine != "$host" ]]; then
+    echo "$name: the image $image runs for $machine on a $host host" >&2
+    return 1
+  fi
+  # The Debian and the collation of text the stock images have, whatever the tag says.
+  codename=$(docker exec "$name" sh -c '. /etc/os-release && echo "$VERSION_CODENAME"')
+  collation=$(docker exec "$name" psql --username postgres --dbname fvoci \
+    --tuples-only --no-align --command \
+    "SELECT pg_database_collation_actual_version(oid) FROM pg_database WHERE datname = 'fvoci'")
+  if [[ $codename != "$POSTGRES_DEBIAN" || $collation != "$POSTGRES_COLLATION" ]]; then
+    echo "$name: the image $image is Debian $codename with collation $collation," \
+      "not $POSTGRES_DEBIAN with $POSTGRES_COLLATION" >&2
+    return 1
+  fi
+  echo "$name: PostgreSQL $version with vector $vector available, Debian $codename," \
+    "collation $collation, $machine, on port $port"
   # The role the tests connect as, as the server does: no superuser, held by row-level
   # security, and the owner of nothing. The superuser makes the tests' databases and
   # owns their tables.

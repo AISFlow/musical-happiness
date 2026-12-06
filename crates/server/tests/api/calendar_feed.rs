@@ -3,13 +3,10 @@
 //! format/folding/CRLF-injection safety, permission revocation, and 0% personal diary
 //! exposure.
 
-use std::fmt::Write as _;
-
 use fvoci_model::{CalendarFeedStatus, IssuedApiToken, IssuedCalendarFeed};
 use fvoci_store::testing::time_sql;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 
 use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS};
 use crate::diaries::{a_diary, write_body, written};
@@ -20,15 +17,6 @@ use crate::sso::admin_through_provider;
 
 const DIARY_SENTINEL: &str = "PRIVATE-DIARY-SECRET-0x9f8e7d";
 const SCORE_SENTINEL: &str = "PRIVATE-EXAM-SCORE-NOTE-0x4b2a";
-
-fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
 
 fn extract_feed_path(https_url: &str) -> &str {
     let idx = https_url
@@ -250,7 +238,10 @@ async fn calendar_feed_token_lifecycle_sha256_storage_rotation_and_revocation() 
         .texts_unchecked("SELECT token_hash FROM calendar_feed_tokens")
         .await
         .expect("read token_hash");
-    assert_eq!(stored_hashes, vec![sha256_hex(token1)]);
+    assert_eq!(
+        stored_hashes,
+        vec![fvoci_model::sha256_hex(token1.as_bytes())]
+    );
 
     // GET never re-exposes the plaintext token or subscription URLs.
     let raw_status = th.client.get("/users/me/calendar-feed").await;

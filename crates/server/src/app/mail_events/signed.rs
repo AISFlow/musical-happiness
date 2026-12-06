@@ -6,7 +6,7 @@
 //! `Fvoci-Mail-Event-Signature`, `sha256=` and the HMAC-SHA256, in lower-case hexadecimal, of
 //! the timestamp, a `.` and the body under `mail_events_secret`. A timestamp more than
 //! [`MAX_SKEW_SECONDS`] from the server's clock is refused; the same `id` of a provider
-//! is taken once.
+//! is taken once while its record is kept ([`super::EVENTS_KEPT_MILLIS`]).
 
 use aws_lc_rs::hmac;
 use fvoci_model::MailEventSource;
@@ -25,7 +25,7 @@ pub(super) const MAX_SKEW_SECONDS: i64 = 5 * 60;
 pub(crate) struct RelayEvent {
     /// The provider's identifier of the event, the same however often it is sent: 1 to
     /// 200 characters without control characters. The same `id` of a provider is taken
-    /// once.
+    /// once within the 30 days its record is kept.
     #[schema(min_length = 1, max_length = 200)]
     id: String,
     provider: RelayProvider,

@@ -312,6 +312,7 @@ impl Server {
             .layer(middleware::from_fn_with_state(
                 Arc::new(request_log::Served {
                     proxies,
+                    client_log: self.app.settings().client_log().clone(),
                     base_path: base_path.to_owned(),
                 }),
                 request_log::log_request,

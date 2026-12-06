@@ -77,11 +77,22 @@ impl App {
             .audited_digest(ctx, LOOKUP, &reason, &request.address)
             .await?;
         let window_from = now_millis().saturating_sub(self.inner.mail_events.window_millis());
-        let (suppression, soft_bounces) = self
+        let looked_up = self
             .store()
             .mail_suppression_lookup(&digest, window_from)
-            .await?;
+            .await
+            .map_err(AppError::from);
         let address_ref = format!("hmac-sha256:{digest}");
+        let (suppression, soft_bounces) = match looked_up {
+            Ok(found) => found,
+            Err(error) => {
+                let detail = json!({ "addressRef": address_ref, "status": error.status() });
+                let outcome = audit_outcome(&error);
+                self.write_web_audit(ctx, LOOKUP, target, &reason, outcome, detail)
+                    .await?;
+                return Err(error);
+            }
+        };
         let detail = json!({
             "addressRef": address_ref,
             "suppressionId": suppression.as_ref().map(|found| found.id.as_str()),

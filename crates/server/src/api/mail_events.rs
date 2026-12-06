@@ -9,6 +9,7 @@ use axum::http::HeaderMap;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::auth::address_of;
+use super::contract::params::SnsMessageType;
 use super::contract::tag;
 use super::limits::BodyLimit;
 use super::{ApiResult, no_content};
@@ -55,10 +56,14 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// or a complaint puts its recipients on the suppression list; any other bounce is
 /// counted, and `mail_soft_bounce_threshold` of them within
 /// `mail_soft_bounce_window_days` put the address on the list. The same bounce or
-/// complaint is taken once. A `SubscriptionConfirmation` of a configured topic is
-/// confirmed. Whatever is not taken is answered with the same 403, which says nothing
-/// of why; an address with too many requests, or too many refused, within a minute is
-/// answered 429 (a message of no configured topic is not counted: SNS sends every AWS
+/// complaint is taken once while its record is kept, which the periodic prune deletes
+/// no sooner than 30 days on, longer than SNS's signature is taken for. It is known by
+/// SES's `feedbackId`, the same in every topic that carries it; by SNS's `MessageId`
+/// when the notification has none, or one that is empty, longer than 200 characters or
+/// holds a control character. A `SubscriptionConfirmation` of a
+/// configured topic is confirmed. Whatever is not taken is answered with the same 403,
+/// which says nothing of why; an address with too many requests, or too many refused,
+/// within a minute is answered 429 (a message of no configured topic is not counted: SNS sends every AWS
 /// account's topics from the same addresses); a message whose certificate SNS could
 /// not give now (no answer, its error, 408 or 429), a confirmation SNS did not take,
 /// or a verified message that could not be taken, 503, and SNS tries it again.
@@ -69,9 +74,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
         content = String, content_type = "text/plain",
         description = "The JSON of SNS's message, as SNS sends it.",
     ),
-    params(
-        ("x-amz-sns-message-type" = String, Header, description = "The message's `Type`, as SNS names it; a message without it, or naming another, is refused."),
-    ),
+    params(SnsMessageType),
     responses((status = 204, description = "Taken, taken before, or nothing to take.")),
 )]
 async fn sns(
@@ -93,7 +96,10 @@ async fn sns(
 /// time in seconds, and `Fvoci-Mail-Event-Signature` is `sha256=` and the HMAC-SHA256,
 /// in lower-case hexadecimal, of the timestamp, a `.` and the body. A timestamp more
 /// than five minutes from the server's clock is refused. The event is taken as SES's
-/// are (`takeSnsMailEvent`), once per `provider` and `id`, and refused alike; only
+/// are (`takeSnsMailEvent`), and refused alike. The same `provider` and `id` is taken
+/// once while its record is kept: a duplicate then is answered 204 and changes
+/// nothing. Once the periodic prune has deleted the record, the same body signed again
+/// is taken again. Only
 /// events signed with the secret count toward their address's limit, since a relay may
 /// send from addresses others share. A relay sends again on 429 (after `Retry-After`)
 /// and 503, and drops what is answered 403.

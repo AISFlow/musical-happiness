@@ -122,9 +122,16 @@ impl Envelope {
 }
 
 /// `url` read as a URL of `host` that names no port, user, password or fragment, over
-/// HTTPS.
+/// HTTPS. One that is no URL is logged by why, never by its text (a subscription's
+/// token may be in it).
 fn at_host(url: &str, host: &str) -> Option<Url> {
-    let parsed = Url::parse(url).ok()?;
+    let parsed = match Url::parse(url) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            tracing::info!(%error, "an SNS message is not taken: a URL it names is no URL");
+            return None;
+        }
+    };
     (parsed.scheme() == "https"
         && parsed.host_str() == Some(host)
         && parsed.port().is_none()

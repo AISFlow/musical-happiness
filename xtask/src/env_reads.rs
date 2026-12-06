@@ -9,7 +9,7 @@
 //! `docs/configuration.md` names. (That the loader's keys are listed with their
 //! variables, the configuration's own tests hold.)
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use anyhow::{Context as _, Result};
 use proc_macro2::{TokenStream, TokenTree};
@@ -19,6 +19,10 @@ use syn::visit::{self, Visit};
 use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
 use crate::production::Source;
+
+mod scope;
+
+use self::scope::{Kind, Scope};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "environment reads",
@@ -103,112 +107,6 @@ fn may_read(source: &Source) -> bool {
     source.is_in(LOADER) || (source.module.len() == 2 && source.module[1] == "main")
 }
 
-/// The names the `use` declarations of one scope bring in, a module or a block, each
-/// with every path it stands for there (`use std::env as process_env;` makes
-/// `process_env` stand for `std::env`), the paths its globs (`use std::env::*;`) open,
-/// and the names of the items it declares, which hide what a glob brings: those of
-/// values (a function, a constant) hide a name called, those of types and modules the
-/// first name of a longer path. A block sees the names of the scope around it; a module
-/// does not.
-#[derive(Default)]
-struct Scope {
-    names: HashMap<String, Vec<Vec<String>>>,
-    globs: Vec<Vec<String>>,
-    values: HashSet<String>,
-    types: HashSet<String>,
-    sees_outer: bool,
-}
-
-impl Scope {
-    /// The scope of `items` as a module's, which does not see the scope around it.
-    fn of<'a>(items: impl Iterator<Item = &'a syn::Item>) -> Self {
-        let mut scope = Self::default();
-        for item in items {
-            if let syn::Item::Use(used) = item {
-                scope.gather(&mut Vec::new(), &used.tree);
-            } else if let Some((name, namespace)) = declared(item) {
-                if namespace != Namespace::Types {
-                    scope.values.insert(name.to_string());
-                }
-                if namespace != Namespace::Values {
-                    scope.types.insert(name.to_string());
-                }
-            }
-        }
-        scope
-    }
-
-    /// The names of a `use` tree under `prefix`, gathered.
-    fn gather(&mut self, prefix: &mut Vec<String>, tree: &syn::UseTree) {
-        match tree {
-            syn::UseTree::Path(path) => {
-                prefix.push(path.ident.to_string());
-                self.gather(prefix, &path.tree);
-                prefix.pop();
-            }
-            syn::UseTree::Name(name) => self.add(prefix, &name.ident, None),
-            syn::UseTree::Rename(rename) => self.add(prefix, &rename.ident, Some(&rename.rename)),
-            syn::UseTree::Group(group) => {
-                for tree in &group.items {
-                    self.gather(prefix, tree);
-                }
-            }
-            syn::UseTree::Glob(_) => self.globs.push(prefix.clone()),
-        }
-    }
-
-    /// `prefix::name`, or `prefix::name as alias`; `self` is the prefix itself.
-    fn add(&mut self, prefix: &[String], name: &syn::Ident, alias: Option<&syn::Ident>) {
-        let mut path = prefix.to_vec();
-        if name != "self" {
-            path.push(name.to_string());
-        }
-        let alias = alias
-            .map(ToString::to_string)
-            .or_else(|| path.last().cloned());
-        if let Some(alias) = alias.filter(|alias| alias != "_") {
-            self.names.entry(alias).or_default().push(path);
-        }
-    }
-}
-
-/// Which of a scope's names an item's is: a value's, a type's or module's, or both (a
-/// tuple or unit struct, whose name is also its constructor's).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Namespace {
-    Values,
-    Types,
-    Both,
-}
-
-/// The name an item declares in its scope, and of what, if it declares one there; a
-/// macro's is in a namespace of its own, which no path read here is in.
-fn declared(item: &syn::Item) -> Option<(&syn::Ident, Namespace)> {
-    match item {
-        syn::Item::Const(item) => Some((&item.ident, Namespace::Values)),
-        syn::Item::Fn(item) => Some((&item.sig.ident, Namespace::Values)),
-        syn::Item::Static(item) => Some((&item.ident, Namespace::Values)),
-        syn::Item::Struct(item) => Some((
-            &item.ident,
-            match item.fields {
-                syn::Fields::Named(_) => Namespace::Types,
-                _ => Namespace::Both,
-            },
-        )),
-        syn::Item::Enum(item) => Some((&item.ident, Namespace::Types)),
-        syn::Item::ExternCrate(item) => Some((
-            item.rename.as_ref().map_or(&item.ident, |(_, name)| name),
-            Namespace::Types,
-        )),
-        syn::Item::Mod(item) => Some((&item.ident, Namespace::Types)),
-        syn::Item::Trait(item) => Some((&item.ident, Namespace::Types)),
-        syn::Item::TraitAlias(item) => Some((&item.ident, Namespace::Types)),
-        syn::Item::Type(item) => Some((&item.ident, Namespace::Types)),
-        syn::Item::Union(item) => Some((&item.ident, Namespace::Types)),
-        _ => None,
-    }
-}
-
 /// Whether the globs of the scopes are asked for the first name of a path: they are for
 /// a path as it is written, and not for the path of a `use` or of a glob, which would
 /// open itself under itself.
@@ -245,7 +143,7 @@ impl Reader {
             .rev()
             .take_while(move |(_, scope)| {
                 let seen = outer;
-                outer = scope.sees_outer;
+                outer = scope.kind != Kind::Module;
                 seen
             })
     }
@@ -256,19 +154,24 @@ impl Reader {
         let mut modules = (0..=at).rev().filter(|index| {
             self.scopes
                 .get(*index)
-                .is_some_and(|scope| !scope.sees_outer)
+                .is_some_and(|scope| scope.kind == Kind::Module)
         });
         modules.next()?;
         modules.next()
     }
 
     /// What `names`, written in the scope `at`, may stand for, followed `depth` names
-    /// deep. The scopes in view are asked from the innermost out: in the first where its
-    /// first name is a `use` name, it stands for each path the `use` binds it to; where
-    /// it is an item the scope declares, for itself; and each glob of a scope asked
-    /// before either opens it under the glob's path, as Rust lets a scope's own names
-    /// hide its globs'. A leading `super` is read in the module around (`use super::*;`
-    /// too, as a glob of `super`), and nowhere else does a module see another's names.
+    /// deep. The scopes in view are asked from the innermost out: in the first where a
+    /// name alone is a local, it stands for itself, though only up to the parameters of
+    /// the function it is written in, past which locals are another function's, and only
+    /// as written in the code: what a `use` or a glob names is a path, which no local
+    /// hides (`let e = (); use e::*;` opens the module `e`); where
+    /// its first name is a `use` name, it stands for each path the `use` binds it to;
+    /// where it is an item the scope declares, for itself; and each glob of a scope asked
+    /// before any of these opens it under the glob's path, as Rust lets a scope's own
+    /// names hide its globs'. A leading `super` is read in the module around (`use
+    /// super::*;` too, as a glob of `super`), and nowhere else does a module see
+    /// another's names.
     fn resolve(&self, names: &[String], depth: usize, at: usize, globs: Globs) -> Vec<Vec<String>> {
         let Some((first, rest)) = names.split_first() else {
             return Vec::new();
@@ -283,7 +186,13 @@ impl Reader {
             };
         }
         let mut paths = Vec::new();
+        let mut locals = depth == 0;
         for (index, scope) in self.in_view(at) {
+            if rest.is_empty() && locals && scope.locals.contains(first) {
+                paths.push(names.to_vec());
+                return paths;
+            }
+            locals &= scope.kind != Kind::Function;
             if let Some(bound) = scope.names.get(first) {
                 for path in bound {
                     let path = [path.as_slice(), rest].concat();
@@ -403,6 +312,17 @@ impl Reader {
         }
     }
 
+    /// Visits a function with its parameters in a scope of their own.
+    fn function(&mut self, signature: &syn::Signature, visit: impl FnOnce(&mut Self)) {
+        let patterns = signature.inputs.iter().filter_map(|input| match input {
+            syn::FnArg::Typed(typed) => Some(&*typed.pat),
+            syn::FnArg::Receiver(_) => None,
+        });
+        self.scopes.push(Scope::bound(Kind::Function, patterns));
+        visit(self);
+        self.scopes.pop();
+    }
+
     /// The paths a `use` names, each with its names.
     fn use_tree(&mut self, line: usize, prefix: &mut Vec<String>, tree: &syn::UseTree) {
         match tree {
@@ -451,11 +371,90 @@ impl<'ast> Visit<'ast> for Reader {
             _ => None,
         });
         self.scopes.push(Scope {
-            sees_outer: true,
+            kind: Kind::Block,
             ..Scope::of(items)
         });
         visit::visit_block(self, block);
         self.scopes.pop();
+    }
+
+    fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+        self.function(&item.sig, |reader| visit::visit_item_fn(reader, item));
+    }
+
+    fn visit_impl_item_fn(&mut self, item: &'ast syn::ImplItemFn) {
+        self.function(&item.sig, |reader| visit::visit_impl_item_fn(reader, item));
+    }
+
+    fn visit_trait_item_fn(&mut self, item: &'ast syn::TraitItemFn) {
+        self.function(&item.sig, |reader| visit::visit_trait_item_fn(reader, item));
+    }
+
+    fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+        self.scopes
+            .push(Scope::bound(Kind::Block, closure.inputs.iter()));
+        visit::visit_expr_closure(self, closure);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_if(&mut self, branch: &'ast syn::ExprIf) {
+        // What its condition's `let`s bind is seen in the rest of the condition and in
+        // the block, not in the `else`.
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::empty()));
+        for attribute in &branch.attrs {
+            self.visit_attribute(attribute);
+        }
+        self.visit_expr(&branch.cond);
+        self.visit_block(&branch.then_branch);
+        self.scopes.pop();
+        if let Some((_, otherwise)) = &branch.else_branch {
+            self.visit_expr(otherwise);
+        }
+    }
+
+    fn visit_expr_while(&mut self, looped: &'ast syn::ExprWhile) {
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::empty()));
+        visit::visit_expr_while(self, looped);
+        self.scopes.pop();
+    }
+
+    fn visit_expr_let(&mut self, bound: &'ast syn::ExprLet) {
+        visit::visit_expr_let(self, bound);
+        // Bound past its scrutinee, in the scope of the `if`, `while` or arm around it.
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.bind(&bound.pat);
+        }
+    }
+
+    fn visit_expr_for_loop(&mut self, looped: &'ast syn::ExprForLoop) {
+        for attribute in &looped.attrs {
+            self.visit_attribute(attribute);
+        }
+        // What it goes over is read outside it; its pattern binds for its body alone.
+        self.visit_expr(&looped.expr);
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::once(&*looped.pat)));
+        self.visit_pat(&looped.pat);
+        self.visit_block(&looped.body);
+        self.scopes.pop();
+    }
+
+    fn visit_arm(&mut self, arm: &'ast syn::Arm) {
+        // Its pattern binds for its guard and its body.
+        self.scopes
+            .push(Scope::bound(Kind::Block, std::iter::once(&arm.pat)));
+        visit::visit_arm(self, arm);
+        self.scopes.pop();
+    }
+
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        visit::visit_local(self, local);
+        // Bound from here on: not in its own initializer, nor in its `else`.
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.bind(&local.pat);
+        }
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {

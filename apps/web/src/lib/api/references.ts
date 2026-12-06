@@ -43,7 +43,7 @@ export class ServerReferences implements References {
         this.#ask<Schemas['LinkedBlock'][]>(
           '/references/resolve',
           {},
-          { method: 'POST', json: part },
+          { method: 'POST', json: part, reads: true },
           workspaceId,
         ),
       ),

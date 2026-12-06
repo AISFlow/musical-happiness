@@ -186,10 +186,7 @@ async fn logged_at(
         .route("/api/v1/in-org", get(in_org))
         .layer(middleware::from_fn(contain_panics))
         .layer(middleware::from_fn_with_state(
-            Arc::new(Served {
-                proxies,
-                base_path: "/base".to_owned(),
-            }),
+            Arc::new(Served::new(proxies, "/base")),
             log_request,
         ));
     let response = router
@@ -240,10 +237,7 @@ async fn the_request_log_costs_little_per_request() {
         .route("/api/v1/boards/{board_id}", get(|| async { "fine" }))
         .layer(middleware::from_fn(contain_panics));
     let logged = bare.clone().layer(middleware::from_fn_with_state(
-        Arc::new(Served {
-            proxies: proxies(&[]),
-            base_path: String::new(),
-        }),
+        Arc::new(Served::new(proxies(&[]), "")),
         log_request,
     ));
     let mut added = Vec::with_capacity(OVERHEAD_ROUNDS);

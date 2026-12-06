@@ -17,7 +17,6 @@
 )]
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -112,11 +111,7 @@ pub(crate) fn digest(title: &str, text: &str) -> String {
     hasher.update(u64::try_from(title.len()).expect("a length").to_be_bytes());
     hasher.update(title.as_bytes());
     hasher.update(text.as_bytes());
-    let mut digest = String::new();
-    for byte in hasher.finalize().iter().take(16) {
-        write!(digest, "{byte:02x}").expect("writing to a string");
-    }
-    digest
+    fvoci_model::lower_hex(&hasher.finalize()[..16])
 }
 
 /// A document as the server sends one, of a card with this title and text.

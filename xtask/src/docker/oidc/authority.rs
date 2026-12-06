@@ -82,7 +82,7 @@ impl Authority {
                 &key_mode,
                 "--entrypoint",
                 "sh",
-                "postgres:18",
+                crate::containers::POSTGRES_IMAGE,
                 "-c",
                 SCRIPT,
             ],
