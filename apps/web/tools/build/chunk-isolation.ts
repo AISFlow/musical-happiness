@@ -11,9 +11,10 @@
  *       `WorkspaceShellHost`, `BoardPage`, or `i18n-{shell,board,org,docs,file-versions}`, or
  *   (d) lazy-split UI modules leak back into `WorkspaceShellHost` or `BoardPage`'s
  *       static import closures, or
- *   (e) a lazy feature's folder (`LAZY_FEATURES`) has a module in the boot's, a
- *       pre-auth entry's or `WorkspaceShellHost`'s closure, or one other than
- *       what opens it in `BoardPage`'s, `WikiPage`'s or `FileViewer`'s.
+ *   (e) a lazy feature's folder (`LAZY_FEATURES`), or a module of it kept
+ *       elsewhere, has a module in the boot's, a pre-auth entry's or
+ *       `WorkspaceShellHost`'s closure, or one other than what opens it in
+ *       `BoardPage`'s, `WikiPage`'s, `FileViewer`'s or `OrgHost`'s.
  */
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -27,6 +28,8 @@ export interface ChunkGraphNode {
   imports: readonly string[];
   /** Bundled source/node_modules module IDs (`OutputChunk.moduleIds`). */
   moduleIds: readonly string[];
+  /** Direct dynamic chunk imports (`OutputChunk.dynamicImports`): the chunk names each, and its static closure, to preload. */
+  dynamicImports?: readonly string[];
 }
 
 /** Exact set of chunk stems allowed in `index.html` `<link rel="modulepreload">`. */
@@ -234,6 +237,23 @@ function staticClosure(
   return visited;
 }
 
+/**
+ * What the chunks of `roots`' static closure name: that closure, and the static
+ * closure of each chunk they import on demand, which they list to preload with it.
+ */
+function namedClosure(
+  roots: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+): ChunkGraphNode[] {
+  const reached = staticClosure(roots, byFile);
+  const dynamic = reached.flatMap((node) =>
+    (node.dynamicImports ?? []).flatMap((file) => byFile.get(file) ?? []),
+  );
+  const named = new Map(reached.map((node) => [node.fileName, node]));
+  for (const node of staticClosure(dynamic, byFile)) named.set(node.fileName, node);
+  return [...named.values()];
+}
+
 /** Extracts `<link rel="modulepreload" ... href="...">` paths from `index.html`. */
 export function parseModulePreloads(indexHtml: string): string[] {
   const hrefs: string[] = [];
@@ -254,16 +274,28 @@ export function parseModulePreloads(indexHtml: string): string[] {
  * `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
  * and its opener), never the feature itself. The board's insights have no opener
  * of their own: `BoardPage` imports their dialog on demand, as the
- * organization's screen (`OrgHost`) does its webhooks.
+ * organization's screen (`OrgHost`) does its webhooks. A module of a feature
+ * kept outside its folder (`elsewhere`) is kept out the same way, and a pre-auth
+ * entry names it to preload for nothing it imports on demand either.
  */
-export const LAZY_FEATURES: readonly { directory: string; opens: readonly string[] }[] = [
+export const LAZY_FEATURES: readonly {
+  directory: string;
+  opens: readonly string[];
+  elsewhere?: readonly string[];
+}[] = [
   {
     directory: 'src/lib/features/filing-compare/',
     opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
   },
   { directory: 'src/lib/features/board-insights/', opens: [] },
   // An organization's webhooks: fetched when an administrator opens them on its screen.
-  { directory: 'src/lib/features/organization/webhooks/', opens: [] },
+  // Their state's values go with them: the memory backend, in every pre-auth closure,
+  // and the organization's state import its types alone.
+  {
+    directory: 'src/lib/features/organization/webhooks/',
+    opens: [],
+    elsewhere: ['src/lib/state/org-webhooks.ts'],
+  },
 ];
 
 /** The chunk stems whose closures hold no module of a lazy feature. */
@@ -291,6 +323,40 @@ export function lazyFeatureLeaks(chunks: readonly ChunkGraphNode[]): string[] {
             `"${stem}" static closure leaks lazy feature module "${directory}${inside}" via "${reached.fileName}"`,
           );
         }
+      }
+    }
+  }
+  problems.push(...keptElsewhereLeaks(chunks, byFile));
+  return problems;
+}
+
+/**
+ * Where a module of a lazy feature kept outside its folder (`elsewhere`) is in a
+ * closure it must stay out of: as the folder, and for a pre-auth entry also among
+ * the chunks it names to preload for what it imports on demand. A value of the
+ * webhooks' state imported by the memory backend lands in no pre-auth closure, but
+ * puts its chunk's name in the backend's list, which every entry before sign-in
+ * loads.
+ */
+function keptElsewhereLeaks(
+  chunks: readonly ChunkGraphNode[],
+  byFile: ReadonlyMap<string, ChunkGraphNode>,
+): string[] {
+  const problems: string[] = [];
+  const kept = LAZY_FEATURES.flatMap((feature) => feature.elsewhere ?? []);
+  if (kept.length === 0) return problems;
+  for (const stem of [...WITHOUT_LAZY_FEATURES, ...OPENING_LAZY_FEATURES]) {
+    const roots = chunks.filter((chunk) => chunkStem(chunk.fileName) === stem);
+    const preAuth = (PREAUTH_ENTRIES as readonly string[]).includes(stem);
+    const reachedAll = preAuth ? namedClosure(roots, byFile) : staticClosure(roots, byFile);
+    for (const reached of reachedAll) {
+      for (const rawId of reached.moduleIds) {
+        const norm = rawId.replaceAll('\\', '/').split('?')[0] ?? '';
+        const module = kept.find((one) => norm.endsWith(one));
+        if (module === undefined) continue;
+        problems.push(
+          `"${stem}" closure leaks lazy feature module "${module}" via "${reached.fileName}"`,
+        );
       }
     }
   }
@@ -388,6 +454,7 @@ export function checkChunkIsolation(): Plugin {
             fileName: item.fileName,
             imports: item.imports,
             moduleIds: item.moduleIds,
+            dynamicImports: item.dynamicImports,
           });
         }
       }

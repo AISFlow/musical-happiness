@@ -33,8 +33,11 @@
   interface Props {
     api: OrgWebhooks;
     orgId: string;
-    /** The organization's workspaces in use: an endpoint may be of one. */
-    workspaces: readonly { id: string; name: string }[];
+    /**
+     * The organization's workspaces: an endpoint may be of one in use, and one in
+     * the trash still names those of it.
+     */
+    workspaces: readonly { id: string; name: string; inTrash?: boolean }[];
     /** Takes the focus to its heading as it opens, in place of the button that opened it. */
     focusOnMount?: boolean;
   }
@@ -68,6 +71,8 @@
   let reading = 0;
 
   const workspaceNames = $derived(new Map(workspaces.map((one) => [one.id, one.name])));
+  /** The workspaces an endpoint may be registered for: none in the trash. */
+  const inUse = $derived(workspaces.filter((one) => one.inTrash !== true));
   /** A secret is shown and not yet stored: nothing may make another in its place. */
   const secretShown = $derived(secret !== undefined);
 
@@ -89,7 +94,12 @@
     void load();
   });
 
-  /** Runs a change, says why it was refused, and reads the endpoints again. */
+  /**
+   * Runs a change, says why it was refused, and reads the endpoints again, busy
+   * until they are read: while they are, the rows shown are those before the
+   * change, and nothing acts on them (an Edit opened then would start from the
+   * old row, and its save would undo the change).
+   */
   async function run(work: () => Promise<void>, done = ''): Promise<boolean> {
     if (busy) return false;
     busy = true;
@@ -103,9 +113,9 @@
     } catch (error) {
       problem = refusalOf(error);
     } finally {
+      await load();
       busy = false;
     }
-    await load();
     return ok;
   }
 
@@ -235,7 +245,7 @@
           {#if editing === endpoint.id}
             <WebhookForm
               {endpoint}
-              {workspaces}
+              workspaces={inUse}
               {busy}
               onsubmit={(value: NewWebhookEndpoint) => {
                 void change(endpoint, value);
@@ -349,7 +359,12 @@
       {/each}
     </ul>
     {#if editing === 'new'}
-      <WebhookForm {workspaces} busy={busy || secretShown} onsubmit={create} oncancel={cancel} />
+      <WebhookForm
+        workspaces={inUse}
+        busy={busy || secretShown}
+        onsubmit={create}
+        oncancel={cancel}
+      />
     {:else}
       <Button
         variant="outline"

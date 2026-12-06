@@ -62,6 +62,24 @@ describe('the log of a webhook endpoint', () => {
     expect(newer()).toBeEnabled();
   });
 
+  it('tries again the page that failed, not the one shown', async () => {
+    let olderTries = 0;
+    const read = vi.fn((page: number) => {
+      if (page === 0) return Promise.resolve(deliveries(0, DELIVERIES_PER_PAGE));
+      olderTries += 1;
+      if (olderTries === 1) return Promise.reject(new Error('transient'));
+      return Promise.resolve(deliveries(20, 25));
+    });
+    mount(read);
+    await screen.findAllByTestId('org-webhook-delivery');
+    await fireEvent.click(older());
+    await fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => {
+      expect(screen.getAllByTestId('org-webhook-delivery')).toHaveLength(5);
+    });
+    expect(read).toHaveBeenLastCalledWith(1);
+  });
+
   it('says the log ends on an Older page that holds nothing', async () => {
     mount((page) => Promise.resolve(page === 0 ? deliveries(0, DELIVERIES_PER_PAGE) : []));
     await screen.findAllByTestId('org-webhook-delivery');

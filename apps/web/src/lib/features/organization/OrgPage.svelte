@@ -96,10 +96,13 @@
    */
   let webhooksOpenFor = $state.raw<OrgAdmin | undefined>(undefined);
   const webhooksOpen = $derived(webhooksOpenFor === admin);
-  const workspacesInUse = $derived(
-    admin.workspaces
-      .filter((one) => one.deletedAt === undefined)
-      .map((one) => ({ id: one.id, name: one.name })),
+  /** The organization's workspaces, for its webhooks: one in the trash names its endpoints. */
+  const webhookWorkspaces = $derived(
+    admin.workspaces.map((one) => ({
+      id: one.id,
+      name: one.name,
+      inTrash: one.deletedAt !== undefined,
+    })),
   );
   let removing = $state.raw<OrgMember | undefined>(undefined);
   let removeOpen = $state(false);
@@ -289,7 +292,7 @@
           <OrgWebhooks
             api={admin.webhooks}
             orgId={admin.orgId}
-            workspaces={workspacesInUse}
+            workspaces={webhookWorkspaces}
             focusOnMount
           />
         {/key}

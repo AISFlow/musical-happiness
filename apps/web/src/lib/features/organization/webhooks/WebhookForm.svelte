@@ -41,8 +41,16 @@
   let events = $state<WebhookEventType[]>(start ? [...start.events] : ['card.created']);
   let workspaceId = $state(start?.workspaceId ?? '');
 
+  /**
+   * What the endpoint is of: the workspace chosen while it is one in use, the
+   * organization once it was moved to the trash meanwhile, as the list shows it.
+   * One being changed keeps its own.
+   */
+  const scope = $derived(
+    endpoint || workspaces.some((one) => one.id === workspaceId) ? workspaceId : '',
+  );
   const offered = $derived(
-    WEBHOOK_EVENT_TYPES.filter((type) => workspaceId === '' || isOfAWorkspace(type)),
+    WEBHOOK_EVENT_TYPES.filter((type) => scope === '' || isOfAWorkspace(type)),
   );
   const chosen = $derived(events.filter((type) => offered.includes(type)));
 
@@ -58,7 +66,7 @@
       url: url.trim(),
       description: description.trim(),
       events: chosen,
-      ...(workspaceId ? { workspaceId } : {}),
+      ...(scope ? { workspaceId: scope } : {}),
     });
   }
 </script>
@@ -97,7 +105,12 @@
       <label for="{uid}-scope" class="text-sm">{m.org_webhooks_scope()}</label>
       <select
         id="{uid}-scope"
-        bind:value={workspaceId}
+        bind:value={
+          () => scope,
+          (value: string) => {
+            workspaceId = value;
+          }
+        }
         disabled={busy}
         class="h-9 rounded-md border bg-background px-2 text-base md:text-sm roomy:h-touch"
         data-testid="org-webhook-scope"
@@ -107,7 +120,7 @@
           <option value={workspace.id}>{workspace.name}</option>
         {/each}
       </select>
-      {#if workspaceId}
+      {#if scope}
         <p class="text-xs text-muted-foreground">{m.org_webhooks_scope_workspace_hint()}</p>
       {/if}
     </div>

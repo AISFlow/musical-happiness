@@ -1,8 +1,9 @@
 /**
- * The webhooks of an organization on its screen (OrgWebhooks.svelte): an answer
- * to an earlier reading of the list never replaces that of a later one, and
+ * The webhooks of an organization on its screen (OrgWebhooks.svelte): while the
+ * list is read again after a change nothing acts on the rows before it, and
  * while a new secret is shown and not yet stored nothing makes another in its
- * place, neither a new endpoint nor a new secret. The focus goes to a new
+ * place, neither a new endpoint nor a new secret. A workspace in the trash names
+ * its endpoints and takes no new one. The focus goes to a new
  * secret, and back to what opened a form that closes; one failure is singular.
  * An endpoint of one workspace is offered no member event, and an address the
  * server refuses says why.
@@ -11,11 +12,13 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgWebhooks from '$lib/features/organization/webhooks/OrgWebhooks.svelte';
+import WebhookForm from '$lib/features/organization/webhooks/WebhookForm.svelte';
 import { BackendError } from '$lib/state/backend.ts';
 import type {
   IssuedWebhookEndpoint,
   OrgWebhooks as Api,
   WebhookEndpoint,
+  WebhookEndpointPatch,
 } from '$lib/state/org-webhooks.ts';
 
 afterEach(cleanup);
@@ -56,7 +59,10 @@ function api(own: Partial<Api>): Api {
   };
 }
 
-function mount(own: Partial<Api>, workspaces: { id: string; name: string }[] = []): void {
+function mount(
+  own: Partial<Api>,
+  workspaces: { id: string; name: string; inTrash?: boolean }[] = [],
+): void {
   render(OrgWebhooks, { props: { api: api(own), orgId: 'org', workspaces } });
 }
 
@@ -73,37 +79,116 @@ function settled(): Promise<void> {
 }
 
 describe('the webhooks of the organization', () => {
-  it('keeps the list of the latest reading when an earlier one answers last', async () => {
-    const answers: ((endpoints: WebhookEndpoint[]) => void)[] = [];
-    let first = true;
+  it('holds the rows while the list is read again after a change, so an edit starts from what was saved', async () => {
+    let calls = 0;
+    let answer: ((endpoints: WebhookEndpoint[]) => void) | undefined;
+    const saved = { ...endpoint('a'), url: 'https://new.example.com/a' };
     const list = vi.fn((): Promise<WebhookEndpoint[]> => {
-      if (first) {
-        first = false;
-        return Promise.resolve([endpoint('a'), endpoint('b')]);
-      }
+      calls += 1;
+      if (calls === 1) return Promise.resolve([endpoint('a')]);
       return new Promise((resolve) => {
-        answers.push(resolve);
+        answer = resolve;
       });
     });
-    mount({ list });
+    const change = vi.fn((_orgId: string, _endpointId: string, patch: WebhookEndpointPatch) =>
+      Promise.resolve({ ...saved, ...patch }),
+    );
+    mount({ list, change });
+    await fireEvent.click(await screen.findByTestId('org-webhook-edit'));
+    await fireEvent.input(screen.getByTestId('org-webhook-url'), {
+      target: { value: 'https://new.example.com/a' },
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    await waitFor(() => {
+      expect(calls).toBe(2);
+    });
+    // While the list is read again the row shown is the one before the change.
+    expect(screen.getByTestId('org-webhook-edit')).toBeDisabled();
+    answer?.([saved]);
+    await waitFor(() => {
+      expect(screen.getByTestId('org-webhook-edit')).toBeEnabled();
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-edit'));
+    expect(screen.getByTestId('org-webhook-url')).toHaveValue('https://new.example.com/a');
+    await fireEvent.input(screen.getByTestId('org-webhook-description'), {
+      target: { value: 'Second tweak' },
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    await waitFor(() => {
+      expect(change).toHaveBeenLastCalledWith(
+        'org',
+        'a',
+        expect.objectContaining({ url: 'https://new.example.com/a', description: 'Second tweak' }),
+      );
+    });
+  });
+
+  it('starts no other change while the list is read again after one, and shows what it read', async () => {
+    let calls = 0;
+    let answer: ((endpoints: WebhookEndpoint[]) => void) | undefined;
+    const list = vi.fn((): Promise<WebhookEndpoint[]> => {
+      calls += 1;
+      if (calls === 1) return Promise.resolve([endpoint('a'), endpoint('b')]);
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    const change = vi.fn((_orgId: string, endpointId: string, patch: WebhookEndpointPatch) =>
+      Promise.resolve(endpoint(endpointId, patch.enabled ?? true)),
+    );
+    mount({ list, change });
     const [ofA, ofB] = two(await screen.findAllByTestId('org-webhook-toggle'));
     await fireEvent.click(ofA);
     await waitFor(() => {
-      expect(answers).toHaveLength(1);
+      expect(calls).toBe(2);
+    });
+    expect(ofB).toBeDisabled();
+    await fireEvent.click(ofB);
+    expect(change).toHaveBeenCalledTimes(1);
+    answer?.([endpoint('a', false), endpoint('b')]);
+    await waitFor(() => {
       expect(ofB).toBeEnabled();
     });
-    await fireEvent.click(ofB);
-    await waitFor(() => {
-      expect(answers).toHaveLength(2);
-    });
-    // The reading after both were turned off answers first; the one between, which
-    // still had `b` on, answers last.
-    const [between, after] = two(answers);
-    after([endpoint('a', false), endpoint('b', false)]);
-    between([endpoint('a', false), endpoint('b')]);
-    await settled();
     const shown = screen.getAllByTestId('org-webhook').map((row) => row.dataset.enabled);
-    expect(shown).toEqual(['false', 'false']);
+    expect(shown).toEqual(['false', 'true']);
+  });
+
+  it('names the workspace of an endpoint in the trash, and offers it to no new endpoint', async () => {
+    const ofDesign = { ...endpoint('a'), workspaceId: 'w1' };
+    mount({ list: () => Promise.resolve([ofDesign]) }, [
+      { id: 'w1', name: 'Design', inTrash: true },
+      { id: 'w2', name: 'Sales' },
+    ]);
+    const row = await screen.findByTestId('org-webhook');
+    expect(row).toHaveTextContent('Design');
+    await fireEvent.click(screen.getByTestId('org-webhook-add'));
+    const choices = within(screen.getByTestId('org-webhook-scope'))
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+    expect(choices).not.toContain('Design');
+    expect(choices).toContain('Sales');
+  });
+
+  it('registers for the organization once the workspace chosen is moved to the trash', async () => {
+    const onsubmit = vi.fn();
+    const { rerender } = render(WebhookForm, {
+      props: {
+        workspaces: [{ id: 'w1', name: 'Design' }],
+        busy: false,
+        onsubmit,
+        oncancel: vi.fn(),
+      },
+    });
+    await fireEvent.change(screen.getByTestId('org-webhook-scope'), { target: { value: 'w1' } });
+    expect(screen.queryByTestId('org-webhook-event-member.joined')).toBeNull();
+    await rerender({ workspaces: [] });
+    expect(screen.getByTestId('org-webhook-event-member.joined')).toBeInTheDocument();
+    await fireEvent.input(screen.getByTestId('org-webhook-url'), {
+      target: { value: 'https://hooks.example.com/x' },
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    expect(onsubmit).toHaveBeenCalledTimes(1);
+    expect(onsubmit.mock.calls[0]?.[0]).not.toHaveProperty('workspaceId');
   });
 
   it('makes no other secret while one is shown and not yet stored', async () => {

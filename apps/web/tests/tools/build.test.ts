@@ -698,7 +698,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
-  it('keeps the webhooks of an organization out of the boot, pre-auth and shell closures, and out of the organization screen that opens them', () => {
+  it('keeps the webhooks of an organization and their state out of the boot, pre-auth and shell closures, and out of the organization screen that opens them', () => {
     const feature = 'src/lib/features/organization/webhooks/';
     const stems = ['index', 'App', 'WorkspaceShellHost', 'OrgHost'];
     const chunkOf = (stem: string): string =>
@@ -709,13 +709,40 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
         imports: [],
         moduleIds: [`/repo/apps/web/src/app/${stem}.svelte`, ...(extra[stem] ?? [])],
       }));
-    expect(lazyFeatureLeaks(graph({}))).toEqual([]);
+    // The memory backend's own module, in every pre-auth closure, is none of them.
+    const memory = '/repo/apps/web/src/lib/state/memory/org-webhooks.ts';
+    expect(lazyFeatureLeaks(graph({ App: [memory], index: [memory] }))).toEqual([]);
     for (const stem of stems) {
       const module = `/repo/apps/web/${feature}OrgWebhooks.svelte`;
       expect(lazyFeatureLeaks(graph({ [stem]: [module] }))).toEqual([
         `"${stem}" static closure leaks lazy feature module "${feature}OrgWebhooks.svelte" via "${chunkOf(stem)}"`,
       ]);
+      // Their state, outside the folder, a value of which would come with it.
+      const state = '/repo/apps/web/src/lib/state/org-webhooks.ts';
+      expect(lazyFeatureLeaks(graph({ [stem]: [state] }))).toEqual([
+        `"${stem}" closure leaks lazy feature module "src/lib/state/org-webhooks.ts" via "${chunkOf(stem)}"`,
+      ]);
     }
+    // A chunk imported on demand that holds the state: a pre-auth entry names it to
+    // preload (the memory backend's organizations, a value imported), the screen
+    // that opens the webhooks loads it with them.
+    const onDemand: ChunkGraphNode = {
+      fileName: 'static/organizations-00000000000000bb.js',
+      imports: [],
+      moduleIds: ['/repo/apps/web/src/lib/state/org-webhooks.ts'],
+    };
+    const importing = (stem: string): ChunkGraphNode[] => [
+      ...graph({}).map((chunk) =>
+        chunk.fileName === chunkOf(stem)
+          ? { ...chunk, dynamicImports: [onDemand.fileName] }
+          : chunk,
+      ),
+      onDemand,
+    ];
+    expect(lazyFeatureLeaks(importing('App'))).toEqual([
+      `"App" closure leaks lazy feature module "src/lib/state/org-webhooks.ts" via "${onDemand.fileName}"`,
+    ]);
+    expect(lazyFeatureLeaks(importing('OrgHost'))).toEqual([]);
   });
 
   it('fails closeBundle via this.error when dist/index.html cannot be read instead of silently skipping preload verification', async () => {

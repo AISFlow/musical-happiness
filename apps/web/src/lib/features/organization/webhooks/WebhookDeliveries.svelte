@@ -34,6 +34,8 @@
   let notice = $state('');
   /** Which read is the latest: an answer to an earlier one is dropped. */
   let asked = 0;
+  /** The page whose reading failed last: what Try again reads. */
+  let failed = 0;
 
   const times = $derived(
     new Intl.DateTimeFormat(getLocale(), { dateStyle: 'short', timeStyle: 'medium' }),
@@ -49,6 +51,7 @@
       deliveries = got;
     } catch {
       if (mine !== asked) return;
+      failed = at;
       unread = true;
     }
   }
@@ -98,7 +101,7 @@
   {#if unread}
     <div class="flex items-center gap-3">
       <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
-      <Button variant="outline" class="roomy:min-h-touch" onclick={() => void load(page)}>
+      <Button variant="outline" class="roomy:min-h-touch" onclick={() => void load(failed)}>
         {m.app_retry()}
       </Button>
     </div>
