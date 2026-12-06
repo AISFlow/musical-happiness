@@ -450,7 +450,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .set_public_link(&board_id, PublicLinkChange::On, &new_id(), &user_id)
         .await
         .expect("the board is shared");
-    crate::board_forms::a_form_of(store, &board_id, &user_id).await;
+    crate::board_forms::a_form_counted(store, &board_id, &user_id).await;
     watched_and_reacted(store, &comment, &user_id).await;
     filed_and_starred(store, &board.workspace_id, &user_id, &board_id).await;
     in_the_files(store, &user_id, &board_id, username).await;
