@@ -25,6 +25,23 @@ async fn scans_of_rules(scope: &mut Scope<'_>) -> Result<(i64, i64), StoreError>
 }
 
 impl Store {
+    /// Sweeps the deadlines reached at `now` as [`Store::fire_due_automations`] does,
+    /// running `between` once the cards are chosen and before any is settled: what a
+    /// write does to a card in that time.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn fire_due_automations_after(
+        &self,
+        now: i64,
+        between: impl AsyncFnOnce(),
+    ) -> Result<Vec<board_automations::DueFired>, StoreError> {
+        let chosen = self.choose_due(now).await?;
+        between().await;
+        self.settle_chosen(chosen).await
+    }
+
     /// Sets `values` among the values of the card `card_id` as a person's write does,
     /// settling the rules of its board, and answers how many times that read the table
     /// of rules, by a sequential scan and by an index, as PostgreSQL counted them in the
@@ -74,8 +91,28 @@ impl Store {
         self.transaction(async |scope| {
             let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
             scope.execute(off).await?;
-            let sql = rows::rules_running_sql(scope, "EXPLAIN ", board_id);
+            let sql = rows::rules_running_sql(scope, board_id).explained();
             scope.all(sql).await
+        })
+        .await
+    }
+
+    /// The plan of the sweep's query of the cards of the board `board_id` at `now`, as
+    /// it ran (`EXPLAIN (ANALYZE, BUFFERS)`): the lines of its plan.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn plan_of_the_due_candidates(
+        &self,
+        board_id: &str,
+        now: i64,
+    ) -> Result<Vec<String>, StoreError> {
+        self.with_conn(async |scope| {
+            match board_automations::due::candidates_sql(scope, board_id, now).await? {
+                Some(sql) => scope.all(sql.explained()).await,
+                None => Ok(Vec::new()),
+            }
         })
         .await
     }

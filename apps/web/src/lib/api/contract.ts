@@ -3624,8 +3624,8 @@ export interface paths {
          *     `conditions` holds of the card, it runs its `actions` in order, in the transaction
          *     of the write. Each part is one of a closed set; a part that names a property, an
          *     option or a value the board does not have is refused (400) at the member at fault.
-         *     A rule has at most 10 conditions and 10 actions; a board has at most 50 rules; one
-         *     write runs at most 25 actions of all its rules. The admin who makes it owns it: it
+         *     A rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the
+         *     rules run at most 25 actions on each card of a write. The admin who makes it owns it: it
          *     runs with their rights, and pauses once they may no longer manage the board's
          *     automations. What a rule writes is its own doing, never a person's, and fires no
          *     rule. For the board's admins (403 for anybody else).
@@ -3742,7 +3742,7 @@ export interface paths {
         /**
          * The log of an automation of a board
          * @description The rule's last 100 runs, the newest first: the card each ran on, what it did
-         *     (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `detail`).
+         *     (`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).
          *     For the board's admins; a rule of another board is not there (404).
          */
         get: operations["listBoardAutomationRuns"];
@@ -9714,8 +9714,9 @@ export interface components {
             /** @description What the rule is called; not blank. */
             name: string;
             /**
-             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
-             *     or `auto` (UTC). Left out, `auto`.
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
              */
             timeZone: string;
             /** @description What fires it. */
@@ -9903,20 +9904,25 @@ export interface components {
              * @description When it ran, in milliseconds since the Unix epoch.
              */
             createdAt: number;
-            /** @description Why it was skipped or paused, in words for the log; empty where it applied. */
-            detail: string;
             /** @description What it did. */
             effects: components["schemas"]["AutomationEffect"][];
             /** @description The run's identifier. */
             id: string;
             /** @description How it ended. */
             outcome: components["schemas"]["AutomationRunOutcome"];
+            reason?: components["schemas"]["AutomationRunReason"] | null;
         };
         /**
          * @description How a run of a rule ended.
          * @enum {string}
          */
         AutomationRunOutcome: "applied" | "skipped" | "paused";
+        /**
+         * @description Why a run of a rule did nothing: one of a closed set, which the reader's language
+         *     names.
+         * @enum {string}
+         */
+        AutomationRunReason: "ownerLostAccess" | "staleSettings" | "actionCap" | "completesRepeating" | "cardRefused" | "writeFailed";
         /** @description What a board's admins set of a rule. */
         AutomationSettings: {
             /** @description What it does, in order; at least one. */
@@ -9928,8 +9934,9 @@ export interface components {
             /** @description What the rule is called; not blank. */
             name: string;
             /**
-             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
-             *     or `auto` (UTC). Left out, `auto`.
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
              */
             timeZone: string;
             /** @description What fires it. */
@@ -11842,7 +11849,7 @@ export interface components {
          * @description Whether a rule would run, in a dry run.
          * @enum {string}
          */
-        DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating";
+        DryRunVerdict: "fires" | "disabled" | "paused" | "notTriggered" | "conditionsUnmet" | "actionCap" | "completesRepeating" | "cardRefused";
         /** @description Where a confirmed registration's account was let in. */
         EmailVerified: {
             /** @description For a guest's link: the board or the wiki it was let onto. */

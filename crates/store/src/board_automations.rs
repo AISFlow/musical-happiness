@@ -13,8 +13,8 @@
 //! pauses where they are gone, and where what it names is gone from the board.
 //!
 //! Limits: [`AUTOMATIONS_PER_BOARD`] rules a board, [`fvoci_model::AUTOMATION_ACTIONS_MAX`]
-//! actions a rule, [`fvoci_model::AUTOMATION_ACTIONS_PER_WRITE`] actions one write runs of
-//! all its rules, [`fvoci_model::AUTOMATION_RUNS_KEPT`] lines of the log a rule.
+//! actions a rule, [`fvoci_model::AUTOMATION_ACTIONS_PER_CARD`] actions the rules run on
+//! a card in one write, [`fvoci_model::AUTOMATION_RUNS_KEPT`] lines of the log a rule.
 
 use fvoci_model::{
     AUTOMATIONS_PER_BOARD, Automation, AutomationPatch, AutomationRun, AutomationSettings,
@@ -27,23 +27,26 @@ use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
 mod apply;
+mod decide;
 mod dry_run;
-mod due;
+pub(crate) mod due;
 mod engine;
 mod owner;
 pub(crate) mod rows;
+mod run;
 
 pub use due::DueFired;
 pub(crate) use engine::{
     ActingRule, Automating, mark_from_form, note_written, settle_left, settle_written,
 };
-pub use owner::{AutomationGate, OwnerStanding};
+pub use owner::{AutomationGate, AutomationStanding};
 use rows::{RULE_COLUMNS, automation_of, find_rule, run_of};
 
 impl Store {
     /// Lets the writes of every handle of this store run the boards' automations, with
-    /// `gate` saying whether the owner of a rule may still run it. Set once, by the
-    /// server, as it starts; `false` where it was set before.
+    /// `gate` saying whether the owner of a rule may still run it, and whom of those it
+    /// tells read the board. Set once, by the server, as it starts; `false` where it
+    /// was set before.
     pub fn run_automations(&self, gate: AutomationGate) -> bool {
         self.inner.automation_gate.set(gate).is_ok()
     }
@@ -221,7 +224,7 @@ impl Store {
     }
 
     /// Forgets which deadlines rules fired on longer ago than `before` (milliseconds
-    /// since the Unix epoch): the sweep reads deadlines of the last two days alone.
+    /// since the Unix epoch): the sweep reads deadlines of the last three days alone.
     ///
     /// # Errors
     ///

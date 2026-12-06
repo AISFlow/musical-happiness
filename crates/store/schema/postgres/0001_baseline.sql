@@ -867,12 +867,18 @@ CREATE TABLE board_automation_runs (
     automation_id uuid NOT NULL,
     card_id uuid NOT NULL,
     outcome text NOT NULL,
-    detail text NOT NULL DEFAULT '',
+    reason text,
     effects jsonb NOT NULL DEFAULT '[]',
     created_at timestamptz NOT NULL,
     CONSTRAINT board_automation_runs_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT board_automation_runs_outcome_check
         CHECK (outcome IN ('applied', 'skipped', 'paused')),
+    CONSTRAINT board_automation_runs_reason_check
+        CHECK (reason IN ('ownerLostAccess', 'staleSettings', 'actionCap', 'completesRepeating',
+        'cardRefused', 'writeFailed')),
+    -- A run that did nothing says why; one that applied has nothing to say.
+    CONSTRAINT board_automation_runs_reason_outcome_check
+        CHECK ((outcome = 'applied') = (reason IS NULL)),
     CONSTRAINT board_automation_runs_effects_check CHECK (jsonb_typeof(effects) = 'array'),
     CONSTRAINT board_automation_runs_automation_org_fkey
         FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)
@@ -901,8 +907,11 @@ CREATE TABLE board_automation_due_fired (
         FOREIGN KEY (org_id, automation_id) REFERENCES board_automations (org_id, id)
         ON DELETE CASCADE
 );
-CREATE INDEX board_automation_due_fired_automation_idx
-    ON board_automation_due_fired (automation_id);
+-- What the sweep asks of each card it may choose: whether a rule took its deadline. The
+-- key cannot serve it: the wall's condition holds an OR, and names no organization the
+-- planner can look up by.
+CREATE INDEX board_automation_due_fired_automation_card_idx
+    ON board_automation_due_fired (automation_id, card_id, due_key);
 CREATE INDEX board_automation_due_fired_fired_at_idx ON board_automation_due_fired (fired_at);
 ALTER TABLE board_automation_due_fired ENABLE ROW LEVEL SECURITY;
 ALTER TABLE board_automation_due_fired FORCE ROW LEVEL SECURITY;

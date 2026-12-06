@@ -1,49 +1,21 @@
 //! How the rules of a board run: with their owner's rights, pausing when the owner
 //! loses them or the board no longer fits the rule; all or nothing with the write that
-//! fires them; on cards from forms, on comments and on deadlines; within the actions a
-//! write may run; and at the cost of one query of rules for a write that fires none.
+//! fires them; on cards from forms and on comments; within the actions a write may run;
+//! and at the cost of one query of rules for a write that fires none. Deadlines are
+//! `board_automation_due.rs`'s.
 
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    AutomationDryRunRequest, AutomationPause, AutomationRunOutcome, Block, BlockType, BoardForm,
-    BoardFormSettings, ContainerPatch, DryRunVerdict, FormSubmission, new_id, utc_date,
+    AutomationDryRunRequest, AutomationPause, AutomationRunOutcome, AutomationRunReason, Block,
+    BlockType, BoardForm, BoardFormSettings, ContainerPatch, DryRunVerdict, FormSubmission, new_id,
 };
 use fvoci_store::OpenForm;
-use serde_json::{Value, json};
+use serde_json::json;
 
-use crate::board_automations::{Scene, scene, value};
+use crate::board_automations::{moves_bugs, scene, value};
 use crate::board_forms::send;
 use crate::common;
-
-fn moves_bugs() -> Value {
-    json!({
-        "name": "Bugs to doing",
-        "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
-        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
-    })
-}
-
-fn now() -> i64 {
-    i64::try_from(
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("after the epoch")
-            .as_millis(),
-    )
-    .expect("a time")
-}
-
-impl Scene {
-    async fn comments_on(&self, card_id: &str) -> Vec<String> {
-        self.test
-            .texts_unchecked(&format!(
-                "SELECT id::text FROM blocks WHERE parent_id = '{card_id}' AND type = 'comment'"
-            ))
-            .await
-            .expect("the comments")
-    }
-}
 
 #[tokio::test]
 async fn a_rule_whose_owner_lost_the_board_pauses_and_runs_again_once_saved() {
@@ -66,6 +38,10 @@ async fn a_rule_whose_owner_lost_the_board_pauses_and_runs_again_once_saved() {
         Some(AutomationPause::OwnerLostAccess)
     );
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Paused]);
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [Some(AutomationRunReason::OwnerLostAccess)]
+    );
     scene
         .test
         .execute_unchecked(&format!(
@@ -122,6 +98,84 @@ async fn a_rule_the_board_no_longer_fits_pauses() {
         scene.rule_now(&rule).await.paused,
         Some(AutomationPause::StaleSettings)
     );
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [Some(AutomationRunReason::StaleSettings)]
+    );
+    scene.test.teardown().await;
+}
+
+/// A rule whose row cannot be read (no request stores one; the database could hold
+/// one: an action of no kind, a zone the time zone database no longer knows) pauses
+/// where a write first asks it, and the write stands; the dry run says it is paused,
+/// where it failed whole.
+#[tokio::test]
+async fn a_rule_that_cannot_be_read_pauses_and_the_dry_run_says_so() {
+    for corrupt in [
+        r#"actions = '[{"type": "nope"}]'"#,
+        "time_zone = 'Mars/Olympus'",
+    ] {
+        let scene = scene().await;
+        let rule = scene.make(moves_bugs()).await;
+        let corrupt = format!(
+            "UPDATE board_automations SET {corrupt} WHERE id = '{}'",
+            rule.id
+        );
+        scene
+            .test
+            .execute_unchecked(&corrupt)
+            .await
+            .expect("unreadable");
+        let (card, _) = scene.card("Crash", json!({})).await;
+        let request = AutomationDryRunRequest {
+            card_id: card.id.clone(),
+            properties: None,
+        };
+        let dry = scene
+            .test
+            .dry_run_board_automations(&scene.board_id, &request)
+            .await
+            .expect("a dry run");
+        assert_eq!(dry.rules.len(), 1);
+        assert_eq!(dry.rules[0].verdict, DryRunVerdict::Paused, "{corrupt}");
+        let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+        assert_eq!(
+            value(&card, "kind"),
+            Some(&json!("bug")),
+            "the write stands"
+        );
+        let paused = scene
+            .test
+            .texts_unchecked(&format!(
+                "SELECT paused_reason FROM board_automations WHERE id = '{}'",
+                rule.id
+            ))
+            .await
+            .expect("the rule");
+        assert_eq!(paused, ["staleSettings"], "{corrupt}");
+        scene.test.teardown().await;
+    }
+}
+
+/// A board that came to be a template (nothing of the server makes one so; the
+/// database could) runs none of its rules.
+#[tokio::test]
+async fn a_template_runs_no_rule() {
+    let scene = scene().await;
+    let rule = scene.make(moves_bugs()).await;
+    let (card, _) = scene.card("Crash", json!({"status": "todo"})).await;
+    let template = format!(
+        "UPDATE containers SET is_template = true WHERE id = '{}'",
+        scene.board_id
+    );
+    scene
+        .test
+        .execute_unchecked(&template)
+        .await
+        .expect("a template");
+    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+    assert_eq!(value(&card, "status"), Some(&json!("todo")), "nothing ran");
+    assert_eq!(scene.runs(&rule).await, [], "no run");
     scene.test.teardown().await;
 }
 
@@ -157,6 +211,39 @@ async fn a_rule_that_fails_takes_the_write_that_fired_it_with_it() {
         scene.comments_on(&card.id).await.is_empty(),
         "no comment stays"
     );
+    scene.test.teardown().await;
+}
+
+/// A person property holds a text, checked as no more: a card whose owner is a text
+/// that is no identifier is written, and the rule that tells its assignees tells the
+/// users it names and nobody else (the text was bound as an identifier, and the write
+/// failed with it).
+#[tokio::test]
+async fn a_person_value_that_is_no_user_is_told_nothing_and_fails_no_write() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Tell",
+            "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+            "actions": [{"type": "notifyUsers", "userIds": [scene.admin], "assignees": true}],
+        }))
+        .await;
+    let (card, _) = scene.card("Crash", json!({"owner": "someone"})).await;
+    let (card, _) = scene.set(&card.id, json!({"kind": "bug"})).await;
+    assert_eq!(
+        value(&card, "kind"),
+        Some(&json!("bug")),
+        "the write stands"
+    );
+    let told = scene
+        .test
+        .texts_unchecked(
+            "SELECT recipient_id::text FROM notification_outbox WHERE kind = 'automation'",
+        )
+        .await
+        .expect("the outbox");
+    assert_eq!(told, std::slice::from_ref(&scene.admin));
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
     scene.test.teardown().await;
 }
 
@@ -232,78 +319,6 @@ async fn a_rule_of_forms_runs_on_a_card_a_form_sends_and_one_of_comments_on_a_co
         .find(|block| block.id == by_hand.id)
         .expect("the card the rule moved is answered");
     assert_eq!(value(card, "status"), Some(&json!("doing")));
-    scene.test.teardown().await;
-}
-
-#[tokio::test]
-async fn a_deadline_fires_a_rule_once_whether_the_card_is_as_it_asks_or_not() {
-    let scene = scene().await;
-    let rule = scene
-        .make(json!({
-            "name": "Overdue",
-            "trigger": {"type": "dueReached"},
-            "conditions": [{"type": "propertyEquals", "propertyId": "status", "value": "doing"}],
-            "actions": [{"type": "addComment", "text": "Overdue."}],
-        }))
-        .await;
-    let now = now();
-    let yesterday = utc_date(now - 24 * 60 * 60 * 1000).expect("a day");
-    let (doing, _) = scene
-        .card(
-            "Doing",
-            json!({"status": "doing", "due": {"from": yesterday}}),
-        )
-        .await;
-    let (todo, _) = scene
-        .card(
-            "Todo",
-            json!({"status": "todo", "due": {"from": yesterday}}),
-        )
-        .await;
-    let fired = scene.test.fire_due_automations(now).await.expect("swept");
-    let [one] = fired.as_slice() else {
-        panic!("one card changed: {fired:?}");
-    };
-    assert!(one.blocks.iter().any(|block| block.parent_id == doing.id));
-    assert_eq!(scene.comments_on(&doing.id).await.len(), 1);
-    assert!(
-        scene.comments_on(&todo.id).await.is_empty(),
-        "not as it asks"
-    );
-    let again = scene.test.fire_due_automations(now).await.expect("swept");
-    assert!(again.is_empty(), "a deadline is taken once: {again:?}");
-    let taken = scene
-        .test
-        .count_rows("board_automation_due_fired")
-        .await
-        .expect("counted");
-    assert_eq!(taken, 2, "both deadlines are taken, and asked of no more");
-    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
-    scene.test.teardown().await;
-}
-
-#[tokio::test]
-async fn a_write_runs_at_most_twenty_five_actions_of_its_rules() {
-    let scene = scene().await;
-    let comments: Vec<Value> = (0..10)
-        .map(|n| json!({"type": "addComment", "text": format!("Note {n}.")}))
-        .collect();
-    let mut rules = Vec::new();
-    for name in ["One", "Two", "Three"] {
-        rules.push(
-            scene
-                .make(json!({
-                    "name": name,
-                    "trigger": {"type": "propertyChanged", "propertyId": "kind"},
-                    "actions": comments,
-                }))
-                .await,
-        );
-    }
-    let (card, _) = scene.card("Busy", json!({})).await;
-    let (_, made) = scene.set(&card.id, json!({"kind": "bug"})).await;
-    assert_eq!(made.len(), 20, "two rules of ten actions ran");
-    assert_eq!(scene.runs(&rules[2]).await, [AutomationRunOutcome::Skipped]);
     scene.test.teardown().await;
 }
 

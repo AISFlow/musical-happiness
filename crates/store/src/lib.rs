@@ -150,7 +150,7 @@ pub use audit::{AuditEntry, AuditPlace};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
-pub use board_automations::{AutomationGate, DueFired, OwnerStanding};
+pub use board_automations::{AutomationGate, AutomationStanding, DueFired};
 pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};

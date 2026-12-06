@@ -330,3 +330,15 @@ fn a_language_is_auto_or_has_the_shape_of_a_tag() {
         assert!(tag.parse::<Language>().is_err(), "{tag:?} is no tag");
     }
 }
+
+#[test]
+fn a_time_zone_reads_back_as_it_is_written_and_no_other_word_reads() {
+    for zone in ["auto", "Asia/Seoul", "America/Los_Angeles"] {
+        let read: TimeZone = serde_json::from_value(json!(zone)).expect("a zone");
+        assert_eq!(serde_json::to_value(&read).expect("written"), json!(zone));
+    }
+    for word in ["Mars/Olympus", "asia/seoul", "Factory", ""] {
+        let read = serde_json::from_value::<TimeZone>(json!(word));
+        assert!(read.is_err(), "{word}: {read:?}");
+    }
+}

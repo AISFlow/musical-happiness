@@ -126,13 +126,14 @@ pub use auth::{
     organization_name,
 };
 pub use automation::{
-    AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_WRITE, AUTOMATION_CONDITIONS_MAX,
+    AUTOMATION_ACTIONS_MAX, AUTOMATION_ACTIONS_PER_CARD, AUTOMATION_CONDITIONS_MAX,
     AUTOMATION_DAYS_MAX, AUTOMATION_NAME_MAX_CHARS, AUTOMATION_NOTIFY_MAX, AUTOMATION_RUNS_KEPT,
     AUTOMATION_TEXT_MAX_CHARS, AUTOMATIONS_PER_BOARD, Automation, AutomationAction,
     AutomationCondition, AutomationDryRun, AutomationDryRunRequest, AutomationEffect,
     AutomationEvent, AutomationPatch, AutomationPause, AutomationPlan, AutomationRun,
-    AutomationRunOutcome, AutomationSettings, AutomationTrigger, AutomationValue, CreatedFrom,
-    DryRunRule, DryRunVerdict, PlanRefusal, plan as plan_automation,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings, AutomationTrigger,
+    AutomationValue, CreatedFrom, DryRunRule, DryRunVerdict, ParseAutomationWordError, PlanRefusal,
+    plan as plan_automation,
 };
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,

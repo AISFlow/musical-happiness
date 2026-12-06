@@ -900,6 +900,8 @@
                 "items": {
                   "$ref": "#/components/schemas/AutomationAction"
                 },
+                "maxItems": 10,
+                "minItems": 1,
                 "type": "array"
               },
               "conditions": {
@@ -907,6 +909,7 @@
                 "items": {
                   "$ref": "#/components/schemas/AutomationCondition"
                 },
+                "maxItems": 10,
                 "type": "array"
               },
               "enabled": {
@@ -915,10 +918,12 @@
               },
               "name": {
                 "description": "What the rule is called; not blank.",
+                "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               "timeZone": {
-                "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
+                "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
                 "type": "string"
               },
               "trigger": {
@@ -1092,6 +1097,8 @@
             "properties": {
               "text": {
                 "description": "What the comment says, as plain text.",
+                "maxLength": 2000,
+                "minLength": 1,
                 "type": "string"
               },
               "type": {
@@ -1125,6 +1132,7 @@
                 "items": {
                   "type": "string"
                 },
+                "maxItems": 20,
                 "type": "array"
               }
             },
@@ -1178,6 +1186,7 @@
               },
               "value": {
                 "description": "The value.",
+                "maxLength": 2000,
                 "type": "string"
               }
             },
@@ -1382,7 +1391,7 @@
             "type": "object"
           },
           {
-            "description": "People were told.",
+            "description": "People were told: those the rule names who read the board, whom the server\ntells (it says nothing of a rule that told nobody).",
             "properties": {
               "type": {
                 "enum": [
@@ -1415,6 +1424,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": [
               "array",
               "null"
@@ -1425,6 +1436,7 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
+            "maxItems": 10,
             "type": [
               "array",
               "null"
@@ -1439,6 +1451,8 @@
           },
           "name": {
             "description": "The new name.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": [
               "string",
               "null"
@@ -1489,10 +1503,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "detail": {
-            "description": "Why it was skipped or paused, in words for the log; empty where it applied.",
-            "type": "string"
-          },
           "effects": {
             "description": "What it did.",
             "items": {
@@ -1507,13 +1517,23 @@
           "outcome": {
             "$ref": "#/components/schemas/AutomationRunOutcome",
             "description": "How it ended."
+          },
+          "reason": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AutomationRunReason",
+                "description": "Why it was skipped or paused; left out where it applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
           "automationId",
           "cardId",
           "createdAt",
-          "detail",
           "effects",
           "id",
           "outcome"
@@ -1529,6 +1549,18 @@
         ],
         "type": "string"
       },
+      "AutomationRunReason": {
+        "description": "Why a run of a rule did nothing: one of a closed set, which the reader's language\nnames.",
+        "enum": [
+          "ownerLostAccess",
+          "staleSettings",
+          "actionCap",
+          "completesRepeating",
+          "cardRefused",
+          "writeFailed"
+        ],
+        "type": "string"
+      },
       "AutomationSettings": {
         "additionalProperties": false,
         "description": "What a board's admins set of a rule.",
@@ -1538,6 +1570,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": "array"
           },
           "conditions": {
@@ -1545,6 +1579,7 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
+            "maxItems": 10,
             "type": "array"
           },
           "enabled": {
@@ -1553,10 +1588,12 @@
           },
           "name": {
             "description": "What the rule is called; not blank.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "timeZone": {
-            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
             "type": "string"
           },
           "trigger": {
@@ -1605,6 +1642,7 @@
               },
               "to": {
                 "description": "The value it changed to; left out, any.",
+                "maxLength": 2000,
                 "type": [
                   "string",
                   "null"
@@ -1713,6 +1751,7 @@
               },
               "text": {
                 "description": "The text.",
+                "maxLength": 2000,
                 "type": "string"
               }
             },
@@ -1763,6 +1802,8 @@
               "days": {
                 "description": "How many days after today.",
                 "format": "int32",
+                "maximum": 3650,
+                "minimum": -3650,
                 "type": "integer"
               },
               "kind": {
@@ -5302,7 +5343,8 @@
           "notTriggered",
           "conditionsUnmet",
           "actionCap",
-          "completesRepeating"
+          "completesRepeating",
+          "cardRefused"
         ],
         "type": "string"
       },
@@ -25586,7 +25628,7 @@
         ]
       },
       "post": {
-        "description": "Makes a rule: when its `trigger` happens to a card of the board, if every one of its\n`conditions` holds of the card, it runs its `actions` in order, in the transaction\nof the write. Each part is one of a closed set; a part that names a property, an\noption or a value the board does not have is refused (400) at the member at fault.\nA rule has at most 10 conditions and 10 actions; a board has at most 50 rules; one\nwrite runs at most 25 actions of all its rules. The admin who makes it owns it: it\nruns with their rights, and pauses once they may no longer manage the board's\nautomations. What a rule writes is its own doing, never a person's, and fires no\nrule. For the board's admins (403 for anybody else).",
+        "description": "Makes a rule: when its `trigger` happens to a card of the board, if every one of its\n`conditions` holds of the card, it runs its `actions` in order, in the transaction\nof the write. Each part is one of a closed set; a part that names a property, an\noption or a value the board does not have is refused (400) at the member at fault.\nA rule has at most 10 conditions and 10 actions; a board has at most 50 rules; the\nrules run at most 25 actions on each card of a write. The admin who makes it owns it: it\nruns with their rights, and pauses once they may no longer manage the board's\nautomations. What a rule writes is its own doing, never a person's, and fires no\nrule. For the board's admins (403 for anybody else).",
         "operationId": "createBoardAutomation",
         "parameters": [
           {
@@ -25955,7 +25997,7 @@
     },
     "/api/v1/w/{workspaceId}/boards/{boardId}/automations/{automationId}/runs": {
       "get": {
-        "description": "The rule's last 100 runs, the newest first: the card each ran on, what it did\n(`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `detail`).\nFor the board's admins; a rule of another board is not there (404).",
+        "description": "The rule's last 100 runs, the newest first: the card each ran on, what it did\n(`effects`), or why it did nothing (`outcome` `skipped` or `paused`, with `reason`).\nFor the board's admins; a rule of another board is not there (404).",
         "operationId": "listBoardAutomationRuns",
         "parameters": [
           {

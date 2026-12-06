@@ -115,6 +115,17 @@ async fn an_admin_makes_turns_off_and_on_changes_and_deletes_a_rule() {
             .ok_json();
     assert_eq!(renamed["name"], json!("Bugs first"));
     assert_eq!(renamed["actions"], rule["actions"], "the rest is kept");
+    // Turned off in one tab, renamed in another that sends no `enabled`: it stays off.
+    f.ts.client
+        .post_empty(&format!("{}/disable", f.rule(&rule)))
+        .await
+        .check_ok();
+    let renamed_off: Value =
+        f.ts.client
+            .patch(&f.rule(&rule), &json!({"name": "Bugs, quietly"}))
+            .await
+            .ok_json();
+    assert_eq!(renamed_off["enabled"], json!(false), "{renamed_off}");
 
     let runs: Vec<Value> =
         f.ts.client
@@ -162,6 +173,22 @@ async fn only_the_admins_of_the_board_manage_its_rules() {
     let refused = f.ts.client.post(&f.rules(), &wrong).await;
     refused.check_bad_request();
     assert_eq!(refused.refused_places(), ["/actions/0/optionId"]);
+    // A zone the server does not know is refused by its member, made or changed to.
+    let mut elsewhere = triage();
+    elsewhere["timeZone"] = json!("Mars/Olympus");
+    let refused = f.ts.client.post(&f.rules(), &elsewhere).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/timeZone"]);
+    let zone = json!({"timeZone": "Mars/Olympus"});
+    let refused = f.ts.client.patch(&f.rule(&rule), &zone).await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/timeZone"]);
+    let seoul: Value =
+        f.ts.client
+            .patch(&f.rule(&rule), &json!({"timeZone": "Asia/Seoul"}))
+            .await
+            .ok_json();
+    assert_eq!(seoul["timeZone"], json!("Asia/Seoul"));
     f.ts.teardown().await;
 }
 

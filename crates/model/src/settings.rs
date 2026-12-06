@@ -319,6 +319,16 @@ impl Serialize for TimeZone {
     }
 }
 
+impl<'de> serde::Deserialize<'de> for TimeZone {
+    /// Reads `auto` or a name the time zone database knows ([`TimeZone::from_str`]);
+    /// any other word is refused.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse()
+            .map_err(|_| serde::de::Error::custom(format_args!("no time zone: {text}")))
+    }
+}
+
 /// The settings of a user. Every member has a value: what was never set, or was reset,
 /// is at its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]

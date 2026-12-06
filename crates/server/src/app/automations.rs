@@ -1,6 +1,6 @@
 //! The automations of boards: what a board's admins set ([`App::create_board_automation`]
-//! and the rest), and who may run a rule ([`may_run`], the gate the store asks each time
-//! a rule fires). The sweep of deadlines that fires the rules of `dueReached` is a job of
+//! and the rest), and who may run a rule and whom its notices reach ([`GATE`], which the
+//! store asks each time a rule fires). The sweep of deadlines that fires the rules of `dueReached` is a job of
 //! its own (`due_automations.rs`).
 //!
 //! The rules run in the store, in the transaction of each write of a card; what they
@@ -10,7 +10,7 @@ use fvoci_model::{
     Automation, AutomationDryRun, AutomationDryRunRequest, AutomationPatch, AutomationRun,
     AutomationSettings, new_id,
 };
-use fvoci_store::OwnerStanding;
+use fvoci_store::{AutomationGate, AutomationStanding};
 
 use super::App;
 use crate::error::{AppError, OrMissing};
@@ -22,12 +22,31 @@ const AUTOMATION: &str = "automation";
 /// How many runs of a rule its log answers with: all it keeps.
 const RUNS_ANSWERED: i64 = fvoci_model::AUTOMATION_RUNS_KEPT;
 
+/// What the store asks of a person where a rule runs.
+pub(super) const GATE: AutomationGate = AutomationGate { may_run, reads };
+
 /// Whether the owner of a rule may run it, as they stand where it runs now: one who may
 /// manage the automations of the board, which its admins do (who may share it), and
 /// its cards. A workspace's admin who is no member of the board manages it without
 /// either, and runs no rule.
 #[must_use]
-pub(super) fn may_run(standing: &OwnerStanding) -> bool {
+fn may_run(standing: &AutomationStanding) -> bool {
+    let grant = grant_of(standing);
+    grant.allows(ContainerPermission::Share) && grant.allows(ContainerPermission::ManageCards)
+}
+
+/// Whether one a rule tells reads its board, as the notifications ask before they tell
+/// anybody of it (`places_read_by`): a person of the board's workspace who reads the
+/// board, or may join it to read it, on a board that is no template.
+#[must_use]
+fn reads(standing: &AutomationStanding) -> bool {
+    standing.workspace_role.is_some()
+        && !standing.board.is_template
+        && grant_of(standing).reads_on_joining()
+}
+
+/// What a person may do on the board of a rule, as they stand there.
+fn grant_of(standing: &AutomationStanding) -> permissions::Grant {
     let actor = Actor {
         org: standing.org_role,
         workspace: standing.workspace_role,
@@ -37,8 +56,7 @@ pub(super) fn may_run(standing: &OwnerStanding) -> bool {
         role: standing.board_role,
         team_role: standing.team_role,
     };
-    let grant = permissions::grant(actor, facts);
-    grant.allows(ContainerPermission::Share) && grant.allows(ContainerPermission::ManageCards)
+    permissions::grant(actor, facts)
 }
 
 impl App {

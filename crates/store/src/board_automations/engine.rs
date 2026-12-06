@@ -8,20 +8,14 @@
 //! loop stops at one step. A non-matching write asks one query of rules, by the board's
 //! index, and reads its board only where a rule runs at all.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
-use fvoci_model::{
-    AUTOMATION_ACTIONS_PER_WRITE, Automation, AutomationEvent, AutomationPause,
-    AutomationRunOutcome, Block, BlockType, Container, ContainerKind, PlanRefusal, new_id,
-    plan_automation,
-};
+use fvoci_model::{Block, BlockType, ContainerKind};
 
-use super::apply;
-use super::due::{self, Due};
-use super::owner::{AutomationGate, all_people_of, standing};
-use super::rows::{self, RunLine};
+use super::due::Due;
+use super::owner::AutomationGate;
+use super::run::Run;
 use crate::blocks;
-use crate::containers;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
@@ -54,7 +48,7 @@ impl Automating {
 
 /// What happened to a card.
 #[derive(Debug)]
-enum Happened {
+pub(super) enum Happened {
     Written {
         before: Option<Box<Block>>,
         from_form: bool,
@@ -64,12 +58,12 @@ enum Happened {
 }
 
 #[derive(Debug)]
-struct Event {
-    board_id: String,
-    card_id: String,
+pub(super) struct Event {
+    pub(super) board_id: String,
+    pub(super) card_id: String,
     /// The card as the write left it; `None` where it is read when the rules run.
-    after: Option<Block>,
-    happened: Happened,
+    pub(super) after: Option<Block>,
+    pub(super) happened: Happened,
 }
 
 /// Notes what a write of `after`, which was `before`, did to a card for the rules of its
@@ -158,14 +152,7 @@ pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError>
     let result = if events.is_empty() {
         Ok(Settled::default())
     } else {
-        let mut run = Run {
-            gate: automating.gate,
-            budget: AUTOMATION_ACTIONS_PER_WRITE,
-            now: scope.now_millis(),
-            boards: HashMap::new(),
-            owners: HashMap::new(),
-            settled: Settled::default(),
-        };
+        let mut run = Run::new(automating.gate, scope.now_millis());
         let mut result = Ok(());
         for event in events {
             // Boxed: the writes of the rules are a large future, which every write that
@@ -175,7 +162,10 @@ pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError>
                 break;
             }
         }
-        result.map(|()| run.settled)
+        match result {
+            Ok(()) => run.finish(scope).await,
+            Err(error) => Err(error),
+        }
     };
     automating.from_form = false;
     scope.restore_automating(automating);
@@ -247,239 +237,4 @@ fn untold(settled: &Settled) {
         made = settled.made.len(),
         "automations ran on a write that does not answer with what they changed"
     );
-}
-
-/// The rules of a board that run, and the board, read once a settling.
-struct Board {
-    board: Container,
-    rules: Vec<Rule>,
-}
-
-struct Rule {
-    id: String,
-    /// The rule; `None` for one that cannot be read, which pauses.
-    automation: Option<Automation>,
-    /// Whether it paused in this settling.
-    paused: bool,
-}
-
-/// One settling of what a write left the rules.
-struct Run {
-    gate: AutomationGate,
-    /// How many actions the rules may still run.
-    budget: usize,
-    now: i64,
-    /// The boards read, `None` for one that has no rule that runs.
-    boards: HashMap<String, Option<Board>>,
-    /// Whether an owner may run the rules of a board, by owner and board.
-    owners: HashMap<(String, String), bool>,
-    settled: Settled,
-}
-
-impl Run {
-    async fn event(&mut self, scope: &mut Scope<'_>, event: Event) -> Result<(), StoreError> {
-        if !self.boards.contains_key(&event.board_id) {
-            let board = read_board(scope, &event.board_id).await?;
-            self.boards.insert(event.board_id.clone(), board);
-        }
-        let Some(Some(mut board)) = self.boards.remove(&event.board_id) else {
-            self.boards.insert(event.board_id.clone(), None);
-            return Ok(());
-        };
-        let result = self.event_on(scope, &mut board, event).await;
-        self.boards.insert(board.board.id.clone(), Some(board));
-        result
-    }
-
-    async fn event_on(
-        &mut self,
-        scope: &mut Scope<'_>,
-        board: &mut Board,
-        event: Event,
-    ) -> Result<(), StoreError> {
-        let after = match event.after {
-            Some(after) => after,
-            None => match self.card(scope, &board.board, &event.card_id).await? {
-                Some(card) => card,
-                None => return Ok(()),
-            },
-        };
-        let fired_by = match &event.happened {
-            Happened::Written { before, from_form } => AutomationEvent::Written {
-                before: before.as_deref(),
-                from_form: *from_form,
-            },
-            Happened::Commented => AutomationEvent::Commented,
-            Happened::DueReached(_) => AutomationEvent::DueReached,
-        };
-        let definitions = board.board.card_properties.clone();
-        for index in 0..board.rules.len() {
-            let rule = &board.rules[index];
-            let Some(automation) = rule.automation.clone().filter(|_| !rule.paused) else {
-                if !rule.paused {
-                    let id = rule.id.clone();
-                    rows::pause_rule(scope, &id, AutomationPause::StaleSettings).await?;
-                    board.rules[index].paused = true;
-                }
-                continue;
-            };
-            // A deadline is taken by the rule once it is reached, before its conditions
-            // are asked: a card not as they ask is not asked of again.
-            if let Happened::DueReached(due) = &event.happened
-                && (!automation
-                    .settings
-                    .trigger
-                    .fires_on(fired_by, &after, &definitions)
-                    || !due::claim(scope, self.now, &automation, &after.id, due).await?)
-            {
-                continue;
-            }
-            if !automation.settings.fires(fired_by, &after, &definitions) {
-                continue;
-            }
-            if self.fire(scope, &board.board, &automation, &after).await? {
-                board.rules[index].paused = true;
-            }
-        }
-        Ok(())
-    }
-
-    /// The card `card_id` of `board` as it is stored now, if it is a live card of it.
-    async fn card(
-        &self,
-        scope: &mut Scope<'_>,
-        board: &Container,
-        card_id: &str,
-    ) -> Result<Option<Block>, StoreError> {
-        Ok(blocks::find_block(scope, card_id).await?.filter(|card| {
-            card.block_type == BlockType::Card
-                && card.container_id == board.id
-                && !card.is_template()
-        }))
-    }
-
-    /// Runs a rule that fired on `after`: what it does, or why it does nothing, with a
-    /// line in its log. Whether it paused.
-    async fn fire(
-        &mut self,
-        scope: &mut Scope<'_>,
-        board: &Container,
-        automation: &Automation,
-        after: &Block,
-    ) -> Result<bool, StoreError> {
-        let mut line = RunLine {
-            automation_id: &automation.id,
-            card_id: &after.id,
-            outcome: AutomationRunOutcome::Paused,
-            detail: "",
-            effects: &[],
-        };
-        if !self.owner_may(scope, &automation.owner_id, board).await? {
-            rows::pause_rule(scope, &automation.id, AutomationPause::OwnerLostAccess).await?;
-            line.detail = "its owner may no longer manage the automations of the board";
-            rows::log_run(scope, &new_id(), &line).await?;
-            return Ok(true);
-        }
-        let card = if self.settled.changed.contains(&after.id) {
-            self.card(scope, board, &after.id).await?
-        } else {
-            Some(after.clone())
-        };
-        let Some(card) = card else {
-            return Ok(false);
-        };
-        let plan = match plan_automation(&automation.settings, &card, board, self.now) {
-            Ok(plan) => plan,
-            Err(refusal) => return self.refused(scope, automation, line, refusal).await,
-        };
-        let cost = automation.settings.actions.len();
-        if cost > self.budget {
-            line.outcome = AutomationRunOutcome::Skipped;
-            line.detail = "the actions of the write were spent by the rules before it";
-            rows::log_run(scope, &new_id(), &line).await?;
-            return Ok(false);
-        }
-        let given = automation.settings.users_given_cards();
-        if !all_people_of(scope, &board.workspace_id, &given).await? {
-            return self
-                .refused(scope, automation, line, PlanRefusal::Stale)
-                .await;
-        }
-        self.budget -= cost;
-        let run_id = new_id();
-        let acting = super::ActingRule {
-            id: automation.id.clone(),
-            name: automation.settings.name.clone(),
-        };
-        let made = apply::apply(scope, &acting, &card, &plan).await?;
-        if !plan.values.is_empty() {
-            self.settled.changed.insert(card.id.clone());
-        }
-        self.settled.made.extend(made);
-        line.outcome = AutomationRunOutcome::Applied;
-        line.effects = &plan.effects;
-        rows::log_run(scope, &run_id, &line).await?;
-        Ok(false)
-    }
-
-    /// Logs a rule that does nothing for `refusal`, pausing one that is stale. Whether it
-    /// paused.
-    async fn refused(
-        &self,
-        scope: &mut Scope<'_>,
-        automation: &Automation,
-        mut line: RunLine<'_>,
-        refusal: PlanRefusal,
-    ) -> Result<bool, StoreError> {
-        let paused = refusal == PlanRefusal::Stale;
-        if paused {
-            rows::pause_rule(scope, &automation.id, AutomationPause::StaleSettings).await?;
-            line.detail = "a property, an option or a person it names is gone from the board";
-        } else {
-            line.outcome = AutomationRunOutcome::Skipped;
-            line.detail = "it would complete a card that repeats, which only a person does";
-        }
-        rows::log_run(scope, &new_id(), &line).await?;
-        Ok(paused)
-    }
-
-    /// Whether `owner_id` may run the rules of `board` now, as the gate says: asked once
-    /// a settling for each owner and board.
-    async fn owner_may(
-        &mut self,
-        scope: &mut Scope<'_>,
-        owner_id: &str,
-        board: &Container,
-    ) -> Result<bool, StoreError> {
-        let key = (owner_id.to_owned(), board.id.clone());
-        if let Some(may) = self.owners.get(&key) {
-            return Ok(*may);
-        }
-        let may = match standing(scope, owner_id, board).await? {
-            Some(standing) => (self.gate)(&standing),
-            None => false,
-        };
-        self.owners.insert(key, may);
-        Ok(may)
-    }
-}
-
-/// The rules of the board `board_id` that run, with the board, read where it has one.
-async fn read_board(scope: &mut Scope<'_>, board_id: &str) -> Result<Option<Board>, StoreError> {
-    let rows = rows::rules_running(scope, board_id).await?;
-    if rows.is_empty() {
-        return Ok(None);
-    }
-    let Some(board) = containers::find_container(scope, board_id).await? else {
-        return Ok(None);
-    };
-    let mut rules = Vec::with_capacity(rows.len());
-    for row in &rows {
-        rules.push(Rule {
-            id: row.id(0)?,
-            automation: rows::automation_of(row).ok(),
-            paused: false,
-        });
-    }
-    Ok(Some(Board { board, rules }))
 }

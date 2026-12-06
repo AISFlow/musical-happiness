@@ -771,7 +771,9 @@ pub fn validate_card_property_definitions(
 
 /// The users that the values of a card name in the properties of its board that hold
 /// whom the card is given to (`person`, `multiPerson`), each once, in the order of the
-/// definitions. A value is a user, or a list of users; anything else names nobody.
+/// definitions. A value is a user, or a list of users; anything else names nobody, and
+/// so does a text that is no identifier ([`crate::is_id`]): a value of a person is
+/// checked to be a text alone, and what is read here is bound as an identifier.
 #[must_use]
 pub fn assigned_users<'v>(
     values: &'v JsonMap,
@@ -788,7 +790,7 @@ pub fn assigned_users<'v>(
             _ => Vec::new(),
         };
         for user in named {
-            if !user.is_empty() && !users.contains(&user) {
+            if crate::is_id(user) && !users.contains(&user) {
                 users.push(user);
             }
         }

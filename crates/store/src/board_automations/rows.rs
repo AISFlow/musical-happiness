@@ -1,8 +1,11 @@
 //! The rows of the rules and of their runs, as the store writes and reads them.
 
+use std::collections::BTreeSet;
+use std::str::FromStr;
+
 use fvoci_model::{
     AUTOMATION_RUNS_KEPT, Automation, AutomationEffect, AutomationPause, AutomationRun,
-    AutomationRunOutcome, AutomationSettings,
+    AutomationRunOutcome, AutomationRunReason, AutomationSettings, ParseAutomationWordError,
 };
 use serde::de::DeserializeOwned;
 
@@ -15,7 +18,19 @@ pub(super) const RULE_COLUMNS: &str = "id, container_id, name, enabled, trigger,
 
 /// The columns of a run as [`run_of`] reads them.
 pub(super) const RUN_COLUMNS: &str =
-    "id, automation_id, card_id, outcome, detail, effects, created_at";
+    "id, automation_id, card_id, outcome, reason, effects, created_at";
+
+/// The member of a closed set that the word `word` of `column` names.
+fn word_of<T: FromStr<Err = ParseAutomationWordError>>(
+    word: &str,
+    column: &'static str,
+) -> Result<T, StoreError> {
+    word.parse()
+        .map_err(|error: ParseAutomationWordError| StoreError::Corrupt {
+            column,
+            reason: error.to_string(),
+        })
+}
 
 /// What a JSON column holds, read as `T`.
 fn parsed<T: DeserializeOwned>(
@@ -31,15 +46,10 @@ fn parsed<T: DeserializeOwned>(
 
 /// Reads a rule as [`RULE_COLUMNS`] has it.
 pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
-    let paused = match row.opt_text(9)? {
-        None => None,
-        Some(word) => Some(
-            AutomationPause::of_word(&word).ok_or_else(|| StoreError::Corrupt {
-                column: "board_automations.paused_reason",
-                reason: format!("`{word}` is no pause"),
-            })?,
-        ),
-    };
+    let paused = row
+        .opt_text(9)?
+        .map(|word| word_of(&word, "board_automations.paused_reason"))
+        .transpose()?;
     Ok(Automation {
         id: row.id(0)?,
         board_id: row.id(1)?,
@@ -49,7 +59,12 @@ pub(super) fn automation_of(row: &Row) -> Result<Automation, StoreError> {
             trigger: parsed(row, 4, "board_automations.trigger")?,
             conditions: parsed(row, 5, "board_automations.conditions")?,
             actions: parsed(row, 6, "board_automations.actions")?,
-            time_zone: row.text(7)?,
+            // A zone the time zone database no longer knows makes the row unreadable:
+            // the rule pauses as one whose settings no longer fit.
+            time_zone: row.text(7)?.parse().map_err(|_| StoreError::Corrupt {
+                column: "board_automations.time_zone",
+                reason: "no time zone the server knows".to_owned(),
+            })?,
         },
         owner_id: row.opt_id(8)?.unwrap_or_default(),
         paused,
@@ -66,11 +81,11 @@ pub(super) fn run_of(row: &Row) -> Result<AutomationRun, StoreError> {
         id: row.id(0)?,
         automation_id: row.id(1)?,
         card_id: row.id(2)?,
-        outcome: AutomationRunOutcome::of_word(&outcome).ok_or_else(|| StoreError::Corrupt {
-            column: "board_automation_runs.outcome",
-            reason: format!("`{outcome}` is no outcome"),
-        })?,
-        detail: row.text(4)?,
+        outcome: word_of(&outcome, "board_automation_runs.outcome")?,
+        reason: row
+            .opt_text(4)?
+            .map(|word| word_of(&word, "board_automation_runs.reason"))
+            .transpose()?,
         effects: parsed(row, 5, "board_automation_runs.effects")?,
         created_at: row.time(6)?,
     })
@@ -103,18 +118,13 @@ pub(super) async fn rules_running(
     scope: &mut Scope<'_>,
     board_id: &str,
 ) -> Result<Vec<Row>, StoreError> {
-    let sql = rules_running_sql(scope, "", board_id);
+    let sql = rules_running_sql(scope, board_id);
     scope.fetch_all(sql).await
 }
 
-/// The query of [`rules_running`], after `prefix` (`EXPLAIN ` for the test of its plan).
-pub(crate) fn rules_running_sql(scope: &Scope<'_>, prefix: &'static str, board_id: &str) -> Sql {
-    let mut sql = scope.sql([
-        prefix,
-        "SELECT ",
-        RULE_COLUMNS,
-        " FROM board_automations WHERE ",
-    ]);
+/// The query of [`rules_running`].
+pub(crate) fn rules_running_sql(scope: &Scope<'_>, board_id: &str) -> Sql {
+    let mut sql = scope.sql(["SELECT ", RULE_COLUMNS, " FROM board_automations WHERE "]);
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL ORDER BY created_at, id");
     sql
@@ -193,53 +203,70 @@ pub(super) async fn pause_rule(
 }
 
 /// A run of a rule, as its log keeps it.
-pub(super) struct RunLine<'a> {
-    pub(super) automation_id: &'a str,
-    pub(super) card_id: &'a str,
+pub(super) struct RunLine {
+    pub(super) id: String,
+    pub(super) automation_id: String,
+    pub(super) card_id: String,
     pub(super) outcome: AutomationRunOutcome,
-    pub(super) detail: &'a str,
-    pub(super) effects: &'a [AutomationEffect],
+    pub(super) reason: Option<AutomationRunReason>,
+    pub(super) effects: Vec<AutomationEffect>,
 }
 
-/// Writes a run of a rule as `id`, and takes away the runs of the rule past the
-/// [`AUTOMATION_RUNS_KEPT`] newest.
-pub(super) async fn log_run(
-    scope: &mut Scope<'_>,
-    id: &str,
-    run: &RunLine<'_>,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let mut sql = scope.sql([
-        "INSERT INTO board_automation_runs (",
-        RUN_COLUMNS,
-        ") VALUES (",
-    ]);
-    sql.changing_no_access()
-        .bind(Id(id))
-        .push_bind(", ", Id(run.automation_id))
-        .push_bind(", ", Id(run.card_id))
-        .push_bind(", ", run.outcome.as_str())
-        .push_bind(", ", run.detail)
-        .push_bind(", ", Param::jsonb(&run.effects)?)
-        .push_bind(", ", Time(now))
-        .push(")");
-    scope.execute(sql).await?;
-    let mut sql =
-        scope.sql("SELECT created_at, id FROM board_automation_runs WHERE automation_id = ");
-    sql.bind(Id(run.automation_id))
-        .push(" ORDER BY created_at DESC, id DESC LIMIT 1 OFFSET ")
-        .bind(AUTOMATION_RUNS_KEPT);
-    let Some(first_gone) = scope.fetch_optional(sql).await? else {
+/// How many runs one statement writes: seven values a line, well within what
+/// PostgreSQL binds in one.
+const RUNS_PER_STATEMENT: usize = 1000;
+
+/// Writes the runs `lines` of a settling, [`RUNS_PER_STATEMENT`] in a statement, and
+/// then takes away the runs of their rules past the [`AUTOMATION_RUNS_KEPT`] newest,
+/// in one statement for all of them.
+pub(super) async fn log_runs(scope: &mut Scope<'_>, lines: &[RunLine]) -> Result<(), StoreError> {
+    if lines.is_empty() {
         return Ok(());
-    };
-    let (at, gone) = (first_gone.time(0)?, first_gone.id(1)?);
-    let mut sql = scope.sql("DELETE FROM board_automation_runs WHERE automation_id = ");
+    }
+    let now = scope.now_millis();
+    for chunk in lines.chunks(RUNS_PER_STATEMENT) {
+        let mut sql = scope.sql([
+            "INSERT INTO board_automation_runs (",
+            RUN_COLUMNS,
+            ") VALUES ",
+        ]);
+        sql.changing_no_access();
+        for (n, run) in chunk.iter().enumerate() {
+            let reason = run.reason.map(|reason| reason.as_str().to_owned());
+            sql.push(if n == 0 { "(" } else { ", (" })
+                .bind(Id(&run.id))
+                .push_bind(", ", Id(&run.automation_id))
+                .push_bind(", ", Id(&run.card_id))
+                .push_bind(", ", run.outcome.as_str())
+                .push_bind(", ", Param::OptText(reason))
+                .push_bind(", ", Param::jsonb(&run.effects)?)
+                .push_bind(", ", Time(now))
+                .push(")");
+        }
+        scope.execute(sql).await?;
+    }
+    let rules: BTreeSet<&str> = lines.iter().map(|run| run.automation_id.as_str()).collect();
+    trim_runs(scope, &rules).await
+}
+
+/// Takes away the runs of each rule of `rules` past its [`AUTOMATION_RUNS_KEPT`]
+/// newest, in one statement: the oldest run each keeps is found by the rule's index of
+/// runs, newest first, and every run of the rule before it goes.
+async fn trim_runs(scope: &mut Scope<'_>, rules: &BTreeSet<&str>) -> Result<(), StoreError> {
+    let mut sql = scope.sql(
+        "DELETE FROM board_automation_runs AS r USING (SELECT a.id, kept.created_at, \
+         kept.id AS run_id FROM board_automations AS a CROSS JOIN LATERAL (SELECT \
+         created_at, id FROM board_automation_runs WHERE automation_id = a.id \
+         ORDER BY created_at DESC, id DESC OFFSET ",
+    );
     sql.changing_no_access()
-        .bind(Id(run.automation_id))
-        .push_bind(" AND (created_at < ", Time(at))
-        .push_bind(" OR (created_at = ", Time(at))
-        .push_bind(" AND id <= ", Id(&gone))
-        .push("))");
+        .bind(AUTOMATION_RUNS_KEPT - 1)
+        .push(" LIMIT 1) AS kept WHERE a.id IN (")
+        .bind_list(rules.iter().map(|rule| Id(rule)))
+        .push(
+            ")) AS edge WHERE r.automation_id = edge.id \
+             AND (r.created_at, r.id) < (edge.created_at, edge.run_id)",
+        );
     scope.execute(sql).await?;
     Ok(())
 }

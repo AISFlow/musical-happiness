@@ -89,6 +89,9 @@ pub(crate) struct Scope<'c> {
     automating: Option<crate::board_automations::Automating>,
     /// The rule whose writes these are, while one writes.
     rule: Option<crate::board_automations::ActingRule>,
+    /// The rules whose values a write of a card sets, by property, while the rules
+    /// that fired on the card write theirs together; empty otherwise.
+    rules_of_values: Vec<(String, crate::board_automations::ActingRule)>,
     /// The cards this scope gave places anew to make room for a card it added last
     /// ([`crate::card_room`]).
     renumbered: std::collections::BTreeSet<String>,
@@ -145,6 +148,7 @@ impl<'c> Scope<'c> {
             agent: None,
             automating: None,
             rule: None,
+            rules_of_values: Vec::new(),
             renumbered: std::collections::BTreeSet::new(),
             #[cfg(debug_assertions)]
             locks: Vec::new(),

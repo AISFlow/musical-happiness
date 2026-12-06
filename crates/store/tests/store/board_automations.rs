@@ -5,20 +5,22 @@
 use std::num::NonZeroU32;
 
 use fvoci_model::{
-    Automation, AutomationRunOutcome, AutomationSettings, Block, BlockFields as _, BlockPatch,
-    BlockType, CardPropertyDefinition, Container, ContainerRole, ContainerVisibility,
-    PropertyChanges, PropertyType, new_id,
+    Automation, AutomationRunOutcome, AutomationRunReason, AutomationSettings, Block,
+    BlockFields as _, BlockPatch, BlockType, CardPropertyDefinition, Container, ContainerRole,
+    ContainerVisibility, PropertyChanges, PropertyType, new_id,
 };
-use fvoci_store::{OwnerStanding, Paging, Store, StoreError};
+use fvoci_store::{AutomationGate, Paging, Store, StoreError};
 use serde_json::{Value, json};
 
 use crate::board_forms::select;
 use crate::common::{self, TestStore};
 
-/// The gate of the tests: a rule runs while its owner administers its board.
-pub(crate) fn board_admins(standing: &OwnerStanding) -> bool {
-    standing.board_role == Some(ContainerRole::Admin)
-}
+/// The gate of the tests: a rule runs while its owner administers its board, and tells
+/// the people of the board's workspace (whose boards here are open).
+pub(crate) const BOARD_ADMINS: AutomationGate = AutomationGate {
+    may_run: |standing| standing.board_role == Some(ContainerRole::Admin),
+    reads: |standing| standing.workspace_role.is_some(),
+};
 
 /// A board with rules, and the admin who sets them.
 pub(crate) struct Scene {
@@ -31,7 +33,7 @@ pub(crate) struct Scene {
 /// status, a kind, an owner and a due date, with the store running its rules.
 pub(crate) async fn scene() -> Scene {
     let test = common::setup().await;
-    assert!(test.run_automations(board_admins), "the gate is set once");
+    assert!(test.run_automations(BOARD_ADMINS), "the gate is set once");
     let admin = common::user(&test, "admin").await;
     common::works_in(&test, &test.workspace_id, &admin).await;
     let mut board = Container {
@@ -57,6 +59,26 @@ pub(crate) async fn scene() -> Scene {
         admin,
         board_id: board.id,
     }
+}
+
+/// A rule that moves a card to `doing` once its kind is set to `bug`.
+pub(crate) fn moves_bugs() -> Value {
+    json!({
+        "name": "Bugs to doing",
+        "trigger": {"type": "propertyChanged", "propertyId": "kind", "to": "bug"},
+        "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
+    })
+}
+
+/// The time of the clock, in milliseconds since the Unix epoch.
+pub(crate) fn now() -> i64 {
+    i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_millis(),
+    )
+    .expect("a time")
 }
 
 /// Settings as a request sends them.
@@ -125,6 +147,27 @@ impl Scene {
             .collect()
     }
 
+    /// The identifiers of the comments on the card `card_id`.
+    pub(crate) async fn comments_on(&self, card_id: &str) -> Vec<String> {
+        self.test
+            .texts_unchecked(&format!(
+                "SELECT id::text FROM blocks WHERE parent_id = '{card_id}' AND type = 'comment'"
+            ))
+            .await
+            .expect("the comments")
+    }
+
+    /// Why each run of `rule` did nothing, the newest first: none where it applied.
+    pub(crate) async fn reasons(&self, rule: &Automation) -> Vec<Option<AutomationRunReason>> {
+        self.test
+            .board_automation_runs(&self.board_id, &rule.id, 100)
+            .await
+            .expect("the runs")
+            .into_iter()
+            .map(|run| run.reason)
+            .collect()
+    }
+
     pub(crate) async fn rule_now(&self, rule: &Automation) -> Automation {
         self.test
             .board_automation(&self.board_id, &rule.id)
@@ -172,7 +215,7 @@ pub(crate) async fn a_rule_of(store: &Store, board_id: &str, card_id: &str, user
         .expect("a deadline taken");
 }
 
-async fn events(store: &Store, card_id: &str) -> Vec<fvoci_model::CardEvent> {
+pub(crate) async fn events(store: &Store, card_id: &str) -> Vec<fvoci_model::CardEvent> {
     let paging = Paging {
         page: 0,
         per_page: NonZeroU32::new(50).expect("not zero"),
@@ -246,6 +289,11 @@ async fn a_rule_runs_in_the_write_as_its_own_doing_and_is_answered_with_it() {
         .expect("the outbox");
     assert_eq!(told, ["automation|Triage bugs"], "the admin is to be told");
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    assert_eq!(
+        scene.reasons(&rule).await,
+        [None],
+        "an applied run says no why"
+    );
     scene.test.teardown().await;
 }
 

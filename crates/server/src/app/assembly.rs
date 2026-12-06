@@ -137,7 +137,7 @@ impl App {
         store.set_body_versions_kept(config.collab.collab_body_versions);
         store.set_body_versions_max_bytes(config.collab.body_versions_max_bytes);
         store.set_file_versions_kept(config.max_file_versions);
-        store.run_automations(automations::may_run);
+        store.run_automations(automations::GATE);
     }
 
     fn outbound_clients(config: &Configuration) -> anyhow::Result<(Webhook, Fetcher)> {
