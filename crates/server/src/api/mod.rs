@@ -37,6 +37,7 @@ pub(crate) mod delegated;
 mod diaries;
 mod diary_versions;
 pub(crate) mod disposition;
+mod edu;
 mod email_change;
 mod email_verification;
 mod etag;
@@ -249,6 +250,7 @@ fn routes() -> Routes {
         .merge(password_reset::routes())
         .merge(email_verification::routes())
         .merge(email_change::routes())
+        .merge(edu::unauthenticated_routes())
         .merge(invitations::unauthenticated_routes())
         .merge(oidc::unauthenticated_routes())
         .merge(system::routes());

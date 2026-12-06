@@ -11,6 +11,8 @@ fn tier_of(count: u64) -> Entitlements {
         can_require_sso: false,
         max_api_tokens_per_member: Limit::AtMost(count),
         max_org_webhooks: Limit::AtMost(count),
+        can_hide_form_badge: false,
+        can_export_audit_log: false,
     }
 }
 
@@ -150,6 +152,15 @@ fn a_period_is_the_utc_month_of_an_instant_and_resets_at_the_next() {
     );
     assert!(january > december);
     assert!(november < december && december < january);
+}
+
+#[test]
+fn only_free_can_self_verify_edu() {
+    assert!(Tier::Free.can_self_verify_edu());
+    assert!(!Tier::Edu.can_self_verify_edu());
+    assert!(!Tier::Team.can_self_verify_edu());
+    assert!(!Tier::Enterprise.can_self_verify_edu());
+    assert_eq!(Tier::edu_target(), Tier::Edu);
 }
 
 #[test]

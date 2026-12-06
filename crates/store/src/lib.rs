@@ -1,15 +1,6 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//!
-//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
-//!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! [`Store`] is the one entry point. Every multi-statement write runs in a transaction.
+//! No `unsafe` here: SQL text is held to `&'static str` (`db.rs`) and `clippy.toml` forbids leaks.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -18,6 +9,7 @@ mod account_origin;
 mod accounts;
 mod api_tokens;
 mod audit;
+mod audit_export;
 mod block_derived;
 mod blocks;
 mod board_automations;
@@ -60,6 +52,7 @@ mod courses;
 mod db;
 mod diaries;
 mod directory;
+mod edu;
 mod email_change;
 mod email_revert;
 mod entitlements;
@@ -104,6 +97,7 @@ mod pages;
 mod password_reset;
 mod person_names;
 mod privacy_notices;
+mod product_stats;
 mod public_links;
 mod reactions;
 mod revisions;
@@ -152,6 +146,7 @@ pub use account_erasure::{
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
+pub use audit_export::AuditExportCutoff;
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
@@ -186,6 +181,10 @@ pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
     Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
     SharedContainer, Sight, WorkspaceAccess,
+};
+pub use edu::{
+    EDU_LINK_LIFETIME_MILLIS, EDU_REQUEST_LIFETIME_MILLIS, EduConfirmOutcome, EduRequestOutcome,
+    EduVerificationRequest,
 };
 pub use email_change::{
     EMAIL_CHANGE_LIFETIME_MILLIS, EMAIL_CHANGE_LINK_LIFETIME_MILLIS, EmailChanged,

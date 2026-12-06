@@ -21,10 +21,10 @@ const PLAN_COLUMNS: &str = "e.org_id, o.kind, o.name, e.tier, e.alpha_early_adop
      (o.kind = 'shared' AND NOT o.is_system AND o.deleted_at IS NULL), \
      t.max_members, t.max_storage_bytes, t.max_file_bytes, t.form_submissions_per_month, \
      t.workspace_mail_per_month, t.can_require_sso, t.max_api_tokens_per_member, \
-     t.max_org_webhooks, \
+     t.max_org_webhooks, t.can_hide_form_badge, t.can_export_audit_log, \
      e.max_members, e.max_storage_bytes, e.max_file_bytes, e.form_submissions_per_month, \
      e.workspace_mail_per_month, e.can_require_sso, e.max_api_tokens_per_member, \
-     e.max_org_webhooks";
+     e.max_org_webhooks, e.can_hide_form_badge, e.can_export_audit_log";
 
 /// The tables of [`PLAN_COLUMNS`], up to the organization's identifier.
 const PLAN_FROM: &str = " FROM org_entitlements AS e \
@@ -82,6 +82,46 @@ pub struct PlanGrant<'a> {
 }
 
 impl Store {
+    /// Every tier row from `entitlement_tiers`, ordered by [`Tier::ALL`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails, or [`StoreError::Corrupt`] if a
+    /// stored tier name or capability value cannot be decoded.
+    pub async fn entitlement_tiers(&self) -> Result<Vec<(Tier, Entitlements)>, StoreError> {
+        self.with_conn(async |scope| {
+            let sql = scope.sql(
+                "SELECT tier, max_members, max_storage_bytes, max_file_bytes, \
+                 form_submissions_per_month, workspace_mail_per_month, can_require_sso, \
+                 max_api_tokens_per_member, max_org_webhooks, can_hide_form_badge, \
+                 can_export_audit_log FROM entitlement_tiers",
+            );
+            let mut rows = scope
+                .fetch_all(sql)
+                .await?
+                .iter()
+                .map(|row| {
+                    let tier: Tier =
+                        row.text(0)?
+                            .parse()
+                            .map_err(|error: fvoci_model::ParseTierError| StoreError::Corrupt {
+                                column: "tier",
+                                reason: error.to_string(),
+                            })?;
+                    Ok((tier, tier_values(row, 1)?))
+                })
+                .collect::<Result<Vec<_>, StoreError>>()?;
+            rows.sort_by_key(|(tier, _)| {
+                Tier::ALL
+                    .iter()
+                    .position(|each| each == tier)
+                    .unwrap_or(usize::MAX)
+            });
+            Ok(rows)
+        })
+        .await
+    }
+
     /// The plan of the handle's organization.
     ///
     /// # Errors
@@ -201,6 +241,14 @@ async fn write_grant(
             count(overrides.max_api_tokens_per_member)?,
         )
         .push_bind(", max_org_webhooks = ", count(overrides.max_org_webhooks)?)
+        .push_bind(
+            ", can_hide_form_badge = ",
+            flag(overrides.can_hide_form_badge),
+        )
+        .push_bind(
+            ", can_export_audit_log = ",
+            flag(overrides.can_export_audit_log),
+        )
         .push_bind(" WHERE org_id = ", Id(org_id));
     scope.execute(sql).await?;
     Ok(())
@@ -235,12 +283,82 @@ pub(crate) async fn start_plan(scope: &mut Scope<'_>, org: Bound) -> Result<(), 
 
 /// How a plan is read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PlanRead {
+pub(super) enum PlanRead {
     /// As it is.
     Read,
     /// Held against any change but a read to the end of the transaction (`FOR NO KEY
     /// UPDATE`, [`LockRank::OrgPlan`]), by what counts against it.
     Held,
+}
+
+/// Whether `org_id` is a live grantable organization currently eligible for EDU self-service
+/// (FREE tier only; EDU never replaces TEAM or ENTERPRISE).
+pub(crate) async fn can_self_verify_edu(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+) -> Result<bool, StoreError> {
+    Ok(read_plan_if_any(scope, org_id, PlanRead::Read)
+        .await?
+        .is_some_and(|plan| plan.grantable && plan.tier.can_self_verify_edu()))
+}
+
+/// Upgrades `org_id` from FREE to EDU inside the current transaction, holding `OrgPlan`.
+/// Returns `Ok(true)` if upgraded, or `Ok(false)` if not a live FREE shared organization.
+pub(crate) async fn upgrade_free_to_edu(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    now: i64,
+) -> Result<bool, StoreError> {
+    let Some(current) = read_plan_if_any(scope, org_id, PlanRead::Held).await? else {
+        return Ok(false);
+    };
+    if !current.grantable || !current.tier.can_self_verify_edu() {
+        return Ok(false);
+    }
+    let mut sql = scope.sql("UPDATE org_entitlements SET tier = ");
+    sql.bind(Tier::edu_target().as_str())
+        .push(", alpha_early_adopter = false, granted_by = NULL")
+        .push_bind(", granted_at = ", Time(now))
+        .push_bind(", reason = ", "edu_self_service")
+        .push_bind(" WHERE org_id = ", Id(org_id));
+    scope.execute(sql).await?;
+    Ok(true)
+}
+
+/// Counts live organizations currently holding EDU that were verified by `user_id`.
+pub(crate) async fn count_active_edu_orgs_by_user(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<u64, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT COUNT(*) FROM edu_verifications AS ev \
+         JOIN organizations AS o ON o.id = ev.org_id \
+         JOIN org_entitlements AS e ON e.org_id = ev.org_id \
+         WHERE ev.user_id = ",
+    );
+    sql.bind(Id(user_id))
+        .push(" AND o.deleted_at IS NULL AND NOT o.is_system")
+        .push_bind(" AND e.tier = ", Tier::edu_target().as_str());
+    let count: i64 = scope.first(sql).await?.unwrap_or(0);
+    Ok(u64::try_from(count).unwrap_or(0))
+}
+
+/// Counts live organizations currently holding EDU that were verified with `address_digest`.
+pub(crate) async fn count_active_edu_orgs_by_digest(
+    scope: &mut Scope<'_>,
+    address_digest: &str,
+) -> Result<u64, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT COUNT(*) FROM edu_verifications AS ev \
+         JOIN organizations AS o ON o.id = ev.org_id \
+         JOIN org_entitlements AS e ON e.org_id = ev.org_id \
+         WHERE ev.address_digest = ",
+    );
+    sql.bind(address_digest)
+        .push(" AND o.deleted_at IS NULL AND NOT o.is_system")
+        .push_bind(" AND e.tier = ", Tier::edu_target().as_str());
+    let count: i64 = scope.first(sql).await?.unwrap_or(0);
+    Ok(u64::try_from(count).unwrap_or(0))
 }
 
 /// The plan of the organization `org_id`, read as `how` says.
@@ -295,7 +413,7 @@ fn plan_from_row(row: &Row) -> Result<OrgPlan, StoreError> {
         reason: row.text(7)?,
         grantable: row.bool(8)?,
         tier_values: tier_values(row, TIER_VALUES_AT)?,
-        overrides: overrides(row, TIER_VALUES_AT + 8)?,
+        overrides: overrides(row, TIER_VALUES_AT + 10)?,
     })
 }
 
@@ -322,6 +440,8 @@ fn tier_values(row: &Row, at: usize) -> Result<Entitlements, StoreError> {
         can_require_sso: row.bool(at + 5)?,
         max_api_tokens_per_member: limit(6)?,
         max_org_webhooks: limit(7)?,
+        can_hide_form_badge: row.bool(at + 8)?,
+        can_export_audit_log: row.bool(at + 9)?,
     })
 }
 
@@ -336,5 +456,7 @@ fn overrides(row: &Row, at: usize) -> Result<EntitlementOverrides, StoreError> {
         can_require_sso: row.opt_bool(at + 5)?,
         max_api_tokens_per_member: number(row, at + 6)?,
         max_org_webhooks: number(row, at + 7)?,
+        can_hide_form_badge: row.opt_bool(at + 8)?,
+        can_export_audit_log: row.opt_bool(at + 9)?,
     })
 }

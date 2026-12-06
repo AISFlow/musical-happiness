@@ -715,7 +715,7 @@ fn config_error_and_request_json_members() {
             "nameDisplay": "username", "featureFlags": {}, "maxFileBytes": 7,
             "maxImportBytes": 9, "searchEnabled": false, "trashRetentionDays": 0,
             "termsUrl": null, "privacyUrl": null, "termsVersion": "", "privacyVersion": "",
-            "allowHwpViewer": false
+            "allowHwpViewer": false, "formBadgeUrl": ""
         })
     );
 

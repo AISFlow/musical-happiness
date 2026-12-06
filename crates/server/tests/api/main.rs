@@ -283,6 +283,7 @@ mod uploads;
 mod users;
 mod view_writes;
 mod visibility;
+mod wave24c;
 mod webhook_sink;
 mod websocket;
 mod websocket_access;

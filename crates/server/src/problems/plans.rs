@@ -8,7 +8,8 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
         Reason::PlanLimit => {
             "Status 403. The organization's plan allows no more of what the request adds: \
              `capability` names which (`max_members`, `max_storage_bytes`, `max_file_bytes`, \
-             `max_api_tokens_per_member`, `can_require_sso`). Nothing was stored. A \
+             `max_api_tokens_per_member`, `max_org_webhooks`, `can_require_sso`, \
+             `can_hide_form_badge`, `can_export_audit_log`). Nothing was stored. A \
              newcomer signing in through the organization's provider when it has all the \
              members its plan allows comes back to the login page with \
              `oidc_error=plan-limit`. The \
@@ -21,6 +22,17 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
              answers through its forms this month (UTC) as its plan allows, and a tenth \
              more. The answer was not stored; the form takes answers again in the next \
              month. It names nothing of the organization's plan."
+        }
+        Reason::EduNotEligible => {
+            "Status 409 from EDU self-service verification (`requestEduVerification`, \
+             `completeEduVerification`). Only free shared organizations can self-verify \
+             for the EDU tier; EDU never replaces TEAM or ENTERPRISE."
+        }
+        Reason::EduLimitReached => {
+            "Status 409 from EDU self-service verification (`requestEduVerification`, \
+             `completeEduVerification`). The verified user account or the academic email \
+             address has already verified the maximum number of active EDU organizations \
+             (`edu_orgs_per_user`)."
         }
         _ => return None,
     })

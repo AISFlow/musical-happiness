@@ -69,6 +69,7 @@ impl Configuration {
         self.ai.service()?;
         self.geo.service()?;
         self.webhooks.check()?;
+        let edu = self.edu.check()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
         self.check_metrics_token()?;
@@ -92,6 +93,7 @@ impl Configuration {
             largest_file: largest.file,
             largest_import: largest.import,
             legal,
+            edu,
         };
         Ok((Settings::new(self, read), warnings))
     }

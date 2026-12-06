@@ -7,7 +7,11 @@
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
-use fvoci_model::{EntitlementGrantRequest, OperatorOrgEntitlements, OrgUsage};
+use fvoci_model::{
+    EntitlementGrantRequest, OperatorOrgEntitlements, OperatorProductStats, OrgUsage,
+    PRODUCT_STATS_DEFAULT_DAYS,
+};
+use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -16,6 +20,7 @@ use super::contract::params::{OperatorOrgId, OrgId};
 use super::contract::tag;
 use super::operator::client_ip_text;
 use super::org::OrgAdmin;
+use super::query::QueryParams;
 use super::{ApiResult, RequiredSession, decode_object, json_response};
 use crate::app::{App, OperatorContext};
 use crate::client_address::ClientAddress;
@@ -27,6 +32,7 @@ pub(super) fn routes() -> OpenApiRouter<App> {
             handle_get_operator_org_entitlements,
             handle_put_operator_org_entitlements
         ))
+        .routes(routes!(handle_get_operator_product_stats))
 }
 
 /// The plan of an organization and what it used
@@ -112,4 +118,46 @@ async fn handle_put_operator_org_entitlements(
     Ok(json_response(
         &app.operator_grant_plan(&ctx, &org_id, request).await?,
     ))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct ProductStatsQuery {
+    days: String,
+}
+
+fn parse_stats_days(raw: &str) -> Result<u32, crate::error::AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(PRODUCT_STATS_DEFAULT_DAYS);
+    }
+    trimmed.parse::<u32>().map_err(|_| {
+        crate::error::AppError::bad_request("days must be a positive integer")
+            .with_parameter("days")
+    })
+}
+
+/// De-identified daily product statistics
+///
+/// Returns the last `days` (default 30, 1-90) UTC days of aggregate counts computed on the
+/// server from database state (`product_daily_stats`). Every cell with fewer than 5
+/// organizations is suppressed (`count: null`). Diaries are never read.
+#[utoipa::path(
+    get,
+    path = "/operator/stats",
+    operation_id = "operatorProductStats",
+    tag = tag::OPERATOR,
+    params(
+        ("days" = Option<u32>, Query, description = "Trailing UTC calendar days to return (1-90, default 30)."),
+    ),
+    responses((status = 200, description = "De-identified daily product statistics.", body = OperatorProductStats)),
+)]
+async fn handle_get_operator_product_stats(
+    State(app): State<App>,
+    RequiredSession(session): RequiredSession,
+    QueryParams(query): QueryParams<ProductStatsQuery>,
+) -> ApiResult {
+    app.require_operator_step_up(&session).await?;
+    let days = parse_stats_days(&query.days)?;
+    Ok(json_response(&app.operator_product_stats(days).await?))
 }

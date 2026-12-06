@@ -18,7 +18,8 @@ mod wire;
 pub use period::{ParsePeriodError, PeriodYm};
 pub use wire::{
     EntitlementGrant, EntitlementGrantRequest, EntitlementOverrides, EntitlementsView,
-    GRANT_REASON_LONGEST, InvalidGrant, OperatorOrgEntitlements, OrgUsage, UsageMeters,
+    GRANT_REASON_LONGEST, InvalidGrant, OperatorOrgEntitlements, OrgUsage, TierEntitlements,
+    UsageMeters,
 };
 
 use crate::OrgKind;
@@ -53,6 +54,21 @@ words!(
     Enterprise => "enterprise",
 );
 
+impl Tier {
+    /// Whether an organization on this tier may self-verify an academic address to
+    /// upgrade to EDU. Only FREE organizations may: EDU never replaces TEAM or ENTERPRISE.
+    #[must_use]
+    pub const fn can_self_verify_edu(self) -> bool {
+        matches!(self, Self::Free)
+    }
+
+    /// The EDU tier an eligible organization upgrades to on academic verification.
+    #[must_use]
+    pub const fn edu_target() -> Self {
+        Self::Edu
+    }
+}
+
 /// What a plan grants: a number of something, or a thing it lets an organization do.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
@@ -76,6 +92,10 @@ pub enum Capability {
     MaxApiTokensPerMember,
     /// Webhooks of the organization.
     MaxOrgWebhooks,
+    /// It may hide the "Powered by fvoci" badge on public intake forms.
+    CanHideFormBadge,
+    /// Its administrators may export the organization audit log as JSON Lines.
+    CanExportAuditLog,
 }
 
 /// A word that names no capability.
@@ -94,6 +114,8 @@ words!(
     CanRequireSso => "can_require_sso",
     MaxApiTokensPerMember => "max_api_tokens_per_member",
     MaxOrgWebhooks => "max_org_webhooks",
+    CanHideFormBadge => "can_hide_form_badge",
+    CanExportAuditLog => "can_export_audit_log",
 );
 
 /// How many of something a plan allows: a number, or no limit. A tier keeps no limit
@@ -184,6 +206,10 @@ pub struct Entitlements {
     pub max_api_tokens_per_member: Limit,
     /// [`Capability::MaxOrgWebhooks`].
     pub max_org_webhooks: Limit,
+    /// [`Capability::CanHideFormBadge`].
+    pub can_hide_form_badge: bool,
+    /// [`Capability::CanExportAuditLog`].
+    pub can_export_audit_log: bool,
 }
 
 impl Entitlements {
@@ -197,6 +223,8 @@ impl Entitlements {
         can_require_sso: true,
         max_api_tokens_per_member: Limit::Unlimited,
         max_org_webhooks: Limit::Unlimited,
+        can_hide_form_badge: true,
+        can_export_audit_log: true,
     };
 
     /// What an organization of `kind` on a tier whose values are `tier`, with

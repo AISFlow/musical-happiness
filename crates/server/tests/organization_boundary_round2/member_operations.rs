@@ -69,7 +69,7 @@ struct Named {
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 71] = [
+const NOT_THERE_FOR_A_MEMBER: [&str; 73] = [
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
@@ -97,8 +97,10 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 71] = [
     "getOrgAiSettings",
     "getOrgGeoSettings",
     "getOrgAudit",
+    "exportOrgAudit",
     "getOrgMembers",
     "getOrgUsage",
+    "requestEduVerification",
     "getOrgWorkspaces",
     "getOrganization",
     "joinOrgWorkspace",
@@ -133,8 +135,7 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 71] = [
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
-    // The board is not in the trash, nor the card, nor its view, nor the wiki's page, nor
-    // its comment.
+    // None of the board, card, view, wiki page, unit, or comments are in the trash.
     "restoreContainer",
     "restoreBoardView",
     "restorePage",
@@ -150,8 +151,7 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 71] = [
     "completeUpload",
     "putUploadPart",
     "importArchive",
-    // The member's account waits for no change of its address: the sweep asked for
-    // none it could, with its empty body.
+    // No pending email change exists for the member's account.
     "resendEmailChange",
 ];
 

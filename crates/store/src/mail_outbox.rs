@@ -474,13 +474,8 @@ impl Store {
     }
 
     /// Writes `outcome` at `at` to the claimed message `mail`, with `error` as why its
-    /// last attempt did not send it, unless it has one; and, for a privacy notice that
-    /// was sent, refused or suppressed, the same to its year's record of the notice, in
-    /// the same transaction. Returns whether it was written: not once the message has
-    /// an outcome, nor, but for [`MailOutcome::Sent`], once it is no more the claim's
-    /// ([`ClaimedMail::lease`]). That it was sent is so whoever holds it now: written,
-    /// it keeps the claim that came next from sending it again
-    /// ([`Store::still_claimed`]).
+    /// last attempt did not send it, unless it has one. Scrubs `recipient` on completed
+    /// `edu_verification` rows so academic email addresses are never retained in the outbox.
     ///
     /// # Errors
     ///
@@ -495,6 +490,9 @@ impl Store {
         self.transaction(async |scope| {
             let mut sql = scope.sql("UPDATE mail_outbox SET ");
             push_outcome(&mut sql, outcome, at);
+            if mail.kind == MailKind::EduVerification {
+                sql.push(", recipient = ''");
+            }
             if let Some(error) = error {
                 sql.push_bind(", last_error = ", error.as_str());
             }

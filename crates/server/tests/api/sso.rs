@@ -549,11 +549,10 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     // one, signed in or not (`email_change`).
     "cancelEmailChange",
     "changePassword",
-    // Confirming a registration's address asks for no session: there is no account yet.
+    // Confirming an email or EDU link asks for no session.
+    "completeEduVerification",
     "completeEmailVerification",
-    // Giving the account's password in a session is the account's own: it opens the
-    // account's own space to the session, and nothing of an organization the session
-    // does not open (`confirmed_password`).
+    // Password confirmation opens only the account's own space (`confirmed_password`).
     "confirmEmailChange",
     "confirmPassword",
     // Recovering a password asks for no session; what it changes is the account's own.
@@ -646,6 +645,7 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "operatorListPrivilegeRegister",
     "operatorLookupMailSuppression",
     "operatorOverview",
+    "operatorProductStats",
     "operatorReleaseOrgSso",
     "operatorSearchUsers",
     "operatorSetOrgEntitlements",

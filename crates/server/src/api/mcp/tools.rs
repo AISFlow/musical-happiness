@@ -586,10 +586,5 @@ pub(super) async fn enter(
     needs: ApiTokenScope,
     kinds: ContainerKinds,
 ) -> Result<InWorkspace, AppError> {
-    caller.require_scope(needs)?;
-    Ok(
-        InWorkspace::enter_as(app, caller.clone(), workspace_id.to_owned())
-            .await?
-            .reaching(kinds),
-    )
+    super::enter_workspace(app, caller, workspace_id, needs, kinds).await
 }

@@ -664,6 +664,11 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("category_containers", "(id)"),
             ("container_members", "(container_id, user_id)"),
             ("containers", "(id)"),
+            // Digest of the confirmation token, looked up before the organization is known.
+            (
+                "edu_verification_requests",
+                "(token_hash) WHERE (token_hash IS NOT NULL)",
+            ),
             ("files", "(container_id, name)"),
             ("files", "(id)"),
             // The digest of a secret the server makes; a link is found by it before its

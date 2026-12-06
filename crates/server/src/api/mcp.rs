@@ -31,7 +31,7 @@ use axum::http::header::WWW_AUTHENTICATE;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fvoci_model::{ApiTokenScope, Problem};
+use fvoci_model::{ApiTokenScope, ContainerKind, ContainerKinds, Problem};
 use serde_json::{Map, Value, json};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -39,6 +39,7 @@ use utoipa_axum::routes;
 use self::rpc::{Incoming, METHOD_NOT_FOUND, RpcError};
 use self::tools::Failure;
 use super::contract::tag;
+use super::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::auth::api_token;
 use crate::client_address::ClientAddress;
@@ -214,4 +215,23 @@ fn initialized(params: &Map<String, Value>) -> Value {
         "serverInfo": { "name": "fvoci", "version": env!("CARGO_PKG_VERSION") },
         "instructions": INSTRUCTIONS,
     })
+}
+
+/// Enters `workspace_id` for an MCP tool call and records one non-diary daily MCP activity
+/// mark for the workspace's organization.
+pub(super) async fn enter_workspace(
+    app: &App,
+    caller: &Caller,
+    workspace_id: &str,
+    needs: ApiTokenScope,
+    kinds: ContainerKinds,
+) -> Result<InWorkspace, AppError> {
+    caller.require_scope(needs)?;
+    let ws = InWorkspace::enter_as(app, caller.clone(), workspace_id.to_owned())
+        .await?
+        .reaching(kinds);
+    if !kinds.holds(ContainerKind::Diary) {
+        ws.app.record_mcp_daily_activity().await;
+    }
+    Ok(ws)
 }

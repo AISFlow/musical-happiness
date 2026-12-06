@@ -845,6 +845,7 @@ fn the_configuration_document_lists_every_key() {
         .chain(&super::ai::ENV_KEYS)
         .chain(&super::geo::ENV_KEYS)
         .chain(&super::webhooks::ENV_KEYS)
+        .chain(&super::edu::ENV_KEYS)
         .map(|(key, _)| ((*key).to_owned(), env_name(key)))
         .collect();
     assert_eq!(
@@ -854,8 +855,7 @@ fn the_configuration_document_lists_every_key() {
     for (key, variable) in ENV_ONLY {
         assert!(
             documented.other_env.iter().any(|name| name == variable),
-            "docs/configuration.md lists {variable}, the variable of {key}, among the other \
-             environment variables"
+            "docs/configuration.md lists {variable} ({key}) among other environment variables"
         );
         assert!(!defaults.contains_key(key), "{key} is no key of the file");
     }

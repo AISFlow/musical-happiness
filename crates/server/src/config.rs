@@ -30,6 +30,7 @@ mod check;
 mod client_log;
 pub mod collab;
 mod defaults;
+pub mod edu;
 mod environment;
 pub mod geo;
 mod keys;
@@ -51,6 +52,7 @@ pub mod webhooks;
 pub mod wiki;
 
 pub use client_log::ClientLog;
+pub use edu::{EduAndBadge, FormBadgeUrl};
 use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
@@ -345,20 +347,16 @@ pub struct Configuration {
     /// The keys `webhook_*`: the delivery of the organizations' webhooks.
     #[serde(flatten)]
     pub webhooks: webhooks::WebhookSettings,
-    /// Whether to skip importing the built-in templates at startup. Not a configuration
-    /// file key; the test harness sets it so a server that does not need templates
-    /// starts quickly.
+    /// EDU self-service domain lists, cap, and form badge URL (`edu_*`, `form_badge_url`).
+    #[serde(flatten)]
+    pub edu: edu::EduAndBadgeSettings,
+    /// Whether to skip importing the built-in templates at startup (test harness only).
     #[serde(skip)]
     pub skip_template_init: bool,
-    /// Whether the websockets go unpinged, whatever `websocket_ping_seconds` says. Not a
-    /// configuration file key; the test harness sets it where pings would only be noise,
-    /// as it sets `skip_template_init`.
+    /// Whether the websockets go unpinged, whatever `websocket_ping_seconds` says (test harness).
     #[serde(skip)]
     pub skip_websocket_pings: bool,
-    /// Whether whom to tell of a change is worked off only when it is called
-    /// (`app::tend_notifications`), and no task does it every second. Not a
-    /// configuration file key: the tests set it, to say when people are told, as they
-    /// set `upkeep_by_hand` of the search.
+    /// Whether notification tending runs manually via `app::tend_notifications` (tests).
     #[serde(skip)]
     pub notifications_by_hand: bool,
     /// The keys of the file that no setting reads. Last: it takes what the others,
@@ -446,6 +444,7 @@ impl Configuration {
             .chain(ai::ENV_KEYS)
             .chain(geo::ENV_KEYS)
             .chain(webhooks::ENV_KEYS)
+            .chain(edu::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)

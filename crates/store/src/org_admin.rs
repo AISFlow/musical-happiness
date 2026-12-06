@@ -80,6 +80,9 @@ impl Store {
     ) -> Result<Organization, StoreError> {
         self.transaction(async |scope| {
             let (before, _) = held_by_admin(scope, actor_id).await?;
+            if patch.hide_form_badge == Some(true) {
+                crate::entitlements::require_hide_form_badge(scope).await?;
+            }
             let changes_public_links = patch
                 .public_links
                 .is_some_and(|on| on != before.public_links);
@@ -106,41 +109,12 @@ impl Store {
             if let Some(allow_api_tokens) = patch.allow_api_tokens {
                 sql.push_bind(", allow_api_tokens = ", allow_api_tokens);
             }
+            if let Some(hide_form_badge) = patch.hide_form_badge {
+                sql.push_bind(", hide_form_badge = ", hide_form_badge);
+            }
             sql.push_bind(" WHERE id = ", scope.org()?);
             scope.execute(sql).await?;
-            if let Some(on) = patch.public_links
-                && on != before.public_links
-            {
-                let action = if on {
-                    AuditAction::PublicLinksEnabled
-                } else {
-                    AuditAction::PublicLinksDisabled
-                };
-                let entry = AuditEntry::new("", actor_id, action, &before.id);
-                audit::record_entry(scope, &entry).await?;
-            }
-            if let Some(on) = patch.allow_copy_out
-                && on != before.allow_copy_out
-            {
-                let action = if on {
-                    AuditAction::CopyOutEnabled
-                } else {
-                    AuditAction::CopyOutDisabled
-                };
-                let entry = AuditEntry::new("", actor_id, action, &before.id);
-                audit::record_entry(scope, &entry).await?;
-            }
-            if let Some(on) = patch.allow_api_tokens
-                && on != before.allow_api_tokens
-            {
-                let action = if on {
-                    AuditAction::ApiTokensEnabled
-                } else {
-                    AuditAction::ApiTokensDisabled
-                };
-                let entry = AuditEntry::new("", actor_id, action, &before.id);
-                audit::record_entry(scope, &entry).await?;
-            }
+            crate::audit_export::record_org_toggles(scope, actor_id, &before, patch).await?;
             organization(scope).await
         })
         .await
@@ -581,7 +555,7 @@ impl Store {
 async fn organization(scope: &mut Scope<'_>) -> Result<Organization, StoreError> {
     let mut sql = scope.sql(
         "SELECT id, name, public_links, allow_copy_out, default_workspace_id, \
-         allow_api_tokens FROM organizations WHERE id = ",
+         allow_api_tokens, hide_form_badge FROM organizations WHERE id = ",
     );
     sql.bind(scope.org()?)
         .push(" AND deleted_at IS NULL AND is_system = false");
@@ -589,12 +563,16 @@ async fn organization(scope: &mut Scope<'_>) -> Result<Organization, StoreError>
         .fetch_optional(sql)
         .await?
         .ok_or_else(|| StoreError::not_found("organization"))?;
+    let id = row.id(0)?;
+    let can_hide_form_badge = crate::entitlements::can_hide_form_badge(scope, &id).await?;
     Ok(Organization {
-        id: row.id(0)?,
+        id,
         name: row.text(1)?,
         public_links: row.bool(2)?,
         allow_copy_out: row.bool(3)?,
         allow_api_tokens: row.bool(5)?,
+        hide_form_badge: row.bool(6)?,
+        can_hide_form_badge,
         default_workspace_id: row.id(4)?,
     })
 }

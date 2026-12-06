@@ -235,6 +235,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/edu-verification/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Complete academic EDU verification
+         * @description Consumes the single-use confirmation token from the link mailed to the academic email
+         *     address and upgrades the FREE shared organization to the EDU tier. EDU never replaces
+         *     TEAM or ENTERPRISE (409 `edu_not_eligible`) and respects the active EDU organization
+         *     caps per user and per academic address (409 `edu_limit_reached`). Missing, used, or
+         *     expired tokens answer 400, naming `token`.
+         */
+        post: operations["completeEduVerification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/email-change/confirm": {
         parameters: {
             query?: never;
@@ -1223,6 +1247,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * De-identified daily product statistics
+         * @description Returns the last `days` (default 30, 1-90) UTC days of aggregate counts computed on the
+         *     server from database state (`product_daily_stats`). Every cell with fewer than 5
+         *     organizations is suppressed (`count: null`). Diaries are never read.
+         */
+        get: operations["operatorProductStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/users/search": {
         parameters: {
             query?: never;
@@ -1515,6 +1561,57 @@ export interface paths {
         get: operations["getOrgAudit"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/audit/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export the audit log of an organization as JSON Lines
+         * @description Streams every record of the organization's audit log up to the moment the export
+         *     begins, in chronological order, as newline-delimited JSON (`application/x-ndjson`)
+         *     in bounded memory. The export itself is recorded in `audit_log` (`org_audit_exported`).
+         *     Requires the `can_export_audit_log` plan capability (`403 plan_limit` otherwise).
+         *     Organization audit logs are never pruned on any tier.
+         */
+        get: operations["exportOrgAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/edu-verification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request academic EDU verification
+         * @description Sends a single-use verification link (`StatutoryOrSecurity` class, exempt from the
+         *     workspace mail quota) to an academic email address so a FREE shared organization can
+         *     self-verify for the EDU plan. Requires the requester's own account email to be verified
+         *     (403 `email_unverified` otherwise). Refuses non-academic domains (400, naming
+         *     `email`), organizations that are not FREE shared organizations (409 `edu_not_eligible`),
+         *     and requests exceeding the active EDU organization cap per verified user or per academic
+         *     address (409 `edu_limit_reached`). The raw academic address is never persisted on EDU
+         *     verification tables: only a keyed HMAC-SHA256 digest is stored.
+         */
+        post: operations["requestEduVerification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9878,7 +9975,7 @@ export interface components {
          * @description What a record of the audit log says was done.
          * @enum {string}
          */
-        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated";
+        AuditAction: "self_added_to_container" | "added_to_container" | "org_admin_joined" | "org_admin_left" | "org_admin_revoked" | "org_admin_granted" | "org_admin_removed" | "org_member_removed" | "workspace_created" | "workspace_renamed" | "workspace_deleted" | "workspace_restored" | "public_links_disabled" | "public_links_enabled" | "oidc_provider_configured" | "oidc_provider_removed" | "sso_required" | "sso_released" | "oidc_provider_pending_saved" | "oidc_provider_pending_applied" | "oidc_provider_pending_discarded" | "password_reset_link_made" | "password_set_by_operator" | "oidc_former_provider_kept" | "oidc_former_provider_ended" | "oidc_former_provider_lapsed" | "oidc_identity_bound" | "oidc_identity_carried_over" | "email_verified_by_operator" | "container_copied_out" | "copy_out_disabled" | "copy_out_enabled" | "api_tokens_enabled" | "api_tokens_disabled" | "api_token_revoked" | "org_ai_updated" | "org_geo_updated" | "org_audit_exported" | "edu_verified" | "form_badge_hidden" | "form_badge_shown";
         /** @description A user as a record of the audit log names them. */
         AuditPerson: {
             /** @description The name the user shows; empty for none. */
@@ -10616,7 +10713,7 @@ export interface components {
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
          */
-        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks";
+        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log";
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -11158,6 +11255,8 @@ export interface components {
             featureFlags: {
                 [key: string]: string;
             };
+            /** @description Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`). */
+            formBadgeUrl: string;
             /**
              * Format: int64
              * @description The largest upload the server accepts, in bytes; always more than zero (100 MiB
@@ -11326,6 +11425,11 @@ export interface components {
              * @description Last modification time in milliseconds since the Unix epoch.
              */
             updatedAt: number;
+        };
+        /** @description Request body for `POST /api/v1/edu-verification/complete`. */
+        CompleteEduVerification: {
+            /** @description The one-time secret token from the verification email link fragment. */
+            token: string;
         };
         CompleteEmailVerification: {
             /**
@@ -12115,6 +12219,10 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementGrantOverrides: {
+            /** @description Whether its administrators may export the organization audit log. */
+            canExportAuditLog?: boolean | null;
+            /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
+            canHideFormBadge?: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso?: boolean | null;
             /**
@@ -12175,6 +12283,10 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementOverrides: {
+            /** @description Whether its administrators may export the organization audit log. */
+            canExportAuditLog: boolean | null;
+            /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
+            canHideFormBadge: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean | null;
             /**
@@ -12215,6 +12327,10 @@ export interface components {
         };
         /** @description Resolved entitlements as the API writes them: a number, or `null` for no limit. */
         EntitlementsView: {
+            /** @description Whether its administrators may export the organization audit log. */
+            canExportAuditLog: boolean;
+            /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
+            canHideFormBadge: boolean;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean;
             /**
@@ -14574,6 +14690,21 @@ export interface components {
             /** @description New terms of service version tag (max 64 chars; empty clears it). */
             termsVersion?: string;
         };
+        /** @description Response of `GET /api/v1/operator/stats`. */
+        OperatorProductStats: {
+            /**
+             * Format: int32
+             * @description Number of UTC calendar days covered.
+             */
+            days: number;
+            /** @description Aggregate rows, ordered newest day first then by metric and bucket. */
+            rows: components["schemas"]["ProductDailyStat"][];
+            /**
+             * Format: int32
+             * @description Minimum count required per cell before a number is shown (always 5).
+             */
+            suppressionThreshold: number;
+        };
         /** @description Request carrying a mandatory operator reason (1-500 chars after trimming). */
         OperatorReasonRequest: {
             /** @description Mandatory operator reason recorded in `operator_audit_log` (1-500 chars). */
@@ -14799,6 +14930,14 @@ export interface components {
          *     (`GET /api/v1/org/{orgId}/usage`).
          */
         OrgUsage: {
+            /** @description Whether this organization is eligible to start EDU self-service verification. */
+            canRequestEdu: boolean;
+            /**
+             * Format: int64
+             * @description When this organization completed EDU verification, in milliseconds since the Unix
+             *     epoch; `null` if it has not.
+             */
+            eduVerifiedAt?: number | null;
             /**
              * @description Whether this server bounds organizations by their plans; when not, every
              *     entitlement is without limit but the server's own.
@@ -14815,6 +14954,8 @@ export interface components {
             resetsAt: number;
             /** @description The organization's tier. */
             tier: components["schemas"]["Tier"];
+            /** @description What every tier grants (from `entitlement_tiers`, within server ceilings). */
+            tiers: components["schemas"]["TierEntitlements"][];
             /** @description What it used. */
             usage: components["schemas"]["UsageMeters"];
         };
@@ -14860,11 +15001,18 @@ export interface components {
              *     into another organization or into their personal space.
              */
             allowCopyOut: boolean;
+            /** @description Whether the organization's plan currently grants `can_hide_form_badge`. */
+            canHideFormBadge: boolean;
             /**
              * @description The workspace somebody who joins the organization gets into. It cannot be
              *     deleted.
              */
             defaultWorkspaceId: string;
+            /**
+             * @description Whether the organization hides the "Powered by fvoci" badge on its public forms.
+             *     Effective only while `can_hide_form_badge` is granted by the organization's plan.
+             */
+            hideFormBadge: boolean;
             /** @description The organization's identifier. */
             id: string;
             /** @description The organization's name; empty if it was given none. */
@@ -14892,6 +15040,11 @@ export interface components {
             allowApiTokens?: boolean | null;
             /** @description Whether members may copy containers out to external organizations or personal spaces. */
             allowCopyOut?: boolean | null;
+            /**
+             * @description Whether to hide the "Powered by fvoci" badge on public intake forms. Turning it
+             *     on requires `can_hide_form_badge`; turning it off is always allowed.
+             */
+            hideFormBadge?: boolean | null;
             /** @description The new name, at most `MAX_NAME_CHARS` characters; may be empty. */
             name?: string | null;
             /** @description Whether boards may be read by a public link. */
@@ -15445,6 +15598,35 @@ export interface components {
             type: string;
         };
         /**
+         * @description One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count
+         *     (`null` when fewer than 5 organizations fall in the cell).
+         */
+        ProductDailyStat: {
+            /** @description Which closed bucket within `metric`. */
+            bucket: components["schemas"]["ProductStatBucket"];
+            /**
+             * Format: int64
+             * @description Count of organizations when at least 5; `null` when suppressed (`< 5`).
+             */
+            count: number | null;
+            /** @description UTC calendar day (`YYYY-MM-DD`). */
+            day: string;
+            /** @description Which aggregate metric this row measures. */
+            metric: components["schemas"]["ProductStatMetric"];
+        };
+        /**
+         * @description Closed set of buckets for `ProductStatMetric`.
+         * @enum {string}
+         */
+        ProductStatBucket: "free" | "edu" | "team" | "enterprise" | "0_25" | "25_50" | "50_75" | "75_90" | "90_100" | "over_100" | "all";
+        /**
+         * @description Closed set of de-identified daily product metrics.
+         *
+         *     Wave 25A extends this single enum to add WebDAV daily active organizations.
+         * @enum {string}
+         */
+        ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "edu_conversions";
+        /**
          * @description Chip color shown for a `PropertyOption`.
          * @enum {string}
          */
@@ -15482,6 +15664,11 @@ export interface components {
             description: string;
             /** @description The fields, in order: of each, only what fills it in. */
             fields: components["schemas"]["PublicFormField"][];
+            /**
+             * @description Whether to display the "Powered by fvoci" badge, resolved on the server as
+             *     `!(can_hide_form_badge && org.hide_form_badge)`. Never exposes the tier.
+             */
+            showBadge: boolean;
             /** @description The label of the button that sends it; empty, the client's own. */
             submitLabel: string;
             /** @description What is shown once it was sent; empty, the client's own. */
@@ -15771,6 +15958,13 @@ export interface components {
          * @enum {string}
          */
         RelayProvider: "oci" | "cloudflare" | "relay";
+        /** @description Request body for `POST /api/v1/org/{orgId}/edu-verification`. */
+        RequestEduVerification: {
+            /** @description The academic email address to send the one-time verification link to. */
+            email: string;
+            /** @description Optional BCP 47 language tag for the verification email (e.g. `en`, `ko`). */
+            language?: string;
+        };
         RequestEmailChange: {
             /** @description The address the account is to have. White space around it is dropped. */
             email: string;
@@ -16294,6 +16488,13 @@ export interface components {
          * @enum {string}
          */
         Tier: "free" | "edu" | "team" | "enterprise";
+        /** @description One tier row from `entitlement_tiers`, within the server's ceilings. */
+        TierEntitlements: {
+            /** @description What this tier grants, within the server's ceilings. */
+            entitlements: components["schemas"]["EntitlementsView"];
+            /** @description The tier. */
+            tier: components["schemas"]["Tier"];
+        };
         /** @description One personal time tracking entry. */
         TimeEntry: {
             /**
@@ -19046,6 +19247,37 @@ export interface operations {
             };
         };
     };
+    completeEduVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompleteEduVerification"];
+            };
+        };
+        responses: {
+            /** @description Organization upgraded to EDU. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     confirmEmailChange: {
         parameters: {
             query?: never;
@@ -20307,6 +20539,38 @@ export interface operations {
             };
         };
     };
+    operatorProductStats: {
+        parameters: {
+            query?: {
+                /** @description Trailing UTC calendar days to return (1-90, default 30). */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description De-identified daily product statistics. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperatorProductStats"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     operatorSearchUsers: {
         parameters: {
             query?: never;
@@ -20790,6 +21054,72 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["AuditRecord"][];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportOrgAudit: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The organization audit log as JSON Lines. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    requestEduVerification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestEduVerification"];
+            };
+        };
+        responses: {
+            /** @description Verification mail queued. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

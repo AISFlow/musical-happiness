@@ -168,6 +168,7 @@ impl Store {
             if count.transpose()?.unwrap_or(0) >= limit {
                 return Ok(EndpointMade::TooMany);
             }
+            crate::entitlements::room_for_webhook(scope).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_endpoints (id, org_id, workspace_id, url, description, \

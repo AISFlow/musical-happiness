@@ -100,3 +100,83 @@ pub(crate) async fn room_for_tokens(
     }
     Ok(())
 }
+
+/// Lets a webhook endpoint be created only while the scope's organization plan allows one
+/// more. Holds `OrgPlan` (after `Organization`) so concurrent creations serialize.
+///
+/// # Errors
+///
+/// Returns [`StoreError::OverPlan`] ([`Capability::MaxOrgWebhooks`]) at the plan limit.
+pub(crate) async fn room_for_webhook(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(());
+    }
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    let bound = |plan: OrgPlan| plan.resolve(mode).max_org_webhooks;
+    if bound(read_plan(scope, &org_id, PlanRead::Read).await?) == Limit::Unlimited {
+        return Ok(());
+    }
+    let most = bound(read_plan(scope, &org_id, PlanRead::Held).await?);
+    let mut sql = scope.sql("SELECT COUNT(*) FROM webhook_endpoints WHERE org_id = ");
+    sql.bind(Id(&org_id));
+    let live: i64 = scope.first(sql).await?.unwrap_or(0);
+    if most.admits(counted(live)?.saturating_add(1)) {
+        Ok(())
+    } else {
+        Err(OverPlan::Limit(Capability::MaxOrgWebhooks).into())
+    }
+}
+
+/// Whether the scope's organization currently has `can_hide_form_badge`.
+pub(crate) async fn can_hide_form_badge(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+) -> Result<bool, StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(true);
+    }
+    Ok(read_plan(scope, org_id, PlanRead::Read)
+        .await?
+        .resolve(mode)
+        .can_hide_form_badge)
+}
+
+/// Requires `can_hide_form_badge` on the scope's organization, holding `OrgPlan` against
+/// concurrent plan changes.
+pub(crate) async fn require_hide_form_badge(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(());
+    }
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    if read_plan(scope, &org_id, PlanRead::Held)
+        .await?
+        .resolve(mode)
+        .can_hide_form_badge
+    {
+        Ok(())
+    } else {
+        Err(OverPlan::Limit(Capability::CanHideFormBadge).into())
+    }
+}
+
+/// Requires `can_export_audit_log` on the scope's organization, holding `OrgPlan` against
+/// concurrent plan changes.
+pub(crate) async fn require_audit_export(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(());
+    }
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    if read_plan(scope, &org_id, PlanRead::Held)
+        .await?
+        .resolve(mode)
+        .can_export_audit_log
+    {
+        Ok(())
+    } else {
+        Err(OverPlan::Limit(Capability::CanExportAuditLog).into())
+    }
+}

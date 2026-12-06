@@ -317,7 +317,7 @@ pub(crate) const LAYERS: &[Layer] = &[
     },
     Layer {
         name: "model",
-        owns: &["fvoci_model"],
+        owns: &["fvoci_model", "idna"],
         may_use: &[],
         handles: &[],
         unlayered: None,

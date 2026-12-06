@@ -294,6 +294,7 @@ pub(super) async fn exercise(
     case.client.token = confirmed.session_cookie().expect("rotated session cookie");
     operator_compliance(case, server).await;
     super::mail_events::operator(case).await;
+    edu_verification(case, server, smtp).await;
     let changed = case
         .run(
             "changePassword",
@@ -345,7 +346,7 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
     let org = case.org.clone();
     let reason = json!({"reason": "parity compliance check"});
 
-    let cases: [OperatorCase<'_>; 13] = [
+    let cases: [OperatorCase<'_>; 14] = [
         ("operatorOverview", vec![], json!({})),
         (
             "operatorUpdatePolicies",
@@ -387,6 +388,7 @@ async fn operator_compliance(case: &mut Case, server: &TestServer) {
             vec![("orgId", org.as_str())],
             json!({"tier": "free", "alphaEarlyAdopter": false, "reason": "parity plan"}),
         ),
+        ("operatorProductStats", vec![], json!({})),
         (
             "operatorReleaseOrgSso",
             vec![("orgId", org.as_str())],
@@ -660,6 +662,7 @@ async fn organization(case: &mut Case) {
     assert_eq!(restored.get("deletedAt"), None, "workspace is restored");
     case.present("getOrgWorkspaces", &[], &workspace).await;
     case.present("getOrgAudit", &[], &workspace).await;
+    case.present("exportOrgAudit", &[], &workspace).await;
     case.present("getOrgUsage", &[], "\"tier\":\"free\"").await;
 }
 
@@ -888,6 +891,26 @@ async fn address(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) -> Back 
             .to_owned(),
         email: before,
     }
+}
+
+/// The founder self-verifies their FREE organization for EDU via an academic address.
+async fn edu_verification(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
+    let academic = format!("{}-edu@snu.ac.kr", case.label);
+    case.run("requestEduVerification", &[], json!({"email": academic}))
+        .await
+        .check_no_content();
+    let letter = mail_to(case, smtp, &academic, "/confirm-email?edu=1#").await;
+    let link = letter
+        .lines()
+        .find(|line| line.starts_with("http") && line.contains("/confirm-email?edu=1#"))
+        .expect("EDU verification mail has its link");
+    let token = link.split_once('#').expect("a fragment").1.trim();
+    let completed = server
+        .anonymous()
+        .post("/edu-verification/complete", &json!({"token": token}))
+        .await;
+    completed.check_no_content();
+    case.record("completeEduVerification", &completed);
 }
 
 /// The decoded mail to `recipient` that holds `containing`, which must name nothing of

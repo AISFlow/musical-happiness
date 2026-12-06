@@ -7,11 +7,11 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::bail;
-use fvoci_model::EntitlementMode;
+use fvoci_model::{EduDomainRules, EntitlementMode};
 
 use super::{
-    ClientLog, Configuration, LegalLinks, ORG_CREATION_FIRST_USER_ONLY, ORG_CREATION_OPEN,
-    TrustedProxies,
+    ClientLog, Configuration, EduAndBadge, FormBadgeUrl, LegalLinks, ORG_CREATION_FIRST_USER_ONLY,
+    ORG_CREATION_OPEN, TrustedProxies,
 };
 use crate::auth::token::{Origins, origin_of};
 
@@ -96,6 +96,7 @@ pub struct Settings {
     largest_file: NonZeroU64,
     largest_import: NonZeroU64,
     legal: LegalLinks,
+    edu: EduAndBadge,
     websocket_ping: Option<Duration>,
 }
 
@@ -110,6 +111,7 @@ pub(super) struct Read {
     pub(super) largest_file: NonZeroU64,
     pub(super) largest_import: NonZeroU64,
     pub(super) legal: LegalLinks,
+    pub(super) edu: EduAndBadge,
 }
 
 impl Settings {
@@ -129,6 +131,7 @@ impl Settings {
             largest_file: read.largest_file,
             largest_import: read.largest_import,
             legal: read.legal,
+            edu: read.edu,
             websocket_ping,
         }
     }
@@ -198,6 +201,24 @@ impl Settings {
     #[must_use]
     pub fn legal(&self) -> &LegalLinks {
         &self.legal
+    }
+
+    /// Academic domain qualification rules (`edu_domains_allow` / `edu_domains_deny`).
+    #[must_use]
+    pub fn edu_domains(&self) -> &EduDomainRules {
+        &self.edu.domains
+    }
+
+    /// Maximum active EDU organizations per verified user or academic address (`edu_orgs_per_user`).
+    #[must_use]
+    pub fn edu_orgs_per_user(&self) -> u32 {
+        self.edu.edu_orgs_per_user
+    }
+
+    /// Plain `https://` target of the "Powered by fvoci" link on public intake forms (`form_badge_url`).
+    #[must_use]
+    pub fn form_badge_url(&self) -> &FormBadgeUrl {
+        &self.edu.form_badge_url
     }
 
     /// How often the websockets are pinged (`websocket_ping_seconds`); `None` where they

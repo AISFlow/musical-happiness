@@ -45,4 +45,6 @@ pub struct ClientConfig {
     /// edited (`allow_hwp_viewer`, on unless the server is configured otherwise). Off, a
     /// client offers them as downloads only.
     pub allow_hwp_viewer: bool,
+    /// Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`).
+    pub form_badge_url: String,
 }

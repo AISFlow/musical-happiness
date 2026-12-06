@@ -237,6 +237,7 @@ async fn whoever_holds_the_address_reads_what_the_form_asks_and_nothing_else() {
             "consentText",
             "description",
             "fields",
+            "showBadge",
             "submitLabel",
             "thankYouMessage",
             "title",

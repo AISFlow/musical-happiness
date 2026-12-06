@@ -40,6 +40,10 @@ export const AUDIT_ACTIONS = [
   'api_token_revoked',
   'org_ai_updated',
   'org_geo_updated',
+  'org_audit_exported',
+  'edu_verified',
+  'form_badge_hidden',
+  'form_badge_shown',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

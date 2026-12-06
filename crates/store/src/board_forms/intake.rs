@@ -2,7 +2,7 @@
 //! in one transaction with the organization's policy and the board held, with what it
 //! was sent agreeing to.
 
-use fvoci_model::{Block, BoardForm, Card, FormSubmission};
+use fvoci_model::{Block, BoardForm, Card, FormSubmission, OrgActivitySurface};
 use serde_json::Value;
 use subtle::ConstantTimeEq as _;
 
@@ -169,6 +169,13 @@ impl Store {
                 FormCount::Taken { alert } => alert,
                 FormCount::OverQuota => return Err(OverPlan::FormQuota.into()),
             };
+            crate::product_stats::record_activity_in_tx(
+                scope,
+                &org_id,
+                OrgActivitySurface::Forms,
+                at,
+            )
+            .await?;
             let alerted = if alert {
                 let alert = FormAlert {
                     org_id: &org_id,
