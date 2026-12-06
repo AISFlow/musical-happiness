@@ -3,16 +3,15 @@
 
 use std::num::NonZeroU64;
 
-use fvoci_model::{RefusalReason, Refusals, UploadPurpose};
+use fvoci_model::{CleanFilename, RefusalReason, Refusals, UploadPurpose};
 
-use super::MAX_UPLOAD_NAME_CHARS;
-use crate::app::file_name::{UnfitName, check_file_name};
+use super::MAX_UPLOAD_CONTENT_TYPE_CHARS;
 use crate::error::{AppError, Reason};
 
 /// A session to open: the file the client is about to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileToUpload {
-    /// The name of the file.
+    /// The name of the file as the client sent it.
     pub name: String,
     /// Its size in bytes.
     pub size: i64,
@@ -21,29 +20,24 @@ pub struct FileToUpload {
 }
 
 impl FileToUpload {
-    /// Checks what a request says of the file it is going to send, all of it.
+    /// Checks what a request says of the file it is going to send, all of it, and returns
+    /// the name of the file.
     ///
     /// # Errors
     ///
     /// Returns every member that is refused: a name that is none of a file
-    /// ([`check_file_name`]), a content type that is too long, a size below zero.
-    pub(super) fn check(&self) -> Result<(), Refusals> {
+    /// ([`CleanFilename::parse`]), a content type that is too long, a size below zero.
+    pub(super) fn check(&self) -> Result<CleanFilename, Refusals> {
         // Every member that is refused, not the first alone.
         let mut refused = Refusals::new();
-        if let Err(unfit) = check_file_name(&self.name) {
-            let reason = match unfit {
-                UnfitName::TooLong => RefusalReason::TooLong,
-                UnfitName::Nul | UnfitName::ControlOrBidi => RefusalReason::InvalidCharacters,
-                UnfitName::NoFile => RefusalReason::Required,
-                UnfitName::Dots => RefusalReason::InvalidFormat,
-            };
-            refused.refuse("name", reason, format!("the name {unfit}"));
-        }
-        if self.content_type.chars().count() > MAX_UPLOAD_NAME_CHARS {
+        let name = CleanFilename::parse(&self.name).inspect_err(|unfit| {
+            refused.refuse("name", unfit.reason(), format!("the name {unfit}"));
+        });
+        if self.content_type.chars().count() > MAX_UPLOAD_CONTENT_TYPE_CHARS {
             refused.refuse(
                 "contentType",
                 RefusalReason::TooLong,
-                format!("the content type is at most {MAX_UPLOAD_NAME_CHARS} characters"),
+                format!("the content type is at most {MAX_UPLOAD_CONTENT_TYPE_CHARS} characters"),
             );
         }
         if self.size < 0 {
@@ -53,7 +47,11 @@ impl FileToUpload {
                 "the size is 0 or more bytes",
             );
         }
-        refused.into_result()
+        match name {
+            Ok(name) => refused.into_result().map(|()| name),
+            // Its refusal is among the others.
+            Err(_) => Err(refused),
+        }
     }
 }
 

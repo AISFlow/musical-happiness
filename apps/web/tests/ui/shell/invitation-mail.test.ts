@@ -88,7 +88,6 @@ it.each([
     new BackendError(429, { reason: 'invitation_mail_limit', retryAfter: 3540 }),
     'try again in 59 min',
   ],
-  [new BackendError(503, { reason: 'mail_queue_full' }), 'Too much mail is waiting'],
 ])('says why a whole request was refused: %s', async (refusal, said) => {
   const send = vi.fn(() => Promise.reject(refusal));
   render(InviteEmail, {

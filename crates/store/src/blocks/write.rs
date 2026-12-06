@@ -8,7 +8,7 @@ use super::{
     insert_block_inner, notification_noting,
 };
 use crate::db::Time;
-use crate::webhook_outbox::Posting;
+use crate::webhook_outbox::{self, Posting};
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
 /// repeats, its next card is stored on the board too, by another way than `rooms`, which
@@ -179,6 +179,7 @@ pub(crate) async fn store_blocks(
     let now = scope.now_millis();
     let mut named = Vec::new();
     let mut rooms = CardRooms::default();
+    let holding = webhook_outbox::hold_changes(scope);
     for index in parents_first(blocks) {
         let block = &mut blocks[index];
         named.extend(
@@ -198,6 +199,7 @@ pub(crate) async fn store_blocks(
             .await?,
         );
     }
+    webhook_outbox::note_held_changes(scope, holding).await?;
     // A card added after others of the write may have numbered them anew.
     card_room::refresh_renumbered(scope, blocks).await?;
     card_values::check_named_cards(scope, &named).await

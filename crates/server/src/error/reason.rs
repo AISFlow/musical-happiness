@@ -117,6 +117,8 @@ reasons! {
     ArchiveTooLarge => "archive_too_large", "Archive too large";
     /// An entry of the archive unpacks to more than an entry of its kind may.
     ArchiveEntryTooLarge => "archive_entry_too_large", "Archive entry too large";
+    /// Two entries of the archive are one path once their names are composed (NFC).
+    ArchiveEntriesCollide => "archive_entries_collide", "Archive entries share a path";
     /// The uploaded document is password-encrypted, DRM-protected, or distribution-locked.
     DocumentEncrypted => "document_encrypted", "Document is encrypted";
     /// The uploaded file is not a supported `.hwp`, `.hwpx`, or `.docx` document.
@@ -287,8 +289,6 @@ reasons! {
     TooManyRecipients => "too_many_recipients", "Too many recipients";
     /// The workspace queued as many invitation messages within the hour as it may.
     InvitationMailLimit => "invitation_mail_limit", "Hourly invitation mail limit reached";
-    /// The server holds as many invitation messages waiting to be sent as it may.
-    MailQueueFull => "mail_queue_full", "Mail queue full";
     /// The search server the server is configured with cannot hold its index: bodies
     /// are not searched (nor, on the administration socket, made again where there is no
     /// search server).

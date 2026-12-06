@@ -71,6 +71,25 @@ impl SecretKey {
             .expect("an HMAC-SHA256 tag is 32 bytes")
     }
 
+    /// The key of its own for `purpose` ([`SecretKey::derive`]), as a key to seal with.
+    #[must_use]
+    pub fn derived(&self, purpose: &str) -> Self {
+        Self(self.derive(purpose))
+    }
+
+    /// A key of random bytes, which nobody else has: what this process alone seals and
+    /// opens, for a server that is given no key.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the operating system supplies no random bytes.
+    #[must_use]
+    pub fn random() -> Self {
+        let mut key = [0_u8; KEY_BYTES];
+        getrandom::fill(&mut key).expect("the operating system supplies random bytes");
+        Self(key)
+    }
+
     fn cipher(&self) -> LessSafeKey {
         LessSafeKey::new(
             UnboundKey::new(&AES_256_GCM, &self.0).expect("a key of 32 bytes is an AES-256 key"),

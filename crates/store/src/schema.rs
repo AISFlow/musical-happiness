@@ -51,6 +51,7 @@ pub(crate) const GLOBAL_TABLES: &[&str] = &[
     "email_reverts",
     "instance",
     "mail_events",
+    "mail_outbox",
     "mail_soft_bounces",
     "mail_suppressions",
     "operator_audit_log",

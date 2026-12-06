@@ -14,7 +14,21 @@ use crate::containers::inherited_members_source;
 use crate::db::{Id, OptTime, Row, Scope, Sql, SqlFragment, Time};
 use crate::directory::org_kind;
 use crate::error::StoreError;
+use crate::mail_outbox::{self, NewMail};
 use crate::notification_outbox::keep_newest;
+
+/// The titles and live recipient settings a reminder's message uses when it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DueReminderTitles {
+    /// The card's.
+    pub card: String,
+    /// Its board's.
+    pub board: String,
+    /// Recipient's current time-zone setting (`"auto"` or an IANA zone name).
+    pub user_time_zone: String,
+    /// Recipient's current language setting (`"auto"` or a BCP 47 tag).
+    pub user_language: String,
+}
 
 /// Candidate incomplete assigned card inspected by background `D-1` / due-day reminder sweeps.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -393,8 +407,9 @@ impl Store {
     /// Atomically verifies `candidate` is still an active, incomplete, readable board card
     /// with the same due date, records `(org_id, user_id, block_id, local_due_date,
     /// reminder_kind)` in `due_reminder_sent`, and inserts one in-app notification
-    /// (`due_soon` for `D-1`, `due_today` for due day). Returns `false` if already sent,
-    /// if the user disabled `notify_due`, or if eligibility changed concurrently.
+    /// (`due_soon` for `D-1`, `due_today` for due day), and queues `mail`, the reminder's
+    /// message, if one is given. Returns `false` if already sent, if the user disabled
+    /// `notify_due`, or if eligibility changed concurrently: nothing is written then.
     ///
     /// # Errors
     ///
@@ -406,6 +421,7 @@ impl Store {
         reminder_kind: DueReminderKind,
         now: i64,
         most_of_a_person: i64,
+        mail: Option<NewMail<'_>>,
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
             let mut pref_sql = scope.sql("SELECT notify_due FROM user_settings WHERE user_id = ");
@@ -416,7 +432,10 @@ impl Store {
                 return Ok(false);
             }
 
-            if !card_still_eligible(scope, candidate, ReminderWay::InApp).await? {
+            if card_still_eligible(scope, candidate, ReminderWay::InApp)
+                .await?
+                .is_none()
+            {
                 return Ok(false);
             }
 
@@ -457,27 +476,56 @@ impl Store {
                 .push(", 1, '[]', '[]', NULL)");
             scope.execute(insert).await?;
             keep_newest(scope, &candidate.user_id, most_of_a_person).await?;
+            if let Some(mail) = mail {
+                mail_outbox::insert_mail(scope, &mail).await?;
+            }
             Ok(true)
         })
         .await
     }
 
-    /// Re-verifies, before each attempt to mail the reminder of `candidate` (its first
-    /// too, which may have waited for its turn), that it may still be mailed: the card is
-    /// still an incomplete, assigned, readable board card with the same due point, of a
-    /// shared organization and workspace that are no system's, and its assignee still
-    /// has the address the reminder is written to and has not turned due-date
-    /// reminders off (`notifyDue`).
+    /// The titles of the card and of the board of the reminder of `candidate`, as
+    /// they are now, if it may still be mailed: the card is still an incomplete,
+    /// assigned, readable board card with the same due point, of a shared organization
+    /// and workspace that are no system's, and its assignee still has the address the
+    /// reminder goes to and has not turned due-date reminders off (`notifyDue`). Read
+    /// before each attempt, as the message is written.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn is_due_reminder_mail_still_eligible(
+    pub async fn due_reminder_mail_titles(
         &self,
         candidate: &DueSoonCardCandidate,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<DueReminderTitles>, StoreError> {
         self.with_conn(async |scope| card_still_eligible(scope, candidate, ReminderWay::Mail).await)
             .await
+    }
+
+    /// Whether `(org_id, user_id, block_id, due_date, kind)` is already recorded in
+    /// `due_reminder_sent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn is_due_reminder_sent(
+        &self,
+        org_id: &str,
+        user_id: &str,
+        block_id: &str,
+        due_date: &str,
+        kind: DueReminderKind,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT 1 FROM due_reminder_sent WHERE org_id = ");
+            sql.bind(Id(org_id))
+                .push_bind(" AND user_id = ", Id(user_id))
+                .push_bind(" AND block_id = ", Id(block_id))
+                .push_bind(" AND due_date = ", due_date)
+                .push_bind(" AND kind = ", kind.as_str());
+            scope.exists(sql).await
+        })
+        .await
     }
 
     /// Claims one deduplication slot in `due_reminder_sent` for an arbitrary entity
@@ -587,10 +635,11 @@ async fn card_still_eligible(
     scope: &mut Scope<'_>,
     candidate: &DueSoonCardCandidate,
     way: ReminderWay,
-) -> Result<bool, StoreError> {
+) -> Result<Option<DueReminderTitles>, StoreError> {
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
-        "SELECT 1 FROM blocks AS b \
+        "SELECT b.title, c.title, COALESCE(us.time_zone, 'auto'), \
+         COALESCE(us.language, 'auto') FROM blocks AS b \
          JOIN card_assignees AS ca \
            ON ca.card_id = b.id AND ca.container_id = b.container_id \
          JOIN containers AS c ON c.id = b.container_id \
@@ -635,7 +684,16 @@ async fn card_still_eligible(
             .push_bind(" AND u.email = ", &candidate.user_email);
     }
     push_board_read_filter(&mut sql, scope, None, &inherited);
-    scope.exists(sql).await
+    sql.push(" LIMIT 1");
+    match scope.fetch_optional(sql).await? {
+        Some(row) => Ok(Some(DueReminderTitles {
+            card: row.text(0)?,
+            board: row.text(1)?,
+            user_time_zone: row.text(2)?,
+            user_language: row.text(3)?,
+        })),
+        None => Ok(None),
+    }
 }
 
 /// Appends the container-readability predicate for board `c`, assignee `ca`, and

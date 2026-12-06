@@ -73,17 +73,26 @@ async fn mail_smoke_one_invitation_leaves_through_the_way_of_the_environment() {
         finished,
         "{transport}: the message is neither sent nor given up within a minute"
     );
-    for class in ["permanent", "temporary"] {
+    for outcome in ["refused", "given_up"] {
         assert_eq!(
             sample(
                 &body,
-                "fvoci_mail_failed_total",
-                &[("class", class), ("kind", "invitation")]
+                "fvoci_mail_outcomes_total",
+                &[("kind", "invitation"), ("outcome", outcome)]
             ),
             Some(0.0),
-            "{transport}: nothing was given up ({class}); the log says the code"
+            "{transport}: nothing was {outcome}; the log says the code"
         );
     }
+    assert_eq!(
+        sample(
+            &body,
+            "fvoci_mail_outcomes_total",
+            &[("kind", "invitation"), ("outcome", "sent")]
+        ),
+        Some(1.0),
+        "{transport}: the invitation was sent; the log says the code"
+    );
     eprintln!("{transport}: the invitation left for the recipient");
     th.teardown().await;
 }

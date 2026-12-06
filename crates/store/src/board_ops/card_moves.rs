@@ -19,6 +19,7 @@ use crate::card_room;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
+use crate::webhook_outbox;
 use crate::{Store, containers};
 
 /// What [`Store::move_cards_in_view`] wrote, and the moved cards as they were before.
@@ -312,10 +313,12 @@ async fn update_moved_cards_group(
     };
     let telling = Telling::of(scope);
     let mut updated = Vec::with_capacity(card_ids.len());
+    let holding = webhook_outbox::hold_changes(scope);
     for card_id in card_ids {
         patch.read_at = request.read_at.get(card_id).copied();
         updated
             .push(patch_block(scope, card_id, &patch, user_id, BodyWrite::Whole, telling).await?);
     }
+    webhook_outbox::note_held_changes(scope, holding).await?;
     Ok(updated)
 }

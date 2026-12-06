@@ -153,10 +153,40 @@ async fn reading_a_form_by_its_address_is_logged_with_its_organization_and_not_i
     assert!(!log.contains(&token), "the token of the form is in no line");
 }
 
-/// Mailing a link is left to the background after the answer; the provider's 404
-/// closes the way of sending, at `ERROR`, in that work, whose line names the request.
+/// What a request leaves to the background after its answer goes on in the request's
+/// span (`App::spawn_background`): its lines name the request, as the request's own do
+/// (`request_log`). Mail is no such work: the drain of the outbox sends it, for whichever
+/// request queued it, or none; see the next test for how its lines lead to the request.
 #[tokio::test]
-async fn an_error_of_the_work_a_request_leaves_behind_names_the_request() {
+async fn the_work_a_request_leaves_behind_logs_in_its_span() {
+    let captured = Captured::default();
+    let _logging = captured.on_this_thread();
+    let ts = Setup::native().start().await;
+    let request = tracing::error_span!("request", request_id = %"the-request");
+    request.in_scope(|| {
+        ts.app.spawn_background(async {
+            tracing::warn!("left behind by its request");
+        });
+    });
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "the work ends"
+    );
+    ts.teardown().await;
+
+    let log = captured.text();
+    let left = log
+        .lines()
+        .find(|line| line.contains("left behind by its request"))
+        .unwrap_or_else(|| panic!("the work logs: {log}"));
+    assert!(left.contains("request_id=the-request"), "{left}");
+}
+
+/// An error of the mail a request queued names the message, and the line of its
+/// queuing, in the request's span, names the request and the message: the drain sends
+/// it in no request's span, and the one leads to the other.
+#[tokio::test]
+async fn an_error_of_the_mail_a_request_queued_leads_back_to_the_request() {
     let captured = Captured::default();
     let _logging = captured.on_this_thread();
     let fake = FakeProvider::start().await;
@@ -204,8 +234,113 @@ async fn an_error_of_the_work_a_request_leaves_behind_names_the_request() {
 
     let log = captured.text();
     let closed = closing(&log).unwrap_or_else(|| panic!("the way closes: {log}"));
+    let queued = log
+        .lines()
+        .find(|line| line.contains("mail queued"))
+        .unwrap_or_else(|| panic!("the mail is queued: {log}"));
     assert!(
-        closed.contains(&format!("request_id={request_id}")),
-        "{closed}"
+        queued.contains(&format!("request_id={request_id}")),
+        "{queued}"
     );
+    let (_, named) = queued
+        .split_once("mail_id=")
+        .unwrap_or_else(|| panic!("the line names the message: {queued}"));
+    let mail_id: String = named
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit() || *c == '-')
+        .collect();
+    assert!(closed.contains(&format!("mail_id={mail_id}")), "{closed}");
+    assert!(!closed.contains("request_id="), "{closed}");
+}
+
+/// A request for a reset link, for a confirmation link again or for the change of
+/// address mailed again leaves its work for after its answer, which HTTP releases once
+/// the request's span has closed: the work goes on in that span all the same, and the
+/// message it queues names the request.
+#[tokio::test]
+async fn the_mail_a_request_queues_after_its_answer_names_the_request() {
+    let captured = Captured::default();
+    let _logging = captured.on_this_thread();
+    let fake = FakeProvider::start().await;
+    let mut ts = Setup::native()
+        .mail(fake.settings(Provider::Cloudflare))
+        .configure(|config| {
+            fvoci_server::config::ORG_CREATION_OPEN.clone_into(&mut config.org_creation);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    // Registrations wait for their link from here on, as an operator turns it on.
+    ts.config.mail.email_verification = true;
+    let ts = ts.killed_and_started_again(async |_| {}).await;
+    ts.anonymous()
+        .post(
+            "/register",
+            &json!({
+                "username": "kim",
+                "email": "kim@example.test",
+                "password": "Pa$$word-1",
+                "organizationName": "kim works",
+                "language": "en",
+            }),
+        )
+        .await
+        .check_status(reqwest::StatusCode::ACCEPTED);
+    ts.client
+        .post(
+            "/users/me/email-change",
+            &json!({"email": "moved@example.test", "password": common::PASSWORD}),
+        )
+        .await
+        .check_no_content();
+    let anonymous = ts.anonymous();
+    let asked = [
+        (
+            &anonymous,
+            "/email-verification/request",
+            json!({"email": "kim@example.test", "language": "en"}),
+            "email_verification",
+        ),
+        (
+            &anonymous,
+            "/password-reset/request",
+            json!({"email": "user1@sample.com", "language": "en"}),
+            "password_reset",
+        ),
+        (
+            &ts.client,
+            "/users/me/email-change/resend",
+            json!({"language": "en"}),
+            "email_change",
+        ),
+    ];
+    let mut named = Vec::new();
+    for (client, path, body, kind) in asked {
+        let answer = client.post(path, &body).await;
+        answer.check_no_content();
+        let request_id = answer
+            .headers
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok())
+            .expect("the answer names its request")
+            .to_owned();
+        named.push((request_id, kind));
+    }
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "the work ends"
+    );
+    ts.teardown().await;
+    fake.stop();
+
+    let log = captured.text();
+    for (request_id, kind) in named {
+        assert!(
+            log.lines().any(|line| line.contains("mail queued")
+                && line.contains(&format!("kind=\"{kind}\""))
+                && line.contains(&format!("request_id={request_id}"))),
+            "the {kind} message queued after its answer names the request {request_id}: {log}"
+        );
+    }
 }

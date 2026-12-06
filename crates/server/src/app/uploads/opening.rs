@@ -2,7 +2,6 @@
 //! and the server hold back already, and the multipart upload of S3 it starts.
 
 use fvoci_model::{Upload, UploadPurpose, new_id};
-use unicode_normalization::UnicodeNormalization as _;
 
 use super::super::App;
 use super::{FileToUpload, MAX_OPEN_UPLOADS, UPLOAD_LIFETIME_MILLIS, file_to_upload};
@@ -16,7 +15,7 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns a bad request for an empty or too long name, a negative size or a content
+    /// Returns a bad request for a name that is none of a file, a negative size or a content
     /// type that is too long; a 413 with the reason `file_too_large` for a file larger than
     /// `max_file_bytes`; a 429 if the user has [`MAX_OPEN_UPLOADS`] sessions open, or the
     /// open sessions would hold back more bytes than the user's share (twice the largest
@@ -57,12 +56,11 @@ impl App {
         user_id: &str,
         purpose: UploadPurpose,
         target: &str,
-        mut new: FileToUpload,
+        new: FileToUpload,
     ) -> Result<Upload, AppError> {
-        // Normalize macOS NFD filenames before checking the 255-char ceiling so
-        // 100-syllable Korean names don't inflate past the limit or persist as NFD.
-        new.name = new.name.nfc().collect();
-        new.check()?;
+        // Composed before it is cut or stored: a name macOS sends decomposed (NFD) is
+        // kept as Windows and the web send it.
+        let name = new.check()?;
         let limit = match purpose {
             UploadPurpose::File => self.limits().largest_file,
             UploadPurpose::Import => self.limits().largest_import,
@@ -112,7 +110,7 @@ impl App {
             .multipart()
             .filter(|_| new.size > 0 && purpose == UploadPurpose::File);
         let path = match multipart {
-            Some(_) => self.new_file_place(target, &new.name).await?.path,
+            Some(_) => self.new_file_place(target, &name).await?.path,
             None => String::new(),
         };
         let (container_id, workspace_id) = match purpose {
@@ -125,7 +123,7 @@ impl App {
             purpose,
             container_id,
             workspace_id,
-            name: new.name,
+            name: name.into_string(),
             size: new.size,
             content_type: new.content_type,
             part_size,

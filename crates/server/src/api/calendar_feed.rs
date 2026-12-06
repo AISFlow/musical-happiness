@@ -4,18 +4,17 @@
 use axum::Extension;
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{RawPathParams, State};
-use axum::http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
-};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse;
-use fvoci_model::{CalendarFeedStatus, IssuedCalendarFeed};
+use fvoci_model::{CalendarFeedStatus, CleanFilename, IssuedCalendarFeed};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::auth::address_of;
 use super::contract::params::CalendarFeedToken;
 use super::contract::tag;
+use super::disposition::{Disposition, content_disposition};
 use super::{ApiResult, RequiredSession, created, json_response, no_content};
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -23,6 +22,9 @@ use crate::error::AppError;
 
 /// Media type of an RFC 5545 iCalendar response.
 const ICS_CONTENT_TYPE: &str = "text/calendar; charset=utf-8";
+
+/// The name a client that saves the feed saves it under.
+const FEED_FILE_NAME: &str = "fvoci.ics";
 
 /// Authenticated routes for managing the signed-in user's calendar feed token.
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -143,19 +145,16 @@ async fn handle_get_calendar_feed_ics(
         app.shared_reads().failed(address);
         return Err(AppError::not_found("calendar feed"));
     };
-    let response = (
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, HeaderValue::from_static(ICS_CONTENT_TYPE)),
-            (CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
-            (
-                CONTENT_DISPOSITION,
-                HeaderValue::from_static("inline; filename=\"fvoci.ics\""),
-            ),
-            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-        ],
-        ics,
-    )
-        .into_response();
-    Ok(response)
+    let name = CleanFilename::parse(FEED_FILE_NAME).map_err(|unfit| {
+        AppError::internal(format_args!("the feed's name {FEED_FILE_NAME:?} {unfit}"))
+    })?;
+    // Shown, not saved: a client subscribes to it.
+    let (disposition, shown_as) = content_disposition(Disposition::Inline, &name)?;
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static(ICS_CONTENT_TYPE)),
+        (CACHE_CONTROL, HeaderValue::from_static("private, no-store")),
+        (disposition, shown_as),
+        (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+    ];
+    Ok((StatusCode::OK, headers, ics).into_response())
 }

@@ -214,7 +214,7 @@ async fn make_attachment(
     client
         .post(
             &format!("/w/{workspace_id}/boards/{board_id}/cards/{card_id}/attachments"),
-            &json!({"fileId": file_id, "title": block.title}),
+            &json!({"fileId": file_id}),
         )
         .await
         .created_json()

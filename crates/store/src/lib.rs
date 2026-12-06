@@ -74,6 +74,7 @@ mod joinings;
 mod link_locks;
 mod linked_blocks;
 mod loose_objects;
+mod mail_outbox;
 mod mail_suppressions;
 mod members;
 mod memberships_everywhere;
@@ -202,6 +203,10 @@ pub use invitations::{
 };
 pub use invited_signups::InvitedConfirmation;
 pub use loose_objects::{LooseCounts, LooseObject, LooseState};
+pub use mail_outbox::{
+    ClaimedMail, LaneDepth, MailAttempt, MailClaim, MailDraft, MailPayload, MailRenewal, NewMail,
+    PrunedMail,
+};
 pub use mail_suppressions::operator::MAX_PAGE as MAIL_SUPPRESSIONS_MAX_PAGE;
 pub use mail_suppressions::{MailEventKind, MailEventTaken, NewMailEvent, SoftBouncePolicy};
 pub use notification_noting::AddedToContainerNotice;
@@ -229,10 +234,7 @@ pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused
 pub use pages::Written;
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
-pub use privacy_notices::{
-    CLAIM_ANSWERED_WITHIN, NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeOutcome,
-    NoticeRecipient,
-};
+pub use privacy_notices::{NOTICE_WINDOW_MOST, NoticeBatch, NoticeClaim, NoticeRecipient};
 pub use reactions::Reacted;
 #[cfg(feature = "test-util")]
 pub use revisions::HeldWrite;
@@ -241,7 +243,7 @@ pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
 pub use search_text::{NumberSearch, TextFound, TextSearch};
-pub use server_lock::ServerLock;
+pub use server_lock::{ServerFence, ServerLock};
 pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPut, SessionsEnded};
 pub use signups::{
     Confirmed, Proof, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS, Signup, SignupLookup,
@@ -249,7 +251,7 @@ pub use signups::{
 };
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
-pub use today::{DueSoonCardCandidate, TodayWindow};
+pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;

@@ -1,15 +1,21 @@
 //! Sending an existing invitation under the same permissions as making its link.
+//!
+//! A request queues one message a recipient in the outbox, in one transaction of its
+//! own: the request is the cause, and writes nothing else. A member link is mailed as
+//! it is, its secret sealed in the message's payload; a guest's link is made for the
+//! recipient by the sender at each attempt, and revoked unless the way took it.
 
-use fvoci_model::{Invitation, InvitationMail, WorkspaceRole};
+use fvoci_model::{Invitation, InvitationMail, MailKind, WorkspaceRole, new_id};
+use fvoci_store::{ClaimedMail, MailPayload, MailedTo, NewMail};
+use serde::{Deserialize, Serialize};
 
 use super::super::language::Language;
 use super::super::mail::{
-    Content, Delivered, InvitationRefusal, Invited, Letter, Organizations, Place, Queued,
+    Content, GuestLink, InvitationRefusal, Invited, Letter, Mailer, Place, Reservation, Written,
 };
 use super::{App, Inviting, name_shown};
 use crate::auth::{now_millis, secret::token_digest};
 use crate::error::{AppError, Reason};
-use fvoci_store::MailedTo;
 
 impl App {
     /// Queues individual messages carrying this workspace's existing invitation.
@@ -17,11 +23,9 @@ impl App {
     /// # Errors
     /// Returns 404 without mail or a usable link in this workspace, 403 when the
     /// sender cannot invite, 400 if any recipient is not a single email address or
-    /// there are more than `invitation_mail_recipients`, 429 when the workspace's or the
-    /// organization's hourly limit would be passed, and 503 when the invitation queue or,
-    /// among several organizations, the organization's share of it cannot hold them
-    /// all.
-    /// Any refusal queues none of the messages.
+    /// there are more than `invitation_mail_recipients`, and 429 when the workspace's or
+    /// the organization's hourly limit would be passed. Any refusal queues none of the
+    /// messages.
     pub async fn email_invitation(
         &self,
         workspace_id: &str,
@@ -31,8 +35,94 @@ impl App {
         if !self.config().mail_enabled() {
             return Err(AppError::not_found("route"));
         }
+        let recipients = self.parse_invitation_recipients(&request.recipients)?;
+        let invitation = self
+            .invitation_for_mail(workspace_id, sender, &token_digest(&request.token))
+            .await?;
         let limit = self.config().smtp.invitation_mail_recipients;
-        if !u32::try_from(request.recipients.len()).is_ok_and(|named| named <= limit) {
+        // Distinct recipients are no more than those named, which fit in the limit.
+        let count = u32::try_from(recipients.len()).unwrap_or(limit);
+        // The handle is the organization's the workspace is in: what it holds of the
+        // mail is counted under it, at its own limit.
+        let Some(org) = self.store().tenant().org_id() else {
+            return Err(AppError::internal(
+                "invitation mail outside an organization",
+            ));
+        };
+        let group_quota = self
+            .inner
+            .mail
+            .count_invitations(
+                workspace_id,
+                &org,
+                self.limits().invitation_mail_per_hour,
+                count,
+            )
+            .map_err(|refused| match refused {
+                InvitationRefusal::WorkspaceHourlyLimit(wait) => AppError::quota_reached(
+                    "the workspace sent its hourly invitation mail; try again later",
+                    Reason::InvitationMailLimit,
+                    wait,
+                ),
+                InvitationRefusal::OrgHourlyLimit(wait) => AppError::quota_reached(
+                    "the organization sent its hourly invitation mail; try again later",
+                    Reason::InvitationMailLimit,
+                    wait,
+                ),
+            })?;
+        request.recipients = recipients;
+        let admitted = self
+            .inner
+            .mail
+            .admit_invitation_addresses(&request.recipients);
+        let refund_quotas = || {
+            self.inner
+                .mail
+                .give_back_invitation_addresses(&request.recipients, &admitted);
+            self.inner
+                .mail
+                .give_back_invitations(workspace_id, &org, group_quota);
+        };
+        let messages = match self.invitation_messages(&invitation, sender, &request, &admitted) {
+            Ok(messages) => messages,
+            Err(error) => {
+                refund_quotas();
+                return Err(error);
+            }
+        };
+        let now = now_millis();
+        let mails: Vec<NewMail<'_>> = messages
+            .iter()
+            .map(|(id, recipient, payload)| NewMail {
+                id,
+                kind: MailKind::Invitation,
+                recipient,
+                user_id: None,
+                org_id: Some(&org),
+                payload,
+                now,
+            })
+            .collect();
+        if let Err(error) = self.store().queue_mail(&mails).await {
+            refund_quotas();
+            return Err(error.into());
+        }
+        // Only spawn pace-parity pass turns for throttled recipients once queuing commits.
+        for allowed in &admitted {
+            if allowed.is_none() {
+                self.spawn_background(self.inner.mail.pass(MailKind::Invitation));
+            }
+        }
+        if !mails.is_empty() {
+            self.wake_mail();
+        }
+        Ok(())
+    }
+
+    /// Validates, normalizes, and deduplicates the named invitation recipients.
+    fn parse_invitation_recipients(&self, raw: &[String]) -> Result<Vec<String>, AppError> {
+        let limit = self.config().smtp.invitation_mail_recipients;
+        if !u32::try_from(raw.len()).is_ok_and(|named| named <= limit) {
             return Err(AppError::bad_request(format!(
                 "at most {limit} recipients may be named at once"
             ))
@@ -41,7 +131,7 @@ impl App {
             .with_limit(u64::from(limit)));
         }
         let mut recipients = std::collections::BTreeSet::new();
-        for recipient in &request.recipients {
+        for recipient in raw {
             let normalized = recipient.trim().to_owned();
             if recipient.contains(['\r', '\n'])
                 || !fvoci_model::is_email_valid(&normalized)
@@ -58,94 +148,53 @@ impl App {
             return Err(AppError::bad_request("at least one recipient is required")
                 .with_field("recipients"));
         }
-        self.invitation_for_mail(workspace_id, sender, &request.token)
-            .await?;
-        // Distinct recipients are no more than those named, which fit in the limit.
-        let count = u32::try_from(recipients.len()).unwrap_or(limit);
-        // The handle is the organization's the workspace is in: what it holds of the
-        // mail is counted under it, at its own limit.
-        let Some(org) = self.store().tenant().org_id() else {
-            return Err(AppError::internal(
-                "invitation mail outside an organization",
-            ));
-        };
-        let organizations = self.organizations().await?;
-        let queued = self
-            .inner
-            .mail
-            .queue_invitations(
-                workspace_id,
-                &org,
-                self.limits().invitation_mail_per_hour,
-                organizations,
-                count,
-            )
-            .map_err(|refused| match refused {
-                InvitationRefusal::WorkspaceHourlyLimit(wait) => AppError::quota_reached(
-                    "the workspace sent its hourly invitation mail; try again later",
-                    Reason::InvitationMailLimit,
-                    wait,
-                ),
-                InvitationRefusal::OrgHourlyLimit(wait) => AppError::quota_reached(
-                    "the organization sent its hourly invitation mail; try again later",
-                    Reason::InvitationMailLimit,
-                    wait,
-                ),
-                InvitationRefusal::OrgShareFull => AppError::service_unavailable(
-                    "the organization has too much mail waiting; try again later",
-                )
-                .with_reason(Reason::MailQueueFull),
-                InvitationRefusal::QueueFull => {
-                    AppError::service_unavailable("too much mail is waiting; try again later")
-                        .with_reason(Reason::MailQueueFull)
-                }
-            })?;
-        request.recipients = recipients.into_iter().collect();
-        let admitted = self
-            .inner
-            .mail
-            .admit_invitation_addresses(&request.recipients);
-        let app = self.clone();
-        let workspace_id = workspace_id.to_owned();
-        let sender = sender.to_owned();
-        self.spawn_background(async move {
-            // The cause is the store's or a refusal: what became of each message is told
-            // where it is sent.
-            if let Err(error) = app
-                .deliver_invitation(&workspace_id, &sender, request, queued, admitted)
-                .await
-            {
-                tracing::warn!(%error, "invitation mail delivery failed");
+        Ok(recipients.into_iter().collect())
+    }
+
+    /// The messages of `request` of `invitation` by `sender`, one per admitted recipient
+    /// (`Some(_)` in `admitted`): (its identifier, its recipient, its payload).
+    fn invitation_messages(
+        &self,
+        invitation: &Invitation,
+        sender: &str,
+        request: &InvitationMail,
+        admitted: &[Option<Reservation>],
+    ) -> Result<Vec<(String, String, MailPayload)>, AppError> {
+        let mut messages = Vec::new();
+        for (recipient, allowed) in request.recipients.iter().zip(admitted) {
+            if allowed.is_none() {
+                continue;
             }
-        });
-        Ok(())
+            let id = new_id();
+            let payload = Mailer::payload(&InvitationMailFields {
+                workspace_id: invitation.workspace_id.clone(),
+                sender: sender.to_owned(),
+                digest: token_digest(&request.token),
+                // A guest's link is made for each recipient as their message leaves.
+                member_link: (invitation.role != WorkspaceRole::Guest)
+                    .then(|| self.inner.mail.seal(&request.token, &id)),
+                guest_link: None,
+                language: request.language.clone(),
+            })?;
+            messages.push((id, recipient.clone(), payload));
+        }
+        Ok(messages)
     }
 
-    /// Whether the server holds one organization or several, as the invitation queue
-    /// shares itself: one when one only is in use, whatever `org_creation` says now (it
-    /// may have been `open` before).
-    async fn organizations(&self) -> Result<Organizations, AppError> {
-        // What a login page shows without a name: the only organization in use, if
-        // there is one only.
-        Ok(if self.store().login_organization(None).await?.is_some() {
-            Organizations::One
-        } else {
-            Organizations::Several
-        })
-    }
-
+    /// The invitation of the link under `digest` in this workspace, which `sender` may
+    /// mail: the same checks before it is queued and before each attempt.
     async fn invitation_for_mail(
         &self,
         workspace_id: &str,
         sender: &str,
-        token: &str,
+        digest: &str,
     ) -> Result<Invitation, AppError> {
         // A member link is mailed as it is, so it must let somebody in still; a guest
         // link is only what each recipient's own link is made like, and goes out after
         // it was used too (while it is neither revoked nor ended).
         let invitation = self
             .store()
-            .unended_invitation(&token_digest(token), now_millis())
+            .unended_invitation(digest, now_millis())
             .await?
             .filter(|invitation| invitation.workspace_id == workspace_id)
             .filter(|invitation| {
@@ -176,105 +225,184 @@ impl App {
         Ok(invitation)
     }
 
-    async fn deliver_invitation(
+    /// Writes the invitation message `mail` as its attempt comes: withdrawn once its
+    /// link is revoked or ended or its sender may no longer send it. A guest's link is
+    /// made for the recipient now by the sender, or reused if a prior attempt timed out
+    /// with uncertain delivery.
+    pub(in crate::app) async fn write_invitation(
         &self,
-        workspace_id: &str,
+        mail: &ClaimedMail,
+    ) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<InvitationMailFields>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let (workspace_id, sender) = (&fields.workspace_id, &fields.sender);
+        let invitation = match self
+            .invitation_for_mail(workspace_id, sender, &fields.digest)
+            .await
+        {
+            Ok(invitation) => invitation,
+            Err(error) if error.is_refusal() => return Ok(Written::Withdrawn),
+            Err(error) => return Err(error),
+        };
+        // Read before anything is made for this recipient: nothing that is left behind
+        // by a failure here needs revoking.
+        let names = match self.names_of_invitation(&invitation, sender).await {
+            Ok(names) => names,
+            Err(error) if error.is_refusal() => return Ok(Written::Withdrawn),
+            Err(error) => return Err(error),
+        };
+        let language = self
+            .invitation_language(&mail.recipient, sender, &fields)
+            .await?;
+        let (token, guest) = match self
+            .resolve_invitation_token(mail, &invitation, &fields)
+            .await?
+        {
+            InvitationToken::Ready(token, guest) => (token, guest),
+            InvitationToken::Withdrawn => return Ok(Written::Withdrawn),
+            InvitationToken::Unreadable => return Ok(Written::Unreadable),
+        };
+        let link = self.settings().server_url().at(&format!("/invite/{token}"));
+        let content = Content::invitation(&link, language, invitation.role, &names.invited())
+            .with_invitation_notice(
+                &names.organization,
+                invitation.role,
+                self.inner.mail.kept_days(),
+                &self.privacy_links().contact(),
+            );
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content,
+            },
+            guest.map(Box::new),
+        ))
+    }
+
+    /// Resolves the invitation token for `mail` after metadata lookups: reuses a
+    /// persisted guest child link if still live (else withdraws), mints a fresh guest
+    /// child link with a sealed `retry_payload` otherwise, or opens a member link and
+    /// verifies its digest and live permission before sending.
+    async fn resolve_invitation_token(
+        &self,
+        mail: &ClaimedMail,
+        invitation: &Invitation,
+        fields: &InvitationMailFields,
+    ) -> Result<InvitationToken, AppError> {
+        let (workspace_id, sender) = (&fields.workspace_id, &fields.sender);
+        match (invitation.role, &fields.member_link, &fields.guest_link) {
+            (WorkspaceRole::Guest, _, Some(saved)) => {
+                let Ok(token) = self.inner.mail.open(&saved.token, &mail.id) else {
+                    return Ok(InvitationToken::Unreadable);
+                };
+                let live = self
+                    .store()
+                    .live_invitation(&token_digest(&token), now_millis(), None)
+                    .await?;
+                let still_usable = live.is_some_and(|existing| {
+                    existing.id == saved.id
+                        && existing.workspace_id == *workspace_id
+                        && existing.role == WorkspaceRole::Guest
+                });
+                if !still_usable {
+                    return Ok(InvitationToken::Withdrawn);
+                }
+                match self
+                    .invitation_for_mail(workspace_id, sender, &fields.digest)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) if error.is_refusal() => return Ok(InvitationToken::Withdrawn),
+                    Err(error) => return Err(error),
+                }
+                Ok(InvitationToken::Ready(
+                    token,
+                    Some(GuestLink {
+                        sender: sender.clone(),
+                        workspace_id: workspace_id.clone(),
+                        id: saved.id.clone(),
+                        reused: true,
+                        retry_payload: None,
+                    }),
+                ))
+            }
+            (WorkspaceRole::Guest, _, None) => {
+                let link = match self
+                    .guest_link_like(invitation, sender, &mail.recipient)
+                    .await
+                {
+                    Ok(link) => link,
+                    Err(error) if error.is_refusal() => return Ok(InvitationToken::Withdrawn),
+                    Err(error) => return Err(error),
+                };
+                let token = link
+                    .token
+                    .ok_or_else(|| AppError::internal("a new link without its token"))?;
+                let retry_payload = Mailer::payload(&InvitationMailFields {
+                    workspace_id: fields.workspace_id.clone(),
+                    sender: fields.sender.clone(),
+                    digest: fields.digest.clone(),
+                    member_link: fields.member_link.clone(),
+                    guest_link: Some(SealedGuestLink {
+                        id: link.id.clone(),
+                        token: self.inner.mail.seal(&token, &mail.id),
+                    }),
+                    language: fields.language.clone(),
+                })?;
+                Ok(InvitationToken::Ready(
+                    token,
+                    Some(GuestLink {
+                        sender: sender.clone(),
+                        workspace_id: workspace_id.clone(),
+                        id: link.id,
+                        reused: false,
+                        retry_payload: Some(retry_payload),
+                    }),
+                ))
+            }
+            (_, Some(sealed), _) => {
+                let Ok(token) = self.inner.mail.open(sealed, &mail.id) else {
+                    return Ok(InvitationToken::Unreadable);
+                };
+                if token_digest(&token) != fields.digest {
+                    return Ok(InvitationToken::Unreadable);
+                }
+                match self
+                    .invitation_for_mail(workspace_id, sender, &fields.digest)
+                    .await
+                {
+                    Ok(_) => Ok(InvitationToken::Ready(token, None)),
+                    Err(error) if error.is_refusal() => Ok(InvitationToken::Withdrawn),
+                    Err(error) => Err(error),
+                }
+            }
+            // A member's link queued as a guest's: its role changed meanwhile.
+            (_, None, _) => Ok(InvitationToken::Withdrawn),
+        }
+    }
+
+    /// The language of an invitation to `recipient` mailed by `sender`: the recipient's
+    /// own if they have an account and the mail is written in it, else the sender's,
+    /// else the request's, else English.
+    async fn invitation_language(
+        &self,
+        recipient: &str,
         sender: &str,
-        request: InvitationMail,
-        queued: Vec<Queued>,
-        admitted: Vec<bool>,
-    ) -> Result<(), AppError> {
+        fields: &InvitationMailFields,
+    ) -> Result<Language, AppError> {
+        let recipient_language = match self.store().get_user_by_email(recipient).await {
+            Ok(user) => Language::written_in(self.user_settings(&user.id).await?.language.as_str()),
+            Err(error) if error.is_not_found() => None,
+            Err(error) => return Err(AppError::from(error)),
+        };
         let sender_language =
             Language::written_in(self.user_settings(sender).await?.language.as_str());
-        let requested = Language::written_in(&request.language);
-        let server = self.settings().server_url();
-        for ((recipient, place), allowed) in
-            request.recipients.into_iter().zip(queued).zip(admitted)
-        {
-            if !allowed {
-                place.pass(&self.inner.mail).await;
-                continue;
-            }
-            // The guest link made for this recipient, if one was: its identifier and
-            // its token.
-            let made: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::default();
-            let delivered = place
-                .deliver(
-                    &self.inner.mail,
-                    || async {
-                        // Permissions and expiry may have changed while this waited its turn.
-                        let invitation = self
-                            .invitation_for_mail(workspace_id, sender, &request.token)
-                            .await?;
-                        // Read before anything is made for this recipient: nothing that
-                        // is left behind by a failure here needs revoking.
-                        let names = self.names_of_invitation(&invitation, sender).await?;
-                        let recipient_language =
-                            match self.store().get_user_by_email(&recipient).await {
-                                Ok(user) => Language::written_in(
-                                    self.user_settings(&user.id).await?.language.as_str(),
-                                ),
-                                Err(error) if error.is_not_found() => None,
-                                Err(error) => return Err(AppError::from(error)),
-                            };
-                        let language =
-                            Language::first_of([recipient_language, sender_language, requested]);
-                        let token = match invitation.role {
-                            // A guest link lets one person in once: each recipient has their
-                            // own, made by the sender as their message leaves.
-                            WorkspaceRole::Guest => {
-                                let link = self
-                                    .guest_link_like(&invitation, sender, &recipient)
-                                    .await?;
-                                let token = link.token.ok_or_else(|| {
-                                    AppError::internal("a new link without its token")
-                                })?;
-                                *made
-                                    .lock()
-                                    .expect("the link made is never held across a panic") =
-                                    Some((link.id, token.clone()));
-                                token
-                            }
-                            // Members share the one link.
-                            _ => request.token.clone(),
-                        };
-                        let link = server.at(&format!("/invite/{token}"));
-                        Ok(Letter {
-                            content: Content::invitation(
-                                &link,
-                                language,
-                                invitation.role,
-                                &names.invited(),
-                            )
-                            .with_invitation_notice(
-                                &names.organization,
-                                invitation.role,
-                                &self.privacy_links().contact(),
-                            ),
-                            to: recipient,
-                        })
-                    },
-                    // A message held a while (a closed way) goes only while what it was written
-                    // of stands: its link, and who may send it.
-                    || self.invitation_mail_stands(workspace_id, sender, &request.token, &made),
-                )
-                .await?;
-            // Nobody holds the link of a message refused for good or given up: it goes
-            // with it, and the sender may mail the link again. A failure here is logged;
-            // the other recipients are still sent theirs.
-            let made = made
-                .into_inner()
-                .expect("the link made is never held across a panic");
-            if matches!(
-                delivered,
-                Delivered::Refused | Delivered::GivenUp | Delivered::Withdrawn
-            ) && let Some((id, _)) = made
-            {
-                self.revoke_undelivered_guest_link(workspace_id, sender, &id)
-                    .await;
-            }
-        }
-        Ok(())
+        Ok(Language::first_of([
+            recipient_language,
+            sender_language,
+            Language::written_in(&fields.language),
+        ]))
     }
 
     /// The names a message of `invitation` says, as the page the recipient's link opens
@@ -310,7 +438,14 @@ impl App {
         })
     }
 
-    async fn revoke_undelivered_guest_link(&self, workspace_id: &str, sender: &str, id: &str) {
+    /// Revokes the guest link `id` made by `sender` for a recipient its message did not
+    /// reach; a failure is logged.
+    pub(in crate::app) async fn revoke_undelivered_guest_link(
+        &self,
+        workspace_id: &str,
+        sender: &str,
+        id: &str,
+    ) {
         match self
             .store()
             .revoke_invitation(workspace_id, id, Some(sender), now_millis())
@@ -328,39 +463,6 @@ impl App {
                 "a link nobody received could not be revoked"
             ),
         }
-    }
-
-    /// Whether an invitation message written a while ago still stands: the link it was
-    /// mailed of is neither revoked nor ended and its sender may still send it, and the
-    /// guest link made for its recipient, if one was, is live still.
-    ///
-    /// # Errors
-    /// Returns what failed other than a refusal.
-    async fn invitation_mail_stands(
-        &self,
-        workspace_id: &str,
-        sender: &str,
-        token: &str,
-        made: &std::sync::Mutex<Option<(String, String)>>,
-    ) -> Result<bool, AppError> {
-        match self.invitation_for_mail(workspace_id, sender, token).await {
-            Ok(_) => {}
-            Err(error) if error.is_refusal() => return Ok(false),
-            Err(error) => return Err(error),
-        }
-        let child = made
-            .lock()
-            .expect("the link made is never held across a panic")
-            .as_ref()
-            .map(|(_, token)| token_digest(token));
-        let Some(child) = child else {
-            return Ok(true);
-        };
-        Ok(self
-            .store()
-            .live_invitation(&child, now_millis(), None)
-            .await?
-            .is_some())
     }
 
     /// A new one-use guest link like `invitation` (its board, its role on it and its
@@ -403,6 +505,42 @@ fn link_maker<'a>(invitation: &'a Invitation, sender: &'a str) -> &'a str {
         WorkspaceRole::Guest => sender,
         WorkspaceRole::Admin | WorkspaceRole::Member => &invitation.created_by,
     }
+}
+
+/// Resolved invitation token for an outbox attempt.
+enum InvitationToken {
+    Ready(String, Option<GuestLink>),
+    Withdrawn,
+    Unreadable,
+}
+
+/// A single-use guest child link persisted in an outbox payload across an uncertain
+/// delivery timeout so a retry reuses the same link instead of minting another.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SealedGuestLink {
+    id: String,
+    token: String,
+}
+
+/// The payload of an invitation message: what it is checked and written by again at
+/// each attempt.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InvitationMailFields {
+    workspace_id: String,
+    sender: String,
+    /// The digest of the link that was mailed (a member's) or that each recipient's own
+    /// is made like (a guest's).
+    digest: String,
+    /// A member's link, sealed for the message: the store keeps its digest only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    member_link: Option<String>,
+    /// A guest child link minted on an earlier uncertain attempt, sealed for `mail.id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guest_link: Option<SealedGuestLink>,
+    /// The language the request asked for.
+    language: String,
 }
 
 /// What a message of an invitation names, read once for the message and owned.

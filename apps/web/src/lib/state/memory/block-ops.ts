@@ -254,10 +254,11 @@ export function createMemoryAttachment(
     fail(400, 'no such file on this board', { field: 'fileId' });
   }
   const block = newStoredBlock(ctx, boardId, cardId, 'attachment');
-  block.title = file.name;
+  // Called by the name its file is kept under, as the server calls it.
+  block.title = stored.name;
   block.file = {
     fileId: stored.fileId,
-    name: file.name,
+    name: stored.name,
     size: stored.size,
     contentType: stored.contentType,
   };

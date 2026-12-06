@@ -462,7 +462,7 @@ impl Server {
                 missing.join(" and no file ")
             );
         }
-        self.tls_files.load().map(Some)
+        Ok(Some(self.tls_files.load(self.app.settings().client_log())?))
     }
 
     /// Opens the administration socket if the configuration asks for it.
@@ -493,7 +493,6 @@ impl Server {
         {
             tracing::warn!("background notifications did not finish before shutdown");
         }
-        self.app.warn_of_unsent_mail();
         if let Some(server_lock) = self.lock.take() {
             server_lock
                 .close_store_and_release(STORE_CLOSE_TIMEOUT)

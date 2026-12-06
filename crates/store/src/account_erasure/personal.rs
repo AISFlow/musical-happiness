@@ -13,8 +13,9 @@ use crate::operator_compliance::{self, ErasedCounts};
 ///
 /// `meeting_attendance` and `course_meetings` (`presenter_id`, `host_id`) are intentionally
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
-const PERSONAL_DELETES: [&str; 24] = [
+const PERSONAL_DELETES: [&str; 25] = [
     "DELETE FROM notifications WHERE recipient_id = ",
+    "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
     "DELETE FROM due_reminder_sent WHERE user_id = ",
     "DELETE FROM card_assignees WHERE user_id = ",
@@ -127,14 +128,19 @@ pub(super) async fn hold_organizations_of_links_to(
 }
 
 /// Removes the links that were mailed to one of the addresses and that nobody used,
-/// takes the address out of those that were used, and removes the sign-ins through a
+/// takes the address out of those that were used, removes the sign-ins through a
 /// provider that are held for somebody of the address to say that the account is
-/// theirs. The caller holds the organizations of the links.
+/// theirs, and every message to the address, sent or waiting (an invitation names no
+/// account; what names the account goes in [`PERSONAL_DELETES`]): one being sent then
+/// writes nothing more. The caller holds the organizations of the links.
 pub(super) async fn forget_addresses(
     scope: &mut Scope<'_>,
     addresses: &[String],
 ) -> Result<(), StoreError> {
     for address in addresses {
+        let mut sql = scope.sql("DELETE FROM mail_outbox WHERE lower(recipient) = lower(");
+        sql.bind(address.as_str()).push(")");
+        scope.execute(sql).await?;
         let mut sql =
             scope.sql("DELETE FROM invitations WHERE uses = 0 AND lower(recipient) = lower(");
         sql.bind(address.as_str()).push(")").push(UNLIKE_ANY);

@@ -15,7 +15,9 @@ use crate::db::{FromRow, Id, OptId, OptTime, Param, RowLock, Scope, Sql, Time, U
 use crate::directory::{self, OpenedWall};
 use crate::error::{StoreError, Taken};
 use crate::link_locks::{self, Turn};
+use crate::mail_outbox::{self, ClaimedMail, MailRenewal, NewMail};
 use crate::operator_compliance::{self, NewOperatorAudit, NewPrivacyDestruction};
+use crate::server_lock::ServerFence;
 use crate::{Store, handles, users};
 
 /// A registration waits seven days for its address to be confirmed, in milliseconds.
@@ -59,6 +61,7 @@ impl Store {
         replacing: Option<&str>,
         now: i64,
         skip_handle: Option<&str>,
+        mail: Option<NewMail<'_>>,
     ) -> Result<(), StoreError> {
         self.system()
             .transaction(async |scope| {
@@ -72,7 +75,11 @@ impl Store {
                 if let Some((browser, turn)) = replacing {
                     discard_of_browser(scope, browser, turn).await?;
                 }
-                hold_names(scope, signup, skip_handle).await
+                hold_names(scope, signup, skip_handle).await?;
+                if let Some(mail) = mail {
+                    mail_outbox::insert_mail(scope, &mail).await?;
+                }
+                Ok(())
             })
             .await
     }
@@ -114,28 +121,57 @@ impl Store {
     }
 
     /// Gives the registration `signup_id` a new link that confirms it for a day from
-    /// `now`, under the digest `digest`: the link it had before confirms nothing any
-    /// more. Says whether it did; not for a registration that is gone or ended.
+    /// `now`, under the digest `digest`, for its confirmation message `mail` as its
+    /// attempt comes under `fence`: the link it had before confirms nothing any more.
+    /// Returns [`MailRenewal::Renewed`] with the username if it did;
+    /// [`MailRenewal::Withdrawn`] while `mail` is still held if the registration is gone,
+    /// ended, or superseded by a message queued after `mail`; or [`MailRenewal::NotHeld`]
+    /// if `mail`'s lease or `fence` was lost (so a stale claim never overwrites a
+    /// reclaimed worker's link).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails.
+    pub async fn renew_signup_link_for(
+        &self,
+        fence: &ServerFence,
+        mail: &ClaimedMail,
+        signup_id: &str,
+        digest: &str,
+        now: i64,
+    ) -> Result<MailRenewal<String>, StoreError> {
+        self.transaction(async |scope| {
+            let mut sql = renewal(scope, signup_id, digest, now, Some((fence, mail)));
+            sql.push(" RETURNING username");
+            if let Some(username) = scope.first::<String>(sql).await? {
+                return Ok(MailRenewal::Renewed(username));
+            }
+            if mail_outbox::is_still_claimed(scope, fence, mail).await? {
+                Ok(MailRenewal::Withdrawn)
+            } else {
+                Ok(MailRenewal::NotHeld)
+            }
+        })
+        .await
+    }
+
+    /// Gives the registration `signup_id` a new link as
+    /// [`Store::renew_signup_link_for`] does, for no message: for tests of the link.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the statement fails.
+    #[cfg(any(test, feature = "test-util"))]
     pub async fn renew_signup_link(
         &self,
         signup_id: &str,
         digest: &str,
         now: i64,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<Option<String>, StoreError> {
         self.with_write_conn(async |scope| {
-            let mut sql = scope.sql("UPDATE signups SET token_hash = ");
-            sql.bind(digest)
-                .push_bind(
-                    ", token_expires_at = ",
-                    Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
-                )
-                .push_bind(" WHERE id = ", Id(signup_id))
-                .push_bind(" AND expires_at > ", Time(now));
-            Ok(scope.execute(sql).await? == 1)
+            let mut sql = renewal(scope, signup_id, digest, now, None);
+            sql.push(" RETURNING username");
+            scope.first(sql).await
         })
         .await
     }
@@ -829,4 +865,30 @@ async fn give_back_use(scope: &mut Scope<'_>, signup: &Signup) -> Result<(), Sto
         close_wall(scope, wall).await?;
     }
     Ok(())
+}
+
+/// The statement that gives the registration `signup_id` the link under `digest` for
+/// a day from `now`, while it has not ended; its condition goes on.
+fn renewal(
+    scope: &Scope<'_>,
+    signup_id: &str,
+    digest: &str,
+    now: i64,
+    claim: Option<(&ServerFence, &ClaimedMail)>,
+) -> Sql {
+    let mut sql = scope.sql("UPDATE signups SET token_hash = ");
+    sql.bind(digest).push_bind(
+        ", token_expires_at = ",
+        Time(now.saturating_add(SIGNUP_LINK_LIFETIME_MILLIS)),
+    );
+    if let Some((_, mail)) = claim {
+        mail_outbox::push_link_maker(&mut sql, mail);
+    }
+    sql.push_bind(" WHERE id = ", Id(signup_id))
+        .push_bind(" AND expires_at > ", Time(now));
+    if let Some((fence, mail)) = claim {
+        mail_outbox::push_no_newer_maker(&mut sql, mail);
+        mail_outbox::push_still_claimed(&mut sql, fence, mail);
+    }
+    sql
 }

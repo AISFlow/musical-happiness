@@ -2604,9 +2604,10 @@ export interface paths {
          *     none. A part has at most 64 UTF-16 code units, without control characters and
          *     without characters that show nothing, break a line or turn the text around (U+00AD,
          *     U+034F, U+061C, U+115F, U+1160, U+180E, U+200B–U+200F, U+2028–U+202E, U+2060–U+206F,
-         *     U+2800, U+3164, U+FEFF, U+FFA0, U+FFF9–U+FFFB). `title` is a
-         *     code of its list or `null`; `credentials` at most three codes of their list, each
-         *     once, in the order they are written, or `null` for none. `displayName` follows: the
+         *     U+2800, U+3164, U+FEFF, U+FFA0, U+FFF0–U+FFFB, U+1BCA0–U+1BCA3, U+1D173–U+1D17A,
+         *     U+E0080–U+E00FF, U+E01F0–U+E0FFF). `title` is a code of its list or `null`;
+         *     `credentials` at most three codes of their list, each once, in the order they are
+         *     written, or `null` for none. `displayName` follows: the
          *     server makes it from these (`contracts/name-vectors.json`). The handle is a string
          *     without the white space around it, not blank, of at most 64 characters, without `@`,
          *     control characters and characters that show nothing, break a line or turn the text
@@ -2867,10 +2868,12 @@ export interface paths {
          *     ends after seven days.
          *
          *     The answer is 204 whether or not another account or a registration has the
-         *     address: lookup and mail run once the answer is handed off, nothing is mailed for
-         *     an address somebody has, and nothing holds the address until it is confirmed. An
-         *     account, and an address, are mailed at most `mail_reset_per_account_hour` such
-         *     links an hour; more requests are answered the same and mail nothing.
+         *     address: whether somebody has the address is asked only as the message's turn to
+         *     be sent comes, nothing is mailed for an address somebody has, and nothing holds
+         *     the address until it is confirmed. An account, and an address, are mailed at most
+         *     `mail_reset_per_account_hour` such links an hour; when that hourly quota is
+         *     already reached, the pending change is still stored and answered 204 without
+         *     queuing a message.
          *
          *     **On a server that sends no mail** there is nothing to confirm an address with, as
          *     at registration: the address changes with this request, and the answer is 409 with
@@ -3539,9 +3542,11 @@ export interface paths {
          *     unpack to more than 1 GiB together, or with a `container.jsonl` of more than 64 MiB
          *     (or a single JSONL line over 10 MiB) or a file larger than `maxFileBytes` is 413 with
          *     the `limit` passed, and nothing of it is stored; for the entry or line that is too
-         *     large the reason is `archive_entry_too_large`. The blocks that show files are
-         *     pointed at the board's new copies of them, the images and file blocks of bodies
-         *     included. A file the container's line lists under `missingFiles` is not stored, even when
+         *     large the reason is `archive_entry_too_large`. Two entries whose names are one once
+         *     composed (NFC), as `café.png` written composed and decomposed, are 400 with the reason
+         *     `archive_entries_collide`, which names both, in any format, and nothing is stored. The
+         *     blocks that show files are pointed at the board's new copies of them, the images and
+         *     file blocks of bodies included. A file the container's line lists under `missingFiles` is not stored, even when
          *     the archive has an entry of its name, and what shows it ends up showing no file. A card value that does not fit its property's kind is cleared, as a copy
          *     does. A wiki of the archive (`kind` `wiki`) is made as a wiki, its pages and the
          *     comments on them with it. What a write would refuse of an archive's boards, wikis
@@ -4162,8 +4167,9 @@ export interface paths {
         put?: never;
         /**
          * Attach an uploaded file to a card
-         * @description Verifies under the board lock that `fileId` belongs to `boardId`, sets the attachment
-         *     block's trusted filename and size from `files`, and stores the attachment block.
+         * @description Verifies under the board lock that `fileId` belongs to `boardId`, and stores the
+         *     attachment block with the file's size and its name as the title: the name the upload
+         *     answered (`UploadedFile`), which the card shows and saves the file under.
          *
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
@@ -5263,13 +5269,17 @@ export interface paths {
          *     `container`, `block`, `containerMember` or `courseSchedule` per line, in the shapes
          *     of this contract, bodies included, naming their container `containerId`)
          *     and the files the blocks show, those of the images and file blocks of bodies among
-         *     them. A container's line also carries `fileNames`: the name of each of its files, by
-         *     stored name, which an import gives the files it stores. A name an upload could not
-         *     have (blank, `.` or `..` after its last `/` or `\`, with U+0000, over 255 characters, or of another extension than the
+         *     them, each under its stored name: one an older server stored that not every system
+         *     takes (ending in a dot or a space, a reserved name such as `NUL.pdf`, with a `:`) under
+         *     the form every system takes, numbered `-2` before its extension where that is
+         *     another's entry, whatever the case of its letters, and the blocks name its entry. A
+         *     container's line also carries `fileNames`: the name of each of its files, by its
+         *     entry, which an import gives the files it stores. A name an upload could not
+         *     have (blank, `.` or `..` after its last `/` or `\`, with a control or hidden character, or of another extension than the
          *     stored name) is passed over and its file keeps the name of its entry, and an archive
          *     without the member is read as before. A file a block shows that the board does not
          *     have, its record or its bytes gone, gets no entry: it is listed under `missingFiles`
-         *     of the container's line, by stored name. A wiki is written as a board is, its `kind` `wiki`: its
+         *     of the container's line, by its entry. A wiki is written as a board is, its `kind` `wiki`: its
          *     pages as they stand and the comments on them are its blocks (not the pages in its
          *     trash, nor the versions of bodies).
          *
@@ -5427,10 +5437,12 @@ export interface paths {
         /**
          * Upload a file
          * @description Stores a file with the board. The request is a `multipart/form-data` form whose
-         *     part `file` carries the file and a file name of at most 255 characters, without
-         *     U+0000, of which what follows its last `/` is kept. A name whose last segment,
-         *     parted by `/` or `\`, is blank (`dir/`), `.` or `..` is 400, as is one too long or
-         *     with U+0000. The file is limited to one part of an
+         *     part `file` carries the file and its name, of which what follows its last `/` or `\`
+         *     is kept, composed (NFC), and cut to 255 bytes of UTF-8 between its characters before its
+         *     extension. A name with a control character in it, or one that shows nothing or turns
+         *     the text around (a bidirectional override or isolate, a zero-width mark, a soft hyphen),
+         *     is 400, as is one whose last segment is blank (`dir/`), `.` or `..`, and one longer
+         *     than 4096 bytes. The file is limited to one part of an
          *     upload in parts (8 MiB unless the server is configured otherwise), and to the
          *     `maxFileBytes` of `getClientConfig` where that is less; a larger one is 413. Where
          *     the limit is the part, the refusal has the reason `upload_in_parts`: a file within
@@ -5463,10 +5475,12 @@ export interface paths {
          *
          *     Every file is sent as `application/octet-stream` and offered as a download
          *     (`Content-Disposition: attachment`) under the name it was uploaded with, which
-         *     `getFileRecord` has: `filename*` carries that name, and `filename` the `fileId` for a
-         *     reader that knows no `filename*`. A file whose record has no name, or one of more
-         *     than 255 characters, is offered under its `fileId`. The answer honours `Range` with one
-         *     range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
+         *     `getFileRecord` has, as every system takes it: `< > : " / \ | ? *` are `_`, the spaces
+         *     and dots at its end go, and a name Windows keeps for a device (`NUL.pdf`) is prefixed
+         *     with `_`. `filename*` carries that name in UTF-8 (NFC), and `filename`, for a reader
+         *     that knows no `filename*`, the same name with each run of characters outside ASCII one
+         *     `_`. A file whose record has no name is offered under its `fileId`. The answer honours
+         *     `Range` with one range, subject to `If-Range` (strong `ETag` or HTTP-date match; a mismatch serves the
          *     full file). It carries a strong `ETag` derived from the stored version and a
          *     `Last-Modified` from when the current version was written, and may be cached by the browser of who
          *     asked but must be revalidated (`Cache-Control: private, no-cache`): an authorised request
@@ -7538,20 +7552,21 @@ export interface paths {
          *     A guest link lets one person in once, so it is not sent: each recipient gets a
          *     one-use guest link of their own, to the same board or wiki in the same role and ending
          *     with it, made by the sender as their message leaves, naming the named link as its
-         *     `parentId` and the address as its `recipient` (and revoked if that message is
-         *     refused for good or given up). The named link is left as it is; messages go out
-         *     whether or not it was used, and revoking it revokes its children nobody used.
+         *     `parentId` and the address as its `recipient` (and revoked if the mail server did not
+         *     take that message). The named link is left as it is; messages go out whether or not
+         *     it was used, and revoking it revokes its children nobody used.
          *     Invalid recipients reject the whole request before sending.
          *     Each message is in the recipient's language when the mail is written in it, else the
          *     sender's setting, else `language`, else English. A server that sends no mail answers 404.
          *     A request names at most `invitation_mail_recipients` addresses, repeats counted
-         *     (400, `too_many_recipients`). Its messages are queued all or none: 429
-         *     (`invitation_mail_limit`, with `Retry-After`) when the workspace would pass
-         *     `invitation_mail_per_hour` messages within an hour or its organization its own
-         *     hourly limit (`invitation_mail_per_org_hour`), and 503 (`mail_queue_full`) when the
-         *     server's invitation queue cannot hold them all, or, on a server of several
-         *     organizations, the organization's share of it (half of what the others leave, at
-         *     least one request). A refused request sends nothing.
+         *     (400, `too_many_recipients`). Recipients already at the server-wide per-address
+         *     hourly cap (`invitation_mail_per_address_hour`) are silently skipped without
+         *     queuing a message or creating a guest link; the remaining admitted recipients'
+         *     messages are queued in the server's outbox all or none and kept there until they
+         *     are sent: 429 (`invitation_mail_limit`, with `Retry-After`) when the workspace
+         *     would pass `invitation_mail_per_hour` messages within an hour or its organization
+         *     its own hourly limit (`invitation_mail_per_org_hour`). A refused request sends
+         *     nothing.
          */
         post: operations["emailInvitation"];
         delete?: never;
@@ -9079,7 +9094,7 @@ export interface paths {
          *     at the top of the wiki or below `parentId`. For editors of the wiki.
          *
          *     The request is a `multipart/form-data` form whose part `file` carries the document and
-         *     a file name (at most 255 characters without U+0000), with optional `parentId` and
+         *     its name, read as `uploadFile` reads one, with optional `parentId` and
          *     `title` text parts. When `title` is omitted or blank, the page title is derived from the
          *     file name without its extension. Files larger than the extraction limit (32 MiB, or
          *     `maxFileBytes` where smaller) are refused with 413 (`file_too_large`).
@@ -13361,13 +13376,11 @@ export interface components {
         };
         /** @description Request body for creating a verified attachment block on a card. */
         NewCardAttachment: {
-            /** @description Uploaded file identifier belonging to the same board (`files.id`). */
-            fileId: string;
             /**
-             * @description The name the attachment is shown under, such as that of an edit kept as a file of
-             *     its own beside the one it was made from; the file's name when left out or blank.
+             * @description Uploaded file identifier belonging to the same board (`files.id`). The attachment is
+             *     shown and saved under the file's name, as the upload answered it (`UploadedFile`).
              */
-            title: string | null;
+            fileId: string;
         };
         /** @description A comment to write on a card. */
         NewCardComment: {
@@ -13891,10 +13904,10 @@ export interface components {
              */
             contentType?: string;
             /**
-             * @description The name of the file, as `uploadFile` takes one: 1 to 255 characters, without
-             *     U+0000, of which what follows its last `/` is kept. A name whose last segment,
-             *     parted by `/` or `\`, is blank (`dir/`), `.` or `..` is refused. The stored file
-             *     keeps its extension, as `uploadFile` keeps it.
+             * @description The name of the file, as `uploadFile` takes one: its last segment, composed (NFC)
+             *     and cut to 255 bytes before its extension; one with a control or hidden character,
+             *     blank, `.` or `..` after its last `/` or `\`, or over 4096 bytes is refused. The
+             *     stored file keeps its extension, as `uploadFile` keeps it.
              */
             name: string;
             /**
@@ -17868,13 +17881,22 @@ export interface components {
             /** @description The workspace the archive is for; empty for a file. */
             workspaceId: string;
         };
-        /** @description What an upload answers: the name the file is asked for by. */
+        /**
+         * @description What an upload answers: the name the file is asked for by, and the name it is kept
+         *     under.
+         */
         UploadedFile: {
             /**
              * @description The identifier of the file: what `getFile` and `getFileRecord` take, and what an
              *     attachment block, an image or a file block of a body names in its `fileId`.
              */
             fileId: string;
+            /**
+             * @description The name the file is kept under: the name it was sent with, read as a file's name
+             *     is (its last segment, composed, cut to 255 bytes between graphemes before its
+             *     extension). An attachment of it is shown and saved under it.
+             */
+            name: string;
         };
         /**
          * @description A user account.
@@ -23373,7 +23395,7 @@ export interface operations {
             /** @description The archive. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
+                    /** @description `attachment; filename="archive-YYYY-MM-DD.fvoci"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the archive in bytes. */
                     "Content-Length"?: number;
@@ -26406,7 +26428,7 @@ export interface operations {
             /** @description The archive. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
+                    /** @description `attachment; filename="archive-YYYY-MM-DD.fvoci"; filename*=UTF-8''archive-YYYY-MM-DD.fvoci`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the archive in bytes. */
                     "Content-Length"?: number;
@@ -27216,7 +27238,7 @@ export interface operations {
             /** @description The ZIP of Markdown files. */
             200: {
                 headers: {
-                    /** @description `attachment; filename=markdown-YYYY-MM-DD.zip`, for the day (UTC). */
+                    /** @description `attachment; filename="markdown-YYYY-MM-DD.zip"; filename*=UTF-8''markdown-YYYY-MM-DD.zip`, for the day (UTC). */
                     "Content-Disposition"?: string;
                     /** @description The size of the ZIP in bytes. */
                     "Content-Length"?: number;

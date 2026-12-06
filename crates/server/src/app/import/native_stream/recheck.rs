@@ -1,6 +1,6 @@
 //! Pass 1.5 post-rewrite block field validation for streamed native `.fvoci` archives.
 
-use fvoci_model::{UnmatchedRelation, rewrite_block_ids};
+use fvoci_model::{CleanFilename, UnmatchedRelation, rewrite_block_ids};
 
 use super::{
     AppError, Archive, ArchiveFiles, BlockType, BoardWritePlan, BufReader, CardPropertyDefinition,
@@ -63,7 +63,7 @@ fn simulated_staged_file_names(
         let upload_name = files
             .names
             .get(&filename)
-            .map_or(filename.as_str(), String::as_str);
+            .map_or(filename.as_str(), CleanFilename::as_str);
         let ext = stored_extension(upload_name);
         names.insert(filename, format!("{secret_placeholder}{ext}"));
     }

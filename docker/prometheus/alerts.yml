@@ -51,12 +51,20 @@ groups:
           summary: "{{ $value | humanize }} collab workers died or timed out in 15 minutes"
           description: A worker that dies takes the documents it held with it, and they are opened again from what is stored. fvoci_collab_worker_exits_total says whether they died or did not answer in time; docker compose logs fvoci says more.
       - alert: FvociMailGivenUp
-        expr: sum(increase(fvoci_mail_failed_total[1h])) >= 3 and sum(increase(fvoci_mail_failed_total[1h])) > sum(increase(fvoci_mail_sent_total[1h]))
+        expr: sum(increase(fvoci_mail_outcomes_total{outcome=~"refused|given_up"}[1h])) >= 3 and sum(increase(fvoci_mail_outcomes_total{outcome=~"refused|given_up"}[1h])) > sum(increase(fvoci_mail_outcomes_total{outcome="sent"}[1h]))
         labels:
           severity: warning
         annotations:
           summary: fvoci gave up more mail than it sent in the last hour
-          description: At least three messages were refused or never taken in an hour, and more than were sent; fvoci_mail_failed_total says which kind and why (class). A closed way is FvociMailPathDown. docker compose logs fvoci says more.
+          description: At least three messages were refused or never taken in an hour, and more than were sent; fvoci_mail_outcomes_total says which kind and which outcome. A closed way is FvociMailPathDown. docker compose logs fvoci says more.
+      - alert: FvociMailOutboxBehind
+        expr: max(fvoci_mail_outbox_oldest_due_seconds{lane!="notice"}) > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Mail due {{ $value | humanizeDuration }} ago still waits in the outbox"
+          description: Resets, confirmations, invitations or reminders wait longer than a quarter of an hour to be sent. fvoci_mail_outbox_waiting says how many; FvociMailPathDown says whether the way is closed; the drain runs only on the server that holds the lock. A recovery message is given up after a quarter of an hour.
       # fvoci's label job is exported_job here: Prometheus keeps job for the scrape's own.
       # search_upkeep and tell_people run every second, so a failure of one is a run among
       # thousands; they alert like the hourly jobs, once an hour had one. A search server

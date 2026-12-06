@@ -47,7 +47,7 @@ async fn register_by(store: &Store, token_hash: &str, signup: &mut Signup) {
         .await
         .expect("the maker is found");
     let reserved = store
-        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter(), None)
+        .reserve_invitation(token_hash, signup, None, NOW, maker.inviter(), None, None)
         .await
         .expect("registered");
     assert!(reserved.accepted().is_some(), "the link lets them register");
@@ -111,7 +111,7 @@ async fn a_registration_again_and_an_acceptance_again_take_turns() {
     let mut renewed = again.clone();
     let registering = tokio::spawn(async move {
         registrar
-            .create_signup(&mut renewed, Some("one"), AFTER, None)
+            .create_signup(&mut renewed, Some("one"), AFTER, None, None)
             .await
     });
     let holding = gate.stopped(&registering).await;

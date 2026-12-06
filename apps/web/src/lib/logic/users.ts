@@ -39,7 +39,7 @@ export const DISPLAY_NAME_MAX_LENGTH = 64;
 export const REFUSED_IN_DISPLAY_NAME =
   // The grapheme joiner (U+034F) combines, and so stands outside the class.
   // eslint-disable-next-line no-control-regex -- the control characters are what is refused
-  /\u034f|[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb]/u;
+  /\u034f|[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u115f\u1160\u180e\u200b-\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb\u{1bca0}-\u{1bca3}\u{1d173}-\u{1d17a}\u{e0080}-\u{e00ff}\u{e01f0}-\u{e0fff}]/u;
 
 /**
  * White space as the server trims it (Unicode's `White_Space`), which is not

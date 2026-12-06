@@ -11,7 +11,7 @@ use tokio::sync::Barrier;
 
 use crate::common;
 
-fn signup(username: &str, email: &str, now: i64) -> Signup {
+pub(crate) fn signup(username: &str, email: &str, now: i64) -> Signup {
     Signup {
         id: new_id(),
         username: username.to_owned(),
@@ -53,7 +53,13 @@ async fn a_registration_and_an_account_hold_their_names_against_each_other() {
     let store = &test.store;
     let now = now_millis();
     store
-        .create_signup(&mut signup("Pia", "pia@example.test", now), None, now, None)
+        .create_signup(
+            &mut signup("Pia", "pia@example.test", now),
+            None,
+            now,
+            None,
+            None,
+        )
         .await
         .expect("stored");
     assert_eq!(
@@ -75,7 +81,13 @@ async fn a_registration_and_an_account_hold_their_names_against_each_other() {
     assert_eq!(
         taken(
             store
-                .create_signup(&mut signup("pia", "x@example.test", now), None, now, None)
+                .create_signup(
+                    &mut signup("pia", "x@example.test", now),
+                    None,
+                    now,
+                    None,
+                    None
+                )
                 .await
         ),
         Taken::Username,
@@ -89,7 +101,13 @@ async fn a_registration_and_an_account_hold_their_names_against_each_other() {
     assert_eq!(
         taken(
             store
-                .create_signup(&mut signup("QUINN", "q@example.test", now), None, now, None)
+                .create_signup(
+                    &mut signup("QUINN", "q@example.test", now),
+                    None,
+                    now,
+                    None,
+                    None
+                )
                 .await
         ),
         Taken::Username
@@ -101,6 +119,7 @@ async fn a_registration_and_an_account_hold_their_names_against_each_other() {
                     &mut signup("q", &quinns.email.to_uppercase(), now),
                     None,
                     now,
+                    None,
                     None
                 )
                 .await
@@ -159,7 +178,7 @@ async fn make_signup(store: &Store, barrier: &Barrier, name: &str, email: &str) 
     barrier.wait().await;
     let now = now_millis();
     match store
-        .create_signup(&mut signup(name, email, now), None, now, None)
+        .create_signup(&mut signup(name, email, now), None, now, None, None)
         .await
     {
         Ok(()) => true,

@@ -982,6 +982,7 @@ async fn a_card_assignee_and_due_notice(
             fvoci_model::DueReminderKind::DayBefore,
             3000,
             100,
+            None,
         )
         .await
         .expect("due notice stored");
