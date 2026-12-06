@@ -13,7 +13,10 @@
 //! A claim is fair ([`ClaimLimits`]): it goes from endpoint to endpoint, not down one
 //! queue of the whole server, and takes no row of an endpoint, nor of an organization,
 //! that has as many posts under way as it may. An endpoint that answers slowly, or a
-//! long backlog, holds up its own rows, and no one else's.
+//! long backlog, holds up its own rows, and no one else's. Of the organizations, the one
+//! served the longest ago has its turn first (`webhook_endpoints.served_at`), so that
+//! more of them than a claim takes go in turn. A claim waits for no row: it passes by
+//! one another holds, a delivery or an endpoint.
 //!
 //! Settling holds the endpoint's row before the delivery's, in the order a deletion of
 //! the endpoint takes them (its row, then its deliveries with it), so that the two wait
@@ -147,8 +150,9 @@ impl Store {
     /// Claims rows that are due at `now`, of endpoints that are on, as `limits` allows,
     /// and leases each until `lease_until`: for the handle of the server's drain, which
     /// reaches every organization. Of each endpoint the longest due come first; across
-    /// them, each organization's first row before any one's second, and each endpoint's
-    /// before any one's next.
+    /// them, each organization's first row before any one's second, that of the one
+    /// served the longest ago first, and each endpoint's before any one's next. Notes
+    /// the endpoints of the rows claimed served at `now`.
     ///
     /// # Errors
     ///
@@ -208,9 +212,14 @@ impl Store {
     }
 
     /// Deletes up to a batch of the rows settled before `before`, and up to a batch of
-    /// the rows of endpoints that are off noted before it, which nothing settles: for
-    /// the drain's retention. Returns how many went. Forgets the secrets that rotations
-    /// replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago besides.
+    /// the rows of endpoints that are off noted before it, due at no time, which nothing
+    /// settles: for the drain's retention. Returns how many went. Forgets the secrets
+    /// that rotations replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago besides.
+    ///
+    /// A row is deleted as it is when its turn comes: one asked for again, or of an
+    /// endpoint turned on again, since the batch was picked is no longer settled, or due
+    /// at no time, and stays. Each statement says so twice, of the rows it picks and of
+    /// the row it deletes, which PostgreSQL reads again when another wrote it meanwhile.
     ///
     /// # Errors
     ///
@@ -224,17 +233,19 @@ impl Store {
             );
             sql.bind(Time(before))
                 .push_bind(" ORDER BY settled_at LIMIT ", PURGE_BATCH)
-                .push(")");
+                .push_bind(") AND settled_at < ", Time(before));
             let settled = scope.execute(sql).await?;
             let mut sql = scope.sql(
                 "DELETE FROM webhook_deliveries WHERE (org_id, endpoint_id, event_id) IN \
                  (SELECT d.org_id, d.endpoint_id, d.event_id FROM webhook_endpoints AS e \
                  JOIN webhook_deliveries AS d ON d.org_id = e.org_id AND d.endpoint_id = e.id \
-                 WHERE NOT e.enabled AND d.state = 'pending' AND d.created_at < ",
+                 WHERE NOT e.enabled AND d.state = 'pending' AND d.due_at IS NULL \
+                 AND d.created_at < ",
             );
             sql.bind(Time(before))
                 .push_bind(" ORDER BY d.created_at LIMIT ", PURGE_BATCH)
-                .push(")");
+                .push(") AND state = 'pending' AND due_at IS NULL")
+                .push_bind(" AND created_at < ", Time(before));
             let unsettled = scope.execute(sql).await?;
             let mut sql = scope.sql(
                 "UPDATE webhook_endpoints SET previous_secret_sealed = NULL \

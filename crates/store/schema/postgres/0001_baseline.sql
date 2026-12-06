@@ -1888,6 +1888,9 @@ CREATE TABLE webhook_endpoints (
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
     secret_rotated_at timestamptz NOT NULL,
+    -- When the drain last claimed a row of it: the organization whose endpoints were
+    -- served the longest ago has its turn first. NULL before the first.
+    served_at timestamptz,
     CONSTRAINT webhook_endpoints_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT webhook_endpoints_url_check CHECK (char_length(url) BETWEEN 1 AND 2048),
     CONSTRAINT webhook_endpoints_description_check CHECK (char_length(description) <= 500),

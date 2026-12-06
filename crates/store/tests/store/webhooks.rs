@@ -730,6 +730,65 @@ async fn a_claim_takes_no_more_of_an_endpoint_or_an_organization_than_may_be_und
     assert_eq!((of(&later, &busy), of(&later, &quiet)), (2, 1), "{later:?}");
 }
 
+/// More organizations owe rows than a claim takes: the one served the longest ago has
+/// its turn first, so the newest of seventeen is posted in the second claim, not after
+/// the older backlogs of the sixteen.
+#[tokio::test]
+async fn an_organization_has_its_turn_past_the_backlogs_of_sixteen_others() {
+    let test = common::setup().await;
+    let system = test.system();
+    let mut endpoints = Vec::new();
+    for n in 0..17 {
+        let (org_id, workspace_id) = common::organization(&system, &format!("org{n}")).await;
+        let org = test.for_org(&org_id).expect("a handle");
+        let user_id = common::user(&org, &format!("admin{n}")).await;
+        let made_admin =
+            format!("UPDATE organization_members SET role = 'admin' WHERE user_id = '{user_id}'");
+        system
+            .execute_unchecked(&made_admin)
+            .await
+            .expect("the user administers the organization");
+        endpoints.push(endpoint(&org, &user_id, &[WebhookEventType::CardCreated]).await);
+        let board_id = board(&org, &workspace_id, &user_id).await;
+        let backlog = if n < 16 { 4 } else { 1 };
+        let mut cards: Vec<Block> = (0..backlog)
+            .map(|k| card(&board_id, &k.to_string()))
+            .collect();
+        org.insert_blocks(&mut cards, &user_id)
+            .await
+            .expect("stored");
+    }
+    let newest = endpoints.pop().expect("the seventeenth");
+    // The sixteen backlogs are due before the newest row, by an hour.
+    let older = format!(
+        "UPDATE webhook_deliveries SET due_at = due_at - interval '1 hour' \
+         WHERE endpoint_id <> '{newest}'"
+    );
+    system.execute_unchecked(&older).await.expect("set");
+    let limits = ClaimLimits {
+        rows: 16,
+        per_endpoint: 2,
+        per_org: 4,
+    };
+    let now = T0 * 2;
+
+    let first = claim_as(&test, now, limits).await;
+    assert_eq!(first.len(), 16);
+    assert!(
+        first.iter().all(|one| one.endpoint_id != newest),
+        "the sixteen older first, one each"
+    );
+    for claimed in &first {
+        let went = system.settle_webhook_delivery(claimed, delivered(now), now, LIMITS);
+        assert_eq!(went.await.expect("settled"), Settled::Done);
+    }
+    let second = claim_as(&test, now + 1, limits).await;
+    assert!(
+        second.iter().any(|one| one.endpoint_id == newest),
+        "its turn before the sixteen's second rows"
+    );
+}
+
 /// An endpoint turned off has the rows still to be posted to it due at no time, but a
 /// post under way, which settles as it goes; turned on again, they are due at once.
 #[tokio::test]
@@ -916,6 +975,58 @@ async fn a_rotated_secret_signs_beside_the_new_one_for_a_day() {
     test.execute_unchecked(a_day_ago).await.expect("set");
     system.purge_webhook_deliveries(0).await.expect("purged");
     assert_eq!(previous().await, ["none"], "forgotten");
+}
+
+/// A settled delivery asked for again while the retention's purge picks it stays: the
+/// purge deletes the row as the request left it, settled no more.
+#[tokio::test]
+async fn a_delivery_asked_for_again_while_the_purge_picks_it_stays() {
+    let test = common::setup().await;
+    one_delivery(&test).await;
+    let now = T0 * 2;
+    let claimed = claim(&test, now).await;
+    let system = test.system();
+    let settled = system.settle_webhook_delivery(&claimed[0], delivered(now), now, LIMITS);
+    assert_eq!(settled.await.expect("settled"), Settled::Done);
+
+    // The request's write stops once done, until let go; the purge waits for its row.
+    let mut gate = Gate::close(&test, "UPDATE").await;
+    let (store, endpoint) = (test.store.clone(), claimed[0].endpoint_id.clone());
+    let event = claimed[0].event.id.clone();
+    let asking = tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 100).await });
+    gate.wait_for_waiting(1).await;
+    let purging = tokio::spawn(async move { system.purge_webhook_deliveries(now + 1).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let asked = asking.await.expect("ends").expect("asked");
+    assert_eq!(asked, Redelivery::Queued);
+    let purged = purging.await.expect("ends").expect("purged");
+    assert_eq!(purged, 0, "settled no more");
+    let again = claim(&test, now + 2).await;
+    assert_eq!(again.len(), 1, "posted again");
+}
+
+/// A row of an endpoint that is off, past the retention, stays when the endpoint is
+/// turned on while the purge picks it: due again, it is the purge's no more.
+#[tokio::test]
+async fn a_row_of_an_endpoint_turned_on_while_the_purge_picks_it_stays() {
+    let test = common::setup().await;
+    let (alice, endpoint_id) = one_delivery(&test).await;
+    turn(&test, &endpoint_id, Turned::Off, &alice).await;
+    let past = T0 * 2;
+
+    let mut gate = Gate::close(&test, "UPDATE").await;
+    let (store, endpoint) = (test.store.clone(), endpoint_id.clone());
+    let turning = tokio::spawn(async move { turn(&store, &endpoint, Turned::On, &alice).await });
+    gate.wait_for_waiting(1).await;
+    let system = test.system();
+    let purging = tokio::spawn(async move { system.purge_webhook_deliveries(past).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    turning.await.expect("turned on");
+    let purged = purging.await.expect("ends").expect("purged");
+    assert_eq!(purged, 0, "due again");
+    assert_eq!(claim(&test, past).await.len(), 1, "posted");
 }
 
 /// A test asked for again while a new one is being noted waits for it, then is refused

@@ -33,8 +33,16 @@ const ENDPOINTS_WITH_ROWS: &str = "WITH RECURSIVE owing (org_id, endpoint_id) AS
 
 /// The statement of [`crate::Store::claim_webhook_deliveries`]: the rows due at `now`
 /// that `limits` allows, leased until `lease_until`, read as [`ClaimedDelivery`].
+///
+/// Each organization's first row comes before any one's second, and of the first rows,
+/// those of the organization served the longest ago (`webhook_endpoints.served_at`,
+/// the latest of its endpoints'), so more organizations than a claim takes have their
+/// turns. The endpoints of the rows claimed are noted served at `now`; one another
+/// holds meanwhile is passed by, as waiting for it could close a circle with what
+/// holds it.
 pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: ClaimLimits) -> Sql {
     let skip_held = scope.skipping_held(RowLock::Update.of("q"));
+    let skip_held_endpoint = scope.skipping_held(RowLock::NoKeyUpdate.of("x"));
     let mut sql = scope.sql([
         ENDPOINTS_WITH_ROWS,
         // The posts under way, few: each endpoint's, and each organization's.
@@ -46,8 +54,8 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
             " GROUP BY b.org_id, b.endpoint_id), \
              busy_orgs AS (SELECT org_id, sum(posts) AS posts FROM busy \
              GROUP BY org_id), \
-             ready AS (SELECT r.org_id, r.endpoint_id, r.event_id, r.due_at, r.nth \
-             FROM owing AS o JOIN webhook_endpoints AS e \
+             ready AS (SELECT r.org_id, r.endpoint_id, r.event_id, r.due_at, r.nth, \
+             e.served_at FROM owing AS o JOIN webhook_endpoints AS e \
              ON e.org_id = o.org_id AND e.id = o.endpoint_id AND e.enabled \
              LEFT JOIN busy AS b ON b.org_id = o.org_id \
              AND b.endpoint_id = o.endpoint_id CROSS JOIN LATERAL (\
@@ -65,19 +73,21 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
         .push(
             " - COALESCE(b.posts, 0), 0)) AS r), \
              ranked AS (SELECT y.org_id, y.endpoint_id, y.event_id, y.due_at, y.nth, \
+             y.served_at, max(y.served_at) OVER (PARTITION BY y.org_id) AS org_served, \
              COALESCE(bo.posts, 0) + row_number() OVER (PARTITION BY y.org_id \
-             ORDER BY y.nth, y.due_at, y.endpoint_id) AS org_nth FROM ready AS y \
-             LEFT JOIN busy_orgs AS bo ON bo.org_id = y.org_id), \
+             ORDER BY y.nth, y.served_at NULLS FIRST, y.due_at, y.endpoint_id) AS org_nth \
+             FROM ready AS y LEFT JOIN busy_orgs AS bo ON bo.org_id = y.org_id), \
              picked AS (SELECT org_id, endpoint_id, event_id FROM ranked \
              WHERE org_nth <= ",
         )
         .bind(limits.per_org)
         .push_bind(
-            " ORDER BY org_nth, nth, due_at, endpoint_id, event_id LIMIT ",
+            " ORDER BY org_nth, org_served NULLS FIRST, nth, served_at NULLS FIRST, \
+             due_at, endpoint_id, event_id LIMIT ",
             limits.rows,
         )
         .push_bind(
-            ") UPDATE webhook_deliveries AS d SET due_at = ",
+            "), claimed AS (UPDATE webhook_deliveries AS d SET due_at = ",
             Time(lease_until),
         )
         .push_bind(", leased_until = ", Time(lease_until))
@@ -98,7 +108,18 @@ pub(super) fn claim(scope: &Scope<'_>, now: i64, lease_until: i64, limits: Claim
             ", CASE WHEN e.secret_rotated_at > ",
             Time(now.saturating_sub(PREVIOUS_SECRET_SIGNS_MILLIS)),
         )
-        .push(" THEN e.previous_secret_sealed END");
+        .push_bind(
+            " THEN e.previous_secret_sealed END AS previous_secret_sealed), \
+             served AS (UPDATE webhook_endpoints AS s SET served_at = ",
+            Time(now),
+        )
+        .push(
+            " WHERE (s.org_id, s.id) IN (SELECT x.org_id, x.id \
+             FROM webhook_endpoints AS x WHERE (x.org_id, x.id) IN \
+             (SELECT c.org_id, c.endpoint_id FROM claimed AS c)",
+        )
+        .push_lock(skip_held_endpoint)
+        .push(")) SELECT * FROM claimed");
     sql
 }
 
