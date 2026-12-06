@@ -246,23 +246,24 @@ impl Gate {
     /// the gate holds, and those that wait for them.
     async fn wait_for_waiting(&mut self, count: i64) {
         let waiting = async {
-            loop {
-                let waiting: i64 = sqlx::query_scalar(
-                    "SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a \
-                     ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()",
-                )
-                .fetch_one(&mut self.conn)
-                .await
-                .expect("the waiting can be observed");
-                if waiting >= count {
-                    break;
-                }
+            while self.waiting().await < count {
                 tokio::time::sleep(std::time::Duration::from_millis(10)).await;
             }
         };
         tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
             .await
             .expect("the writes wait");
+    }
+
+    /// How many connections to the test's database wait for a lock now.
+    async fn waiting(&mut self) -> i64 {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a \
+             ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()",
+        )
+        .fetch_one(&mut self.conn)
+        .await
+        .expect("the waiting can be observed")
     }
 
     /// Lets the statements held go on.
@@ -1662,4 +1663,46 @@ async fn an_account_erased_while_a_change_it_made_is_noted_again_waits_its_turn(
         ["nobody", "nobody"],
         "forgotten"
     );
+}
+
+/// A change noted as its endpoint is deleted is no error for want of the endpoint: the
+/// deletion waits for the write, which holds the endpoint, and takes the row along.
+#[tokio::test]
+async fn a_change_noted_as_its_endpoint_is_deleted_goes_with_it() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardUpdated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut one = card(&board_id, "c");
+    test.insert_block(&mut one, &alice).await.expect("stored");
+    assert_eq!(rows(&test).await, 0, "nothing owed");
+    let changed = BlockPatch {
+        title: Some("c again".to_owned()),
+        ..BlockPatch::default()
+    };
+
+    let mut gate = Gate::before_the_row_of(&test, &one.id).await;
+    let (store, user, card_id) = (test.store.clone(), alice.clone(), one.id.clone());
+    let patching = tokio::spawn(async move { store.patch_block(&card_id, &changed, &user).await });
+    gate.wait_for_waiting(1).await;
+    let (store, user) = (test.store.clone(), alice.clone());
+    let deleting =
+        tokio::spawn(async move { store.delete_webhook_endpoint(&endpoint_id, &user).await });
+    // The deletion ends, or waits for the write.
+    let met = async {
+        while !deleting.is_finished() && gate.waiting().await < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), met)
+        .await
+        .expect("the deletion ends or waits");
+    gate.open().await;
+    let patched = patching.await.expect("ends");
+    let deleted = deleting.await.expect("ends");
+    assert!(
+        matches!((&patched, &deleted), (Ok(_), Ok(true))),
+        "{patched:?} {deleted:?}"
+    );
+    assert_eq!(rows(&test).await, 0, "the endpoint went with its rows");
 }
