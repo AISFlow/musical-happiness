@@ -11,9 +11,14 @@
 //! * the metadata of a file it names by its path: its mode (the `chmod` calls), its
 //!   owner (`chown`), its extended attributes, its times (`utime`), its attributes
 //!   (`file_setattr`), and its length (`truncate`, which Landlock covers from ABI 3);
-//! * the reach into another process: `ptrace`, `process_vm_readv` and `_writev`, the
-//!   `pidfd` calls, and a signal to any process but this one (`kill`, `tkill`,
-//!   `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`): `abort` signals itself.
+//! * the reach into another process of its user's, the server first: `ptrace`,
+//!   `process_vm_readv` and `_writev`, the `pidfd` calls; a signal to any process but
+//!   this one (`kill`, `tkill`, `tgkill`, `rt_sigqueueinfo`, `rt_tgsigqueueinfo`:
+//!   `abort` signals itself); the limits of any process but this one (`prlimit64`: a
+//!   limit of CPU or of files of 0 would end the server); an owner for a descriptor's
+//!   signals (`fcntl`'s `F_SETOWN`, `F_SETOWN_EX`: `SIGIO` on the pipe the server reads
+//!   would end it); and its priority, scheduling, CPUs and memory (`setpriority`,
+//!   `ioprio_set`, the `sched_set*` calls, `migrate_pages`, `move_pages`).
 //!
 //! A call of another architecture's (the i386 or arm32 calls a process may make on a
 //! kernel that runs both) kills the process: their numbers are not these. On `x86_64` a
@@ -40,11 +45,18 @@ const REFUSE: u32 = 0x0005_0000 | 1;
 /// `SECCOMP_RET_ALLOW`.
 const ALLOW: u32 = 0x7fff_0000;
 
-/// The offsets in `seccomp_data`: the call's number, the architecture, and the low half
-/// of the first argument (both architectures are little-endian).
+/// The offsets in `seccomp_data`: the call's number, the architecture, and the low
+/// halves of the first two arguments (both architectures are little-endian). The kernel
+/// reads a pid and a command of `fcntl` as 32 bits: their low half.
 const NUMBER: u32 = 0;
 const ARCHITECTURE: u32 = 4;
 const FIRST_ARGUMENT_LOW: u32 = 16;
+const SECOND_ARGUMENT_LOW: u32 = 24;
+
+/// The commands of `fcntl` that give a descriptor an owner to signal, the same on
+/// every architecture (`asm-generic/fcntl.h`).
+const F_SETOWN: u32 = 8;
+const F_SETOWN_EX: u32 = 15;
 
 /// Calls newer than the C library's tables, by number: from 424 on, every architecture
 /// numbers a new call alike.
@@ -65,6 +77,10 @@ pub(crate) struct Architecture {
     refused: &'static [c_long],
     /// The calls refused unless their first argument is this process.
     own_only: &'static [c_long],
+    /// The calls refused unless their first argument is this process or 0, the caller.
+    own_or_caller: &'static [c_long],
+    /// `fcntl`, refused for [`F_SETOWN`] and [`F_SETOWN_EX`].
+    fcntl: c_long,
 }
 
 /// `x86_64`'s numbers.
@@ -115,6 +131,14 @@ pub(crate) const RUNNING: Architecture = Architecture {
         libc::SYS_pidfd_open,
         libc::SYS_pidfd_getfd,
         libc::SYS_pidfd_send_signal,
+        libc::SYS_setpriority,
+        libc::SYS_ioprio_set,
+        libc::SYS_sched_setparam,
+        libc::SYS_sched_setscheduler,
+        libc::SYS_sched_setaffinity,
+        libc::SYS_sched_setattr,
+        libc::SYS_migrate_pages,
+        libc::SYS_move_pages,
     ],
     own_only: &[
         libc::SYS_kill,
@@ -123,6 +147,8 @@ pub(crate) const RUNNING: Architecture = Architecture {
         libc::SYS_rt_sigqueueinfo,
         libc::SYS_rt_tgsigqueueinfo,
     ],
+    own_or_caller: &[libc::SYS_prlimit64],
+    fcntl: libc::SYS_fcntl,
 };
 
 /// The number the C library knows `fchmodat2` by on `x86_64` is the one written here.
@@ -171,6 +197,14 @@ pub(crate) const RUNNING: Architecture = Architecture {
         libc::SYS_pidfd_open,
         libc::SYS_pidfd_getfd,
         libc::SYS_pidfd_send_signal,
+        libc::SYS_setpriority,
+        libc::SYS_ioprio_set,
+        libc::SYS_sched_setparam,
+        libc::SYS_sched_setscheduler,
+        libc::SYS_sched_setaffinity,
+        libc::SYS_sched_setattr,
+        libc::SYS_migrate_pages,
+        libc::SYS_move_pages,
     ],
     own_only: &[
         libc::SYS_kill,
@@ -179,6 +213,8 @@ pub(crate) const RUNNING: Architecture = Architecture {
         libc::SYS_rt_sigqueueinfo,
         libc::SYS_rt_tgsigqueueinfo,
     ],
+    own_or_caller: &[libc::SYS_prlimit64],
+    fcntl: libc::SYS_fcntl,
 };
 
 /// Loads the filter on this thread, for good; it sets no-new-privileges first.
@@ -215,7 +251,6 @@ fn program(architecture: &Architecture, own: u32) -> Vec<sock_filter> {
         program.extend([jump(JUMP_EQUAL, number(call), 0, 1), give(REFUSE)]);
     }
     for &call in architecture.own_only {
-        // The kernel reads the first argument as a pid_t: its low 32 bits.
         program.extend([
             jump(JUMP_EQUAL, number(call), 0, 4),
             load_word(FIRST_ARGUMENT_LOW),
@@ -224,6 +259,24 @@ fn program(architecture: &Architecture, own: u32) -> Vec<sock_filter> {
             give(ALLOW),
         ]);
     }
+    for &call in architecture.own_or_caller {
+        program.extend([
+            jump(JUMP_EQUAL, number(call), 0, 5),
+            load_word(FIRST_ARGUMENT_LOW),
+            jump(JUMP_EQUAL, own, 2, 0),
+            jump(JUMP_EQUAL, 0, 1, 0),
+            give(REFUSE),
+            give(ALLOW),
+        ]);
+    }
+    program.extend([
+        jump(JUMP_EQUAL, number(architecture.fcntl), 0, 5),
+        load_word(SECOND_ARGUMENT_LOW),
+        jump(JUMP_EQUAL, F_SETOWN, 2, 0),
+        jump(JUMP_EQUAL, F_SETOWN_EX, 1, 0),
+        give(ALLOW),
+        give(REFUSE),
+    ]);
     program.push(give(ALLOW));
     program
 }

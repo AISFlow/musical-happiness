@@ -23,6 +23,11 @@ impl Confinement {
     /// calls) as the child does, and sees what held. The calling thread and the rest of
     /// the process are not confined.
     ///
+    /// The steps before them (closing descriptors, the death signal, the limits) cannot
+    /// be tried on a thread of the server without touching the server: if the host
+    /// refuses one of them (a container's own filter refusing `close_range`, say), the
+    /// first PDF says so as [`crate::ExtractError::Unavailable`].
+    ///
     /// # Errors
     ///
     /// Fails if the thread cannot be started, or if it panicked.

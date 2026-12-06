@@ -52,6 +52,7 @@ mod acts {
             // close-on-exec.
             "fd" => std::fs::symlink_metadata("/proc/self/fd/9").map(drop),
             "kill" => signal_the_parent(),
+            "prlimit" => limit_the_parent(argument),
             other => Err(io::Error::other(format!("no act {other}"))),
         }
     }
@@ -72,9 +73,35 @@ mod acts {
 
     /// Signal 0 to the parent: whether a signal would be let through, sending none.
     fn signal_the_parent() -> io::Result<()> {
+        Ok(rustix::process::test_kill_process(parent()?)?)
+    }
+
+    /// Sets the parent's limit of core files to `argument`'s, `current maximum` (each a
+    /// number or `inf`): the parent's own values, so that nothing changes if it is let
+    /// through.
+    fn limit_the_parent(argument: &str) -> io::Result<()> {
+        let mut values = argument.split(' ').map(|value| match value {
+            "inf" => Ok(None),
+            number => number.parse().map(Some).map_err(io::Error::other),
+        });
+        let mut next = || {
+            values
+                .next()
+                .unwrap_or(Err(io::ErrorKind::InvalidInput.into()))
+        };
+        let limit = rustix::process::Rlimit {
+            current: next()?,
+            maximum: next()?,
+        };
+        let core = rustix::process::Resource::Core;
+        rustix::process::prlimit(Some(parent()?), core, limit)?;
+        Ok(())
+    }
+
+    /// The parent's process id.
+    fn parent() -> io::Result<rustix::process::Pid> {
         let parent = i32::try_from(parent_id()).map_err(io::Error::other)?;
-        let parent = rustix::process::Pid::from_raw(parent).ok_or(io::ErrorKind::NotFound)?;
-        Ok(rustix::process::test_kill_process(parent)?)
+        rustix::process::Pid::from_raw(parent).ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     /// The address in `argument`.

@@ -10,6 +10,7 @@ struct Call {
     number: u32,
     architecture: u32,
     first: u64,
+    second: u64,
 }
 
 impl Call {
@@ -18,11 +19,16 @@ impl Call {
             number: super::number(number),
             architecture: RUNNING.audit,
             first: 0,
+            second: 0,
         }
     }
 
     fn with_first(self, first: u64) -> Self {
         Self { first, ..self }
+    }
+
+    fn with_second(self, second: u64) -> Self {
+        Self { second, ..self }
     }
 }
 
@@ -38,7 +44,8 @@ fn verdict(program: &[sock_filter], call: &Call) -> u32 {
                 accumulator = match instruction.k {
                     NUMBER => call.number,
                     ARCHITECTURE => call.architecture,
-                    FIRST_ARGUMENT_LOW => u32::try_from(call.first & 0xFFFF_FFFF).expect("32"),
+                    FIRST_ARGUMENT_LOW => low_half(call.first),
+                    SECOND_ARGUMENT_LOW => low_half(call.second),
                     other => panic!("no word of seccomp_data at {other}"),
                 };
             }
@@ -59,6 +66,10 @@ fn verdict(program: &[sock_filter], call: &Call) -> u32 {
             other => panic!("not an instruction of the filter: {other:#x}"),
         }
     }
+}
+
+fn low_half(argument: u64) -> u32 {
+    u32::try_from(argument & 0xFFFF_FFFF).expect("32 bits")
 }
 
 fn filter() -> Vec<sock_filter> {
@@ -87,6 +98,8 @@ fn the_instructions_and_verdicts_are_the_kernels() {
     let eperm = u32::try_from(libc::EPERM).expect("EPERM");
     assert_eq!(REFUSE, libc::SECCOMP_RET_ERRNO | eperm, "refuse");
     assert_eq!(ALLOW, libc::SECCOMP_RET_ALLOW, "allow");
+    let set_owner = u32::try_from(libc::F_SETOWN).expect("F_SETOWN");
+    assert_eq!(F_SETOWN, set_owner, "F_SETOWN");
 }
 
 #[test]
@@ -116,6 +129,39 @@ fn a_signal_passes_to_this_process_alone() {
 }
 
 #[test]
+fn the_limits_of_this_process_alone_may_be_set() {
+    let filter = filter();
+    for &call in RUNNING.own_or_caller {
+        for caller in [0, u64::from(OWN)] {
+            let own = Call::of(call).with_first(caller);
+            assert_eq!(verdict(&filter, &own), ALLOW, "call {call} on {caller}");
+        }
+        for other in [1, u64::from(OWN) + 1] {
+            let to_other = Call::of(call).with_first(other);
+            assert_eq!(
+                verdict(&filter, &to_other),
+                REFUSE,
+                "call {call} on {other}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_descriptor_gets_no_owner_to_signal() {
+    let filter = filter();
+    for command in [F_SETOWN, F_SETOWN_EX] {
+        let set_owner = Call::of(RUNNING.fcntl).with_second(u64::from(command));
+        assert_eq!(verdict(&filter, &set_owner), REFUSE, "fcntl {command}");
+    }
+    // F_DUPFD, F_GETFD, F_SETFD, F_GETFL, F_SETFL, F_GETOWN, F_DUPFD_CLOEXEC.
+    for command in [0_u64, 1, 2, 3, 4, 9, 1030] {
+        let other = Call::of(RUNNING.fcntl).with_second(command);
+        assert_eq!(verdict(&filter, &other), ALLOW, "fcntl {command}");
+    }
+}
+
+#[test]
 fn the_calls_of_the_reader_pass() {
     let filter = filter();
     let reader = [
@@ -138,6 +184,9 @@ fn the_calls_of_the_reader_pass() {
         libc::SYS_getpid,
         libc::SYS_gettid,
         libc::SYS_getppid,
+        libc::SYS_fcntl,
+        libc::SYS_ioctl,
+        libc::SYS_prlimit64,
         libc::SYS_exit_group,
     ];
     for call in reader {
@@ -177,6 +226,8 @@ fn no_call_is_listed_twice() {
         .refused
         .iter()
         .chain(RUNNING.own_only)
+        .chain(RUNNING.own_or_caller)
+        .chain([&RUNNING.fcntl])
         .copied()
         .collect();
     let listed = calls.len();

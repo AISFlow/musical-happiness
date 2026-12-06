@@ -21,11 +21,11 @@ use crate::parent::{self, ChildCommand};
 /// most [`Extractor::max_waiting`] others and for at most [`Limits::wall_time`]; past
 /// either it is [`ExtractError::Busy`].
 ///
-/// Call it from a task of the runtime, not from `spawn_blocking`: the child is
-/// started on the calling thread and dies when that thread ends (the death signal
-/// that ends it with its parent, `PR_SET_PDEATHSIG`, follows the thread, not the
-/// process), and a thread of the blocking pool ends once it has been idle a while: its
-/// children would end as [`crate::Death::Signal`] 9.
+/// Call it from a task of the runtime, not from `spawn_blocking` nor inside
+/// `block_in_place`: the child is started on the calling thread and dies when that
+/// thread ends (the death signal that ends it with its parent, `PR_SET_PDEATHSIG`,
+/// follows the thread, not the process), and a thread of the blocking pool ends once it
+/// has been idle a while: its children would end as [`crate::Death::Signal`] 9.
 #[derive(Debug)]
 pub struct Extractor {
     command: ChildCommand,

@@ -183,6 +183,18 @@ async fn the_child_cannot_signal_the_server() {
 }
 
 #[tokio::test]
+async fn the_child_cannot_change_the_limits_of_the_server() {
+    // This process's own limit of core files, set again: nothing changes if it passes.
+    let core = rustix::process::getrlimit(rustix::process::Resource::Core);
+    let value =
+        |limit: Option<u64>| limit.map_or_else(|| "inf".to_owned(), |limit| limit.to_string());
+    let argument = format!("{} {}", value(core.current), value(core.maximum));
+    let (confined, unconfined) = both("prlimit", &argument).await;
+    assert_eq!(confined, refused(libc::EPERM));
+    assert_eq!(unconfined, DONE);
+}
+
+#[tokio::test]
 async fn the_child_keeps_no_descriptor_it_was_left() {
     // A shell opens 9 without close-on-exec and becomes the probe.
     let left_open = |confinement: &str| ChildCommand {
