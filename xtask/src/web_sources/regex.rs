@@ -107,12 +107,16 @@ impl Before {
     }
 
     /// Whether the code read ends with a whole target of a header: a name that does not
-    /// declare one, or a pattern or an expression in brackets (`(x)`, `[x]`, `{x}`).
+    /// declare one (a property is none, `x.const`), or a pattern or an expression in
+    /// brackets (`(x)`, `[x]`, `{x}`).
     fn after_target(&self, bytes: &[u8]) -> bool {
         match &self.word {
-            Some(word) => !DECLARATIONS
-                .iter()
-                .any(|keyword| keyword.as_bytes() == &bytes[word.start..word.end]),
+            Some(word) => {
+                word.after_dot
+                    || !DECLARATIONS
+                        .iter()
+                        .any(|keyword| keyword.as_bytes() == &bytes[word.start..word.end])
+            }
             None => matches!(self.last, b')' | b']' | b'}'),
         }
     }

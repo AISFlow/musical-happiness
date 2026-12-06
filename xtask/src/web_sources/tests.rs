@@ -108,6 +108,11 @@ fn the_of_after_any_whole_target_starts_a_regular_expression() {
         "for (const of of /`/.exec(input) ?? []) {",
         "for (of of /`/.exec(input) ?? []) {",
         "for (x.of of /`/.exec(input) ?? []) {",
+        // A property named as a declaring keyword is a whole target.
+        "for (obj.const of /`/.exec(input) ?? []) {",
+        "for (obj.let of /`/.exec(input) ?? []) {",
+        "for (obj.var of /`/.exec(input) ?? []) {",
+        "for (obj.using of /`/.exec(input) ?? []) {",
     ] {
         let code = format!("{header}\n  try {{ run(); }} catch {{}}\n}}\n");
         let lexed = lex(&code);
