@@ -26,6 +26,7 @@ test('the operator sets the plan and the administrators read it', async ({ page,
   await page.getByTestId('operator-step-up-password').fill(ADMIN.password);
   await page.getByTestId('operator-step-up-submit').click();
   await page.getByTestId('operator-tab-plans').click();
+  let restoredStatus: string | undefined;
   try {
     await page.getByTestId('operator-plans-org').fill(org.id);
     await page.getByTestId('operator-plans-read').click();
@@ -57,6 +58,7 @@ test('the operator sets the plan and the administrators read it', async ({ page,
     await expect(usage.getByTestId('org-usage-not-enforced')).toBeVisible();
     await expect(usage.getByTestId('org-usage-resets')).toContainText('start anew');
   } finally {
+    // Back to FREE whatever came of it; checked after, so as not to hide what failed.
     const free: Schemas['EntitlementGrantRequest'] = {
       tier: 'free',
       alphaEarlyAdopter: false,
@@ -64,7 +66,10 @@ test('the operator sets the plan and the administrators read it', async ({ page,
     };
     const restored = await page.request.put(`/api/v1/operator/orgs/${org.id}/entitlements`, {
       data: free,
+      // As the app sends every request that changes something.
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
     });
-    expect(restored.status()).toBe(200);
+    restoredStatus = `${restored.status()} ${await restored.text()}`;
   }
+  expect(restoredStatus).toMatch(/^200 /);
 });
