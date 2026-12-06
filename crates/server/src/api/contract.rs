@@ -166,8 +166,8 @@ under it) and on the teams of a board or a wiki \
 (`getLoginOptions`) and no sign-in through a provider starts for it. Nothing in it is \
 moved to or from another organization but by export and import, and no reference \
 reaches into it from outside or out of it. What changes in it is told to nobody else: \
-the server's operator is posted no block of it (`block_change_webhooks`), and it is in \
-no audit log anybody but its owner reads.
+it has no webhook endpoint (`createWebhook` is 404 for it, as `OrgAdmin` is), and it is \
+in no audit log anybody but its owner reads.
 
 An account that was made by a sign-in through an organization's provider has no \
 password (`hasPassword` of `getMe`), and until it has one its space is reached by any \

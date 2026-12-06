@@ -8,13 +8,11 @@
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use axum::http::header::{
-    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS,
-};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use fvoci_model::{
-    TripComputeRouteRequest, TripComputeRouteResponse, TripLocationParseRequest,
+    CleanFilename, TripComputeRouteRequest, TripComputeRouteResponse, TripLocationParseRequest,
     TripParsedLocation, TripPlacesSearchRequest, TripPlacesSearchResponse,
 };
 use serde::Deserialize;
@@ -26,6 +24,7 @@ use super::contract::params::{
     MemberWorkspaceId, TripId, TripStaticMapDay, TripStaticMapHeight, TripStaticMapWidth,
 };
 use super::contract::tag;
+use super::disposition::{Disposition, content_disposition};
 use super::query::{QueryParams, int_param, non_empty_opt};
 use super::workspace::InTrip;
 use super::{ApiResult, decode_object, json_response};
@@ -209,11 +208,7 @@ async fn handle_export_trip_gpx(
     Path((_, trip_id)): Path<(String, String)>,
 ) -> ApiResult {
     let (filename, xml) = ws.app.export_trip_gpx(&trip_id, &ws.caller.user_id).await?;
-    Ok(attachment_response(
-        "application/gpx+xml; charset=utf-8",
-        &filename,
-        xml,
-    ))
+    attachment_response("application/gpx+xml; charset=utf-8", &filename, xml)
 }
 
 /// Export trip stops, bookings, and route lines as `GeoJSON` (offline)
@@ -233,11 +228,7 @@ async fn handle_export_trip_geojson(
         .app
         .export_trip_geojson(&trip_id, &ws.caller.user_id)
         .await?;
-    Ok(attachment_response(
-        "application/geo+json; charset=utf-8",
-        &filename,
-        body,
-    ))
+    attachment_response("application/geo+json; charset=utf-8", &filename, body)
 }
 
 /// Export trip itinerary stops and bookings as RFC 5545 iCalendar `.ics` (offline)
@@ -254,28 +245,24 @@ async fn handle_export_trip_ics(
     Path((_, trip_id)): Path<(String, String)>,
 ) -> ApiResult {
     let (filename, ics) = ws.app.export_trip_ics(&trip_id, &ws.caller.user_id).await?;
-    Ok(attachment_response(
-        "text/calendar; charset=utf-8",
-        &filename,
-        ics,
-    ))
+    attachment_response("text/calendar; charset=utf-8", &filename, ics)
 }
 
-fn attachment_response(
-    content_type: &'static str,
-    filename: &str,
-    body: String,
-) -> axum::response::Response {
-    let disposition = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
-        .unwrap_or_else(|_| HeaderValue::from_static("attachment"));
-    (
-        StatusCode::OK,
-        [
-            (CONTENT_TYPE, HeaderValue::from_static(content_type)),
-            (CONTENT_DISPOSITION, disposition),
-            (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
-        ],
-        body,
-    )
-        .into_response()
+/// A download of `body`, offered as the file `filename`.
+///
+/// # Errors
+///
+/// Returns an internal error for a name that is none of a file, which an export of a trip
+/// never makes.
+fn attachment_response(content_type: &'static str, filename: &str, body: String) -> ApiResult {
+    let name = CleanFilename::parse(filename).map_err(|unfit| {
+        AppError::internal(format_args!("the export's name {filename:?} {unfit}"))
+    })?;
+    let (disposition, saved_as) = content_disposition(Disposition::Attachment, &name)?;
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static(content_type)),
+        (disposition, saved_as),
+        (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
+    ];
+    Ok((StatusCode::OK, headers, body).into_response())
 }

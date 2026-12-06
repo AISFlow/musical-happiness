@@ -25,7 +25,7 @@ use fvoci_store::{
 
 use super::auth::account_error;
 use super::language::Language;
-use super::signups::SignupMarker;
+use super::signups::{Confirmation, SignupMarker};
 use super::{App, Asker, ContainerAccess, Device};
 use crate::auth::now_millis;
 use crate::auth::secret::{new_secret, token_digest};
@@ -447,10 +447,14 @@ impl App {
     ) -> Result<Admission, AppError> {
         let attempt = self.admit_registration(address)?;
         let mut new_user = None;
+        let mut pending_signup = None;
         let mut settled = None;
         for _ in 0..ATTEMPTS {
-            match self.try_accepting(token, accepting, &mut new_user).await? {
-                Tried::Settled(found) => {
+            match self
+                .try_accepting(token, accepting, &mut new_user, &mut pending_signup)
+                .await
+            {
+                Ok(Tried::Settled(found)) => {
                     let Settled {
                         app,
                         accepted,
@@ -460,21 +464,28 @@ impl App {
                     break;
                 }
                 // Whether the maker may still invite is asked again, of what they are now.
-                Tried::Again => {}
+                Ok(Tried::Again) => {}
+                Err(error) => {
+                    self.give_back_unsent_verification(pending_signup);
+                    return Err(error);
+                }
             }
         }
         // Its maker was changed every time it was tried: as good as no link.
         let Some((app, accepted, waiting)) = settled else {
+            self.give_back_unsent_verification(pending_signup);
             return Err(AppError::invitation_unavailable());
         };
-        if let Some((signup, browser)) = waiting {
+        if let Some(pending) = waiting {
             tracing::info!(
-                signup_id = %signup.id,
+                signup_id = %pending.signup.id,
                 workspace_id = %accepted.workspace_id,
                 "an invitation was accepted by a registration that waits for its address"
             );
-            self.wake_mail();
-            return Ok(Admission::Waiting(browser));
+            if pending.confirmation.is_some() {
+                self.wake_mail();
+            }
+            return Ok(Admission::Waiting(pending.browser));
         }
         if new_user.is_some() {
             self.metrics().registered();
@@ -538,13 +549,31 @@ impl App {
         }
     }
 
+    /// Returns a verification quota slot taken by a prepared registration that was
+    /// never committed.
+    fn give_back_unsent_verification(&self, pending: Option<PendingSignup>) {
+        if let Some(unsent) = pending
+            && let Some(reservation) = unsent
+                .confirmation
+                .as_ref()
+                .and_then(Confirmation::reservation)
+        {
+            self.inner
+                .mail
+                .give_back_verification(&unsent.signup.email, reservation);
+        }
+    }
+
     /// One attempt of [`App::accept_invitation`]: settled, or to be tried again for a
-    /// maker who changed meanwhile. A new account is hashed once, into `new_user`.
+    /// maker who changed meanwhile. A new account is hashed once, into `new_user`, and
+    /// a pending registration is prepared once, into `pending_signup`, so retries do
+    /// not spend extra verification quota.
     async fn try_accepting(
         &self,
         token: &str,
         accepting: Accepting<'_>,
         new_user: &mut Option<User>,
+        pending_signup: &mut Option<PendingSignup>,
     ) -> Result<Tried, AppError> {
         let replacing = match accepting {
             Accepting::NewAccount { browser, .. } => self.replaced_by(browser),
@@ -558,61 +587,34 @@ impl App {
         let inviter = maker.inviter(&invitation.created_by);
         let digest = token_digest(token);
         let now = now_millis();
-        let mut waiting = None;
         // Only now, for a link that is there, is a password hashed, and once.
-        let acceptance = match accepting {
+        let (acceptance, is_waiting) = match accepting {
             Accepting::SignedIn(asker) => {
                 // Who holds the link knows the organization it leads into: a session
                 // that organization does not take is told so, and let in nowhere.
                 app.require_session_opens_organization(asker).await?;
                 let acceptor = Acceptor::Account(asker.user_id);
-                app.store()
+                let result = app
+                    .store()
                     .accept_invitation(&digest, acceptor, now, inviter)
-                    .await
+                    .await;
+                (result, false)
             }
             Accepting::NewAccount {
                 account, language, ..
             } => {
-                let user = match new_user {
-                    Some(user) => user,
-                    empty => empty.insert(app.new_account(account, replacing).await?),
+                let link = LinkAttempt {
+                    invitation: &invitation,
+                    digest: &digest,
+                    now,
+                    inviter,
+                    replacing,
                 };
-                let skip_handle = account.skipped_handle();
-                let skip_handle = skip_handle.as_deref();
-                if self.verifies_email() && !mailed_to(&invitation, &user.email) {
-                    let (mut signup, browser, confirmation) = app
-                        .signup_by_link(user, &invitation.id, language, now)
-                        .await?;
-                    let reserved = app
-                        .store()
-                        .reserve_invitation(
-                            &digest,
-                            &mut signup,
-                            replacing,
-                            now,
-                            inviter,
-                            skip_handle,
-                            confirmation.as_ref().map(|mail| mail.mail(now)).as_ref(),
-                        )
-                        .await;
-                    waiting = Some((signup, browser));
-                    reserved
-                } else {
-                    let acceptor = match replacing {
-                        Some(browser) => Acceptor::Replacing {
-                            user,
-                            skip_handle,
-                            browser,
-                        },
-                        None => Acceptor::NewAccount { user, skip_handle },
-                    };
-                    app.store()
-                        .accept_invitation(&digest, acceptor, now, inviter)
-                        .await
-                }
+                app.accept_new_account(link, account, language, new_user, pending_signup)
+                    .await?
             }
-        }
-        .map_err(|error| match error {
+        };
+        let acceptance = acceptance.map_err(|error| match error {
             // Used up after all, by the time the acceptance was written.
             StoreError::Conflict(Taken::LinkUse) => AppError::invitation_unavailable(),
             error @ StoreError::Conflict(_) => account_error(error),
@@ -620,6 +622,7 @@ impl App {
         })?;
         match acceptance {
             Acceptance::Accepted(accepted) => {
+                let waiting = is_waiting.then(|| pending_signup.take()).flatten();
                 if waiting.is_none() {
                     app.collab()
                         .recheck_access(
@@ -639,6 +642,69 @@ impl App {
             Acceptance::Unavailable => Err(AppError::invitation_unavailable()),
             Acceptance::InviterChanged => Ok(Tried::Again),
         }
+    }
+
+    /// Accepts or reserves `link` for a new account, hashing `new_user` and preparing
+    /// `pending_signup` at most once across retries.
+    async fn accept_new_account(
+        &self,
+        link: LinkAttempt<'_>,
+        account: &CheckedAccount,
+        language: &str,
+        new_user: &mut Option<User>,
+        pending_signup: &mut Option<PendingSignup>,
+    ) -> Result<(Result<Acceptance, StoreError>, bool), AppError> {
+        let user = match new_user {
+            Some(user) => user,
+            empty => empty.insert(self.new_account(account, link.replacing).await?),
+        };
+        let skip_handle = account.skipped_handle();
+        let skip_handle = skip_handle.as_deref();
+        if self.verifies_email() && !mailed_to(link.invitation, &user.email) {
+            let pending = match pending_signup {
+                Some(pending) => pending,
+                empty => {
+                    let (signup, browser, confirmation) = self
+                        .signup_by_link(user, &link.invitation.id, language, link.now)
+                        .await?;
+                    empty.insert(PendingSignup {
+                        signup,
+                        browser,
+                        confirmation,
+                    })
+                }
+            };
+            let reserved = self
+                .store()
+                .reserve_invitation(
+                    link.digest,
+                    &mut pending.signup,
+                    link.replacing,
+                    link.now,
+                    link.inviter,
+                    skip_handle,
+                    pending
+                        .confirmation
+                        .as_ref()
+                        .map(|mail| mail.mail(link.now))
+                        .as_ref(),
+                )
+                .await;
+            return Ok((reserved, true));
+        }
+        let acceptor = match link.replacing {
+            Some(browser) => Acceptor::Replacing {
+                user,
+                skip_handle,
+                browser,
+            },
+            None => Acceptor::NewAccount { user, skip_handle },
+        };
+        let accepted = self
+            .store()
+            .accept_invitation(link.digest, acceptor, link.now, link.inviter)
+            .await;
+        Ok((accepted, false))
     }
 
     /// Shows who came in by a guest's link to whoever is on its board.
@@ -710,6 +776,23 @@ pub enum Admission {
     Waiting(SignupMarker),
 }
 
+/// The link context of one acceptance attempt.
+struct LinkAttempt<'a> {
+    invitation: &'a Invitation,
+    digest: &'a str,
+    now: i64,
+    inviter: Inviter<'a>,
+    replacing: Option<&'a str>,
+}
+
+/// A registration prepared for an acceptance that waits for its address, kept across
+/// retries on `InviterChanged` so its verification quota slot is taken once.
+struct PendingSignup {
+    signup: Signup,
+    browser: SignupMarker,
+    confirmation: Option<Confirmation>,
+}
+
 /// An acceptance that was written.
 struct Settled {
     /// The application behind the wall of the link's organization.
@@ -717,7 +800,7 @@ struct Settled {
     accepted: Accepted,
     /// The registration that waits for its address, where a new account waits, and
     /// the marker of the browser it was made from.
-    waiting: Option<(Signup, SignupMarker)>,
+    waiting: Option<PendingSignup>,
 }
 
 /// What an attempt to accept came to.

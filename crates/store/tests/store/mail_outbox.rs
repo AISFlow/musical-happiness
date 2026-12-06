@@ -4,14 +4,15 @@
 //! passed over, an outcome is written once, and the retention removes the addresses of
 //! the messages that ended. What other writes do to it is in `mail_outbox_causes`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use fvoci_model::{MailError, MailKind, MailLane, MailOutcome, new_id};
 use fvoci_store::{
-    Attempt, ClaimedMail, MailClaim, MailPayload, NewMail, ServerFence, ServerLock, Store,
+    ClaimedMail, MailAttempt, MailClaim, MailPayload, NewMail, ServerFence, ServerLock, Store,
 };
 
 use crate::common::{self, TestStore};
+use crate::lock_gate::Gate;
 
 pub(crate) const NOW: i64 = 1_780_272_000_000;
 const HOUR: i64 = 3_600_000;
@@ -67,7 +68,7 @@ async fn claim(store: &Store, fence: &ServerFence, now: i64) -> Option<ClaimedMa
 
 /// The lock of the server of the test's database, taken as a server takes it, and its
 /// proof, which a claim asks for.
-async fn server_lock(store: &Store) -> (ServerLock, ServerFence) {
+pub(crate) async fn server_lock(store: &Store) -> (ServerLock, ServerFence) {
     let lock = store
         .try_lock_server("a test")
         .await
@@ -77,24 +78,36 @@ async fn server_lock(store: &Store) -> (ServerLock, ServerFence) {
     (lock, fence)
 }
 
-/// Claims the message `id` at `now` as a drain does, passing over every other, under
-/// a lock taken for the claim and let go of after; none once it has an outcome: what a
-/// drain holds as it writes the message.
-pub(crate) async fn claim_of(test: &TestStore, id: &str, now: i64) -> Option<ClaimedMail> {
+/// Claims the message `id` at `now` under `fence` as a drain does, passing over every
+/// other; none once it has an outcome: what a drain holds as it writes the message.
+pub(crate) async fn claim_of_under(
+    test: &TestStore,
+    fence: &ServerFence,
+    id: &str,
+    now: i64,
+) -> Option<ClaimedMail> {
     let others = test
         .texts_unchecked(&format!(
             "SELECT id::text FROM mail_outbox WHERE id <> '{id}'"
         ))
         .await
         .expect("the outbox is read");
-    let (lock, fence) = server_lock(test).await;
     let passing = MailClaim {
         passing: &others,
         ..claim_at(now)
     };
-    let claimed = test.claim_mail(&fence, &passing).await;
+    test.claim_mail(fence, &passing)
+        .await
+        .expect("the claim runs")
+}
+
+/// Claims the message `id` at `now` as a drain does, passing over every other, under
+/// a lock taken for the claim and let go of after; none once it has an outcome.
+pub(crate) async fn claim_of(test: &TestStore, id: &str, now: i64) -> Option<ClaimedMail> {
+    let (lock, fence) = server_lock(test).await;
+    let claimed = claim_of_under(test, &fence, id, now).await;
     lock.release().await;
-    claimed.expect("the claim runs")
+    claimed
 }
 
 /// The outbox as `recipient outcome attempts`, oldest first.
@@ -122,16 +135,18 @@ async fn claims_at_once_take_each_message_once() {
         .await;
     }
     let (_lock, fence) = server_lock(&test).await;
-    let claimers = (0..8).map(|_| {
-        let store: Store = (*test).clone();
-        tokio::spawn(async move {
-            let mut taken = Vec::new();
-            while let Some(mail) = claim(&store, &fence, NOW + HOUR).await {
-                taken.push(mail.id);
-            }
-            taken
+    let claimers: Vec<_> = (0..8)
+        .map(|_| {
+            let store: Store = (*test).clone();
+            tokio::spawn(async move {
+                let mut taken = Vec::new();
+                while let Some(mail) = claim(&store, &fence, NOW + HOUR).await {
+                    taken.push(mail.id);
+                }
+                taken
+            })
         })
-    });
+        .collect();
     let mut taken = Vec::new();
     for claimer in claimers {
         taken.extend(claimer.await.expect("a claimer"));
@@ -154,7 +169,7 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
     assert_eq!((first.id.as_str(), first.attempts), (id.as_str(), 1));
     assert_eq!(claim(&test, &fence, NOW + 1).await, None, "leased");
     assert_eq!(
-        test.next_mail_due().await.expect("read"),
+        test.next_mail_due(&ALL, &[]).await.expect("read"),
         Some(NOW + HOUR),
         "due again once its lease runs out"
     );
@@ -173,7 +188,8 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
             &third,
             NOW + 2 * HOUR,
             Some(MailError::WayClosed),
-            Attempt::GivenBack
+            MailAttempt::GivenBack,
+            None,
         )
         .await
         .expect("let go of")
@@ -184,7 +200,7 @@ async fn a_lease_keeps_its_message_until_it_runs_out_or_is_let_go_of() {
         "not due yet"
     );
     assert_eq!(
-        test.next_mail_due().await.expect("read"),
+        test.next_mail_due(&ALL, &[]).await.expect("read"),
         Some(NOW + 2 * HOUR)
     );
     let again = claim(&test, &fence, NOW + 2 * HOUR)
@@ -238,7 +254,7 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
     );
     assert!(
         !test
-            .retry_mail(&first, NOW + 2, None, Attempt::GivenBack)
+            .retry_mail(&first, NOW + 2, None, MailAttempt::GivenBack, None)
             .await
             .expect("ran"),
         "the next claim's lease stays"
@@ -250,20 +266,45 @@ async fn a_claim_needs_its_lock_held_and_its_message_its_lease() {
             .expect("ran"),
         "a claim let go of ends nothing"
     );
+    let updated_payload = MailPayload::new(r#"{"saved":true}"#.to_owned());
     assert!(
-        test.retry_mail(&second, NOW + 2, None, Attempt::GivenBack)
+        !test
+            .retry_mail(
+                &first,
+                NOW + 2,
+                None,
+                MailAttempt::GivenBack,
+                Some(&updated_payload)
+            )
             .await
-            .expect("given back")
+            .expect("ran"),
+        "a stale claim cannot overwrite the payload"
+    );
+    assert!(
+        test.retry_mail(
+            &second,
+            NOW + 2,
+            None,
+            MailAttempt::GivenBack,
+            Some(&updated_payload)
+        )
+        .await
+        .expect("given back")
     );
     assert!(
         !test
-            .retry_mail(&second, NOW + 2, None, Attempt::GivenBack)
+            .retry_mail(&second, NOW + 2, None, MailAttempt::GivenBack, None)
             .await
             .expect("ran"),
         "given back once"
     );
     assert_eq!(outbox(&test).await, ["a@example.test waits 1"]);
     let third = claim(&test, &next_fence, NOW + 2).await.expect("due");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(third.payload.as_str()).expect("json"),
+        serde_json::json!({"saved": true}),
+        "retry_mail persists updated payload when the lease matches"
+    );
     assert!(
         test.finish_mail(&first, MailOutcome::Sent, None, NOW + 3)
             .await
@@ -361,7 +402,7 @@ async fn an_outcome_is_written_once() {
     );
     assert!(
         !test
-            .retry_mail(&claimed, NOW + 3, None, Attempt::Counted)
+            .retry_mail(&claimed, NOW + 3, None, MailAttempt::Counted, None)
             .await
             .expect("ran")
     );
@@ -429,11 +470,14 @@ async fn the_retention_removes_the_ended_and_gives_up_the_stale() {
     )
     .await;
     let pruned = test
-        .prune_mail_outbox(NOW + HOUR, NOW + 3 * HOUR)
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 3 * HOUR)
         .await
         .expect("pruned");
     assert_eq!(pruned.removed, 1);
-    assert_eq!(pruned.given_up, [MailKind::EmailVerification]);
+    assert_eq!(
+        pruned.given_up,
+        BTreeMap::from([(MailKind::EmailVerification, 1)])
+    );
     assert_eq!(
         outbox(&test).await,
         [
@@ -470,11 +514,153 @@ async fn the_retention_gives_up_a_stale_message_whose_lease_ran_out() {
     ))
     .await
     .expect("left leased");
+    let (_lock, fence) = server_lock(&test).await;
     let pruned = test
-        .prune_mail_outbox(NOW + 2 * HOUR, NOW + 3 * HOUR)
+        .prune_mail_outbox(&fence, NOW + 2 * HOUR, NOW + 3 * HOUR)
         .await
         .expect("pruned");
-    assert_eq!(pruned.given_up, [MailKind::PasswordReset]);
+    assert_eq!(
+        pruned.given_up,
+        BTreeMap::from([(MailKind::PasswordReset, 1)])
+    );
     assert_eq!(outbox(&test).await, ["left@example.test given_up 0"]);
+    test.teardown().await;
+}
+
+/// `next_mail_due` considers only the requested lanes and skips messages currently
+/// in flight (`passing`), even if a skipped row has an expired lease.
+#[tokio::test]
+async fn next_mail_due_filters_by_lanes_and_passing() {
+    let test = common::setup().await;
+    let org = test.org_id.clone();
+    let inv = queue(
+        &test,
+        MailKind::Invitation,
+        "inv@example.test",
+        Some(&org),
+        NOW,
+    )
+    .await;
+    let reset = queue(&test, MailKind::PasswordReset, "r@example.test", None, NOW).await;
+    let (_lock, fence) = server_lock(&test).await;
+    let claimed = claim(&test, &fence, NOW).await.expect("recovery claimed");
+    assert_eq!(claimed.id, reset);
+    assert!(
+        test.retry_mail(
+            &claimed,
+            NOW + 1_000,
+            Some(MailError::Deferred),
+            MailAttempt::Counted,
+            None,
+        )
+        .await
+        .expect("retried")
+    );
+    assert_eq!(
+        test.next_mail_due(&ALL, &[]).await.expect("all lanes"),
+        Some(NOW)
+    );
+    assert_eq!(
+        test.next_mail_due(&[MailLane::Recovery], &[])
+            .await
+            .expect("recovery lane only"),
+        Some(NOW + 1_000)
+    );
+    assert_eq!(
+        test.next_mail_due(&ALL, &[inv])
+            .await
+            .expect("passing invitation excluded"),
+        Some(NOW + 1_000)
+    );
+    assert_eq!(test.next_mail_due(&[], &[]).await.expect("no lanes"), None);
+    test.teardown().await;
+}
+
+/// `prune_mail_outbox` checks `ServerFence`, skips locked stale rows, and batches
+/// `GivenUp` updates in chunks of 1,000.
+#[tokio::test]
+async fn prune_mail_outbox_honors_fence_skips_locked_rows_and_batches_stale_give_ups() {
+    let test = common::setup().await;
+    let (stale_lock, stale_fence) = server_lock(&test).await;
+    let locked_id = queue(
+        &test,
+        MailKind::PasswordReset,
+        "locked@example.test",
+        None,
+        NOW,
+    )
+    .await;
+    let free_id = queue(&test, MailKind::EmailChange, "free@example.test", None, NOW).await;
+    stale_lock.release().await;
+    let (_lock, fence) = server_lock(&test).await;
+
+    // A stale fence deletes and gives up nothing.
+    let stale = test
+        .prune_mail_outbox(&stale_fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("stale prune ran");
+    assert_eq!(stale.removed, 0);
+    assert_eq!(stale.given_up, BTreeMap::new());
+
+    // Holding a row lock on `locked_id` lets `SKIP LOCKED` give up `free_id` without waiting.
+    let gate = Gate::holding(
+        &test,
+        &format!("SELECT id FROM mail_outbox WHERE id = '{locked_id}' FOR UPDATE"),
+    )
+    .await;
+    let pruned = test
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("skipped locked row");
+    assert_eq!(
+        pruned.given_up,
+        BTreeMap::from([(MailKind::EmailChange, 1)])
+    );
+    gate.commit().await;
+    let pruned = test
+        .prune_mail_outbox(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("now unlocked");
+    assert_eq!(
+        pruned.given_up,
+        BTreeMap::from([(MailKind::PasswordReset, 1)])
+    );
+    assert_ne!(locked_id, free_id);
+
+    // Seed 1,005 stale waiting rows and verify `prune_mail_outbox_batch` caps at 1,000.
+    let ts = fvoci_store::testing::time_sql(NOW);
+    let values: Vec<String> = (1..=1005)
+        .map(|g| {
+            format!(
+                "('{}', 'password_reset', 0, 'b{g}@example.test', '{{}}'::jsonb, {ts}, {ts})",
+                new_id()
+            )
+        })
+        .collect();
+    test.execute_unchecked(&format!(
+        "INSERT INTO mail_outbox (id, kind, lane, recipient, payload, created_at, not_before) \
+         VALUES {}",
+        values.join(", ")
+    ))
+    .await
+    .expect("seeded 1005 rows");
+    let first = test
+        .prune_mail_outbox_batch(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("first batch");
+    assert_eq!(
+        first.given_up,
+        BTreeMap::from([(MailKind::PasswordReset, 1000)])
+    );
+    assert!(first.more, "5 rows remain");
+    let second = test
+        .prune_mail_outbox_batch(&fence, NOW + HOUR, NOW + 2 * HOUR)
+        .await
+        .expect("second batch");
+    assert_eq!(
+        second.given_up,
+        BTreeMap::from([(MailKind::PasswordReset, 5)])
+    );
+    assert!(!second.more, "no rows remain");
     test.teardown().await;
 }

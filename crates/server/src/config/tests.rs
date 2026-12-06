@@ -191,7 +191,8 @@ fn environment_overrides_the_file_and_the_defaults() {
         "FVOCI_PORT" => Some("9001".to_owned()),
         "FVOCI_DATABASE_CONNECTION" => Some("postgres://u@h/db".to_owned()),
         "FVOCI_ALLOW_PUBLIC_LINKS" => Some("true".to_owned()),
-        "FVOCI_BLOCK_CHANGE_WEBHOOKS" => Some("http://a/hook, http://b/hook".to_owned()),
+        "FVOCI_ALLOWED_ORIGINS" => Some("http://a.test, http://b.test".to_owned()),
+        "FVOCI_WEBHOOK_MAX_ATTEMPTS" => Some("5".to_owned()),
         "FVOCI_SESSION_IDLE_DAYS" => Some("3".to_owned()),
         _ => None,
     };
@@ -202,10 +203,8 @@ fn environment_overrides_the_file_and_the_defaults() {
         config.allow_public_links,
         "a flag is read from the environment"
     );
-    assert_eq!(
-        config.block_change_webhooks,
-        ["http://a/hook", "http://b/hook"]
-    );
+    assert_eq!(config.allowed_origins, ["http://a.test", "http://b.test"]);
+    assert_eq!(config.webhooks.webhook_max_attempts, 5);
     assert_eq!(config.session_idle_days, 3);
 }
 
@@ -585,19 +584,11 @@ fn the_request_limit_defaults_to_twelve_mebibytes_and_can_be_set() {
 #[test]
 fn debug_output_hides_secrets() {
     let text = r#"{"database_connection": "postgres://u:hunter2@h/db",
-        "file_storage_s3": {"secret_access_key": "s3cr3t"},
-        "block_change_webhooks": ["https://hooks.example.test/services/T0/B0/h00ks3cr3t",
-            "https://user:pa55word@other.example.test:8443/hook?token=t0k3n"]}"#;
+        "file_storage_s3": {"secret_access_key": "s3cr3t"}}"#;
     let debug = format!("{:?}", Configuration::parse(text, no_env).expect("valid"));
-    for secret in ["hunter2", "s3cr3t", "h00ks3cr3t", "pa55word", "t0k3n"] {
+    for secret in ["hunter2", "s3cr3t"] {
         assert!(!debug.contains(secret), "{secret} is in {debug}");
     }
-    assert!(
-        debug.contains(
-            r#"block_change_webhooks: ["https://hooks.example.test/…", "https://other.example.test:8443/…"]"#
-        ),
-        "a webhook is shown by its origin: {debug}"
-    );
 }
 
 /// `search_engine` is read from the file and from `FVOCI_SEARCH_ENGINE`, and the server
@@ -853,6 +844,7 @@ fn the_configuration_document_lists_every_key() {
         .chain(&super::legal::ENV_KEYS)
         .chain(&super::ai::ENV_KEYS)
         .chain(&super::geo::ENV_KEYS)
+        .chain(&super::webhooks::ENV_KEYS)
         .map(|(key, _)| ((*key).to_owned(), env_name(key)))
         .collect();
     assert_eq!(

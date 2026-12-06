@@ -7,14 +7,14 @@ use std::net::IpAddr;
 use std::time::Instant;
 
 use fvoci_model::{MailKind, Me, Session, new_id};
-use fvoci_store::{ClaimedMail, MailDraft, MailPayload, NewMail};
+use fvoci_store::{ClaimedMail, MailDraft, MailPayload, MailRenewal, NewMail, ServerFence};
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 
 use super::App;
 use super::auth::{WrongPassword, account_error};
 use super::language::Language;
-use super::mail::{Content, Letter, Mailer, SecretLink, SecretPage, Written};
+use super::mail::{Content, Letter, Mailer, Reservation, SecretLink, SecretPage, Written};
 use super::password_reset::InLanguage;
 use crate::auth::limiter::RetryAfter;
 use crate::auth::now_millis;
@@ -32,6 +32,14 @@ struct Waiting {
     user_id: String,
     /// The address that is to be confirmed.
     email: String,
+}
+
+/// A prepared email-change message together with its reserved hourly quota slots.
+struct PreparedEmailChangeMail {
+    id: String,
+    payload: MailPayload,
+    account: Reservation,
+    address: Reservation,
 }
 
 impl Waiting {
@@ -133,23 +141,27 @@ impl App {
         let message = self
             .email_change_message(&waiting, Language::written_in(language))
             .await?;
-        let mail = message
-            .as_ref()
-            .map(|(id, payload)| waiting.mail(id, payload));
-        if !self
-            .store()
-            .ask_email_change(
-                &waiting.user_id,
-                &user.password_hash,
-                email,
-                now,
-                mail.as_ref(),
-            )
-            .await?
+        let asked = {
+            let mail = message.as_ref().map(|m| waiting.mail(&m.id, &m.payload));
+            self.store()
+                .ask_email_change(
+                    &waiting.user_id,
+                    &user.password_hash,
+                    email,
+                    now,
+                    mail.as_ref(),
+                )
+                .await
+        };
+        if !matches!(asked, Ok(true))
+            && let Some(prepared) = &message
         {
+            self.give_back_email_change_quota(&waiting, prepared);
+        }
+        if !asked? {
             return Err(changed_meanwhile());
         }
-        if mail.is_some() {
+        if message.is_some() {
             self.wake_mail();
         }
         Ok(())
@@ -330,12 +342,17 @@ impl App {
     /// address again. What became of it is logged, never told.
     async fn mail_email_change(&self, waiting: &Waiting, requested: Option<Language>) {
         let queued = async {
-            let Some((id, payload)) = self.email_change_message(waiting, requested).await? else {
+            let Some(prepared) = self.email_change_message(waiting, requested).await? else {
                 return Ok(false);
             };
-            self.store()
-                .queue_mail(&[waiting.mail(&id, &payload)])
-                .await?;
+            if let Err(error) = self
+                .store()
+                .queue_mail(&[waiting.mail(&prepared.id, &prepared.payload)])
+                .await
+            {
+                self.give_back_email_change_quota(waiting, &prepared);
+                return Err(error.into());
+            }
             Ok::<_, AppError>(true)
         };
         match queued.await {
@@ -345,27 +362,54 @@ impl App {
         }
     }
 
-    /// The identifier and the payload of a message of the link of `waiting`, in the
-    /// account's language: none once the account's hour or the address's is used up.
-    /// Every asking is one of both hours, before anything is known of the address.
+    /// Refunds the account and address hourly quota slots held by `prepared`.
+    fn give_back_email_change_quota(&self, waiting: &Waiting, prepared: &PreparedEmailChangeMail) {
+        self.inner
+            .mail
+            .give_back_email_change(&waiting.user_id, prepared.account);
+        self.inner
+            .mail
+            .give_back_verification(&waiting.email, prepared.address);
+    }
+
+    /// The identifier, payload, and quota reservations of a message of the link of
+    /// `waiting`, in the account's language: none once the account's hour or the
+    /// address's is used up. Every asking is one of both hours, before anything is
+    /// known of the address.
     async fn email_change_message(
         &self,
         waiting: &Waiting,
         requested: Option<Language>,
-    ) -> Result<Option<(String, MailPayload)>, AppError> {
-        if !self.inner.mail.count_email_change(&waiting.user_id) {
+    ) -> Result<Option<PreparedEmailChangeMail>, AppError> {
+        let Some(account) = self.inner.mail.count_email_change(&waiting.user_id) else {
             tracing::info!("address change mail dropped: the account's hourly limit");
             return Ok(None);
-        }
-        if !self.inner.mail.count_verification(&waiting.email) {
+        };
+        let Some(address) = self.inner.mail.count_verification(&waiting.email) else {
             tracing::info!("address change mail dropped: the address's hourly limit");
             return Ok(None);
-        }
+        };
         let language = self.mail_language(&waiting.user_id, requested).await;
-        let payload = Mailer::payload(&InLanguage {
+        let payload = match Mailer::payload(&InLanguage {
             language: language.tag().to_owned(),
-        })?;
-        Ok(Some((new_id(), payload)))
+        }) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.inner
+                    .mail
+                    .give_back_email_change(&waiting.user_id, account);
+                self.inner
+                    .mail
+                    .give_back_verification(&waiting.email, address);
+                return Err(error);
+            }
+        };
+        Ok(Some(PreparedEmailChangeMail {
+            id: new_id(),
+            payload,
+            account,
+            address,
+        }))
     }
 
     /// Writes the message `mail` of the link that confirms a change of address as its
@@ -375,7 +419,11 @@ impl App {
     /// while somebody has the address: the account goes on waiting, and as the attempt
     /// took its turn of the pace, the mail anybody gets afterwards, and when, tells
     /// nothing either.
-    pub(super) async fn write_email_change(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+    pub(super) async fn write_email_change(
+        &self,
+        mail: &ClaimedMail,
+        fence: &ServerFence,
+    ) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<InLanguage>(&mail.payload) else {
             return Ok(Written::Unreadable);
         };
@@ -394,12 +442,14 @@ impl App {
             return Ok(Written::Withdrawn);
         }
         let token = new_secret();
-        if !self
+        match self
             .store()
-            .renew_email_change_link_for(mail, &token_digest(&token), now_millis())
+            .renew_email_change_link_for(fence, mail, &token_digest(&token), now_millis())
             .await?
         {
-            return Ok(Written::Withdrawn);
+            MailRenewal::Renewed(()) => {}
+            MailRenewal::Withdrawn => return Ok(Written::Withdrawn),
+            MailRenewal::NotHeld => return Ok(Written::NotHeld),
         }
         let link = SecretLink::new(
             self.settings().server_url(),
@@ -417,7 +467,8 @@ impl App {
 
     /// Writes the notice `mail` of a changed address, with the link back, or of an
     /// address given back, in the account's language. The change it tells of happened,
-    /// and stays so: it is withdrawn only once the account is gone.
+    /// and stays so: an account waiting to be deleted still receives it, and it is
+    /// withdrawn only once the account is gone or out of use.
     pub(super) async fn write_email_notice(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<NoticeMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -425,12 +476,12 @@ impl App {
         let Some(user_id) = mail.user_id.as_deref() else {
             return Ok(Written::Withdrawn);
         };
-        let Some(username) = self.username_of(user_id).await? else {
+        let Some(username) = self.account_username_of(user_id).await? else {
             return Ok(Written::Withdrawn);
         };
         let language = self.mail_language(user_id, None).await;
-        let content = match fields.revert {
-            Some(sealed) => {
+        let content = match (mail.kind, fields.revert) {
+            (MailKind::EmailChanged, Some(sealed)) => {
                 let Ok(revert) = self.inner.mail.open(&sealed, &mail.id) else {
                     return Ok(Written::Unreadable);
                 };
@@ -441,7 +492,8 @@ impl App {
                 );
                 Content::email_changed(&link, &username, language)
             }
-            None => Content::email_reverted(&username, language),
+            (MailKind::EmailReverted, None) => Content::email_reverted(&username, language),
+            _ => return Ok(Written::Unreadable),
         };
         Ok(Written::Letter(
             Letter {
@@ -452,9 +504,18 @@ impl App {
         ))
     }
 
-    /// The login name of the account `user_id`, if it is there still.
+    /// The login name of the active account `user_id`, if it is in use still.
     async fn username_of(&self, user_id: &str) -> Result<Option<String>, AppError> {
         match self.store().get_user_by_id(user_id).await {
+            Ok(user) => Ok(Some(user.username)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    /// The login name of the account `user_id`, if it is in use or waits to be deleted.
+    async fn account_username_of(&self, user_id: &str) -> Result<Option<String>, AppError> {
+        match self.store().account_by_id(user_id).await {
             Ok(user) => Ok(Some(user.username)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error.into()),

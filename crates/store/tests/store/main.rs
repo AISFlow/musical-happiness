@@ -121,6 +121,8 @@ mod unit_reviews;
 mod user_row_deletion;
 mod users;
 mod users_at_once;
+mod webhook_batches;
+mod webhooks;
 mod welcome;
 mod workspace_graph;
 mod workspace_membership;

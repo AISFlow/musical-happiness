@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use fvoci_model::{MailError, MailKind, MailOutcome};
-use fvoci_store::{Attempt, ClaimedMail, ServerFence};
+use fvoci_store::{ClaimedMail, MailAttempt, MailPayload, ServerFence};
 use tokio_util::sync::CancellationToken;
 
 use super::super::outbound::Outcome;
@@ -63,19 +63,24 @@ impl App {
             () = stop.cancelled() => Ended::Later {
                 after: Duration::ZERO,
                 error: None,
-                attempt: Attempt::GivenBack,
+                attempt: MailAttempt::GivenBack,
+                payload: None,
             },
             came = turn => if came {
                 self.attempt_mail(mail, &fence).await
             } else {
-                Ended::Finished(MailOutcome::GivenUp, Some(MailError::WayClosed))
+                Ended::Finished(
+                    MailOutcome::GivenUp,
+                    pace.is_closed().then_some(MailError::WayClosed),
+                )
             },
         }
     }
 
     /// One attempt at `mail`, whose turn came: asks whether it is still the claim's
     /// under the lock `fence` proves, before anything is made for it; then writes it,
-    /// asks the suppression list, and sends it.
+    /// asks the suppression list, re-checks `still_claimed` right before transmission,
+    /// and sends it.
     async fn attempt_mail(&self, mail: &ClaimedMail, fence: &ServerFence) -> Ended {
         let mailer = &self.inner.mail;
         let Some(sender) = mailer.sender.as_ref() else {
@@ -86,39 +91,69 @@ impl App {
             Ok(false) => return Ended::NotHeld,
             Err(error) => {
                 tracing::warn!(%error, kind = mail.kind.as_str(), "a message's claim could not be read");
-                return self.later(mail, None, MailError::Failed, Attempt::Counted);
+                return self.later(mail, None, MailError::Failed, MailAttempt::Counted, None);
             }
         }
-        let (letter, guest) = match self.write_mail(mail).await {
+        let (letter, guest) = match self.write_mail(mail, fence).await {
             Ok(Written::Letter(letter, guest)) => (letter, guest),
             Ok(Written::Withdrawn) => return Ended::Finished(MailOutcome::Withdrawn, None),
             Ok(Written::Unreadable) => {
                 return Ended::Finished(MailOutcome::GivenUp, Some(MailError::Unreadable));
             }
+            Ok(Written::NotHeld) => return Ended::NotHeld,
             Err(error) => {
                 tracing::warn!(%error, kind = mail.kind.as_str(), "a message could not be written");
-                return self.later(mail, None, MailError::Failed, Attempt::Counted);
+                return self.later(mail, None, MailError::Failed, MailAttempt::Counted, None);
             }
         };
-        let ended = match sender.outgoing(letter) {
+        let (ended, uncertain) = match sender.outgoing(letter) {
             // A recipient's address that is none: every way refuses it.
-            None => Ended::Finished(MailOutcome::Refused, Some(MailError::Refused)),
+            None => (
+                Ended::Finished(MailOutcome::Refused, Some(MailError::Refused)),
+                false,
+            ),
             Some(message) if mailer.is_suppressed(&message).await => {
-                Ended::Finished(MailOutcome::Suppressed, None)
+                (Ended::Finished(MailOutcome::Suppressed, None), false)
             }
-            Some(message) => {
-                let outcome = tokio::time::timeout(ATTEMPT_TIMEOUT, sender.outbound.send(&message))
-                    .await
-                    .unwrap_or(Outcome::Later {
-                        after: None,
-                        code: None,
-                    });
-                let way = sender.outbound.name();
-                mailer.observe(way, outcome);
-                self.after_outcome(mail, way, outcome)
-            }
+            Some(message) => match self.store().still_claimed(fence, mail).await {
+                Ok(true) => {
+                    let outcome =
+                        tokio::time::timeout(ATTEMPT_TIMEOUT, sender.outbound.send(&message))
+                            .await
+                            .unwrap_or(Outcome::Later {
+                                after: None,
+                                code: None,
+                            });
+                    let way = sender.outbound.name();
+                    mailer.observe(way, outcome);
+                    let uncertain = is_uncertain_delivery(outcome);
+                    let retry_payload = if uncertain {
+                        guest.as_ref().and_then(|g| g.retry_payload.clone())
+                    } else {
+                        None
+                    };
+                    (
+                        self.after_outcome(mail, way, outcome, retry_payload),
+                        uncertain,
+                    )
+                }
+                Ok(false) => (Ended::NotHeld, false),
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        kind = mail.kind.as_str(),
+                        "a message's claim could not be verified before sending"
+                    );
+                    (
+                        self.later(mail, None, MailError::Failed, MailAttempt::Counted, None),
+                        false,
+                    )
+                }
+            },
         };
         if let Some(guest) = guest
+            && !guest.reused
+            && !uncertain
             && ended != Ended::Finished(MailOutcome::Sent, None)
         {
             self.revoke_unsent_guest_link(mail, &guest).await;
@@ -127,7 +162,13 @@ impl App {
     }
 
     /// What follows the way's `outcome` of an attempt at `mail` through `way`.
-    fn after_outcome(&self, mail: &ClaimedMail, way: &'static str, outcome: Outcome) -> Ended {
+    fn after_outcome(
+        &self,
+        mail: &ClaimedMail,
+        way: &'static str,
+        outcome: Outcome,
+        retry_payload: Option<MailPayload>,
+    ) -> Ended {
         let (kind, attempt) = (mail.kind.as_str(), mail.attempts);
         match outcome {
             Outcome::Sent => Ended::Finished(MailOutcome::Sent, None),
@@ -137,13 +178,20 @@ impl App {
             }
             Outcome::Later { after, code } => {
                 tracing::warn!(kind, way, attempt, code, "mail deferred");
-                self.later(mail, after, MailError::Deferred, Attempt::Counted)
+                self.later(
+                    mail,
+                    after,
+                    MailError::Deferred,
+                    MailAttempt::Counted,
+                    retry_payload,
+                )
             }
             Outcome::PathDown { .. } => self.later(
                 mail,
                 Some(CLOSED_WAY_WAIT),
                 MailError::WayClosed,
-                Attempt::GivenBack,
+                MailAttempt::GivenBack,
+                None,
             ),
         }
     }
@@ -156,10 +204,11 @@ impl App {
         mail: &ClaimedMail,
         asked: Option<Duration>,
         error: MailError,
-        attempt: Attempt,
+        attempt: MailAttempt,
+        payload: Option<MailPayload>,
     ) -> Ended {
         let drain = &self.inner.mail.drain;
-        let counted = attempt == Attempt::Counted;
+        let counted = attempt == MailAttempt::Counted;
         let after = if counted {
             Drain::backoff(mail.attempts, asked)
         } else {
@@ -174,11 +223,12 @@ impl App {
             after,
             error: Some(error),
             attempt,
+            payload,
         }
     }
 
     /// Writes how `mail`'s attempt `ended`, up to [`WRITES`] times while the database
-    /// fails, and logs and counts an outcome.
+    /// fails, and logs and counts an outcome once it is written.
     async fn end_attempt(&self, mail: &ClaimedMail, ended: Ended) {
         let kind = mail.kind;
         if ended == Ended::NotHeld {
@@ -188,37 +238,40 @@ impl App {
             );
             return;
         }
-        if let Ended::Finished(outcome, error) = ended {
-            self.metrics().mail_outcome(kind.as_str(), outcome.as_str());
-            tracing::info!(
-                kind = kind.as_str(),
-                outcome = outcome.as_str(),
-                error = error.map(MailError::as_str),
-                attempts = mail.attempts,
-                "mail ended"
-            );
-        }
         let mut pause = WRITE_PAUSE;
         for write in 1..=WRITES {
             let now = now_millis();
-            let written = match ended {
+            let written = match &ended {
                 Ended::Finished(outcome, error) => {
-                    self.store().finish_mail(mail, outcome, error, now).await
+                    self.store().finish_mail(mail, *outcome, *error, now).await
                 }
                 Ended::Later {
                     after,
                     error,
                     attempt,
+                    payload,
                 } => {
-                    let not_before = now.saturating_add(millis(after));
+                    let not_before = now.saturating_add(millis(*after));
                     self.store()
-                        .retry_mail(mail, not_before, error, attempt)
+                        .retry_mail(mail, not_before, *error, *attempt, payload.as_ref())
                         .await
                 }
                 Ended::NotHeld => return,
             };
             match written {
-                Ok(true) => return,
+                Ok(true) => {
+                    if let Ended::Finished(outcome, error) = ended {
+                        self.metrics().mail_outcome(kind.as_str(), outcome.as_str());
+                        tracing::info!(
+                            kind = kind.as_str(),
+                            outcome = outcome.as_str(),
+                            error = error.map(MailError::as_str),
+                            attempts = mail.attempts,
+                            "mail ended"
+                        );
+                    }
+                    return;
+                }
                 Ok(false) => {
                     tracing::debug!(kind = kind.as_str(), "a message ended meanwhile");
                     return;
@@ -238,12 +291,16 @@ impl App {
         }
     }
 
-    /// Writes the message `mail` is, as its kind is written.
-    async fn write_mail(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
+    /// Writes the message `mail` is, as its kind is written, under `fence`.
+    async fn write_mail(
+        &self,
+        mail: &ClaimedMail,
+        fence: &ServerFence,
+    ) -> Result<Written, AppError> {
         match mail.kind {
-            MailKind::PasswordReset => self.write_password_reset(mail).await,
-            MailKind::EmailVerification => self.write_verification(mail).await,
-            MailKind::EmailChange => self.write_email_change(mail).await,
+            MailKind::PasswordReset => self.write_password_reset(mail, fence).await,
+            MailKind::EmailVerification => self.write_verification(mail, fence).await,
+            MailKind::EmailChange => self.write_email_change(mail, fence).await,
             MailKind::EmailChanged | MailKind::EmailReverted => self.write_email_notice(mail).await,
             MailKind::Invitation => {
                 self.in_mail_organization(mail)?
@@ -286,10 +343,23 @@ impl App {
     }
 }
 
-/// For a recovery message, how much of its quarter of an hour is left `after` from now
-/// (zero once none is); `None` for any other kind.
+/// Whether `outcome` leaves delivery uncertain (client timeout, dropped connection, or
+/// HTTP 408/504) so a newly minted single-use guest link must not be revoked.
+const fn is_uncertain_delivery(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Later {
+            code: None | Some(408 | 504),
+            ..
+        }
+    )
+}
+
+/// For a short-lived recovery message, how much of its quarter of an hour is left `after`
+/// from now (zero once none is); `None` for any other kind and for `email_changed`
+/// (which carries a seven-day revert link and must still deliver after an outage).
 fn recovery_late(mail: &ClaimedMail, after: Duration) -> Option<Duration> {
-    if !mail.kind.goes_first() {
+    if !mail.kind.goes_first() || mail.kind == MailKind::EmailChanged {
         return None;
     }
     let deadline = mail.created_at.saturating_add(millis(RECOVERY_DEADLINE));

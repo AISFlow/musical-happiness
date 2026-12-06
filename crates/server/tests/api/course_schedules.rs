@@ -574,10 +574,7 @@ async fn assert_no_side_channels(
     socket: &mut WorkspaceSocket,
     hooks: &Arc<Mutex<Vec<String>>>,
 ) {
-    assert!(
-        ts.app.finish_background(Duration::from_secs(5)).await,
-        "background work finished"
-    );
+    crate::webhook_sink::deliver(ts).await;
     assert!(
         socket.drain().await.is_empty(),
         "personal schedule writes must not broadcast over websockets"
@@ -596,13 +593,13 @@ async fn personal_planned_dates_stay_private_across_peers_guests_ws_and_webhooks
     let (hook_url, hooks) = start_webhook_sink().await;
     let _ = WEBHOOK_URL.set(hook_url);
     let ts = Setup::local_mode()
-        .configure(|cfg| {
-            cfg.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(crate::webhook_sink::with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let hook_url = WEBHOOK_URL.get().expect("the sink's address");
+    crate::webhook_sink::hear_everything(&ts, hook_url).await;
     ts.app
         .set_schedule_now_millis(Some(utc_millis("2026-11-24T10:00:00Z")));
 
@@ -623,10 +620,7 @@ async fn personal_planned_dates_stay_private_across_peers_guests_ws_and_webhooks
     .await;
 
     let mut socket = WorkspaceSocket::subscribe(&ts, bob, TEST_WORKSPACE_ID, &bob_id).await;
-    assert!(
-        ts.app.finish_background(Duration::from_secs(5)).await,
-        "setup webhooks finished"
-    );
+    crate::webhook_sink::deliver(&ts).await;
     hooks.lock().expect("hook lock").clear();
 
     assert_eq!(

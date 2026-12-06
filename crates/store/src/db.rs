@@ -89,6 +89,10 @@ pub(crate) struct Scope<'c> {
     /// The cards this scope gave places anew to make room for a card it added last
     /// ([`crate::card_room`]).
     renumbered: std::collections::BTreeSet<String>,
+    /// The changes of cards held to be noted for the webhooks at the end of a batch, while
+    /// one is written ([`crate::webhook_outbox::hold_changes`]); `None` while they are
+    /// noted as they come.
+    held_changes: Option<Vec<crate::webhook_outbox::HeldChange>>,
     /// The locks taken in this scope, for debug lock-order assertions.
     #[cfg(debug_assertions)]
     locks: Vec<locks::TakenLock>,
@@ -142,6 +146,7 @@ impl<'c> Scope<'c> {
             noting: Noting::Named,
             agent: None,
             renumbered: std::collections::BTreeSet::new(),
+            held_changes: None,
             #[cfg(debug_assertions)]
             locks: Vec::new(),
         }

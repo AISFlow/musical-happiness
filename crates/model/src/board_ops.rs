@@ -457,12 +457,9 @@ pub struct RestoredCards {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewCardAttachment {
-    /// Uploaded file identifier belonging to the same board (`files.id`).
+    /// Uploaded file identifier belonging to the same board (`files.id`). The attachment is
+    /// shown and saved under the file's name, as the upload answered it (`UploadedFile`).
     pub file_id: String,
-    /// The name the attachment is shown under, such as that of an edit kept as a file of
-    /// its own beside the one it was made from; the file's name when left out or blank.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub title: Option<String>,
 }
 
 /// Partial update of a sidebar category (`PATCH /w/{ws}/categories/{categoryId}`).

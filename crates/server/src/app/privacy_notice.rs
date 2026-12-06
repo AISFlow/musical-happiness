@@ -250,6 +250,7 @@ impl App {
         #[expect(clippy::disallowed_methods, reason = "the yearly privacy notice")]
         let app = self.housekeeping();
         app.require_server_lock()?;
+        let _sweep_guard = self.inner.mail.privacy_notice_sweep().lock().await;
         let year = year_of(now)?;
         let mut queued = 0_u64;
         let mut complete = false;

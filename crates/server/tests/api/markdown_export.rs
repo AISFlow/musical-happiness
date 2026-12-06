@@ -96,9 +96,10 @@ async fn a_wiki_is_exported_as_the_folders_of_its_tree() {
     assert_eq!(header(&response, "content-type"), "application/zip");
     let disposition = header(&response, "content-disposition");
     let day = disposition
-        .strip_prefix("attachment; filename=markdown-")
-        .and_then(|rest| rest.strip_suffix(".zip"));
-    assert!(day.is_some_and(|day| day.len() == 10), "{disposition}");
+        .strip_prefix("attachment; filename=\"markdown-")
+        .and_then(|rest| rest.split_once(".zip\"; filename*=UTF-8''markdown-"))
+        .filter(|(day, again)| *again == format!("{day}.zip"));
+    assert!(day.is_some_and(|(day, _)| day.len() == 10), "{disposition}");
     let files = entries(&response);
     assert_eq!(
         files.keys().map(String::as_str).collect::<Vec<_>>(),

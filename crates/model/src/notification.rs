@@ -43,6 +43,9 @@ pub enum NotificationKind {
     /// The forms of an organization the person administers took the month's cap of
     /// its plan, with the card that reached it: once a month.
     FormQuotaReached,
+    /// The server turned off a webhook endpoint of an organization the person
+    /// administers, after too many of its deliveries failed in a row.
+    WebhookDisabled,
 }
 
 impl NotificationKind {
@@ -59,6 +62,7 @@ impl NotificationKind {
             Self::DueToday => "due_today",
             Self::AddedToContainer => "added_to_container",
             Self::FormQuotaReached => "form_quota_reached",
+            Self::WebhookDisabled => "webhook_disabled",
         }
     }
 }
@@ -88,6 +92,7 @@ impl FromStr for NotificationKind {
             "due_today" => Ok(Self::DueToday),
             "added_to_container" => Ok(Self::AddedToContainer),
             "form_quota_reached" => Ok(Self::FormQuotaReached),
+            "webhook_disabled" => Ok(Self::WebhookDisabled),
             other => Err(UnknownNotificationKind(other.to_owned())),
         }
     }
@@ -264,6 +269,7 @@ mod tests {
             NotificationKind::DueToday,
             NotificationKind::AddedToContainer,
             NotificationKind::FormQuotaReached,
+            NotificationKind::WebhookDisabled,
         ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));
             assert_eq!(

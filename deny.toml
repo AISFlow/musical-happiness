@@ -36,6 +36,12 @@ ignore = [
     # fails this check again).
     { id = "RUSTSEC-2026-0543", reason = "a notice that chrono is unmaintained, not a vulnerability; object_store 0.14.2, the newest release, depends on it" },
     { id = "RUSTSEC-2026-0542", reason = "a notice that humantime is unmaintained, not a vulnerability; object_store 0.14.2, the newest release, depends on it" },
+    # ttf-parser, which reads the TrueType fonts embedded in PDFs for pdf_oxide (the
+    # text of PDFs, crates/pdf-text), is no longer maintained (a notice of 2026, no
+    # vulnerability named). It runs only in the child process that crate starts, held
+    # to its limits of memory and CPU. Remove this entry when a pdf_oxide release no
+    # longer depends on it, or when an advisory names a vulnerability in it.
+    { id = "RUSTSEC-2026-0192", reason = "a notice that ttf-parser is unmaintained, not a vulnerability; pdf_oxide 0.3.78, the newest release, depends on it, in the PDF reader's child process only" },
 ]
 
 [licenses]

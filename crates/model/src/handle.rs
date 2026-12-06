@@ -6,7 +6,8 @@
 
 use uuid::Uuid;
 
-use crate::auth::{AuthParamError, USERNAME_MAX_LENGTH, is_hidden_in_name};
+use crate::auth::{AuthParamError, USERNAME_MAX_LENGTH};
+use crate::hidden::is_hidden_in_name;
 use crate::refusal::RefusalReason;
 
 /// The handle made of an address that has nothing usable before its `@`.

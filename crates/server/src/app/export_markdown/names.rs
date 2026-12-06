@@ -1,81 +1,80 @@
 //! The names of the files and folders of a Markdown export, and the text a file of it
-//! begins with: a name any system the archive is opened on takes (no separator, no
-//! control or invisible character that would turn the name around, no name Windows
-//! keeps, nothing a link would read otherwise, none empty), one of its own in its
-//! folder; and the front matter a YAML reader takes back the same.
+//! begins with: a name any system the archive is opened on takes
+//! ([`CleanFilename::windows_safe`] of the name a title makes), nothing a link would read
+//! otherwise, none empty, one of its own in its folder; and the front matter a YAML
+//! reader takes back the same.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
 
-use unicode_normalization::UnicodeNormalization as _;
+use fvoci_model::{CleanFilename, MAX_FILENAME_BYTES, is_invisible_or_control};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// How many characters a name keeps of a title, its number or extension aside.
 const NAME_CHARS: usize = 80;
 
-/// What a name may not hold on Windows, besides control characters; and what a link to
-/// it would read as more than a name (`#` its fragment, `%` an escape).
-const NOT_IN_NAMES: &[char] = &['/', '\\', ':', '*', '?', '"', '<', '>', '|', '#', '%'];
+/// How many bytes of UTF-8 a name keeps of a title: what is left of
+/// [`MAX_FILENAME_BYTES`] for its number (` (2)`) and the extension of a file.
+const NAME_BYTES: usize = MAX_FILENAME_BYTES - 32;
 
-/// The names Windows keeps for its devices, whatever follows the first dot
-/// (`CON.notes.md` is one).
-const DEVICES: &[&str] = &[
-    "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8",
-    "com9", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9",
-];
+/// What a link to a name would read as more than a name: `#` its fragment, `%` an escape.
+const NOT_IN_LINKS: [char; 2] = ['#', '%'];
 
-/// Whether a character is one of format, invisible: a mark that turns the text
-/// (U+202E), a joiner, a byte order mark, a tag; or a separator of lines or paragraphs
-/// (U+2028, U+2029), which ends a line where a YAML or a Markdown reader reads one.
-fn is_format(character: char) -> bool {
-    matches!(
-        character,
-        '\u{00AD}'
-            | '\u{061C}'
-            | '\u{180E}'
-            | '\u{200B}'..='\u{200F}'
-            | '\u{2028}'..='\u{202E}'
-            | '\u{2060}'..='\u{2064}'
-            | '\u{2066}'..='\u{206F}'
-            | '\u{FEFF}'
-            | '\u{FFF9}'..='\u{FFFB}'
-            | '\u{E0001}'
-            | '\u{E0020}'..='\u{E007F}'
-    )
-}
-
-/// `title` as a name in NFC, `fallback` where nothing of it is left: the characters no
-/// system takes are `_`, the invisible ones go, spaces and dots at the ends go (Windows
-/// drops them), and it is cut to [`NAME_CHARS`]. It is composed after the invisible
-/// characters go, which may join the letters around them (a jamo on each side of a
-/// U+200B), so that [`Folder`] tells names apart as the archive's entries will be.
+/// `title` as a name, `fallback` where nothing of it is left: the name of a file the title
+/// makes ([`CleanFilename::from_title`]), with `_` for what a link reads as more than a
+/// name ([`NOT_IN_LINKS`]), without the blanks and dots at its ends, cut between graphemes
+/// to [`NAME_CHARS`] and [`NAME_BYTES`], as Windows takes it. It is in NFC, so that
+/// [`Folder`] tells names apart as the archive's entries will be.
 pub(super) fn name_of(title: &str, fallback: &str) -> String {
-    let sanitized: String = title
+    let Some(name) = CleanFilename::from_title(title) else {
+        return fallback.to_owned();
+    };
+    let linked: String = name
+        .as_str()
         .chars()
-        // A separator of lines parts words, as a line break does.
-        .map(|character| match character {
-            '\u{2028}' | '\u{2029}' => ' ',
-            character => character,
-        })
-        .filter(|character| !is_format(*character))
         .map(|character| {
-            if character.is_control() || NOT_IN_NAMES.contains(&character) {
+            if NOT_IN_LINKS.contains(&character) {
                 '_'
             } else {
                 character
             }
         })
         .collect();
-    let cleaned: String = sanitized.nfc().take(NAME_CHARS).collect();
-    let trimmed =
-        cleaned.trim_matches(|character: char| character.is_whitespace() || character == '.');
-    if trimmed.is_empty() {
-        return fallback.to_owned();
+    let mut kept = String::new();
+    let mut chars = 0;
+    for grapheme in linked.trim_matches(is_blank_or_dot).graphemes(true) {
+        chars += grapheme.chars().count();
+        if chars > NAME_CHARS || kept.len() + grapheme.len() > NAME_BYTES {
+            break;
+        }
+        kept.push_str(grapheme);
     }
-    let device = trimmed.split('.').next().unwrap_or_default().trim_end();
-    if DEVICES.contains(&device.to_lowercase().as_str()) {
-        return format!("_{trimmed}");
+    match CleanFilename::parse(kept.trim_end_matches(is_blank_or_dot)) {
+        Ok(kept) => kept.windows_safe().into_string(),
+        Err(_) => fallback.to_owned(),
     }
-    trimmed.to_owned()
+}
+
+/// The stem and the extension of the name of a file of the export, from the name it was
+/// uploaded with: its extension where it is a plain one (`.pdf`: a dot and 1 to 16 ASCII
+/// letters or digits), else none; the stem is what [`name_of`] makes of the rest, `file`
+/// where nothing is left.
+pub(super) fn file_name_of(uploaded: &str) -> (String, &str) {
+    let split = uploaded.rsplit_once('.').filter(|(stem, extension)| {
+        !stem.is_empty()
+            && (1..=16).contains(&extension.len())
+            && extension.bytes().all(|byte| byte.is_ascii_alphanumeric())
+    });
+    match split {
+        Some((stem, _)) => (name_of(stem, "file"), &uploaded[stem.len()..]),
+        None => (name_of(uploaded, "file"), ""),
+    }
+}
+
+/// What Windows drops at the end of a name, and what hides a file at its start: a blank or
+/// a dot.
+fn is_blank_or_dot(character: char) -> bool {
+    character.is_whitespace() || character == '.'
 }
 
 /// The names given in one folder: each one of its own, whatever the case of its
@@ -137,7 +136,7 @@ pub(super) fn yaml_text(value: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            character if character.is_control() || is_format(character) => {
+            character if is_invisible_or_control(character) => {
                 let code = u32::from(character);
                 if code > 0xFFFF {
                     let _ = write!(out, "\\U{code:08X}");
@@ -173,6 +172,8 @@ pub(super) fn front_matter(fields: &[(&str, String)], lists: &[(&str, Vec<String
 
 #[cfg(test)]
 mod tests {
+    use unicode_normalization::UnicodeNormalization as _;
+
     use super::*;
 
     #[test]
@@ -191,7 +192,23 @@ mod tests {
         assert_eq!(name_of("Console.notes", "untitled"), "Console.notes");
         assert_eq!(name_of("one\u{2028}two\u{2029}", "untitled"), "one two");
         assert_eq!(name_of("", "untitled"), "untitled");
-        assert_eq!(name_of(&"가".repeat(200), "x").chars().count(), NAME_CHARS);
+        assert_eq!(name_of(&"a".repeat(200), "x").chars().count(), NAME_CHARS);
+        let long = name_of(&"가".repeat(200), "x");
+        assert_eq!(
+            long,
+            "가".repeat(NAME_BYTES / 3),
+            "cut to the bytes left for its number"
+        );
+        assert_eq!(
+            name_of(&"🇰🇷".repeat(60), "x"),
+            "🇰🇷".repeat(NAME_BYTES / 8),
+            "whole flags"
+        );
+        for title in ["NUL", "a:b", "x?", "#1", "COM¹.txt", "   ...   "] {
+            let name = name_of(title, "untitled");
+            let clean = CleanFilename::parse(&name).expect("a name");
+            assert!(clean.is_windows_safe(), "{title:?}: {name:?}");
+        }
         let nfd = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}";
         assert_eq!(
             name_of(nfd, "untitled"),
@@ -214,6 +231,25 @@ mod tests {
             "\u{00E9}",
             "a mark a joiner parted composes with its letter"
         );
+    }
+
+    #[test]
+    fn a_file_keeps_its_plain_extension() {
+        for (uploaded, stem, extension) in [
+            ("보고서.pdf", "보고서", ".pdf"),
+            ("NUL.pdf", "_NUL", ".pdf"),
+            ("a.b.HWP", "a.b", ".HWP"),
+            ("archive.tar-gz", "archive.tar-gz", ""),
+            ("Q#3.xlsx", "Q_3", ".xlsx"),
+            (".pdf", "pdf", ""),
+            ("?.pdf", "_", ".pdf"),
+        ] {
+            assert_eq!(
+                file_name_of(uploaded),
+                (stem.to_owned(), extension),
+                "{uploaded:?}"
+            );
+        }
     }
 
     #[test]

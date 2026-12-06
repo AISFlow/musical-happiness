@@ -490,9 +490,15 @@ fn affects_visibility(text: &str) -> bool {
 }
 
 /// The lists a write keeps of what to do later: whom to tell, what to index again, who
-/// watches what. None of them lets anybody see anything, though the statements that
-/// fill them join the boards and the workspaces to find whose rows they note.
-const NOTED_FOR_LATER: [&str; 3] = ["notification_outbox", "search_outbox", "subscriptions"];
+/// watches what, what to post to the webhooks. None of them lets anybody see anything,
+/// though the statements that fill them join the boards, the workspaces and the
+/// organizations to find whose rows they note.
+const NOTED_FOR_LATER: [&str; 4] = [
+    "notification_outbox",
+    "search_outbox",
+    "subscriptions",
+    "webhook_deliveries",
+];
 
 /// Whether `text` only inserts rows into one of [`NOTED_FOR_LATER`].
 fn notes_for_later(text: &str) -> bool {

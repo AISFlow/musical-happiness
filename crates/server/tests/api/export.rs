@@ -11,7 +11,7 @@ use reqwest::{Method, StatusCode};
 use sha2::{Digest as _, Sha256};
 
 /// The identifier of the first card of `board_id` of the test workspace.
-async fn first_card_id(client: &Client, board_id: &str) -> String {
+pub(crate) async fn first_card_id(client: &Client, board_id: &str) -> String {
     let cards: Vec<serde_json::Value> = client
         .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
         .await
@@ -51,7 +51,7 @@ async fn stored_as_they_are(ts: &TestServer, blocks: &mut [Block]) {
 }
 
 /// `GET /containers/{id}/archive/export` for a board.
-async fn export_board(client: &Client, board: &Container) -> ApiResponse {
+pub(crate) async fn export_board(client: &Client, board: &Container) -> ApiResponse {
     client
         .get(&format!(
             "/w/{}/containers/{}/archive/export",
@@ -125,7 +125,7 @@ pub(crate) async fn put_part(
 }
 
 /// Makes a board with one card for the first client.
-async fn board_with_card(ts: &TestServer, workspace_id: &str) -> Container {
+pub(crate) async fn board_with_card(ts: &TestServer, workspace_id: &str) -> Container {
     let board = ts
         .create_board(workspace_id, ContainerVisibility::Open)
         .await;
@@ -283,7 +283,7 @@ async fn export_has_the_download_headers() {
     assert!(
         response
             .header("content-disposition")
-            .starts_with("attachment; filename=archive-"),
+            .starts_with("attachment; filename=\"archive-"),
         "disposition: {}",
         response.header("content-disposition")
     );
@@ -1670,16 +1670,13 @@ async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
         )
         .await
         .created_json();
-    ts.client
-        .post(
-            &format!(
-                "{TEST_WS}/boards/{}/cards/{}/attachments",
-                board.id, card.id
-            ),
-            &serde_json::json!({"fileId": stored_name}),
-        )
-        .await
-        .check_created();
+    // Attached as an older server left it, with no title of its own.
+    let attachment: Block = serde_json::from_value(serde_json::json!({
+        "id": new_id(), "parentId": card.id, "containerId": board.id,
+        "type": "attachment", "fields": {"fileId": stored_name},
+    }))
+    .expect("an attachment");
+    stored_as_they_are(ts, &mut [attachment]).await;
     (board, stored_name)
 }
 

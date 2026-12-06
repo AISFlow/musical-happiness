@@ -133,8 +133,18 @@ impl Metrics {
 
     /// Counts a message of `kind` that ended in `outcome`.
     pub(crate) fn mail_outcome(&self, kind: &'static str, outcome: &'static str) {
-        if let Some(kept) = &self.kept {
-            kept.mail.outcomes.with_label_values(&[kind, outcome]).inc();
+        self.mail_outcomes(kind, outcome, 1);
+    }
+
+    /// Counts `count` messages of `kind` that ended in `outcome`.
+    pub(crate) fn mail_outcomes(&self, kind: &'static str, outcome: &'static str, count: u64) {
+        if count > 0
+            && let Some(kept) = &self.kept
+        {
+            kept.mail
+                .outcomes
+                .with_label_values(&[kind, outcome])
+                .inc_by(count);
         }
     }
 

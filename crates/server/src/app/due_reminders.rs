@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::App;
 use super::language::Language;
-use super::mail::{Content, DueReminderMail, Letter, Mailer, Written};
+use super::mail::{Content, DueReminderMail, Letter, Mailer, Reservation, Written};
 use crate::auth::now_millis;
 use crate::error::AppError;
 use crate::scheduler::RecurringTask;
@@ -258,6 +258,19 @@ impl App {
         if !readable {
             return Ok(false);
         }
+        if org_app
+            .store()
+            .is_due_reminder_sent(
+                &candidate.org_id,
+                &candidate.user_id,
+                &candidate.card_id,
+                &local_due_date,
+                reminder_kind,
+            )
+            .await?
+        {
+            return Ok(false);
+        }
         let mail = self.due_reminder_mail(candidate, &local_due_date, reminder_kind)?;
         let made = self
             .store()
@@ -267,7 +280,7 @@ impl App {
                 reminder_kind,
                 now,
                 MOST_NOTIFICATIONS_PER_USER,
-                mail.as_ref().map(|(id, payload)| NewMail {
+                mail.as_ref().map(|(id, payload, _)| NewMail {
                     id,
                     kind: MailKind::DueReminder,
                     recipient: &candidate.user_email,
@@ -278,10 +291,13 @@ impl App {
                 }),
             )
             .await;
-        // A reminder made before, as every sweep of the day reads its card again, or one
-        // not made, takes none of the hour's mail.
-        if mail.is_some() && !matches!(made, Ok(true)) {
-            self.inner.mail.give_back_due_reminder(&candidate.user_id);
+        // A reminder made concurrently or not made takes none of the hour's mail.
+        if let Some((_, _, reservation)) = mail
+            && !matches!(made, Ok(true))
+        {
+            self.inner
+                .mail
+                .give_back_due_reminder(&candidate.user_id, reservation);
         }
         if !made? {
             return Ok(false);
@@ -295,24 +311,24 @@ impl App {
         Ok(true)
     }
 
-    /// The reminder email of `candidate`, its identifier and payload, to be queued
-    /// with its notification: when outgoing mail is enabled, the card belongs to a
-    /// shared organization and the assignee had fewer than their hourly reminders.
-    /// Personal spaces never emit external mail. It is counted in the hour here, and
-    /// given back unless its notification is made now.
+    /// The reminder email of `candidate`, its identifier, payload, and quota
+    /// reservation, to be queued with its notification: when outgoing mail is enabled,
+    /// the card belongs to a shared organization and the assignee had fewer than their
+    /// hourly reminders. Personal spaces never emit external mail. It is counted in the
+    /// hour here, and given back unless its notification is made now.
     fn due_reminder_mail(
         &self,
         candidate: &DueSoonCardCandidate,
         local_due_date: &str,
         reminder_kind: DueReminderKind,
-    ) -> Result<Option<(String, MailPayload)>, AppError> {
-        if candidate.org_kind != OrgKind::Shared
-            || candidate.user_email.is_empty()
-            || !self.inner.mail.count_due_reminder(&candidate.user_id)
-        {
+    ) -> Result<Option<(String, MailPayload, Reservation)>, AppError> {
+        if candidate.org_kind != OrgKind::Shared || candidate.user_email.is_empty() {
             return Ok(None);
         }
-        let payload = Mailer::payload(&ReminderMail {
+        let Some(reservation) = self.inner.mail.count_due_reminder(&candidate.user_id) else {
+            return Ok(None);
+        };
+        let payload = match Mailer::payload(&ReminderMail {
             workspace_id: candidate.workspace_id.clone(),
             board_id: candidate.board_id.clone(),
             card_id: candidate.card_id.clone(),
@@ -321,14 +337,23 @@ impl App {
             local_due_date: local_due_date.to_owned(),
             reminder: reminder_kind.as_str().to_owned(),
             language: candidate.user_language.clone(),
-        })?;
-        Ok(Some((new_id(), payload)))
+        }) {
+            Ok(payload) => payload,
+            Err(error) => {
+                self.inner
+                    .mail
+                    .give_back_due_reminder(&candidate.user_id, reservation);
+                return Err(error);
+            }
+        };
+        Ok(Some((new_id(), payload, reservation)))
     }
 
     /// Writes the reminder `mail` as its attempt comes, with the titles of its card and
     /// board as they are now: withdrawn once the card is done, moved, no longer its
-    /// recipient's, of another due point, or no longer theirs to read, or the assignee
-    /// turned reminders off or changed their address.
+    /// recipient's, of another due point, past its reminder day in the recipient's
+    /// current time zone, or no longer theirs to read, or the assignee turned reminders
+    /// off or changed their address.
     pub(super) async fn write_due_reminder(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<ReminderMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -358,18 +383,41 @@ impl App {
         let Some(titles) = self.store().due_reminder_mail_titles(&candidate).await? else {
             return Ok(Written::Withdrawn);
         };
+        let effective_now = if self.config().notifications_by_hand {
+            mail.created_at
+        } else {
+            now_millis()
+        };
+        let tz: TimeZone = titles.user_time_zone.parse().unwrap_or_default();
+        let Some(today) =
+            day_at(effective_now, &tz).or_else(|| day_at(effective_now, &TimeZone::default()))
+        else {
+            return Ok(Written::Withdrawn);
+        };
+        let local_due_date = match candidate.due_millis {
+            Some(ms) => day_at(ms, &tz)
+                .or_else(|| day_at(ms, &TimeZone::default()))
+                .unwrap_or_else(|| candidate.due_date.clone()),
+            None => candidate.due_date.clone(),
+        };
+        if classify_due_reminder(&today, &local_due_date) != Some(kind) {
+            return Ok(Written::Withdrawn);
+        }
         let link = self.settings().server_url().at(&format!(
             "/w/{}/boards/{}/-/{}",
             candidate.workspace_id, candidate.board_id, candidate.card_id
         ));
-        let language = Language::first_of([Language::written_in(&candidate.user_language)]);
+        let language = Language::first_of([
+            Language::written_in(&titles.user_language),
+            Language::written_in(&candidate.user_language),
+        ]);
         let content = Content::due_reminder(
             &link,
             language,
             &DueReminderMail {
                 card_title: &titles.card,
                 board_title: &titles.board,
-                due_date: &fields.local_due_date,
+                due_date: &local_due_date,
                 kind,
             },
         );

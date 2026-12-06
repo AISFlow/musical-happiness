@@ -48,7 +48,6 @@ mod export;
 mod export_markdown;
 mod favorites;
 mod file_leases;
-mod file_name;
 mod file_versions;
 mod files;
 mod geo;
@@ -123,6 +122,8 @@ pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
+pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
+pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
 mod shared_reads;
@@ -145,6 +146,7 @@ mod unit_progress;
 mod unit_reviews;
 mod uploads;
 mod users;
+mod webhook_drain;
 mod webhooks;
 mod workspace_entry;
 mod workspace_graph;
@@ -174,7 +176,6 @@ pub use diaries::{
 };
 pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
-pub(crate) use file_name::check_file_name;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
 pub use geo::geo_key_context;
@@ -215,18 +216,17 @@ pub use teams::members_as_told;
 pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
-pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
-    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, MAX_UPLOAD_NAME_CHARS,
-    PARTS_IN_MEMORY, PartDigest, UPLOAD_LIFETIME_MILLIS,
+    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, PARTS_IN_MEMORY,
+    PartDigest, UPLOAD_LIFETIME_MILLIS,
 };
+pub(crate) use uploads::{PART_IDLE_TIMEOUT, upload_name};
 pub use users::sanitize;
 pub use workspace_graph::GraphAsked;
 pub use workspaces::Entered;
 
 use std::sync::Arc;
 
-use fvoci_model::OrgKind;
 use fvoci_store::Store;
 use tokio_util::task::TaskTracker;
 
@@ -241,7 +241,7 @@ use crate::metrics::Metrics;
 use crate::realtime::Hub;
 use crate::search::Search;
 use crate::storage::FileBackend;
-use crate::webhook::Webhook;
+use crate::webhook::WebhookClient;
 
 /// The shared state of the server. Cloning is cheap; every clone is the same server.
 ///
@@ -256,10 +256,6 @@ pub struct App {
     ws: Hub,
     /// What of its organization this handle reaches, as the request it serves entered.
     reach: Reach,
-    /// The immutable kind of this handle's organization, populated on entry or read at
-    /// most once per handle (`App::tell_webhooks`). Reset whenever [`App::scoped`]
-    /// changes the tenant.
-    org_kind: Arc<tokio::sync::OnceCell<OrgKind>>,
 }
 
 #[derive(Debug)]
@@ -272,8 +268,10 @@ struct Inner {
     mail_events: mail_events::MailEvents,
     password_work: HashQueue,
     files: FileBackend,
-    webhook: Webhook,
-    webhook_queue: webhooks::WebhookQueue,
+    /// The client of the organizations' webhooks.
+    webhooks: WebhookClient,
+    /// Held while the webhooks are posted (`webhook_drain::tend`): one run at a time.
+    posting_webhooks: tokio::sync::Mutex<()>,
     /// The client of the organizations' providers.
     oidc: Fetcher,
     /// The Prometheus metrics, kept if `metrics_address` is set.

@@ -62,7 +62,7 @@ pub(super) struct Scene {
     pub(super) ts: super::common::TestServer,
     pub(super) b_app: App,
     /// The second organization, of `b_app`.
-    b_org: String,
+    pub(super) b_org: String,
     pub(super) user: String,
     pub(super) a: Container,
     pub(super) b: Container,

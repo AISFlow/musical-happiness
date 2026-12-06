@@ -80,6 +80,17 @@ reasons! {
     SharingDisabled => "sharing_disabled", "Public sharing turned off";
     /// The user has as many uploads in parts open as one may.
     TooManyUploads => "too_many_uploads", "Too many open uploads";
+    /// The organization has as many webhook endpoints as one may.
+    WebhookLimit => "webhook_limit", "Too many webhook endpoints";
+    /// A webhook's address is not one the server posts to: not `https`, with
+    /// credentials, or at an address that is not public.
+    WebhookUrlRefused => "webhook_url_refused", "Webhook address refused";
+    /// The organization has as many webhook deliveries asked for again, and not yet
+    /// settled, as it may.
+    WebhookRedeliveriesPending => "webhook_redeliveries_pending", "Too many webhook deliveries asked again";
+    /// A webhook endpoint's test was asked for again while another of its tests is still
+    /// to be posted: an endpoint has one at most.
+    WebhookTestPending => "webhook_test_pending", "A webhook test is still to be posted";
     /// The user's open uploads in parts hold back as many bytes as one user's may.
     UploadsPending => "uploads_pending", "Open uploads hold too much";
     /// The open uploads in parts of the whole server hold back as many bytes as they may.
@@ -112,6 +123,8 @@ reasons! {
     ArchiveTooLarge => "archive_too_large", "Archive too large";
     /// An entry of the archive unpacks to more than an entry of its kind may.
     ArchiveEntryTooLarge => "archive_entry_too_large", "Archive entry too large";
+    /// Two entries of the archive are one path once their names are composed (NFC).
+    ArchiveEntriesCollide => "archive_entries_collide", "Archive entries share a path";
     /// The uploaded document is password-encrypted, DRM-protected, or distribution-locked.
     DocumentEncrypted => "document_encrypted", "Document is encrypted";
     /// The uploaded file is not a supported `.hwp`, `.hwpx`, or `.docx` document.

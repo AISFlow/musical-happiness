@@ -40,6 +40,7 @@ pub(super) use content::{Content, DueReminderMail, Invited, Place};
 pub(super) use drain::{Drain, GuestLink, Written};
 use outbound::{Mailbox, Outbound, Outgoing};
 pub(super) use privacy::{AnnualNotice, PrivacyContact, Provision};
+pub(super) use quota::Reservation;
 pub(super) use secret_link::{SecretLink, SecretPage};
 pub(crate) use suppression::AddressDigests;
 
@@ -62,6 +63,13 @@ pub(super) enum InvitationRefusal {
     OrgHourlyLimit(std::time::Duration),
 }
 
+/// Workspace and organization quota reservations held for one invitation-mail request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct InvitationQuotaReservation {
+    workspace: Reservation,
+    org: Reservation,
+}
+
 /// The optional way of sending, with the pace and the limits in front of it;
 /// constructing it performs no network I/O.
 #[derive(Clone)]
@@ -81,9 +89,14 @@ pub(super) struct Mailer {
     invitation_address_per_hour: u32,
     /// Recovery messages per email address and hour, up to `mail_reset_per_account_hour`.
     reset_quota: Arc<quota::HourlyQuota>,
-    /// Messages that confirm an address (a registration's, or the new one of an
-    /// account), per address and hour, up to the same number.
+    /// Messages that confirm an address (a registration's first link, or the new one of
+    /// an account), per address and hour, up to the same number.
     verification_quota: Arc<quota::HourlyQuota>,
+    /// Resends of a registration's confirmation link, per address and hour, up to the
+    /// same number: kept apart from `verification_quota` so the k-th resend takes the
+    /// same count-and-turn decision whether or not a registration waits, and anonymous
+    /// resends never block a first confirmation.
+    verification_resend_quota: Arc<quota::HourlyQuota>,
     /// Askings for a link that confirms an account's change of its address, per account
     /// and hour, up to the same number: every asking counts, whether or not a link is
     /// mailed for it; a link that is counts at its address too (`verification_quota`).
@@ -97,6 +110,9 @@ pub(super) struct Mailer {
     suppression: Option<Arc<dyn suppression::SuppressionList>>,
     /// The key the secrets a message carries are sealed with in the outbox.
     sealing: SecretKey,
+    /// Serializes yearly privacy-notice sweeps so concurrent runs cannot overshoot
+    /// `NOTICES_WAITING_MOST`.
+    privacy_notice_sweep: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl std::fmt::Debug for Mailer {
@@ -114,12 +130,13 @@ pub(super) struct Unreadable;
 
 impl Mailer {
     /// `server_url` is where the links of the mail lead; the way of sending is the one
-    /// `mail` names (`mail_transport`, or SMTP when `smtp_host` is set). The secrets of
-    /// the outbox are sealed with a key derived from `secret`, or, without one, with a
-    /// key of this process's alone, which a server that starts again does not have.
+    /// `mail` names (`mail_transport`, or SMTP when `smtp_host` is set). Whenever
+    /// outbound mail is enabled, `secret` (`FVOCI_SECRET_KEY`) is required so sealed
+    /// outbox payloads remain readable across restarts.
     ///
     /// # Errors
-    /// Returns an error for settings that are invalid or cannot make the way.
+    /// Returns an error for settings that are invalid, when outbound mail is enabled
+    /// without `secret`, or when the transport cannot be built.
     pub(super) fn new(
         settings: &SmtpSettings,
         mail: &MailSettings,
@@ -152,9 +169,14 @@ impl Mailer {
                 provider::client(ATTEMPT_TIMEOUT)?,
             )?)),
         };
-        let sealing = match secret {
-            Some(secret) => secret.derived(SEALING_PURPOSE),
-            None => SecretKey::random(),
+        let sealing = match (outbound.is_some(), secret) {
+            (_, Some(secret)) => secret.derived(SEALING_PURPOSE),
+            (true, None) => anyhow::bail!(
+                "mail is enabled, which needs {} (32 bytes, base64) to seal queued mail secrets \
+                 across restarts",
+                crate::config::SECRET_KEY_ENV,
+            ),
+            (false, None) => SecretKey::random(),
         };
         Self::with_outbound(settings, outbound, metrics, sealing)
     }
@@ -191,6 +213,7 @@ impl Mailer {
             invitation_address_per_hour: settings.invitation_mail_per_address_hour,
             reset_quota: Arc::default(),
             verification_quota: Arc::default(),
+            verification_resend_quota: Arc::default(),
             change_quota: Arc::default(),
             due_reminder_quota: Arc::default(),
             reset_per_hour: settings.mail_reset_per_account_hour,
@@ -198,6 +221,7 @@ impl Mailer {
             metrics,
             suppression: None,
             sealing,
+            privacy_notice_sweep: Arc::new(tokio::sync::Mutex::new(())),
         })
     }
 
@@ -271,51 +295,87 @@ impl Mailer {
         async move { pace.pass_turn(kind).await }
     }
 
-    /// Counts one automated due-reminder email to `user_id` in its hour. False once the
-    /// user had their hourly reminders, or while outgoing mail is off.
-    pub(super) fn count_due_reminder(&self, user_id: &str) -> bool {
-        self.is_enabled()
-            && counted(
-                &self.due_reminder_quota,
-                user_id,
-                DUE_REMINDER_MAIL_PER_USER_HOUR,
-            )
+    /// Serializes yearly privacy-notice sweeps across scheduled upkeep and operator runs.
+    pub(super) fn privacy_notice_sweep(&self) -> &tokio::sync::Mutex<()> {
+        &self.privacy_notice_sweep
     }
 
-    /// Gives `user_id` back the due-reminder email last counted for them: its reminder
-    /// had been made already, or was not made.
-    pub(super) fn give_back_due_reminder(&self, user_id: &str) {
-        self.due_reminder_quota.give_back(user_id);
+    /// Counts one automated due-reminder email to `user_id` in its hour. `None` once the
+    /// user had their hourly reminders, or while outgoing mail is off.
+    pub(super) fn count_due_reminder(&self, user_id: &str) -> Option<Reservation> {
+        self.is_enabled()
+            .then(|| {
+                reserve(
+                    &self.due_reminder_quota,
+                    user_id,
+                    DUE_REMINDER_MAIL_PER_USER_HOUR,
+                )
+            })
+            .flatten()
+    }
+
+    /// Gives `user_id` back the due-reminder email counted under `reservation`: its
+    /// reminder had been made already, or was not made.
+    pub(super) fn give_back_due_reminder(&self, user_id: &str, reservation: Reservation) {
+        self.due_reminder_quota.give_back(user_id, reservation);
     }
 
     /// Counts one recovery message to `email` (in any letter case) in the address's
     /// hour, before the account is looked up. False once the address had its hour.
     pub(super) fn count_reset(&self, email: &str) -> bool {
-        counted(
+        reserve(
             &self.reset_quota,
             &email.to_lowercase(),
             self.reset_per_hour,
         )
+        .is_some()
     }
 
-    /// Counts one message that confirms the address `email` (of a registration, or the
-    /// new one of an account) in the address's hour: an address is sent no more than
-    /// `mail_reset_per_account_hour` a hour, whoever asks. False once it had them.
-    pub(super) fn count_verification(&self, email: &str) -> bool {
-        counted(
+    /// Counts one message that confirms the address `email` (of a registration's first
+    /// link, or the new one of an account) in the address's hour: an address is sent no
+    /// more than `mail_reset_per_account_hour` an hour, whoever asks. `None` once it had
+    /// them.
+    pub(super) fn count_verification(&self, email: &str) -> Option<Reservation> {
+        reserve(
             &self.verification_quota,
             &email.to_lowercase(),
             self.reset_per_hour,
         )
     }
 
+    /// Counts one resend of a confirmation link for `email` (in any letter case) in its
+    /// own hourly bucket, consulted identically before looking up whether a registration
+    /// waits. False once the address had `mail_reset_per_account_hour` resends in the
+    /// hour.
+    pub(super) fn count_verification_resend(&self, email: &str) -> bool {
+        reserve(
+            &self.verification_resend_quota,
+            &email.to_lowercase(),
+            self.reset_per_hour,
+        )
+        .is_some()
+    }
+
+    /// Gives `email` back the confirmation message counted under `reservation`: its
+    /// registration or address change was not stored after all.
+    pub(super) fn give_back_verification(&self, email: &str, reservation: Reservation) {
+        self.verification_quota
+            .give_back(&email.to_lowercase(), reservation);
+    }
+
     /// Counts one link the account `user_id` asks for in the account's hour, whatever
     /// becomes of it: mailed, left out because the address is somebody's, or dropped
     /// for the address's own hour. So what the account is mailed afterwards tells
-    /// nothing of the address it asked for. False once the account has had the number
+    /// nothing of the address it asked for. `None` once the account has had the number
     /// an hour: nothing is mailed then.
-    pub(super) fn count_email_change(&self, user_id: &str) -> bool {
-        counted(&self.change_quota, user_id, self.reset_per_hour)
+    pub(super) fn count_email_change(&self, user_id: &str) -> Option<Reservation> {
+        reserve(&self.change_quota, user_id, self.reset_per_hour)
+    }
+
+    /// Gives `user_id` back the address-change link counted under `reservation`: the
+    /// request failed before storing or queuing.
+    pub(super) fn give_back_email_change(&self, user_id: &str, reservation: Reservation) {
+        self.change_quota.give_back(user_id, reservation);
     }
 
     /// Counts all `messages` of one invitation request of the workspace `workspace_id`
@@ -328,14 +388,16 @@ impl Mailer {
         org_id: &str,
         org_per_hour: u32,
         messages: u32,
-    ) -> Result<(), InvitationRefusal> {
+    ) -> Result<InvitationQuotaReservation, InvitationRefusal> {
         let now = Instant::now();
-        self.workspace_quota
+        let (workspace, org) = self
+            .workspace_quota
             .take(workspace_id, messages, self.workspace_per_hour, now, || {
                 self.org_quota
                     .take(org_id, messages, org_per_hour, now, || {
                         Ok::<(), InvitationRefusal>(())
                     })
+                    .map(|(org, ())| org)
                     .map_err(|refusal| match refusal {
                         quota::Refusal::Limit(RetryAfter(wait)) => {
                             InvitationRefusal::OrgHourlyLimit(wait)
@@ -348,13 +410,30 @@ impl Mailer {
                     InvitationRefusal::WorkspaceHourlyLimit(wait)
                 }
                 quota::Refusal::Unplaced(refusal) => refusal,
-            })
+            })?;
+        Ok(InvitationQuotaReservation { workspace, org })
+    }
+
+    /// Gives `workspace_id` and `org_id` back the invitation request quota held under
+    /// `reservation`: queuing failed before committing.
+    pub(super) fn give_back_invitations(
+        &self,
+        workspace_id: &str,
+        org_id: &str,
+        reservation: InvitationQuotaReservation,
+    ) {
+        self.workspace_quota
+            .give_back(workspace_id, reservation.workspace);
+        self.org_quota.give_back(org_id, reservation.org);
     }
 
     /// Checks each recipient email address (case-insensitively) against the server-wide
-    /// `invitation_mail_per_address_hour` window, returning `true` for addresses that fit
-    /// and `false` for addresses that have already received their hourly quota.
-    pub(super) fn admit_invitation_addresses(&self, recipients: &[String]) -> Vec<bool> {
+    /// `invitation_mail_per_address_hour` window, returning `Some(Reservation)` for
+    /// addresses that fit and `None` for addresses already at their hourly quota.
+    pub(super) fn admit_invitation_addresses(
+        &self,
+        recipients: &[String],
+    ) -> Vec<Option<Reservation>> {
         let lower_keys: Vec<String> = recipients.iter().map(|addr| addr.to_lowercase()).collect();
         self.invitation_address_quota.take_each(
             &lower_keys,
@@ -362,10 +441,24 @@ impl Mailer {
             Instant::now(),
         )
     }
+
+    /// Gives back every per-address reservation in `admitted` for `recipients`.
+    pub(super) fn give_back_invitation_addresses(
+        &self,
+        recipients: &[String],
+        admitted: &[Option<Reservation>],
+    ) {
+        for (recipient, reservation) in recipients.iter().zip(admitted) {
+            if let Some(reservation) = reservation {
+                self.invitation_address_quota
+                    .give_back(&recipient.to_lowercase(), *reservation);
+            }
+        }
+    }
 }
 
-/// Counts one message for `key` in `quota`, within `per_hour`; false once it had them.
-fn counted(quota: &quota::HourlyQuota, key: &str, per_hour: u32) -> bool {
+/// Counts one message for `key` in `quota`, within `per_hour`; `None` once it had them.
+fn reserve(quota: &quota::HourlyQuota, key: &str, per_hour: u32) -> Option<Reservation> {
     quota
         .take(
             key,
@@ -374,7 +467,8 @@ fn counted(quota: &quota::HourlyQuota, key: &str, per_hour: u32) -> bool {
             Instant::now(),
             || Ok::<(), Infallible>(()),
         )
-        .is_ok()
+        .ok()
+        .map(|(reservation, ())| reservation)
 }
 
 /// A message the caller made, to one recipient; the sender is the mailer's.

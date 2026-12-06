@@ -371,7 +371,8 @@ impl UserSettings {
             crate::NotificationKind::ReviewDue
             | crate::NotificationKind::MeetingUpcoming
             | crate::NotificationKind::AddedToContainer
-            | crate::NotificationKind::FormQuotaReached => true,
+            | crate::NotificationKind::FormQuotaReached
+            | crate::NotificationKind::WebhookDisabled => true,
         }
     }
 }

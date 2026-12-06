@@ -5,9 +5,9 @@
 //! container, a block, a member, or a course schedule as the contract has them
 //! (`contracts/openapi.json`), bodies included; the files are those the blocks show, those
 //! of the images and file blocks of bodies among them. A container's line also carries
-//! `fileNames`: the name each of its files was uploaded with, by its stored name, which a
-//! file block shows; and `missingFiles`: the stored names of the files the blocks show that
-//! were not there to be written, which have no entry. An import gives the files it stores
+//! `fileNames`: the name each of its files was uploaded with, by its entry (`entries`),
+//! which a file block shows; and `missingFiles`: the entries of the files the blocks show
+//! that were not there to be written, which are not in the archive. An import gives the files it stores
 //! those names, and stores none of the missing ones.
 
 use std::collections::{BTreeMap, HashSet};
@@ -15,7 +15,7 @@ use std::io::{BufWriter, Write as _};
 use std::path::Path;
 
 use futures_util::StreamExt as _;
-use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind};
+use fvoci_model::{ArchiveHeader, Block, Container, ContainerKind, is_portable_path};
 use serde::Serialize;
 use tokio::fs;
 use unicode_normalization::UnicodeNormalization as _;
@@ -28,6 +28,10 @@ use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, OrMissing};
 use crate::metrics::ContainerWork;
+
+mod entries;
+use entries::Entries;
+pub(super) use entries::is_stored_name;
 
 /// The archive format version this server writes. An archive's lines carry when each
 /// container and block was made, and an import does not read it back: what it brings is
@@ -198,32 +202,22 @@ impl App {
         // An archive line is a block as the contract has it, which shows no number a
         // card template keeps.
         let stored = self.blocks_for_container(&container.id).await?;
-        let blocks: Vec<Block> = stored.into_iter().map(Block::outward).collect();
-        // Two blocks may name the same file: it is written once, as an entry of an
-        // archive has a name of its own.
-        let mut files = Vec::new();
-        let mut seen = HashSet::new();
-        for block in &blocks {
-            for filename in block.shown_files() {
-                // An attachment block names its file as a client wrote it. A name that cannot
-                // be a stored name would be read back as another entry of the archive,
-                // or clash with one.
-                if is_stored_name(&filename) && seen.insert(filename.clone()) {
-                    files.push(filename);
-                }
-            }
-        }
+        let mut blocks: Vec<Block> = stored.into_iter().map(Block::outward).collect();
+        // Two blocks may name the same file: it is written once, under an entry of its own
+        // that every system takes, which the blocks are pointed at ([`Entries`]).
+        let entries = Entries::of(&blocks);
+        entries.point(&mut blocks);
         let mut written = Vec::new();
         let mut missing_files = Vec::new();
-        for filename in files {
-            let entry = format!("{}/{filename}", container.id);
+        for (filename, entry) in entries.iter() {
+            let path = format!("{}/{entry}", container.id);
             if self
-                .write_file(writer, &container.id, &filename, &entry)
+                .write_file(writer, &container.id, filename, &path)
                 .await?
             {
-                written.push(filename);
+                written.push(filename.to_owned());
             } else {
-                missing_files.push(filename);
+                missing_files.push(entry.to_owned());
             }
         }
         if !missing_files.is_empty() {
@@ -234,7 +228,7 @@ impl App {
                 "files the blocks show are missing from the export"
             );
         }
-        let file_names = self.file_names(&container.id, &written).await?;
+        let file_names = entries.keyed(self.file_names(&container.id, &written).await?);
         let archived = ArchivedContainer {
             container,
             file_names,
@@ -338,10 +332,17 @@ impl ArchiveWriter {
         })
     }
 
-    /// Starts a new entry, compressed with DEFLATE, normalizing its path to Unicode NFC.
+    /// Starts a new entry, compressed with DEFLATE, at `name`, which must be of names every
+    /// system takes, in NFC ([`is_portable_path`]): an internal error otherwise. The writer
+    /// marks a name outside ASCII as UTF-8 (bit 11).
     pub(super) async fn start_entry(&mut self, name: &str) -> Result<(), AppError> {
+        if !is_portable_path(name) {
+            return Err(AppError::internal(format_args!(
+                "the archive entry {name:?} is no name every system takes"
+            )));
+        }
         self.flush().await?;
-        let name: String = name.nfc().collect();
+        let name = name.to_owned();
         self.blocking(move |zip| {
             let options =
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
@@ -449,14 +450,6 @@ impl Drop for ArchiveWriter {
 /// A temporary file that cannot be written or read: the server's failure.
 fn io_error(error: &std::io::Error) -> AppError {
     AppError::internal(format_args!("cannot write the archive: {error}"))
-}
-
-/// Whether a name a block shows can be the stored name of a file, and so an entry of the
-/// container's directory: one path segment, and not a name the archive itself uses.
-pub(super) fn is_stored_name(name: &str) -> bool {
-    !name.is_empty()
-        && !name.contains(['/', '\\'])
-        && !matches!(name, "." | ".." | "container.jsonl" | "version.json")
 }
 
 /// The day (UTC) of `millis`, milliseconds since the Unix epoch: `YYYY-MM-DD`.

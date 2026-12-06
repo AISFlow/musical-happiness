@@ -300,13 +300,13 @@ async fn strict_personal_isolation_matrix_and_zero_side_channel_leaks() {
     let (hook_url, hook_seen) = start_webhook_sink().await;
     let _ = WEBHOOK_URL.set(hook_url);
     let th = Setup::local_mode()
-        .configure(|cfg| {
-            cfg.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(crate::webhook_sink::with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let hook_url = WEBHOOK_URL.get().expect("the sink's address");
+    crate::webhook_sink::hear_everything(&th, hook_url).await;
     let org_id = org_of(&th).await;
     let user2 = th.client2.me().await;
     let (unjoined, guest, ws_admin, org_admin) = setup_isolation_actors(&th).await;
@@ -328,9 +328,7 @@ async fn strict_personal_isolation_matrix_and_zero_side_channel_leaks() {
 
     let mut socket =
         WorkspaceSocket::subscribe(&th, &th.client2, TEST_WORKSPACE_ID, &user2.id).await;
-    th.app
-        .finish_background(std::time::Duration::from_secs(2))
-        .await;
+    crate::webhook_sink::deliver(&th).await;
     hook_seen.lock().expect("hook lock").clear();
     let audit_ws_before: Vec<Value> = th.client.get(&format!("{TEST_WS}/audit")).await.ok_json();
     let audit_org_before: Vec<Value> = th
@@ -670,9 +668,7 @@ async fn assert_zero_side_channel_leaks(
         Vec::<Value>::new(),
         "personal reviews/notes must emit no WebSocket broadcasts"
     );
-    th.app
-        .finish_background(std::time::Duration::from_secs(2))
-        .await;
+    crate::webhook_sink::deliver(th).await;
     assert_eq!(
         *hook_seen.lock().expect("hook lock"),
         Vec::<String>::new(),

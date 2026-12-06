@@ -25,10 +25,11 @@ use super::contract::params::{
     MemberWorkspaceId, TripDayDate, TripId, TripStopId, TripTravelerId, TripWishlistItemId,
 };
 use super::contract::tag;
+use super::file_part::file_name_of;
 use super::limits;
 use super::workspace::InTrip;
 use super::{ApiResult, created, decode_object, json_response, no_content};
-use crate::app::{App, MAX_XLSX_UPLOAD_BYTES, check_file_name};
+use crate::app::{App, MAX_XLSX_UPLOAD_BYTES};
 use crate::error::{AppError, Reason};
 
 const IMPORT_FILE_FIELD: &str = "file";
@@ -642,18 +643,12 @@ async fn read_xlsx_form(
                     )
                     .with_parameter(IMPORT_FILE_FIELD));
                 }
-                let Some(filename) = field.file_name().map(str::to_owned) else {
+                let Some(filename) = file_name_of(&field, IMPORT_FILE_FIELD)? else {
                     return Err(AppError::bad_request("missing `file` upload part")
                         .with_parameter(IMPORT_FILE_FIELD));
                 };
-                if let Err(unfit) = check_file_name(&filename) {
-                    return Err(AppError::bad_request(format_args!(
-                        "the file name of `file` {unfit}"
-                    ))
-                    .with_parameter(IMPORT_FILE_FIELD));
-                }
                 let bytes = read_bounded_bytes(field, max_file_bytes).await?;
-                file_part = Some((filename, bytes));
+                file_part = Some((filename.into_string(), bytes));
             }
             Some("title") => {
                 let raw = read_bounded_bytes(
