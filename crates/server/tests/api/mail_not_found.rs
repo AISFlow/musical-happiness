@@ -1,6 +1,6 @@
 //! A provider's `404` (OCI's `NotAuthorizedOrNotFound`, Cloudflare's account it cannot
 //! route to) answers the server's configuration, the same for every message: the way is
-//! closed, no message is refused for it, and a mailed guest link is not taken back.
+//! closed, no message is refused for it, and a waiting message keeps no guest link.
 
 use std::time::Duration;
 
@@ -70,22 +70,20 @@ async fn a_not_found_closes_the_way(provider: Provider) {
         Some(1.0),
         "{provider:?}: still closed: {body}"
     );
-    for reason in ["queue_full", "account_limit"] {
-        assert_eq!(
-            sample(
-                &body,
-                "fvoci_password_reset_mail_dropped_total",
-                &[("reason", reason)]
-            ),
-            Some(0.0),
-            "{provider:?}: the recovery was queued, and waits: {body}"
-        );
-    }
+    assert_eq!(
+        sample(
+            &body,
+            "fvoci_password_reset_mail_dropped_total",
+            &[("reason", "account_limit")]
+        ),
+        Some(0.0),
+        "{provider:?}: the recovery was queued, and waits: {body}"
+    );
     assert_nothing_given_up(&body);
     assert_eq!(
         children(&th, &parent).await,
-        ["guest@example.test"],
-        "{provider:?}: the held message's guest link is not taken back"
+        Vec::<String>::new(),
+        "{provider:?}: the waiting message's guest link was revoked, to be made at its next attempt"
     );
     th.teardown().await;
     fake.stop();

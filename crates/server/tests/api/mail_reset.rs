@@ -105,11 +105,12 @@ async fn mail_reset_answers_uniformly_without_waiting_for_delivery() {
 }
 
 #[tokio::test]
-async fn mail_reset_retries_twice_and_stops() {
+async fn mail_reset_retries_until_its_attempts_and_stops() {
     let smtp = FakeSmtp::start_on(0).await;
     smtp.fail_next(usize::MAX);
     let th = Setup::native()
         .smtp(smtp.settings())
+        .configure(|config| config.smtp.mail_attempts = 3)
         .start()
         .await
         .init_basic()
@@ -121,7 +122,10 @@ async fn mail_reset_retries_twice_and_stops() {
         )
         .await
         .check_no_content();
-    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    assert_eq!(
+        crate::mail_outbox::settled(&th, 1).await,
+        ["password_reset user1@sample.com given_up deferred 3"]
+    );
     assert_eq!(smtp.attempts(), 3);
     assert!(smtp.messages().await.is_empty());
     th.teardown().await;
@@ -149,22 +153,15 @@ async fn mail_reset_refused_for_good_is_not_tried_again_and_is_counted() {
     assert!(th.app.finish_background(Duration::from_secs(10)).await);
     assert_eq!(smtp.attempts(), 1, "a 5xx reply is final");
     assert!(smtp.messages().await.is_empty());
-    let body = scrape_until(&th, |body| {
+    let ended = |body: &str, outcome: &str| {
         sample(
             body,
-            "fvoci_mail_failed_total",
-            &[("class", "permanent"), ("kind", "password_reset")],
-        ) == Some(1.0)
-    })
-    .await;
-    assert_eq!(
-        sample(
-            &body,
-            "fvoci_mail_failed_total",
-            &[("class", "temporary"), ("kind", "password_reset")],
-        ),
-        Some(0.0)
-    );
+            "fvoci_mail_outcomes_total",
+            &[("kind", "password_reset"), ("outcome", outcome)],
+        )
+    };
+    let body = scrape_until(&th, |body| ended(body, "refused") == Some(1.0)).await;
+    assert_eq!(ended(&body, "given_up"), Some(0.0));
     th.teardown().await;
     smtp.stop().await;
 }
@@ -276,13 +273,9 @@ async fn mail_reset_sends_an_account_its_hourly_messages_and_locks_nothing() {
         ) == Some(2.0)
     })
     .await;
-    assert_eq!(
-        sample(
-            &body,
-            "fvoci_password_reset_mail_dropped_total",
-            &[("reason", "queue_full")],
-        ),
-        Some(0.0)
+    assert!(
+        body.contains("fvoci_password_reset_mail_dropped_total"),
+        "{body}"
     );
     // Neither the owner's sign-in nor another account's recovery is held back.
     th.anonymous()

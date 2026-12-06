@@ -63,6 +63,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
 unicode-properties.workspace = true
+unicode-segmentation.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true

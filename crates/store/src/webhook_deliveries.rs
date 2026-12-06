@@ -12,10 +12,11 @@
 //!
 //! A claim is fair ([`ClaimLimits`]): it goes from endpoint to endpoint, not down one
 //! queue of the whole server, and takes no row of an endpoint, nor of an organization,
-//! that has as many posts under way as it may. An endpoint that answers slowly, or a
-//! long backlog, holds up its organization's rows at most, and no other's. Of the
-//! organizations, the one served the longest ago has its turn first
-//! (`webhook_endpoints.served_at`), so that more of them than a claim takes go in turn.
+//! that has as many posts under way as it may. A long backlog holds up no other
+//! organization's rows, and an endpoint that answers slowly no more than its
+//! organization's share of the posts under way. Of the organizations, the one served
+//! the longest ago has its turn first (`webhook_endpoints.served_at`), so that more of
+//! them than a claim takes go in turn.
 //! A claim waits for no row: it passes by one another holds, a delivery or an endpoint.
 //!
 //! Settling holds the endpoint's row before the delivery's, in the order a deletion of

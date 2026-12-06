@@ -4,8 +4,9 @@
 //! then turned off, and its administrators are told; a delivery may be asked for again;
 //! an address that is not public is refused, and so is a member that is `null`; a
 //! receiver that does not answer holds up no shutdown; a slow endpoint holds up its own
-//! deliveries alone; an organization asks again for so many deliveries at once; a test
-//! is asked for again once no other is still to be posted.
+//! deliveries alone; a run that loses the lock of the server did not do its work; an
+//! organization asks again for so many deliveries at once; a test is asked for again
+//! once no other is still to be posted.
 
 use aws_lc_rs::hmac;
 use fvoci_model::Notification;
@@ -588,6 +589,51 @@ async fn a_slow_endpoint_holds_up_its_own_deliveries_alone() {
     tokio::join!(deliver(&th), watched);
     assert_eq!((slow.heard().len(), fast.heard().len()), (17, 4));
     th.teardown().await;
+}
+
+/// A run that loses the lock of the server while it posts leaves the posts under way,
+/// and says it did not do its work: whoever waits for it is not told it did.
+#[tokio::test]
+async fn a_run_that_loses_the_lock_while_it_posts_did_not_do_its_work() {
+    let (th, org) = webhooks_server().await;
+    let slow = WebhookSink::holding().await;
+    register(&th.client, &org, &slow.url, &["card.created"], None).await;
+    let board = th
+        .create_board(TEST_WORKSPACE_ID, fvoci_model::ContainerVisibility::Private)
+        .await;
+    th.client
+        .post(
+            &format!("{TEST_WS}/boards/{}/cards", board.id),
+            &json!({"title": "c"}),
+        )
+        .await
+        .check_created();
+    let app = th.app.clone();
+    let tending = tokio::spawn(async move { fvoci_server::app::tend_webhooks(&app).await });
+    slow.hears(1).await;
+    let cut = th
+        .app
+        .store()
+        .execute_unchecked(
+            // Of this test's database alone, as `server_lock` cuts it.
+            "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' \
+             AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+             AND classid = 1719037795::oid AND objid = hashtext(current_schema())::oid",
+        )
+        .await
+        .expect("the lock's connection is cut");
+    assert_eq!(cut, 1);
+    let tended = tokio::time::timeout(std::time::Duration::from_secs(30), tending)
+        .await
+        .expect("the run leaves the post")
+        .expect("the run ends");
+    assert!(!tended, "a run that lost the lock did not do all its work");
+    slow.release(1);
+    let served = th.stop().await;
+    assert!(
+        format!("{:#}", served.expect_err("the server went down")).contains("lock"),
+        "the server went down for its lock"
+    );
 }
 
 /// An organization asks for no more deliveries again than are posted a few at a time:

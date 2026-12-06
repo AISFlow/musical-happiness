@@ -275,7 +275,7 @@ async fn a_public_link_reader_downloads_the_file_of_a_file_block() {
         (&wiki_id, &wiki_file, &wiki_token, &board_file),
     ] {
         let at = |rest: &str| format!("/shared/{container}/files/{rest}?readToken={token}");
-        check_downloaded(&reader, &at(file), file).await;
+        check_downloaded(&reader, &at(file)).await;
         let info: Value = reader.get(&at(&format!("{file}/info"))).await.ok_json();
         assert_eq!(
             (&info["name"], &info["size"]),
@@ -296,7 +296,7 @@ async fn a_public_link_reader_downloads_the_file_of_a_file_block() {
 
 /// Downloads the file at `path`, whole and its first bytes, and checks that each is an
 /// attachment of no kind that the browser may not sniff or run.
-async fn check_downloaded(client: &Client, path: &str, file_id: &str) {
+async fn check_downloaded(client: &Client, path: &str) {
     let whole = client.get(path).await;
     whole.check_ok();
     assert_eq!(whole.body, PAGE, "the bytes of the file");
@@ -312,7 +312,7 @@ async fn check_downloaded(client: &Client, path: &str, file_id: &str) {
         assert!(
             response
                 .header("content-disposition")
-                .starts_with(&format!("attachment;filename=\"{file_id}\"")),
+                .starts_with("attachment; filename=\"minutes.html\""),
             "an attachment: {}",
             response.header("content-disposition")
         );

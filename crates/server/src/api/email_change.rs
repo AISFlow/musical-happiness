@@ -70,10 +70,12 @@ impl std::fmt::Debug for RequestEmailChange {
 /// ends after seven days.
 ///
 /// The answer is 204 whether or not another account or a registration has the
-/// address: lookup and mail run once the answer is handed off, nothing is mailed for
-/// an address somebody has, and nothing holds the address until it is confirmed. An
-/// account, and an address, are mailed at most `mail_reset_per_account_hour` such
-/// links an hour; more requests are answered the same and mail nothing.
+/// address: whether somebody has the address is asked only as the message's turn to
+/// be sent comes, nothing is mailed for an address somebody has, and nothing holds
+/// the address until it is confirmed. An account, and an address, are mailed at most
+/// `mail_reset_per_account_hour` such links an hour; when that hourly quota is
+/// already reached, the pending change is still stored and answered 204 without
+/// queuing a message.
 ///
 /// **On a server that sends no mail** there is nothing to confirm an address with, as
 /// at registration: the address changes with this request, and the answer is 409 with
@@ -111,16 +113,15 @@ async fn request(
     body: Bytes,
 ) -> ApiResult {
     let request: RequestEmailChange = decode_object(&body)?;
-    let work = app
-        .ask_email_change(
-            &session,
-            &request.email,
-            &request.password,
-            &request.language,
-            address_of(client),
-        )
-        .await?;
-    Ok(RecoveryResponse::releasing(app, work))
+    app.ask_email_change(
+        &session,
+        &request.email,
+        &request.password,
+        &request.language,
+        address_of(client),
+    )
+    .await?;
+    Ok(no_content())
 }
 
 /// Take back a change of the email address

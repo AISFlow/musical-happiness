@@ -96,12 +96,14 @@ impl PrivacyContact<'_> {
 impl Content {
     /// The message with the notice of PIPA Article 20 after it: who entered the address
     /// it was sent to (a person in `organization`, as the message names it),
-    /// that it may be ignored, what is kept of the address for a link of `role`, and
-    /// where to ask for the processing to stop or the address to go.
+    /// that it may be ignored, what is kept of the address for a link of `role`
+    /// (including `kept_days` retention in `mail_outbox` after the message's outcome),
+    /// and where to ask for the processing to stop or the address to go.
     pub(crate) fn with_invitation_notice(
         mut self,
         organization: &str,
         role: WorkspaceRole,
+        kept_days: u64,
         contact: &PrivacyContact<'_>,
     ) -> Self {
         let language = self.language;
@@ -117,12 +119,12 @@ impl Content {
                     }
                 ),
                 match role {
-                    WorkspaceRole::Guest => {
-                        "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask."
-                    }
-                    WorkspaceRole::Admin | WorkspaceRole::Member => {
-                        "This address is used only to deliver this invitation and is not stored: the server holds it in memory while the message waits to be sent, and for an hour to count how many invitations one address is sent."
-                    }
+                    WorkspaceRole::Guest => format!(
+                        "This address is kept with the one-use link made for you, so that the organization's administrators see it among their invitations, and so that an account made through this link at this address is told which organization gave the address. It stays as long as the board or wiki the link leads to does, and goes when an account of this address is erased or you ask. For delivery, it is also kept with the message in the mail outbox until the message is sent or given up, and deleted {kept_days} days after that, and held in memory for an hour to count how many invitations one address is sent."
+                    ),
+                    WorkspaceRole::Admin | WorkspaceRole::Member => format!(
+                        "This address is used only to deliver this invitation: it is kept with the message until the message is sent or given up, and deleted {kept_days} days after that. The server also holds it in memory for an hour to count how many invitations one address is sent."
+                    ),
                 },
                 "To have the processing of this address stopped or the address deleted (Personal Information Protection Act, Articles 20 and 37):",
             ),
@@ -136,19 +138,19 @@ impl Content {
                     }
                 ),
                 match role {
-                    WorkspaceRole::Guest => {
-                        "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다."
-                    }
-                    WorkspaceRole::Admin | WorkspaceRole::Member => {
-                        "이 주소는 이 초대를 전하는 데에만 쓰고 저장하지 않습니다. 메일이 보내지기를 기다리는 동안, 그리고 한 주소에 보낸 초대 수를 세느라 1시간 동안 서버의 메모리에만 둡니다."
-                    }
+                    WorkspaceRole::Guest => format!(
+                        "이 주소는 받는 분을 위해 만든 1회용 링크와 함께 저장됩니다. 그 조직의 관리자가 초대 목록에서 보고, 이 링크로 이 주소의 계정을 만들면 어느 조직이 이 주소를 주었는지 그 계정에 알리기 위해서입니다. 링크가 이끄는 보드나 위키가 남아 있는 동안 보관되며, 이 주소의 계정이 삭제되거나 요청하면 지웁니다. 발송을 위해 메일 보낼함에도 메일이 보내지거나 보내기를 그만둘 때까지 두고 그 {kept_days}일 뒤에 지우며, 한 주소에 보낸 초대 수를 세느라 1시간 동안 서버의 메모리에도 둡니다."
+                    ),
+                    WorkspaceRole::Admin | WorkspaceRole::Member => format!(
+                        "이 주소는 이 초대를 전하는 데에만 씁니다. 메일이 보내지거나 보내기를 그만둘 때까지 메일과 함께 두고, 그 {kept_days}일 뒤에 지웁니다. 한 주소에 보낸 초대 수를 세느라 1시간 동안 서버의 메모리에도 둡니다."
+                    ),
                 },
                 "이 주소의 처리 정지나 삭제를 바라면(개인정보 보호법 제20조·제37조):",
             ),
         };
         let paragraphs = [
             Paragraph::of(why),
-            Paragraph::of(kept.to_owned()),
+            Paragraph::of(kept),
             contact.paragraph(language, asking),
         ];
         self.add_footer(&paragraphs);

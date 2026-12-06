@@ -24,10 +24,13 @@
 //! commits, so that the drain, which skips the rows a write holds, posts it only after.
 //! Were the row taken and posted meanwhile, the change would be told of by a post sent
 //! before it was there to be read.
+//!
+//! A batch of writes notes the changes of its cards in one statement at its end
+//! ([`hold_changes`], [`note_held_changes`]), not one a card.
 
 use fvoci_model::{Block, BlockType, OrgKind, OrgRole, TEMPLATE_FIELD, WebhookEventType, new_id};
 
-use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::db::{Id, OptId, Param, RowLock, Scope, Time, Unranked};
 use crate::error::StoreError;
 
 /// How many events one statement notes, with six parameters each.
@@ -53,6 +56,67 @@ impl<'a> BoardEvent<'a> {
             form_id: "",
         }
     }
+}
+
+/// The change of a card, held to be noted at the end of its batch.
+#[derive(Debug, Clone)]
+pub(crate) struct HeldChange {
+    /// The card's board.
+    board: String,
+    /// The card.
+    card: String,
+    /// Who changed it.
+    actor: String,
+}
+
+/// The changes of cards a batch holds, from [`hold_changes`] to [`note_held_changes`].
+#[derive(Debug)]
+#[must_use = "the held changes are noted by `note_held_changes`"]
+pub(crate) struct Holding {
+    /// Whether this batch began holding them: one within another leaves them to it.
+    outermost: bool,
+}
+
+/// Holds the changes of cards the scope notes from now on, to be noted in one statement
+/// at the end of the batch ([`note_held_changes`]), not one a card. A batch that fails
+/// rolls back, its changes with it.
+pub(crate) fn hold_changes(scope: &mut Scope<'_>) -> Holding {
+    Holding {
+        outermost: scope.hold_changes(),
+    }
+}
+
+/// Notes the changes held since `holding` began, a statement a writer (one, in a batch
+/// of one writer), and holds none from now on; within another batch, leaves them to it.
+pub(crate) async fn note_held_changes(
+    scope: &mut Scope<'_>,
+    holding: Holding,
+) -> Result<(), StoreError> {
+    if !holding.outermost {
+        return Ok(());
+    }
+    let held = scope.take_held_changes();
+    let mut actors: Vec<&str> = Vec::new();
+    for change in &held {
+        if !actors.contains(&change.actor.as_str()) {
+            actors.push(&change.actor);
+        }
+    }
+    for actor_id in actors {
+        let events: Vec<BoardEvent<'_>> = held
+            .iter()
+            .filter(|change| change.actor == actor_id)
+            .map(|change| BoardEvent {
+                kind: WebhookEventType::CardUpdated,
+                board_id: &change.board,
+                card_id: &change.card,
+                comment_id: "",
+                form_id: "",
+            })
+            .collect();
+        note_board_events(scope, &events, actor_id).await?;
+    }
+    Ok(())
 }
 
 /// Whether a block is a card the webhooks hear of: no template of its board's cards.
@@ -123,7 +187,8 @@ pub(crate) async fn note_restored(
 }
 
 /// Notes the change of the card `before` to `after` by `actor_id`, if anything of it
-/// changed that the card's readers see: its title, its values, its body, or its parent.
+/// changed that the card's readers see: its title, its values, its body, or its parent;
+/// at the end of the batch, while one holds the changes ([`hold_changes`]).
 pub(crate) async fn note_changed(
     scope: &mut Scope<'_>,
     before: &Block,
@@ -136,6 +201,14 @@ pub(crate) async fn note_changed(
             && before.body == after.body
             && before.parent_id == after.parent_id)
     {
+        return Ok(());
+    }
+    if let Some(held) = scope.held_changes() {
+        held.push(HeldChange {
+            board: after.container_id.clone(),
+            card: after.id.clone(),
+            actor: actor_id.to_owned(),
+        });
         return Ok(());
     }
     let event = BoardEvent::of_card(WebhookEventType::CardUpdated, after);
@@ -215,7 +288,13 @@ pub(crate) async fn note_member(
         )
         .bind(kind.as_str())
         .push_bind("::text) WHERE o.id = ", scope.org()?)
-        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str());
+        .push_bind(" AND o.kind = ", OrgKind::Shared.as_str())
+        // As a change of a card holds them (`note_board_events`), in one order.
+        .push(" ORDER BY e.id")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::Share.of("e"),
+        ));
     scope.execute(sql).await?;
     Ok(())
 }
@@ -228,7 +307,22 @@ pub(crate) async fn note_member(
 /// is what a receiver ends the member's access by, and names nothing but the
 /// identifier its row of `users` keeps.
 pub(crate) async fn forget_actor(scope: &mut Scope<'_>, user_id: &str) -> Result<(), StoreError> {
-    // The endpoints' rows before the deliveries', as a settling holds them.
+    // The endpoints' rows before the deliveries', as a settling holds them, and all of
+    // them at once, in the order a write that notes events holds them: a write may
+    // hold a row naming the account and wait for another endpoint of the account's.
+    let mut sql = scope.sql("SELECT e.id FROM webhook_endpoints AS e WHERE e.created_by = ");
+    sql.bind(Id(user_id))
+        .push(
+            " OR EXISTS (SELECT 1 FROM webhook_deliveries AS d \
+             WHERE d.org_id = e.org_id AND d.endpoint_id = e.id AND d.actor_id = ",
+        )
+        .bind(Id(user_id))
+        .push(") ORDER BY e.id")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::NoKeyUpdate.of("e"),
+        ));
+    scope.execute(sql).await?;
     let mut sql = scope.sql("UPDATE webhook_endpoints SET created_by = NULL WHERE created_by = ");
     sql.bind(Id(user_id));
     scope.execute(sql).await?;
@@ -306,11 +400,19 @@ async fn note_board_events(
         )
         .push(&scope.json_is_not_true("t.fields", TEMPLATE_FIELD))
         .push("))")
-        // In the order the events happened, each to the endpoints in one order: two
-        // writes hold the rows of changes they meet in the same order. Meeting one, a
-        // write holds it (an update that changes nothing) and notes nothing more.
+        // Endpoint by endpoint in the order of their identifiers, each one's events in
+        // the order they happened: each endpoint is held before a row of it is met, in
+        // the order an erasure holds those it forgets, and as its deletion, its turning
+        // off and a settling hold it; one turned off or deleted meanwhile is passed by.
+        // Two writes hold the rows of changes they meet in the same order. Meeting one,
+        // a write holds it (an update that changes nothing) and notes nothing more.
+        .push(" ORDER BY e.id, ev.ord")
+        .push_lock(scope.unranked_row_lock(
+            Unranked::EndpointsBeforeTheirDeliveries,
+            RowLock::Share.of("e"),
+        ))
         .push(
-            " ORDER BY ev.ord, e.id ON CONFLICT (org_id, endpoint_id, card_id) \
+            " ON CONFLICT (org_id, endpoint_id, card_id) \
              WHERE event_type = 'card.updated' AND state = 'pending' \
              AND last_attempt_at IS NULL \
              DO UPDATE SET due_at = webhook_deliveries.due_at",

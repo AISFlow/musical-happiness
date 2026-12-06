@@ -12,6 +12,7 @@ use super::{
 use crate::Store;
 use crate::board_automations::settle_written;
 use crate::body_versions::ByAgent;
+use crate::webhook_outbox;
 
 impl Store {
     /// Inserts or updates `block` as [`Store::insert_block`] does, and returns the other
@@ -108,6 +109,7 @@ impl Store {
             // A block that does not exist is reported where it is patched, below.
             let container_ids = find_container_ids(scope, &batch.block_ids).await?;
             containers::lock_containers(scope, container_ids.iter().map(String::as_str)).await?;
+            let holding = webhook_outbox::hold_changes(scope);
             let mut named = Vec::new();
             for (index, block_id) in batch.block_ids.iter().enumerate() {
                 let patch = batch
@@ -120,6 +122,7 @@ impl Store {
                         .await?;
                 named.extend(cards_named);
             }
+            webhook_outbox::note_held_changes(scope, holding).await?;
             card_values::check_named_cards(scope, &named).await?;
             // The blocks of the batch are read again as they are told: those the rules
             // changed are among them, and only the comments they made are answered.

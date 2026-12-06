@@ -107,6 +107,12 @@ describe('the @mention handle, in memory', () => {
       ['a\uffa0b', 'invalid_characters'],
       ['a\u2800b', 'invalid_characters'],
       ['a\u034fb', 'invalid_characters'],
+      // The rest of Unicode's ignorables, the selectors of variants but.
+      ['a\ufff0b', 'invalid_characters'],
+      ['a\u{1bca0}b', 'invalid_characters'],
+      ['a\u{1d173}b', 'invalid_characters'],
+      ['a\u{e0080}b', 'invalid_characters'],
+      ['a\u{e0fff}b', 'invalid_characters'],
       ['   ', 'required'],
       ['\u00a0\u3000', 'required'],
       ['x'.repeat(65), 'too_long'],

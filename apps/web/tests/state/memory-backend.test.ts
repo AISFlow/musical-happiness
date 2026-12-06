@@ -485,21 +485,21 @@ describe('file blocks', () => {
 });
 
 describe('the name of an upload', () => {
-  it('is refused as the server refuses it where it names no file', async () => {
+  it('is kept or refused as the server keeps it (CleanFilename)', async () => {
     const { backend, boardId } = await firstBoard();
-    const longest = '가'.repeat(255);
-    // U+0085 is blank to the server and not to `trim`; U+FEFF the other way round.
-    for (const name of ['dir/', 'dir\\', ' ', '\u0085', '.', 'dir/..', 'a\0.txt', `${longest}가`]) {
+    // A control (U+0085), one that shows nothing (U+FEFF) or turns the text, 4097 bytes.
+    const refusals = ['dir/', 'dir\\', ' ', '\u0085', '\uFEFF', '.', 'dir/..', 'a\0.txt'];
+    for (const name of [...refusals, 'invoice\u202Efdp.exe', 'a'.repeat(4097)]) {
       const refused = await rejection(backend.upload(boardId, new File(['x'], name)));
       expect(refused.status, JSON.stringify(name)).toBe(400);
     }
-    // Kept as the server keeps it: what follows the last `/`.
+    // The last segment, by `/` or `\`, composed, and cut to 255 bytes before its extension.
     for (const [name, kept] of [
       ['dir/a.txt', 'a.txt'],
-      ['dir\\a.txt', 'dir\\a.txt'],
+      ['C:\\fakepath\\이력서_최종(1).hwp', '이력서_최종(1).hwp'],
       ['...', '...'],
-      ['\uFEFF', '\uFEFF'],
-      [longest, longest],
+      ['한글 보고서: 2026?.pdf'.normalize('NFD'), '한글 보고서: 2026?.pdf'],
+      [`${'가'.repeat(100)}.hwp`.normalize('NFD'), `${'가'.repeat(83)}.hwp`],
     ] as const) {
       const uploaded = await backend.upload(boardId, new File(['x'], name));
       expect((await backend.fileDetails(boardId, uploaded.fileId)).name).toBe(kept);

@@ -38,7 +38,7 @@ async fn email_of(store: &Store, user_id: &str) -> String {
 async fn waiting(store: &Store, user: &User, email: &str, digest: &str, now: i64) {
     assert!(
         store
-            .ask_email_change(&user.id, HASH, email, now)
+            .ask_email_change(&user.id, HASH, email, now, None)
             .await
             .expect("asked"),
         "the account waits for {email}"
@@ -59,7 +59,7 @@ async fn a_change_is_made_by_its_link_once_and_takes_the_reset_credentials() {
     let ada = account(store, "ada").await;
     assert!(
         !store
-            .ask_email_change(&ada.id, "another hash", "new@example.test", T0)
+            .ask_email_change(&ada.id, "another hash", "new@example.test", T0, None)
             .await
             .expect("asked"),
         "not under a password that is the account's no more"
@@ -90,14 +90,14 @@ async fn a_change_is_made_by_its_link_once_and_takes_the_reset_credentials() {
     );
     assert_eq!(
         store
-            .confirm_email_change("another link", "back 1", T0 + 1)
+            .confirm_email_change("another link", "back 1", T0 + 1, None)
             .await
             .expect("asked"),
         None
     );
 
     let changed = store
-        .confirm_email_change("link", "back 2", T0 + 1)
+        .confirm_email_change("link", "back 2", T0 + 1, None)
         .await
         .expect("confirmed")
         .expect("the change is made");
@@ -116,7 +116,7 @@ async fn a_change_is_made_by_its_link_once_and_takes_the_reset_credentials() {
     );
     assert_eq!(
         store
-            .confirm_email_change("link", "back 3", T0 + 2)
+            .confirm_email_change("link", "back 3", T0 + 2, None)
             .await
             .expect("asked"),
         None,
@@ -156,7 +156,7 @@ async fn an_account_waits_for_one_address_within_its_time() {
     assert_eq!(test.count_rows("email_changes").await.expect("counted"), 1);
     assert_eq!(
         store
-            .confirm_email_change("first", "back 4", T0 + 2)
+            .confirm_email_change("first", "back 4", T0 + 2, None)
             .await
             .expect("asked"),
         None
@@ -189,7 +189,7 @@ async fn an_account_waits_for_one_address_within_its_time() {
     let link_ended = T0 + 2 + EMAIL_CHANGE_LINK_LIFETIME_MILLIS;
     assert_eq!(
         store
-            .confirm_email_change("newer", "back 5", link_ended)
+            .confirm_email_change("newer", "back 5", link_ended, None)
             .await
             .expect("asked"),
         None
@@ -227,7 +227,7 @@ async fn an_account_waits_for_one_address_within_its_time() {
     assert!(!store.cancel_email_change(&ada.id).await.expect("asked"));
     assert_eq!(
         store
-            .confirm_email_change("third", "back 6", ended + 1)
+            .confirm_email_change("third", "back 6", ended + 1, None)
             .await
             .expect("asked"),
         None
@@ -260,7 +260,7 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
     waiting(store, &ada, &bobs, "to bob's", T0).await;
     assert_eq!(
         store
-            .confirm_email_change("to bob's", "back 7", T0 + 1)
+            .confirm_email_change("to bob's", "back 7", T0 + 1, None)
             .await
             .expect("asked"),
         None
@@ -286,7 +286,7 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
         age_confirmed: false,
     };
     store
-        .create_signup(&mut signup, None, T0, None)
+        .create_signup(&mut signup, None, T0, None, None)
         .await
         .expect("a registration");
     assert!(
@@ -298,7 +298,7 @@ async fn an_address_that_is_somebodys_is_not_taken_by_a_link() {
     waiting(store, &ada, "cy@example.test", "to cy's", T0 + 1).await;
     assert_eq!(
         store
-            .confirm_email_change("to cy's", "back 8", T0 + 2)
+            .confirm_email_change("to cy's", "back 8", T0 + 2, None)
             .await
             .expect("asked"),
         None
@@ -347,7 +347,7 @@ async fn a_link_to_an_address_somebody_has_stays_for_when_it_is_free() {
     for _ in 0..2 {
         assert_eq!(
             store
-                .confirm_email_change("to bob's", "back 9", T0 + 1)
+                .confirm_email_change("to bob's", "back 9", T0 + 1, None)
                 .await
                 .expect("asked"),
             None
@@ -364,7 +364,7 @@ async fn a_link_to_an_address_somebody_has_stays_for_when_it_is_free() {
     }
     assert_eq!(
         store
-            .confirm_email_change("no link", "back 10", T0 + 1)
+            .confirm_email_change("no link", "back 10", T0 + 1, None)
             .await
             .expect("asked"),
         None
@@ -375,7 +375,7 @@ async fn a_link_to_an_address_somebody_has_stays_for_when_it_is_free() {
         .expect("changed")
         .expect("the account is in use");
     let changed = store
-        .confirm_email_change("to bob's", "back 11", T0 + 3)
+        .confirm_email_change("to bob's", "back 11", T0 + 3, None)
         .await
         .expect("asked")
         .expect("the link stands, and nobody has the address");
@@ -406,7 +406,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     assert_eq!(changes().await, 0, "with a change of the password");
     assert_eq!(
         store
-            .confirm_email_change("one", "back 12", T0 + 1)
+            .confirm_email_change("one", "back 12", T0 + 1, None)
             .await
             .expect("asked"),
         None
@@ -414,7 +414,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
 
     assert!(
         store
-            .ask_email_change(&ada.id, "second", "two@example.test", T0)
+            .ask_email_change(&ada.id, "second", "two@example.test", T0, None)
             .await
             .expect("asked")
     );
@@ -435,7 +435,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
 
     assert!(
         store
-            .ask_email_change(&ada.id, "third", "three@example.test", T0)
+            .ask_email_change(&ada.id, "third", "three@example.test", T0, None)
             .await
             .expect("asked")
     );
@@ -448,7 +448,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     // An account that is not in use neither waits nor is given a link, nor changed.
     assert!(
         store
-            .ask_email_change(&ada.id, "fourth", "four@example.test", T0)
+            .ask_email_change(&ada.id, "fourth", "four@example.test", T0, None)
             .await
             .expect("asked")
             && store
@@ -465,7 +465,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     .expect("put out of use");
     assert!(
         !store
-            .ask_email_change(&ada.id, "fourth", "five@example.test", T0 + 1)
+            .ask_email_change(&ada.id, "fourth", "five@example.test", T0 + 1, None)
             .await
             .expect("asked")
     );
@@ -477,7 +477,7 @@ async fn a_change_that_waits_goes_with_the_password_and_with_the_account() {
     );
     assert_eq!(
         store
-            .confirm_email_change("four", "back 13", T0 + 1)
+            .confirm_email_change("four", "back 13", T0 + 1, None)
             .await
             .expect("asked"),
         None

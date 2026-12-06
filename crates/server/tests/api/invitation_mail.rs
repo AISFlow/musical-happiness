@@ -46,7 +46,7 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
             assert!(!message.message.contains("outside@example.test"));
             [
                 format!("이 메일을 받은 이유: {ORG_NAME}에 속한 사람이"),
-                "저장하지 않습니다".to_owned(),
+                "그 7일 뒤에 지웁니다".to_owned(),
                 "이 서버의 운영자에게 요청하세요".to_owned(),
             ]
         } else {
@@ -54,7 +54,7 @@ async fn invitation_mail_delivers_the_same_link_privately_in_recipient_or_sender
             assert!(!message.message.contains("user2@sample.com"));
             [
                 format!("a person in {ORG_NAME} entered this address"),
-                "is not stored".to_owned(),
+                "deleted 7 days after that".to_owned(),
                 "Ask the operator of this server".to_owned(),
             ]
         };

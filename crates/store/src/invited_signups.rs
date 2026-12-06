@@ -14,6 +14,7 @@ use crate::invitations::{
     COLUMNS_OF_I, count_uses, hold_live_link, inviter_still, let_in, push_invites, take_use,
 };
 use crate::link_locks;
+use crate::mail_outbox::{self, NewMail};
 use crate::operator_compliance::NewOperatorAudit;
 use crate::signups::{self, Confirmed, Proof, Signup, SignupStart, Started};
 use crate::{Acceptance, Accepted, Inviter, Store, accounts};
@@ -47,7 +48,7 @@ impl Store {
     /// digest `replacing`, is removed with it: its name and address are free for this
     /// one, and the use of the link it was made by is given back, of this link too, so
     /// that a link for one guest takes the same person again. A registration that is
-    /// refused replaces nothing.
+    /// refused replaces nothing. `mail`, the message of its link, is queued with it.
     ///
     /// # Errors
     ///
@@ -56,6 +57,10 @@ impl Store {
     /// often as it may be after all; [`StoreError::NoOrganization`] if the handle
     /// names none; and [`StoreError::Database`] if a statement fails. Nothing is
     /// stored or removed then.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the registration's parts, each as create_signup takes it"
+    )]
     pub async fn reserve_invitation(
         &self,
         token_hash: &str,
@@ -64,6 +69,7 @@ impl Store {
         now: i64,
         inviter: Inviter<'_>,
         skip_handle: Option<&str>,
+        mail: Option<&NewMail<'_>>,
     ) -> Result<Acceptance, StoreError> {
         self.transaction(async |scope| {
             // The link of what is replaced may be another than this one.
@@ -86,6 +92,9 @@ impl Store {
             };
             signups::hold_names(scope, signup, skip_handle).await?;
             take_use(scope, &link.id).await?;
+            if let Some(mail) = mail {
+                mail_outbox::insert_mail(scope, mail).await?;
+            }
             Ok(Acceptance::Accepted(Accepted {
                 user_id: signup.id.clone(),
                 workspace_id: link.workspace_id,

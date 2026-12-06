@@ -10,7 +10,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use super::outbound::Outcome;
-use crate::metrics::MailKind;
+use fvoci_model::MailKind;
 
 /// How many attempts in a row the way asks to try later before invitations are held
 /// back: one could be a busy moment; this many look like the provider's daily limit.
@@ -91,7 +91,7 @@ impl Pace {
             .expect("the mail pace is never held across a panic")
     }
 
-    /// Whether the way is closed now.
+    /// Whether the way of sending is currently closed.
     pub(super) fn is_closed(&self) -> bool {
         self.state().next_probe.is_some()
     }
@@ -387,10 +387,12 @@ mod tests {
         // Yield so `pass_turn` enters its sleep waiting for the next second.
         tokio::task::yield_now().await;
         assert!(!passing.is_finished(), "waiting for the next pace turn");
+        assert!(!pace.is_closed(), "open before PathDown");
         assert_eq!(
             pace.observe(Outcome::PathDown { code: Some(535) }),
             Some(PathChange::Closed)
         );
+        assert!(pace.is_closed(), "closed after PathDown");
         // Closing the way wakes `pass_turn`, which leaves without waiting for the probe.
         tokio::time::timeout(Duration::from_millis(100), passing)
             .await
@@ -403,5 +405,7 @@ mod tests {
             PROBE_INTERVAL.as_secs(),
             "the first probe turn is still available after one minute"
         );
+        assert_eq!(pace.observe(Outcome::Sent), Some(PathChange::Opened));
+        assert!(!pace.is_closed(), "open again after Sent");
     }
 }

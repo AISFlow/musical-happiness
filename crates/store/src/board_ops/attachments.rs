@@ -18,8 +18,8 @@ use crate::files::FILE_COLUMNS;
 impl Store {
     /// Creates a verified `BlockType::Attachment` on live card `card_id` of `board_id`
     /// by locking and verifying that `request.file_id` (matched by `files.id` or
-    /// `files.name`) belongs to `board_id`, setting the byte size from `files`, and the
-    /// title from the request or, failing a name there, from `files`.
+    /// `files.name`) belongs to `board_id`, setting the byte size and the title (the
+    /// file's name) from `files`.
     ///
     /// # Errors
     ///
@@ -56,11 +56,9 @@ impl Store {
                 parent_id: card.id,
                 container_id: board_id.to_owned(),
                 block_type: BlockType::Attachment,
-                title: request
-                    .title
-                    .clone()
-                    .filter(|title| !title.trim().is_empty())
-                    .unwrap_or(file.name),
+                // Shown and saved under its file's name, which the server read as a file's
+                // name is kept (`CleanFilename`).
+                title: file.name,
                 fields,
                 ..Block::default()
             };

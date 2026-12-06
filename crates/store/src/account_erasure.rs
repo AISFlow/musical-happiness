@@ -363,7 +363,7 @@ impl Store {
                 erased.kept_for_newcomer = true;
             }
             leave_every_workspace(scope, user_id, actor, &mut erased).await?;
-            leave_organization(scope, held_org, user_id).await?;
+            leave_organization(scope, held_org, user_id, "").await?;
             // Who made the organization is nobody's to know once the account is gone: an
             // erased account makes none, and is counted none. One that leaves of its own
             // accord is counted still.
@@ -815,11 +815,13 @@ async fn heir_in(
 /// that were used and the registrations made by them, which the schema would take
 /// along: such a link lets nobody in, for its maker is no member of the organization.
 /// The caller holds the organization's row, as whoever holds several of its links does
-/// (`link_locks`).
+/// (`link_locks`). The webhooks are told the user left by `actor_id`'s hand, where
+/// that is a member still: the administrator who took them out.
 pub(crate) async fn leave_organization<'c>(
     scope: &mut Scope<'c>,
     _held: OrganizationHeld<'c>,
     user_id: &str,
+    actor_id: &str,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql("DELETE FROM container_members WHERE user_id = ");
     sql.bind(Id(user_id))
@@ -867,7 +869,7 @@ pub(crate) async fn leave_organization<'c>(
     sql.bind(Id(user_id))
         .push_bind(" AND org_id = ", scope.org()?);
     if scope.execute(sql).await? > 0 {
-        crate::webhook_outbox::note_member(scope, user_id, None, "").await?;
+        crate::webhook_outbox::note_member(scope, user_id, None, actor_id).await?;
     }
     // Twice: the links made like another for the recipients of its mail first, and then
     // the link they were made like, once none is left of them.

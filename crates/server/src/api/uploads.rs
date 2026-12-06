@@ -28,7 +28,7 @@ use super::{
     require_container_permission,
 };
 use super::{Delegated, Write};
-use crate::app::{App, FileToUpload, PartDigest};
+use crate::app::{App, FileToUpload, PartDigest, upload_name};
 use crate::auth::api_token;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -43,10 +43,10 @@ const CONTENT_DIGEST: &str = "content-digest";
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct NewUpload {
-    /// The name of the file, as `uploadFile` takes one: 1 to 255 characters, without
-    /// U+0000, of which what follows its last `/` is kept. A name whose last segment,
-    /// parted by `/` or `\`, is blank (`dir/`), `.` or `..` is refused. The stored file
-    /// keeps its extension, as `uploadFile` keeps it.
+    /// The name of the file, as `uploadFile` takes one: its last segment, composed (NFC)
+    /// and cut to 255 bytes before its extension; one with a control or hidden character,
+    /// blank, `.` or `..` after its last `/` or `\`, or over 4096 bytes is refused. The
+    /// stored file keeps its extension, as `uploadFile` keeps it.
     name: String,
     /// The size of the file in bytes. More than `maxFileBytes` of `getClientConfig` is
     /// 413 (`file_too_large`).
@@ -378,17 +378,17 @@ async fn handle_complete_upload(
     )
     .await
     {
-        // The user left the board, or it is gone: the upload cannot be completed any
-        // more, and is thrown away. A completion that began before, with
-        // the permission, is let finish first: the throwing away waits for the upload's
-        // turn, and finds it gone.
+        // The user left the board, or it is gone: the upload, which cannot be completed
+        // any more, is thrown away. A completion that began before, with the permission,
+        // is let finish first: the throwing away waits for the upload's turn, and finds it gone.
         if refusal.is_client_error() {
             ws.app.discard_upload(&upload).await;
         }
         return Err(refusal);
     }
+    let name = upload_name(&upload)?.into_string();
     let file_id = ws.app.complete_upload(&upload).await?;
-    Ok(created(&UploadedFile { file_id }))
+    Ok(created(&UploadedFile { file_id, name }))
 }
 
 /// Abandon an upload

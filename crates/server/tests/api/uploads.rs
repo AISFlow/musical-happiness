@@ -454,7 +454,7 @@ async fn opening_an_upload_is_checked() {
         (json!({"name": "dir/..", "size": 1}), "name"),
         (json!({"name": "a\u{0}.txt", "size": 1}), "name"),
         (json!({"name": "\u{0}", "size": 1}), "name"),
-        (json!({"name": "a".repeat(256), "size": 1}), "name"),
+        (json!({"name": "a".repeat(4097), "size": 1}), "name"),
         (json!({"name": "a.txt", "size": -1}), "size"),
         (
             json!({"name": "a.txt", "size": 1, "contentType": "a".repeat(256)}),
@@ -1427,9 +1427,9 @@ async fn with_s3_parts_sent_at_once_are_all_taken() {
     assert!(!parts_dir(&ts, &upload_id).exists(), "the parts are gone");
 }
 
-/// Multipart uploads normalize macOS NFD Korean filenames (including 100-syllable Korean
-/// names that exceed 255 code points in NFD) to NFC before length checks and persist NFC
-/// in both `uploads.name` and `files.original_name`.
+/// Uploads normalize macOS NFD Korean filenames to NFC before they are measured, cut a
+/// 100-syllable name to 83 syllables and `.hwp` (253 bytes; one more would be 256), and
+/// persist that NFC name in both `uploads.name` and `files.original_name`.
 #[tokio::test]
 async fn multipart_upload_normalizes_nfd_and_100_char_korean_names() {
     let ts = server().await;
@@ -1440,7 +1440,7 @@ async fn multipart_upload_normalizes_nfd_and_100_char_korean_names() {
     let decomposed = "\u{1112}\u{116C}\u{110B}\u{1174}\u{1105}\u{1169}\u{11A8}.hwp";
     let composed = "회의록.hwp";
     let long_decomposed = format!("{}.hwp", "\u{1100}\u{1161}\u{11A8}".repeat(100));
-    let long_composed = format!("{}.hwp", "각".repeat(100));
+    let long_composed = format!("{}.hwp", "각".repeat(83));
     assert!(
         long_decomposed.chars().count() > 255,
         "100-syllable Korean NFD exceeds 255 code points"

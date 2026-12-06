@@ -149,6 +149,24 @@ impl<'c> Scope<'c> {
         cards.into_iter().collect()
     }
 
+    /// Holds the changes of cards noted for the webhooks from now on, unless they are held
+    /// already; answers whether they were not.
+    pub(crate) fn hold_changes(&mut self) -> bool {
+        let held = self.held_changes.is_some();
+        self.held_changes.get_or_insert_with(Vec::new);
+        !held
+    }
+
+    /// The changes held so far, to hold one more; `None` while none are held.
+    pub(crate) fn held_changes(&mut self) -> Option<&mut Vec<crate::webhook_outbox::HeldChange>> {
+        self.held_changes.as_mut()
+    }
+
+    /// The changes held so far, taken: none are held from now on.
+    pub(crate) fn take_held_changes(&mut self) -> Vec<crate::webhook_outbox::HeldChange> {
+        self.held_changes.take().unwrap_or_default()
+    }
+
     /// The same scope, which notes changes for the search server while `kept` says so.
     pub(crate) fn noting_for_search(self, kept: &'c AtomicBool) -> Self {
         Self {

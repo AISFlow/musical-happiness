@@ -50,7 +50,6 @@ mod export;
 mod export_markdown;
 mod favorites;
 mod file_leases;
-mod file_name;
 mod file_versions;
 mod files;
 mod geo;
@@ -111,12 +110,12 @@ pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};
 pub(crate) use changes::Changes;
 pub use comments::is_comment_on;
 pub(crate) use download::download;
-pub use mail::UnsentMail;
 pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;
+pub use privacy_notice::NOTICES_WAITING_MOST;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
@@ -177,7 +176,6 @@ pub use diaries::{
 };
 pub use export::ExportedArchive;
 pub(crate) use export::utc_day;
-pub(crate) use file_name::check_file_name;
 pub(crate) use files::FILE;
 pub use form_submissions::{FORM_SUBMISSION_WINDOW, FormSubmissions, MAX_FORM_SUBMISSIONS};
 pub use geo::geo_key_context;
@@ -217,11 +215,11 @@ pub use teams::members_as_told;
 pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
-pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
-    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, MAX_UPLOAD_NAME_CHARS,
-    PARTS_IN_MEMORY, PartDigest, UPLOAD_LIFETIME_MILLIS,
+    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, PARTS_IN_MEMORY,
+    PartDigest, UPLOAD_LIFETIME_MILLIS,
 };
+pub(crate) use uploads::{PART_IDLE_TIMEOUT, upload_name};
 pub use users::sanitize;
 pub use workspace_graph::GraphAsked;
 pub use workspaces::Entered;

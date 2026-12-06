@@ -8,7 +8,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use anyhow::bail;
-use fvoci_store::{ServerLock, Store};
+use fvoci_store::{ServerFence, ServerLock, Store};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -33,8 +33,8 @@ const TRY_TIMEOUT: Duration = Duration::from_secs(10);
 enum Holding {
     /// Not taken, or let go.
     No,
-    /// Taken by this process, and not lost.
-    Held,
+    /// Taken by this process, and not lost: the proof of it, as the database checks it.
+    Held(ServerFence),
     /// It was held and is lost: the process goes down.
     Lost,
 }
@@ -53,7 +53,7 @@ impl Holder {
     /// Marks the lock let go, unless it was lost.
     fn let_go(&self) {
         self.0.send_if_modified(|holding| {
-            let was_held = *holding == Holding::Held;
+            let was_held = matches!(*holding, Holding::Held(_));
             if was_held {
                 *holding = Holding::No;
             }
@@ -118,7 +118,17 @@ impl App {
     /// Whether this process holds the lock of the server of its database: from when a
     /// server took it at its start until it lets it go or loses it.
     pub fn holds_server_lock(&self) -> bool {
-        *self.inner.server_lock.0.borrow() == Holding::Held
+        matches!(*self.inner.server_lock.0.borrow(), Holding::Held(_))
+    }
+
+    /// The proof of the lock of the server, while this process holds it: what only the
+    /// server may do in the database asks for it (the drain of the outbox), and the
+    /// database checks it, so that it is refused from the moment the lock is gone.
+    pub(crate) fn server_fence(&self) -> Option<ServerFence> {
+        match *self.inner.server_lock.0.borrow() {
+            Holding::Held(fence) => Some(fence),
+            Holding::No | Holding::Lost => None,
+        }
     }
 
     /// Refuses the work of the server of the database (the housekeeping, the clean-up
@@ -159,8 +169,11 @@ impl App {
     /// Holds `lock`, taken with [`take_server_lock`] for this application's database,
     /// and keeps looking at it until it is let go ([`HeldLock::release`]).
     pub(crate) fn hold_server_lock(&self, lock: ServerLock) -> HeldLock {
+        self.inner
+            .server_lock
+            .0
+            .send_replace(Holding::Held(lock.fence()));
         let lock = Arc::new(lock);
-        self.inner.server_lock.0.send_replace(Holding::Held);
         let watching = tokio::spawn(watch_lock(self.clone(), Arc::downgrade(&lock)));
         HeldLock {
             app: self.clone(),

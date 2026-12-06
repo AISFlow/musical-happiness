@@ -210,10 +210,11 @@ async fn every_organizations_table_holds_what_it_writes_to_what_it_reads() {
 /// mail providers' events, and the sessions),
 /// paired with whether they also keep a tenth of each page (`fillfactor = 90`) for HOT
 /// updates (`sessions`, whose `last_used_at` is updated in place).
-const CHURNED: [(&str, bool); 6] = [
+const CHURNED: [(&str, bool); 7] = [
     ("body_updates", false),
     ("loose_objects", false),
     ("mail_events", false),
+    ("mail_outbox", false),
     ("notification_outbox", false),
     ("search_outbox", false),
     ("sessions", true),

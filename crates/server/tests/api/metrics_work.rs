@@ -38,13 +38,18 @@ const JOBS: [&str; 7] = [
 const FIRST_PAUSE: Duration = Duration::from_secs(1);
 const PAUSE_MARGIN: Duration = Duration::from_millis(100);
 
-const MAIL_KINDS: [&str; 5] = [
+const MAIL_KINDS: [&str; 8] = [
     "password_reset",
-    "invitation",
     "email_verification",
     "email_change",
+    "email_changed",
+    "email_reverted",
+    "invitation",
+    "due_reminder",
     "privacy_notice",
 ];
+
+const MAIL_OUTCOMES: [&str; 5] = ["sent", "refused", "suppressed", "given_up", "withdrawn"];
 
 /// The job ran once, and did all its work.
 fn assert_one_done_run(body: &str, name_of_job: &str) {
@@ -93,6 +98,35 @@ fn is_described(body: &str, name: &str, kind: &str) -> bool {
             .any(|line| line == format!("# TYPE {name} {kind}"))
 }
 
+/// Every outcome of every kind of mail is counted at zero, and the outbox is empty.
+fn assert_the_mail_at_zero(body: &str) {
+    for kind in MAIL_KINDS {
+        for outcome in MAIL_OUTCOMES {
+            assert_eq!(
+                sample(
+                    body,
+                    "fvoci_mail_outcomes_total",
+                    &[("kind", kind), ("outcome", outcome)]
+                ),
+                Some(0.0),
+                "{kind} {outcome}"
+            );
+        }
+    }
+    for lane in ["recovery", "invitation", "notice"] {
+        for gauge in [
+            "fvoci_mail_outbox_waiting",
+            "fvoci_mail_outbox_oldest_due_seconds",
+        ] {
+            assert_eq!(
+                sample(body, gauge, &[("lane", lane)]),
+                Some(0.0),
+                "{gauge} {lane}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_from_the_start() {
     let th = Setup::native().metrics_at("127.0.0.1:0").start().await;
@@ -100,8 +134,9 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
     for (name, kind) in [
         ("fvoci_collab_worker_starts_total", "counter"),
         ("fvoci_collab_worker_exits_total", "counter"),
-        ("fvoci_mail_sent_total", "counter"),
-        ("fvoci_mail_queue_depth", "gauge"),
+        ("fvoci_mail_outcomes_total", "counter"),
+        ("fvoci_mail_outbox_waiting", "gauge"),
+        ("fvoci_mail_outbox_oldest_due_seconds", "gauge"),
         ("fvoci_search_empty_results_total", "counter"),
         ("fvoci_search_request_duration_seconds", "histogram"),
         ("fvoci_job_runs_total", "counter"),
@@ -133,20 +168,7 @@ async fn every_metric_of_the_work_beside_the_requests_is_described_and_at_zero_f
             "{reason}"
         );
     }
-    for kind in MAIL_KINDS {
-        assert_eq!(
-            sample(&body, "fvoci_mail_sent_total", &[("kind", kind)]),
-            Some(0.0),
-            "{kind}"
-        );
-    }
-    for queue in ["recovery", "invitation"] {
-        assert_eq!(
-            sample(&body, "fvoci_mail_queue_depth", &[("queue", queue)]),
-            Some(0.0),
-            "{queue}"
-        );
-    }
+    assert_the_mail_at_zero(&body);
     assert_eq!(
         sample(&body, "fvoci_search_empty_results_total", &[]),
         Some(0.0)
@@ -317,7 +339,7 @@ async fn a_worker_that_cannot_be_started_is_a_failed_start_and_no_exit() {
 }
 
 #[tokio::test]
-async fn mail_the_way_took_is_counted_and_the_queues_are_measured() {
+async fn mail_the_way_took_is_counted_and_the_outbox_is_measured() {
     let smtp = FakeSmtp::start_on(0).await;
     let th = Setup::native()
         .smtp(smtp.settings())
@@ -326,11 +348,18 @@ async fn mail_the_way_took_is_counted_and_the_queues_are_measured() {
         .await
         .init_basic()
         .await;
-    let sent = |body: &str, kind: &str| sample(body, "fvoci_mail_sent_total", &[("kind", kind)]);
-    let depth =
-        |body: &str, queue: &str| sample(body, "fvoci_mail_queue_depth", &[("queue", queue)]);
+    let ended = |body: &str, kind: &str, outcome: &str| {
+        sample(
+            body,
+            "fvoci_mail_outcomes_total",
+            &[("kind", kind), ("outcome", outcome)],
+        )
+    };
+    let waiting =
+        |body: &str, lane: &str| sample(body, "fvoci_mail_outbox_waiting", &[("lane", lane)]);
 
-    // The message holds its place from the moment it is queued until the way took it.
+    // The message waits in the outbox from the moment it is queued until it has its
+    // outcome.
     smtp.hold("sample.com");
     th.anonymous()
         .post(
@@ -339,27 +368,24 @@ async fn mail_the_way_took_is_counted_and_the_queues_are_measured() {
         )
         .await
         .check_no_content();
-    let queued = scrape_until(&th, |body| depth(body, "recovery") == Some(1.0)).await;
-    assert_eq!(depth(&queued, "recovery"), Some(1.0), "{queued}");
-    assert_eq!(depth(&queued, "invitation"), Some(0.0), "{queued}");
+    let queued = scrape_until(&th, |body| waiting(body, "recovery") == Some(1.0)).await;
+    assert_eq!(waiting(&queued, "invitation"), Some(0.0), "{queued}");
     for kind in MAIL_KINDS {
-        assert_eq!(sent(&queued, kind), Some(0.0), "not sent yet: {kind}");
+        assert_eq!(
+            ended(&queued, kind, "sent"),
+            Some(0.0),
+            "not sent yet: {kind}"
+        );
     }
 
     smtp.release();
     let taken = scrape_until(&th, |body| {
-        sent(body, "password_reset") == Some(1.0) && depth(body, "recovery") == Some(0.0)
+        ended(body, "password_reset", "sent") == Some(1.0) && waiting(body, "recovery") == Some(0.0)
     })
     .await;
-    assert_eq!(sent(&taken, "password_reset"), Some(1.0), "{taken}");
-    assert_eq!(depth(&taken, "recovery"), Some(0.0), "{taken}");
-    assert_eq!(sent(&taken, "invitation"), Some(0.0));
+    assert_eq!(ended(&taken, "invitation", "sent"), Some(0.0));
     assert_eq!(
-        sample(
-            &taken,
-            "fvoci_mail_failed_total",
-            &[("class", "permanent"), ("kind", "password_reset")]
-        ),
+        ended(&taken, "password_reset", "refused"),
         Some(0.0),
         "a message the way took is no failure"
     );
@@ -368,6 +394,7 @@ async fn mail_the_way_took_is_counted_and_the_queues_are_measured() {
         "no address is a label: {taken}"
     );
     assert_eq!(smtp.messages().await.len(), 1);
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
     th.teardown().await;
     smtp.stop().await;
 }

@@ -17,11 +17,15 @@ interface Call {
   json: unknown;
 }
 
-/** A server that takes uploads in parts of `partSize` bytes; `fail` decides a part's answer. */
+/**
+ * A server that takes uploads in parts of `partSize` bytes; `fail` decides a part's answer, and
+ * `kept` the name it keeps the file under (the name the upload was opened with, by default).
+ */
 function uploadServer(options: {
   partSize: number;
   maxFileBytes?: number;
   fail?: (number: number, attempt: number) => number | undefined;
+  kept?: string;
 }): Call[] {
   const calls: Call[] = [];
   const attempts = new Map<number, number>();
@@ -66,7 +70,10 @@ function uploadServer(options: {
       }
       return status ? problem(status, 'internal', 'x') : answer(204);
     }
-    if (url.endsWith('/complete')) return answer(201, { fileId: 'f1.txt' });
+    if (url.endsWith('/complete')) {
+      const opened = calls.find((call) => call.url.endsWith('/uploads'))?.json as { name: string };
+      return answer(201, { fileId: 'f1.txt', name: options.kept ?? opened.name });
+    }
     if (method === 'DELETE') return answer(204);
     return problem(404, 'not-found', url);
   });
@@ -104,6 +111,14 @@ describe('uploading a file to the server', () => {
       size: 10,
       contentType: 'text/plain',
     });
+  });
+
+  it('answers the name the server keeps the file under, which it is attached by', async () => {
+    const kept = `${'a'.repeat(249)}.pdf`;
+    uploadServer({ partSize: 1000, kept });
+    const file = new File(['scan'], `${'a'.repeat(249)}\u{1F44D}\u{1F3FD}.pdf`);
+    const uploaded = await serverBackend('').upload('b1', file);
+    expect(uploaded.name).toBe(kept);
   });
 
   it('writes the digest as RFC 9530 does', async () => {
@@ -216,8 +231,9 @@ describe('uploading a file to the server', () => {
     expect(calls[0]).toMatchObject({
       method: 'POST',
       url: '/api/v1/w/w1/boards/b1/cards/c1/attachments',
-      json: { fileId: 'f1.txt' },
     });
+    // Called by the name its file is kept under: the request names it no other way.
+    expect(calls[0]?.json).toEqual({ fileId: 'f1.txt' });
     expect(attachment).toMatchObject({ id: 'a1', fileId: 'f1.txt', name: 'notes.txt', size: 10 });
     expect(serverBackend('/base').fileUrl('b1', 'f1.txt')).toBe(
       '/base/api/v1/w/w1/containers/b1/files/f1.txt',

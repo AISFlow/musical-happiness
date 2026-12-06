@@ -3,8 +3,14 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
+use tracing::Instrument as _;
+
+use fvoci_model::{MailKind, new_id};
+use fvoci_store::{ClaimedMail, MailRenewal, NewMail, ServerFence};
+use serde::{Deserialize, Serialize};
+
 use super::language::Language;
-use super::mail::{Content, Letter, SecretLink, SecretPage};
+use super::mail::{Content, Letter, Mailer, SecretLink, SecretPage, Written};
 use crate::auth::limiter::RetryAfter;
 
 use super::App;
@@ -44,40 +50,25 @@ impl App {
             copy.subject_user_id = Some(user.id.as_str());
             copy
         });
-        let link = self
-            .reset_link_for(&user.id, Asked::ByOperator(bound_audit.as_ref()))
-            .await?;
-        Ok(link.into_string())
-    }
-
-    async fn reset_link_for(
-        &self,
-        user_id: &str,
-        asked: Asked<'_>,
-    ) -> Result<SecretLink, AppError> {
         let token = new_secret();
-        let (digest, now) = (token_digest(&token), now_millis());
-        let store = self.store();
-        let stored = match asked {
-            Asked::ByOperator(operator_audit) => {
-                store
-                    .create_password_reset_by_operator(user_id, &digest, now, operator_audit)
-                    .await?
-            }
-            Asked::ByMail { to } => {
-                store
-                    .create_password_reset(user_id, to, &digest, now)
-                    .await?
-            }
-        };
+        let stored = self
+            .store()
+            .create_password_reset_by_operator(
+                &user.id,
+                &token_digest(&token),
+                now_millis(),
+                bound_audit.as_ref(),
+            )
+            .await?;
         if !stored {
             return Err(AppError::not_found("account with a password"));
         }
-        Ok(SecretLink::new(
+        let link = SecretLink::new(
             self.settings().server_url(),
             SecretPage::ResetPassword,
             &token,
-        ))
+        );
+        Ok(link.into_string())
     }
 
     /// Admits recovery identically for existing and absent accounts and returns unstarted work.
@@ -85,10 +76,10 @@ impl App {
     ///
     /// Requests are limited by their address only, as logins are by theirs: a limit on
     /// the email would lock its owner out for whoever asks in their name. The hourly
-    /// limit (`mail_reset_per_account_hour`) and queue place are taken in the
-    /// background before looking up the account, and requests that mail nothing still
-    /// take their turn of the pace (`Queued::pass`), so neither the answer nor the
-    /// timing of later mail reveals whether an account with a password has that address.
+    /// limit (`mail_reset_per_account_hour`) is counted in the background before looking
+    /// up the account, and requests that mail nothing still take their turn of the pace
+    /// (`Mailer::pass`), so neither the answer nor the timing of later mail reveals
+    /// whether an account with a password has that address.
     ///
     /// # Errors
     /// Returns 404 without mail, 400 for a malformed email, or 429 for too many
@@ -116,12 +107,15 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
             // The cause is the store's: what became of the message is told where it is sent.
             if let Err(error) = app.mail_password_reset(&email, requested).await {
                 tracing::warn!(%error, "password recovery delivery failed");
             }
-        })
+        }
+        .in_current_span())
     }
 
     async fn mail_password_reset(
@@ -129,73 +123,99 @@ impl App {
         email: &str,
         requested: Option<Language>,
     ) -> Result<(), AppError> {
-        // Counted at the address, and in the queue, before anything is known of it:
-        // neither the hourly limit nor the pace's next turn tells whether an account
-        // with a password has this address.
-        let queued = match self.inner.mail.queue_reset(email) {
-            Ok(queued) => queued,
-            Err(reason) => {
-                match reason {
-                    ResetMailDrop::AccountLimit => {
-                        tracing::info!(
-                            "password recovery mail dropped: the address's hourly limit"
-                        );
-                    }
-                    ResetMailDrop::QueueFull => {
-                        tracing::warn!("password recovery mail dropped: its queue is full");
-                    }
-                }
-                self.metrics().password_reset_mail_dropped(reason);
-                return Ok(());
-            }
-        };
+        // Counted at the address before anything is known of it: the hourly limit does
+        // not tell whether an account with a password has this address.
+        if !self.inner.mail.count_reset(email) {
+            tracing::info!("password recovery mail dropped: the address's hourly limit");
+            self.metrics()
+                .password_reset_mail_dropped(ResetMailDrop::AccountLimit);
+            return Ok(());
+        }
         // An account that waits to be deleted is sent one as one in use is: the way back
         // is signing in, which needs a password its person may have forgotten.
         let user = match self.store().account_by_email(email).await {
-            Ok(user) => user,
+            Ok(user) if !user.password_hash.is_empty() => user,
+            Ok(_) => {
+                self.spawn_background(self.inner.mail.pass(MailKind::PasswordReset));
+                return Ok(());
+            }
             Err(error) if error.is_not_found() => {
                 // The turn of the pace a link would have taken is taken: how long the
                 // next message to anybody waits tells nothing either.
-                queued.pass(&self.inner.mail).await;
+                self.spawn_background(self.inner.mail.pass(MailKind::PasswordReset));
                 return Ok(());
             }
             Err(error) => return Err(error.into()),
         };
-        if user.password_hash.is_empty() {
-            queued.pass(&self.inner.mail).await;
-            return Ok(());
-        }
         let settings = self.user_settings(&user.id).await?;
         let language =
             Language::first_of([Language::written_in(settings.language.as_str()), requested]);
-        // The link is made once the message has its turn: its hour starts as it leaves.
-        queued
-            .deliver(
-                &self.inner.mail,
-                || async {
-                    // Made only while the address the message goes to is still the
-                    // account's: a change of it confirmed while the message waited
-                    // ends the message here.
-                    let asked = Asked::ByMail { to: &user.email };
-                    let link = self.reset_link_for(&user.id, asked).await?;
-                    Ok::<_, AppError>(Letter {
-                        to: user.email.clone(),
-                        content: Content::reset(&link, language),
-                    })
-                },
-                // The link was made for this message, and holds until it is used or ends.
-                || async { Ok(true) },
+        let id = new_id();
+        let payload = Mailer::payload(&InLanguage {
+            language: language.tag().to_owned(),
+        })?;
+        // The cause is this request, which writes nothing: the message is queued alone.
+        self.store()
+            .queue_mail(&[NewMail {
+                id: &id,
+                kind: MailKind::PasswordReset,
+                recipient: &user.email,
+                user_id: Some(&user.id),
+                org_id: None,
+                payload: &payload,
+                now: now_millis(),
+            }])
+            .await?;
+        self.wake_mail();
+        Ok(())
+    }
+
+    /// Writes the reset message `mail` as its attempt comes: with a fresh single-use link,
+    /// made only while the address it goes to is still the account's (a change of it
+    /// confirmed while the message waited withdraws it) and the message was not withdrawn
+    /// (as a password set meanwhile does). Earlier reset links for the account remain
+    /// valid until any one is used (which ends them all) or expires.
+    pub(super) async fn write_password_reset(
+        &self,
+        mail: &ClaimedMail,
+        fence: &ServerFence,
+    ) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<InLanguage>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let Some(user_id) = mail.user_id.as_deref() else {
+            return Ok(Written::Withdrawn);
+        };
+        let token = new_secret();
+        match self
+            .store()
+            .create_mailed_password_reset(
+                fence,
+                mail,
+                user_id,
+                &mail.recipient,
+                &token_digest(&token),
+                now_millis(),
             )
-            .await
-            .map(|_| ())
-            .or_else(|error| {
-                // The account went, or its address changed, while the message waited.
-                if error.is_not_found() {
-                    Ok(())
-                } else {
-                    Err(error)
-                }
-            })
+            .await?
+        {
+            MailRenewal::Renewed(()) => {
+                let link = SecretLink::new(
+                    self.settings().server_url(),
+                    SecretPage::ResetPassword,
+                    &token,
+                );
+                Ok(Written::Letter(
+                    Letter {
+                        to: mail.recipient.clone(),
+                        content: Content::reset(&link, fields.language()),
+                    },
+                    None,
+                ))
+            }
+            MailRenewal::Withdrawn => Ok(Written::Withdrawn),
+            MailRenewal::NotHeld => Ok(Written::NotHeld),
+        }
     }
 
     /// Sets the password proved by a reset token and closes every session and live
@@ -243,13 +263,16 @@ impl App {
     }
 }
 
-/// Who asked for a reset link: the server's operator, whose act each organization of
-/// the user records, or the person by mail, which is no one's act on them.
-#[derive(Debug, Clone, Copy)]
-enum Asked<'a> {
-    ByOperator(Option<&'a fvoci_store::NewOperatorAudit<'a>>),
-    /// To the address `to`, which was the account's when the mail was asked for.
-    ByMail {
-        to: &'a str,
-    },
+/// The payload of a message whose language is all it is written of beyond its account.
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct InLanguage {
+    /// The tag of the language it is written in.
+    pub(super) language: String,
+}
+
+impl InLanguage {
+    /// The language it is written in; English if the tag names none the mail is in.
+    pub(super) fn language(&self) -> Language {
+        Language::first_of([Language::written_in(&self.language)])
+    }
 }

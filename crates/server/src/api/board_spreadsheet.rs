@@ -16,12 +16,13 @@ use utoipa_axum::routes;
 use super::contract::bodies::{SpreadsheetImportForm, SpreadsheetPreviewForm};
 use super::contract::params::{AcceptLanguage, BoardId, MemberWorkspaceId};
 use super::contract::tag;
+use super::file_part::file_name_of;
 use super::files::NOT_MULTIPART;
 use super::limits;
 use super::wikis::{read_file_field_bounded, read_text_field_bounded};
 use super::workspace::InWorkspace;
 use super::{ApiResult, accept_language, created, json_response};
-use crate::app::{App, SpreadsheetUpload, check_file_name, require_spreadsheet_board};
+use crate::app::{App, SpreadsheetUpload, require_spreadsheet_board};
 use crate::error::{AppError, Reason};
 
 /// What the user who may not make boards in the workspace is told.
@@ -113,15 +114,14 @@ async fn read_parts(multipart: &mut Multipart) -> Result<SpreadsheetForm, AppErr
                     )
                     .with_parameter(FILE_FIELD));
                 }
-                let Some(file_name) = field.file_name().map(str::to_owned) else {
+                let Some(file_name) = file_name_of(&field, FILE_FIELD)? else {
                     return Err(AppError::bad_request(NO_FILE_PART).with_parameter(FILE_FIELD));
                 };
-                if let Err(unfit) = check_file_name(&file_name) {
-                    let refusal = format_args!("the file name of the part `file` {unfit}");
-                    return Err(AppError::bad_request(refusal).with_parameter(FILE_FIELD));
-                }
                 let bytes = read_file_field_bounded(field, SPREADSHEET_MAX_BYTES).await?;
-                upload = Some(SpreadsheetUpload { file_name, bytes });
+                upload = Some(SpreadsheetUpload {
+                    file_name: file_name.into_string(),
+                    bytes,
+                });
             }
             Some("sheet") => {
                 sheet = Some(read_text_field_bounded(field, MAX_NAME_BYTES, "sheet").await?);

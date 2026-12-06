@@ -65,7 +65,7 @@ async fn a_made_handle_passes_over_the_one_it_is_to_skip() {
     assert_eq!(alone.username, "skip-3");
     let mut waiting = signup("skip@c.test", now);
     store
-        .create_signup(&mut waiting, None, now, Some("skip-2"))
+        .create_signup(&mut waiting, None, now, Some("skip-2"), None)
         .await
         .expect("the registration");
     assert_eq!(waiting.username, "skip-4");
@@ -93,7 +93,7 @@ async fn an_account_that_chose_no_handle_gets_the_first_free_one_of_its_address(
     // A registration is given one as an account is, and holds it against them.
     let mut waiting = signup("young@d.test", now);
     store
-        .create_signup(&mut waiting, None, now, None)
+        .create_signup(&mut waiting, None, now, None, None)
         .await
         .expect("the registration");
     given.push(waiting.username);
@@ -172,7 +172,7 @@ async fn make_signup(store: &Store, barrier: &Barrier, email: String) -> String 
     let now = now_millis();
     let mut waiting = signup(&email, now);
     store
-        .create_signup(&mut waiting, None, now, None)
+        .create_signup(&mut waiting, None, now, None, None)
         .await
         .expect("the registration");
     waiting.username
@@ -187,7 +187,7 @@ async fn an_account_changes_its_handle_to_one_nobody_else_has() {
     store.create_user(&mut ada).await.expect("the account");
     made(store, "bob@a.test").await;
     store
-        .create_signup(&mut signup("waits@a.test", now), None, now, None)
+        .create_signup(&mut signup("waits@a.test", now), None, now, None, None)
         .await
         .expect("the registration");
     let nothing = PersonNameChange::default();

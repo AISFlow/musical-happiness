@@ -7,6 +7,7 @@
 import type { OrgAiChange, OrgAiSettings, OrgAiTest } from './assistant.ts';
 import type { OrgGeoChange, OrgGeoSettings } from './trip-types.ts';
 import type { MemberApiToken } from './api-tokens.ts';
+import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
 import type { OidcProvider, OidcSettings } from './oidc.ts';
@@ -298,6 +299,11 @@ export class OrgAdmin {
    */
   revokeApiToken(tokenId: string): Promise<void> {
     return this.#api.apiTokens.revoke(this.orgId, tokenId);
+  }
+
+  /** Its webhooks: endpoints posted its events, and their logs. */
+  get webhooks(): OrgWebhooks {
+    return this.#api.webhooks;
   }
 
   /** The organization's AI assistant: whether it is on, and whose key it uses. */

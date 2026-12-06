@@ -39,7 +39,7 @@ pub(crate) use collab::{WorkerExit, WorkerStart};
 pub(crate) use courses::{CourseSource, ScheduleRedistributionScope, UnitCompletionAction};
 pub(crate) use database::{DbAccess, DbOutcome};
 pub(crate) use files::{FilesBackend, FilesOperation, FilesOutcome};
-pub(crate) use mail::{MailFailure, MailKind};
+pub(crate) use mail::LaneWaiting;
 pub(crate) use mail_events::{ListUnread, MailEventEndpoint, MailEventResult, SuppressedFor};
 pub(crate) use notifications::NotificationSettled;
 pub(crate) use objects::LooseObjects;
