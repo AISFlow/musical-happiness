@@ -324,7 +324,8 @@ services:
 
   # Makes the role fvoci what it must be, as the superuser, and ends.
   roles:
-    image: postgres:18
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
+    logging: *logging
     entrypoint: ["/fvoci-role.sh"]
     user: postgres
     depends_on:
@@ -370,7 +371,7 @@ services:
       disable: true
 
   postgres:
-    image: postgres:18
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
     logging: *logging
     command: ["postgres", "-c", "default_toast_compression=lz4", "-c", "wal_compression=zstd",
               "-c", "shared_preload_libraries=pg_stat_statements",
@@ -416,6 +417,7 @@ services:
   s3:
     profiles: [s3]
     image: chrislusf/seaweedfs:4.55
+    logging: *logging
     # The image's own user, who owns /data.
     user: seaweed
     restart: unless-stopped
@@ -454,6 +456,7 @@ services:
   mailpit:
     profiles: [mail]
     image: axllent/mailpit:v1.34.0
+    logging: *logging
     # It keeps the mails in memory and needs no user of its own.
     user: "65534:65534"
     restart: unless-stopped
@@ -462,6 +465,7 @@ services:
   cloudflared:
     profiles: [tunnel]
     image: cloudflare/cloudflared:2026.11.2
+    logging: *logging
     # Its metrics stay inside its container; it updates only with this file.
     command:
       - tunnel
