@@ -41,6 +41,9 @@ pub struct PublicBoardForm {
     pub consent_digest: Option<String>,
     /// The fields, in order: of each, only what fills it in.
     pub fields: Vec<PublicFormField>,
+    /// Whether to display the "Powered by fvoci" badge, resolved on the server as
+    /// `!(can_hide_form_badge && org.hide_form_badge)`. Never exposes the tier.
+    pub show_badge: bool,
 }
 
 /// A field of a [`PublicBoardForm`].
@@ -154,6 +157,7 @@ impl PublicBoardForm {
                 .consent_required
                 .then(|| consent_digest(&settings.consent_text)),
             fields,
+            show_badge: true,
         }
     }
 

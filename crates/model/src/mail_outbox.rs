@@ -27,6 +27,8 @@ pub enum MailKind {
     /// The notice to an administrator of an organization that its forms took the
     /// month's cap of its plan: once a month.
     FormQuota,
+    /// The one-time academic email verification link for EDU self-service.
+    EduVerification,
 }
 
 /// Whether a message counts against its organization's mail of the month
@@ -90,6 +92,7 @@ words!(
     DueReminder => "due_reminder",
     PrivacyNotice => "privacy_notice",
     FormQuota => "form_quota",
+    EduVerification => "edu_verification",
 );
 
 impl MailKind {
@@ -101,7 +104,8 @@ impl MailKind {
             | Self::EmailVerification
             | Self::EmailChange
             | Self::EmailChanged
-            | Self::EmailReverted => MailLane::Recovery,
+            | Self::EmailReverted
+            | Self::EduVerification => MailLane::Recovery,
             Self::Invitation | Self::DueReminder | Self::FormQuota => MailLane::Invitations,
             Self::PrivacyNotice => MailLane::Notices,
         }
@@ -118,7 +122,8 @@ impl MailKind {
             | Self::EmailChanged
             | Self::EmailReverted
             | Self::PrivacyNotice
-            | Self::FormQuota => MailClass::StatutoryOrSecurity,
+            | Self::FormQuota
+            | Self::EduVerification => MailClass::StatutoryOrSecurity,
             Self::Invitation | Self::DueReminder => MailClass::WorkspaceOperational,
         }
     }

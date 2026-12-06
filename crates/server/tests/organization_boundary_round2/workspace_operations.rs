@@ -218,6 +218,14 @@ impl Case {
                     "calendar": true,
                     "events": response.text().matches("BEGIN:VEVENT\r\n").count(),
                 })
+            } else if operation == "exportOrgAudit" {
+                Value::Array(
+                    response
+                        .text()
+                        .lines()
+                        .map(|line| serde_json::from_str(line).expect("NDJSON audit line"))
+                        .collect(),
+                )
             } else {
                 json!(response.text())
             }
@@ -356,6 +364,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         ("operatorEraseUser", 204),
         ("operatorGetOrgEntitlements", 200),
         ("operatorSetOrgEntitlements", 200),
+        ("operatorProductStats", 200),
         ("operatorReleaseOrgSso", 204),
         ("operatorListAuditRegister", 200),
         ("operatorInspectAuditRegister", 200),

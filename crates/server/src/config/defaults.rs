@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::{
     Configuration, DEFAULT_MAX_REQUEST_BYTES, ENV_KEYS, EnvKind, ORG_CREATION_FIRST_USER_ONLY,
-    S3Config, UnreadKeys, ai, collab, geo, legal, mail, mail_events, map_tiles, search, smtp,
+    S3Config, UnreadKeys, ai, collab, edu, geo, legal, mail, mail_events, map_tiles, search, smtp,
     webhooks, wiki,
 };
 
@@ -24,6 +24,7 @@ pub(super) fn all_env_keys() -> impl Iterator<Item = (&'static str, EnvKind)> {
         &geo::ENV_KEYS,
         &map_tiles::ENV_KEYS,
         &webhooks::ENV_KEYS,
+        &edu::ENV_KEYS,
     ];
     TABLES.iter().copied().flatten().copied()
 }
@@ -124,6 +125,7 @@ impl Default for Configuration {
             geo: super::geo::GeoSettings::default(),
             map_tiles: super::map_tiles::MapTilesSettings::default(),
             webhooks: super::webhooks::WebhookSettings::default(),
+            edu: super::edu::EduAndBadgeSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
             notifications_by_hand: false,

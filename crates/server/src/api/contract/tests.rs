@@ -111,7 +111,8 @@ fn the_contract_says_when_each_reason_comes() {
 
 /// The operations that need no session at all. The providers' events of mail
 /// (`take*MailEvent`) are signed instead.
-const NO_SESSION: [&str; 22] = [
+const NO_SESSION: [&str; 23] = [
+    "completeEduVerification",
     "completeEmailVerification",
     "completePasswordReset",
     "confirmEmailChange",

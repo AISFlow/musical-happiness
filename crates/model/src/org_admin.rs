@@ -9,6 +9,10 @@ use crate::organization::{OrgRole, WorkspaceRole};
 use crate::person_name::PersonName;
 
 /// An organization as its administrators see it.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Organization carries independent wire boolean policy and capability flags"
+)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Organization {
@@ -28,6 +32,13 @@ pub struct Organization {
     /// whatever this says.
     #[serde(default)]
     pub allow_api_tokens: bool,
+    /// Whether the organization hides the "Powered by fvoci" badge on its public forms.
+    /// Effective only while `can_hide_form_badge` is granted by the organization's plan.
+    #[serde(default)]
+    pub hide_form_badge: bool,
+    /// Whether the organization's plan currently grants `can_hide_form_badge`.
+    #[serde(default)]
+    pub can_hide_form_badge: bool,
     /// The workspace somebody who joins the organization gets into. It cannot be
     /// deleted.
     pub default_workspace_id: String,
@@ -55,6 +66,10 @@ pub struct OrganizationPatch {
     /// them open nothing of it until it is switched on again.
     #[serde(default)]
     pub allow_api_tokens: Option<bool>,
+    /// Whether to hide the "Powered by fvoci" badge on public intake forms. Turning it
+    /// on requires `can_hide_form_badge`; turning it off is always allowed.
+    #[serde(default)]
+    pub hide_form_badge: Option<bool>,
 }
 
 /// The most characters a name of an organization or a workspace has.
@@ -233,11 +248,20 @@ pub enum AuditAction {
     /// target is the organization). `detail` says what changed, by name, and never the
     /// key: `enabled`, `key_set` or `key_cleared`, comma-separated.
     OrgGeoUpdated,
+    /// An administrator exported the organization's audit log as JSON Lines.
+    OrgAuditExported,
+    /// An administrator verified an academic email address and upgraded the organization
+    /// to the EDU plan.
+    EduVerified,
+    /// An administrator hid the "Powered by fvoci" badge on public intake forms.
+    FormBadgeHidden,
+    /// An administrator re-enabled the "Powered by fvoci" badge on public intake forms.
+    FormBadgeShown,
 }
 
 impl AuditAction {
     /// Every action, in the order of the declaration.
-    pub const ALL: [Self; 37] = [
+    pub const ALL: [Self; 41] = [
         Self::SelfAddedToContainer,
         Self::AddedToContainer,
         Self::OrgAdminJoined,
@@ -275,6 +299,10 @@ impl AuditAction {
         Self::ApiTokenRevoked,
         Self::OrgAiUpdated,
         Self::OrgGeoUpdated,
+        Self::OrgAuditExported,
+        Self::EduVerified,
+        Self::FormBadgeHidden,
+        Self::FormBadgeShown,
     ];
 
     /// The wire and database form.
@@ -318,6 +346,10 @@ impl AuditAction {
             Self::ApiTokenRevoked => "api_token_revoked",
             Self::OrgAiUpdated => "org_ai_updated",
             Self::OrgGeoUpdated => "org_geo_updated",
+            Self::OrgAuditExported => "org_audit_exported",
+            Self::EduVerified => "edu_verified",
+            Self::FormBadgeHidden => "form_badge_hidden",
+            Self::FormBadgeShown => "form_badge_shown",
         }
     }
 }

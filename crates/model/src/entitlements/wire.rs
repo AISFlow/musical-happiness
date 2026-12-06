@@ -27,6 +27,10 @@ pub struct EntitlementOverrides {
     pub max_api_tokens_per_member: Option<u64>,
     /// Webhooks of the organization.
     pub max_org_webhooks: Option<u64>,
+    /// Whether it may hide the "Powered by fvoci" badge on public intake forms.
+    pub can_hide_form_badge: Option<bool>,
+    /// Whether its administrators may export the organization audit log.
+    pub can_export_audit_log: Option<bool>,
 }
 
 impl EntitlementOverrides {
@@ -52,6 +56,10 @@ impl EntitlementOverrides {
                 tier.max_api_tokens_per_member,
             ),
             max_org_webhooks: number(self.max_org_webhooks, tier.max_org_webhooks),
+            can_hide_form_badge: self.can_hide_form_badge.unwrap_or(tier.can_hide_form_badge),
+            can_export_audit_log: self
+                .can_export_audit_log
+                .unwrap_or(tier.can_export_audit_log),
         }
     }
 }
@@ -77,6 +85,10 @@ pub struct EntitlementsView {
     pub max_api_tokens_per_member: Option<u64>,
     /// Webhooks of the organization.
     pub max_org_webhooks: Option<u64>,
+    /// Whether it may hide the "Powered by fvoci" badge on public intake forms.
+    pub can_hide_form_badge: bool,
+    /// Whether its administrators may export the organization audit log.
+    pub can_export_audit_log: bool,
 }
 
 impl From<Entitlements> for EntitlementsView {
@@ -90,8 +102,20 @@ impl From<Entitlements> for EntitlementsView {
             can_require_sso: resolved.can_require_sso,
             max_api_tokens_per_member: resolved.max_api_tokens_per_member.get(),
             max_org_webhooks: resolved.max_org_webhooks.get(),
+            can_hide_form_badge: resolved.can_hide_form_badge,
+            can_export_audit_log: resolved.can_export_audit_log,
         }
     }
+}
+
+/// One tier row from `entitlement_tiers`, within the server's ceilings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TierEntitlements {
+    /// The tier.
+    pub tier: Tier,
+    /// What this tier grants, within the server's ceilings.
+    pub entitlements: EntitlementsView,
 }
 
 /// What an organization used of its entitlements.
@@ -126,6 +150,13 @@ pub struct OrgUsage {
     pub period: String,
     /// When the monthly meters start anew, in milliseconds since the Unix epoch.
     pub resets_at: i64,
+    /// What every tier grants (from `entitlement_tiers`, within server ceilings).
+    pub tiers: Vec<TierEntitlements>,
+    /// Whether this organization is eligible to start EDU self-service verification.
+    pub can_request_edu: bool,
+    /// When this organization completed EDU verification, in milliseconds since the Unix
+    /// epoch; `null` if it has not.
+    pub edu_verified_at: Option<i64>,
 }
 
 /// OpenAPI schema for [`EntitlementGrantRequest::overrides`]: identical to
@@ -255,7 +286,9 @@ impl EntitlementOverrides {
             Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
             Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
             Capability::MaxOrgWebhooks => self.max_org_webhooks,
-            Capability::CanRequireSso => None,
+            Capability::CanRequireSso
+            | Capability::CanHideFormBadge
+            | Capability::CanExportAuditLog => None,
         }
     }
 }

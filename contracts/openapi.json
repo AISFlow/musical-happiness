@@ -735,7 +735,11 @@
           "api_tokens_disabled",
           "api_token_revoked",
           "org_ai_updated",
-          "org_geo_updated"
+          "org_geo_updated",
+          "org_audit_exported",
+          "edu_verified",
+          "form_badge_hidden",
+          "form_badge_shown"
         ],
         "type": "string"
       },
@@ -2517,7 +2521,9 @@
           "workspace_mail_per_month",
           "can_require_sso",
           "max_api_tokens_per_member",
-          "max_org_webhooks"
+          "max_org_webhooks",
+          "can_hide_form_badge",
+          "can_export_audit_log"
         ],
         "type": "string"
       },
@@ -3431,6 +3437,10 @@
             },
             "type": "object"
           },
+          "formBadgeUrl": {
+            "description": "Target URL for the \"Powered by fvoci\" link on public intake forms (`form_badge_url`).",
+            "type": "string"
+          },
           "mapBasePath": {
             "description": "Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF\nglyphs, sprites) are served (`map_base_path`, default `\"/api/geo\"`, switchable to\n`\"/tiles\"` behind a Cloudflare R2 route, or empty when disabled).",
             "type": "string"
@@ -3490,6 +3500,7 @@
           "allowHwpViewer",
           "allowPublicLinks",
           "featureFlags",
+          "formBadgeUrl",
           "mapBasePath",
           "mapBasemapAvailable",
           "maxFileBytes",
@@ -3776,6 +3787,20 @@
           "properties",
           "title",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "CompleteEduVerification": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/v1/edu-verification/complete`.",
+        "properties": {
+          "token": {
+            "description": "The one-time secret token from the verification email link fragment.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
         ],
         "type": "object"
       },
@@ -5419,6 +5444,20 @@
         "additionalProperties": false,
         "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
         "properties": {
+          "canExportAuditLog": {
+            "description": "Whether its administrators may export the organization audit log.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canHideFormBadge": {
+            "description": "Whether it may hide the \"Powered by fvoci\" badge on public intake forms.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
             "type": [
@@ -5529,6 +5568,20 @@
         "additionalProperties": false,
         "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
         "properties": {
+          "canExportAuditLog": {
+            "description": "Whether its administrators may export the organization audit log.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canHideFormBadge": {
+            "description": "Whether it may hide the \"Powered by fvoci\" badge on public intake forms.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
             "type": [
@@ -5601,6 +5654,8 @@
           }
         },
         "required": [
+          "canExportAuditLog",
+          "canHideFormBadge",
           "canRequireSso",
           "formSubmissionsPerMonth",
           "maxApiTokensPerMember",
@@ -5616,6 +5671,14 @@
         "additionalProperties": false,
         "description": "Resolved entitlements as the API writes them: a number, or `null` for no limit.",
         "properties": {
+          "canExportAuditLog": {
+            "description": "Whether its administrators may export the organization audit log.",
+            "type": "boolean"
+          },
+          "canHideFormBadge": {
+            "description": "Whether it may hide the \"Powered by fvoci\" badge on public intake forms.",
+            "type": "boolean"
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
             "type": "boolean"
@@ -5685,6 +5748,8 @@
           }
         },
         "required": [
+          "canExportAuditLog",
+          "canHideFormBadge",
           "canRequireSso",
           "formSubmissionsPerMonth",
           "maxApiTokensPerMember",
@@ -10059,6 +10124,37 @@
         ],
         "type": "object"
       },
+      "OperatorProductStats": {
+        "additionalProperties": false,
+        "description": "Response of `GET /api/v1/operator/stats`.",
+        "properties": {
+          "days": {
+            "description": "Number of UTC calendar days covered.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rows": {
+            "description": "Aggregate rows, ordered newest day first then by metric and bucket.",
+            "items": {
+              "$ref": "#/components/schemas/ProductDailyStat"
+            },
+            "type": "array"
+          },
+          "suppressionThreshold": {
+            "description": "Minimum count required per cell before a number is shown (always 5).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "days",
+          "rows",
+          "suppressionThreshold"
+        ],
+        "type": "object"
+      },
       "OperatorReasonRequest": {
         "additionalProperties": false,
         "description": "Request carrying a mandatory operator reason (1-500 chars after trimming).",
@@ -10532,6 +10628,18 @@
         "additionalProperties": false,
         "description": "An organization's entitlements and what it used of them\n(`GET /api/v1/org/{orgId}/usage`).",
         "properties": {
+          "canRequestEdu": {
+            "description": "Whether this organization is eligible to start EDU self-service verification.",
+            "type": "boolean"
+          },
+          "eduVerifiedAt": {
+            "description": "When this organization completed EDU verification, in milliseconds since the Unix\nepoch; `null` if it has not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "enforced": {
             "description": "Whether this server bounds organizations by their plans; when not, every\nentitlement is without limit but the server's own.",
             "type": "boolean"
@@ -10553,17 +10661,26 @@
             "$ref": "#/components/schemas/Tier",
             "description": "The organization's tier."
           },
+          "tiers": {
+            "description": "What every tier grants (from `entitlement_tiers`, within server ceilings).",
+            "items": {
+              "$ref": "#/components/schemas/TierEntitlements"
+            },
+            "type": "array"
+          },
           "usage": {
             "$ref": "#/components/schemas/UsageMeters",
             "description": "What it used."
           }
         },
         "required": [
+          "canRequestEdu",
           "enforced",
           "entitlements",
           "period",
           "resetsAt",
           "tier",
+          "tiers",
           "usage"
         ],
         "type": "object"
@@ -10673,9 +10790,17 @@
             "description": "Whether members may copy boards, wikis, and courses out of this organization\ninto another organization or into their personal space.",
             "type": "boolean"
           },
+          "canHideFormBadge": {
+            "description": "Whether the organization's plan currently grants `can_hide_form_badge`.",
+            "type": "boolean"
+          },
           "defaultWorkspaceId": {
             "description": "The workspace somebody who joins the organization gets into. It cannot be\ndeleted.",
             "type": "string"
+          },
+          "hideFormBadge": {
+            "description": "Whether the organization hides the \"Powered by fvoci\" badge on its public forms.\nEffective only while `can_hide_form_badge` is granted by the organization's plan.",
+            "type": "boolean"
           },
           "id": {
             "description": "The organization's identifier.",
@@ -10693,7 +10818,9 @@
         "required": [
           "allowApiTokens",
           "allowCopyOut",
+          "canHideFormBadge",
           "defaultWorkspaceId",
+          "hideFormBadge",
           "id",
           "name",
           "publicLinks"
@@ -10731,6 +10858,13 @@
           },
           "allowCopyOut": {
             "description": "Whether members may copy containers out to external organizations or personal spaces.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "hideFormBadge": {
+            "description": "Whether to hide the \"Powered by fvoci\" badge on public intake forms. Turning it\non requires `can_hide_form_badge`; turning it off is always allowed.",
             "type": [
               "boolean",
               "null"
@@ -12532,8 +12666,81 @@
             "reason": "geo_unavailable",
             "title": "Geo proxy unavailable",
             "type": "/problems/geo-unavailable"
+          },
+          {
+            "reason": "edu_not_eligible",
+            "title": "Organization not eligible for EDU",
+            "type": "/problems/edu-not-eligible"
+          },
+          {
+            "reason": "edu_limit_reached",
+            "title": "EDU organization limit reached",
+            "type": "/problems/edu-limit-reached"
           }
         ]
+      },
+      "ProductDailyStat": {
+        "additionalProperties": false,
+        "description": "One row of `product_daily_stats`: a UTC day, a metric, a bucket, and its count\n(`null` when fewer than 5 organizations fall in the cell or secondary suppression hides\nthe cell).",
+        "properties": {
+          "bucket": {
+            "$ref": "#/components/schemas/ProductStatBucket",
+            "description": "Which closed bucket within `metric`."
+          },
+          "count": {
+            "description": "Count of organizations when published (`>= 5`); `null` when suppressed.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "day": {
+            "description": "UTC calendar day (`YYYY-MM-DD`).",
+            "type": "string"
+          },
+          "metric": {
+            "$ref": "#/components/schemas/ProductStatMetric",
+            "description": "Which aggregate metric this row measures."
+          }
+        },
+        "required": [
+          "bucket",
+          "count",
+          "day",
+          "metric"
+        ],
+        "type": "object"
+      },
+      "ProductStatBucket": {
+        "description": "Closed set of buckets for `ProductStatMetric`.",
+        "enum": [
+          "free",
+          "edu",
+          "team",
+          "enterprise",
+          "0_25",
+          "25_50",
+          "50_75",
+          "75_90",
+          "90_100",
+          "over_100",
+          "all"
+        ],
+        "type": "string"
+      },
+      "ProductStatMetric": {
+        "description": "Closed set of de-identified daily product metrics across live shared organizations.",
+        "enum": [
+          "orgs_by_tier",
+          "storage_utilization",
+          "forms_utilization",
+          "mail_utilization",
+          "active_orgs_forms",
+          "active_orgs_mcp",
+          "edu_conversions"
+        ],
+        "type": "string"
       },
       "PropertyColor": {
         "description": "Chip color shown for a `PropertyOption`.",
@@ -12627,6 +12834,10 @@
             },
             "type": "array"
           },
+          "showBadge": {
+            "description": "Whether to display the \"Powered by fvoci\" badge, resolved on the server as\n`!(can_hide_form_badge && org.hide_form_badge)`. Never exposes the tier.",
+            "type": "boolean"
+          },
           "submitLabel": {
             "description": "The label of the button that sends it; empty, the client's own.",
             "type": "string"
@@ -12649,6 +12860,7 @@
           "consentText",
           "description",
           "fields",
+          "showBadge",
           "submitLabel",
           "thankYouMessage",
           "title",
@@ -13094,6 +13306,24 @@
           "relay"
         ],
         "type": "string"
+      },
+      "RequestEduVerification": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/v1/org/{orgId}/edu-verification`.",
+        "properties": {
+          "email": {
+            "description": "The academic email address to send the one-time verification link to.",
+            "type": "string"
+          },
+          "language": {
+            "description": "Optional BCP 47 language tag for the verification email (e.g. `en`, `ko`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "type": "object"
       },
       "RequestEmailChange": {
         "properties": {
@@ -14227,6 +14457,25 @@
           "enterprise"
         ],
         "type": "string"
+      },
+      "TierEntitlements": {
+        "additionalProperties": false,
+        "description": "One tier row from `entitlement_tiers`, within the server's ceilings.",
+        "properties": {
+          "entitlements": {
+            "$ref": "#/components/schemas/EntitlementsView",
+            "description": "What this tier grants, within the server's ceilings."
+          },
+          "tier": {
+            "$ref": "#/components/schemas/Tier",
+            "description": "The tier."
+          }
+        },
+        "required": [
+          "entitlements",
+          "tier"
+        ],
+        "type": "object"
       },
       "TimeEntry": {
         "description": "One personal time tracking entry.",
@@ -20135,6 +20384,44 @@
         ]
       }
     },
+    "/api/v1/edu-verification/complete": {
+      "post": {
+        "description": "Consumes the single-use confirmation token from the link mailed to the academic email\naddress and upgrades the FREE shared organization to the EDU tier. EDU never replaces\nTEAM or ENTERPRISE (409 `edu_not_eligible`) and respects the active EDU organization\ncaps per user and per academic address (409 `edu_limit_reached`). Missing, used, or\nexpired tokens answer 400, naming `token`.",
+        "operationId": "completeEduVerification",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteEduVerification"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Organization upgraded to EDU."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "security": [
+          {}
+        ],
+        "summary": "Complete academic EDU verification",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
     "/api/v1/email-change/confirm": {
       "post": {
         "description": "Consumes the token of the link mailed by `requestEmailChange`, within a day of\nthe mail and seven days of the request: the address the link was mailed to becomes\nthe account's. No session is needed and none is made: the link shows that its\nholder reads the new address, and the password was given when the change was\nasked for. From then on reset links go to the new address and `login` finds the\naccount by it; the reset links mailed to the address before end, and that address\nis mailed a notice that it is the account's no more, which names the account and\nnothing of the new address, with a link that gives the account that address back\n(`revertEmailChange`). The account's sessions go on.\n\nA link is used once. A token that is missing, used, ended, replaced by a newer\nmail or request, or taken back (`cancelEmailChange`), one of an account that is no\nlonger in use or whose password was set anew since, and one whose address somebody\nelse took meanwhile are all answered 400 naming `token` in `errors`, and change\nnothing: which of them it was is not said. Requests are counted by where they come\nfrom, as registrations are, and too many are 429. While the server's queue of\nrecovery mail has no place for the notice, the change is not made and the answer\nis 503: the link stays as it was.",
@@ -21944,6 +22231,51 @@
         ]
       }
     },
+    "/api/v1/operator/stats": {
+      "get": {
+        "description": "Returns the last `days` (default 30, 1-90) UTC days of aggregate counts computed on the\nserver from database state (`product_daily_stats`). Every cell with fewer than 5\norganizations is suppressed (`count: null`). Diaries are never read.",
+        "operationId": "operatorProductStats",
+        "parameters": [
+          {
+            "description": "Trailing UTC calendar days to return (1-90, default 30).",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorProductStats"
+                }
+              }
+            },
+            "description": "De-identified daily product statistics."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "De-identified daily product statistics",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/users/search": {
       "post": {
         "description": "Searches non-erased accounts by identifier, username, email, or display name using POST\nso PII queries are never logged in URLs. Returns account metadata and shared\norganization memberships only (never personal spaces, diaries, or customer content).\nRequires a non-empty `reason` (1-500 chars) and records every call in `operator_audit_log`.",
@@ -22662,6 +22994,95 @@
           }
         },
         "summary": "The audit log of an organization",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/audit/export": {
+      "get": {
+        "description": "Streams every record of the organization's audit log up to the moment the export\nbegins, in chronological order, as newline-delimited JSON (`application/x-ndjson`)\nin bounded memory. The export itself is recorded in `audit_log` (`org_audit_exported`).\nRequires the `can_export_audit_log` plan capability (`403 plan_limit` otherwise).\nOrganization audit logs are never pruned on any tier.",
+        "operationId": "exportOrgAudit",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The organization audit log as JSON Lines."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Export the audit log of an organization as JSON Lines",
+        "tags": [
+          "organization"
+        ]
+      }
+    },
+    "/api/v1/org/{orgId}/edu-verification": {
+      "post": {
+        "description": "Sends a single-use verification link (`StatutoryOrSecurity` class, exempt from the\nworkspace mail quota) to an academic email address so a FREE shared organization can\nself-verify for the EDU plan. Requires the requester's own account email to be verified\n(403 `email_unverified` otherwise). Refuses non-academic domains (400, naming\n`email`), organizations that are not FREE shared organizations (409 `edu_not_eligible`),\nand requests exceeding the active EDU organization cap per verified user or per academic\naddress (409 `edu_limit_reached`). The raw academic address is never persisted on EDU\nverification tables: only a keyed HMAC-SHA256 digest is stored.",
+        "operationId": "requestEduVerification",
+        "parameters": [
+          {
+            "description": "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestEduVerification"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Verification mail queued."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now."
+          }
+        },
+        "summary": "Request academic EDU verification",
         "tags": [
           "organization"
         ]

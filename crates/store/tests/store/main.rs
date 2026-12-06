@@ -57,6 +57,7 @@ mod courses;
 mod diaries;
 mod diary_schema;
 mod due_reminders;
+mod edu_and_stats;
 mod email_change;
 mod email_revert;
 mod entitlement_gates;

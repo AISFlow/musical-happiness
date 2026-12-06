@@ -464,6 +464,7 @@ CREATE TABLE organizations (
     created_by uuid,
     allow_copy_out boolean NOT NULL DEFAULT true,
     allow_api_tokens boolean NOT NULL DEFAULT false,
+    hide_form_badge boolean NOT NULL DEFAULT false,
     CONSTRAINT organizations_pkey PRIMARY KEY (id),
     CONSTRAINT organizations_kind_check CHECK (kind IN ('shared', 'personal')),
     CONSTRAINT organizations_owner_of_personal
@@ -599,7 +600,8 @@ CREATE TABLE audit_log (
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
-        'org_geo_updated')),
+        'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
+        'form_badge_shown')),
     CONSTRAINT audit_log_actor_check CHECK ((actor_kind = 'person' AND actor_id IS NOT NULL)
         OR (actor_kind IN ('server_operator', 'server') AND actor_id IS NULL)),
     CONSTRAINT audit_log_actor_kind_check
@@ -615,14 +617,15 @@ CREATE TABLE audit_log (
         'password_reset_link_made', 'password_set_by_operator', 'oidc_former_provider_kept',
         'oidc_former_provider_ended', 'oidc_former_provider_lapsed', 'oidc_identity_bound',
         'oidc_identity_carried_over', 'email_verified_by_operator', 'org_ai_updated',
-        'org_geo_updated')),
+        'org_geo_updated', 'org_audit_exported', 'edu_verified', 'form_badge_hidden',
+        'form_badge_shown')),
     CONSTRAINT audit_log_org_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT audit_log_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX audit_log_actor_identity_idx ON audit_log (actor_id) WHERE identity IS NOT NULL;
-CREATE INDEX audit_log_org_idx ON audit_log (org_id, created_at) WHERE workspace_id IS NULL;
+CREATE INDEX audit_log_org_idx ON audit_log (org_id, created_at, id) WHERE workspace_id IS NULL;
 CREATE INDEX audit_log_subject_identity_idx ON audit_log (subject_id)
     WHERE identity IS NOT NULL;
 CREATE INDEX audit_log_workspace_id_idx ON audit_log (workspace_id, created_at);
@@ -2044,15 +2047,20 @@ CREATE TABLE mail_outbox (
     CONSTRAINT mail_outbox_pkey PRIMARY KEY (id),
     CONSTRAINT mail_outbox_kind_check CHECK (kind IN (
         'password_reset', 'email_verification', 'email_change', 'email_changed',
-        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota')),
+        'email_reverted', 'invitation', 'due_reminder', 'privacy_notice', 'form_quota',
+        'edu_verification')),
     CONSTRAINT mail_outbox_lane_check CHECK (lane = CASE
         WHEN kind IN ('invitation', 'due_reminder', 'form_quota') THEN 1
         WHEN kind = 'privacy_notice' THEN 2
         ELSE 0 END),
     CONSTRAINT mail_outbox_recipient_check
-        CHECK (length(recipient) BETWEEN 3 AND 320 AND recipient !~ '[[:space:][:cntrl:]]'),
+        CHECK ((kind = 'edu_verification' AND outcome IS NOT NULL AND recipient = '')
+               OR ((kind <> 'edu_verification' OR outcome IS NULL)
+                   AND length(recipient) BETWEEN 3 AND 320
+                   AND recipient !~ '[[:space:][:cntrl:]]')),
     CONSTRAINT mail_outbox_org_check
-        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota')) = (org_id IS NOT NULL)),
+        CHECK ((kind IN ('invitation', 'due_reminder', 'form_quota', 'edu_verification'))
+               = (org_id IS NOT NULL)),
     CONSTRAINT mail_outbox_notice_year_check
         CHECK ((kind = 'privacy_notice') = (notice_year IS NOT NULL)
                AND (notice_year IS NULL OR notice_year BETWEEN 2000 AND 9999)),
@@ -3193,6 +3201,8 @@ CREATE TABLE entitlement_tiers (
     can_require_sso boolean NOT NULL,
     max_api_tokens_per_member bigint,
     max_org_webhooks bigint,
+    can_hide_form_badge boolean NOT NULL,
+    can_export_audit_log boolean NOT NULL,
     CONSTRAINT entitlement_tiers_pkey PRIMARY KEY (tier),
     CONSTRAINT entitlement_tiers_tier_check
         CHECK (tier IN ('free', 'edu', 'team', 'enterprise')),
@@ -3203,16 +3213,17 @@ CREATE TABLE entitlement_tiers (
 );
 INSERT INTO entitlement_tiers (tier, max_members, max_storage_bytes, max_file_bytes,
                                form_submissions_per_month, workspace_mail_per_month,
-                               can_require_sso, max_api_tokens_per_member, max_org_webhooks)
+                               can_require_sso, max_api_tokens_per_member, max_org_webhooks,
+                               can_hide_form_badge, can_export_audit_log)
     VALUES
         -- 2 GiB, 100 MiB
-        ('free', 7, 2147483648, 104857600, 100, 200, false, 1, 1),
+        ('free', 7, 2147483648, 104857600, 100, 200, false, 1, 1, false, false),
         -- 20 GiB, 500 MiB
-        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, 2, 2),
+        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, 2, 2, false, false),
         -- 100 GiB, 1 GiB
-        ('team', 50, 107374182400, 1073741824, 10000, 15000, false, NULL, NULL),
+        ('team', 50, 107374182400, 1073741824, 10000, 15000, false, NULL, NULL, true, true),
         -- 500 GiB, 5 GiB: defaults, which an organization's override raises
-        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, NULL, NULL);
+        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, NULL, NULL, true, true);
 
 -- The plan of each organization: its tier, who set it (an operator, `granted_by`), when
 -- and why, and for each capability an override that takes the tier's value's place,
@@ -3236,6 +3247,8 @@ CREATE TABLE org_entitlements (
     can_require_sso boolean,
     max_api_tokens_per_member bigint,
     max_org_webhooks bigint,
+    can_hide_form_badge boolean,
+    can_export_audit_log boolean,
     CONSTRAINT org_entitlements_pkey PRIMARY KEY (org_id),
     CONSTRAINT org_entitlements_alpha_check CHECK (NOT alpha_early_adopter OR tier = 'team'),
     CONSTRAINT org_entitlements_reason_check CHECK (length(reason) <= 500),
@@ -3349,6 +3362,105 @@ CREATE POLICY org_wall ON org_verified_domains USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- EDU self-service verification, per-day surface activity for aggregate stats,
+-- and cookieless de-identified product statistics (`product_daily_stats`).
+--
+-- Neither `edu_verification_requests` nor `edu_verifications` ever stores an academic
+-- email address: only the HMAC-SHA256 keyed digest (`address_digest`, derived from
+-- `FVOCI_SECRET_KEY` with purpose `edu-verification-address/v1`) and timestamps.
+CREATE TABLE edu_verification_requests (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    user_id uuid NOT NULL,
+    address_digest text NOT NULL,
+    token_hash text,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    token_expires_at timestamptz,
+    token_mail_queued_at timestamptz,
+    token_mail_id uuid,
+    CONSTRAINT edu_verification_requests_pkey PRIMARY KEY (org_id),
+    CONSTRAINT edu_verification_requests_digest_check CHECK (address_digest ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT edu_verification_requests_token_check
+        CHECK ((token_hash IS NULL) = (token_expires_at IS NULL)),
+    CONSTRAINT edu_verification_requests_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT edu_verification_requests_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX edu_verification_requests_token_hash_key
+    ON edu_verification_requests (token_hash) WHERE token_hash IS NOT NULL;
+CREATE INDEX edu_verification_requests_user_id_idx ON edu_verification_requests (user_id);
+CREATE INDEX edu_verification_requests_expires_at_idx ON edu_verification_requests (expires_at);
+ALTER TABLE edu_verification_requests ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edu_verification_requests FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON edu_verification_requests USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE edu_verifications (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    user_id uuid,
+    address_digest text NOT NULL,
+    verified_at timestamptz NOT NULL,
+    CONSTRAINT edu_verifications_pkey PRIMARY KEY (org_id),
+    CONSTRAINT edu_verifications_digest_check CHECK (address_digest ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT edu_verifications_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT edu_verifications_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX edu_verifications_user_id_idx ON edu_verifications (user_id)
+    WHERE user_id IS NOT NULL;
+CREATE INDEX edu_verifications_address_digest_idx ON edu_verifications (address_digest);
+CREATE INDEX edu_verifications_verified_at_idx ON edu_verifications (verified_at);
+ALTER TABLE edu_verifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE edu_verifications FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON edu_verifications USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Per-organization UTC calendar day surface activity (`forms`, `mcp`),
+-- holding no user, IP, or content identifiers and never written for personal spaces or diaries.
+CREATE TABLE org_daily_activity (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    day date NOT NULL,
+    surface text NOT NULL,
+    CONSTRAINT org_daily_activity_pkey PRIMARY KEY (org_id, day, surface),
+    CONSTRAINT org_daily_activity_surface_check CHECK (surface IN ('forms', 'mcp')),
+    CONSTRAINT org_daily_activity_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
+);
+CREATE INDEX org_daily_activity_day_surface_idx ON org_daily_activity (day, surface, org_id);
+ALTER TABLE org_daily_activity ENABLE ROW LEVEL SECURITY;
+ALTER TABLE org_daily_activity FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON org_daily_activity USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Cookieless, de-identified daily product statistics: permanent retention, no identifiers,
+-- closed metric and bucket enums mirrored by `fvoci_model::product_stats`, and k >= 5 cell
+-- suppression (`count IS NULL` when fewer than 5 organizations fall in a cell).
+CREATE TABLE product_daily_stats (
+    day date NOT NULL,
+    metric text NOT NULL,
+    bucket text NOT NULL,
+    count bigint,
+    CONSTRAINT product_daily_stats_pkey PRIMARY KEY (day, metric, bucket),
+    CONSTRAINT product_daily_stats_metric_check CHECK (metric IN (
+        'orgs_by_tier', 'storage_utilization', 'forms_utilization', 'mail_utilization',
+        'active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')),
+    CONSTRAINT product_daily_stats_bucket_check CHECK (bucket IN (
+        'free', 'edu', 'team', 'enterprise',
+        '0_25', '25_50', '50_75', '75_90', '90_100', 'over_100',
+        'all')),
+    CONSTRAINT product_daily_stats_metric_bucket_check CHECK (
+        (metric = 'orgs_by_tier' AND bucket IN ('free', 'edu', 'team', 'enterprise'))
+        OR (metric IN ('storage_utilization', 'forms_utilization', 'mail_utilization')
+            AND bucket IN ('0_25', '25_50', '50_75', '75_90', '90_100', 'over_100'))
+        OR (metric IN ('active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')
+            AND bucket = 'all')),
+    CONSTRAINT product_daily_stats_k_anonymity_check CHECK (count IS NULL OR count >= 5)
+);
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

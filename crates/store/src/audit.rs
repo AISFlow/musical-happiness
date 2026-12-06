@@ -296,7 +296,7 @@ fn actor(row: &Row, kind: usize, id: usize) -> Result<AuditActor, StoreError> {
 
 /// Whether the records read tell who an identity they tied is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Identities {
+pub(crate) enum Identities {
     /// Told: the organization's records, which its administrators alone read.
     Told,
     /// Not told: a workspace's, read by its members. No such record is a
@@ -313,7 +313,7 @@ impl Identities {
     }
 }
 
-fn record(row: &Row, identities: Identities) -> Result<AuditRecord, StoreError> {
+pub(crate) fn record(row: &Row, identities: Identities) -> Result<AuditRecord, StoreError> {
     let subject_id = row.id(5)?;
     let target_name = row.text(9)?;
     let action = action(row, 1)?;
@@ -401,8 +401,8 @@ pub(crate) async fn record_entries_in(
 }
 
 /// The statement that writes records, up to its values.
-const INSERT_ENTRY: &str = "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, action, \
-     target_id, subject_id, created_at, actor_kind, detail, identity)";
+pub(crate) const INSERT_ENTRY: &str = "INSERT INTO audit_log (id, org_id, workspace_id, actor_id, \
+     action, target_id, subject_id, created_at, actor_kind, detail, identity)";
 
 async fn insert_entry(
     scope: &mut Scope<'_>,
@@ -418,7 +418,17 @@ async fn insert_entry(
 
 /// The values of one record, under a new identifier, written at `now`.
 fn push_entry(sql: &mut Sql, org: impl Into<Bound>, entry: &AuditEntry, now: i64) {
-    sql.bind(Id(&new_id()))
+    push_entry_with_id(sql, &new_id(), org, entry, now);
+}
+
+pub(crate) fn push_entry_with_id(
+    sql: &mut Sql,
+    id: &str,
+    org: impl Into<Bound>,
+    entry: &AuditEntry,
+    now: i64,
+) {
+    sql.bind(Id(id))
         .push_bind(", ", org)
         .push_bind(", ", OptId(&entry.workspace_id))
         .push_bind(", ", OptId(entry.actor.person_id().unwrap_or_default()))

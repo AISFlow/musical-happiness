@@ -843,8 +843,7 @@ fn the_configuration_document_lists_every_key() {
     for (key, variable) in ENV_ONLY {
         assert!(
             documented.other_env.iter().any(|name| name == variable),
-            "docs/configuration.md lists {variable}, the variable of {key}, among the other \
-             environment variables"
+            "docs/configuration.md lists {variable} ({key}) among other environment variables"
         );
         assert!(!defaults.contains_key(key), "{key} is no key of the file");
     }
