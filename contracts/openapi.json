@@ -5299,8 +5299,7 @@
       "DomainVerificationMethod": {
         "description": "How an administrator proves control over a claimed email domain.",
         "enum": [
-          "dns_txt",
-          "admin_email"
+          "dns_txt"
         ],
         "type": "string"
       },
@@ -18625,7 +18624,7 @@
         "properties": {
           "method": {
             "$ref": "#/components/schemas/DomainVerificationMethod",
-            "description": "Verification proof method (`dns_txt` by default, or `admin_email`)."
+            "description": "Verification proof method (`dns_txt`)."
           }
         },
         "type": "object"
@@ -20712,7 +20711,7 @@
     },
     "/api/v1/login-options": {
       "get": {
-        "description": "The organization the login page is for (`org`, or by verified SSO email domain via `email`,\nor the sole organization of a single-org server), and whether people sign in through its\nprovider. Unknown identifiers and unverified domains answer with `organization: null`.\n`registrationOpen` says whether `register` works without an invitation, and\n`emailVerification` says whether registration waits for email confirmation.",
+        "description": "The organization the login page is for, and whether people sign in through its\nprovider: the one `org` names, or without `org` the organization that holds a\nverified SSO claim on `email`'s domain with an enabled provider, or without either\nthe only organization of a server that holds one. Its identifier, its name and\nwhether it has a provider that is on, and nothing else. An identifier that names no\norganization in use, an email whose domain has no verified SSO claim or enabled\nprovider, and a server that takes in several organizations when neither is named all\nanswer as none (`organization` is `null`).\n\n`registrationOpen` says whether `register` takes somebody without an invitation:\nalways on a server where everybody starts an organization of their own, and until\nthe first user registered on a server that holds one organization.\n`emailVerification` says whether a registration waits for the link mailed to its\naddress (`completeEmailVerification`) before there is an account.",
         "operationId": "getLoginOptions",
         "parameters": [
           {
@@ -23263,7 +23262,7 @@
     },
     "/api/v1/org/{orgId}/oidc/domains/{domainId}/verify": {
       "post": {
-        "description": "Proves ownership either by checking DNS TXT records on `_fvoci-sso.<domain>` (or\n`<domain>`) for `verificationToken` (`dns_txt`), or by confirming the requesting\nadministrator holds a verified corporate email address on that exact domain\n(`admin_email`). Requires `can_require_sso` (403 `plan_limit` otherwise). Returns\n409 `domain_verification_failed` if proof fails, or 409 `domain_claimed` if another\norganization verified the domain first.",
+        "description": "Proves ownership by checking DNS TXT records on `_fvoci-sso.<domain>` (or\n`<domain>`) for `verificationToken` (`dns_txt`). Requires `can_require_sso` (403\n`plan_limit` otherwise). Returns 409 `domain_verification_failed` if proof fails,\nor 409 `domain_claimed` if another organization verified the domain first.",
         "operationId": "verifyOrgVerifiedDomain",
         "parameters": [
           {

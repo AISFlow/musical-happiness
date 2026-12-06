@@ -66,12 +66,7 @@ import type { OrgApiTokens } from './api-tokens.ts';
 import type { OrgAi } from './assistant.ts';
 import type { OrgUsage } from './plan-types.ts';
 import type { OrgGeo } from './trip-types.ts';
-import type {
-  DomainVerificationMethod,
-  OidcProvider,
-  OidcSettings,
-  OrgVerifiedDomain,
-} from './oidc.ts';
+import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
 import type { WorkspaceInfo } from './workspace-types.ts';
 
 export interface OrganizationPatch {
@@ -101,11 +96,7 @@ export interface Organizations {
   startOidcTrial(orgId: string): Promise<string>;
   oidcDomains(orgId: string): Promise<OrgVerifiedDomain[]>;
   claimOidcDomain(orgId: string, domain: string): Promise<OrgVerifiedDomain>;
-  verifyOidcDomain(
-    orgId: string,
-    domainId: string,
-    method: DomainVerificationMethod,
-  ): Promise<OrgVerifiedDomain>;
+  verifyOidcDomain(orgId: string, domainId: string): Promise<OrgVerifiedDomain>;
   deleteOidcDomain(orgId: string, domainId: string): Promise<void>;
   /**
    * The organization the reader administers, of those of `workspaces` (the

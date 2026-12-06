@@ -63,12 +63,10 @@ async fn handle_create_oidc_domain(org: OrgAdmin, body: Bytes) -> ApiResult {
 
 /// Verify ownership of a claimed SSO email domain
 ///
-/// Proves ownership either by checking DNS TXT records on `_fvoci-sso.<domain>` (or
-/// `<domain>`) for `verificationToken` (`dns_txt`), or by confirming the requesting
-/// administrator holds a verified corporate email address on that exact domain
-/// (`admin_email`). Requires `can_require_sso` (403 `plan_limit` otherwise). Returns
-/// 409 `domain_verification_failed` if proof fails, or 409 `domain_claimed` if another
-/// organization verified the domain first.
+/// Proves ownership by checking DNS TXT records on `_fvoci-sso.<domain>` (or
+/// `<domain>`) for `verificationToken` (`dns_txt`). Requires `can_require_sso` (403
+/// `plan_limit` otherwise). Returns 409 `domain_verification_failed` if proof fails,
+/// or 409 `domain_claimed` if another organization verified the domain first.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/oidc/domains/{domainId}/verify",

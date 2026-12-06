@@ -1,13 +1,14 @@
 //! Verified email-domain mapping for organization OIDC SSO discovery.
 //!
 //! An organization claims an email domain (such as `acme.example`) and proves ownership
-//! either via a DNS TXT record (`_fvoci-sso.<domain>`) holding its verification token or
-//! via a server-verified email address of an administrator on that non-consumer domain.
+//! via a DNS TXT record (`_fvoci-sso.<domain>`) holding its verification token.
 //! At most one organization may hold a verified claim on a domain at a time.
 
+use std::fmt;
 use std::net::IpAddr;
+use std::str::FromStr;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 
 use crate::{RefusalReason, Refusals};
@@ -24,35 +25,121 @@ pub const DNS_TXT_RECORD_PREFIX: &str = "_fvoci-sso.";
 /// Prefix of every DNS TXT verification token (`fvoci-sso-verify=<random>`).
 pub const DNS_TXT_TOKEN_PREFIX: &str = "fvoci-sso-verify=";
 
-/// Well-known shared consumer email providers that cannot be claimed via admin-email
-/// domain matching, so no user with a consumer account can hijack a shared provider.
-const SHARED_EMAIL_PROVIDERS: &[&str] = &[
-    "gmail.com",
-    "googlemail.com",
-    "outlook.com",
-    "hotmail.com",
-    "live.com",
-    "msn.com",
-    "yahoo.com",
-    "yahoo.co.kr",
-    "yahoo.co.jp",
-    "icloud.com",
-    "me.com",
-    "mac.com",
-    "naver.com",
-    "daum.net",
-    "hanmail.net",
-    "kakao.com",
-    "nate.com",
-    "proton.me",
-    "protonmail.com",
-    "aol.com",
-    "zoho.com",
-    "yandex.com",
-    "qq.com",
-    "163.com",
-    "126.com",
-];
+/// A parsed, normalized, lowercase UTS #46 ASCII (Punycode) multi-label email domain.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(transparent)]
+pub struct EmailDomain(String);
+
+impl EmailDomain {
+    /// Parses and normalizes `raw` via UTS #46 IDNA ASCII conversion and RFC 1035
+    /// multi-label hostname rules, or returns a refusal naming `/domain`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusals`] naming `/domain` if `raw` is blank, exceeds
+    /// [`ORG_DOMAIN_MAX_BYTES`] ASCII bytes, is an IP literal, or is not a valid
+    /// multi-label hostname.
+    pub fn parse(raw: &str) -> Result<Self, Refusals> {
+        let trimmed = raw.trim();
+        let mut refused = Refusals::new();
+        if trimmed.is_empty() {
+            refused.refuse("domain", RefusalReason::Required, "domain is required");
+            return Err(refused);
+        }
+        // Reject grossly oversized inputs before running IDNA mapping.
+        if trimmed.len() > ORG_DOMAIN_MAX_BYTES * 4 {
+            refused.refuse(
+                "domain",
+                RefusalReason::TooLong,
+                format!("domain must be at most {ORG_DOMAIN_MAX_BYTES} bytes"),
+            );
+            return Err(refused);
+        }
+        let Ok(ascii_raw) = idna::domain_to_ascii(trimmed) else {
+            refused.refuse(
+                "domain",
+                RefusalReason::InvalidFormat,
+                "domain must be a valid hostname with at least two labels (for example acme.example)",
+            );
+            return Err(refused);
+        };
+        let without_dot = ascii_raw.strip_suffix('.').unwrap_or(&ascii_raw);
+        if without_dot.len() > ORG_DOMAIN_MAX_BYTES {
+            refused.refuse(
+                "domain",
+                RefusalReason::TooLong,
+                format!("domain must be at most {ORG_DOMAIN_MAX_BYTES} bytes"),
+            );
+            return Err(refused);
+        }
+        validate_ascii_domain(without_dot).map(Self).ok_or_else(|| {
+            refused.refuse(
+                "domain",
+                RefusalReason::InvalidFormat,
+                "domain must be a valid hostname with at least two labels (for example acme.example)",
+            );
+            refused
+        })
+    }
+
+    /// Returns the normalized lowercase ASCII domain name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Returns the DNS TXT verification record hostname (`_fvoci-sso.<domain>`).
+    #[must_use]
+    pub fn txt_record_name(&self) -> String {
+        txt_record_name(self)
+    }
+}
+
+impl AsRef<str> for EmailDomain {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for EmailDomain {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+impl FromStr for EmailDomain {
+    type Err = Refusals;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text)
+    }
+}
+
+impl TryFrom<&str> for EmailDomain {
+    type Error = Refusals;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl TryFrom<String> for EmailDomain {
+    type Error = Refusals;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(&value)
+    }
+}
+
+impl<'de> Deserialize<'de> for EmailDomain {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::parse(&raw).map_err(serde::de::Error::custom)
+    }
+}
 
 /// How an administrator proves control over a claimed email domain.
 #[derive(
@@ -63,9 +150,6 @@ pub enum DomainVerificationMethod {
     /// Checks DNS TXT records at `_fvoci-sso.<domain>` (or `<domain>`) for the token.
     #[default]
     DnsTxt,
-    /// Checks that the requesting administrator has a server-verified email address on
-    /// this non-consumer domain.
-    AdminEmail,
 }
 
 /// A word that is no [`DomainVerificationMethod`].
@@ -77,7 +161,6 @@ words!(
     DomainVerificationMethod,
     ParseDomainVerificationMethodError,
     DnsTxt => "dns_txt",
-    AdminEmail => "admin_email",
 );
 
 /// An email domain claimed by an organization for OIDC SSO routing.
@@ -87,7 +170,8 @@ pub struct OrgVerifiedDomain {
     /// The domain claim's identifier.
     pub id: String,
     /// Normalized lowercase ASCII domain name (`acme.example`).
-    pub domain: String,
+    #[schema(value_type = String)]
+    pub domain: EmailDomain,
     /// Verification token to publish in DNS TXT (`fvoci-sso-verify=…`).
     pub verification_token: String,
     /// Full DNS TXT hostname where the token may be published (`_fvoci-sso.acme.example`).
@@ -108,35 +192,14 @@ pub struct NewOrgVerifiedDomain {
 }
 
 impl NewOrgVerifiedDomain {
-    /// Parses and returns the normalized lowercase domain, or a refusal naming `/domain`.
+    /// Parses and returns the normalized [`EmailDomain`], or a refusal naming `/domain`.
     ///
     /// # Errors
     ///
     /// Returns a refusal if `domain` is blank, too long, an IP literal, or not a valid
-    /// multi-label ASCII domain name.
-    pub fn parse_domain(&self) -> Result<String, Refusals> {
-        let trimmed = self.domain.trim();
-        let mut refused = Refusals::new();
-        if trimmed.is_empty() {
-            refused.refuse("domain", RefusalReason::Required, "domain is required");
-            return Err(refused);
-        }
-        if trimmed.len() > ORG_DOMAIN_MAX_BYTES {
-            refused.refuse(
-                "domain",
-                RefusalReason::TooLong,
-                format!("domain must be at most {ORG_DOMAIN_MAX_BYTES} bytes"),
-            );
-            return Err(refused);
-        }
-        normalize_domain(trimmed).ok_or_else(|| {
-            refused.refuse(
-                "domain",
-                RefusalReason::InvalidFormat,
-                "domain must be a valid hostname with at least two labels (for example acme.example)",
-            );
-            refused
-        })
+    /// multi-label hostname.
+    pub fn parse_domain(&self) -> Result<EmailDomain, Refusals> {
+        EmailDomain::parse(&self.domain)
     }
 }
 
@@ -144,16 +207,13 @@ impl NewOrgVerifiedDomain {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct VerifyOrgDomainRequest {
-    /// Verification proof method (`dns_txt` by default, or `admin_email`).
+    /// Verification proof method (`dns_txt`).
     pub method: DomainVerificationMethod,
 }
 
-/// Normalizes a domain string into a lowercase RFC 1035 multi-label hostname, returning
-/// `None` for IP literals, single-label names, leading/trailing hyphens, or invalid bytes.
-#[must_use]
-pub fn normalize_domain(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    let without_dot = trimmed.strip_suffix('.').unwrap_or(trimmed);
+/// Validates an already IDNA-mapped ASCII hostname (without trailing dot) against RFC 1035
+/// multi-label hostname rules.
+fn validate_ascii_domain(without_dot: &str) -> Option<String> {
     if without_dot.len() < 3 || without_dot.len() > ORG_DOMAIN_MAX_BYTES {
         return None;
     }
@@ -188,27 +248,20 @@ pub fn normalize_domain(raw: &str) -> Option<String> {
     Some(lower)
 }
 
-/// Extracts and normalizes the domain part of an email address (`local@domain`).
+/// Extracts and parses the [`EmailDomain`] part of an email address (`local@domain`).
 #[must_use]
-pub fn email_domain(email: &str) -> Option<String> {
+pub fn email_domain(email: &str) -> Option<EmailDomain> {
     let trimmed = email.trim();
     let (local, host) = trimmed.split_once('@')?;
     if local.is_empty() || host.contains('@') {
         return None;
     }
-    normalize_domain(host)
-}
-
-/// Whether `domain` (already normalized lowercase) is a shared consumer email provider
-/// that may not be claimed via `DomainVerificationMethod::AdminEmail`.
-#[must_use]
-pub fn is_shared_email_provider(domain: &str) -> bool {
-    SHARED_EMAIL_PROVIDERS.contains(&domain)
+    EmailDomain::parse(host).ok()
 }
 
 /// The DNS TXT record hostname where a verification token for `domain` is published.
 #[must_use]
-pub fn txt_record_name(domain: &str) -> String {
+pub fn txt_record_name(domain: &EmailDomain) -> String {
     format!("{DNS_TXT_RECORD_PREFIX}{domain}")
 }
 
@@ -217,10 +270,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn normalizes_valid_domains_and_rejects_malformed_or_ip_inputs() {
+    fn parses_ascii_and_idna_domains_and_rejects_malformed_or_ip_inputs() {
         for (input, want) in [
             ("Acme.Example", Some("acme.example")),
             ("  sub.corp-1.co.kr. ", Some("sub.corp-1.co.kr")),
+            ("bücher.example", Some("xn--bcher-kva.example")),
+            ("Bücher.Example.", Some("xn--bcher-kva.example")),
             ("xn--bcher-kva.example", Some("xn--bcher-kva.example")),
             ("localhost", None),
             ("127.0.0.1", None),
@@ -229,46 +284,92 @@ mod tests {
             ("-bad.example", None),
             ("bad-.example", None),
             ("a..b.com", None),
+            ("acme.example..", None),
             ("bad_host.example", None),
             ("user@acme.example", None),
             ("https://acme.example", None),
             ("a.b\0.com", None),
+            ("", None),
         ] {
-            assert_eq!(normalize_domain(input).as_deref(), want, "{input:?}");
+            let parsed = EmailDomain::parse(input);
+            assert_eq!(
+                parsed.as_ref().ok().map(EmailDomain::as_str),
+                want,
+                "{input:?}"
+            );
         }
     }
 
     #[test]
-    fn extracts_domain_from_email_and_identifies_shared_providers() {
+    fn email_domain_traits_and_serde_enforce_invariant() {
+        let parsed: EmailDomain = "Bücher.Example".parse().expect("FromStr");
+        assert_eq!(parsed.as_str(), "xn--bcher-kva.example");
+        assert_eq!(parsed.to_string(), "xn--bcher-kva.example");
+        assert_eq!(parsed.as_ref(), "xn--bcher-kva.example");
+        assert_eq!(parsed.txt_record_name(), "_fvoci-sso.xn--bcher-kva.example");
         assert_eq!(
-            email_domain("Alice@ACME.Example"),
-            Some("acme.example".to_owned())
+            EmailDomain::try_from("bücher.example").expect("TryFrom"),
+            parsed
+        );
+        let serialized = serde_json::to_string(&parsed).expect("serialize");
+        assert_eq!(serialized, "\"xn--bcher-kva.example\"");
+        let round_trip: EmailDomain = serde_json::from_str(&serialized).expect("deserialize");
+        assert_eq!(round_trip, parsed);
+        assert!(
+            serde_json::from_str::<EmailDomain>("\"not a domain\"").is_err(),
+            "serde rejects invalid domains"
+        );
+        let too_long = format!("{}.example", "a".repeat(250));
+        let err = EmailDomain::parse(&too_long).expect_err("too long");
+        assert_eq!(
+            err.iter().next().map(|r| r.reason),
+            Some(RefusalReason::TooLong),
+            "oversized domain reports TooLong"
+        );
+    }
+
+    #[test]
+    fn extracts_domain_from_email_addresses() {
+        assert_eq!(
+            email_domain("Alice@ACME.Example")
+                .as_ref()
+                .map(EmailDomain::as_str),
+            Some("acme.example")
+        );
+        assert_eq!(
+            email_domain("alice@bücher.example")
+                .as_ref()
+                .map(EmailDomain::as_str),
+            Some("xn--bcher-kva.example")
         );
         assert_eq!(email_domain("no-at-sign"), None);
         assert_eq!(email_domain("@acme.example"), None);
         assert_eq!(email_domain("a@b@acme.example"), None);
-        assert!(is_shared_email_provider("gmail.com"));
-        assert!(is_shared_email_provider("naver.com"));
-        assert!(!is_shared_email_provider("acme.example"));
     }
 
     #[test]
-    fn verification_method_round_trips() {
-        for method in DomainVerificationMethod::ALL {
-            assert_eq!(
-                method.as_str().parse::<DomainVerificationMethod>(),
-                Ok(method)
-            );
-            assert_eq!(
-                serde_json::to_value(method).expect("serialized"),
-                serde_json::json!(method.as_str())
-            );
-        }
+    fn verification_method_accepts_only_dns_txt() {
+        assert_eq!(
+            DomainVerificationMethod::ALL,
+            [DomainVerificationMethod::DnsTxt]
+        );
+        assert_eq!(
+            "dns_txt".parse::<DomainVerificationMethod>(),
+            Ok(DomainVerificationMethod::DnsTxt)
+        );
+        assert!(
+            "admin_email".parse::<DomainVerificationMethod>().is_err(),
+            "legacy admin_email method is rejected"
+        );
         assert_eq!(
             serde_json::from_str::<VerifyOrgDomainRequest>("{}").expect("default"),
             VerifyOrgDomainRequest {
                 method: DomainVerificationMethod::DnsTxt,
             }
+        );
+        assert!(
+            serde_json::from_str::<VerifyOrgDomainRequest>(r#"{"method":"admin_email"}"#).is_err(),
+            "serde rejects admin_email"
         );
     }
 }

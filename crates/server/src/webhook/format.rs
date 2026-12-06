@@ -282,9 +282,8 @@ mod tests {
         assert_eq!(parsed, event);
     }
 
-    #[test]
-    fn slack_preset_formats_block_kit_for_every_event_variant() {
-        let payloads = [
+    fn all_payloads() -> [WebhookPayload; 8] {
+        [
             WebhookPayload::CardCreated(WebhookCard {
                 board_id: "b1".into(),
                 card_id: "c1".into(),
@@ -316,8 +315,12 @@ mod tests {
                 role: None,
             }),
             WebhookPayload::WebhookTest(WebhookTest {}),
-        ];
-        for payload in payloads {
+        ]
+    }
+
+    #[test]
+    fn slack_preset_formats_block_kit_for_every_event_variant() {
+        for payload in all_payloads() {
             let event = sample_event(payload);
             let bytes = encode_payload(WebhookPayloadFormat::Slack, &event).expect("slack json");
             let doc: Value = serde_json::from_slice(&bytes).expect("valid json");
@@ -344,27 +347,43 @@ mod tests {
 
     #[test]
     fn discord_preset_formats_embed_and_disables_mentions_for_every_event_variant() {
-        let event = sample_event(WebhookPayload::CommentAdded(WebhookComment {
-            board_id: "b1".into(),
-            card_id: "c1".into(),
-            comment_id: "cm1".into(),
-        }));
-        let bytes = encode_payload(WebhookPayloadFormat::Discord, &event).expect("discord json");
-        let doc: Value = serde_json::from_slice(&bytes).expect("valid json");
-        assert_eq!(doc["content"], "[fvoci] Comment added (`comment.added`)");
-        assert_eq!(doc["allowed_mentions"]["parse"], serde_json::json!([]));
-        let embeds = doc["embeds"].as_array().expect("embeds array");
-        assert_eq!(embeds.len(), 1);
-        assert_eq!(embeds[0]["title"], "fvoci: Comment added");
-        assert_eq!(embeds[0]["color"], COLOR_UPDATED);
-        assert_eq!(embeds[0]["timestamp"], "2026-01-01T00:00:00Z");
-        assert_eq!(embeds[0]["footer"]["text"], "fvoci · event evt-1");
-        let fields = embeds[0]["fields"].as_array().expect("fields");
-        assert!(
-            fields
-                .iter()
-                .any(|f| f["name"] == "Comment" && f["value"] == "`cm1`")
-        );
+        for payload in all_payloads() {
+            let is_comment = matches!(payload, WebhookPayload::CommentAdded(_));
+            let event = sample_event(payload);
+            let bytes =
+                encode_payload(WebhookPayloadFormat::Discord, &event).expect("discord json");
+            let doc: Value = serde_json::from_slice(&bytes).expect("valid json");
+            assert!(
+                doc["content"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("[fvoci] "))
+            );
+            assert_eq!(doc["allowed_mentions"]["parse"], serde_json::json!([]));
+            let embeds = doc["embeds"].as_array().expect("embeds array");
+            assert_eq!(embeds.len(), 1);
+            assert!(
+                embeds[0]["title"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("fvoci: "))
+            );
+            assert_eq!(embeds[0]["timestamp"], "2026-01-01T00:00:00Z");
+            assert_eq!(embeds[0]["footer"]["text"], "fvoci · event evt-1");
+            let fields = embeds[0]["fields"].as_array().expect("fields");
+            assert!(
+                !fields.is_empty() && fields.len() <= 25,
+                "discord embed field bounds"
+            );
+            if is_comment {
+                assert_eq!(doc["content"], "[fvoci] Comment added (`comment.added`)");
+                assert_eq!(embeds[0]["title"], "fvoci: Comment added");
+                assert_eq!(embeds[0]["color"], COLOR_UPDATED);
+                assert!(
+                    fields
+                        .iter()
+                        .any(|f| f["name"] == "Comment" && f["value"] == "`cm1`")
+                );
+            }
+        }
     }
 
     #[test]

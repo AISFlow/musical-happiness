@@ -11,12 +11,7 @@ import type { MemberApiToken } from './api-tokens.ts';
 import type { OrgWebhooks } from './org-webhooks.ts';
 import { isBackendError, isSignedOut, ssoOrgOf } from './backend.ts';
 import { noteCopyOut } from './copy-out.svelte.ts';
-import type {
-  DomainVerificationMethod,
-  OidcProvider,
-  OidcSettings,
-  OrgVerifiedDomain,
-} from './oidc.ts';
+import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from './oidc.ts';
 import type {
   AuditRecord,
   Organization,
@@ -229,8 +224,8 @@ export class OrgAdmin {
     return this.#api.claimOidcDomain(this.orgId, domain);
   }
 
-  verifyOidcDomain(domainId: string, method: DomainVerificationMethod): Promise<OrgVerifiedDomain> {
-    return this.#api.verifyOidcDomain(this.orgId, domainId, method);
+  verifyOidcDomain(domainId: string): Promise<OrgVerifiedDomain> {
+    return this.#api.verifyOidcDomain(this.orgId, domainId);
   }
 
   deleteOidcDomain(domainId: string): Promise<void> {

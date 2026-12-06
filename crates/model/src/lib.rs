@@ -336,10 +336,9 @@ pub use oidc::{
     OidcProvider, OidcProviderSettings, OidcStart, OidcStartRequest, UnlinkRequest,
 };
 pub use oidc_domains::{
-    DNS_TXT_RECORD_PREFIX, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, NewOrgVerifiedDomain,
-    ORG_DOMAIN_MAX_BYTES, ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain,
-    ParseDomainVerificationMethodError, VerifyOrgDomainRequest, email_domain,
-    is_shared_email_provider, normalize_domain, txt_record_name,
+    DNS_TXT_RECORD_PREFIX, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, EmailDomain,
+    NewOrgVerifiedDomain, ORG_DOMAIN_MAX_BYTES, ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain,
+    ParseDomainVerificationMethodError, VerifyOrgDomainRequest, email_domain, txt_record_name,
 };
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,

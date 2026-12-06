@@ -22,9 +22,10 @@ use fvoci_store::testing::TestDatabase;
 use serde_json::{Value, json};
 
 const PASSWORD: &str = "Pa$$word1";
-const DIARY_SENTINEL: &str = "DIARY-PRIVATE-SENTINEL-27C-0xDEAD";
-const CARD_TITLE: &str = "Public Sprint Deadline 27C";
-const PROBE_TOKEN: &str = "probe_unknown_calendar_secret_token_27c_999";
+const PERSONAL_CARD_TITLE: &str = "Private Personal Space Task";
+const DIARY_PLACE: &str = "Private Personal Diary Entry";
+const SHARED_CARD_TITLE: &str = "Shared Sprint Deadline";
+const PROBE_TOKEN: &str = "probe_unknown_calendar_secret_token";
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -119,6 +120,44 @@ fn parse_json<T: serde::de::DeserializeOwned>(
     serde_json::from_str(&body).expect("json body")
 }
 
+async fn create_board_with_due_card(
+    admin: &Api,
+    workspace_id: &str,
+    me_id: &str,
+    today: &str,
+    board_title: &str,
+    card_title: &str,
+) {
+    let board: Container = parse_json(
+        admin
+            .send(
+                reqwest::Method::POST,
+                &format!("/api/v1/w/{workspace_id}/boards"),
+                Some(&json!({
+                    "visibility": "open",
+                    "title": board_title,
+                    "dueDatePropertyId": "due",
+                    "cardProperties": [
+                        {"id": "assignee", "name": "Assignee", "type": "person", "options": []},
+                        {"id": "due", "name": "Due", "type": "date", "options": []},
+                    ],
+                })),
+            )
+            .await,
+    );
+    let (card_status, _, card_body) = admin
+        .send(
+            reqwest::Method::POST,
+            &format!("/api/v1/w/{workspace_id}/boards/{}/cards", board.id),
+            Some(&json!({
+                "title": card_title,
+                "properties": {"assignee": me_id, "due": {"from": today}},
+            })),
+        )
+        .await;
+    assert_eq!(card_status, 201, "{card_body}");
+}
+
 async fn seed_card_and_personal_diary(api: &Api, app: &App) -> Api {
     let (status, _, body) = api
         .send(
@@ -155,34 +194,37 @@ async fn seed_card_and_personal_diary(api: &Api, app: &App) -> Api {
         .expect("personal workspace");
     let today = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
 
-    let board: Container = parse_json(
-        admin
-            .send(
-                reqwest::Method::POST,
-                &format!("/api/v1/w/{}/boards", shared_ws.id),
-                Some(&json!({
-                    "visibility": "open",
-                    "title": "Sprint Board",
-                    "dueDatePropertyId": "due",
-                    "cardProperties": [
-                        {"id": "assignee", "name": "Assignee", "type": "person", "options": []},
-                        {"id": "due", "name": "Due", "type": "date", "options": []},
-                    ],
-                })),
-            )
-            .await,
+    create_board_with_due_card(
+        &admin,
+        &shared_ws.id,
+        me_id,
+        &today,
+        "Sprint Board",
+        SHARED_CARD_TITLE,
+    )
+    .await;
+    // Seed a real personal-space board card with a valid due_date and card_assignees row
+    // so the personal-space exclusion filter in the .ics query is genuinely exercised.
+    create_board_with_due_card(
+        &admin,
+        &personal_ws.id,
+        me_id,
+        &today,
+        "Personal Board",
+        PERSONAL_CARD_TITLE,
+    )
+    .await;
+    let assigned_cards = app
+        .store()
+        .system()
+        .texts_unchecked("SELECT b.title FROM card_assignees ca JOIN blocks b ON b.id = ca.card_id WHERE b.due_date IS NOT NULL")
+        .await
+        .expect("seeded assigned cards");
+    assert!(
+        assigned_cards.iter().any(|t| t == SHARED_CARD_TITLE)
+            && assigned_cards.iter().any(|t| t == PERSONAL_CARD_TITLE),
+        "both shared and personal assigned due cards must exist in card_assignees: {assigned_cards:?}"
     );
-    let (card_status, _, card_body) = admin
-        .send(
-            reqwest::Method::POST,
-            &format!("/api/v1/w/{}/boards/{}/cards", shared_ws.id, board.id),
-            Some(&json!({
-                "title": CARD_TITLE,
-                "properties": {"assignee": me_id, "due": {"from": today}},
-            })),
-        )
-        .await;
-    assert_eq!(card_status, 201, "{card_body}");
 
     let diary: Container = parse_json(
         admin
@@ -193,25 +235,14 @@ async fn seed_card_and_personal_diary(api: &Api, app: &App) -> Api {
             )
             .await,
     );
-    let entry: Value = parse_json(
-        admin
-            .send(
-                reqwest::Method::POST,
-                &format!("/api/v1/w/{}/diaries/{}/entries", personal_ws.id, diary.id),
-                Some(&json!({"date": today, "place": DIARY_SENTINEL})),
-            )
-            .await,
-    );
-    let entry_id = entry["id"].as_str().expect("entry id");
-    app.store()
-        .system()
-        .execute_unchecked(&format!(
-            "UPDATE blocks SET title = '{DIARY_SENTINEL}', \
-             fields = fields || jsonb_build_object('due', jsonb_build_object('from', '{today}')) \
-             WHERE id = '{entry_id}'"
-        ))
-        .await
-        .expect("inject synthetic due date on diary entry");
+    let (entry_status, _, entry_body) = admin
+        .send(
+            reqwest::Method::POST,
+            &format!("/api/v1/w/{}/diaries/{}/entries", personal_ws.id, diary.id),
+            Some(&json!({"date": today, "place": DIARY_PLACE})),
+        )
+        .await;
+    assert_eq!(entry_status, 201, "{entry_body}");
     admin
 }
 
@@ -252,9 +283,16 @@ async fn verify_initial_feed(api: &Api, admin: &Api) -> String {
         ics_body.contains("BEGIN:VCALENDAR\r\n"),
         "valid RFC 5545 header"
     );
-    assert!(ics_body.contains(CARD_TITLE), "shared card appears in feed");
     assert!(
-        !ics_body.contains(DIARY_SENTINEL),
+        ics_body.contains(SHARED_CARD_TITLE),
+        "shared card appears in feed"
+    );
+    assert!(
+        !ics_body.contains(PERSONAL_CARD_TITLE),
+        "personal-space card leaked into feed: {ics_body}"
+    );
+    assert!(
+        !ics_body.contains(DIARY_PLACE),
         "diary leaked into feed: {ics_body}"
     );
     let (_, _, status_body) = admin

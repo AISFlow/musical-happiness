@@ -5,9 +5,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
 
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { DomainVerificationMethod, OrgVerifiedDomain } from '$lib/state/oidc.ts';
+  import type { OrgVerifiedDomain } from '$lib/state/oidc.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -17,7 +18,7 @@
   interface Props {
     read: () => Promise<OrgVerifiedDomain[]>;
     claim: (domain: string) => Promise<OrgVerifiedDomain>;
-    verify: (domainId: string, method: DomainVerificationMethod) => Promise<OrgVerifiedDomain>;
+    verify: (domainId: string) => Promise<OrgVerifiedDomain>;
     remove: (domainId: string) => Promise<void>;
   }
 
@@ -30,6 +31,9 @@
   let unread = $state(false);
   let problem = $state('');
   let notice = $state('');
+  let removing = $state.raw<OrgVerifiedDomain | undefined>(undefined);
+  let confirmRemove = $state(false);
+  let heading: HTMLElement | null = null;
   let seq = 0;
 
   async function load(): Promise<void> {
@@ -37,7 +41,10 @@
     unread = false;
     try {
       const listed = await read();
-      if (turn === seq) domains = listed;
+      if (turn === seq) {
+        domains = listed;
+        problem = '';
+      }
     } catch (error) {
       if (turn !== seq) return;
       domains = undefined;
@@ -72,13 +79,13 @@
     }
   }
 
-  async function runVerify(domainId: string, method: DomainVerificationMethod): Promise<void> {
+  async function runVerify(domainId: string): Promise<void> {
     if (busy) return;
     busy = true;
     problem = '';
     notice = '';
     try {
-      await verify(domainId, method);
+      await verify(domainId);
       notice = m.org_sso_domain_verified_notice();
       await load();
     } catch (error) {
@@ -111,7 +118,19 @@
   data-testid="sso-domains"
 >
   <div class="grid min-w-0 gap-1">
-    <h3 id="{uid}-heading" class="text-sm font-semibold">{m.org_sso_domains_title()}</h3>
+    <h3
+      id="{uid}-heading"
+      tabindex="-1"
+      class="text-sm font-semibold outline-none"
+      {@attach (node: HTMLElement) => {
+        heading = node;
+        return () => {
+          heading = null;
+        };
+      }}
+    >
+      {m.org_sso_domains_title()}
+    </h3>
     <p class="text-xs text-muted-foreground">{m.org_sso_domains_hint()}</p>
   </div>
 
@@ -212,20 +231,10 @@
                 variant="outline"
                 class="roomy:min-h-touch"
                 disabled={busy}
-                onclick={() => void runVerify(item.id, 'dns_txt')}
+                onclick={() => void runVerify(item.id)}
                 data-testid="sso-domain-verify-dns"
               >
                 {m.org_sso_domain_verify_dns()}
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                class="roomy:min-h-touch"
-                disabled={busy}
-                onclick={() => void runVerify(item.id, 'admin_email')}
-                data-testid="sso-domain-verify-email"
-              >
-                {m.org_sso_domain_verify_email()}
               </Button>
             {/if}
             <Button
@@ -233,7 +242,14 @@
               variant="outline"
               class="roomy:min-h-touch"
               disabled={busy}
-              onclick={() => void runRemove(item.id)}
+              onclick={() => {
+                if (item.verifiedAt !== null) {
+                  removing = item;
+                  confirmRemove = true;
+                } else {
+                  void runRemove(item.id);
+                }
+              }}
               data-testid="sso-domain-delete"
             >
               {m.org_sso_domain_remove()}
@@ -244,3 +260,15 @@
     </ul>
   {/if}
 </section>
+
+<ConfirmDialog
+  bind:open={confirmRemove}
+  title={m.org_sso_domain_remove_title({ domain: removing?.domain ?? '' })}
+  description={m.org_sso_domain_remove_info()}
+  confirmLabel={m.org_sso_domain_remove()}
+  destructive
+  focusAfter={() => heading}
+  onConfirm={() => {
+    if (removing) void runRemove(removing.id);
+  }}
+/>

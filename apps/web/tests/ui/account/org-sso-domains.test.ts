@@ -1,10 +1,10 @@
 /** Verified email-domain management for organization OIDC SSO settings. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import OrgSsoDomains from '$lib/features/organization/OrgSsoDomains.svelte';
 import { BackendError } from '$lib/state/backend.ts';
-import type { DomainVerificationMethod, OrgVerifiedDomain } from '$lib/state/oidc.ts';
+import type { OrgVerifiedDomain } from '$lib/state/oidc.ts';
 
 afterEach(cleanup);
 
@@ -20,7 +20,7 @@ function pendingDomain(domain = 'acme.example'): OrgVerifiedDomain {
 }
 
 describe('OrgSsoDomains', () => {
-  it('claims, displays DNS TXT instructions, verifies, and removes a domain', async () => {
+  it('claims, displays DNS TXT instructions, verifies, and confirms removal of verified domains', async () => {
     let list: OrgVerifiedDomain[] = [];
     const read = vi.fn(() => Promise.resolve([...list]));
     const claim = vi.fn(async (domain: string) => {
@@ -28,7 +28,7 @@ describe('OrgSsoDomains', () => {
       list = [created];
       return created;
     });
-    const verify = vi.fn(async (id: string, _method: DomainVerificationMethod) => {
+    const verify = vi.fn(async (id: string) => {
       const verified = { ...pendingDomain(), id, verifiedAt: 42 };
       list = [verified];
       return verified;
@@ -49,13 +49,50 @@ describe('OrgSsoDomains', () => {
       'fvoci-sso-verify=test-token-1234',
     );
     expect(screen.getByTestId('sso-domain-status')).toHaveTextContent('Pending verification');
+    expect(screen.queryByTestId('sso-domain-verify-email')).toBeNull();
 
     await fireEvent.click(screen.getByTestId('sso-domain-verify-dns'));
-    expect(verify).toHaveBeenCalledExactlyOnceWith('dom-1', 'dns_txt');
+    expect(verify).toHaveBeenCalledExactlyOnceWith('dom-1');
     await waitFor(() => {
       expect(screen.getByTestId('sso-domain-status')).toHaveTextContent('Verified');
     });
     expect(screen.queryByTestId('sso-domain-token')).toBeNull();
+
+    // Removing a verified domain requires confirmation via ConfirmDialog.
+    await fireEvent.click(screen.getByTestId('sso-domain-delete'));
+    expect(remove).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog).toHaveTextContent('Remove acme.example?');
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(remove).toHaveBeenCalledExactlyOnceWith('dom-1');
+    expect(await screen.findByText('No domains claimed yet.')).toBeInTheDocument();
+  });
+
+  it('removes pending claims directly and clears stale load errors on retry', async () => {
+    let list: OrgVerifiedDomain[] = [pendingDomain('pending.example')];
+    const read = vi
+      .fn<() => Promise<OrgVerifiedDomain[]>>()
+      .mockRejectedValueOnce(new BackendError(500, { detail: 'temporary outage' }))
+      .mockImplementation(() => Promise.resolve([...list]));
+    const remove = vi.fn(async (id: string) => {
+      list = list.filter((item) => item.id !== id);
+    });
+
+    render(OrgSsoDomains, {
+      props: {
+        read,
+        claim: () => Promise.reject(new Error('unused')),
+        verify: () => Promise.reject(new Error('unused')),
+        remove,
+      },
+    });
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(screen.getByTestId('sso-domains-problem')).toHaveTextContent(
+      /Could not read or save the SSO settings/,
+    );
+    await fireEvent.click(retry);
+    expect(await screen.findByTestId('sso-domain-item')).toBeInTheDocument();
+    expect(screen.getByTestId('sso-domains-problem')).toHaveTextContent('');
 
     await fireEvent.click(screen.getByTestId('sso-domain-delete'));
     expect(remove).toHaveBeenCalledExactlyOnceWith('dom-1');

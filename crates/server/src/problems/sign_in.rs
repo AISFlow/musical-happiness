@@ -209,10 +209,8 @@ fn describe_domains(reason: Reason) -> Option<&'static str> {
         }
         Reason::DomainVerificationFailed => {
             "Status 409, verifying an SSO email domain (`verifyOrgVerifiedDomain`): ownership \
-             could not be proven. For `dns_txt`, publish the verification token as a DNS TXT \
-             record on `_fvoci-sso.<domain>` (or `<domain>`) and retry. For `admin_email`, the \
-             requesting administrator must have a verified corporate email address on that \
-             exact domain (shared consumer email providers are not eligible)."
+             could not be proven. Publish the verification token as a DNS TXT record on \
+             `_fvoci-sso.<domain>` (or `<domain>`) and retry."
         }
         _ => return None,
     })

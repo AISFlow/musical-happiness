@@ -6,12 +6,7 @@ import type { MemberApiToken, OrgApiTokens } from '../api-tokens.ts';
 import type { OrgAi, OrgAiChange, OrgAiSettings, OrgAiTest } from '../assistant.ts';
 import type { OrgGeo, OrgGeoChange, OrgGeoSettings } from '../trip-types.ts';
 import type { OrgWebhooks } from '../org-webhooks.ts';
-import type {
-  DomainVerificationMethod,
-  OidcProvider,
-  OidcSettings,
-  OrgVerifiedDomain,
-} from '../oidc.ts';
+import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '../oidc.ts';
 import type { OrgUsage } from '../plan-types.ts';
 import type {
   AuditRecord,
@@ -308,11 +303,7 @@ export class MemoryOrganizations implements Organizations {
     return Promise.resolve(created);
   }
 
-  verifyOidcDomain(
-    orgId: string,
-    domainId: string,
-    _method: DomainVerificationMethod,
-  ): Promise<OrgVerifiedDomain> {
+  verifyOidcDomain(orgId: string, domainId: string): Promise<OrgVerifiedDomain> {
     this.#requireOrg(orgId);
     let verified: OrgVerifiedDomain | undefined;
     this.#domains = this.#domains.map((item) => {

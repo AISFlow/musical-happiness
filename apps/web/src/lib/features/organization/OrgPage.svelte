@@ -34,11 +34,7 @@
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
-  import {
-    safeOidcAuthorizationUrl,
-    type DomainVerificationMethod,
-    type OidcSettings,
-  } from '$lib/state/oidc.ts';
+  import { safeOidcAuthorizationUrl, type OidcSettings } from '$lib/state/oidc.ts';
   import type { OrgMember } from '$lib/state/organization.ts';
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
@@ -187,8 +183,7 @@
         domains={{
           read: () => admin.oidcDomains(),
           claim: (domain: string) => admin.claimOidcDomain(domain),
-          verify: (domainId: string, method: DomainVerificationMethod) =>
-            admin.verifyOidcDomain(domainId, method),
+          verify: (domainId: string) => admin.verifyOidcDomain(domainId),
           remove: (domainId: string) => admin.deleteOidcDomain(domainId),
         }}
       />

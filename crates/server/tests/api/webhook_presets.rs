@@ -11,9 +11,9 @@ use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::oidc::org_of;
 use crate::webhook_sink::{Heard, WebhookSink, deliver, with_webhooks};
 
-const SECRET_BOARD: &str = "SECRET-BOARD-TITLE-27C";
-const SECRET_CARD: &str = "SECRET-CARD-TITLE-27C";
-const SECRET_COMMENT: &str = "SECRET-COMMENT-BODY-27C";
+const SECRET_BOARD: &str = "Private Board Title";
+const SECRET_CARD: &str = "Private Card Title";
+const SECRET_COMMENT: &str = "Private Comment Body";
 
 fn verify_hmac(heard: &Heard, secret: &str) -> bool {
     let header = heard

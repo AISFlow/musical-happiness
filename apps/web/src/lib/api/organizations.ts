@@ -152,11 +152,8 @@ export class ServerOrganizations implements Organizations {
     );
   }
 
-  verifyOidcDomain(
-    orgId: string,
-    domainId: string,
-    method: DomainVerificationMethod,
-  ): Promise<OrgVerifiedDomain> {
+  verifyOidcDomain(orgId: string, domainId: string): Promise<OrgVerifiedDomain> {
+    const method: DomainVerificationMethod = 'dns_txt';
     const json: Schemas['VerifyOrgDomainRequest'] = { method };
     return this.#http.request<Schemas['OrgVerifiedDomain']>(
       '/api/v1/org/{orgId}/oidc/domains/{domainId}/verify',

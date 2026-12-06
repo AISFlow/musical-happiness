@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::media::Scene;
 
-const SECRET_TITLE: &str = "Cross-org secret card title 27C";
+const SECRET_TITLE: &str = "Cross-org secret card title";
 
 fn with_webhooks(config: &mut Configuration) {
     use base64::Engine as _;

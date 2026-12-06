@@ -7,12 +7,7 @@
   import { onMount, tick } from 'svelte';
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type {
-    DomainVerificationMethod,
-    OidcProvider,
-    OidcSettings,
-    OrgVerifiedDomain,
-  } from '$lib/state/oidc.ts';
+  import type { OidcProvider, OidcSettings, OrgVerifiedDomain } from '$lib/state/oidc.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
@@ -29,7 +24,7 @@
   interface DomainsApi {
     read: () => Promise<OrgVerifiedDomain[]>;
     claim: (domain: string) => Promise<OrgVerifiedDomain>;
-    verify: (domainId: string, method: DomainVerificationMethod) => Promise<OrgVerifiedDomain>;
+    verify: (domainId: string) => Promise<OrgVerifiedDomain>;
     remove: (domainId: string) => Promise<void>;
   }
 

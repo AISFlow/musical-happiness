@@ -6,7 +6,7 @@
 //! `(domain) WHERE verified_at IS NOT NULL` guarantees across all organizations that at
 //! most one organization holds a verified claim on a domain at any time.
 
-use fvoci_model::{ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain, is_id, txt_record_name};
+use fvoci_model::{EmailDomain, ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain, is_id};
 
 use crate::Store;
 use crate::db::{FromRow, Id, OptId, Row, Scope, Time};
@@ -46,8 +46,12 @@ pub enum DomainVerifyResult {
 
 impl FromRow for OrgVerifiedDomain {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let domain = row.text(1)?;
-        let txt_record_name = txt_record_name(&domain);
+        let raw_domain = row.text(1)?;
+        let domain = EmailDomain::parse(&raw_domain).map_err(|error| StoreError::Corrupt {
+            column: "domain",
+            reason: error.to_string(),
+        })?;
+        let txt_record_name = domain.txt_record_name();
         Ok(Self {
             id: row.id(0)?,
             domain,
@@ -103,7 +107,7 @@ impl Store {
     pub async fn claim_org_domain(
         &self,
         id: &str,
-        domain: &str,
+        domain: &EmailDomain,
         verification_token: &str,
         actor_id: &str,
     ) -> Result<DomainClaimResult, StoreError> {
@@ -129,7 +133,7 @@ impl Store {
                      created_by, created_at) SELECT ",
                 );
                 sql.bind(Id(id))
-                    .push_bind(", o.id, ", domain)
+                    .push_bind(", o.id, ", domain.as_str())
                     .push_bind(", ", verification_token)
                     .push_bind(", ", OptId(actor_id))
                     .push_bind(", ", Time(now))

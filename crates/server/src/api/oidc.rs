@@ -8,11 +8,13 @@
 //! starts a sign-in gets a cookie of its own for it, and only the browser with that
 //! cookie finishes it.
 
+mod cookies;
+
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, Query, State};
-use axum::http::header::{LOCATION, SET_COOKIE};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::HeaderMap;
+use axum::http::header::SET_COOKIE;
+use axum::response::Response;
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -21,6 +23,11 @@ use fvoci_model::{
     LoginOptions, OidcStart, OidcStartRequest, Problem, RefusalReason, Refusals, shown_name,
 };
 
+use self::cookies::{
+    app_root, flow_cookie, flow_cookie_name, held_page, org_page, see_other, to_login_page,
+    with_flow_cookie_cleared,
+};
+pub(super) use self::cookies::{browser_cookie, held_cookie_name};
 use super::auth::{address_of, user_agent};
 use super::contract::params::{
     AcceptLanguage, CallbackOrg, LoginEmail, LoginOrg, OidcCode, OidcError, OidcIssuer, OidcState,
@@ -31,9 +38,9 @@ use super::query::QueryParams;
 use super::{ApiResult, accept_language, decode_json, json_object, json_response};
 use crate::app::{
     App, BackTo, Callback, FinishedLogin, HELD_SIGN_IN_LIFETIME_MILLIS, LOGIN_FLOW_LIFETIME_MILLIS,
-    LoginFailure, StartedLogin,
+    StartedLogin,
 };
-use crate::auth::token::{Credential, Https};
+use crate::auth::token::Credential;
 use crate::client_address::ClientAddress;
 use crate::error::AppError;
 use crate::http_credentials::{self, cookie_value};
@@ -60,17 +67,6 @@ struct OidcCallbackQuery {
     iss: Option<String>,
 }
 
-/// The cookie that ties a sign-in to the browser that started it, where the server is
-/// reached over HTTPS: the `__Host-` prefix keeps other hosts of the domain from
-/// planting one.
-const FLOW_COOKIE_SECURE: &str = "__Host-fvoci_oidc";
-/// The same cookie where the server is reached over plain HTTP.
-const FLOW_COOKIE_PLAIN: &str = "fvoci_oidc";
-/// The cookie of the sign-in held for a browser (`oidc_held.rs`), over HTTPS.
-const HELD_COOKIE_SECURE: &str = "__Host-fvoci_oidc_held";
-/// The same cookie where the server is reached over plain HTTP.
-const HELD_COOKIE_PLAIN: &str = "fvoci_oidc_held";
-
 /// The routes anyone may call: they come before there is a session.
 pub(super) fn unauthenticated_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -82,11 +78,20 @@ pub(super) fn unauthenticated_routes() -> OpenApiRouter<App> {
 
 /// What the login page shows
 ///
-/// The organization the login page is for (`org`, or by verified SSO email domain via `email`,
-/// or the sole organization of a single-org server), and whether people sign in through its
-/// provider. Unknown identifiers and unverified domains answer with `organization: null`.
-/// `registrationOpen` says whether `register` works without an invitation, and
-/// `emailVerification` says whether registration waits for email confirmation.
+/// The organization the login page is for, and whether people sign in through its
+/// provider: the one `org` names, or without `org` the organization that holds a
+/// verified SSO claim on `email`'s domain with an enabled provider, or without either
+/// the only organization of a server that holds one. Its identifier, its name and
+/// whether it has a provider that is on, and nothing else. An identifier that names no
+/// organization in use, an email whose domain has no verified SSO claim or enabled
+/// provider, and a server that takes in several organizations when neither is named all
+/// answer as none (`organization` is `null`).
+///
+/// `registrationOpen` says whether `register` takes somebody without an invitation:
+/// always on a server where everybody starts an organization of their own, and until
+/// the first user registered on a server that holds one organization.
+/// `emailVerification` says whether a registration waits for the link mailed to its
+/// address (`completeEmailVerification`) before there is an account.
 #[utoipa::path(
     get,
     path = "/login-options",
@@ -362,28 +367,6 @@ async fn handle_callback(
     Ok(with_flow_cookie_cleared(&app, response))
 }
 
-/// `response` with the cookie of the sign-in cleared: the sign-in is over, whatever
-/// came of it.
-fn with_flow_cookie_cleared(app: &App, mut response: Response) -> Response {
-    response
-        .headers_mut()
-        .append(SET_COOKIE, flow_cookie(app, "", 0));
-    response
-}
-
-/// The login page of the organization `org_id`, where it is an identifier, as it asks
-/// whoever a sign-in is held for whether they had an account.
-fn held_page(app: &App, org_id: Option<&str>) -> String {
-    let mut location = format!("{}login?", app_root(app));
-    if let Some(org_id) = org_id.filter(|org_id| fvoci_model::is_id(org_id)) {
-        location.push_str("org=");
-        location.push_str(org_id);
-        location.push('&');
-    }
-    location.push_str("oidc_held=1");
-    location
-}
-
 /// The password of a request to start a sign-in that links; `None` for a body that is
 /// left out or has no members, which starts a sign-in.
 ///
@@ -415,90 +398,4 @@ fn link_password(body: &Bytes) -> Result<Option<String>, AppError> {
     }
     refused.into_result()?;
     Ok(password)
-}
-
-/// A redirect to `location`, which the server made: always a valid header value.
-fn see_other(location: &str) -> Response {
-    let mut response = StatusCode::SEE_OTHER.into_response();
-    if let Ok(value) = HeaderValue::from_str(location) {
-        response.headers_mut().insert(LOCATION, value);
-    } else {
-        tracing::error!("a redirect to an address that is no header value");
-        *response.status_mut() = StatusCode::INTERNAL_SERVER_ERROR;
-    }
-    response
-}
-
-/// The address of the web app, from the server's own address.
-fn app_root(app: &App) -> String {
-    app.settings().server_url().at("/")
-}
-
-/// The page of the organization `org_id` in the web app, where it is an identifier.
-fn org_page(app: &App, org_id: &str) -> String {
-    if fvoci_model::is_id(org_id) {
-        format!("{}org/{org_id}", app_root(app))
-    } else {
-        app_root(app)
-    }
-}
-
-/// A redirect to the login page of the organization `org_id`, if one is known, with the
-/// name of what went wrong.
-fn to_login_page(app: &App, org_id: Option<&str>, failure: LoginFailure) -> Response {
-    let mut location = format!("{}login?", app_root(app));
-    // The identifier goes back only if it is one: nothing of the request is repeated.
-    if let Some(org_id) = org_id.filter(|org_id| fvoci_model::is_id(org_id)) {
-        location.push_str("org=");
-        location.push_str(org_id);
-        location.push('&');
-    }
-    location.push_str("oidc_error=");
-    location.push_str(&failure.name());
-    see_other(&location)
-}
-
-fn flow_cookie_name(app: &App) -> &'static str {
-    if app.authenticator().origins().https() == Https::Yes {
-        FLOW_COOKIE_SECURE
-    } else {
-        FLOW_COOKIE_PLAIN
-    }
-}
-
-/// The name of the cookie of the sign-in held for a browser, as [`flow_cookie_name`]
-/// names the one of a sign-in under way.
-pub(super) fn held_cookie_name(app: &App) -> &'static str {
-    if app.authenticator().origins().https() == Https::Yes {
-        HELD_COOKIE_SECURE
-    } else {
-        HELD_COOKIE_PLAIN
-    }
-}
-
-/// The cookie of a sign-in.
-fn flow_cookie(app: &App, secret: &str, max_age_seconds: i64) -> HeaderValue {
-    browser_cookie(app, flow_cookie_name(app), secret, max_age_seconds)
-}
-
-/// A cookie that ties a sign-in, or a registration that waits, to this browser: not
-/// readable by scripts, sent along with the browser's return from the provider (a
-/// top-level navigation, which `SameSite=Lax` lets through), for the whole host as the
-/// `__Host-` prefix wants.
-pub(super) fn browser_cookie(
-    app: &App,
-    name: &str,
-    secret: &str,
-    max_age_seconds: i64,
-) -> HeaderValue {
-    let secure = if app.authenticator().origins().https() == Https::Yes {
-        "; Secure"
-    } else {
-        ""
-    };
-    let cookie = format!(
-        "{name}={secret}; Max-Age={max_age_seconds}; Path=/; HttpOnly; SameSite=Lax{secure}"
-    );
-    // A secret is base64url text and the rest is fixed: always a valid header value.
-    HeaderValue::from_str(&cookie).unwrap_or_else(|_| HeaderValue::from_static(""))
 }

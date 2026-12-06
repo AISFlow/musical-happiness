@@ -50,7 +50,7 @@ export interface OidcSettings {
   ssoRequired: boolean;
 }
 
-export type DomainVerificationMethod = 'dns_txt' | 'admin_email';
+export type DomainVerificationMethod = 'dns_txt';
 
 export interface OrgVerifiedDomain {
   id: string;

@@ -1,7 +1,9 @@
 //! Store tests for verified email-domain claims (`org_verified_domains`) and webhook
 //! payload format persistence (`webhook_endpoints.payload_format`).
 
-use fvoci_model::{DNS_TXT_TOKEN_PREFIX, OrgRole, WebhookEventType, WebhookPayloadFormat, new_id};
+use fvoci_model::{
+    DNS_TXT_TOKEN_PREFIX, EmailDomain, OrgRole, WebhookEventType, WebhookPayloadFormat, new_id,
+};
 use fvoci_store::{
     ClaimLimits, DomainClaimResult, DomainVerifyResult, EndpointChange, EndpointMade,
     NewEndpointRow, Store, StoredProvider,
@@ -12,7 +14,7 @@ use crate::common;
 /// Claims and verifies a distinct test domain for `store`'s organization (used by
 /// `tenancy_tables::something_in_every_table`).
 pub(crate) async fn seed_domain(store: &Store, user_id: &str, username: &str) {
-    let domain = format!("{username}.example.test");
+    let domain = EmailDomain::parse(&format!("{username}.example.test")).expect("valid domain");
     let token = format!("{DNS_TXT_TOKEN_PREFIX}seed-{username}-1234567890");
     let id = new_id();
     let claimed = store
@@ -70,6 +72,17 @@ async fn enable_alpha_oidc(alpha_store: &Store, alpha_id: &str) {
         .expect("provider");
 }
 
+async fn claim_domain(store: &Store, id: &str, domain: &EmailDomain, token: &str, admin: &str) {
+    let claimed = store
+        .claim_org_domain(id, domain, token, admin)
+        .await
+        .expect("claim domain");
+    assert!(
+        matches!(claimed, DomainClaimResult::Claimed(_)),
+        "{claimed:?}"
+    );
+}
+
 #[tokio::test]
 async fn verified_domain_is_unique_across_organizations_and_resolves_only_when_verified() {
     let test = common::setup().await;
@@ -82,34 +95,27 @@ async fn verified_domain_is_unique_across_organizations_and_resolves_only_when_v
     make_org_admin(&beta_store, &beta_id, &beta_admin).await;
     enable_alpha_oidc(&alpha_store, &alpha_id).await;
 
+    let acme = EmailDomain::parse("acme.example").expect("valid domain");
     let alpha_claim = new_id();
     let beta_claim = new_id();
-    assert!(matches!(
-        alpha_store
-            .claim_org_domain(
-                &alpha_claim,
-                "acme.example",
-                "fvoci-sso-verify=aaaaaaaaaaaaaaaa",
-                &alpha_admin
-            )
-            .await
-            .expect("claim alpha"),
-        DomainClaimResult::Claimed(_)
-    ));
-    assert!(matches!(
-        beta_store
-            .claim_org_domain(
-                &beta_claim,
-                "acme.example",
-                "fvoci-sso-verify=bbbbbbbbbbbbbbbb",
-                &beta_admin
-            )
-            .await
-            .expect("claim beta"),
-        DomainClaimResult::Claimed(_)
-    ));
+    claim_domain(
+        &alpha_store,
+        &alpha_claim,
+        &acme,
+        "fvoci-sso-verify=aaaaaaaaaaaaaaaa",
+        &alpha_admin,
+    )
+    .await;
+    claim_domain(
+        &beta_store,
+        &beta_claim,
+        &acme,
+        "fvoci-sso-verify=bbbbbbbbbbbbbbbb",
+        &beta_admin,
+    )
+    .await;
     assert_eq!(
-        test.login_organization_by_domain("acme.example")
+        test.login_organization_by_domain(&acme)
             .await
             .expect("unverified lookup"),
         None
@@ -123,7 +129,7 @@ async fn verified_domain_is_unique_across_organizations_and_resolves_only_when_v
         DomainVerifyResult::Verified(_)
     ));
     let resolved = test
-        .login_organization_by_domain("acme.example")
+        .login_organization_by_domain(&acme)
         .await
         .expect("verified lookup")
         .expect("org alpha");
@@ -140,7 +146,7 @@ async fn verified_domain_is_unique_across_organizations_and_resolves_only_when_v
         DomainVerifyResult::ClaimedByAnotherOrg
     );
     assert_eq!(
-        test.verified_domain_owner("acme.example")
+        test.verified_domain_owner(&acme)
             .await
             .expect("owner")
             .as_deref(),
@@ -173,6 +179,57 @@ async fn verified_domain_is_unique_across_organizations_and_resolves_only_when_v
             .expect("verify beta after release"),
         DomainVerifyResult::Verified(_)
     ));
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn operator_release_removes_verified_domain_and_ignores_other_orgs() {
+    let test = common::setup().await;
+    let alpha_id = test.org_id.clone();
+    let (beta_id, _) = common::organization(&test.store, "Org Beta").await;
+    let beta_store = test.store.for_org(&beta_id).expect("org beta");
+    let beta_admin = common::user(&test, "rel_admin_b").await;
+    make_org_admin(&beta_store, &beta_id, &beta_admin).await;
+
+    let domain = EmailDomain::parse("release.example").expect("valid domain");
+    let claim_id = new_id();
+    assert!(matches!(
+        beta_store
+            .claim_org_domain(
+                &claim_id,
+                &domain,
+                "fvoci-sso-verify=cccccccccccccccc",
+                &beta_admin
+            )
+            .await
+            .expect("claim beta"),
+        DomainClaimResult::Claimed(_)
+    ));
+    assert!(matches!(
+        beta_store
+            .mark_org_domain_verified(&claim_id, &beta_admin)
+            .await
+            .expect("verify beta"),
+        DomainVerifyResult::Verified(_)
+    ));
+    assert_eq!(
+        test.release_org_verified_domain_as_operator(&alpha_id, &claim_id, None)
+            .await
+            .expect("wrong org release"),
+        None
+    );
+    assert_eq!(
+        test.release_org_verified_domain_as_operator(&beta_id, &claim_id, None)
+            .await
+            .expect("operator release beta"),
+        Some("release.example".to_owned())
+    );
+    assert_eq!(
+        test.verified_domain_owner(&domain)
+            .await
+            .expect("owner cleared"),
+        None
+    );
     test.teardown().await;
 }
 

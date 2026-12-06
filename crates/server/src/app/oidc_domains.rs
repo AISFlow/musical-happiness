@@ -2,12 +2,11 @@
 //!
 //! Administrators of an organization whose plan allows `can_require_sso` may claim
 //! corporate email domains and prove ownership via a DNS TXT record on
-//! `_fvoci-sso.<domain>` or via their own verified email address on that domain.
+//! `_fvoci-sso.<domain>`.
 
 use fvoci_model::{
-    Capability, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, LoginOptions, LoginOrganization,
-    NewOrgVerifiedDomain, OrgVerifiedDomain, email_domain, is_id, is_shared_email_provider, new_id,
-    normalize_domain,
+    Capability, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, EmailDomain, LoginOptions,
+    LoginOrganization, NewOrgVerifiedDomain, OrgVerifiedDomain, email_domain, is_id, new_id,
 };
 use fvoci_store::{DomainClaimResult, DomainVerifyResult};
 
@@ -105,8 +104,7 @@ impl App {
         if claim.verified_at.is_some() {
             return Ok(claim);
         }
-        self.prove_domain_ownership(org_id, actor_id, &claim, method)
-            .await?;
+        self.prove_domain_ownership(org_id, &claim, method).await?;
         match self
             .store()
             .mark_org_domain_verified(domain_id, actor_id)
@@ -158,6 +156,36 @@ impl App {
         Ok(())
     }
 
+    /// Releases (deletes) an organization's claimed or verified SSO email domain on
+    /// behalf of the platform operator so another organization with DNS control can
+    /// claim and verify it. `operator_audit`, if given, is committed atomically in the
+    /// same transaction as the deletion.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if no matching domain claim belongs to `org_id`, and the store's error.
+    pub async fn release_org_verified_domain_as_operator(
+        &self,
+        org_id: &str,
+        domain_id: &str,
+        operator_audit: Option<&fvoci_store::NewOperatorAudit<'_>>,
+    ) -> Result<(), AppError> {
+        let Some(domain) = self
+            .store()
+            .release_org_verified_domain_as_operator(org_id, domain_id, operator_audit)
+            .await?
+        else {
+            return Err(AppError::not_found("verified domain"));
+        };
+        tracing::info!(
+            org_id,
+            domain_id,
+            %domain,
+            "an operator released an organization's SSO email domain"
+        );
+        Ok(())
+    }
+
     /// What the login page shows: `org_id`, or verified SSO domain discovery via `email`,
     /// or the sole organization of a single-org server, plus registration flags.
     ///
@@ -199,7 +227,7 @@ impl App {
         email_or_domain: &str,
     ) -> Result<Option<LoginOrganization>, AppError> {
         let Some(domain) =
-            email_domain(email_or_domain).or_else(|| normalize_domain(email_or_domain))
+            email_domain(email_or_domain).or_else(|| EmailDomain::parse(email_or_domain).ok())
         else {
             return Ok(None);
         };
@@ -209,29 +237,10 @@ impl App {
     async fn prove_domain_ownership(
         &self,
         org_id: &str,
-        actor_id: &str,
         claim: &OrgVerifiedDomain,
         method: DomainVerificationMethod,
     ) -> Result<(), AppError> {
         match method {
-            DomainVerificationMethod::AdminEmail => {
-                if is_shared_email_provider(&claim.domain) {
-                    return Err(AppError::conflict(
-                        "shared consumer email domains cannot be verified via admin email",
-                    )
-                    .with_reason(Reason::DomainVerificationFailed));
-                }
-                let user = self.store().get_user_by_id(actor_id).await?;
-                let matches_domain = user.email_verified_at.is_some()
-                    && email_domain(&user.email).as_deref() == Some(claim.domain.as_str());
-                if !matches_domain {
-                    return Err(AppError::conflict(
-                        "your account must have a verified email address on this domain",
-                    )
-                    .with_reason(Reason::DomainVerificationFailed));
-                }
-                Ok(())
-            }
             DomainVerificationMethod::DnsTxt => {
                 match self
                     .dns_txt()

@@ -620,11 +620,20 @@ export interface paths {
         };
         /**
          * What the login page shows
-         * @description The organization the login page is for (`org`, or by verified SSO email domain via `email`,
-         *     or the sole organization of a single-org server), and whether people sign in through its
-         *     provider. Unknown identifiers and unverified domains answer with `organization: null`.
-         *     `registrationOpen` says whether `register` works without an invitation, and
-         *     `emailVerification` says whether registration waits for email confirmation.
+         * @description The organization the login page is for, and whether people sign in through its
+         *     provider: the one `org` names, or without `org` the organization that holds a
+         *     verified SSO claim on `email`'s domain with an enabled provider, or without either
+         *     the only organization of a server that holds one. Its identifier, its name and
+         *     whether it has a provider that is on, and nothing else. An identifier that names no
+         *     organization in use, an email whose domain has no verified SSO claim or enabled
+         *     provider, and a server that takes in several organizations when neither is named all
+         *     answer as none (`organization` is `null`).
+         *
+         *     `registrationOpen` says whether `register` takes somebody without an invitation:
+         *     always on a server where everybody starts an organization of their own, and until
+         *     the first user registered on a server that holds one organization.
+         *     `emailVerification` says whether a registration waits for the link mailed to its
+         *     address (`completeEmailVerification`) before there is an account.
          */
         get: operations["getLoginOptions"];
         put?: never;
@@ -1820,12 +1829,10 @@ export interface paths {
         put?: never;
         /**
          * Verify ownership of a claimed SSO email domain
-         * @description Proves ownership either by checking DNS TXT records on `_fvoci-sso.<domain>` (or
-         *     `<domain>`) for `verificationToken` (`dns_txt`), or by confirming the requesting
-         *     administrator holds a verified corporate email address on that exact domain
-         *     (`admin_email`). Requires `can_require_sso` (403 `plan_limit` otherwise). Returns
-         *     409 `domain_verification_failed` if proof fails, or 409 `domain_claimed` if another
-         *     organization verified the domain first.
+         * @description Proves ownership by checking DNS TXT records on `_fvoci-sso.<domain>` (or
+         *     `<domain>`) for `verificationToken` (`dns_txt`). Requires `can_require_sso` (403
+         *     `plan_limit` otherwise). Returns 409 `domain_verification_failed` if proof fails,
+         *     or 409 `domain_claimed` if another organization verified the domain first.
          */
         post: operations["verifyOrgVerifiedDomain"];
         delete?: never;
@@ -12134,7 +12141,7 @@ export interface components {
          * @description How an administrator proves control over a claimed email domain.
          * @enum {string}
          */
-        DomainVerificationMethod: "dns_txt" | "admin_email";
+        DomainVerificationMethod: "dns_txt";
         /** @description Rule on a board defining when one of its cards counts as completed (`done`). */
         DoneWhen: {
             /**
@@ -18423,7 +18430,7 @@ export interface components {
         };
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {
-            /** @description Verification proof method (`dns_txt` by default, or `admin_email`). */
+            /** @description Verification proof method (`dns_txt`). */
             method?: components["schemas"]["DomainVerificationMethod"];
         };
         /**
