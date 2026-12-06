@@ -11,6 +11,7 @@ use super::content::Content;
 use super::{Letter, Mailer, Written};
 use crate::app::App;
 use crate::app::language::Language;
+use crate::auth::now_millis;
 use crate::error::AppError;
 
 /// The payload the store queues the message with (`entitlements::alert`).
@@ -24,8 +25,8 @@ struct FormQuotaMail {
 }
 
 impl App {
-    /// Writes the notice `mail`: withdrawn once its recipient is no longer an
-    /// administrator of the organization, or has another address.
+    /// Writes the notice `mail`: withdrawn once its month is over, or its recipient is
+    /// no longer an administrator in use of the organization, or has another address.
     pub(super) async fn write_form_quota(&self, mail: &ClaimedMail) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<FormQuotaMail>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -33,6 +34,9 @@ impl App {
         let Some(user_id) = mail.user_id.as_deref() else {
             return Ok(Written::Unreadable);
         };
+        if PeriodYm::of_millis(now_millis()).ok() != Some(fields.period) {
+            return Ok(Written::Withdrawn);
+        }
         if !self
             .store()
             .administers_at(user_id, &mail.recipient)

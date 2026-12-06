@@ -4395,8 +4395,90 @@
             "type": "boolean"
           },
           "overrides": {
-            "$ref": "#/components/schemas/EntitlementOverrides",
-            "description": "The overrides, all of them: one left out is taken away."
+            "allOf": [
+              {
+                "additionalProperties": false,
+                "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
+                "properties": {
+                  "canRequireSso": {
+                    "description": "Whether it may take only sessions made through its provider.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "formSubmissionsPerMonth": {
+                    "description": "Cards its forms take in a calendar month (UTC).",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "maxApiTokensPerMember": {
+                    "description": "Personal API tokens one member has that reach its workspaces.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "maxFileBytes": {
+                    "description": "Bytes of one file.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "maxMembers": {
+                    "description": "Members of the organization.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "maxOrgWebhooks": {
+                    "description": "Webhooks of the organization.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "maxStorageBytes": {
+                    "description": "Bytes of files stored across the organization.",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "workspaceMailPerMonth": {
+                    "description": "Messages of its workspaces' mail in a calendar month (UTC).",
+                    "format": "int64",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "type": "object"
+              },
+              {
+                "additionalProperties": true,
+                "description": "The overrides, all of them: one left out is taken away. Written in place\n(`inline`), where each may be left out; an answer's `EntitlementOverrides` has\nevery one.",
+                "type": "object"
+              }
+            ]
           },
           "reason": {
             "description": "Why, recorded in `operator_audit_log` (1-500 chars).",

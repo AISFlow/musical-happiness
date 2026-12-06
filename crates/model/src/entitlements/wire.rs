@@ -138,7 +138,10 @@ pub struct EntitlementGrantRequest {
     /// Whether the organization is on TEAM as an early adopter of the alpha: TEAM is
     /// set with it, and no other tier may be.
     pub alpha_early_adopter: bool,
-    /// The overrides, all of them: one left out is taken away.
+    /// The overrides, all of them: one left out is taken away. Written in place
+    /// (`inline`), where each may be left out; an answer's `EntitlementOverrides` has
+    /// every one.
+    #[schema(inline)]
     pub overrides: EntitlementOverrides,
     /// Why, recorded in `operator_audit_log` (1-500 chars).
     pub reason: String,

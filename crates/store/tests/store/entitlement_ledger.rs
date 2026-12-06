@@ -79,6 +79,7 @@ async fn submit(
             at: AT,
             rolls: std::iter::repeat(0),
             most_notifications: 200,
+            mail: true,
         })
         .await
 }
@@ -123,6 +124,72 @@ async fn a_form_takes_the_cap_and_a_tenth_more_and_its_admins_are_told_once() {
         .await
         .expect("with the plans off a form takes what it is sent");
     assert_eq!(count(&test, "form_submissions", AT).await, ["12"]);
+
+    test.teardown().await;
+}
+
+/// The cap is told to the administrators in use: one whose processing is suspended
+/// (PIPA Art. 37) is told nothing, not even as the message is written, and one with no
+/// address of their own (an account a provider made) is told in the app alone. The
+/// card that takes the cap is taken whoever administers the organization.
+#[tokio::test]
+async fn the_cap_is_told_to_the_admins_in_use_and_mailed_where_they_have_an_address() {
+    let test = on_at("form_submissions", 10, 9, AT).await;
+    let admin = common::user(&test, "admin").await;
+    let unaddressed = common::user(&test, "unaddressed").await;
+    let suspended = common::user(&test, "suspended").await;
+    let org_id = &test.org_id;
+    for statement in [
+        format!(
+            "UPDATE organization_members SET role = 'admin' WHERE org_id = '{org_id}' \
+             AND user_id IN ('{admin}', '{unaddressed}', '{suspended}')"
+        ),
+        format!("UPDATE users SET email = '' WHERE id = '{unaddressed}'"),
+        format!(
+            "UPDATE users SET processing_suspended_at = now(), \
+             processing_suspended_reason = 'asked' WHERE id = '{suspended}'"
+        ),
+    ] {
+        test.system()
+            .execute_unchecked(&statement)
+            .await
+            .expect("the administrators are set");
+    }
+    let form = a_form(&test, &admin).await;
+
+    let tenth = submit(&test, &form)
+        .await
+        .expect("the card that takes the cap is taken");
+    assert!(tenth.alerted, "the cap is reached");
+    let told = test
+        .system()
+        .texts_unchecked(
+            "SELECT u.username || ' ' || n.kind FROM notifications AS n \
+             JOIN users AS u ON u.id = n.recipient_id \
+             UNION ALL SELECT u.username || ' mail ' || m.kind FROM mail_outbox AS m \
+             JOIN users AS u ON u.id = m.user_id ORDER BY 1",
+        )
+        .await
+        .expect("read");
+    assert_eq!(
+        told,
+        [
+            "admin form_quota_reached",
+            "admin mail form_quota",
+            "unaddressed form_quota_reached"
+        ]
+    );
+    let org = test.for_org(org_id).expect("the organization");
+    for (user, email, administers) in [
+        (&admin, "admin@example.com", true),
+        (&suspended, "suspended@example.com", false),
+    ] {
+        assert_eq!(
+            org.administers_at(user, email).await.expect("read"),
+            administers,
+            "{email}"
+        );
+    }
 
     test.teardown().await;
 }
@@ -248,6 +315,7 @@ async fn consent_is_no_way_around_the_cap() {
             at: AT,
             rolls: std::iter::repeat(0),
             most_notifications: 200,
+            mail: true,
         })
         .await;
     assert!(over_quota(&refused), "{refused:?}");

@@ -17,6 +17,7 @@ use crate::common::{
 };
 use crate::fake_smtp::FakeSmtp;
 use crate::oidc::org_of;
+use crate::websocket::{Event, Socket};
 
 /// Bounds the organizations by their plans.
 pub(crate) fn on(config: &mut fvoci_server::config::Configuration) {
@@ -269,17 +270,9 @@ pub(crate) async fn personal_org(client: &Client) -> String {
         .org_id
 }
 
-/// A form takes its month's cards and a tenth more, then answers 429 `form_quota`,
-/// which says nothing of the plan to whoever sends it.
-#[tokio::test]
-async fn a_form_past_its_month_answers_429_and_names_no_plan() {
-    let ts = Setup::local_mode()
-        .configure(on)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    set_plan(&ts, "form_submissions_per_month", "1").await;
+/// A form of a board of the test's workspace that takes cards: the address a card is
+/// sent to, and a card.
+async fn intake_form(ts: &TestServer) -> (String, Value) {
     let board: fvoci_model::Container = ts
         .client
         .post(
@@ -305,6 +298,33 @@ async fn a_form_past_its_month_answers_429_and_names_no_plan() {
         .created_json();
     let address = format!("/forms/{}/submit", form["token"].as_str().expect("a token"));
     let card = json!({"title": "An idea", "note": "", "values": {"kind": "idea"}});
+    (address, card)
+}
+
+/// Whether `socket` hears `notificationsChanged` within five seconds, other messages
+/// and pings passed over.
+async fn hears_notifications(socket: &mut Socket) -> bool {
+    loop {
+        match socket.next(Duration::from_secs(5)).await {
+            Event::Json(message) if message["type"] == "notificationsChanged" => return true,
+            Event::Json(_) | Event::Ping => {}
+            Event::Closed | Event::Nothing => return false,
+        }
+    }
+}
+
+/// A form takes its month's cards and a tenth more, then answers 429 `form_quota`,
+/// which says nothing of the plan to whoever sends it.
+#[tokio::test]
+async fn a_form_past_its_month_answers_429_and_names_no_plan() {
+    let ts = Setup::local_mode()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "form_submissions_per_month", "1").await;
+    let (address, card) = intake_form(&ts).await;
 
     ts.anonymous().post(&address, &card).await.check_ok();
     let refused = ts.anonymous().post(&address, &card).await;
@@ -317,6 +337,152 @@ async fn a_form_past_its_month_answers_429_and_names_no_plan() {
     }
 
     ts.teardown().await;
+}
+
+/// The administrators hear at once that their notifications changed as a form takes
+/// the cap, and a server that sends no mail queues none for them: the message would
+/// wait unsent and unpruned, and be sent in another month once mail is on.
+#[tokio::test]
+async fn the_cap_is_told_live_and_queues_no_mail_on_a_server_without_mail() {
+    let ts = Setup::local_mode()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "form_submissions_per_month", "1").await;
+    let (address, card) = intake_form(&ts).await;
+    let mut socket = Socket::connect_as(&ts.client).await;
+
+    ts.anonymous().post(&address, &card).await.check_ok();
+    let mut wrong = Vec::new();
+    if !hears_notifications(&mut socket).await {
+        wrong.push("the administrator heard nothing of their notifications".to_owned());
+    }
+    let queued = ts
+        .app
+        .store()
+        .texts_unchecked("SELECT kind FROM mail_outbox")
+        .await
+        .expect("the outbox is read");
+    if !queued.is_empty() {
+        wrong.push(format!("queued without mail: {queued:?}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+
+    ts.teardown().await;
+}
+
+/// A notice of a month that is over is withdrawn as its turn comes, not sent: a
+/// message that waited past its month (mail was off, or the way closed) tells nothing
+/// true any more.
+#[tokio::test]
+async fn a_notice_of_a_month_that_is_over_is_withdrawn_not_sent() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::native()
+        .smtp(smtp.settings())
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, me) = (org_of(&ts).await, ts.client.me().await);
+    let (id, payload) = (
+        fvoci_model::new_id(),
+        fvoci_store::MailPayload::new(json!({"period": "2000-01", "language": ""}).to_string()),
+    );
+    ts.app
+        .store()
+        .for_org(&org_id)
+        .expect("the organization")
+        .queue_mail(&[fvoci_store::NewMail {
+            id: &id,
+            kind: fvoci_model::MailKind::FormQuota,
+            recipient: "user1@sample.com",
+            user_id: Some(&me.id),
+            org_id: Some(&org_id),
+            payload: &payload,
+            now: fvoci_server::auth::now_millis(),
+        }])
+        .await
+        .expect("queued");
+    // A message a request queues wakes the drain, which takes up the notice too.
+    ts.anonymous()
+        .post(
+            "/password-reset/request",
+            &json!({"email": "user2@sample.com"}),
+        )
+        .await
+        .check_no_content();
+
+    let ended = || async {
+        ts.app
+            .store()
+            .texts_unchecked(&format!(
+                "SELECT coalesce(outcome, 'waits') FROM mail_outbox WHERE id = '{id}'"
+            ))
+            .await
+            .expect("the outbox is read")
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while ended().await == ["waits"] && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(ended().await, ["withdrawn"]);
+    let sent = smtp.messages().await;
+    assert!(
+        sent.iter()
+            .all(|message| message.recipient != "user1@sample.com"),
+        "nothing was sent to the administrator"
+    );
+
+    ts.teardown().await;
+}
+
+/// A plan of no bytes a file is a limit too: a file of one byte is refused, sent whole
+/// or opened in parts.
+#[tokio::test]
+async fn a_plan_of_no_bytes_a_file_refuses_one_byte() {
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    set_plan(&ts, "max_file_bytes", "0").await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+
+    check_plan_limit(&upload(&ts.client, &board.id, 1).await, "max_file_bytes");
+    check_plan_limit(
+        &open_upload(&ts.client, &board.id, 1).await,
+        "max_file_bytes",
+    );
+
+    ts.teardown().await;
+}
+
+/// The contract lets a grant leave out any override, as the server takes it: a client
+/// typed by the contract sends only those it sets.
+#[test]
+fn the_contract_lets_a_grant_leave_out_any_override() {
+    let contract: Value =
+        serde_json::from_str(include_str!("../../../../contracts/openapi.json")).expect("JSON");
+    let schemas = &contract["components"]["schemas"];
+    let mut overrides = &schemas["EntitlementGrantRequest"]["properties"]["overrides"];
+    if let Some(first) = overrides["allOf"].get(0) {
+        overrides = first;
+    }
+    if let Some(named) = overrides["$ref"].as_str() {
+        let name = named.rsplit('/').next().expect("a name");
+        overrides = &schemas[name];
+    }
+    assert!(
+        overrides["properties"]["maxMembers"].is_object(),
+        "{overrides}"
+    );
+    assert_eq!(overrides.get("required"), None, "{overrides}");
 }
 
 /// An operator sets a plan with a reason, which is recorded, and the server checks the
@@ -395,6 +561,16 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
         "{audit}"
     );
     assert_eq!(grants.len(), 5, "the refused ones too: {audit}");
+    let tiers = ts
+        .app
+        .store()
+        .texts_unchecked(
+            "SELECT coalesce(detail->>'tier', 'kept') FROM operator_audit_log \
+             WHERE action = 'grant_entitlements' AND outcome = 'succeeded'",
+        )
+        .await
+        .expect("the register is read");
+    assert_eq!(tiers, ["team"], "the alpha grant set TEAM");
 
     ts.teardown().await;
 }

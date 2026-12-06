@@ -14,7 +14,6 @@
 //! which [`PLAN_KEPT`] bounds.
 
 use std::collections::HashMap;
-use std::num::NonZeroU64;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -95,8 +94,8 @@ pub enum SetBy {
 /// (`max_file_bytes`, `max_org_storage_bytes`) and its plan's, and which is tighter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FileLimits {
-    /// The largest file an upload takes, in bytes.
-    pub largest_file: NonZeroU64,
+    /// The largest file an upload takes, in bytes: 0 where the plan takes no byte.
+    pub largest_file: u64,
     /// What sets [`FileLimits::largest_file`].
     pub file_set_by: SetBy,
     /// The most bytes of files stored across the organization.
@@ -184,12 +183,9 @@ impl App {
     /// Returns the store's error if the organization's plan cannot be read.
     pub async fn file_limits(&self) -> Result<FileLimits, AppError> {
         let plan = self.entitlements().await?;
-        let server_file = self.settings().largest_file();
+        let server_file = self.settings().largest_file().get();
         let (largest_file, file_set_by) = match plan.max_file_bytes {
-            Limit::AtMost(bytes) if bytes < server_file.get() => (
-                NonZeroU64::new(bytes).unwrap_or(NonZeroU64::MIN),
-                SetBy::Plan,
-            ),
+            Limit::AtMost(bytes) if bytes < server_file => (bytes, SetBy::Plan),
             Limit::AtMost(_) | Limit::Unlimited => (server_file, SetBy::Server),
         };
         let server_storage = i64::try_from(self.config().max_org_storage_bytes).unwrap_or(i64::MAX);

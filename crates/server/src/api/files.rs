@@ -420,7 +420,7 @@ impl SingleUploadLimit {
     /// where that is less.
     fn of(app: &App, files: FileLimits) -> Self {
         let part = app.config().upload_part_bytes;
-        let largest = files.largest_file.get();
+        let largest = files.largest_file;
         if part < largest {
             Self {
                 bytes: part,
