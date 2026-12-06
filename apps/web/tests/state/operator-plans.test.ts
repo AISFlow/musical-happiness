@@ -12,7 +12,12 @@ import { MemoryOrganizations } from '$lib/state/memory/organizations.ts';
 import { sharedOrgsOf } from '$lib/state/memory/privacy.ts';
 import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
 import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
-import { NO_OVERRIDES, type OperatorOrgEntitlements } from '$lib/state/plan-types.ts';
+import { LIMITS } from '$lib/state/memory/shapes.ts';
+import {
+  NO_OVERRIDES,
+  type EntitlementGrantRequest,
+  type OperatorOrgEntitlements,
+} from '$lib/state/plan-types.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
 async function setup() {
@@ -64,6 +69,12 @@ describe('the plans of the organizations', () => {
     const usage = await organizations.usage(orgId);
     expect(usage.tier).toBe('team');
     expect(usage.enforced).toBe(false);
+    // Off, as the server bounds nobody by a plan: only its own limits hold.
+    expect(usage.entitlements.maxMembers).toBeNull();
+    expect(usage.entitlements.maxStorageBytes).toBeNull();
+    expect(usage.entitlements.formSubmissionsPerMonth).toBeNull();
+    expect(usage.entitlements.canRequireSso).toBe(true);
+    expect(usage.entitlements.maxFileBytes).toBe(LIMITS.fileBytes);
     expect(usage.period).toMatch(/^\d{4}-\d{2}$/);
     expect(usage.resetsAt).toBeGreaterThan(world.now());
   });
@@ -96,6 +107,22 @@ describe('the plans of the organizations', () => {
     });
     expect((unexplained as BackendError).status).toBe(400);
     await expect(api.orgEntitlements('not-an-organization')).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('reads a request as the server does: members left out take their defaults', async () => {
+    const { api, orgId } = await setup();
+    const set = await api.grantOrgEntitlements(orgId, { tier: 'edu', reason: 'defaults' });
+    expect(set.alphaEarlyAdopter).toBe(false);
+    expect(set.overrides).toEqual(NO_OVERRIDES);
+    const refused = (request: unknown, id = orgId) =>
+      api.grantOrgEntitlements(id, request as EntitlementGrantRequest).then(
+        () => undefined,
+        (error: unknown) => (error as BackendError).status,
+      );
+    expect(await refused({ reason: 'gold', tier: 'gold' })).toBe(400);
+    expect(await refused({ reason: 'extra', extra: true })).toBe(400);
+    expect(await refused({ reason: 'extra', overrides: { maxSeats: 3 } })).toBe(400);
+    expect(await refused({ reason: 'body first', tier: 'gold' }, 'not-an-organization')).toBe(400);
   });
 
   it('drops the plan of an organization named before', async () => {

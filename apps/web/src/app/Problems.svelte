@@ -24,6 +24,8 @@
     const error = problem.error;
     // No answer at all.
     if (error?.status === 0) return m.app_problem_network();
+    // More than the organization's plan stores, not a permission (403 `plan_limit`).
+    if (error?.reason === 'plan_limit') return m.app_problem_plan_limit();
     if (problem.action === 'import' && error?.status === 403) {
       return m.app_problem_import_forbidden({ workspace: workspaceName });
     }

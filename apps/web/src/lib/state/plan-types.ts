@@ -111,7 +111,9 @@ export interface OperatorOrgEntitlements {
  */
 export interface EntitlementGrantRequest {
   tier?: Tier | null;
-  alphaEarlyAdopter: boolean;
-  overrides: EntitlementOverrides;
+  /** Left out: false. */
+  alphaEarlyAdopter?: boolean;
+  /** Left out, each or all: none, which keeps the tier's value. */
+  overrides?: Partial<EntitlementOverrides>;
   reason: string;
 }

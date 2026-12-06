@@ -18,7 +18,7 @@
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
-  import { tierName } from '$lib/state/plan-words.ts';
+  import { CAPABILITY_NAMES, limitText, tierName } from '$lib/state/plan-words.ts';
   import { formatOperatorTimestamp, operatorErrorMessage } from './operator-export.ts';
   import PlanForm from './PlanForm.svelte';
 
@@ -49,19 +49,17 @@
   const limits = $derived.by(() => {
     const view = plans.plan?.entitlements;
     if (!view) return [];
-    const most = (value: number | null, shown: (value: number) => string): string =>
-      value === null ? m.org_usage_unlimited() : shown(value);
     const count = (value: number) => counts.format(value);
-    const bytes = (value: number) => humanFileSize(value);
+    const names = CAPABILITY_NAMES;
     return [
-      [m.operator_plans_cap_members(), most(view.maxMembers, count)],
-      [m.operator_plans_cap_storage(), most(view.maxStorageBytes, bytes)],
-      [m.operator_plans_cap_file(), most(view.maxFileBytes, bytes)],
-      [m.operator_plans_cap_forms(), most(view.formSubmissionsPerMonth, count)],
-      [m.operator_plans_cap_mail(), most(view.workspaceMailPerMonth, count)],
-      [m.operator_plans_cap_tokens(), most(view.maxApiTokensPerMember, count)],
+      [names.maxMembers(), limitText(view.maxMembers, count)],
+      [names.maxStorageBytes(), limitText(view.maxStorageBytes, humanFileSize)],
+      [names.maxFileBytes(), limitText(view.maxFileBytes, humanFileSize)],
+      [names.formSubmissionsPerMonth(), limitText(view.formSubmissionsPerMonth, count)],
+      [names.workspaceMailPerMonth(), limitText(view.workspaceMailPerMonth, count)],
+      [names.maxApiTokensPerMember(), limitText(view.maxApiTokensPerMember, count)],
       [
-        m.operator_plans_cap_sso(),
+        names.canRequireSso(),
         view.canRequireSso ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
       ],
     ] as const;
@@ -82,6 +80,7 @@
   /** Takes the ID typed: the plan shown, or read, is of the one before. */
   function editOrg(value: string): void {
     orgId = value;
+    problem = '';
     if (plans.plan || plans.loading || plans.error) plans.forget();
   }
 
@@ -149,7 +148,11 @@
         </h2>
         <p class="text-xs text-muted-foreground" data-testid="operator-plan-last-set">
           {plan.reason
-            ? m.operator_plans_last_set({ at: time(plan.grantedAt), reason: plan.reason })
+            ? m.operator_plans_last_set({
+                at: time(plan.grantedAt),
+                by: plan.grantedBy ?? m.operator_none(),
+                reason: plan.reason,
+              })
             : m.operator_plans_never_set()}
         </p>
       </div>

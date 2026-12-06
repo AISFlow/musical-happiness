@@ -13,7 +13,7 @@
   import type { OrgUsage } from '$lib/state/plan-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
-  import { tierName } from '$lib/state/plan-words.ts';
+  import { CAPABILITY_NAMES, limitText, tierName } from '$lib/state/plan-words.ts';
 
   interface Props {
     read: () => Promise<OrgUsage>;
@@ -42,35 +42,36 @@
     void load();
   });
 
-  /** `used` of `most`, or `used` and that nothing bounds it. */
-  function ofMost(used: string, most: string | undefined): string {
-    return most === undefined
-      ? `${used} · ${m.org_usage_unlimited()}`
-      : m.org_usage_of({ used, most });
+  /** `used` of `most`, or `used` and that nothing bounds it, each `format`ted. */
+  function ofMost(used: number, most: number | null, format: (value: number) => string): string {
+    return most === null
+      ? `${format(used)} · ${limitText(most, format)}`
+      : m.org_usage_of({ used: format(used), most: format(most) });
   }
 
   const count = (value: number): string => counts.format(value);
-  const bytes = (value: number): string => humanFileSize(value);
-  const limit = (value: number | null, shown: (value: number) => string) =>
-    value === null ? undefined : shown(value);
 
   const rows = $derived.by(() => {
     if (!usage) return [];
     const { entitlements: most, usage: used } = usage;
+    const names = CAPABILITY_NAMES;
     return [
-      [m.org_usage_members(), ofMost(count(used.members), limit(most.maxMembers, count))],
-      [m.org_usage_storage(), ofMost(bytes(used.storageBytes), limit(most.maxStorageBytes, bytes))],
-      [m.org_usage_file(), limit(most.maxFileBytes, bytes) ?? m.org_usage_unlimited()],
+      [names.maxMembers(), ofMost(used.members, most.maxMembers, count)],
+      [names.maxStorageBytes(), ofMost(used.storageBytes, most.maxStorageBytes, humanFileSize)],
+      [names.maxFileBytes(), limitText(most.maxFileBytes, humanFileSize)],
       [
-        m.org_usage_forms(),
-        ofMost(count(used.formSubmissions), limit(most.formSubmissionsPerMonth, count)),
+        names.formSubmissionsPerMonth(),
+        ofMost(used.formSubmissions, most.formSubmissionsPerMonth, count),
       ],
       [
-        m.org_usage_mail(),
-        ofMost(count(used.workspaceMail), limit(most.workspaceMailPerMonth, count)),
+        names.workspaceMailPerMonth(),
+        ofMost(used.workspaceMail, most.workspaceMailPerMonth, count),
       ],
-      [m.org_usage_tokens(), limit(most.maxApiTokensPerMember, count) ?? m.org_usage_unlimited()],
-      [m.org_usage_sso(), most.canRequireSso ? m.org_usage_allowed() : m.org_usage_not_allowed()],
+      [names.maxApiTokensPerMember(), limitText(most.maxApiTokensPerMember, count)],
+      [
+        names.canRequireSso(),
+        most.canRequireSso ? m.org_usage_allowed() : m.org_usage_not_allowed(),
+      ],
     ] as const;
   });
 </script>

@@ -41,7 +41,7 @@ import {
   REASON_MAX_CHARS,
 } from './operator-shared.ts';
 import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
-import { grantPlan, operatorPlan, sharedOrgOf } from './plans.ts';
+import { grantPlan, grantRequestOf, operatorPlan, sharedOrgOf } from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
@@ -393,8 +393,10 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
   ): Promise<OperatorOrgEntitlements> {
     this.#requireStepUp();
     const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
+    // The body is read before the organization is looked for, as the server reads it.
+    const read = grantRequestOf({ ...request, reason });
     const org = sharedOrgOf(this.#world, orgId);
-    const set = grantPlan(this.#world, org, { ...request, reason }, this.#userId);
+    const set = grantPlan(this.#world, org, read, this.#userId);
     const detail = { tier: set.tier, alphaEarlyAdopter: set.alphaEarlyAdopter };
     this.#recordAudit('grant_entitlements', reason, { targetOrgId: org.id, detail });
     return Promise.resolve(set);

@@ -2,10 +2,12 @@
  * The plans of the organizations in memory: the tiers as the server's baseline seeds
  * them, every organization on FREE until an operator sets another. The memory backend
  * bounds nobody by a plan, as a server with the plans off (`enforced` false): it reads
- * and sets them, and counts only the members.
+ * and sets them, counts only the members, and tells what an organization may use as
+ * such a server does, its own limits alone.
  */
 import {
   NO_OVERRIDES,
+  TIERS,
   type EntitlementGrantRequest,
   type EntitlementOverrides,
   type EntitlementsView,
@@ -16,6 +18,7 @@ import {
 
 import { sharedOrgsOf } from './privacy.ts';
 import { fail } from './refuse.ts';
+import { LIMITS } from './shapes.ts';
 import type { World } from './world.ts';
 
 const MIB = 1024 ** 2;
@@ -134,6 +137,51 @@ export function operatorPlan(world: World, orgId: string, name: string): Operato
   };
 }
 
+/** What an organization may use where the plans are off: the memory backend's limits. */
+const UNBOUNDED: EntitlementsView = {
+  maxMembers: null,
+  maxStorageBytes: null,
+  maxFileBytes: LIMITS.fileBytes,
+  formSubmissionsPerMonth: null,
+  workspaceMailPerMonth: null,
+  canRequireSso: true,
+  maxApiTokensPerMember: null,
+  maxOrgWebhooks: null,
+};
+
+const GRANT_MEMBERS = new Set(['tier', 'alphaEarlyAdopter', 'overrides', 'reason']);
+
+/** A grant of a plan as the server reads its body. */
+interface GrantRead {
+  tier: Tier | null;
+  alphaEarlyAdopter: boolean;
+  overrides: EntitlementOverrides;
+  reason: string;
+}
+
+/**
+ * A grant of a plan read as the server reads its body: no member it does not know, a
+ * tier of the four, and what is left out at its default; 400 else.
+ */
+export function grantRequestOf(request: EntitlementGrantRequest): GrantRead {
+  const unknown = (keys: string[], known: (key: string) => boolean) =>
+    keys.some((key) => !known(key));
+  const overrides = request.overrides ?? {};
+  if (
+    unknown(Object.keys(request), (key) => GRANT_MEMBERS.has(key)) ||
+    unknown(Object.keys(overrides), (key) => key in NO_OVERRIDES) ||
+    (request.tier !== undefined && request.tier !== null && !TIERS.includes(request.tier))
+  ) {
+    fail(400, 'the body is no grant of a plan');
+  }
+  return {
+    tier: request.tier ?? null,
+    alphaEarlyAdopter: request.alphaEarlyAdopter ?? false,
+    overrides: { ...NO_OVERRIDES, ...overrides },
+    reason: request.reason,
+  };
+}
+
 /**
  * Sets the plan of `orgId` as the server does: an early adopter of the alpha is on
  * TEAM and on no other tier asked for, and an override is a whole number, of at least
@@ -142,7 +190,7 @@ export function operatorPlan(world: World, orgId: string, name: string): Operato
 export function grantPlan(
   world: World,
   org: { id: string; name: string },
-  request: EntitlementGrantRequest,
+  request: GrantRead,
   actorId: string,
 ): OperatorOrgEntitlements {
   if (request.alphaEarlyAdopter && request.tier && request.tier !== 'team') {
@@ -173,7 +221,7 @@ export function usageOf(world: World, orgId: string, members: number): OrgUsage 
   return {
     enforced: false,
     tier: plan.tier,
-    entitlements: resolved(plan),
+    entitlements: { ...UNBOUNDED },
     usage: { members, storageBytes: 0, formSubmissions: 0, workspaceMail: 0 },
     period: `${String(year)}-${String(month + 1).padStart(2, '0')}`,
     resetsAt: Date.UTC(year, month + 1, 1),

@@ -58,8 +58,10 @@ test('the operator puts an organization on TEAM and its administrators read it',
   await goInside(page, href);
   const usage = page.getByTestId('org-usage');
   await expect(usage.getByTestId('org-usage-tier')).toHaveText('Plan: Team');
+  // Off, as the memory backend is, a plan bounds nobody: its own limits are not shown.
   await expect(usage.getByTestId('org-usage-not-enforced')).toBeVisible();
-  await expect(usage).toContainText('of 80');
+  await expect(usage).not.toContainText('of 80');
+  await expect(usage).toContainText('No limit');
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );

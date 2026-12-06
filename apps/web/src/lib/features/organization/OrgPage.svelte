@@ -236,7 +236,8 @@
 
     <OrgPolicy {admin} />
 
-    {#key admin.orgId}
+    <!-- Read again as a member comes or goes: the plan counts them. -->
+    {#key `${admin.orgId}:${String(admin.members.length)}`}
       <OrgUsage read={() => admin.usage()} />
     {/key}
 

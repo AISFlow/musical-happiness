@@ -10,11 +10,13 @@ import { isBackendError } from './problems.ts';
 
 /**
  * Why the server refused a version: the file got a newer one meanwhile, the
- * version to go back to is kept no more, or the file picked cannot be one.
+ * version to go back to is kept no more, the file picked cannot be one, or the
+ * organization's plan stores no more (403 `plan_limit`).
  */
 export function versionRefusal(error: unknown): WriteRefusal {
   if (!isBackendError(error)) return 'failed';
   if (error.reason === FILE_VERSION_STALE) return 'stale';
+  if (error.reason === 'plan_limit') return 'plan';
   if (error.status === 404) return 'gone';
   return error.status === 400 ? 'unusable' : 'failed';
 }

@@ -23,7 +23,7 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Switch } from '$lib/ui/switch/index.js';
 
-  import { tierName } from '$lib/state/plan-words.ts';
+  import { CAPABILITY_NAMES, tierName } from '$lib/state/plan-words.ts';
   import { operatorErrorMessage } from './operator-export.ts';
 
   interface Props {
@@ -35,13 +35,17 @@
 
   const uid = $props.id();
 
+  /** The most characters of a reason, as the server takes them. */
+  const REASON_MAX = 500;
+
+  // The bytes are typed as bytes, and the monthly counts are the month's caps.
   const NUMBERS = [
-    ['maxMembers', m.operator_plans_cap_members],
+    ['maxMembers', CAPABILITY_NAMES.maxMembers],
     ['maxStorageBytes', m.operator_plans_cap_storage],
     ['maxFileBytes', m.operator_plans_cap_file],
     ['formSubmissionsPerMonth', m.operator_plans_cap_forms],
     ['workspaceMailPerMonth', m.operator_plans_cap_mail],
-    ['maxApiTokensPerMember', m.operator_plans_cap_tokens],
+    ['maxApiTokensPerMember', CAPABILITY_NAMES.maxApiTokensPerMember],
   ] as const;
   type NumberKey = (typeof NUMBERS)[number][0];
   type SsoChoice = 'tier' | 'yes' | 'no';
@@ -57,6 +61,8 @@
   );
   const ssoOverride = initial.overrides.canRequireSso;
   let sso = $state<SsoChoice>(ssoOverride === null ? 'tier' : ssoOverride ? 'yes' : 'no');
+  // No endpoint is bounded by the webhooks of a plan yet: the form keeps what is set.
+  let webhooks = initial.overrides.maxOrgWebhooks;
   let reason = $state('');
   let working = $state(false);
   let problem = $state('');
@@ -64,11 +70,7 @@
 
   /** The overrides the form holds; undefined if one is no whole number it may be. */
   function overridesOf(): EntitlementOverrides | undefined {
-    // No endpoint is bounded by the webhooks of a plan yet: the form keeps what is set.
-    const overrides: EntitlementOverrides = {
-      ...NO_OVERRIDES,
-      maxOrgWebhooks: initial.overrides.maxOrgWebhooks,
-    };
+    const overrides: EntitlementOverrides = { ...NO_OVERRIDES, maxOrgWebhooks: webhooks };
     for (const [key] of NUMBERS) {
       const text = numbers[key].trim();
       if (text === '') continue;
@@ -84,7 +86,12 @@
   function problemOf(error: unknown): string {
     if (isBackendError(error) && error.status === 400) {
       if (error.refusalAt('/alphaEarlyAdopter')) return m.operator_plans_alpha_team();
-      if (error.refusalAt('/reason')) return m.operator_reason_required();
+      const refusal = error.refusalAt('/reason');
+      if (refusal) {
+        return refusal.reason === 'required'
+          ? m.operator_reason_required()
+          : m.operator_err_validation();
+      }
       return m.operator_plans_invalid();
     }
     return operatorErrorMessage(error);
@@ -110,6 +117,11 @@
       const request = { tier: alpha ? 'team' : tier, alphaEarlyAdopter: alpha, overrides };
       const set = await grant({ ...request, reason: reason.trim() });
       if (set) {
+        // The form goes on from the plan set: the alpha's TEAM is the tier once the
+        // alpha is turned off.
+        tier = set.tier;
+        alpha = set.alphaEarlyAdopter;
+        webhooks = set.overrides.maxOrgWebhooks;
         saved = true;
         reason = '';
       }
@@ -165,7 +177,7 @@
         </div>
       {/each}
       <div class="grid gap-1.5">
-        <Label for="{uid}-sso">{m.operator_plans_cap_sso()}</Label>
+        <Label for="{uid}-sso">{CAPABILITY_NAMES.canRequireSso()}</Label>
         <select
           id="{uid}-sso"
           class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
@@ -189,6 +201,7 @@
     <Input
       id="{uid}-reason"
       bind:value={reason}
+      maxlength={REASON_MAX}
       disabled={working}
       placeholder={m.operator_plans_reason_placeholder()}
       data-testid="operator-plan-reason"

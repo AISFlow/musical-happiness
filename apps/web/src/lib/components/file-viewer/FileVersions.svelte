@@ -128,6 +128,8 @@
         return m.file_version_gone();
       case 'unusable':
         return m.file_version_unusable();
+      case 'plan':
+        return m.app_problem_plan_limit();
       case 'failed':
         return m.file_version_failed();
       default:
