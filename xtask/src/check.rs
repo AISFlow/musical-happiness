@@ -86,6 +86,7 @@ pub(crate) fn run(root: &Path, licenses: Licenses) -> Result<()> {
             layers.and(locks).and(code)
         }),
         Step::new("lengths", || crate::lengths::run(root)),
+        Step::new("lengths ratchet", || crate::lengths::ratchet::run(root)),
         Step::new("contract", || {
             crate::openapi::run(root, crate::openapi::Mode::Check)
         }),

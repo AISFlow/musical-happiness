@@ -2,10 +2,11 @@
 //!
 //! The numbers are the constants of this file, and every file and function is held to
 //! them: there is no list of what may be longer. Code that would go over is split. A
-//! file grows only while it is short ([`ratchet`]).
+//! file grows only while it is short: the step "lengths ratchet" ([`ratchet`]), which
+//! reads git, as this step does not.
 
 mod measure;
-mod ratchet;
+pub(crate) mod ratchet;
 
 use std::path::Path;
 
@@ -140,18 +141,12 @@ pub(crate) struct Measured {
 /// whatever its length, or if any file or function is over its limit.
 pub(crate) fn run(root: &Path) -> Result<()> {
     let measured = measure_all(root)?;
-    let before = ratchet::before(root)?;
     let mut problems = measured.refused;
     problems.extend(judge(&measured.lengths));
-    problems.extend(ratchet::judge(&measured.lengths, &before));
     if problems.is_empty() {
         steps::say(&format!(
             "    every file is within {MAX_FILE_LINES} lines and every function within \
-             {MAX_FUNCTION_LINES} (tests: {MAX_TEST_FILE_LINES} and {MAX_TEST_FUNCTION_LINES}); \
-             no file grew past {} lines since {} (tests: {})",
-            ratchet::GROWING_FILE_LINES,
-            before.commit,
-            ratchet::GROWING_TEST_FILE_LINES,
+             {MAX_FUNCTION_LINES} (tests: {MAX_TEST_FILE_LINES} and {MAX_TEST_FUNCTION_LINES})"
         ));
         return Ok(());
     }

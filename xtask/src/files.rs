@@ -1,8 +1,32 @@
 //! The source files the checks read, and how they are named in lists and messages.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use anyhow::{Context as _, Result, bail};
+
+/// Runs git in `root` and returns what it wrote, which must be UTF-8.
+///
+/// # Errors
+///
+/// Fails if git cannot run or fails, with what it said or, where it said nothing,
+/// how it ended.
+pub(crate) fn git(root: &Path, arguments: &[&str]) -> Result<String> {
+    let output = Command::new("git")
+        .args(arguments)
+        .current_dir(root)
+        .output()
+        .context("running git")?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        let said = said.trim();
+        if said.is_empty() {
+            bail!("git {} failed ({})", arguments.join(" "), output.status);
+        }
+        bail!("git {} failed: {said}", arguments.join(" "));
+    }
+    String::from_utf8(output.stdout).context("git's output is not UTF-8")
+}
 
 /// Every `.rs` file under `directory`, in the order of their paths.
 ///
