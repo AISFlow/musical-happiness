@@ -1,8 +1,6 @@
-//! What invitation mail may hold of the sending: its own queue, all of it for an
-//! organization alone on its server and a fair share of it among several, three of the
-//! four sendings, of which one of several organizations uses two, recipients per
-//! request, and messages per workspace and per organization and hour; and recovery
-//! answering as always when its queue is full.
+//! What invitation mail may hold of the sending: three of the four sendings, all of
+//! them for an organization alone and two while another's messages are due, recipients
+//! per request, and messages per workspace and per organization and hour.
 
 use std::time::Duration;
 
@@ -12,7 +10,6 @@ use serde_json::{Value, json};
 
 use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::fake_smtp::FakeSmtp;
-use crate::metrics::{sample, scrape_until};
 
 /// The token of a new member link of the root workspace, made by user1.
 async fn member_link(th: &TestServer) -> String {
@@ -37,53 +34,29 @@ fn mail_path() -> String {
 }
 
 #[tokio::test]
-async fn an_organization_alone_takes_the_whole_invitation_queue_and_leaves_recovery_its_own() {
+async fn an_organization_alone_takes_the_sendings_of_invitations_and_leaves_recovery_its_own() {
     let smtp = FakeSmtp::start_on(0).await;
     smtp.hold("@held.test");
     let th = Setup::native()
         .smtp(smtp.settings())
-        .configure(|config| {
-            // On PostgreSQL the server takes in others, and has one in use: it is the
-            // organizations in use that count.
-            "open".clone_into(&mut config.org_creation);
-
-            config.smtp.mail_invitation_queue = 40;
-        })
         .start()
         .await
         .init_basic()
         .await;
     let token = member_link(&th).await;
-    // Four requests, each delivering one message at a time, fill the queue: all of it,
-    // not half, and more than the sendings of invitations.
-    for batch in 0..4 {
-        th.client
-            .post(
-                &mail_path(),
-                &json!({"token":token,"recipients":addresses(&format!("b{batch}-"), 10, "@held.test")}),
-            )
-            .await
-            .check_no_content();
-    }
+    th.client
+        .post(
+            &mail_path(),
+            &json!({"token":token,"recipients":addresses("b-", 10, "@held.test")}),
+        )
+        .await
+        .check_no_content();
     smtp.attempted(3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         smtp.attempts(),
         3,
         "an organization alone uses the three sendings of invitations"
-    );
-    let refused = th
-        .client
-        .post(
-            &mail_path(),
-            &json!({"token":token,"recipients":["more@held.test"]}),
-        )
-        .await;
-    refused.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = serde_json::from_slice(&refused.body).expect("problem");
-    assert_eq!(
-        body["detail"], QUEUE_FULL,
-        "the queue is full, not a share of it: {body}"
     );
 
     th.anonymous()
@@ -98,9 +71,9 @@ async fn an_organization_alone_takes_the_whole_invitation_queue_and_leaves_recov
     assert_eq!(messages[0].recipient, "user1@sample.com");
 
     smtp.release();
-    smtp.received(41).await;
+    smtp.received(11).await;
     assert!(th.app.finish_background(Duration::from_secs(20)).await);
-    assert_eq!(smtp.messages().await.len(), 41);
+    assert_eq!(smtp.messages().await.len(), 11);
     th.teardown().await;
     smtp.stop().await;
 }
@@ -210,137 +183,6 @@ async fn a_workspace_waits_once_it_queued_its_hourly_invitation_mail() {
     smtp.stop().await;
 }
 
-#[tokio::test]
-async fn a_full_invitation_queue_refuses_a_whole_request_before_answering() {
-    let smtp = FakeSmtp::start_on(0).await;
-    smtp.hold("@held.test");
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .configure(|config| {
-            config.smtp.mail_invitation_queue = 6;
-            config.smtp.invitation_mail_recipients = 3;
-        })
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let token = member_link(&th).await;
-    // The organization is alone on its server: it fills the whole queue.
-    for batch in 0..2 {
-        th.client
-            .post(
-                &mail_path(),
-                &json!({"token":token,"recipients":addresses(&format!("q{batch}-"), 3, "@held.test")}),
-            )
-            .await
-            .check_no_content();
-    }
-    smtp.attempted(2).await;
-    let refused = th
-        .client
-        .post(
-            &mail_path(),
-            &json!({"token":token,"recipients":["late@example.test"]}),
-        )
-        .await;
-    refused.check_status(StatusCode::SERVICE_UNAVAILABLE);
-    let body: Value = serde_json::from_slice(&refused.body).expect("problem");
-    assert_eq!(body["type"], "/problems/mail-queue-full", "{body}");
-
-    smtp.release();
-    smtp.received(6).await;
-    assert!(th.app.finish_background(Duration::from_secs(10)).await);
-    let messages = smtp.messages().await;
-    assert_eq!(messages.len(), 6, "{messages:?}");
-    assert!(
-        messages
-            .iter()
-            .all(|message| message.recipient != "late@example.test")
-    );
-    // The queue empties as messages leave, and the refusal used none of the hour.
-    th.client
-        .post(
-            &mail_path(),
-            &json!({"token":token,"recipients":["late@example.test"]}),
-        )
-        .await
-        .check_no_content();
-    smtp.received(7).await;
-    th.teardown().await;
-    smtp.stop().await;
-}
-
-#[tokio::test]
-async fn recovery_answers_the_same_when_its_queue_is_full_and_counts_the_drop() {
-    let smtp = FakeSmtp::start_on(0).await;
-    smtp.hold("@sample.com");
-    let th = Setup::native()
-        .smtp(smtp.settings())
-        .metrics_at("127.0.0.1:0")
-        .configure(|config| config.smtp.mail_reset_queue = 1)
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let first = th
-        .anonymous()
-        .post(
-            "/password-reset/request",
-            &json!({"email":"user1@sample.com"}),
-        )
-        .await;
-    smtp.attempted(1).await;
-    let dropped = th
-        .anonymous()
-        .post(
-            "/password-reset/request",
-            &json!({"email":"user2@sample.com"}),
-        )
-        .await;
-    for answer in [&first, &dropped] {
-        answer.check_status(StatusCode::NO_CONTENT);
-        assert_eq!(answer.body, b"");
-    }
-    let headers = |answer: &crate::common::ApiResponse| {
-        let mut names: Vec<String> = answer
-            .headers
-            .keys()
-            .map(|name| name.as_str().to_owned())
-            .filter(|name| name != "date" && name != "x-request-id")
-            .collect();
-        names.sort();
-        names
-    };
-    assert_eq!(headers(&first), headers(&dropped));
-    let body = scrape_until(&th, |body| {
-        sample(
-            body,
-            "fvoci_password_reset_mail_dropped_total",
-            &[("reason", "queue_full")],
-        ) == Some(1.0)
-    })
-    .await;
-    assert!(!body.contains("user2"), "{body}");
-
-    smtp.release();
-    smtp.received(1).await;
-    assert!(th.app.finish_background(Duration::from_secs(10)).await);
-    let messages = smtp.messages().await;
-    assert_eq!(messages.len(), 1, "{messages:?}");
-    assert_eq!(messages[0].recipient, "user1@sample.com");
-    assert_eq!(
-        th.app
-            .store()
-            .count_rows("password_resets")
-            .await
-            .expect("tokens"),
-        1,
-        "the dropped request made no token"
-    );
-    th.teardown().await;
-    smtp.stop().await;
-}
-
 /// A second workspace of user1's organization, which user1 administers, and the token
 /// of a new member link of it.
 async fn second_workspace_link(th: &TestServer) -> (String, String) {
@@ -427,10 +269,6 @@ async fn an_organization_waits_once_its_workspaces_queued_its_hourly_invitation_
     smtp.stop().await;
 }
 
-/// What the queue's refusal says, and what a share's says.
-const QUEUE_FULL: &str = "too much mail is waiting; try again later";
-const SHARE_FULL: &str = "the organization has too much mail waiting; try again later";
-
 /// Who mails a member link of their workspace.
 struct Founder {
     client: crate::common::Client,
@@ -469,41 +307,27 @@ async fn founder(th: &TestServer, name: &str) -> Founder {
     }
 }
 
-/// Mails the founder's link to five held addresses of `prefix` at a time, until the
-/// organization's share refuses (503); how many requests the share took.
-async fn fill(founder: &Founder, prefix: &str) -> usize {
-    for taken in 0.. {
-        let answer = founder
-            .client
-            .post(
-                &founder.path,
-                &json!({"token":founder.token,"recipients":addresses(&format!("{prefix}{taken}-"), 5, "@held.test")}),
-            )
-            .await;
-        if answer.status == StatusCode::SERVICE_UNAVAILABLE {
-            let body: Value = serde_json::from_slice(&answer.body).expect("problem");
-            assert_eq!(
-                body["detail"], SHARE_FULL,
-                "its share, not the queue: {body}"
-            );
-            return taken;
-        }
-        answer.check_no_content();
-    }
-    unreachable!("a share ends")
+/// Mails the founder's link to `recipients`.
+async fn mail(founder: &Founder, recipients: &[String]) {
+    founder
+        .client
+        .post(
+            &founder.path,
+            &json!({"token":founder.token,"recipients":recipients}),
+        )
+        .await
+        .check_no_content();
 }
 
+/// An organization whose messages are held takes no sending another organization's
+/// due messages could have: theirs go out meanwhile, and the first's once it is let go.
 #[tokio::test]
-async fn three_busy_organizations_leave_a_fourth_room_for_its_invitations() {
+async fn an_organization_held_up_leaves_the_others_their_sending() {
     let smtp = FakeSmtp::start_on(0).await;
     smtp.hold("@held.test");
     let th = Setup::native()
         .smtp(smtp.settings())
-        .configure(|config| {
-            "open".clone_into(&mut config.org_creation);
-            config.smtp.mail_invitation_queue = 40;
-            config.smtp.invitation_mail_recipients = 5;
-        })
+        .configure(|config| "open".clone_into(&mut config.org_creation))
         .start()
         .await
         .init_basic()
@@ -514,38 +338,24 @@ async fn three_busy_organizations_leave_a_fourth_room_for_its_invitations() {
         token: member_link(&th).await,
     };
     let second = founder(&th, "mail-second").await;
-    let third = founder(&th, "mail-third").await;
-    let fourth = founder(&th, "mail-fourth").await;
 
-    // Each busy organization takes half of what the others leave: 20, 10, then one
-    // request of 5.
-    let taken = [
-        fill(&first, "a").await,
-        fill(&second, "b").await,
-        fill(&third, "c").await,
-    ];
-    assert_eq!(taken, [4, 2, 1], "requests of five of a queue of 40");
-    fourth
-        .client
-        .post(
-            &fourth.path,
-            &json!({"token":fourth.token,"recipients":addresses("d", 5, "@example.test")}),
-        )
-        .await
-        .check_no_content();
-
-    smtp.release();
-    let delivered = smtp.received(40).await;
-    assert!(th.app.finish_background(Duration::from_secs(30)).await);
+    mail(&first, &addresses("a", 2, "@held.test")).await;
+    smtp.attempted(2).await;
+    mail(&second, &addresses("b", 5, "@example.test")).await;
+    let delivered = smtp.received(5).await;
     assert_eq!(
         delivered
             .iter()
             .filter(|message| message.recipient.ends_with("@example.test"))
             .count(),
         5,
-        "the fourth organization's invitations went out"
+        "the second organization's invitations went out: {delivered:?}"
     );
-    assert_eq!(smtp.messages().await.len(), 40);
+
+    smtp.release();
+    smtp.received(7).await;
+    assert!(th.app.finish_background(Duration::from_secs(30)).await);
+    assert_eq!(smtp.messages().await.len(), 7);
     th.teardown().await;
     smtp.stop().await;
 }

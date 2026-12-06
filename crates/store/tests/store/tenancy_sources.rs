@@ -594,7 +594,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 11] = [
+    const ALLOWED: [&str; 12] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -604,6 +604,9 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         // the sweep of the housekeeping's reach read it.
         "app/due_reminders.rs",
         "app/housekeeping.rs",
+        // The organization the outbox keeps with an invitation or a due reminder, as
+        // the drain writes it.
+        "app/mail/drain/attempt.rs",
         "app/notifications.rs",
         // The organization of an endpoint its administrator is told was turned off,
         // as the row of the notification names it.
@@ -650,7 +653,8 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// does not look for: the jobs the server runs by itself (the start and the schedule
 /// in `lib.rs`, the housekeeping, the upkeep of the search index, the list of whom to
 /// tell and the notifications read long ago, the meetings that come up, the reminders
-/// of due dates, the yearly privacy notice), the erasing
+/// of due dates, the yearly privacy notice as it is swept and as the drain writes it),
+/// the erasing
 /// of an account, which is of several organizations, and the operator's command on the
 /// administration socket. Nothing that answers the request of a session or a token is
 /// among them: a handler that took it would read every organization for whoever asked.
@@ -668,7 +672,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/due_reminders.rs", 1),
         ("app/housekeeping.rs", 2),
         ("app/notifications.rs", 2),
-        ("app/privacy_notice.rs", 1),
+        ("app/privacy_notice.rs", 2),
         ("app/webhook_drain.rs", 1),
         ("lib.rs", 7),
         ("search/upkeep.rs", 3),

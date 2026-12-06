@@ -82,6 +82,7 @@ impl App {
             &config.mail,
             settings.server_url().as_str(),
             metrics.clone(),
+            config.secret_key.as_ref(),
         )?
         .suppressing(mail_events.digests(), &store);
         Ok(Self {

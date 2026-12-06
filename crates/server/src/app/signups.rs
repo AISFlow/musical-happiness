@@ -10,22 +10,24 @@
 use std::net::IpAddr;
 use std::time::Instant;
 
-use fvoci_model::{ContainerKind, Registration, Session, User, new_id};
+use fvoci_model::{ContainerKind, MailKind, Registration, Session, User, new_id};
 use fvoci_store::{
-    Accepted, Confirmed, InvitedConfirmation, NewOperatorAudit, Proof, SIGNUP_LIFETIME_MILLIS,
-    Signup, SignupLookup, SignupStart, Started, StoreError,
+    Accepted, ClaimedMail, Confirmed, InvitedConfirmation, MailPayload, MailRenewal, NewMail,
+    NewOperatorAudit, Proof, SIGNUP_LIFETIME_MILLIS, ServerFence, Signup, SignupLookup,
+    SignupStart, Started, StoreError,
 };
+use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use super::auth::{PasswordHolder, account_error, incorrect_login};
 use super::language::Language;
-use super::mail::{Content, Letter, SecretLink, SecretPage};
+use super::mail::{Content, Letter, Mailer, Reservation, SecretLink, SecretPage, Written};
 use super::{App, Device};
 use crate::auth::limiter::{LimitSubject, RetryAfter};
 use crate::auth::now_millis;
 use crate::auth::secret::{new_secret, token_digest};
 use crate::collab::AccessScope;
 use crate::error::{AppError, Reason};
-use crate::metrics::ResetMailDrop;
 
 impl App {
     /// Whether a registration opens nothing until the link mailed to its address
@@ -70,13 +72,32 @@ impl App {
         let now = now_millis();
         let marker = SignupMarker::new();
         let mut signup = waiting(&user, request.language(), start, &marker, now);
-        self.store()
-            .create_signup(&mut signup, replacing, now, skip_handle.as_deref())
+        // Its link's message is queued with it.
+        let confirmation = self.confirmation(&signup, None)?;
+        if let Err(error) = self
+            .store()
+            .create_signup(
+                &mut signup,
+                replacing,
+                now,
+                skip_handle.as_deref(),
+                confirmation
+                    .as_ref()
+                    .map(|confirmation| confirmation.mail(now)),
+            )
             .await
-            .map_err(account_error)?;
+        {
+            if let Some(reservation) = confirmation.as_ref().and_then(Confirmation::reservation) {
+                self.inner
+                    .mail
+                    .give_back_verification(&signup.email, reservation);
+            }
+            return Err(account_error(error));
+        }
         tracing::info!(signup_id = %signup.id, "a registration waits for its address");
-        let app = self.clone();
-        self.spawn_background(async move { app.mail_signup_link(&signup, None).await });
+        if confirmation.is_some() {
+            self.wake_mail();
+        }
         Ok(marker)
     }
 
@@ -88,34 +109,39 @@ impl App {
     }
 
     /// The registration of `user`, an account asked for by the link `invitation_id` from
-    /// a screen in `language` of the browser of `marker`, to be stored as that link's
-    /// (`reserve_invitation`). The registrations that ended go first: they hold no
-    /// name, but their rows do.
+    /// a screen in `language`, to be stored as that link's (`reserve_invitation`) with
+    /// the message of its link, none once the address's hour is used up; and the
+    /// marker of the browser it waits in. The registrations that ended go first: they
+    /// hold no name, but their rows do.
     pub(super) async fn signup_by_link(
         &self,
         user: &User,
         invitation_id: &str,
         language: &str,
-        marker: &SignupMarker,
         now: i64,
-    ) -> Result<Signup, AppError> {
+    ) -> Result<(Signup, SignupMarker, Option<Confirmation>), AppError> {
         self.store().remove_ended_signups(now).await?;
         let start = SignupStart::Invitation {
             id: invitation_id.to_owned(),
             // The link's organization, which the store sets as it holds the link.
             org_id: String::new(),
         };
-        Ok(waiting(user, language, start, marker, now))
+        let marker = SignupMarker::new();
+        let signup = waiting(user, language, start, &marker, now);
+        let confirmation = self.confirmation(&signup, None)?;
+        Ok((signup, marker, confirmation))
     }
 
     /// Admits a request for a new confirmation link identically whether or not a
     /// registration has the address, and returns unstarted work: the HTTP
-    /// adapter releases it only after handing off its response. The registration's
-    /// address is sent no more than an account's recovery messages
-    /// (`mail_reset_per_account_hour`, the first link counted), and further requests are
-    /// answered the same and lock nothing. Requests are limited by where they come from
-    /// (`address`), with the requests for a reset link. A registration made while
-    /// `email_verification` was on still gets its link once it is off, while mail is sent.
+    /// adapter releases it only after handing off its response. Every resend counts in
+    /// its own per-address hourly bucket (`mail_reset_per_account_hour`, apart from the
+    /// registration's first link and address-change links) before looking up whether a
+    /// registration waits: within the limit, an address with no registration takes the
+    /// turn of the pace its link would; past it, further requests are answered the same
+    /// and lock nothing. Requests are limited by where they come from (`address`), with
+    /// the requests for a reset link. A registration made while `email_verification` was
+    /// on still gets its link once it is off, while mail is sent.
     ///
     /// # Errors
     ///
@@ -144,13 +170,23 @@ impl App {
             .map_err(|RetryAfter(wait)| AppError::rate_limited(wait))?;
         let app = self.clone();
         let requested = Language::written_in(language);
+        // HTTP releases the work after the request's span has closed: it goes on in it,
+        // so that its lines, and the message it queues, name the request.
         Ok(async move {
+            if !app.inner.mail.count_verification_resend(&email) {
+                tracing::info!("confirmation resend dropped: the address's hourly limit");
+                return;
+            }
             match app.find_signup(SignupLookup::Email(&email)).await {
                 Ok(Some(signup)) => app.mail_signup_link(&signup, requested).await,
-                Ok(None) => {}
+                // As a link would be: given the turn of the pace, so that neither how
+                // many are mailed nor how long the next message to anybody waits tells
+                // that no registration waits for it.
+                Ok(None) => app.inner.mail.pass(MailKind::EmailVerification).await,
                 Err(error) => tracing::warn!(%error, "a confirmation link was not resent"),
             }
-        })
+        }
+        .in_current_span())
     }
 
     /// Removes the registrations that ended unconfirmed by `now` and the links that
@@ -164,78 +200,110 @@ impl App {
     }
 
     /// Mails the registration a new link that confirms it: the link it had confirms
-    /// nothing any more. What became of the message is logged, never told: the answer
-    /// that started it is the same whatever it was.
-    pub(super) async fn mail_signup_link(&self, signup: &Signup, requested: Option<Language>) {
-        let queued = match self.inner.mail.queue_verification(&signup.email) {
-            Ok(queued) => queued,
-            Err(ResetMailDrop::AccountLimit) => {
-                tracing::info!("confirmation mail dropped: the address's hourly limit");
-                return;
-            }
-            Err(ResetMailDrop::QueueFull) => {
-                tracing::warn!("confirmation mail dropped: its queue is full");
-                return;
-            }
+    /// nothing any more. The registration was written before, by another transaction:
+    /// the message is queued alone, after the caller counted the resend's hourly limit.
+    /// What became of it is logged, never told: the answer that started it is the same
+    /// whatever it was.
+    async fn mail_signup_link(&self, signup: &Signup, requested: Option<Language>) {
+        let queued = match Self::confirmation_message(signup, requested) {
+            Ok(confirmation) => self
+                .store()
+                .queue_mail(&[confirmation.mail(now_millis())])
+                .await
+                .map_err(AppError::from),
+            Err(error) => Err(error),
         };
-        let language = Language::first_of([Language::written_in(&signup.language), requested]);
-        // The digest of the link the message carries, once it is written: a retry is
-        // sent only while that link still confirms the registration.
-        let digest = std::sync::Mutex::new(String::new());
-        let delivered = queued
-            .deliver(
-                &self.inner.mail,
-                || async {
-                    let token = new_secret();
-                    let link = self.renew_signup_link(&signup.id, &token).await?;
-                    *digest
-                        .lock()
-                        .expect("the link's digest is never held across a panic") =
-                        token_digest(&token);
-                    Ok::<_, AppError>(Letter {
-                        to: signup.email.clone(),
-                        content: Content::verification(&link, &signup.username, language),
-                    })
-                },
-                || async {
-                    let digest = digest
-                        .lock()
-                        .expect("the link's digest is never held across a panic")
-                        .clone();
-                    Ok(self
-                        .store()
-                        .signup_link_stands(&signup.id, &digest, now_millis())
-                        .await?)
-                },
-            )
-            .await;
-        match delivered {
-            Ok(_) => {}
-            // Confirmed or ended while the message waited for its turn.
-            Err(error) if error.is_not_found() => {
-                tracing::debug!("confirmation mail not written: the registration is gone");
-            }
-            Err(error) => tracing::warn!(%error, "confirmation mail failed"),
+        match queued {
+            Ok(()) => self.wake_mail(),
+            Err(error) => tracing::warn!(%error, "confirmation mail was not queued"),
         }
     }
 
-    /// A new link for the registration, of `token`, made as its message has its turn.
-    async fn renew_signup_link(
+    /// The message that confirms the address of `signup`, in the registration's
+    /// language if the mail is written in it, else in `requested`: `None` once the
+    /// address had `mail_reset_per_account_hour` first confirmations / address changes
+    /// within the hour.
+    fn confirmation(
         &self,
-        signup_id: &str,
-        token: &str,
-    ) -> Result<SecretLink, AppError> {
-        let renewed = self
-            .store()
-            .renew_signup_link(signup_id, &token_digest(token), now_millis())
-            .await?;
-        if !renewed {
-            return Err(AppError::not_found("registration"));
+        signup: &Signup,
+        requested: Option<Language>,
+    ) -> Result<Option<Confirmation>, AppError> {
+        let Some(reservation) = self.inner.mail.count_verification(&signup.email) else {
+            tracing::info!("confirmation mail dropped: the address's hourly limit");
+            return Ok(None);
+        };
+        match Self::confirmation_message(signup, requested) {
+            Ok(mut message) => {
+                message.reservation = Some(reservation);
+                Ok(Some(message))
+            }
+            Err(error) => {
+                self.inner
+                    .mail
+                    .give_back_verification(&signup.email, reservation);
+                Err(error)
+            }
         }
-        Ok(SecretLink::new(
+    }
+
+    /// Builds the confirmation message of `signup` without touching any hourly quota.
+    fn confirmation_message(
+        signup: &Signup,
+        requested: Option<Language>,
+    ) -> Result<Confirmation, AppError> {
+        let language = Language::first_of([Language::written_in(&signup.language), requested]);
+        let payload = Mailer::payload(&ConfirmationMail {
+            signup_id: signup.id.clone(),
+            language: language.tag().to_owned(),
+        })?;
+        Ok(Confirmation {
+            id: new_id(),
+            to: signup.email.clone(),
+            payload,
+            reservation: None,
+        })
+    }
+
+    /// Writes the confirmation `mail` as its attempt comes, with a new link for its
+    /// registration that ends the link of an attempt before; withdrawn once the
+    /// registration was confirmed or ended, and once a confirmation queued after this one
+    /// made the link: a stale attempt ends no link mailed after it.
+    pub(super) async fn write_verification(
+        &self,
+        mail: &ClaimedMail,
+        fence: &ServerFence,
+    ) -> Result<Written, AppError> {
+        let Ok(fields) = Mailer::fields::<ConfirmationMail>(&mail.payload) else {
+            return Ok(Written::Unreadable);
+        };
+        let token = new_secret();
+        let username = match self
+            .store()
+            .renew_signup_link_for(
+                fence,
+                mail,
+                &fields.signup_id,
+                &token_digest(&token),
+                now_millis(),
+            )
+            .await?
+        {
+            MailRenewal::Renewed(username) => username,
+            MailRenewal::Withdrawn => return Ok(Written::Withdrawn),
+            MailRenewal::NotHeld => return Ok(Written::NotHeld),
+        };
+        let link = SecretLink::new(
             self.settings().server_url(),
             SecretPage::VerifyEmail,
-            token,
+            &token,
+        );
+        let language = Language::first_of([Language::written_in(&fields.language)]);
+        Ok(Written::Letter(
+            Letter {
+                to: mail.recipient.clone(),
+                content: Content::verification(&link, &username, language),
+            },
+            None,
         ))
     }
 
@@ -763,5 +831,41 @@ fn waiting(
             .or(user.terms_accepted_at)
             .or(user.privacy_accepted_at),
         age_confirmed: user.age_confirmed_at.is_some(),
+    }
+}
+
+/// The payload of the message that confirms a registration's address.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ConfirmationMail {
+    signup_id: String,
+    language: String,
+}
+
+/// A confirmation's message, to be queued.
+pub(super) struct Confirmation {
+    id: String,
+    to: String,
+    payload: MailPayload,
+    reservation: Option<Reservation>,
+}
+
+impl Confirmation {
+    /// The message, queued at `now`.
+    pub(super) fn mail(&self, now: i64) -> NewMail<'_> {
+        NewMail {
+            id: &self.id,
+            kind: MailKind::EmailVerification,
+            recipient: &self.to,
+            user_id: None,
+            org_id: None,
+            payload: &self.payload,
+            now,
+        }
+    }
+
+    /// The hourly quota reservation held for this confirmation, if any.
+    pub(super) fn reservation(&self) -> Option<Reservation> {
+        self.reservation
     }
 }

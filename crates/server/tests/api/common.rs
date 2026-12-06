@@ -425,6 +425,15 @@ impl Setup {
         if let Some(s3) = self.s3.take() {
             config.file_storage_s3 = s3;
         }
+        if config.mail_enabled() {
+            config.secret_key.get_or_insert_with(|| {
+                use base64::Engine as _;
+                fvoci_server::auth::sealed::SecretKey::from_base64(
+                    &base64::engine::general_purpose::STANDARD.encode([42_u8; 32]),
+                )
+                .expect("valid test secret key")
+            });
+        }
         for change in &self.configure {
             change(&mut config);
         }

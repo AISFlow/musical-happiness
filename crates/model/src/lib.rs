@@ -55,6 +55,7 @@ mod hidden;
 mod id;
 mod invitation;
 mod linked;
+mod mail_outbox;
 mod mail_suppression;
 mod name;
 mod notification;
@@ -293,6 +294,7 @@ pub use invitation::{
     Invitation, InvitationMail, InvitationPreview, InvitationToken, NewInvitation,
 };
 pub use linked::{LinkedBlock, LinkedKind};
+pub use mail_outbox::{MailError, MailKind, MailLane, MailOutcome};
 pub use mail_suppression::{
     MailEventSource, MailSuppression, MailSuppressionAddressRequest, MailSuppressionCursor,
     MailSuppressionLookup, MailSuppressionPage, MailSuppressionReason,

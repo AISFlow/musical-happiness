@@ -190,8 +190,7 @@ fn describe_reason(reason: Reason) -> &'static str {
         Reason::InvitationRequired
         | Reason::InvitationUnavailable
         | Reason::TooManyRecipients
-        | Reason::InvitationMailLimit
-        | Reason::MailQueueFull => describe_invitation(reason).unwrap_or_default(),
+        | Reason::InvitationMailLimit => describe_invitation(reason).unwrap_or_default(),
         Reason::UsernameTaken => {
             "Status 409. Another user has the user name. `errors` names `/username`."
         }
@@ -583,10 +582,6 @@ fn describe_invitation(reason: Reason) -> Option<&'static str> {
              hour as `invitation_mail_per_hour` allows (100 unless configured), counting the \
              recipients of this request. Nothing of it was sent. `Retry-After` and \
              `retryAfter` say when enough of the earlier messages are an hour old."
-        }
-        Reason::MailQueueFull => {
-            "Status 503. The server holds as many invitation messages waiting to be sent as \
-             `mail_invitation_queue` allows. Nothing of this request was sent. Try again later."
         }
         _ => return None,
     })

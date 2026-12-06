@@ -64,6 +64,8 @@ mod link_lock_order;
 mod lock_gate;
 mod loose_objects;
 mod mail_bounce_windows;
+mod mail_outbox;
+mod mail_outbox_causes;
 mod mail_suppressions;
 mod notifications;
 mod observe;

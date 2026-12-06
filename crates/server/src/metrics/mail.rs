@@ -1,171 +1,59 @@
-//! The metrics of outgoing mail: the messages the way took, the messages given up, by
-//! kind and by why, how many wait in each queue, and whether the way of sending is
-//! closed. No label names an address, an account or a reply of the mail provider.
+//! The metrics of outgoing mail: what became of each message, by kind and outcome, how
+//! many wait in the outbox and how long the oldest due has waited, by lane, and whether
+//! the way of sending is closed. No label names an address, an account or a reply of
+//! the mail provider.
 
-use prometheus::{IntCounter, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry};
+use std::time::Duration;
 
+use prometheus::{IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry};
+
+use super::scrape_read::ScrapeRead;
 use super::{Metrics, PREFIX};
 
-/// What a message is: it decides its queue, its share and its turn.
+/// How long what a scrape read of the outbox stays fresh.
+const OUTBOX_FRESH_FOR: Duration = Duration::from_secs(5);
+
+/// The messages that wait in one lane of the outbox, as a scrape read them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MailKind {
-    PasswordReset,
-    Invitation,
-    /// The link that confirms the address of a registration.
-    EmailVerification,
-    /// What an account's change of its address mails: the link that confirms it, to
-    /// the new address, and the notice of it, to the one before.
-    EmailChange,
-    /// Automated `D-1` or due-day reminder for an incomplete assigned card.
-    DueReminder,
-    /// The yearly notice of how an account's data was used (PIPA Article 20-2).
-    PrivacyNotice,
+pub(crate) struct LaneWaiting {
+    /// The lane, as the `lane` label names it.
+    pub(crate) lane: &'static str,
+    /// Messages without an outcome.
+    pub(crate) waiting: i64,
+    /// How long the earliest due of them has been due, in seconds; 0 if none is.
+    pub(crate) oldest_due_seconds: i64,
 }
-
-impl MailKind {
-    const ALL: [Self; 6] = [
-        Self::PasswordReset,
-        Self::Invitation,
-        Self::EmailVerification,
-        Self::EmailChange,
-        Self::DueReminder,
-        Self::PrivacyNotice,
-    ];
-
-    /// The value of the `kind` label.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::PasswordReset => "password_reset",
-            Self::Invitation => "invitation",
-            Self::EmailVerification => "email_verification",
-            Self::EmailChange => "email_change",
-            Self::DueReminder => "due_reminder",
-            Self::PrivacyNotice => "privacy_notice",
-        }
-    }
-
-    fn index(self) -> usize {
-        match self {
-            Self::PasswordReset => 0,
-            Self::Invitation => 1,
-            Self::EmailVerification => 2,
-            Self::EmailChange => 3,
-            Self::DueReminder => 4,
-            Self::PrivacyNotice => 5,
-        }
-    }
-
-    /// Whether the message lets somebody into their own account: it goes before the
-    /// invitations, and gives up a closed way as a reset link does.
-    pub(crate) fn goes_first(self) -> bool {
-        match self {
-            Self::PasswordReset | Self::EmailVerification | Self::EmailChange => true,
-            Self::Invitation | Self::DueReminder | Self::PrivacyNotice => false,
-        }
-    }
-
-    /// Whether the message is asked whether it still stands before its first attempt
-    /// too, not only before those after: a due reminder is written of a card and of its
-    /// assignee as the sweep read them, which may have changed while it waited for its
-    /// turn, and writing it makes nothing (a reset link is made when it is written, and
-    /// asked after). So is a yearly notice, of an account that may have been put out of
-    /// use while it waited.
-    pub(crate) fn is_asked_before_written(self) -> bool {
-        match self {
-            Self::DueReminder | Self::PrivacyNotice => true,
-            Self::PasswordReset
-            | Self::Invitation
-            | Self::EmailVerification
-            | Self::EmailChange => false,
-        }
-    }
-}
-
-/// Why a message was given up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MailFailure {
-    /// The way of sending refused it for good.
-    Permanent,
-    /// The way asked for later at every attempt.
-    Temporary,
-}
-
-impl MailFailure {
-    const ALL: [Self; 2] = [Self::Permanent, Self::Temporary];
-
-    /// The value of the `class` label.
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Permanent => "permanent",
-            Self::Temporary => "temporary",
-        }
-    }
-
-    fn index(self) -> usize {
-        match self {
-            Self::Permanent => 0,
-            Self::Temporary => 1,
-        }
-    }
-}
-
-/// The queues of outgoing mail, the values of the `queue` label.
-const QUEUES: [&str; 2] = ["recovery", "invitation"];
 
 /// The metrics of outgoing mail.
 #[derive(Debug)]
 pub(super) struct MailMetrics {
-    /// By [`MailKind::index`].
-    sent: [IntCounter; 6],
-    /// By [`MailKind::index`], then by [`MailFailure::index`].
-    failed: [[IntCounter; 2]; 6],
-    /// By queue, in the order of [`QUEUES`].
-    queue_depth: IntGaugeVec,
+    outcomes: IntCounterVec,
+    waiting: IntGaugeVec,
+    oldest_due: IntGaugeVec,
+    outbox_read: ScrapeRead,
     path_down: IntGauge,
     /// The suppression list's and the providers' events'.
     pub(super) events: super::mail_events::MailEventMetrics,
 }
 
 impl MailMetrics {
-    /// Makes the metrics and registers them in `registry`, every count at zero.
+    /// Makes the metrics and registers them in `registry`; the series are at zero once
+    /// the caller names their labels ([`Metrics::mail_labels`]).
     pub(super) fn register(registry: &Registry) -> prometheus::Result<Self> {
-        let sent = IntCounterVec::new(
+        let outcomes = IntCounterVec::new(
             Opts::new(
-                "mail_sent_total",
-                "How many messages the way of sending took, by kind (password_reset, \
-                 invitation, email_verification, email_change, due_reminder, \
-                 privacy_notice): with \
-                 mail_failed_total, the denominator of the share of mail that is given up. \
-                 No message sent and none failed leaves that share undefined, not zero.",
+                "mail_outcomes_total",
+                "What became of the messages of the outbox, by kind (password_reset, \
+                 email_verification, email_change, email_changed, email_reverted, \
+                 invitation, due_reminder, privacy_notice) and outcome: sent (the way took \
+                 it), refused (refused for good), suppressed (its address is on the \
+                 suppression list), given_up (not sent within its attempts or its time), \
+                 withdrawn (what it was written of no longer stands).",
             )
             .namespace(PREFIX),
-            &["kind"],
+            &["kind", "outcome"],
         )?;
-        registry.register(Box::new(sent.clone()))?;
-        let sent = MailKind::ALL.map(|kind| {
-            let counter = sent.with_label_values(&[kind.as_str()]);
-            counter.reset();
-            counter
-        });
-        let failed = IntCounterVec::new(
-            Opts::new(
-                "mail_failed_total",
-                "How many messages were given up, by kind (password_reset, invitation, \
-                 email_verification, email_change, due_reminder, privacy_notice) \
-                 and class: permanent (the mail server or provider refused it for good) \
-                 or temporary (it asked to try later at every attempt).",
-            )
-            .namespace(PREFIX),
-            &["kind", "class"],
-        )?;
-        registry.register(Box::new(failed.clone()))?;
-        let failed = MailKind::ALL.map(|kind| {
-            MailFailure::ALL.map(|class| {
-                let counter = failed.with_label_values(&[kind.as_str(), class.as_str()]);
-                counter.reset();
-                counter
-            })
-        });
+        registry.register(Box::new(outcomes.clone()))?;
         let path_down = IntGauge::with_opts(
             Opts::new(
                 "mail_path_down",
@@ -176,25 +64,41 @@ impl MailMetrics {
             .namespace(PREFIX),
         )?;
         registry.register(Box::new(path_down.clone()))?;
-        let queue_depth = IntGaugeVec::new(
+        let waiting = IntGaugeVec::new(
             Opts::new(
-                "mail_queue_depth",
-                "How many messages hold a place in a queue now, by queue: recovery \
-                 (password resets, confirmations of an address), invitation. They wait \
-                 for their turn or for another attempt, or are being sent; as the last \
-                 scrape found them. Kept in memory only.",
+                "mail_outbox_waiting",
+                "How many messages wait in the outbox without an outcome, by lane: \
+                 recovery (resets, confirmations and notices of an address), invitation \
+                 (invitations, due reminders), notice (the yearly privacy notices). Due, \
+                 waiting for another attempt, or being sent; as the last scrape read them.",
             )
             .namespace(PREFIX),
-            &["queue"],
+            &["lane"],
         )?;
-        registry.register(Box::new(queue_depth.clone()))?;
-        for queue in QUEUES {
-            queue_depth.with_label_values(&[queue]).set(0);
-        }
+        registry.register(Box::new(waiting.clone()))?;
+        let oldest_due = IntGaugeVec::new(
+            Opts::new(
+                "mail_outbox_oldest_due_seconds",
+                "How long the earliest due message of a lane has been due, in seconds; 0 \
+                 while none is. Growing while messages wait: the drain is behind, or the \
+                 way is closed.",
+            )
+            .namespace(PREFIX),
+            &["lane"],
+        )?;
+        registry.register(Box::new(oldest_due.clone()))?;
+        let outbox_read = ScrapeRead::register(
+            registry,
+            "mail_outbox_read_failures_total",
+            "How many reads of the outbox by a scrape failed or did not answer in time; \
+             the gauges of the outbox stay as they were read before.",
+            OUTBOX_FRESH_FOR,
+        )?;
         Ok(Self {
-            sent,
-            failed,
-            queue_depth,
+            outcomes,
+            waiting,
+            oldest_due,
+            outbox_read,
             path_down,
             events: super::mail_events::MailEventMetrics::register(registry)?,
         })
@@ -202,32 +106,68 @@ impl MailMetrics {
 }
 
 impl Metrics {
-    /// Counts a message of `kind` that the way of sending took.
-    pub(crate) fn mail_sent(&self, kind: MailKind) {
-        if let Some(kept) = &self.kept {
-            kept.mail.sent[kind.index()].inc();
-        }
-    }
-
-    /// Sets how many messages hold a place in the recovery queue and in the invitation
-    /// queue.
-    pub(crate) fn set_mail_queue(&self, recovery: usize, invitation: usize) {
+    /// Puts at zero the series of every message `kinds` and `outcomes` name, and of
+    /// every lane of `lanes`, so that a scrape shows them before anything happened.
+    pub(crate) fn mail_labels(
+        &self,
+        kinds: &[&'static str],
+        outcomes: &[&'static str],
+        lanes: &[&'static str],
+    ) {
         let Some(kept) = &self.kept else {
             return;
         };
-        for (queue, depth) in QUEUES.into_iter().zip([recovery, invitation]) {
-            kept.mail
-                .queue_depth
-                .with_label_values(&[queue])
-                .set(i64::try_from(depth).unwrap_or(i64::MAX));
+        for kind in kinds {
+            for outcome in outcomes {
+                kept.mail
+                    .outcomes
+                    .with_label_values(&[kind, outcome])
+                    .reset();
+            }
+        }
+        for lane in lanes {
+            kept.mail.waiting.with_label_values(&[lane]).set(0);
+            kept.mail.oldest_due.with_label_values(&[lane]).set(0);
         }
     }
 
-    /// Counts a message of `kind` that was given up, for `class`.
-    pub(crate) fn mail_failed(&self, kind: MailKind, class: MailFailure) {
-        if let Some(kept) = &self.kept {
-            kept.mail.failed[kind.index()][class.index()].inc();
+    /// Counts a message of `kind` that ended in `outcome`.
+    pub(crate) fn mail_outcome(&self, kind: &'static str, outcome: &'static str) {
+        self.mail_outcomes(kind, outcome, 1);
+    }
+
+    /// Counts `count` messages of `kind` that ended in `outcome`.
+    pub(crate) fn mail_outcomes(&self, kind: &'static str, outcome: &'static str, count: u64) {
+        if count > 0
+            && let Some(kept) = &self.kept
+        {
+            kept.mail
+                .outcomes
+                .with_label_values(&[kind, outcome])
+                .inc_by(count);
         }
+    }
+
+    /// Reads with `read` the messages that wait in each lane of the outbox, for a
+    /// scrape: the read names every lane.
+    pub(crate) async fn read_mail_outbox<E: std::fmt::Display + Send + 'static>(
+        &self,
+        read: impl Future<Output = Result<Vec<LaneWaiting>, E>> + Send + 'static,
+    ) {
+        let Some(kept) = &self.kept else {
+            return;
+        };
+        let mail = &kept.mail;
+        let (waiting, oldest_due) = (mail.waiting.clone(), mail.oldest_due.clone());
+        let keep = move |lanes: Vec<LaneWaiting>| {
+            for read in lanes {
+                waiting.with_label_values(&[read.lane]).set(read.waiting);
+                oldest_due
+                    .with_label_values(&[read.lane])
+                    .set(read.oldest_due_seconds);
+            }
+        };
+        mail.outbox_read.read("mail_outbox", read, keep).await;
     }
 
     /// Records that the way of sending closed.
@@ -249,50 +189,46 @@ impl Metrics {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_kind_and_class_has_its_own_counter() {
-        for (place, kind) in MailKind::ALL.into_iter().enumerate() {
-            assert_eq!(kind.index(), place, "{kind:?}");
-        }
-        for (place, class) in MailFailure::ALL.into_iter().enumerate() {
-            assert_eq!(class.index(), place, "{class:?}");
-        }
+    fn outcomes(metrics: &Metrics, kind: &str, outcome: &str) -> u64 {
+        metrics.kept.as_ref().map_or(0, |kept| {
+            kept.mail.outcomes.with_label_values(&[kind, outcome]).get()
+        })
     }
 
     #[test]
-    fn the_queue_depth_is_what_was_set_last() {
+    fn a_message_is_counted_under_its_kind_and_outcome_only() {
         let metrics = Metrics::kept().expect("the metrics register");
-        let depth = |queue: &str| {
-            metrics.kept.as_ref().map_or(-1, |kept| {
-                kept.mail.queue_depth.with_label_values(&[queue]).get()
+        metrics.mail_outcome("invitation", "sent");
+        metrics.mail_outcome("invitation", "sent");
+        metrics.mail_outcome("email_changed", "suppressed");
+        assert_eq!(outcomes(&metrics, "invitation", "sent"), 2);
+        assert_eq!(outcomes(&metrics, "email_changed", "suppressed"), 1);
+        assert_eq!(outcomes(&metrics, "invitation", "given_up"), 0);
+        assert_eq!(outcomes(&metrics, "password_reset", "sent"), 0);
+    }
+
+    #[tokio::test]
+    async fn the_lanes_are_at_zero_until_a_read_names_them() {
+        let metrics = Metrics::kept().expect("the metrics register");
+        metrics.mail_labels(&["invitation"], &["sent"], &["recovery", "invitation"]);
+        let gauge = |lane: &str| {
+            metrics.kept.as_ref().map_or((-1, -1), |kept| {
+                (
+                    kept.mail.waiting.with_label_values(&[lane]).get(),
+                    kept.mail.oldest_due.with_label_values(&[lane]).get(),
+                )
             })
         };
-        assert_eq!((depth("recovery"), depth("invitation")), (0, 0));
-        metrics.set_mail_queue(3, 12);
-        assert_eq!((depth("recovery"), depth("invitation")), (3, 12));
-        metrics.set_mail_queue(0, 11);
-        assert_eq!(
-            (depth("recovery"), depth("invitation")),
-            (0, 11),
-            "a queue that emptied is not left at what it held"
-        );
-    }
-
-    #[test]
-    fn a_sent_message_is_counted_under_its_kind_only() {
-        let metrics = Metrics::kept().expect("the metrics register");
-        metrics.mail_sent(MailKind::Invitation);
-        metrics.mail_sent(MailKind::Invitation);
-        metrics.mail_sent(MailKind::EmailChange);
-        let sent = |kind: MailKind| {
-            metrics
-                .kept
-                .as_ref()
-                .map_or(0, |kept| kept.mail.sent[kind.index()].get())
-        };
-        assert_eq!(sent(MailKind::Invitation), 2);
-        assert_eq!(sent(MailKind::EmailChange), 1);
-        assert_eq!(sent(MailKind::PasswordReset), 0);
-        assert_eq!(sent(MailKind::EmailVerification), 0);
+        assert_eq!((gauge("recovery"), gauge("invitation")), ((0, 0), (0, 0)));
+        let read = vec![LaneWaiting {
+            lane: "invitation",
+            waiting: 12,
+            oldest_due_seconds: 30,
+        }];
+        metrics
+            .read_mail_outbox(async move { Ok::<_, std::convert::Infallible>(read) })
+            .await;
+        assert_eq!(gauge("invitation"), (12, 30));
+        assert_eq!(gauge("recovery"), (0, 0));
     }
 }

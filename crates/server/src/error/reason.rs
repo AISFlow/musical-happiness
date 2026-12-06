@@ -289,8 +289,6 @@ reasons! {
     TooManyRecipients => "too_many_recipients", "Too many recipients";
     /// The workspace queued as many invitation messages within the hour as it may.
     InvitationMailLimit => "invitation_mail_limit", "Hourly invitation mail limit reached";
-    /// The server holds as many invitation messages waiting to be sent as it may.
-    MailQueueFull => "mail_queue_full", "Mail queue full";
     /// The search server the server is configured with cannot hold its index: bodies
     /// are not searched (nor, on the administration socket, made again where there is no
     /// search server).

@@ -4,9 +4,9 @@
 use tracing::Instrument as _;
 
 use super::slots::Busy;
-use super::{App, Slot, UnsentMail};
+use super::{App, Slot};
 use crate::error::{AppError, Reason};
-use crate::metrics::{OpenUploads, Pool};
+use crate::metrics::{LaneWaiting, OpenUploads, Pool};
 
 impl App {
     /// Runs `work` in the background, after the caller has returned. Used for
@@ -27,25 +27,6 @@ impl App {
         work: impl Future<Output = T> + Send + 'static,
     ) -> tokio::task::JoinHandle<T> {
         self.inner.background.spawn(work.in_current_span())
-    }
-
-    /// The mail queued and not yet delivered or given up: for the shutdown to say what
-    /// it leaves unsent.
-    pub fn unsent_mail(&self) -> UnsentMail {
-        self.inner.mail.unsent()
-    }
-
-    /// Logs how much mail still holds a place in its queue, if any: once the shutdown
-    /// stops waiting for it, it is not sent.
-    pub(crate) fn warn_of_unsent_mail(&self) {
-        let unsent = self.unsent_mail();
-        if !unsent.is_empty() {
-            tracing::warn!(
-                recovery = unsent.recovery,
-                invitations = unsent.invitations,
-                "mail still queued at shutdown: it is kept in memory and will not be sent"
-            );
-        }
     }
 
     /// Waits until all background work has finished, or `timeout` has passed. Returns
@@ -96,10 +77,6 @@ impl App {
         }
         let (exports, imports) = self.archives_running();
         metrics.set_archives_running(exports, imports);
-        // The queues' places are semaphores: what they say is what is queued, to the
-        // message, and no count of ours can drift from it.
-        let unsent = self.unsent_mail();
-        metrics.set_mail_queue(unsent.recovery, unsent.invitations);
         let pool = self.store().pool_status();
         metrics.set_pool(Pool {
             connections: pool.connections,
@@ -118,9 +95,30 @@ impl App {
         let idle_since = now.saturating_sub(self.config().session_idle_millis());
         let store = self.store().clone();
         let live_sessions = async move { store.count_live_sessions(now, idle_since).await };
+        let store = self.store().clone();
+        let outbox = async move {
+            let depths = store.mail_outbox_depth(now).await?;
+            // Every lane, one none waits in at zero.
+            Ok::<_, fvoci_store::StoreError>(
+                fvoci_model::MailLane::ALL
+                    .into_iter()
+                    .map(|lane| {
+                        let depth = depths.iter().find(|depth| depth.lane == lane);
+                        LaneWaiting {
+                            lane: lane.as_str(),
+                            waiting: depth.map_or(0, |depth| depth.waiting),
+                            oldest_due_seconds: depth
+                                .and_then(|depth| depth.oldest_due)
+                                .map_or(0, |due| now.saturating_sub(due).max(0) / 1000),
+                        }
+                    })
+                    .collect(),
+            )
+        };
         tokio::join!(
             metrics.read_open_uploads(open_uploads),
             metrics.read_live_sessions(live_sessions),
+            metrics.read_mail_outbox(outbox),
         );
     }
 

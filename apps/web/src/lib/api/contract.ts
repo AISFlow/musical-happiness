@@ -2868,10 +2868,12 @@ export interface paths {
          *     ends after seven days.
          *
          *     The answer is 204 whether or not another account or a registration has the
-         *     address: lookup and mail run once the answer is handed off, nothing is mailed for
-         *     an address somebody has, and nothing holds the address until it is confirmed. An
-         *     account, and an address, are mailed at most `mail_reset_per_account_hour` such
-         *     links an hour; more requests are answered the same and mail nothing.
+         *     address: whether somebody has the address is asked only as the message's turn to
+         *     be sent comes, nothing is mailed for an address somebody has, and nothing holds
+         *     the address until it is confirmed. An account, and an address, are mailed at most
+         *     `mail_reset_per_account_hour` such links an hour; when that hourly quota is
+         *     already reached, the pending change is still stored and answered 204 without
+         *     queuing a message.
          *
          *     **On a server that sends no mail** there is nothing to confirm an address with, as
          *     at registration: the address changes with this request, and the answer is 409 with
@@ -7398,20 +7400,21 @@ export interface paths {
          *     A guest link lets one person in once, so it is not sent: each recipient gets a
          *     one-use guest link of their own, to the same board or wiki in the same role and ending
          *     with it, made by the sender as their message leaves, naming the named link as its
-         *     `parentId` and the address as its `recipient` (and revoked if that message is
-         *     refused for good or given up). The named link is left as it is; messages go out
-         *     whether or not it was used, and revoking it revokes its children nobody used.
+         *     `parentId` and the address as its `recipient` (and revoked if the mail server did not
+         *     take that message). The named link is left as it is; messages go out whether or not
+         *     it was used, and revoking it revokes its children nobody used.
          *     Invalid recipients reject the whole request before sending.
          *     Each message is in the recipient's language when the mail is written in it, else the
          *     sender's setting, else `language`, else English. A server that sends no mail answers 404.
          *     A request names at most `invitation_mail_recipients` addresses, repeats counted
-         *     (400, `too_many_recipients`). Its messages are queued all or none: 429
-         *     (`invitation_mail_limit`, with `Retry-After`) when the workspace would pass
-         *     `invitation_mail_per_hour` messages within an hour or its organization its own
-         *     hourly limit (`invitation_mail_per_org_hour`), and 503 (`mail_queue_full`) when the
-         *     server's invitation queue cannot hold them all, or, on a server of several
-         *     organizations, the organization's share of it (half of what the others leave, at
-         *     least one request). A refused request sends nothing.
+         *     (400, `too_many_recipients`). Recipients already at the server-wide per-address
+         *     hourly cap (`invitation_mail_per_address_hour`) are silently skipped without
+         *     queuing a message or creating a guest link; the remaining admitted recipients'
+         *     messages are queued in the server's outbox all or none and kept there until they
+         *     are sent: 429 (`invitation_mail_limit`, with `Retry-After`) when the workspace
+         *     would pass `invitation_mail_per_hour` messages within an hour or its organization
+         *     its own hourly limit (`invitation_mail_per_org_hour`). A refused request sends
+         *     nothing.
          */
         post: operations["emailInvitation"];
         delete?: never;

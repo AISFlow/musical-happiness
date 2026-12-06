@@ -149,6 +149,18 @@ async fn a_signed_bounce_suppresses_its_recipient_once_and_the_queue_sends_it_no
         .map(|m| m.recipient)
         .collect();
     assert_eq!(recipients, ["user2@sample.com"], "{received:?}");
+    let mut outcomes = ts
+        .app
+        .store()
+        .texts_unchecked("SELECT recipient || ' ' || outcome FROM mail_outbox")
+        .await
+        .expect("the outbox is read");
+    outcomes.sort();
+    assert_eq!(
+        outcomes,
+        ["user1@sample.com suppressed", "user2@sample.com sent"],
+        "suppressed is the message's outcome: it is not tried again"
+    );
     let metrics = scrape_until(&ts, |body| {
         sample(
             body,

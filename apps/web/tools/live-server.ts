@@ -85,7 +85,7 @@ const fakeSearch =
   process.env.FVOCI_FAKE_SEARCH_BIN ?? path.join(REPO_ROOT, 'target/debug/examples/fake_search');
 const fakeSmtp = path.join(REPO_ROOT, 'target/debug/examples/fake_smtp');
 const liveDatabase = path.join(REPO_ROOT, 'target/debug/examples/live_database');
-/** The key the server seals client secrets with: a test's, kept nowhere else. */
+/** The key the server seals client secrets and queued mail secrets with: a test's, kept nowhere else. */
 const SECRET_KEY = Buffer.alloc(32, 7).toString('base64');
 
 /** Ends with a message where the test runner shows it (stdout, and stderr). */
@@ -270,10 +270,10 @@ const server = spawn(binary, ['--config', path.join(data, 'config.json')], {
   env: {
     ...environment,
     FVOCI_LOG_FORMAT: 'json',
+    FVOCI_SECRET_KEY: SECRET_KEY,
     NO_COLOR: '1',
     ...(withProvider
       ? {
-          FVOCI_SECRET_KEY: SECRET_KEY,
           FVOCI_OIDC_ALLOW_PRIVATE_ADDRESSES: 'true',
           // The receivers of the webhooks' tests listen on loopback ports.
           FVOCI_WEBHOOK_ALLOW_PRIVATE_ADDRESSES: 'true',
