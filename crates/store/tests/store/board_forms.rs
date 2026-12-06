@@ -150,6 +150,7 @@ pub(crate) async fn send(
             at: 1_700_000_000_000,
             rolls: std::iter::repeat(roll),
             most_notifications: 200,
+            mail: true,
         })
         .await
         .map(|taken| taken.card)

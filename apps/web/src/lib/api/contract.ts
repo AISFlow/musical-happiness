@@ -11469,8 +11469,47 @@ export interface components {
              *     set with it, and no other tier may be.
              */
             alphaEarlyAdopter?: boolean;
-            /** @description The overrides, all of them: one left out is taken away. */
-            overrides?: components["schemas"]["EntitlementOverrides"];
+            overrides?: {
+                /** @description Whether it may take only sessions made through its provider. */
+                canRequireSso?: boolean | null;
+                /**
+                 * Format: int64
+                 * @description Cards its forms take in a calendar month (UTC).
+                 */
+                formSubmissionsPerMonth?: number | null;
+                /**
+                 * Format: int64
+                 * @description Personal API tokens one member has that reach its workspaces.
+                 */
+                maxApiTokensPerMember?: number | null;
+                /**
+                 * Format: int64
+                 * @description Bytes of one file.
+                 */
+                maxFileBytes?: number | null;
+                /**
+                 * Format: int64
+                 * @description Members of the organization.
+                 */
+                maxMembers?: number | null;
+                /**
+                 * Format: int64
+                 * @description Webhooks of the organization.
+                 */
+                maxOrgWebhooks?: number | null;
+                /**
+                 * Format: int64
+                 * @description Bytes of files stored across the organization.
+                 */
+                maxStorageBytes?: number | null;
+                /**
+                 * Format: int64
+                 * @description Messages of its workspaces' mail in a calendar month (UTC).
+                 */
+                workspaceMailPerMonth?: number | null;
+            } & {
+                [key: string]: unknown;
+            };
             /** @description Why, recorded in `operator_audit_log` (1-500 chars). */
             reason: string;
             tier?: components["schemas"]["Tier"] | null;

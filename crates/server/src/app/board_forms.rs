@@ -207,6 +207,7 @@ impl App {
                     at: now_millis(),
                     rolls: random_rolls(),
                     most_notifications: super::notifications::LIMITS.most_of_a_person,
+                    mail: app.config().mail_enabled(),
                 };
                 app.store_telling(ChangeNotification::Send)
                     .submit_board_form(submitted)
@@ -219,8 +220,13 @@ impl App {
             ChangeAction::Add,
             &accepted.card.id,
         );
-        if accepted.alerted {
+        if accepted.mailed {
             self.wake_mail();
+        }
+        if let Some(org_id) = self.store().tenant().org_id() {
+            for admin in &accepted.told {
+                self.ws().notifications_changed(admin, &[&org_id]).await;
+            }
         }
         self.tell_now(
             Changes::in_workspace(&accepted.workspace_id)

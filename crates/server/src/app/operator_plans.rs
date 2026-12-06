@@ -76,8 +76,13 @@ impl App {
                 return Err(error);
             }
         };
+        // The tier the grant sets: TEAM with the alpha's, `null` where it keeps the one
+        // the organization is on.
+        let tier = grant
+            .tier
+            .or(grant.alpha_early_adopter.then_some(Tier::Team));
         let detail = json!({
-            "tier": grant.tier.map(Tier::as_str),
+            "tier": tier.map(Tier::as_str),
             "alphaEarlyAdopter": grant.alpha_early_adopter,
             "overrides": grant.overrides,
         });

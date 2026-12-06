@@ -18,7 +18,7 @@ use std::sync::atomic::Ordering;
 
 use fvoci_model::{Capability, EntitlementMode};
 
-pub(crate) use alert::{FormAlert, alert_form_admins};
+pub(crate) use alert::{FormAlert, FormAlerted, alert_form_admins};
 pub(crate) use gates::{room_for_member, room_for_tokens};
 pub use ledger::CountedUsage;
 pub(crate) use ledger::{FormCount, count_form, over_mail_quota};

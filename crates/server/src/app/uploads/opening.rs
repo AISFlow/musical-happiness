@@ -64,13 +64,18 @@ impl App {
         new.name = new.name.nfc().collect();
         new.check()?;
         let files = self.file_limits().await?;
-        let limit = match purpose {
-            UploadPurpose::File => files.largest_file,
+        // The server's limit, which a refusal of the server names; the plan's may be less.
+        let server_limit = match purpose {
+            UploadPurpose::File => self.settings().largest_file(),
             UploadPurpose::Import => self.limits().largest_import,
         };
+        let limit = match purpose {
+            UploadPurpose::File => files.largest_file,
+            UploadPurpose::Import => server_limit.get(),
+        };
         // Checked above: the size is no less than zero.
-        if new.size.unsigned_abs() > limit.get() {
-            let too_large = || file_to_upload::too_large(purpose, limit);
+        if new.size.unsigned_abs() > limit {
+            let too_large = || file_to_upload::too_large(purpose, server_limit);
             return Err(match purpose {
                 UploadPurpose::File => files.file_refused(too_large),
                 UploadPurpose::Import => too_large(),

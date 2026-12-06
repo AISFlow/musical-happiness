@@ -13,7 +13,9 @@ use crate::blocks::insert_blocks;
 use crate::card_room;
 use crate::db::{Id, LockRank, Param, RowLock, Scope};
 use crate::directory::IN_USE;
-use crate::entitlements::{FormAlert, FormCount, OverPlan, alert_form_admins, count_form};
+use crate::entitlements::{
+    FormAlert, FormAlerted, FormCount, OverPlan, alert_form_admins, count_form,
+};
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::notification_noting::Telling;
@@ -37,6 +39,9 @@ pub struct FormCard<'a, R> {
     /// The most notifications a person has: the organization's administrators are told
     /// once a month that its forms took the cap of its plan.
     pub most_notifications: i64,
+    /// Whether the server sends mail: the administrators told of the cap are mailed
+    /// only then.
+    pub mail: bool,
 }
 
 impl<R> std::fmt::Debug for FormCard<'_, R> {
@@ -62,8 +67,12 @@ pub struct FormTaken {
     /// What the form shows once it was sent, as it was when the card was taken.
     pub thank_you_message: String,
     /// Whether the card took the month's cap of the organization's plan, and its
-    /// administrators were told: a notification each, and a message queued.
+    /// administrators in use were told.
     pub alerted: bool,
+    /// The administrators notified of the cap, by identifier.
+    pub told: Vec<String>,
+    /// Whether a message of the cap was queued to any of them.
+    pub mailed: bool,
 }
 
 impl Store {
@@ -110,6 +119,7 @@ impl Store {
             at,
             rolls,
             most_notifications,
+            mail,
         } = submitted;
         self.transaction(async |scope| {
             hold_policy(scope, form_id).await?;
@@ -153,7 +163,7 @@ impl Store {
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
-            if alert {
+            let alerted = if alert {
                 let alert = FormAlert {
                     org_id: &org_id,
                     workspace_id: &board.workspace_id,
@@ -161,9 +171,12 @@ impl Store {
                     card_id,
                     at,
                     most_notifications,
+                    mail,
                 };
-                alert_form_admins(scope, &alert).await?;
-            }
+                alert_form_admins(scope, &alert).await?
+            } else {
+                FormAlerted::default()
+            };
             let renumbered = card_room::take_renumbered(scope, [blocks[0].id.as_str()]).await?;
             let [card] = blocks;
             Ok(FormTaken {
@@ -172,6 +185,8 @@ impl Store {
                 workspace_id: board.workspace_id,
                 thank_you_message: form.settings.thank_you_message,
                 alerted: alert,
+                told: alerted.told,
+                mailed: alerted.mailed,
             })
         })
         .await
