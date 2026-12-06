@@ -292,3 +292,185 @@ async fn due_reminder_sent_deduplicates_and_guards_toctou() {
     }
     test.teardown().await;
 }
+
+/// Seeds an admin with `max_notifications` existing notifications, a board form at 9/10
+/// monthly submissions, and `rounds` due cards ready to remind for `cap_alert_and_due_reminder`.
+async fn seed_cap_alert_race(
+    test: &TestStore,
+    admin: &str,
+    at: i64,
+    max_notifications: i64,
+    rounds: usize,
+) -> (
+    String,
+    String,
+    Vec<(String, fvoci_store::DueSoonCardCandidate)>,
+) {
+    use fvoci_model::{EntitlementMode, PeriodYm};
+
+    use crate::board_forms::{board, form, token};
+
+    test.set_entitlement_mode(EntitlementMode::On);
+    let org_id = &test.org_id;
+    let period = PeriodYm::of_millis(at).expect("period");
+    for sql in [
+        format!(
+            "UPDATE org_entitlements SET form_submissions_per_month = 10, \
+             workspace_mail_per_month = 200 WHERE org_id = '{org_id}'"
+        ),
+        format!(
+            "INSERT INTO org_usage (org_id, period_ym, form_submissions, workspace_mail) \
+             VALUES ('{org_id}', '{period}', 9, 0)"
+        ),
+    ] {
+        test.system()
+            .execute_unchecked(&sql)
+            .await
+            .expect("plan and usage seeded");
+    }
+
+    let form_board = board(test, admin).await;
+    let made_form = test
+        .create_board_form(&form(&form_board, admin, &token('d')))
+        .await
+        .expect("form created");
+
+    let mut candidates = Vec::with_capacity(rounds);
+    for round in 0..rounds {
+        let day = format!("2026-06-{:02}", round + 1);
+        let card = assigned_due_card(test, admin, &day).await;
+        let found = test
+            .system()
+            .due_soon_card_candidates(Some(&day), &day, None, 50)
+            .await
+            .expect("candidates")
+            .into_iter()
+            .find(|c| c.card_id == card.id)
+            .expect("candidate for card");
+        candidates.push((day, found));
+    }
+
+    // Fill the admin's inbox to `max_notifications` so every alert and reminder invokes
+    // `keep_newest` and deletes the oldest notification row.
+    for idx in 0..max_notifications {
+        let nid = new_id();
+        let ts = at - (max_notifications - idx) * 1_000;
+        test.system()
+            .execute_unchecked(&format!(
+                "INSERT INTO notifications (recipient_id, id, org_id, kind, source_id, \
+                 block_id, container_id, actor_id, made_by, created_at, updated_at, times, \
+                 doers, counted, read_at) VALUES ('{admin}', '{nid}', '{org_id}', 'due_today', \
+                 '{nid}', '{nid}', '{form_board}', NULL, NULL, to_timestamp({ts} / 1000.0), \
+                 to_timestamp({ts} / 1000.0), 1, '[]', '[]', NULL)"
+            ))
+            .await
+            .expect("seed notification");
+    }
+
+    (made_form.id, form_board, candidates)
+}
+
+/// A form cap alert and a due reminder with workspace mail for the same admin at the
+/// notification ceiling take `org_usage` and `notifications` in the same order, so
+/// running them concurrently never deadlocks (`40P01`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cap_alert_and_due_reminder_at_max_notifications_do_not_deadlock() {
+    use std::sync::Arc;
+
+    use fvoci_model::{DueReminderKind, EntitlementMode, MailKind, PeriodYm};
+    use fvoci_store::{FormCard, MailPayload, NewMail};
+    use tokio::sync::Barrier;
+
+    use crate::board_forms::{sent, token};
+
+    const AT: i64 = 1_700_000_000_000;
+    const MAX_NOTIFICATIONS: i64 = 5;
+    const ROUNDS: usize = 20;
+
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let org_id = test.org_id.clone();
+    let period = PeriodYm::of_millis(AT).expect("period");
+    let (form_id, form_board, candidates) =
+        seed_cap_alert_race(&test, &admin, AT, MAX_NOTIFICATIONS, ROUNDS).await;
+
+    let system = test.system();
+    system.set_entitlement_mode(EntitlementMode::On);
+    for (round, (day, candidate)) in candidates.into_iter().enumerate() {
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE org_usage SET form_submissions = 9, forms_alerted_at = NULL \
+                 WHERE org_id = '{org_id}' AND period_ym = '{period}'"
+            ))
+            .await
+            .expect("reset usage for round");
+
+        let barrier = Arc::new(Barrier::new(2));
+        let (b1, b2) = (Arc::clone(&barrier), Arc::clone(&barrier));
+        let (store_form, store_rem) = (test.store.clone(), system.clone());
+        let (fid, bid) = (form_id.clone(), form_board.clone());
+        let (org_for_mail, admin_for_mail) = (org_id.clone(), admin.clone());
+        let now = AT + i64::try_from(round).expect("round") * 10;
+
+        let form_task = tokio::spawn(async move {
+            b1.wait().await;
+            store_form
+                .submit_board_form(FormCard {
+                    form_id: &fid,
+                    container_id: &bid,
+                    token: &token('d'),
+                    submission: &sent("bug"),
+                    card_id: &new_id(),
+                    at: now,
+                    rolls: std::iter::repeat(0),
+                    most_notifications: MAX_NOTIFICATIONS,
+                    mail: true,
+                })
+                .await
+        });
+        let reminder_task = tokio::spawn(async move {
+            let (mail_id, payload) = (new_id(), MailPayload::new("{}".to_owned()));
+            let mail = NewMail {
+                id: &mail_id,
+                kind: MailKind::DueReminder,
+                recipient: "admin@example.com",
+                user_id: Some(&admin_for_mail),
+                org_id: Some(&org_for_mail),
+                payload: &payload,
+                now,
+            };
+            b2.wait().await;
+            store_rem
+                .notify_due_soon_card(
+                    &candidate,
+                    &day,
+                    DueReminderKind::DueDay,
+                    now,
+                    MAX_NOTIFICATIONS,
+                    Some(mail),
+                )
+                .await
+        });
+
+        let (form_res, rem_res) = tokio::join!(form_task, reminder_task);
+        let taken = form_res
+            .expect("form task joined")
+            .unwrap_or_else(|error| panic!("round {round} form failed: {error:?}"));
+        let held = rem_res
+            .expect("reminder task joined")
+            .unwrap_or_else(|error| panic!("round {round} reminder failed: {error:?}"));
+        assert!(taken.alerted, "round {round} should alert admins");
+        assert_eq!(held, Some(false), "round {round} reminder queued mail");
+    }
+
+    let mail_count = test
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT workspace_mail::text FROM org_usage \
+             WHERE org_id = '{org_id}' AND period_ym = '{period}'"
+        ))
+        .await
+        .expect("usage read");
+    assert_eq!(mail_count, [ROUNDS.to_string()]);
+    test.teardown().await;
+}

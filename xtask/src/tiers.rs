@@ -69,6 +69,7 @@ fn is_plans(file: &str) -> bool {
 pub(crate) fn find(source: &Source, names: &BTreeSet<String>) -> Vec<Place> {
     let mut finder = Finder {
         names,
+        self_is_tier: Vec::new(),
         lines: BTreeSet::new(),
     };
     finder.visit_file(&source.syntax);
@@ -79,16 +80,50 @@ pub(crate) fn find(source: &Source, names: &BTreeSet<String>) -> Vec<Place> {
         .collect()
 }
 
-/// The names the sources give the type `Tier`: its own, what `use … Tier as …` and
-/// `use … Tier::{self as …}` rename it to, and `type … = …Tier;`, in any of them.
+/// An identifier's name without any `r#` raw-identifier prefix.
+fn bare_name(ident: &impl ToString) -> String {
+    let raw = ident.to_string();
+    raw.strip_prefix("r#").unwrap_or(&raw).to_owned()
+}
+
+fn is_variant(ident: &impl ToString) -> bool {
+    let name = bare_name(ident);
+    VARIANTS.contains(&name.as_str())
+}
+
+fn unwrap_type(mut ty: &syn::Type) -> &syn::Type {
+    loop {
+        match ty {
+            syn::Type::Group(group) => ty = &group.elem,
+            syn::Type::Paren(paren) => ty = &paren.elem,
+            _ => return ty,
+        }
+    }
+}
+
+/// The names the sources give the type `Tier`: its own, what `use … as …`,
+/// `use …::{self as …}` and `type … = …;` give it, transitively across all sources.
 fn tier_names(sources: &[&Source]) -> BTreeSet<String> {
-    struct Renames(BTreeSet<String>);
+    struct Renames {
+        names: BTreeSet<String>,
+        changed: bool,
+    }
     impl Renames {
+        fn add(&mut self, ident: &syn::Ident) {
+            if self.names.insert(bare_name(ident)) {
+                self.changed = true;
+            }
+        }
+
+        fn contains(&self, ident: &syn::Ident) -> bool {
+            self.names.contains(&bare_name(ident))
+        }
+
         /// The renames of `self` under `use … Tier::`.
         fn selves(&mut self, tree: &syn::UseTree) {
             match tree {
-                syn::UseTree::Rename(rename) if rename.ident == "self" => {
-                    self.0.insert(rename.rename.to_string());
+                syn::UseTree::Rename(rename) if bare_name(&rename.ident) == "self" => {
+                    self.add(&rename.rename);
                 }
                 syn::UseTree::Group(group) => group.items.iter().for_each(|tree| self.selves(tree)),
                 _ => {}
@@ -97,67 +132,79 @@ fn tier_names(sources: &[&Source]) -> BTreeSet<String> {
     }
     impl<'ast> Visit<'ast> for Renames {
         fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
-            if rename.ident == "Tier" {
-                self.0.insert(rename.rename.to_string());
+            if self.contains(&rename.ident) {
+                self.add(&rename.rename);
             }
         }
 
         fn visit_use_path(&mut self, path: &'ast syn::UsePath) {
-            if path.ident == "Tier" {
+            if self.contains(&path.ident) {
                 self.selves(&path.tree);
             }
             visit::visit_use_path(self, path);
         }
 
         fn visit_item_type(&mut self, alias: &'ast syn::ItemType) {
-            if let syn::Type::Path(aliased) = &*alias.ty
+            if let syn::Type::Path(aliased) = unwrap_type(&alias.ty)
                 && aliased
                     .path
                     .segments
                     .last()
-                    .is_some_and(|last| last.ident == "Tier")
+                    .is_some_and(|last| self.contains(&last.ident))
             {
-                self.0.insert(alias.ident.to_string());
+                self.add(&alias.ident);
             }
         }
     }
-    let mut renames = Renames(BTreeSet::from(["Tier".to_owned()]));
-    for source in sources {
-        renames.visit_file(&source.syntax);
+    let mut renames = Renames {
+        names: BTreeSet::from(["Tier".to_owned()]),
+        changed: true,
+    };
+    while renames.changed {
+        renames.changed = false;
+        for source in sources {
+            renames.visit_file(&source.syntax);
+        }
     }
-    renames.0
+    renames.names
 }
 
 struct Finder<'names> {
     /// The names of the type `Tier`.
     names: &'names BTreeSet<String>,
+    /// Stack of enclosing `impl` blocks: `true` when `Self` names `Tier` (or an alias).
+    self_is_tier: Vec<bool>,
     /// The lines where a tier is named.
     lines: BTreeSet<usize>,
 }
 
 impl Finder<'_> {
     fn is_tier(&self, ident: &impl ToString) -> bool {
-        self.names.contains(&ident.to_string())
+        let name = bare_name(ident);
+        self.names.contains(&name)
+            || (name == "Self" && self.self_is_tier.last().copied().unwrap_or(false))
     }
 
-    /// The tokens of a macro, which syn does not parse: `Tier :: Team` among them.
+    fn type_is_tier(&self, ty: &syn::Type) -> bool {
+        matches!(
+            unwrap_type(ty),
+            syn::Type::Path(of)
+                if of.path.segments.last().is_some_and(|last| self.is_tier(&last.ident))
+        )
+    }
+
+    /// The tokens of a macro, which syn does not parse: `Tier::Team` and `<Tier>::Team`.
     fn tokens(&mut self, tokens: TokenStream) {
         let trees: Vec<TokenTree> = tokens.into_iter().collect();
         for (at, tree) in trees.iter().enumerate() {
             match tree {
                 TokenTree::Group(group) => self.tokens(group.stream()),
                 TokenTree::Ident(ident) if self.is_tier(ident) => {
-                    let named = matches!(
-                        (trees.get(at + 1), trees.get(at + 2), trees.get(at + 3)),
-                        (
-                            Some(TokenTree::Punct(first)),
-                            Some(TokenTree::Punct(second)),
-                            Some(TokenTree::Ident(variant)),
-                        ) if first.as_char() == ':'
-                            && second.as_char() == ':'
-                            && VARIANTS.iter().any(|name| variant == name)
-                    );
-                    if named {
+                    let direct = matches_colon_variant(&trees, at + 1);
+                    let qualified = preceded_by_lt(&trees, at)
+                        && matches!(trees.get(at + 1), Some(TokenTree::Punct(gt)) if gt.as_char() == '>')
+                        && matches_colon_variant(&trees, at + 2);
+                    if direct || qualified {
                         self.lines.insert(ident.span().start().line);
                     }
                 }
@@ -171,10 +218,8 @@ impl Finder<'_> {
     fn use_tree(&mut self, tree: &syn::UseTree) {
         fn names_a_variant(tree: &syn::UseTree) -> bool {
             match tree {
-                syn::UseTree::Name(name) => VARIANTS.iter().any(|variant| name.ident == variant),
-                syn::UseTree::Rename(rename) => {
-                    VARIANTS.iter().any(|variant| rename.ident == variant)
-                }
+                syn::UseTree::Name(name) => is_variant(&name.ident),
+                syn::UseTree::Rename(rename) => is_variant(&rename.ident),
                 syn::UseTree::Glob(_) => true,
                 syn::UseTree::Group(group) => group.items.iter().any(names_a_variant),
                 syn::UseTree::Path(_) => false,
@@ -197,11 +242,42 @@ impl Finder<'_> {
     }
 }
 
+fn matches_colon_variant(trees: &[TokenTree], start: usize) -> bool {
+    matches!(
+        (trees.get(start), trees.get(start + 1), trees.get(start + 2)),
+        (
+            Some(TokenTree::Punct(first)),
+            Some(TokenTree::Punct(second)),
+            Some(TokenTree::Ident(variant)),
+        ) if first.as_char() == ':' && second.as_char() == ':' && is_variant(variant)
+    )
+}
+
+fn preceded_by_lt(trees: &[TokenTree], at: usize) -> bool {
+    let mut index = at;
+    while index > 0 {
+        index -= 1;
+        match &trees[index] {
+            TokenTree::Punct(p) if p.as_char() == '<' => return true,
+            TokenTree::Ident(_) => {}
+            TokenTree::Punct(p) if p.as_char() == ':' => {}
+            _ => return false,
+        }
+    }
+    false
+}
+
 impl<'ast> Visit<'ast> for Finder<'_> {
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        self.self_is_tier.push(self.type_is_tier(&item.self_ty));
+        visit::visit_item_impl(self, item);
+        self.self_is_tier.pop();
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<&syn::PathSegment> = path.segments.iter().collect();
         for pair in segments.windows(2) {
-            if self.is_tier(&pair[0].ident) && VARIANTS.iter().any(|name| pair[1].ident == name) {
+            if self.is_tier(&pair[0].ident) && is_variant(&pair[1].ident) {
                 self.lines.insert(pair[1].ident.span().start().line);
             }
         }
@@ -211,14 +287,9 @@ impl<'ast> Visit<'ast> for Finder<'_> {
     /// `<Tier>::Team`: a variant through the type as a qualified self.
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
         if let Some(qself) = &path.qself
-            && let syn::Type::Path(of) = &*qself.ty
-            && of
-                .path
-                .segments
-                .last()
-                .is_some_and(|last| self.is_tier(&last.ident))
+            && self.type_is_tier(&qself.ty)
             && let Some(variant) = path.path.segments.iter().nth(qself.position)
-            && VARIANTS.iter().any(|name| variant.ident == name)
+            && is_variant(&variant.ident)
         {
             self.lines.insert(variant.ident.span().start().line);
         }
@@ -346,5 +417,43 @@ mod tests {
         ] {
             assert!(!is_plans(file), "{file}");
         }
+    }
+
+    #[test]
+    fn self_variants_in_tier_impls_are_found_while_other_enums_pass() {
+        let text = "impl fvoci_model::Tier {\n\
+                        fn is_paid(self) -> bool { matches!(self, Self::Team | Self::Enterprise) }\n\
+                        fn label(self) -> &'static str { Self::as_str(self) }\n\
+                        fn nested() {\n\
+                            impl Named { fn ok(&self) -> bool { matches!(self, Self::Team) } }\n\
+                        }\n\
+                    }\n\
+                    impl Paying for Tier {\n\
+                        fn paying(&self) -> bool { *self == Self::Edu || *self == <Self>::Free }\n\
+                    }\n\
+                    impl Named {\n\
+                        fn ok(&self) -> bool { matches!(self, Self::Free | Self::Team) }\n\
+                    }\n";
+        assert_eq!(found(text), [2, 9]);
+    }
+
+    #[test]
+    fn transitive_renames_aliases_raw_idents_and_macro_qself_are_found() {
+        let a = probe(
+            "crates/server/src/a.rs",
+            "pub use fvoci_model::Tier as PlanTier;\n",
+        );
+        let b = probe(
+            "crates/server/src/b.rs",
+            "use crate::a::PlanTier as Paid;\n\
+             type Level = Paid;\n\
+             type Rank = Level;\n\
+             fn a(t: Rank) -> bool { t == Rank::Enterprise }\n\
+             fn b(t: Tier) -> bool { matches!(t, <Tier>::Team | <fvoci_model::Tier>::Edu) }\n\
+             fn c(t: Tier) -> bool { t == r#Tier::r#Free || matches!(t, r#Tier::r#Team) }\n",
+        );
+        let names = tier_names(&[&a, &b]);
+        let lines: Vec<usize> = find(&b, &names).iter().map(|place| place.line).collect();
+        assert_eq!(lines, [4, 5, 6]);
     }
 }

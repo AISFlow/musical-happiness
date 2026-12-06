@@ -13,6 +13,7 @@ import { BackendError } from '$lib/state/backend.ts';
 import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
 import type { OidcProvider } from '$lib/state/oidc.ts';
 import type { Organization, Organizations, OrgMember } from '$lib/state/organization.ts';
+import type { OrgUsage } from '$lib/state/plan-types.ts';
 
 afterEach(cleanup);
 
@@ -22,6 +23,7 @@ const BEA: OrgMember = { userId: 'u2', username: 'bea', displayName: 'Bea', role
 function apiWith(
   members: OrgMember[],
   removeMember: Organizations['removeMember'] = vi.fn(() => Promise.resolve()),
+  usage?: Organizations['usage'],
 ): { api: Organizations; removeMember: Organizations['removeMember'] } {
   const api = {
     organization: () =>
@@ -30,13 +32,42 @@ function apiWith(
     members: () => Promise.resolve([...members]),
     records: () => Promise.resolve([]),
     oidcProvider: () => Promise.resolve(undefined),
+    usage:
+      usage ??
+      (() =>
+        Promise.resolve<OrgUsage>({
+          enforced: true,
+          tier: 'free',
+          entitlements: {
+            maxMembers: 5,
+            maxStorageBytes: 1024,
+            maxFileBytes: 256,
+            formSubmissionsPerMonth: 20,
+            workspaceMailPerMonth: 100,
+            canRequireSso: false,
+            maxApiTokensPerMember: 1,
+            maxOrgWebhooks: 2,
+          },
+          usage: {
+            members: members.length,
+            storageBytes: 0,
+            formSubmissions: 0,
+            workspaceMail: 0,
+          },
+          period: '2026-12',
+          resetsAt: Date.UTC(2027, 0, 1),
+        })),
     removeMember,
   } as unknown as Organizations;
   return { api, removeMember };
 }
 
-async function mount(members: OrgMember[], removeMember?: Organizations['removeMember']) {
-  const made = apiWith(members, removeMember);
+async function mount(
+  members: OrgMember[],
+  removeMember?: Organizations['removeMember'],
+  usage?: Organizations['usage'],
+) {
+  const made = apiWith(members, removeMember, usage);
   const admin = new OrgAdmin(made.api, 'o1');
   await admin.load();
   render(OrgPage, {
@@ -124,6 +155,57 @@ describe('removing a member from the organization screen', () => {
     });
     const list = screen.getByTestId('org-members');
     expect(within(list).queryByRole('button', { name: /Remove/ })).toBeNull();
+  });
+
+  it('re-reads organization usage when a member is removed', async () => {
+    const members = [ADA, BEA];
+    const removeMember = vi.fn<Organizations['removeMember']>(() => {
+      members.splice(1, 1);
+      return Promise.resolve();
+    });
+    const usage = vi.fn<Organizations['usage']>(() =>
+      Promise.resolve<OrgUsage>({
+        enforced: true,
+        tier: 'free',
+        entitlements: {
+          maxMembers: 5,
+          maxStorageBytes: 1024,
+          maxFileBytes: 256,
+          formSubmissionsPerMonth: 20,
+          workspaceMailPerMonth: 100,
+          canRequireSso: false,
+          maxApiTokensPerMember: 1,
+          maxOrgWebhooks: 2,
+        },
+        usage: {
+          members: members.length,
+          storageBytes: 0,
+          formSubmissions: 0,
+          workspaceMail: 0,
+        },
+        period: '2026-12',
+        resetsAt: Date.UTC(2027, 0, 1),
+      }),
+    );
+    await mount(members, removeMember, usage);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('2 of 5');
+    });
+    expect(usage).toHaveBeenCalledTimes(1);
+
+    await fireEvent.click(
+      within(screen.getByTestId('org-members')).getByRole('button', { name: /Remove Bea/ }),
+    );
+    await fireEvent.click(
+      within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('org-members')).not.toHaveTextContent('@bea');
+      expect(screen.getByTestId('org-usage')).toHaveTextContent('1 of 5');
+    });
+    expect(usage).toHaveBeenCalledTimes(2);
   });
 });
 

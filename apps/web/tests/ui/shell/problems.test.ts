@@ -37,6 +37,8 @@ describe('the problems told', () => {
     const told = screen.getByTestId('problems');
     expect(told).not.toHaveTextContent('You may not import');
     expect(told).not.toHaveTextContent('not allowed');
-    expect(told).toHaveTextContent("Your organization's plan stores no more");
+    expect(told).toHaveTextContent(
+      "Your organization's plan stores no file this large, or no more files.",
+    );
   });
 });

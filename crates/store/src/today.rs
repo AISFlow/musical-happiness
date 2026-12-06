@@ -452,7 +452,10 @@ impl Store {
                 return Ok(None);
             }
 
-            let notif_id = new_id();
+            let held = match mail {
+                Some(mail) => mail_outbox::insert_mail(scope, &mail).await?,
+                None => false,
+            };
             let mut insert = scope.sql(
                 "INSERT INTO notifications (recipient_id, id, org_id, kind, source_id, \
                  block_id, container_id, actor_id, made_by, created_at, updated_at, times, \
@@ -460,7 +463,7 @@ impl Store {
             );
             insert
                 .bind(Id(&candidate.user_id))
-                .push_bind(", ", Id(&notif_id))
+                .push_bind(", ", Id(&new_id()))
                 .push_bind(", ", Id(&candidate.org_id))
                 .push_bind(", ", reminder_kind.notification_kind().as_str())
                 .push_bind(", ", Id(&candidate.card_id))
@@ -472,10 +475,7 @@ impl Store {
                 .push(", 1, '[]', '[]', NULL)");
             scope.execute(insert).await?;
             keep_newest(scope, &candidate.user_id, most_of_a_person).await?;
-            Ok(Some(match mail {
-                Some(mail) => mail_outbox::insert_mail(scope, &mail).await?,
-                None => false,
-            }))
+            Ok(Some(held))
         })
         .await
     }
