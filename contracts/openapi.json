@@ -1706,7 +1706,7 @@
             "type": "object"
           },
           {
-            "description": "The card's due date (the board's date property of deadlines) was reached: its\nday began in the rule's time zone, or its time came. Found by the server's sweep\nof deadlines, at most a quarter of an hour late, for deadlines of the last two\ndays; a card that is done is not swept.",
+            "description": "The card's due date (the board's date property of deadlines) was reached: its\nday began in the rule's time zone, or its time came. Found by the server's sweep\nof deadlines, at most a quarter of an hour late, for deadlines of the last three\ndays; a card that is done is not swept.",
             "properties": {
               "type": {
                 "enum": [
@@ -7492,6 +7492,8 @@
             "items": {
               "$ref": "#/components/schemas/AutomationAction"
             },
+            "maxItems": 10,
+            "minItems": 1,
             "type": "array"
           },
           "conditions": {
@@ -7499,28 +7501,22 @@
             "items": {
               "$ref": "#/components/schemas/AutomationCondition"
             },
-            "type": [
-              "array",
-              "null"
-            ]
+            "maxItems": 10,
+            "type": "array"
           },
           "enabled": {
             "description": "Whether the rule runs; `true` if left out.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           },
           "name": {
             "description": "What the rule is called: 1 to 100 characters, not blank.",
+            "maxLength": 100,
+            "minLength": 1,
             "type": "string"
           },
           "timeZone": {
-            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name,\nor `auto` (UTC). Left out, `auto`.",
-            "type": [
-              "string",
-              "null"
-            ]
+            "description": "The time zone whose day `today` and a deadline of a day are of: an IANA name\nthe server's time zone database knows, or `auto` (UTC: the server knows no\ndevice). Left out, `auto`.",
+            "type": "string"
           },
           "trigger": {
             "$ref": "#/components/schemas/AutomationTrigger",
@@ -26300,7 +26296,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26372,7 +26368,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26436,7 +26432,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26573,7 +26569,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26779,7 +26775,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -26869,7 +26865,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27065,7 +27061,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27155,7 +27151,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -27226,7 +27222,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28394,7 +28390,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28515,7 +28511,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28595,7 +28591,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,
@@ -28938,7 +28934,7 @@
             }
           },
           {
-            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it.",
+            "description": "`true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it.",
             "in": "query",
             "name": "disableNotify",
             "required": false,

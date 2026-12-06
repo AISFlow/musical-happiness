@@ -10,7 +10,7 @@
 
 use std::collections::BTreeSet;
 
-use fvoci_model::{Block, BlockType, ContainerKind};
+use fvoci_model::{AUTOMATION_ACTIONS_PER_CARD, Block, BlockType, ContainerKind};
 
 use super::due::Due;
 use super::owner::AutomationGate;
@@ -54,7 +54,10 @@ pub(super) enum Happened {
         from_form: bool,
     },
     Commented,
-    DueReached(Due),
+    DueReached {
+        due: Due,
+        only_rule: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -76,22 +79,32 @@ pub(crate) fn note_written(
     after: &Block,
     telling: Telling,
 ) {
-    if kind != ContainerKind::Board || !matches!(telling, Telling::Written | Telling::Typed { .. })
-    {
+    if kind != ContainerKind::Board {
         return;
     }
     let Some(automating) = scope.automating_mut() else {
         return;
     };
+    if after.block_type == BlockType::Card
+        && let Some(pos) = automating.events.iter().position(|event| {
+            event.card_id == after.id && matches!(event.happened, Happened::Written { .. })
+        })
+    {
+        // Keep any queued `Written` event synchronized with later writes to the same
+        // card in this transaction (e.g., `Telling::Nobody` restoring `recurrence` on a
+        // revert, or a later batch patch turning the card into a template).
+        if after.is_template() {
+            automating.events.remove(pos);
+        } else {
+            automating.events[pos].after = Some(after.clone());
+        }
+        return;
+    }
+    if !matches!(telling, Telling::Written | Telling::Typed { .. }) {
+        return;
+    }
     match after.block_type {
         BlockType::Card if !after.is_template() => {
-            let pending = automating.events.iter_mut().find(|event| {
-                event.card_id == after.id && matches!(event.happened, Happened::Written { .. })
-            });
-            if let Some(event) = pending {
-                event.after = Some(after.clone());
-                return;
-            }
             let before = before
                 .filter(|before| !before.is_template())
                 .map(|before| Box::new(before.clone()));
@@ -123,28 +136,41 @@ pub(crate) fn mark_from_form(scope: &mut Scope<'_>) {
 }
 
 /// Notes that the deadline `due` of the card `card_id` of the board `board_id` may have
-/// been reached.
-pub(super) fn note_due(scope: &mut Scope<'_>, board_id: &str, card_id: &str, due: Due) {
+/// been reached, for every due rule (`only_rule: None`) or one rule alone.
+pub(super) fn note_due(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    card_id: &str,
+    due: Due,
+    only_rule: Option<String>,
+) {
     if let Some(automating) = scope.automating_mut() {
         automating.events.push(Event {
             board_id: board_id.to_owned(),
             card_id: card_id.to_owned(),
             after: None,
-            happened: Happened::DueReached(due),
+            happened: Happened::DueReached { due, only_rule },
         });
     }
 }
 
-/// What the rules a scope ran changed: the cards they wrote, and the comments they made.
+/// What the rules a scope ran changed: the cards they wrote, the comments they made,
+/// and how many actions ran.
 #[derive(Debug, Default)]
 pub(super) struct Settled {
     pub(super) changed: BTreeSet<String>,
     pub(super) made: Vec<String>,
+    pub(super) actions_spent: usize,
 }
 
-/// Runs the rules on what the writes of the scope left them, and forgets it: the scope
-/// automates its next writes again.
-pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError> {
+/// Runs the rules on what the writes of the scope left them at `now`, with at most
+/// `action_cap` actions per card, and forgets it: the scope automates its next writes
+/// again.
+pub(super) async fn settle_at(
+    scope: &mut Scope<'_>,
+    now: i64,
+    action_cap: usize,
+) -> Result<Settled, StoreError> {
     let Some(mut automating) = scope.take_automating() else {
         return Ok(Settled::default());
     };
@@ -152,7 +178,7 @@ pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError>
     let result = if events.is_empty() {
         Ok(Settled::default())
     } else {
-        let mut run = Run::new(automating.gate, scope.now_millis());
+        let mut run = Run::new(automating.gate, now, action_cap);
         let mut result = Ok(());
         for event in events {
             // Boxed: the writes of the rules are a large future, which every write that
@@ -172,6 +198,12 @@ pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError>
     result
 }
 
+/// Runs the rules on what the writes of the scope left them, and forgets it: the scope
+/// automates its next writes again.
+pub(super) async fn settle(scope: &mut Scope<'_>) -> Result<Settled, StoreError> {
+    settle_at(scope, scope.now_millis(), AUTOMATION_ACTIONS_PER_CARD).await
+}
+
 /// Settles what the writes of the scope left the rules ([`settle`]) and answers with
 /// what they changed: the blocks of `written` they changed are read again in place,
 /// and the others they changed or made are returned, as they are stored.
@@ -184,6 +216,26 @@ pub(crate) async fn settle_written(
     written: &mut [Block],
 ) -> Result<Vec<Block>, StoreError> {
     let settled = settle(scope).await?;
+    fetch_settled(scope, &settled, written).await
+}
+
+/// Settles a due-date event noted on `scope` at `now` with `action_cap`, returning the
+/// blocks changed or made and how many actions ran.
+pub(super) async fn settle_due_at(
+    scope: &mut Scope<'_>,
+    now: i64,
+    action_cap: usize,
+) -> Result<(Vec<Block>, usize), StoreError> {
+    let settled = settle_at(scope, now, action_cap).await?;
+    let blocks = fetch_settled(scope, &settled, &mut []).await?;
+    Ok((blocks, settled.actions_spent))
+}
+
+async fn fetch_settled(
+    scope: &mut Scope<'_>,
+    settled: &Settled,
+    written: &mut [Block],
+) -> Result<Vec<Block>, StoreError> {
     let ids: Vec<&String> = settled.changed.iter().chain(&settled.made).collect();
     if ids.is_empty() {
         return Ok(Vec::new());

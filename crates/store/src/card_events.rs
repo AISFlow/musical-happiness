@@ -158,7 +158,7 @@ pub(crate) async fn note_changes(
             .iter()
             .find(|line| line.is_of(&change) && line.joins(&actor, now));
         match joined {
-            Some(line) => join(scope, block, line, &change, now).await?,
+            Some(line) => join(scope, block, line, &actor, &change, now).await?,
             None => lines.push((actor, change)),
         }
     }
@@ -266,6 +266,7 @@ async fn join(
     scope: &mut Scope<'_>,
     block: &Block,
     line: &LastLine,
+    actor: &Actor,
     change: &CardChange,
     now: i64,
 ) -> Result<(), StoreError> {
@@ -274,8 +275,11 @@ async fn join(
     } else {
         let mut sql = scope.sql("UPDATE card_events SET after_value = ");
         sql.bind(json_param(&change.after)?)
-            .push_bind(", updated_at = ", Time(now))
-            .push(" WHERE id = ");
+            .push_bind(", updated_at = ", Time(now));
+        if let Some(name) = actor.rule_name() {
+            sql.push_bind(", automation_name = ", name);
+        }
+        sql.push(" WHERE id = ");
         sql
     };
     // With its card, so that PostgreSQL finds the line by the card's index: its key

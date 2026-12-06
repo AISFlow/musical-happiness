@@ -2,12 +2,12 @@
 //! once a deadline, on the card as it is when the sweep settles it.
 
 use fvoci_model::{
-    AutomationRunOutcome, CardPropertyDefinition, Container, ContainerVisibility, PropertyType,
-    new_id, utc_date,
+    AutomationRunOutcome, Block, BlockType, CardPropertyDefinition, Container, ContainerVisibility,
+    PropertyType, new_id, utc_date,
 };
 use serde_json::json;
 
-use crate::board_automations::{now, rule as rule_of, scene};
+use crate::board_automations::{now, rule as rule_of, scene, value};
 use crate::common;
 
 #[tokio::test]
@@ -53,6 +53,34 @@ async fn a_deadline_fires_a_rule_once_whether_the_card_is_as_it_asks_or_not() {
         .await
         .expect("counted");
     assert_eq!(taken, 2, "both deadlines are taken, and asked of no more");
+    assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
+    scene.test.teardown().await;
+}
+
+/// A sweep asked at a time ahead of the store's clock settles and claims deadlines at
+/// that time, not the store's clock.
+#[tokio::test]
+async fn a_sweep_settles_at_the_time_given_to_it_not_the_stores_clock() {
+    let scene = scene().await;
+    let rule = scene
+        .make(json!({
+            "name": "Overdue",
+            "trigger": {"type": "dueReached"},
+            "actions": [{"type": "addComment", "text": "Overdue."}],
+        }))
+        .await;
+    let current = now();
+    let tomorrow = utc_date(current + 24 * 60 * 60 * 1000).expect("a day");
+    let (card, _) = scene
+        .card("Tomorrow", json!({"due": {"from": tomorrow}}))
+        .await;
+    let later = current + 25 * 60 * 60 * 1000;
+    let fired = scene.test.fire_due_automations(later).await.expect("swept");
+    let [one] = fired.as_slice() else {
+        panic!("the deadline reached at `later` fired: {fired:?}");
+    };
+    assert!(one.blocks.iter().any(|block| block.parent_id == card.id));
+    assert_eq!(scene.comments_on(&card.id).await.len(), 1);
     assert_eq!(scene.runs(&rule).await, [AutomationRunOutcome::Applied]);
     scene.test.teardown().await;
 }
@@ -332,6 +360,110 @@ async fn a_rule_deleted_while_the_sweep_waits_for_its_board_is_deleted() {
     let fired = sweep.await.expect("the sweep ran").expect("swept");
     assert!(fired.is_empty(), "the rule is gone: {fired:?}");
     scene.test.teardown().await;
+}
+
+/// Trashing a workspace stops due automations on its boards (including sweeps that had
+/// already chosen the card before the trash committed) without pausing the rules as
+/// `ownerLostAccess`.
+#[tokio::test]
+async fn a_trashed_workspace_stops_due_automations_without_pausing_them() {
+    let test = common::setup().await;
+    assert!(test.run_automations(crate::board_automations::BOARD_ADMINS));
+    let admin = common::user(&test, "ws_admin").await;
+    test.execute_unchecked(&format!(
+        "INSERT INTO organization_members (org_id, user_id, role, created_at) \
+         VALUES ('{}', '{admin}', 'admin', now()) ON CONFLICT DO NOTHING",
+        test.org_id
+    ))
+    .await
+    .expect("org admin");
+    let ws = common::workspace_of(&test, &[&admin]).await;
+    let mut board = Container {
+        id: new_id(),
+        workspace_id: ws.clone(),
+        visibility: ContainerVisibility::Open,
+        created_by: admin.clone(),
+        title: "Trashed workspace board".to_owned(),
+        card_properties: vec![
+            crate::board_forms::select("status", &["todo", "doing", "done"]),
+            CardPropertyDefinition::new("due", "Due", PropertyType::Date),
+        ],
+        due_date_property_id: Some("due".to_owned()),
+        ..Container::default()
+    };
+    test.insert_container_with_admin(&mut board, &admin)
+        .await
+        .expect("board");
+    let rule = test
+        .create_board_automation(
+            &board.id,
+            &new_id(),
+            &rule_of(json!({
+                "name": "Overdue",
+                "trigger": {"type": "dueReached"},
+                "actions": [{"type": "moveToColumn", "propertyId": "status", "optionId": "doing"}],
+            })),
+            &admin,
+        )
+        .await
+        .expect("rule");
+    let sweep_now = now();
+    let yesterday = utc_date(sweep_now - 24 * 60 * 60 * 1000).expect("day");
+    let mut card = Block {
+        id: new_id(),
+        container_id: board.id.clone(),
+        block_type: BlockType::Card,
+        title: "Late".to_owned(),
+        ..Block::default()
+    };
+    card.fields.insert(
+        "properties".to_owned(),
+        json!({"status": "todo", "due": {"from": yesterday}}),
+    );
+    test.insert_block_renumbering(&mut card, &admin)
+        .await
+        .expect("card");
+
+    // Trash the workspace between choosing and settling, as happens during a concurrent
+    // sweep.
+    let fired = test
+        .fire_due_automations_after(sweep_now, || async {
+            let trashed = test
+                .trash_workspace(&ws, &admin)
+                .await
+                .expect("workspace trashed");
+            assert_eq!(trashed, fvoci_store::WorkspaceTrashing::Done);
+        })
+        .await
+        .expect("swept");
+    assert!(
+        fired.is_empty(),
+        "trashed workspace must not fire: {fired:?}"
+    );
+    let stored = test.get_block(&card.id).await.expect("card");
+    assert_eq!(value(&stored, "status"), Some(&json!("todo")));
+    let rule_now = test
+        .board_automation(&board.id, &rule.id)
+        .await
+        .expect("read rule")
+        .expect("rule present");
+    assert_eq!(
+        rule_now.paused, None,
+        "trashing the workspace must not pause the rule"
+    );
+    let runs = test
+        .board_automation_runs(&board.id, &rule.id, 10)
+        .await
+        .expect("runs");
+    assert!(runs.is_empty(), "no runs logged: {runs:?}");
+
+    // A subsequent full sweep also skips the trashed workspace cleanly.
+    let again = test
+        .fire_due_automations(sweep_now)
+        .await
+        .expect("second sweep");
+    assert_eq!(again, []);
+    test.teardown().await;
 }
 
 /// Waits until a connection to the test's database waits for a lock.

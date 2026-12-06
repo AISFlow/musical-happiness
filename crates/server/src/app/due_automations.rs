@@ -1,8 +1,10 @@
-//! The sweep of deadlines for the automations of boards: a job of the server, run with
-//! its reminders of deadlines, that fires the rules of `dueReached` in every
+//! The sweep of deadlines for the automations of boards: a job of the server, run on
+//! its own schedule, that fires the rules of `dueReached` in every
 //! organization and tells of what they changed, through the handle of the organization
 //! of each board: its workspace's listeners and webhooks are read behind its wall.
 //! Nothing that answers a request works through it.
+
+use std::time::Duration;
 
 use fvoci_store::DueFired;
 
@@ -10,10 +12,31 @@ use super::App;
 use super::changes::Changes;
 use crate::auth::now_millis;
 use crate::error::AppError;
+use crate::scheduler::RecurringTask;
+
+/// Interval between scheduled due-automation sweeps (15 minutes).
+const DUE_AUTOMATIONS_INTERVAL: Duration = Duration::from_mins(15);
 
 /// How long the sweep of deadlines keeps which deadlines a rule fired on: past the days
 /// it reads, a deadline is not read again.
 const DUE_FIRED_KEPT_MILLIS: i64 = 30 * 24 * 60 * 60 * 1000;
+
+/// Starts the periodic due-automation sweep task; returns `None` when
+/// `notifications_by_hand` is enabled (tests drive sweeps directly).
+pub(crate) fn start_upkeep(app: &App) -> Option<RecurringTask> {
+    if app.config().notifications_by_hand {
+        return None;
+    }
+    let app = app.clone();
+    Some(RecurringTask::spawn_starting_now(
+        "dueAutomations",
+        DUE_AUTOMATIONS_INTERVAL,
+        move || {
+            let app = app.clone();
+            async move { app.fire_due_automations_upkeep().await }
+        },
+    ))
+}
 
 impl App {
     /// Fires the rules of `dueReached` on the deadlines reached at `now`, in every
@@ -55,6 +78,9 @@ impl App {
 
     /// [`App::fire_due_automations`] as the upkeep of deadlines runs it, now.
     pub(super) async fn fire_due_automations_upkeep(&self) {
+        if self.config().notifications_by_hand || !self.holds_server_lock() {
+            return;
+        }
         match self.fire_due_automations(now_millis()).await {
             Ok(0) => {}
             Ok(count) => tracing::info!(count, "automations of deadlines changed cards"),

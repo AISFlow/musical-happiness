@@ -442,6 +442,9 @@ struct Inner {
     /// Who may run a board's automations: set once by the server
     /// ([`Store::run_automations`]); until then no write runs any.
     automation_gate: std::sync::OnceLock<board_automations::AutomationGate>,
+    /// Per-board `(due_date, card_id)` cursors for `dueReached` sweeps when a full
+    /// batch hits retryable failures, preventing failing cards from starving later ones.
+    due_automation_cursors: std::sync::Mutex<std::collections::HashMap<String, (String, String)>>,
 }
 
 impl Store {
@@ -532,8 +535,9 @@ impl Store {
 
     /// A handle to the same database whose writes of blocks note nothing to tell
     /// anybody, as their writer asked (`disableNotify`): what is written was said
-    /// before, a copy or a change taken back or made again. Who writes a card, a page
-    /// or a comment watches it all the same, as any writer does; nobody else comes to.
+    /// before, a copy or a change taken back or made again. Such writes also do not
+    /// trigger board automations. Who writes a card, a page or a comment watches it all
+    /// the same, as any writer does; nobody else comes to.
     #[must_use]
     pub fn quietly(&self) -> Self {
         Self {

@@ -49,9 +49,10 @@ impl<'c> Scope<'c> {
     }
 
     /// The agent whose writes these are; `None` for a person's, and while a rule of a
-    /// board writes ([`Scope::rule`]), whatever wrote what fired it.
+    /// board writes ([`Scope::rule`] or [`Scope::act_as_rules_of_values`]), whatever
+    /// wrote what fired it.
     pub(crate) fn agent(&self) -> Option<crate::ByAgent<'_>> {
-        if self.rule.is_some() {
+        if self.rule.is_some() || !self.rules_of_values.is_empty() {
             return None;
         }
         self.agent

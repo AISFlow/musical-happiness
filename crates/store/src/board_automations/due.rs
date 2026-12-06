@@ -12,15 +12,18 @@
 //! zone, once (`board_automation_due_fired`), whether the card is then as its
 //! conditions ask or not, so that a card is not asked of again.
 
+use std::collections::HashSet;
+
 use fvoci_model::{
-    AutomationRunOutcome, AutomationRunReason, Block, TimeZone, day_at, new_id, utc_date,
+    AUTOMATION_ACTIONS_PER_CARD, AutomationRunOutcome, AutomationRunReason, Block, TimeZone,
+    day_at, new_id, utc_date,
 };
 
 use super::engine;
 use super::rows::{self, RunLine};
 use crate::Store;
 use crate::containers;
-use crate::db::{Id, Param, Scope, Sql, Time};
+use crate::db::{Id, LockRank, Param, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 
 /// A day, in milliseconds.
@@ -43,6 +46,8 @@ pub(crate) struct Chosen {
     org_id: String,
     board_id: String,
     candidates: Vec<Candidate>,
+    at_limit: bool,
+    had_cursor: bool,
 }
 
 /// A card the sweep asks the rules of.
@@ -54,114 +59,341 @@ struct Candidate {
 
 impl Store {
     /// Runs the rules of `dueReached` on the deadlines reached at `now` (milliseconds
-    /// since the Unix epoch), and returns what they changed. A card the rules fail on is
-    /// logged and left for the next sweep.
+    /// since the Unix epoch), board by board, and returns what they changed. A board or
+    /// card whose sweep fails is logged and skipped so one failure never stops other
+    /// boards or organizations.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::Database`] if the boards or their cards cannot be read.
+    /// Returns [`StoreError::Database`] if the list of boards with due rules cannot be
+    /// read.
     pub async fn fire_due_automations(&self, now: i64) -> Result<Vec<DueFired>, StoreError> {
-        let chosen = self.choose_due(now).await?;
-        self.settle_chosen(chosen).await
-    }
-
-    /// The cards of every board with a rule of `dueReached` that runs whose deadline
-    /// the sweep at `now` asks the rules of.
-    pub(crate) async fn choose_due(&self, now: i64) -> Result<Vec<Chosen>, StoreError> {
-        let mut chosen = Vec::new();
-        for (org_id, board_id) in self.boards_with_due_automations().await? {
-            let store = self.for_org(&org_id)?;
-            let candidates = store
-                .with_conn(async |scope| candidates(scope, &board_id, now).await)
-                .await?;
-            chosen.push(Chosen {
-                org_id,
-                board_id,
-                candidates,
-            });
-        }
-        Ok(chosen)
-    }
-
-    /// Settles the rules on each card chosen, and returns what they changed. A card whose
-    /// rules were refused what they wrote is taken for them, with a line of `writeFailed`
-    /// in their logs ([`refused`]); a card they failed on otherwise is left for the next
-    /// sweep.
-    pub(crate) async fn settle_chosen(
-        &self,
-        chosen: Vec<Chosen>,
-    ) -> Result<Vec<DueFired>, StoreError> {
+        let boards = self.boards_with_due_automations().await?;
+        self.prune_due_cursors(&boards);
         let mut fired = Vec::new();
-        for Chosen {
-            org_id,
-            board_id,
-            candidates,
-        } in chosen
-        {
-            let store = self.for_org(&org_id)?;
-            for candidate in candidates {
-                match store.settle_due(&board_id, &candidate).await {
-                    Ok(blocks) if !blocks.is_empty() => fired.push(DueFired {
-                        org_id: org_id.clone(),
-                        workspace_id: candidate.workspace_id.clone(),
-                        blocks,
-                    }),
-                    Ok(_) => {}
-                    Err(error) if refused(&error) => {
-                        tracing::warn!(
-                            %error,
-                            card_id = %candidate.card_id,
-                            "the automations of a deadline were refused; it is taken"
-                        );
-                        if let Err(error) = store.refuse_due(&board_id, &candidate).await {
-                            tracing::warn!(
-                                %error,
-                                card_id = %candidate.card_id,
-                                "a refused deadline could not be taken"
-                            );
-                        }
-                    }
-                    Err(error) => tracing::warn!(
+        for (org_id, board_id) in boards {
+            match self
+                .choose_board_due(org_id.clone(), board_id.clone(), now)
+                .await
+            {
+                Ok(chosen) => self.settle_board_due(chosen, now, &mut fired).await,
+                Err(error) => {
+                    tracing::warn!(
                         %error,
-                        card_id = %candidate.card_id,
-                        "the automations of a deadline failed; the next sweep tries again"
-                    ),
+                        org_id = %org_id,
+                        board_id = %board_id,
+                        "the candidates of a due sweep could not be read; skipping board"
+                    );
                 }
             }
         }
         Ok(fired)
     }
 
-    /// Settles the rules of the board on a card's deadline, in a transaction.
+    /// The cards of every board with a rule of `dueReached` that runs whose deadline
+    /// the sweep at `now` asks the rules of. A board whose candidate query fails is
+    /// logged and skipped.
+    #[cfg(feature = "test-util")]
+    pub(crate) async fn choose_due(&self, now: i64) -> Result<Vec<Chosen>, StoreError> {
+        let boards = self.boards_with_due_automations().await?;
+        self.prune_due_cursors(&boards);
+        let mut chosen = Vec::new();
+        for (org_id, board_id) in boards {
+            match self
+                .choose_board_due(org_id.clone(), board_id.clone(), now)
+                .await
+            {
+                Ok(one) => chosen.push(one),
+                Err(error) => {
+                    tracing::warn!(
+                        %error,
+                        org_id = %org_id,
+                        board_id = %board_id,
+                        "the candidates of a due sweep could not be read; skipping board"
+                    );
+                }
+            }
+        }
+        Ok(chosen)
+    }
+
+    fn prune_due_cursors(&self, boards: &[(String, String)]) {
+        let active: HashSet<&str> = boards
+            .iter()
+            .map(|(_, board_id)| board_id.as_str())
+            .collect();
+        self.inner
+            .due_automation_cursors
+            .lock()
+            .expect("due automation cursors lock poisoned")
+            .retain(|board_id, _| active.contains(board_id.as_str()));
+    }
+
+    async fn choose_board_due(
+        &self,
+        org_id: String,
+        board_id: String,
+        now: i64,
+    ) -> Result<Chosen, StoreError> {
+        let after = self
+            .inner
+            .due_automation_cursors
+            .lock()
+            .expect("due automation cursors lock poisoned")
+            .get(&board_id)
+            .cloned();
+        let mut had_cursor = after.is_some();
+        let store = self.for_org(&org_id)?;
+        let mut cards = store
+            .with_conn(async |scope| candidates(scope, &board_id, now, after.as_ref()).await)
+            .await?;
+        if cards.is_empty() && had_cursor {
+            self.inner
+                .due_automation_cursors
+                .lock()
+                .expect("due automation cursors lock poisoned")
+                .remove(&board_id);
+            had_cursor = false;
+            cards = store
+                .with_conn(async |scope| candidates(scope, &board_id, now, None).await)
+                .await?;
+        }
+        let at_limit = usize::try_from(CARDS_PER_SWEEP).is_ok_and(|limit| cards.len() >= limit);
+        Ok(Chosen {
+            org_id,
+            board_id,
+            candidates: cards,
+            at_limit,
+            had_cursor,
+        })
+    }
+
+    /// Settles the rules on each card chosen at `now`, and returns what they changed. When
+    /// the combined write of a card's rules is refused ([`refused`]), each rule is tried
+    /// in its own transaction so healthy or unmatched rules are unaffected and only the
+    /// refusing rule takes the deadline with `writeFailed`. A card failed on otherwise is
+    /// left for the next sweep; when a full batch hits retryable failures, a per-board
+    /// cursor advances past it so later cards are not starved.
+    #[cfg(feature = "test-util")]
+    pub(crate) async fn settle_chosen(
+        &self,
+        chosen: Vec<Chosen>,
+        now: i64,
+    ) -> Result<Vec<DueFired>, StoreError> {
+        let mut fired = Vec::new();
+        for one in chosen {
+            self.settle_board_due(one, now, &mut fired).await;
+        }
+        Ok(fired)
+    }
+
+    async fn settle_board_due(&self, one: Chosen, now: i64, fired: &mut Vec<DueFired>) {
+        let Chosen {
+            org_id,
+            board_id,
+            candidates,
+            at_limit,
+            had_cursor,
+        } = one;
+        let last_cursor = candidates
+            .last()
+            .map(|candidate| (candidate.due.day.clone(), candidate.card_id.clone()));
+        let mut retryable_failure = false;
+        let store = match self.for_org(&org_id) {
+            Ok(store) => store,
+            Err(error) => {
+                tracing::warn!(
+                    %error,
+                    org_id = %org_id,
+                    board_id = %board_id,
+                    "a due sweep could not scope to the board's organization; skipping board"
+                );
+                return;
+            }
+        };
+        for candidate in candidates {
+            match store.settle_due(&board_id, &candidate, now).await {
+                Ok(blocks) if !blocks.is_empty() => fired.push(DueFired {
+                    org_id: org_id.clone(),
+                    workspace_id: candidate.workspace_id.clone(),
+                    blocks,
+                }),
+                Ok(_) => {}
+                Err(error) if refused(&error) => {
+                    tracing::warn!(
+                        %error,
+                        card_id = %candidate.card_id,
+                        "the automations of a deadline were refused; isolating each rule"
+                    );
+                    match store.settle_due_each(&board_id, &candidate, now).await {
+                        Ok((blocks, failed)) => {
+                            retryable_failure |= failed;
+                            if !blocks.is_empty() {
+                                fired.push(DueFired {
+                                    org_id: org_id.clone(),
+                                    workspace_id: candidate.workspace_id.clone(),
+                                    blocks,
+                                });
+                            }
+                        }
+                        Err(error) => {
+                            retryable_failure = true;
+                            tracing::warn!(
+                                %error,
+                                card_id = %candidate.card_id,
+                                "a refused deadline could not be isolated per rule"
+                            );
+                        }
+                    }
+                }
+                Err(error) => {
+                    retryable_failure = true;
+                    tracing::warn!(
+                        %error,
+                        card_id = %candidate.card_id,
+                        "the automations of a deadline failed; the next sweep tries again"
+                    );
+                }
+            }
+        }
+        let mut cursors = self
+            .inner
+            .due_automation_cursors
+            .lock()
+            .expect("due automation cursors lock poisoned");
+        if at_limit && (retryable_failure || had_cursor) {
+            if let Some(cursor) = last_cursor {
+                cursors.insert(board_id, cursor);
+            }
+        } else {
+            cursors.remove(&board_id);
+        }
+    }
+
+    /// Settles the rules of the board on a card's deadline at `now`, in one transaction.
     async fn settle_due(
         &self,
         board_id: &str,
         candidate: &Candidate,
+        now: i64,
     ) -> Result<Vec<Block>, StoreError> {
+        self.settle_due_scoped(board_id, candidate, None, now, AUTOMATION_ACTIONS_PER_CARD)
+            .await
+            .map(|(blocks, _)| blocks)
+    }
+
+    /// Settles each `dueReached` rule on `candidate` in its own transaction at `now`:
+    /// healthy and unmatched rules commit cleanly, and only a rule whose write is refused
+    /// claims the deadline with `writeFailed`. Returns the changed blocks and whether any
+    /// rule hit a retryable failure.
+    async fn settle_due_each(
+        &self,
+        board_id: &str,
+        candidate: &Candidate,
+        now: i64,
+    ) -> Result<(Vec<Block>, bool), StoreError> {
+        let rules = self
+            .with_conn(async |scope| due_rules(scope, board_id).await)
+            .await?;
+        let mut remaining = AUTOMATION_ACTIONS_PER_CARD;
+        let mut collected: Vec<Block> = Vec::new();
+        let mut retryable_failure = false;
+        for (rule_id, _, updated_at) in rules {
+            match self
+                .settle_due_scoped(board_id, candidate, Some(rule_id.clone()), now, remaining)
+                .await
+            {
+                Ok((blocks, spent)) => {
+                    remaining = remaining.saturating_sub(spent);
+                    for block in blocks {
+                        match collected.iter_mut().find(|known| known.id == block.id) {
+                            Some(known) => *known = block,
+                            None => collected.push(block),
+                        }
+                    }
+                }
+                Err(error) if refused(&error) => {
+                    tracing::warn!(
+                        %error,
+                        card_id = %candidate.card_id,
+                        rule_id = %rule_id,
+                        "a due automation was refused; its deadline is taken"
+                    );
+                    if let Err(error) = self
+                        .refuse_due_rule(board_id, candidate, &rule_id, updated_at, now)
+                        .await
+                    {
+                        tracing::warn!(
+                            %error,
+                            card_id = %candidate.card_id,
+                            rule_id = %rule_id,
+                            "a refused deadline could not be taken"
+                        );
+                    }
+                }
+                Err(error) => {
+                    retryable_failure = true;
+                    tracing::warn!(
+                        %error,
+                        card_id = %candidate.card_id,
+                        rule_id = %rule_id,
+                        "a due automation failed; the next sweep tries again"
+                    );
+                }
+            }
+        }
+        Ok((collected, retryable_failure))
+    }
+
+    /// Settles all due rules (`only_rule: None`) or one rule on a card's deadline at
+    /// `now`, in a transaction.
+    async fn settle_due_scoped(
+        &self,
+        board_id: &str,
+        candidate: &Candidate,
+        only_rule: Option<String>,
+        now: i64,
+        action_cap: usize,
+    ) -> Result<(Vec<Block>, usize), StoreError> {
         self.transaction(async |scope| {
-            // Held as every write of the board's cards holds it, from before the card is
-            // read again: what was written since it was chosen is what is read.
-            if !containers::lock_container(scope, board_id).await?
+            // Hold the workspace `FOR SHARE` before the board lock (`Workspace < Container`)
+            // so concurrent workspace trashing serializes with due settlement.
+            if !live_workspace(scope, &candidate.workspace_id).await?
+                || !containers::lock_container(scope, board_id).await?
                 || still_due(scope, board_id, &candidate.card_id)
                     .await?
                     .as_ref()
                     != Some(&candidate.due)
             {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), 0));
             }
-            engine::note_due(scope, board_id, &candidate.card_id, candidate.due.clone());
-            engine::settle_written(scope, &mut []).await
+            engine::note_due(
+                scope,
+                board_id,
+                &candidate.card_id,
+                candidate.due.clone(),
+                only_rule,
+            );
+            engine::settle_due_at(scope, now, action_cap).await
         })
         .await
     }
 
-    /// Takes the deadline of a card whose rules were refused what they wrote for each
-    /// rule of `dueReached` of the board that reached it, with a line of `writeFailed`
-    /// in its log: in a transaction of its own, under the board's lock as
-    /// [`Store::settle_due`].
-    async fn refuse_due(&self, board_id: &str, candidate: &Candidate) -> Result<(), StoreError> {
+    /// Takes the deadline of a card for the single rule `rule_id` whose write was
+    /// refused (at its `expected_updated_at` revision so a rule edited concurrently is
+    /// not blamed), with a line of `writeFailed` in its log: in a transaction of its own,
+    /// under the workspace and board locks as [`Store::settle_due`].
+    async fn refuse_due_rule(
+        &self,
+        board_id: &str,
+        candidate: &Candidate,
+        rule_id: &str,
+        expected_updated_at: i64,
+        now: i64,
+    ) -> Result<(), StoreError> {
         self.transaction(async |scope| {
-            if !containers::lock_container(scope, board_id).await?
+            if !live_workspace(scope, &candidate.workspace_id).await?
+                || !containers::lock_container(scope, board_id).await?
                 || still_due(scope, board_id, &candidate.card_id)
                     .await?
                     .as_ref()
@@ -169,31 +401,42 @@ impl Store {
             {
                 return Ok(());
             }
-            let now = scope.now_millis();
-            let mut lines = Vec::new();
-            for (rule_id, zone) in due_rules(scope, board_id).await? {
-                let Some(zone) = zone else { continue };
-                if claim(
+            let mut sql = scope.sql("SELECT time_zone FROM board_automations WHERE id = ");
+            sql.bind(Id(rule_id))
+                .push_bind(" AND container_id = ", Id(board_id))
+                .push_bind(" AND updated_at = ", Time(expected_updated_at))
+                .push(" AND enabled AND paused_reason IS NULL AND ")
+                .push(DUE_REACHED);
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok(());
+            };
+            let Ok(zone) = row.text(0)?.parse::<TimeZone>() else {
+                return Ok(());
+            };
+            if claim(
+                scope,
+                now,
+                rule_id,
+                &zone,
+                &candidate.card_id,
+                &candidate.due,
+            )
+            .await?
+            {
+                rows::log_runs(
                     scope,
-                    now,
-                    &rule_id,
-                    &zone,
-                    &candidate.card_id,
-                    &candidate.due,
-                )
-                .await?
-                {
-                    lines.push(RunLine {
+                    &[RunLine {
                         id: new_id(),
-                        automation_id: rule_id,
+                        automation_id: rule_id.to_owned(),
                         card_id: candidate.card_id.clone(),
                         outcome: AutomationRunOutcome::Skipped,
                         reason: Some(AutomationRunReason::WriteFailed),
                         effects: Vec::new(),
-                    });
-                }
+                    }],
+                )
+                .await?;
             }
-            rows::log_runs(scope, &lines).await
+            Ok(())
         })
         .await
     }
@@ -220,6 +463,21 @@ fn refused(error: &StoreError) -> bool {
         | StoreError::InvalidId(_) => true,
         _ => false,
     }
+}
+
+/// Holds the workspace row under `FOR SHARE` (before any board lock, per
+/// `LockRank::Workspace < LockRank::Container`) and returns whether both the workspace
+/// and its organization are live (`deleted_at IS NULL`).
+async fn live_workspace(scope: &mut Scope<'_>, workspace_id: &str) -> Result<bool, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT 1 FROM workspaces AS w JOIN organizations AS o ON o.id = w.org_id \
+         WHERE w.id = ",
+    );
+    sql.bind(Id(workspace_id))
+        .push(" AND w.deleted_at IS NULL AND o.deleted_at IS NULL");
+    let lock = scope.row_lock(LockRank::Workspace, workspace_id, RowLock::Share.of("w"));
+    sql.push_lock(lock);
+    Ok(scope.fetch_optional(sql).await?.is_some())
 }
 
 /// The deadline of the card `card_id` of the board `board_id` as it is stored now:
@@ -260,36 +518,38 @@ struct DueRule {
     today: Option<String>,
 }
 
-/// The rules of `dueReached` that run on the board `board_id`, each with its zone:
-/// `None` for a zone the time zone database no longer knows, whose rule the settling
-/// of the card pauses (its row cannot be read).
+/// The rules of `dueReached` that run on the board `board_id`, each with its zone
+/// (`None` for a zone the time zone database no longer knows, whose rule the settling
+/// of the card pauses) and its `updated_at` timestamp.
 async fn due_rules(
     scope: &mut Scope<'_>,
     board_id: &str,
-) -> Result<Vec<(String, Option<TimeZone>)>, StoreError> {
-    let mut sql = scope.sql("SELECT id, time_zone FROM board_automations WHERE ");
+) -> Result<Vec<(String, Option<TimeZone>, i64)>, StoreError> {
+    let mut sql = scope.sql("SELECT id, time_zone, updated_at FROM board_automations WHERE ");
     sql.push_bind("container_id = ", Id(board_id))
         .push(" AND enabled AND paused_reason IS NULL AND ")
         .push(DUE_REACHED)
-        .push(" ORDER BY id");
+        .push(" ORDER BY created_at, id");
     scope
         .fetch_all(sql)
         .await?
         .iter()
-        .map(|row| Ok((row.id(0)?, row.text(1)?.parse().ok())))
+        .map(|row| Ok((row.id(0)?, row.text(1)?.parse().ok(), row.time(2)?)))
         .collect()
 }
 
 /// The cards of the board `board_id` whose deadline the sweep at `now` asks the rules
 /// of: not done, of the last three days, and reached and not taken yet for one of the
 /// rules of `dueReached` that run on the board (as [`claim`] says); at most
-/// [`CARDS_PER_SWEEP`], so that a sweep takes only what a rule can take now.
+/// [`CARDS_PER_SWEEP`], starting after `after` when resuming past a batch that hit
+/// retryable failures.
 async fn candidates(
     scope: &mut Scope<'_>,
     board_id: &str,
     now: i64,
+    after: Option<&(String, String)>,
 ) -> Result<Vec<Candidate>, StoreError> {
-    let Some(sql) = candidates_sql(scope, board_id, now).await? else {
+    let Some(sql) = candidates_sql(scope, board_id, now, after).await? else {
         return Ok(Vec::new());
     };
     scope
@@ -323,6 +583,7 @@ pub(crate) async fn candidates_sql(
     scope: &mut Scope<'_>,
     board_id: &str,
     now: i64,
+    after: Option<&(String, String)>,
 ) -> Result<Option<Sql>, StoreError> {
     let (Some(from), Some(today)) = (utc_date(now.saturating_sub(3 * DAY_MILLIS)), utc_date(now))
     else {
@@ -334,7 +595,7 @@ pub(crate) async fn candidates_sql(
     let rules: Vec<DueRule> = due_rules(scope, board_id)
         .await?
         .into_iter()
-        .map(|(id, zone)| DueRule {
+        .map(|(id, zone, _)| DueRule {
             // A rule whose zone is unknown is asked as of UTC: its cards are chosen, and
             // settling them pauses it.
             today: day_at(now, &zone.unwrap_or_default()),
@@ -363,7 +624,13 @@ pub(crate) async fn candidates_sql(
         .push_bind(" AND b.due_date <= ", to)
         .push_bind(" AND (b.due_at <= ", Time(now))
         .push_bind(" OR (b.due_at IS NULL AND b.due_date <= ", latest)
-        .push(")) AND EXISTS (SELECT 1 FROM (VALUES ");
+        .push("))");
+    if let Some((after_day, after_id)) = after {
+        sql.push_bind(" AND (b.due_date, b.id) > (", after_day.as_str())
+            .push_bind(", ", Id(after_id))
+            .push(")");
+    }
+    sql.push(" AND EXISTS (SELECT 1 FROM (VALUES ");
     for (n, rule) in rules.iter().enumerate() {
         sql.push(if n == 0 { "(" } else { ", (" })
             .bind(Id(&rule.id))

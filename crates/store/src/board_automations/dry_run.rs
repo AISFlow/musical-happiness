@@ -3,15 +3,15 @@
 
 use fvoci_model::{
     AUTOMATION_ACTIONS_PER_CARD, AutomationDryRun, AutomationDryRunRequest, AutomationEvent, Block,
-    BlockFields, BlockType, CARD_VALUES_FIELD, Container, ContainerKind, DryRunRule, DryRunVerdict,
-    JsonMap,
+    BlockType, Container, ContainerKind, DryRunRule, DryRunVerdict,
 };
-use serde_json::Value;
 
+use super::apply;
 use super::decide::{Ask, Decision, Skip, Standings, decide};
 use super::rows::{RULE_COLUMNS, automation_of};
 use crate::Store;
 use crate::blocks;
+use crate::card_values;
 use crate::containers;
 use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
@@ -50,7 +50,11 @@ impl Store {
                     StoreError::not_found(format_args!("card ID={}", request.card_id))
                 })?;
             let after = match &request.properties {
-                Some(values) => with_values(&card, values),
+                Some(values) => {
+                    let patched = blocks::patched(&card, &apply::values_patch(values))?;
+                    card_values::check_values(&patched, Some(&card), &board.card_properties)?;
+                    patched
+                }
                 None => card.clone(),
             };
             let mut sql = scope.sql(["SELECT ", RULE_COLUMNS, " FROM board_automations WHERE "]);
@@ -161,23 +165,4 @@ const fn verdict_of(skip: Skip) -> DryRunVerdict {
         Skip::CompletesRepeating => DryRunVerdict::CompletesRepeating,
         Skip::CardRefused => DryRunVerdict::CardRefused,
     }
-}
-
-/// `card` with `values` set among the values of its properties, `null` taking one away.
-fn with_values(card: &Block, values: &JsonMap) -> Block {
-    let mut card = card.clone();
-    if card.fields.card_values().is_none() {
-        card.fields
-            .insert(CARD_VALUES_FIELD.to_owned(), Value::Object(JsonMap::new()));
-    }
-    if let Some(held) = card.fields.card_values_mut() {
-        for (property_id, value) in values {
-            if value.is_null() {
-                held.remove(property_id);
-            } else {
-                held.insert(property_id.clone(), value.clone());
-            }
-        }
-    }
-    card
 }

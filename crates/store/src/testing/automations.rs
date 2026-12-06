@@ -39,7 +39,7 @@ impl Store {
     ) -> Result<Vec<board_automations::DueFired>, StoreError> {
         let chosen = self.choose_due(now).await?;
         between().await;
-        self.settle_chosen(chosen).await
+        self.settle_chosen(chosen, now).await
     }
 
     /// Sets `values` among the values of the card `card_id` as a person's write does,
@@ -109,7 +109,7 @@ impl Store {
         now: i64,
     ) -> Result<Vec<String>, StoreError> {
         self.with_conn(async |scope| {
-            match board_automations::due::candidates_sql(scope, board_id, now).await? {
+            match board_automations::due::candidates_sql(scope, board_id, now, None).await? {
                 Some(sql) => scope.all(sql.explained()).await,
                 None => Ok(Vec::new()),
             }

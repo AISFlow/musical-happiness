@@ -261,6 +261,120 @@ fn a_plan_sets_what_changes_on_the_card_as_its_actions_leave_it() {
     );
 }
 
+#[test]
+fn clearing_an_absent_property_plans_no_change() {
+    let clear = rule(json!({
+        "name": "clear",
+        "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "clearProperty", "propertyId": "owner"}],
+    }));
+    let empty_card = card(&json!({"status": "todo"}));
+    let planned = plan(&clear, &empty_card, &board(), NOW).expect("it fits");
+    assert!(planned.values.is_empty(), "{planned:?}");
+    assert!(planned.effects.is_empty(), "{planned:?}");
+
+    let set_then_clear = rule(json!({
+        "name": "roundtrip",
+        "trigger": {"type": "cardCreated"},
+        "actions": [
+            {"type": "addAssignee", "propertyId": "owner", "userId": ANN},
+            {"type": "clearProperty", "propertyId": "owner"},
+        ],
+    }));
+    let planned = plan(&set_then_clear, &empty_card, &board(), NOW).expect("it fits");
+    assert!(planned.values.is_empty(), "{planned:?}");
+    assert!(planned.effects.is_empty(), "{planned:?}");
+
+    let present_card = card(&json!({"owner": ANN}));
+    let planned = plan(&clear, &present_card, &board(), NOW).expect("it fits");
+    assert_eq!(planned.values.get("owner"), Some(&Value::Null));
+    assert_eq!(
+        planned.effects,
+        [AutomationEffect::Set {
+            property_id: "owner".to_owned(),
+            before: json!(ANN),
+            after: Value::Null,
+        }]
+    );
+}
+
+#[test]
+fn assigned_and_unassigned_without_property_compare_each_person_property_separately() {
+    let definitions = board().card_properties;
+    let assigned = rule(json!({
+        "name": "a",
+        "trigger": {"type": "assigned"},
+        "actions": [{"type": "addComment", "text": "x"}],
+    }));
+    let unassigned = rule(json!({
+        "name": "u",
+        "trigger": {"type": "unassigned"},
+        "actions": [{"type": "addComment", "text": "x"}],
+    }));
+    let in_owner = card(&json!({"owner": ANN, "people": []}));
+    let in_both = card(&json!({"owner": ANN, "people": [ANN]}));
+    assert!(
+        assigned.fires(changed(&in_owner), &in_both, &definitions),
+        "adding Ann to `people` fires even while Ann is already in `owner`"
+    );
+    assert!(
+        unassigned.fires(changed(&in_both), &in_owner, &definitions),
+        "removing Ann from `people` fires even while Ann remains in `owner`"
+    );
+
+    // Non-UUID strings in a named person property do not fire assigned/unassigned.
+    let named = rule(json!({
+        "name": "named",
+        "trigger": {"type": "assigned", "propertyId": "owner"},
+        "actions": [{"type": "addComment", "text": "x"}],
+    }));
+    let invalid = card(&json!({"owner": "not-a-uuid"}));
+    assert!(!named.fires(changed(&card(&json!({}))), &invalid, &definitions));
+}
+
+#[test]
+fn plan_effects_follow_rule_action_order_and_oversized_notify_users_short_circuits() {
+    let settings = rule(json!({
+        "name": "ordered",
+        "trigger": {"type": "cardCreated"},
+        "actions": [
+            {"type": "addComment", "text": "First"},
+            {"type": "notifyUsers", "userIds": [ANN]},
+            {"type": "moveToColumn", "propertyId": "status", "optionId": "doing"},
+        ],
+    }));
+    let planned = plan(&settings, &card(&json!({"status": "todo"})), &board(), NOW).expect("fits");
+    assert_eq!(
+        planned.effects,
+        [
+            AutomationEffect::Commented {
+                text: "First".to_owned(),
+            },
+            AutomationEffect::Notified {
+                user_ids: vec![ANN.to_owned()],
+            },
+            AutomationEffect::Set {
+                property_id: "status".to_owned(),
+                before: json!("todo"),
+                after: json!("doing"),
+            },
+        ]
+    );
+
+    let many: Vec<&str> = vec!["not-a-uuid"; 25_000];
+    let huge = rule(json!({
+        "name": "huge",
+        "trigger": {"type": "cardCreated"},
+        "actions": [{"type": "notifyUsers", "userIds": many}],
+    }));
+    let refused = huge.check(&board()).expect_err("too many recipients");
+    assert_eq!(refused.iter().count(), 1);
+    assert_eq!(
+        refused.iter().next().expect("one").pointer,
+        "/actions/0/userIds"
+    );
+}
+
 /// A person property holds a text, checked as no more: one that is no identifier
 /// names nobody to tell, as it names nobody the card is given to.
 #[test]

@@ -288,6 +288,15 @@ pub(super) async fn exercise_automations(case: &mut Case) {
     let card = case.remember(&card, "id");
     case.run("dryRunBoardAutomations", at, json!({"cardId": card}))
         .await;
-    case.present("listBoardAutomationRuns", of_rule, "[").await;
+    let of_card = &[("boardId", board.as_str()), ("cardId", card.as_str())];
+    case.run(
+        "createCardComment",
+        of_card,
+        json!({"body": {"type": "doc", "content": [{"type": "paragraph",
+            "content": [{"type": "text", "text": "Trigger"}]}]}}),
+    )
+    .await;
+    case.present("listBoardAutomationRuns", of_rule, &card)
+        .await;
     case.run("deleteBoardAutomation", of_rule, json!({})).await;
 }

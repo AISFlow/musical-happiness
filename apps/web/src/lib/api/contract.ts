@@ -13058,16 +13058,17 @@ export interface components {
             /** @description What it does, in order: 1 to 10. */
             actions: components["schemas"]["AutomationAction"][];
             /** @description What the card must be, all of it: at most 10. Left out, nothing. */
-            conditions?: components["schemas"]["AutomationCondition"][] | null;
+            conditions?: components["schemas"]["AutomationCondition"][];
             /** @description Whether the rule runs; `true` if left out. */
-            enabled?: boolean | null;
+            enabled?: boolean;
             /** @description What the rule is called: 1 to 100 characters, not blank. */
             name: string;
             /**
-             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name,
-             *     or `auto` (UTC). Left out, `auto`.
+             * @description The time zone whose day `today` and a deadline of a day are of: an IANA name
+             *     the server's time zone database knows, or `auto` (UTC: the server knows no
+             *     device). Left out, `auto`.
              */
-            timeZone?: string | null;
+            timeZone?: string;
             /** @description What fires it. */
             trigger: components["schemas"]["AutomationTrigger"];
         };
@@ -23349,7 +23350,7 @@ export interface operations {
     createCard: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23390,7 +23391,7 @@ export interface operations {
     batchDeleteCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23429,7 +23430,7 @@ export interface operations {
     batchPatchCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23508,7 +23509,7 @@ export interface operations {
     revertCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23621,7 +23622,7 @@ export interface operations {
     createCardAttachment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23664,7 +23665,7 @@ export interface operations {
     deleteCardAttachment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23777,7 +23778,7 @@ export interface operations {
     createCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23820,7 +23821,7 @@ export interface operations {
     deleteCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -23859,7 +23860,7 @@ export interface operations {
     patchCardComment: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24570,7 +24571,7 @@ export interface operations {
     deleteBoardView: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24607,7 +24608,7 @@ export interface operations {
     patchBoardView: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24650,7 +24651,7 @@ export interface operations {
     moveViewCards: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;
@@ -24849,7 +24850,7 @@ export interface operations {
     patchCard: {
         parameters: {
             query?: {
-                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it. */
+                /** @description `true` keeps the change from being told to anybody: the people it newly mentions, or gives a card to, get no notification of it, and board automations do not fire on it. */
                 disableNotify?: boolean;
             };
             header?: never;

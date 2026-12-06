@@ -46,7 +46,8 @@ pub const AUTOMATION_NAME_MAX_CHARS: usize = 100;
 /// The most characters of a comment a rule writes, and of a value it sets or compares.
 pub const AUTOMATION_TEXT_MAX_CHARS: usize = 2000;
 
-/// The most people one action tells.
+/// The most users named explicitly in one `notifyUsers` action (`userIds`); assignees
+/// resolved from the card via `assignees: true` are notified in addition.
 pub const AUTOMATION_NOTIFY_MAX: usize = 20;
 
 /// The most days `today+N` (or `today-N`) reaches.
@@ -97,7 +98,7 @@ pub enum AutomationTrigger {
     },
     /// The card's due date (the board's date property of deadlines) was reached: its
     /// day began in the rule's time zone, or its time came. Found by the server's sweep
-    /// of deadlines, at most a quarter of an hour late, for deadlines of the last two
+    /// of deadlines, at most a quarter of an hour late, for deadlines of the last three
     /// days; a card that is done is not swept.
     DueReached,
     /// Somebody commented on the card.

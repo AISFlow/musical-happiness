@@ -1,6 +1,8 @@
 //! Whether a rule fires on what happened to a card, and what it would do to the card:
 //! planned without the database, the same for a run and for a dry run.
 
+use std::collections::HashMap;
+
 use serde_json::Value;
 
 use super::{
@@ -9,7 +11,7 @@ use super::{
 };
 use crate::{
     Block, CardPropertyDefinition, Container, JsonMap, PropertyType, RECURRENCE_FIELD, TimeZone,
-    add_days, assigned_users, day_at, is_card_done,
+    add_days, assigned_users, day_at, is_card_done, is_id,
 };
 
 /// What happened to a card, that a rule may fire on.
@@ -106,20 +108,22 @@ impl AutomationTrigger {
                 changed_to((before, card), property_id, to.as_deref(), kind)
             }),
             (Self::Assigned { property_id }, AutomationEvent::Written { before, .. }) => {
-                let had = before
-                    .map_or_default(|before| people(before, property_id.as_deref(), definitions));
-                people(card, property_id.as_deref(), definitions)
-                    .iter()
-                    .any(|user| !had.contains(user))
-            }
-            (Self::Unassigned { property_id }, AutomationEvent::Written { before, .. }) => {
-                let has = people(card, property_id.as_deref(), definitions);
-                before.is_some_and(|before| {
-                    people(before, property_id.as_deref(), definitions)
+                person_properties(property_id.as_deref(), definitions).any(|id| {
+                    let had = before.map_or_default(|before| users_of(values_of(before).get(id)));
+                    users_of(values_of(card).get(id))
                         .iter()
-                        .any(|user| !has.contains(user))
+                        .any(|user| !had.contains(user))
                 })
             }
+            (Self::Unassigned { property_id }, AutomationEvent::Written { before, .. }) => before
+                .is_some_and(|before| {
+                    person_properties(property_id.as_deref(), definitions).any(|id| {
+                        let has = users_of(values_of(card).get(id));
+                        users_of(values_of(before).get(id))
+                            .iter()
+                            .any(|user| !has.contains(user))
+                    })
+                }),
             (Self::DueReached, AutomationEvent::DueReached)
             | (Self::CommentAdded, AutomationEvent::Commented) => true,
             _ => false,
@@ -202,6 +206,21 @@ fn is_value(value: Option<&Value>, wanted: &str, kind: Option<PropertyType>) -> 
     }
 }
 
+/// The identifiers of the person property `property_id`, or of every person property
+/// of `definitions` when `property_id` is `None`.
+fn person_properties<'a>(
+    property_id: Option<&'a str>,
+    definitions: &'a [CardPropertyDefinition],
+) -> impl Iterator<Item = &'a str> {
+    definitions
+        .iter()
+        .filter(move |definition| match property_id {
+            Some(id) => definition.id == id,
+            None => definition.property_type.is_assigned_person(),
+        })
+        .map(|definition| definition.id.as_str())
+}
+
 /// The users a person property of `card` holds (`property_id`), or all its person
 /// properties do (`None`).
 fn people<'c>(
@@ -216,14 +235,14 @@ fn people<'c>(
     }
 }
 
-/// The users a value of a person property names.
+/// The valid user identifiers a value of a person property names.
 fn users_of(value: Option<&Value>) -> Vec<&str> {
     match value {
-        Some(Value::String(user)) if !user.is_empty() => vec![user.as_str()],
+        Some(Value::String(user)) if is_id(user) => vec![user.as_str()],
         Some(Value::Array(items)) => items
             .iter()
             .filter_map(Value::as_str)
-            .filter(|user| !user.is_empty())
+            .filter(|user| is_id(user))
             .collect(),
         _ => Vec::new(),
     }
@@ -274,28 +293,44 @@ pub fn plan(
     if card.fields.contains_key(RECURRENCE_FIELD) && !done(before) && done(&values) {
         return Err(PlanRefusal::CompletesRepeating);
     }
-    let changed: Vec<(&String, &Value)> = values
+    let mut changed: HashMap<String, (Value, Value)> = values
         .iter()
-        .filter(|(property_id, value)| before.get(*property_id) != Some(*value))
+        .filter(|(property_id, value)| before.get(*property_id).unwrap_or(&Value::Null) != *value)
+        .map(|(property_id, value)| {
+            let was = before.get(property_id).cloned().unwrap_or(Value::Null);
+            plan.values.insert(property_id.clone(), value.clone());
+            (property_id.clone(), (was, value.clone()))
+        })
         .collect();
-    for (property_id, value) in changed {
-        let was = before.get(property_id).cloned().unwrap_or(Value::Null);
-        plan.effects.push(AutomationEffect::Set {
-            property_id: property_id.clone(),
-            before: was,
-            after: value.clone(),
-        });
-        plan.values.insert(property_id.clone(), value.clone());
-    }
-    plan.effects.extend(
-        plan.comments
-            .iter()
-            .map(|text| AutomationEffect::Commented { text: text.clone() }),
-    );
-    if !plan.notify.is_empty() {
-        plan.effects.push(AutomationEffect::Notified {
-            user_ids: plan.notify.clone(),
-        });
+    let mut notified = false;
+    for action in &settings.actions {
+        match action {
+            AutomationAction::SetProperty { property_id, .. }
+            | AutomationAction::ClearProperty { property_id }
+            | AutomationAction::AddAssignee { property_id, .. }
+            | AutomationAction::RemoveAssignee { property_id, .. }
+            | AutomationAction::MoveToColumn { property_id, .. } => {
+                if let Some((was, after)) = changed.remove(property_id) {
+                    plan.effects.push(AutomationEffect::Set {
+                        property_id: property_id.clone(),
+                        before: was,
+                        after,
+                    });
+                }
+            }
+            AutomationAction::AddComment { text } => {
+                plan.effects
+                    .push(AutomationEffect::Commented { text: text.clone() });
+            }
+            AutomationAction::NotifyUsers { .. } => {
+                if !notified && !plan.notify.is_empty() {
+                    notified = true;
+                    plan.effects.push(AutomationEffect::Notified {
+                        user_ids: plan.notify.clone(),
+                    });
+                }
+            }
+        }
     }
     Ok(plan)
 }

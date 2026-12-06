@@ -3832,5 +3832,6 @@
   "boardform_consent_text_needed": "Write what respondents agree to.",
   "boardform_refused_at": "The change was not saved. Check: {places}",
   "automation_badge": "Automation",
-  "notifications_automation": "Automation “{name}” · {title}"
+  "notifications_automation": "Automation “{name}” · {title}",
+  "notifications_automation_times": "Automation “{name}” ({times} times) · {title}"
 }

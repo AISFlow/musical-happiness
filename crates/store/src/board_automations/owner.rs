@@ -36,8 +36,9 @@ pub struct AutomationStanding {
     pub org_role: Option<OrgRole>,
 }
 
-/// What `user_id` is where the rules of `board` run; `None` for nobody, and for a
-/// board that is not there for them.
+/// What `user_id` is where the rules of `board` run; `None` for nobody, an account that
+/// is gone or processing-suspended, no member of its workspace, and for a board that is
+/// not there for them.
 pub(crate) async fn standing(
     scope: &mut Scope<'_>,
     user_id: &str,
@@ -52,22 +53,28 @@ pub(crate) async fn standing(
     };
     let mut sql = scope.sql(
         "SELECT wm.role, om.role FROM workspace_members AS wm \
+         JOIN workspaces AS w ON w.id = wm.workspace_id \
+         JOIN organizations AS o ON o.id = w.org_id \
          JOIN users AS u ON u.id = wm.user_id \
          LEFT JOIN organization_members AS om \
          ON om.org_id = wm.org_id AND om.user_id = wm.user_id WHERE wm.workspace_id = ",
     );
     sql.bind(Id(&container.workspace_id))
+        .push(&scope.same_organization(&[("wm", "w")]))
         .push_bind(" AND wm.user_id = ", Id(user_id))
-        .push(" AND u.deleted_at IS NULL AND u.erased_at IS NULL");
-    let (workspace_role, org_role) = match scope.fetch_optional(sql).await? {
-        None => (None, None),
-        Some(row) => (
-            Some(role::<WorkspaceRole>(&row.text(0)?)?),
-            row.opt_text(1)?
-                .map(|word| role::<OrgRole>(&word))
-                .transpose()?,
-        ),
+        .push(
+            " AND w.deleted_at IS NULL AND o.deleted_at IS NULL \
+             AND u.deleted_at IS NULL AND u.erased_at IS NULL \
+             AND u.processing_suspended_at IS NULL",
+        );
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(None);
     };
+    let workspace_role = Some(role::<WorkspaceRole>(&row.text(0)?)?);
+    let org_role = row
+        .opt_text(1)?
+        .map(|word| role::<OrgRole>(&word))
+        .transpose()?;
     Ok(Some(AutomationStanding {
         board: container,
         board_role: facts.member.map(|member| member.role),
@@ -85,7 +92,7 @@ fn role<R: std::str::FromStr>(word: &str) -> Result<R, StoreError> {
 }
 
 /// Whether every user of `users` is a person of the workspace whose account is not
-/// gone: whom a rule may give a card to.
+/// gone or processing-suspended: whom a rule may give a card to.
 pub(super) async fn all_people_of(
     scope: &mut Scope<'_>,
     workspace_id: &str,
@@ -95,11 +102,19 @@ pub(super) async fn all_people_of(
         return Ok(true);
     }
     let mut sql = scope.sql(
-        "SELECT count(*) FROM workspace_members AS wm JOIN users AS u ON u.id = wm.user_id \
+        "SELECT count(*) FROM workspace_members AS wm \
+         JOIN workspaces AS w ON w.id = wm.workspace_id \
+         JOIN organizations AS o ON o.id = w.org_id \
+         JOIN users AS u ON u.id = wm.user_id \
          WHERE wm.workspace_id = ",
     );
     sql.bind(Id(workspace_id))
-        .push(" AND u.deleted_at IS NULL AND u.erased_at IS NULL AND wm.user_id IN (")
+        .push(&scope.same_organization(&[("wm", "w")]))
+        .push(
+            " AND w.deleted_at IS NULL AND o.deleted_at IS NULL \
+             AND u.deleted_at IS NULL AND u.erased_at IS NULL \
+             AND u.processing_suspended_at IS NULL AND wm.user_id IN (",
+        )
         .bind_list(users.iter().map(|user| Id(user)))
         .push(")");
     let found: i64 = scope.first(sql).await?.unwrap_or_default();

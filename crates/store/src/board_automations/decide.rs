@@ -178,6 +178,9 @@ pub(super) async fn decide(
     {
         return Ok(Decision::NotTriggered);
     }
+    if settings.check(ask.board).is_err() {
+        return Ok(Decision::Pauses(AutomationPause::StaleSettings));
+    }
     if !settings.conditions_hold(ask.after, definitions) {
         return Ok(Decision::Unmet);
     }

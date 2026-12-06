@@ -479,3 +479,180 @@ async fn every_write_of_a_person_answers_and_tells_what_the_rules_did() {
     assert!(told_with(&socket.drain().await, moving_id, "kind", "bug"));
     f.ts.teardown().await;
 }
+
+#[tokio::test]
+async fn a_rule_with_an_unrecognized_time_zone_can_be_listed_read_disabled_and_repaired() {
+    let f = fixture().await;
+    let healthy: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    let broken: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+    let broken_id = broken["id"].as_str().expect("id");
+    f.ts.app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE board_automations SET time_zone = 'Mars/Olympus' WHERE id = '{broken_id}'"
+        ))
+        .await
+        .expect("unknown zone");
+
+    let listed: Vec<Value> = f.ts.client.get(&f.rules()).await.ok_json();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0]["id"], healthy["id"]);
+    assert_eq!(listed[1]["id"], broken["id"]);
+    assert_eq!(listed[1]["paused"], json!("staleSettings"));
+
+    let reader = agent_of(&f.ts, &f.ts.client, "read", &[TEST_WORKSPACE_ID]).await;
+    let mcp_listed = called(
+        &reader,
+        "list_automations",
+        &json!({"workspaceId": TEST_WORKSPACE_ID, "boardId": f.board.id}),
+    )
+    .await;
+    assert_eq!(mcp_listed["automations"].as_array().map(Vec::len), Some(2));
+
+    let runs: Vec<Value> =
+        f.ts.client
+            .get(&format!("{}/runs", f.rule(&broken)))
+            .await
+            .ok_json();
+    assert_eq!(runs, Vec::<Value>::new());
+
+    let off: Value =
+        f.ts.client
+            .post_empty(&format!("{}/disable", f.rule(&broken)))
+            .await
+            .ok_json();
+    assert_eq!(off["enabled"], json!(false));
+
+    let refused =
+        f.ts.client
+            .post_empty(&format!("{}/enable", f.rule(&broken)))
+            .await;
+    refused.check_bad_request();
+    assert_eq!(refused.refused_places(), ["/timeZone"]);
+
+    let repaired: Value =
+        f.ts.client
+            .patch(
+                &f.rule(&broken),
+                &json!({"timeZone": "auto", "enabled": true}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(repaired["enabled"], json!(true));
+    assert_eq!(repaired["timeZone"], json!("auto"));
+    assert_eq!(repaired.get("paused"), None);
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn disable_notify_skips_board_automations() {
+    let f = fixture().await;
+    let on_create: Value =
+        f.ts.client
+            .post(
+                &f.rules(),
+                &setting(&json!({"type": "cardCreated"}), "kind", "idea"),
+            )
+            .await
+            .created_json();
+    let on_change: Value = f.ts.client.post(&f.rules(), &triage()).await.created_json();
+
+    let created: Value =
+        f.ts.client
+            .post(
+                &format!("{TEST_WS}/boards/{}/cards?disableNotify=true", f.board.id),
+                &json!({"title": "Quiet import", "properties": {"status": "todo"}}),
+            )
+            .await
+            .created_json();
+    assert_eq!(
+        created["properties"].get("kind"),
+        None,
+        "disableNotify=true must not fire cardCreated rules: {created}"
+    );
+    let card_id = created["id"].as_str().expect("card id");
+
+    let patched: Value =
+        f.ts.client
+            .patch(
+                &format!("{TEST_WS}/cards/{card_id}?disableNotify=true"),
+                &json!({"updatedProperties": {"kind": "bug"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(
+        patched["properties"]["status"],
+        json!("todo"),
+        "disableNotify=true must not fire propertyChanged rules: {patched}"
+    );
+    for rule in [&on_create, &on_change] {
+        let runs: Vec<Value> =
+            f.ts.client
+                .get(&format!("{}/runs", f.rule(rule)))
+                .await
+                .ok_json();
+        assert!(runs.is_empty(), "no runs for quiet writes: {runs:?}");
+    }
+
+    // Without disableNotify, a normal patch fires the rule.
+    f.ts.client
+        .patch(
+            &format!("{TEST_WS}/cards/{card_id}"),
+            &json!({"updatedProperties": {"kind": "idea"}}),
+        )
+        .await
+        .check_ok();
+    let loud: Value =
+        f.ts.client
+            .patch(
+                &format!("{TEST_WS}/cards/{card_id}"),
+                &json!({"updatedProperties": {"kind": "bug"}}),
+            )
+            .await
+            .ok_json();
+    assert_eq!(loud["properties"]["status"], json!("doing"), "{loud}");
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn dry_run_validates_override_properties_like_a_real_patch() {
+    let f = fixture().await;
+    f.ts.client
+        .post(&f.rules(), &triage())
+        .await
+        .check_created();
+    let card = f
+        .card(&f.ts.client, "Check values", json!({"status": "todo"}))
+        .await;
+    let card_id = card["id"].as_str().expect("card id");
+
+    let bad_option =
+        f.ts.client
+            .post(
+                &format!("{}/dry-run", f.rules()),
+                &json!({"cardId": card_id, "properties": {"kind": "not-an-option"}}),
+            )
+            .await;
+    bad_option.check_bad_request();
+
+    let bad_person =
+        f.ts.client
+            .post(
+                &format!("{}/dry-run", f.rules()),
+                &json!({"cardId": card_id, "properties": {"owner": 123}}),
+            )
+            .await;
+    bad_person.check_bad_request();
+
+    let oversized = "x".repeat(70_000);
+    let too_large =
+        f.ts.client
+            .post(
+                &format!("{}/dry-run", f.rules()),
+                &json!({"cardId": card_id, "properties": {"note": oversized}}),
+            )
+            .await;
+    too_large.check_bad_request();
+
+    f.ts.teardown().await;
+}

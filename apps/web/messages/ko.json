@@ -3832,5 +3832,6 @@
   "boardform_consent_text_needed": "응답자가 무엇에 동의하는지 적어 주세요.",
   "boardform_refused_at": "변경을 저장하지 못했습니다. 확인할 곳: {places}",
   "automation_badge": "자동화",
-  "notifications_automation": "자동화 ‘{name}’ · {title}"
+  "notifications_automation": "자동화 ‘{name}’ · {title}",
+  "notifications_automation_times": "자동화 ‘{name}’ ({times}회) · {title}"
 }
