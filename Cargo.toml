@@ -37,7 +37,13 @@ csv = "1"
 # Character encodings besides UTF-8 (CP949/EUC-KR, UTF-16), for spreadsheet imports.
 # License: (Apache-2.0 OR MIT) AND BSD-3-Clause.
 encoding_rs = "0.8"
-# The pure-Rust DEFLATE backend (miniz_oxide) that `zip` uses. License: MIT OR Apache-2.0.
+# DEFLATE, pure Rust, for the server's gzip and its `zip`. `rust_backend` asks for
+# miniz_oxide, but flate2 deflates and inflates with zlib-rs once anything turns that on,
+# and office_oxide does (pdf_oxide's dependency, not optional, through zip's `deflate`):
+# zlib-rs serves every user of flate2 in the server, the archive's xlsx, docx, hwp and
+# zip included, and miniz_oxide is built unused. The option to ask upstream for is
+# office_oxide's `deflate` of zip made optional, so that the server chooses its own
+# backend again. License: MIT OR Apache-2.0.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = "0.3"
 # The operating system's random number generator, for secrets. License: MIT OR Apache-2.0.
@@ -85,10 +91,18 @@ ctrlc = { version = "3", features = ["termination"] }
 # OCR or threads; `legacy-crypto` (MD5, RC4) opens a file whose user password is empty,
 # as every viewer does. License: MIT OR Apache-2.0; the CID-to-Unicode tables of Adobe's
 # CMap resources and the Adobe Glyph List compiled into it are BSD-3-Clause (their
-# notice is in about.hbs, as cargo-about sees the crate's own license only). It turns on
-# the zlib-rs backend of `flate2`, which then serves every user of `flate2` in the server
-# (zip, gzip) in place of miniz_oxide: the same streams inflate the same, and deflating
-# gives other sizes at the same level.
+# notice is in about.hbs, as cargo-about sees the crate's own license only). Its
+# office_oxide turns on the zlib-rs backend of `flate2` (see flate2), which then serves
+# every user of `flate2` in the server (zip, gzip) in place of miniz_oxide: the same
+# streams inflate the same, and deflating gives other sizes at the same level.
+#
+# Its fonts stay out of the server only because nothing calls them: `src/fonts/bundled.rs`
+# includes the two DejaVu Sans of `src/fonts/assets/` with an unconditional
+# `include_bytes!`, and the linker drops what nothing references; no feature guards it
+# (Droid Sans Fallback and Noto Emoji, in `form_fallback.rs`, are behind features that
+# are off). A raise of this version (`Cargo.lock` holds 0.3.78) searches the release
+# binary again for runs of bytes from each file of `src/fonts/assets/`, and of
+# `srgb_profile_placeholder.bin` (`compliance/converter.rs`), and finds none.
 #
 # Its first `extract_text` reads every page of the document, to find running headers
 # and footers (`ensure_running_artifact_signatures`, `document.rs:16849` in 0.3.78), and
@@ -168,8 +182,9 @@ unicode-normalization = "0.1"
 unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 unicode-segmentation = "1"
 uuid = { version = "1", features = ["v7"] }
-# Pure-Rust ZIP, DEFLATE via flate2/miniz_oxide only (no AES/bzip2/zstd/lzma), for the
-# board archive format. License: MIT.
+# Pure-Rust ZIP, for the board archive format: DEFLATE through flate2, with zlib-rs (see
+# flate2), and no AES, bzip2, zstd or lzma. office_oxide's `deflate` adds zopfli, which
+# runs only above level 9, which nothing here asks for. License: MIT.
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # The Yjs CRDT in Rust: the Y document of a body that people edit together. Only
 # `crates/collab` uses it. License: MIT.
