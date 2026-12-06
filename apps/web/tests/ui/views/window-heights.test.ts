@@ -26,6 +26,34 @@ describe('the heights of the rows of a window', () => {
     vi.unstubAllGlobals();
   });
 
+  it('tells whoever reads them now of new heights in the observer, and the window a frame later', () => {
+    const heights = new WindowHeights(() => GUESS);
+    const box = scrollingBox(400, 4000);
+    const unwatch = heights.watch(box);
+    const a = placed(500);
+    heights.measure(a, 'a');
+    const now: (number | undefined)[] = [];
+    const later: (number | undefined)[] = [];
+    const stopNow = watched(() => {
+      now.push(heights.readerNow()('a'));
+    });
+    const stopLater = watched(() => {
+      later.push(heights.reader()('a'));
+    });
+
+    FakeResizeObserver.of(a).resize([a, 50]);
+    flushSync();
+    expect(now).toEqual([undefined, 50]);
+    expect(later).toEqual([undefined]);
+    frames.run();
+    flushSync();
+    expect(later).toEqual([undefined, 50]);
+    expect(now).toEqual([undefined, 50]);
+    stopNow();
+    stopLater();
+    unwatch();
+  });
+
   it('tells whoever reads them of new heights a frame later, once for every row of the frame', () => {
     const heights = new WindowHeights(() => GUESS);
     const box = scrollingBox(400, 4000);
@@ -74,6 +102,25 @@ describe('the heights of the rows of a window', () => {
     FakeResizeObserver.of(below).resize([below, 20]);
     expect(box.scrollTop).toBe(1030);
     expect(afterShift).toHaveBeenCalledOnce();
+    unwatch();
+  });
+
+  it('takes a row not measured yet to be as high as its own guess, or as it first measures', () => {
+    // A column of a board guesses each card from its face; a card without a guess moves nothing.
+    const guesses = new Map([['tall', 200]]);
+    const heights = new WindowHeights((key) => guesses.get(key));
+    const box = scrollingBox(400, 4000);
+    box.scrollTop = 1000;
+    const unwatch = heights.watch(box);
+    const [tall, unknown] = [placed(100), placed(300)];
+    heights.measure(tall, 'tall');
+    heights.measure(unknown, 'unknown');
+
+    FakeResizeObserver.of(tall).resize([tall, 150], [unknown, 90]);
+    expect(box.scrollTop).toBe(950);
+    expect(heights.reader()('unknown')).toBe(90);
+    FakeResizeObserver.of(unknown).resize([unknown, 100]);
+    expect(box.scrollTop).toBe(960);
     unwatch();
   });
 
