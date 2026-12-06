@@ -254,9 +254,10 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 404 if there is no such delivery, 409 if the endpoint is turned off, 429
-    /// while the organization has as many asked for again as it may
-    /// (`webhook_redeliveries_pending`), and the store's error.
+    /// Returns 404 if there is no such delivery, 409 if the endpoint is turned off or
+    /// the delivery is a test while another test of the endpoint is still to be posted
+    /// (`webhook_test_pending`), 429 while the organization has as many asked for again
+    /// as it may (`webhook_redeliveries_pending`), and the store's error.
     pub async fn redeliver_webhook(
         &self,
         endpoint_id: &str,
@@ -279,6 +280,10 @@ impl App {
                 Reason::WebhookRedeliveriesPending,
                 REDELIVERIES_WAIT,
             )),
+            Redelivery::TestPending => Err(AppError::conflict(
+                "another test of the webhook endpoint is still to be posted",
+            )
+            .with_reason(Reason::WebhookTestPending)),
         }
     }
 

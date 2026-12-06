@@ -10394,6 +10394,11 @@
             "type": "/problems/webhook-redeliveries-pending"
           },
           {
+            "reason": "webhook_test_pending",
+            "title": "A webhook test is still to be posted",
+            "type": "/problems/webhook-test-pending"
+          },
+          {
             "reason": "uploads_pending",
             "title": "Open uploads hold too much",
             "type": "/problems/uploads-pending"
@@ -21855,7 +21860,7 @@
     },
     "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver": {
       "post": {
-        "description": "Makes the delivery due now, with every try again, however it went: under the same\nevent identifier, which a receiver that took it already knows. 409 for an endpoint\nthat is off; 429 while the organization has 100 deliveries asked for again that are\nnot yet delivered or failed for good.",
+        "description": "Makes the delivery due now, with every try again, however it went: under the same\nevent identifier, which a receiver that took it already knows. 409 for an endpoint\nthat is off, and `webhook_test_pending` for a test while another test of the endpoint\nis still to be posted; 429 while the organization has 100 deliveries asked for\nagain that are not yet delivered or failed for good.",
         "operationId": "redeliverWebhook",
         "parameters": [
           {

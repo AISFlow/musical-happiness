@@ -32,6 +32,7 @@ use fvoci_model::{WebhookDelivery, WebhookDeliveryError, WebhookEvent};
 use crate::Store;
 use crate::db::{Id, OptTime, Param, Scope, Time};
 use crate::error::StoreError;
+use crate::org_admin::hold_organization_row;
 use crate::webhook_endpoints::turn_off_failing;
 
 mod rows;
@@ -128,6 +129,9 @@ pub enum Redelivery {
     /// The organization has as many deliveries asked for again and not yet settled as
     /// it may: nothing is asked.
     TooMany,
+    /// A test of the endpoint, another, is still to be posted, and an endpoint has one at
+    /// most: nothing is asked.
+    TestPending,
 }
 
 /// What came of asking for a test of an endpoint.
@@ -249,7 +253,9 @@ impl Store {
     /// Notes a test of the endpoint `endpoint_id` of the handle's organization, as the
     /// event `event_id`, due now. An endpoint has one test at most still to be posted:
     /// asked for another, that one is answered, due now unless its post is under way.
-    /// Returns the test; `None` for an endpoint that is off, or none.
+    /// Returns the test; `None` for an endpoint that is off, or none. The organization's
+    /// row is held meanwhile, as a test asked for again holds it
+    /// ([`Store::redeliver_webhook`]).
     ///
     /// # Errors
     ///
@@ -259,7 +265,8 @@ impl Store {
         endpoint_id: &str,
         event_id: &str,
     ) -> Result<Option<NotedTest>, StoreError> {
-        self.with_write_conn(async |scope| {
+        self.transaction(async |scope| {
+            hold_organization_row(scope).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_deliveries AS d (org_id, endpoint_id, event_id, \
@@ -313,8 +320,10 @@ impl Store {
 
     /// Makes the delivery of `event_id` to the endpoint `endpoint_id` due now, with
     /// every attempt again, whatever came of it before; unless its organization has
-    /// `most_asked` deliveries asked for again and not yet settled, this one aside. Two
-    /// requests at once may each take the last of them: the bound is as near as that.
+    /// `most_asked` deliveries asked for again and not yet settled, this one aside, or
+    /// it is a test and another test of the endpoint is still to be posted. The
+    /// organization's row is held meanwhile, as the tests noted and the changes of its
+    /// endpoints hold it: two requests at once are answered one after the other.
     ///
     /// # Errors
     ///
@@ -326,12 +335,29 @@ impl Store {
         most_asked: i64,
     ) -> Result<Redelivery, StoreError> {
         self.transaction(async |scope| {
+            hold_organization_row(scope).await?;
             let mut sql = scope.sql("SELECT enabled FROM webhook_endpoints WHERE org_id = ");
             sql.bind(scope.org()?)
                 .push_bind(" AND id = ", Id(endpoint_id));
             match scope.fetch_optional(sql).await? {
                 None => return Ok(Redelivery::NotFound),
                 Some(row) if !row.bool(0)? => return Ok(Redelivery::EndpointDisabled),
+                Some(_) => {}
+            }
+            // One test at most is still to be posted (`webhook_deliveries_pending_test_key`).
+            let mut sql = scope.sql(
+                "SELECT d.event_type = 'webhook.test' AND EXISTS (SELECT 1 \
+                 FROM webhook_deliveries AS t WHERE t.org_id = d.org_id \
+                 AND t.endpoint_id = d.endpoint_id AND t.event_type = 'webhook.test' \
+                 AND t.state = 'pending' AND t.event_id <> d.event_id) \
+                 FROM webhook_deliveries AS d WHERE d.org_id = ",
+            );
+            sql.bind(scope.org()?)
+                .push_bind(" AND d.endpoint_id = ", Id(endpoint_id))
+                .push_bind(" AND d.event_id = ", Id(event_id));
+            match scope.fetch_optional(sql).await? {
+                None => return Ok(Redelivery::NotFound),
+                Some(row) if row.bool(0)? => return Ok(Redelivery::TestPending),
                 Some(_) => {}
             }
             // Asked for again, a row has had more claims than attempts until it settles

@@ -88,6 +88,9 @@ reasons! {
     /// The organization has as many webhook deliveries asked for again, and not yet
     /// settled, as it may.
     WebhookRedeliveriesPending => "webhook_redeliveries_pending", "Too many webhook deliveries asked again";
+    /// A webhook endpoint's test was asked for again while another of its tests is still
+    /// to be posted: an endpoint has one at most.
+    WebhookTestPending => "webhook_test_pending", "A webhook test is still to be posted";
     /// The user's open uploads in parts hold back as many bytes as one user's may.
     UploadsPending => "uploads_pending", "Open uploads hold too much";
     /// The open uploads in parts of the whole server hold back as many bytes as they may.

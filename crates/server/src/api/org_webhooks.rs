@@ -224,8 +224,9 @@ async fn handle_list_webhook_deliveries(
 ///
 /// Makes the delivery due now, with every try again, however it went: under the same
 /// event identifier, which a receiver that took it already knows. 409 for an endpoint
-/// that is off; 429 while the organization has 100 deliveries asked for again that are
-/// not yet delivered or failed for good.
+/// that is off, and `webhook_test_pending` for a test while another test of the endpoint
+/// is still to be posted; 429 while the organization has 100 deliveries asked for
+/// again that are not yet delivered or failed for good.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver",

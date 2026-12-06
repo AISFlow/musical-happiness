@@ -300,6 +300,12 @@ fn describe_webhooks(reason: Reason) -> Option<&'static str> {
              organization has 100 deliveries asked for again that are not yet delivered or \
              failed for good. Try again once they are; `Retry-After` says when to."
         }
+        Reason::WebhookTestPending => {
+            "Status 409, asking for a webhook test again (`redeliverWebhook`): another test \
+             of the endpoint is still to be posted, and an endpoint has one at most. Ask \
+             again once it is delivered or failed for good, or ask for a new test \
+             (`testWebhook`), which answers the one still to be posted."
+        }
         Reason::WebhookUrlRefused => {
             "Status 400, registering or changing a webhook endpoint: its `url` is not one \
              the server posts to. It is `https` (or, on a server that allows private \

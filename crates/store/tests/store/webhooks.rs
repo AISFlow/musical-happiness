@@ -166,6 +166,72 @@ async fn turn(store: &Store, endpoint_id: &str, to: Turned, actor: &str) {
         .expect("there");
 }
 
+/// Holds every statement that writes `webhook_deliveries` by `event` (`INSERT`,
+/// `UPDATE`) once it is done, until [`Gate::open`]: a trigger of the test's, installed as
+/// the owner of the tables, waits for an advisory lock the gate holds.
+struct Gate {
+    conn: sqlx::PgConnection,
+    key: i64,
+}
+
+impl Gate {
+    async fn close(test: &TestStore, event: &str) -> Self {
+        let mut conn = common::connect_past_the_store(&test.owner_database_connection()).await;
+        let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
+            .fetch_one(&mut conn)
+            .await
+            .expect("the connection has an identifier");
+        sqlx::query("SELECT pg_advisory_lock($1)")
+            .bind(key)
+            .execute(&mut conn)
+            .await
+            .expect("the test closes the gate");
+        let seam = format!(
+            "CREATE FUNCTION hold_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
+             BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NULL; END $$; \
+             CREATE TRIGGER hold_outbox AFTER {event} ON webhook_deliveries \
+             FOR EACH STATEMENT EXECUTE FUNCTION hold_outbox()"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(seam))
+            .execute(&mut conn)
+            .await
+            .expect("the test-only seam is installed");
+        Self { conn, key }
+    }
+
+    /// Waits until `count` connections to the test's database wait for a lock: those
+    /// the gate holds, and those that wait for them.
+    async fn wait_for_waiting(&mut self, count: i64) {
+        let waiting = async {
+            loop {
+                let waiting: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM pg_locks AS l JOIN pg_stat_activity AS a \
+                     ON a.pid = l.pid WHERE NOT l.granted AND a.datname = current_database()",
+                )
+                .fetch_one(&mut self.conn)
+                .await
+                .expect("the waiting can be observed");
+                if waiting >= count {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
+            .await
+            .expect("the writes wait");
+    }
+
+    /// Lets the statements held go on.
+    async fn open(mut self) {
+        sqlx::query("SELECT pg_advisory_unlock($1)")
+            .bind(self.key)
+            .execute(&mut self.conn)
+            .await
+            .expect("the writes can finish");
+    }
+}
+
 /// How many rows still to be posted are due at no time.
 async fn due_at_no_time(test: &TestStore) -> Vec<String> {
     test.texts_unchecked(
@@ -562,59 +628,19 @@ async fn a_change_noted_while_a_claim_is_made_is_posted_after_its_write() {
     assert_eq!(rows(&test).await, 1, "a change still to be posted");
 
     // The next change's write stops once its outbox statement is done, until let go.
-    let mut gate = common::connect_past_the_store(&test.owner_database_connection()).await;
-    let key: i64 = sqlx::query_scalar("SELECT pg_backend_pid()::bigint")
-        .fetch_one(&mut gate)
-        .await
-        .expect("the connection has an identifier");
-    sqlx::query("SELECT pg_advisory_lock($1)")
-        .bind(key)
-        .execute(&mut gate)
-        .await
-        .expect("the test closes the gate");
-    let seam = format!(
-        "CREATE FUNCTION pause_outbox() RETURNS trigger LANGUAGE plpgsql AS $$ \
-         BEGIN PERFORM pg_advisory_xact_lock({key}::bigint); RETURN NULL; END $$; \
-         CREATE TRIGGER pause_outbox AFTER INSERT ON webhook_deliveries \
-         FOR EACH STATEMENT EXECUTE FUNCTION pause_outbox()"
-    );
-    sqlx::raw_sql(sqlx::AssertSqlSafe(seam))
-        .execute(&mut gate)
-        .await
-        .expect("the test-only seam is installed");
+    let mut gate = Gate::close(&test, "INSERT").await;
     let writer = test.store.clone();
     let (mut changed, by) = (made.clone(), alice.clone());
     changed.title = "c".to_owned();
     let write = tokio::spawn(async move { writer.insert_block(&mut changed, &by).await });
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            let waiting: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' \
-                 AND objid::bigint = $1 AND NOT granted)",
-            )
-            .bind(key)
-            .fetch_one(&mut gate)
-            .await
-            .expect("the waiting write can be observed");
-            if waiting {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the write reaches its outbox statement");
+    gate.wait_for_waiting(1).await;
 
     let now = T0 * 2;
     assert!(
         claim(&test, now).await.is_empty(),
         "the row the open write holds is passed by"
     );
-    sqlx::query("SELECT pg_advisory_unlock($1)")
-        .bind(key)
-        .execute(&mut gate)
-        .await
-        .expect("the write can finish");
+    gate.open().await;
     write
         .await
         .expect("the write task ends")
@@ -890,4 +916,83 @@ async fn a_rotated_secret_signs_beside_the_new_one_for_a_day() {
     test.execute_unchecked(a_day_ago).await.expect("set");
     system.purge_webhook_deliveries(0).await.expect("purged");
     assert_eq!(previous().await, ["none"], "forgotten");
+}
+
+/// A test asked for again while a new one is being noted waits for it, then is refused
+/// (`webhook_deliveries_pending_test_key`): an endpoint has one test still to be posted.
+#[tokio::test]
+async fn a_test_asked_for_again_while_another_is_noted_waits_and_is_refused() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let first = test.note_webhook_test(&endpoint_id, &new_id()).await;
+    let first = first.expect("noted").expect("the endpoint is on");
+    let now = T0 * 2;
+    let system = test.system();
+    let tried = claim(&test, now).await;
+    let went = system.settle_webhook_delivery(&tried[0], delivered(now), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+
+    let mut gate = Gate::close(&test, "INSERT").await;
+    let (store, endpoint) = (test.store.clone(), endpoint_id.clone());
+    let noting = tokio::spawn(async move { store.note_webhook_test(&endpoint, &new_id()).await });
+    gate.wait_for_waiting(1).await;
+    let (store, endpoint, event) = (
+        test.store.clone(),
+        endpoint_id.clone(),
+        first.event_id.clone(),
+    );
+    let asking = tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 100).await });
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let second = noting.await.expect("ends").expect("noted").expect("on");
+    assert_ne!(second.event_id, first.event_id);
+    let asked = asking
+        .await
+        .expect("ends")
+        .expect("answered, not refused by the index");
+    assert_eq!(asked, Redelivery::TestPending);
+
+    // Once the other went, the first is asked for again.
+    let tried = claim(&test, now + 1).await;
+    let went = system.settle_webhook_delivery(&tried[0], delivered(now + 1), now, LIMITS);
+    assert_eq!(went.await.expect("settled"), Settled::Done);
+    let again = test.redeliver_webhook(&endpoint_id, &first.event_id, 100);
+    assert_eq!(again.await.expect("asked"), Redelivery::Queued);
+}
+
+/// Two deliveries asked for again at once, where the organization may ask for one more,
+/// are answered one after the other: the second finds the first, and is refused.
+#[tokio::test]
+async fn two_deliveries_asked_for_again_at_once_take_the_last_place_in_turn() {
+    let test = common::setup().await;
+    let alice = admin(&test, "alice").await;
+    let endpoint_id = endpoint(&test, &alice, &[WebhookEventType::CardCreated]).await;
+    let board_id = board(&test, &test.workspace_id, &alice).await;
+    let mut cards: Vec<Block> = (0..2).map(|n| card(&board_id, &n.to_string())).collect();
+    test.insert_blocks(&mut cards, &alice)
+        .await
+        .expect("stored");
+    let now = T0 * 2;
+    let system = test.system();
+    let mut events = Vec::new();
+    for claimed in claim(&test, now).await {
+        let went = system.settle_webhook_delivery(&claimed, delivered(now), now, LIMITS);
+        assert_eq!(went.await.expect("settled"), Settled::Done);
+        events.push(claimed.event.id);
+    }
+    let ask = |event: &str| {
+        let (store, endpoint, event) = (test.store.clone(), endpoint_id.clone(), event.to_owned());
+        tokio::spawn(async move { store.redeliver_webhook(&endpoint, &event, 1).await })
+    };
+
+    let mut gate = Gate::close(&test, "UPDATE").await;
+    let first = ask(&events[0]);
+    gate.wait_for_waiting(1).await;
+    let second = ask(&events[1]);
+    gate.wait_for_waiting(2).await;
+    gate.open().await;
+    let first = first.await.expect("ends").expect("asked");
+    let second = second.await.expect("ends").expect("asked");
+    assert_eq!((first, second), (Redelivery::Queued, Redelivery::TooMany));
 }

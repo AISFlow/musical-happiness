@@ -4,7 +4,8 @@
 //! then turned off, and its administrators are told; a delivery may be asked for again;
 //! an address that is not public is refused, and so is a member that is `null`; a
 //! receiver that does not answer holds up no shutdown; a slow endpoint holds up its own
-//! deliveries alone; an organization asks again for so many deliveries at once.
+//! deliveries alone; an organization asks again for so many deliveries at once; a test
+//! is asked for again once no other is still to be posted.
 
 use aws_lc_rs::hmac;
 use fvoci_model::Notification;
@@ -602,5 +603,32 @@ async fn an_organization_asks_again_for_so_many_deliveries_at_once() {
         .await
         .expect("one of them settled");
     th.client.post_empty(&redeliver).await.check_no_content();
+    th.teardown().await;
+}
+
+/// A test asked for again while another test of the endpoint is still to be posted is
+/// refused with 409 `webhook_test_pending` (an endpoint has one at most), and asked for
+/// again once that one went.
+#[tokio::test]
+async fn a_test_is_asked_for_again_once_no_other_is_still_to_be_posted() {
+    let (th, org) = webhooks_server().await;
+    let sink = WebhookSink::start().await;
+    let (endpoint, _) = register(&th.client, &org, &sink.url, &["card.created"], None).await;
+    let test = format!("/org/{org}/webhooks/{endpoint}/test");
+    let first: Value = th.client.post_empty(&test).await.value();
+    deliver(&th).await;
+    let second: Value = th.client.post_empty(&test).await.value();
+    assert_ne!(second["id"], first["id"]);
+    let event = first["id"].as_str().expect("the first test");
+    let again = format!("/org/{org}/webhooks/{endpoint}/deliveries/{event}/redeliver");
+    let refused = th.client.post_empty(&again).await;
+    refused.check_status(StatusCode::CONFLICT);
+    assert_eq!(refused.error_reason(), "webhook_test_pending");
+
+    deliver(&th).await;
+    th.client.post_empty(&again).await.check_no_content();
+    deliver(&th).await;
+    let ids: Vec<String> = sink.heard().iter().map(|heard| heard.event().id).collect();
+    assert_eq!(ids, [event, second["id"].as_str().expect("an id"), event]);
     th.teardown().await;
 }
