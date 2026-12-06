@@ -63,7 +63,7 @@
         <p class="min-w-0 break-words text-muted-foreground">
           {cardTitle(run.cardId) ?? run.cardId}
         </p>
-        {#each run.effects as effect, index (index)}
+        {#each run.effects as effect}
           <p class="min-w-0 break-words">{effectText(effect, names)}</p>
         {/each}
         {#if run.reason}

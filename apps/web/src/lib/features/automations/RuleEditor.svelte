@@ -56,7 +56,6 @@
   }
 
   let { rule, properties, people, hasDue, timeZone, onSave, onCancel }: Props = $props();
-  const uid = $props.id();
 
   function settingsOf(of: Automation | undefined): AutomationSettings {
     if (!of) return newRule(timeZone);
@@ -235,7 +234,7 @@
     </fieldset>
   </div>
   <div class="grid gap-2 border-t px-4 py-3">
-    <p id={`${uid}-failure`} class="text-sm text-destructive empty:hidden" role="alert">
+    <p class="text-sm text-destructive empty:hidden" role="alert">
       {failure}
     </p>
     <div class="flex justify-end gap-2">

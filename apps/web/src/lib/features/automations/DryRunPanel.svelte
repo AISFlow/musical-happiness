@@ -82,7 +82,7 @@
             <span class="font-medium">{rule.name}</span>
             <span class="text-muted-foreground">{VERDICT_NAMES[rule.verdict]()}</span>
           </p>
-          {#each rule.effects as effect, index (index)}
+          {#each rule.effects as effect}
             <p class="min-w-0 break-words">{effectText(effect, names)}</p>
           {/each}
         </li>
