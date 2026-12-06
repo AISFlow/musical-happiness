@@ -1670,16 +1670,13 @@ async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
         )
         .await
         .created_json();
-    ts.client
-        .post(
-            &format!(
-                "{TEST_WS}/boards/{}/cards/{}/attachments",
-                board.id, card.id
-            ),
-            &serde_json::json!({"fileId": stored_name}),
-        )
-        .await
-        .check_created();
+    // Attached as an older server left it, with no title of its own.
+    let attachment: Block = serde_json::from_value(serde_json::json!({
+        "id": new_id(), "parentId": card.id, "containerId": board.id,
+        "type": "attachment", "fields": {"fileId": stored_name},
+    }))
+    .expect("an attachment");
+    stored_as_they_are(ts, &mut [attachment]).await;
     (board, stored_name)
 }
 
