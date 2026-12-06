@@ -165,12 +165,22 @@ pub(crate) async fn require_hide_form_badge(scope: &mut Scope<'_>) -> Result<(),
 /// Requires `can_export_audit_log` on the scope's organization, holding `OrgPlan` against
 /// concurrent plan changes.
 pub(crate) async fn require_audit_export(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    audit_export_allowed(scope, PlanRead::Held).await
+}
+
+/// Checks `can_export_audit_log` on the scope's organization without taking a write lock,
+/// used on each streamed cursor page after `begin_org_audit_export`.
+pub(crate) async fn check_audit_export(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    audit_export_allowed(scope, PlanRead::Read).await
+}
+
+async fn audit_export_allowed(scope: &mut Scope<'_>, how: PlanRead) -> Result<(), StoreError> {
     let mode = scope.entitlement_mode();
     if matches!(mode, EntitlementMode::Off) {
         return Ok(());
     }
     let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-    if read_plan(scope, &org_id, PlanRead::Held)
+    if read_plan(scope, &org_id, how)
         .await?
         .resolve(mode)
         .can_export_audit_log

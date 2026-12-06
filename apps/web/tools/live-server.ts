@@ -168,6 +168,9 @@ writeFileSync(
       upload_part_bytes: 5 * 1024 * 1024,
       // A board shared by a read token, to see what an anonymous reader gets.
       allow_public_links: true,
+      // Self-hosted hermetic < 50 KB PMTiles + glyph + sprite fixture for offline vector maps.
+      map_tiles_storage: 'local',
+      map_tiles_path: path.join(REPO_ROOT, 'crates/server/tests/fixtures/geo-basemap'),
       // The operator's commands (`e2e-live/sso-operator.spec.ts`).
       serve_admin_socket: true,
       admin_socket_path: socket,

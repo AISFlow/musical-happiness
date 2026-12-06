@@ -236,7 +236,7 @@ impl App {
         request: &CompleteEduVerification,
         address: Option<IpAddr>,
     ) -> Result<(), AppError> {
-        self.admit_registration(address)?;
+        let _attempt = self.admit_registration(address)?;
         let token = request.token.trim();
         if token.is_empty() {
             return Err(
@@ -285,13 +285,16 @@ impl App {
             .into())
     }
 
-    /// Reads the next bounded cursor page of organization audit records up to `cutoff`.
+    /// Reads the next bounded cursor page of organization audit records up to `cutoff`,
+    /// re-verifying that `actor_user_id` still administers the organization and the plan
+    /// still grants `can_export_audit_log`.
     ///
     /// # Errors
     ///
-    /// Returns the store's error if the query fails.
+    /// Returns the store's error if authorization lapsed or the query fails.
     pub async fn org_audit_export_page(
         &self,
+        actor_user_id: &str,
         cutoff: &AuditExportCursor,
         after: Option<&AuditExportCursor>,
         limit: i64,
@@ -300,7 +303,7 @@ impl App {
         let store_after: Option<AuditExportCutoff> = after.map(Into::into);
         Ok(self
             .store()
-            .org_audit_export_page(&store_cutoff, store_after.as_ref(), limit)
+            .org_audit_export_page(actor_user_id, &store_cutoff, store_after.as_ref(), limit)
             .await?)
     }
 }

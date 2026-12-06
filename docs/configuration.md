@@ -446,6 +446,28 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `webhook_disable_after_failures` | `FVOCI_WEBHOOK_DISABLE_AFTER_FAILURES` | 정수 | `50` | 한 엔드포인트에 연달아 실패한 시도가 이만큼이면 서버가 끈다. 1 이상 |
 | `webhook_retention_days` | `FVOCI_WEBHOOK_RETENTION_DAYS` | 정수 | `14` | 끝난 배달(보냈거나 실패한 것)을 끝난 때부터, 꺼진 엔드포인트의 아직 못 보낸 배달을 적힌 때부터 배달 기록에 남기는 날 수. 1–365. 지나면 정리 작업이 지운다 |
 
+## 키: 벡터 지도 베이스맵 (PMTiles)
+
+여행 경로 지도(`TripRouteMap`)와 보드 지도 보기·카드 위치 지도는 외부 타일·글꼴·스타일 서버(OpenStreetMap, Mapbox, Google, Protomaps 등)에 브라우저가 직접 연결하지 않도록 **동일 출처(same-origin)** 자체 호스팅 벡터 베이스맵(`planet.pmtiles` + PBF 글꼴 글리프 + 라이트/다크 스프라이트)을 사용한다. 베이스맵 저장소는 조직의 파일 저장소(`file_storage_path`·`file_storage_s3`)와 물리적·논리적으로 완전히 분리되어 있으며 조직 저장 용량(`org_usage`·`max_storage_bytes`)이나 파일 정리(`loose_objects`·GC) 대상에 들지 않는다.
+
+- 로컬 개발·오프라인 CI·폐쇄망 설치: `map_base_path`를 기본값 `"/api/geo"`로 두고 `map_tiles_storage`를 `"local"`(`map_tiles_path`에 베이스맵 디렉터리)이나 `"s3"`(별도 `fvoci-maps` 버킷)로 설정한다. 서버의 `/api/geo/planet.pmtiles`는 반드시 단일 범위 `Range: bytes=start-end`(최대 `4 MiB` = `4,194,304`바이트)만 `206 Partial Content`로 스트리밍(`O(1)` 메모리)하며, 범위 없는 전체 다운로드나 `4 MiB` 초과 범위는 `416 Range Not Satisfiable`로 거절한다.
+- 운영 환경(Cloudflare 엣지 + 전용 `fvoci-maps` R2 버킷): Cloudflare Worker/규칙이 동일 출처 `/tiles/*`를 전용 `fvoci-maps` R2 버킷(`planet.pmtiles`, `fonts/{fontstack}/{range}.pbf`, `sprites/{light,dark}[@2x].{json,png}`)에서 직접 엣지 캐시·바이트 범위 응답하도록 두고, 서버에는 `FVOCI_MAP_BASE_PATH=/tiles`와 `FVOCI_MAP_TILES_STORAGE=none`을 설정한다. 브라우저는 `${window.location.origin}/tiles/...`로만 요청하므로 OCI 오리진 트래픽과 제3자 IP 노출이 모두 0이다.
+
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
+|---|---|---|---|---|
+| `map_base_path` | `FVOCI_MAP_BASE_PATH` | 문자열 | `"/api/geo"` | 브라우저에 노출하는 동일 출처 벡터 베이스맵 경로 접두사(`GET /api/v1/client-config`, `GET /api/v1/ping`의 `mapBasePath`). `""`(비활성화) 또는 `/`로 시작하는 단일 출처 경로(`/api/geo`, `/tiles` 등)여야 하며 스킴·호스트·`//`·`..`·질의·조각은 시작 오류다. `"/api/geo"`가 아닌 값(예: `"/tiles"` 또는 `""`)을 쓰면서 `map_tiles_storage`를 `"none"` 이외로 두면 시작 오류다 |
+| `map_tiles_storage` | `FVOCI_MAP_TILES_STORAGE` | 문자열 | `"none"` | 서버가 `/api/geo/*`를 읽는 읽기 전용 저장소 종류. `"none"`(서버 미제공, 엣지 `/tiles` 사용 또는 SVG 폴백), `"local"`(로컬 디렉터리), `"s3"`(전용 S3/R2 버킷) 가운데 하나. 다른 값이나 `map_base_path != "/api/geo"`와의 조합은 시작 오류다 |
+| `map_tiles_path` | `FVOCI_MAP_TILES_PATH` | 문자열 | `""` | `map_tiles_storage`가 `"local"`일 때 필수. `planet.pmtiles`·`fonts/`·`sprites/`가 들어 있는 디렉터리 경로. 심볼릭 링크를 푼 절대 경로 기준으로 조직 파일 저장소(`file_storage_path`)나 임시 정리 디렉터리(`tmp_path`·`.tmp`의 `uploads`/`exports`)와 겹치면(`file_storage`가 `"s3"`일 때도 포함) 시작 오류다 |
+| `map_tiles_s3_bucket` | `FVOCI_MAP_TILES_S3_BUCKET` | 문자열 | `"fvoci-maps"` | `map_tiles_storage`가 `"s3"`일 때 읽는 전용 S3/R2 버킷 이름. 전용 버킷(`fvoci-maps` 등) 사용을 권장하며, 같은 엔드포인트의 `file_storage_s3.bucket`을 공유할 때는 `map_tiles_s3_key_prefix`와 `file_storage_s3.key_prefix`가 서로 겹치지 않아야 한다(겹치면 시작 오류다) |
+| `map_tiles_s3_key_prefix` | `FVOCI_MAP_TILES_S3_KEY_PREFIX` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 버킷 안 객체 키 접두사(예: `"v4"`). 비어 있으면 버킷 루트에서 `planet.pmtiles`·`fonts/`·`sprites/`를 읽는다. 빈 조각(`//`)·`.`·`..`·역슬래시는 시작 오류다 |
+| `map_tiles_s3_endpoint` | `FVOCI_MAP_TILES_S3_ENDPOINT` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 엔드포인트(`호스트[:포트]`). 비어 있으면 `file_storage_s3.endpoint`를 이어받는다 |
+| `map_tiles_s3_region` | `FVOCI_MAP_TILES_S3_REGION` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 S3/R2 리전(R2는 `"auto"`). 비어 있으면 `file_storage_s3.region`을 이어받는다 |
+| `map_tiles_s3_https` | `FVOCI_MAP_TILES_S3_HTTPS` | 참·거짓 | `true` | `map_tiles_s3_endpoint`가 설정됐을 때 HTTPS 사용 여부(`false`는 로컬 테스트용 평문 HTTP). `map_tiles_s3_endpoint`가 비어 있으면 `file_storage_s3.https`를 이어받는다 |
+| `map_tiles_s3_access_key_id` | `FVOCI_MAP_TILES_S3_ACCESS_KEY_ID` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 액세스 키 ID. `map_tiles_s3_secret_access_key`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받고, 하나만 채우면 시작 오류다 |
+| `map_tiles_s3_secret_access_key` | `FVOCI_MAP_TILES_S3_SECRET_ACCESS_KEY` | 문자열 | `""` | `map_tiles_storage`가 `"s3"`일 때 베이스맵 전용 최소 권한 읽기 자격의 비밀 키(`Debug` 출력에서 제외). `map_tiles_s3_access_key_id`와 둘 다 비어 있으면 `file_storage_s3` 자격을 이어받는다 |
+| `map_tiles_pmtiles_key` | `FVOCI_MAP_TILES_PMTILES_KEY` | 문자열 | `"planet.pmtiles"` | `/api/geo/planet.pmtiles` 요청이 베이스맵 저장소에서 읽는 실제 객체 키(예: `"planet-2026.pmtiles"`). 경로 이탈(`..`, 역슬래시, 빈 조각)은 시작 오류다 |
+| `map_tiles_public` | `FVOCI_MAP_TILES_PUBLIC` | 참·거짓 | `false` | `false`(기본)이면 `/api/geo/*`는 로그인 세션(`org_wall`) 또는 보드·여행 공유 링크(`?share=<id>&readToken=<token>`, 일기 제외)만 허용하고 `Cache-Control: private, max-age=3600`으로 답한다. `true`이면 공개 OSM/Protomaps 베이스맵으로 익명 읽기와 `Cache-Control: public, max-age=86400`을 허용한다 |
+
 ## 로그
 
 서버는 표준 출력에 쓴다: 요청마다 한 줄(방법, 경로(질의 문자열과 경로 속의 토큰은 빼고), 상태, 걸린 시간, 클라이언트, 요청 식별자, 알게 된 조직 식별자)과 그 밖의 일(메일의 결과, 작업의 실패 따위). 요청의 줄에는 헤더·쿠키를 쓰지 않고, 메일의 줄에는 주소·토큰을 쓰지 않는다. 요청이 남긴 뒷일의 줄은 그 요청의 식별자를 단다. 메일은 보낼함에 넣을 때 한 줄(`mail queued`, 메일의 식별자 `mail_id`와 종류)을 남기고, 요청이 넣었으면 그 줄이 요청의 식별자를 단다. 보내는 것은 요청과 따로 보낼함을 비우는 일이므로 그 줄들은 요청이 아니라 `mail_id`를 달고, 둘을 `mail_id`로 잇는다. TLS를 맺는 줄(디버그)도 클라이언트를 아래처럼 보인다. 클라이언트는 `log_client_address`대로 보인다: `full`(기본, 주소 그대로), `hmac`(`secret_key`에서 `log-client-address/v1`로 끌어낸 키로 주소의 HMAC-SHA256을 내어 앞 12바이트를 `hmac:` 뒤에 16진수로), `off`(`-`). `hmac`의 값은 같은 클라이언트에 늘 같아 한 클라이언트의 요청을 이어 볼 수 있고, 키 없이는 주소로 되돌릴 수 없다. 키를 가진 사람은 IPv4 주소 2³²개를 모두 해 보아 찾을 수 있으므로 키(`FVOCI_SECRET_KEY`)는 로그와 따로 둔다. 바뀌는 것은 로그뿐이다: 로그인 제한처럼 주소로 세는 한도는 주소 그대로 센다.

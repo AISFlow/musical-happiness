@@ -566,6 +566,7 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
                     "token"
                         | "secret"
                         | "tokenPrefix"
+                        | "verificationToken"
                         | "fileId"
                         | "uploadId"
                         | "etag"

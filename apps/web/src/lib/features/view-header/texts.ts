@@ -6,6 +6,7 @@ import EyeIcon from '@lucide/svelte/icons/eye';
 import GitForkIcon from '@lucide/svelte/icons/git-fork';
 import LayersIcon from '@lucide/svelte/icons/layers';
 import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+import MapIcon from '@lucide/svelte/icons/map';
 import SquareKanbanIcon from '@lucide/svelte/icons/square-kanban';
 import TableIcon from '@lucide/svelte/icons/table-2';
 import WorkflowIcon from '@lucide/svelte/icons/workflow';
@@ -37,6 +38,7 @@ export const VIEW_ICONS: Record<ViewType, Icon> = {
   calendar: CalendarDaysIcon,
   gantt: ChartGanttIcon,
   canvas: WorkflowIcon,
+  map: MapIcon,
 };
 
 /** The title of a view, or the words for one without a title. */
@@ -52,6 +54,7 @@ export const ADD_VIEW_LABELS: Record<AddableViewType, () => string> = {
   calendar: m.viewheader_add_calendar_view,
   gantt: m.viewheader_add_gantt_view,
   canvas: m.viewheader_add_canvas_view,
+  map: m.viewheader_add_map_view,
 };
 
 /** The title a new view of a kind starts with. */
@@ -62,6 +65,7 @@ export const NEW_VIEW_TITLES: Record<AddableViewType, () => string> = {
   calendar: m['View.NewCalendarTitle'],
   gantt: m.viewheader_new_gantt_title,
   canvas: m.viewheader_new_canvas_title,
+  map: m.viewheader_new_map_title,
 };
 
 /** The names of the conditions of a filter. */

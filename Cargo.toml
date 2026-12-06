@@ -50,8 +50,9 @@ futures-util = "0.3"
 getrandom = "0.4"
 # RFC 1123 date formatting and parsing for Last-Modified / If-Modified-Since. License: MIT OR Apache-2.0.
 httpdate = "1"
-# UTS #46 IDNA domain parsing for academic domain rules (`crates/model/src/edu.rs`). Already in
-# the dependency graph through `url`. License: MIT OR Apache-2.0.
+# UTS #46 IDNA ASCII normalization for verified SSO email domains and academic domain rules
+# (`crates/model/src/edu.rs`). Already in the dependency graph through `url`.
+# License: MIT OR Apache-2.0.
 idna = "1"
 # The names of the IANA time zones, compiled in (`tzdb-bundle-always`): what a user may
 # set as their time zone is the same on every installation, whatever the host has in

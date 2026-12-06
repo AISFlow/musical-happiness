@@ -180,6 +180,12 @@
         endFormer={(createdAt: number) => admin.endOidcFormer(createdAt)}
         onTry={tryPending}
         signInAddress={ssoSignInAddress}
+        domains={{
+          read: () => admin.oidcDomains(),
+          claim: (domain: string) => admin.claimOidcDomain(domain),
+          verify: (domainId: string) => admin.verifyOidcDomain(domainId),
+          remove: (domainId: string) => admin.deleteOidcDomain(domainId),
+        }}
       />
     {/key}
 

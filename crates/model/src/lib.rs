@@ -66,6 +66,7 @@ mod mail_suppression;
 mod name;
 mod notification;
 mod oidc;
+mod oidc_domains;
 mod org_admin;
 mod org_kind;
 mod organization;
@@ -340,6 +341,11 @@ pub use oidc::{
     OIDC_ISSUER_MAX_BYTES, OidcFormerProvider, OidcFormerProviderEnd, OidcPendingProvider,
     OidcProvider, OidcProviderSettings, OidcStart, OidcStartRequest, UnlinkRequest,
 };
+pub use oidc_domains::{
+    DNS_TXT_RECORD_PREFIX, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, EmailDomain,
+    NewOrgVerifiedDomain, ORG_DOMAIN_MAX_BYTES, ORG_VERIFIED_DOMAINS_MAX, OrgVerifiedDomain,
+    ParseDomainVerificationMethodError, VerifyOrgDomainRequest, email_domain, txt_record_name,
+};
 pub use org_admin::{
     AuditAction, AuditPerson, AuditRecord, AuditRecordActor, MAX_NAME_CHARS, OrgMember,
     OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch, UnknownAuditAction,
@@ -483,12 +489,12 @@ pub use view_fields::{
 };
 pub use webhook::{
     IssuedWebhookEndpoint, NewWebhookEndpoint, ParseWebhookEventTypeError,
-    WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG, WEBHOOK_EVENT_ID_HEADER,
-    WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_URL_MAX_CHARS, WebhookCard,
-    WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
-    WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch,
-    WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember, WebhookPayload,
-    WebhookTest,
+    ParseWebhookPayloadFormatError, WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG,
+    WEBHOOK_EVENT_ID_HEADER, WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER,
+    WEBHOOK_URL_MAX_CHARS, WebhookCard, WebhookComment, WebhookDelivery, WebhookDeliveryError,
+    WebhookDeliveryState, WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint,
+    WebhookEndpointPatch, WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember,
+    WebhookPayload, WebhookPayloadFormat, WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;

@@ -300,10 +300,8 @@ fn strict_index_csp(script_hashes: &[String]) -> Option<HeaderValue> {
         "img-src 'self' blob:",
         "font-src 'self'",
         "connect-src 'self'",
-        "object-src 'none'",
-        "base-uri 'none'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
+        "worker-src 'self' blob:",
+        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
     ]
     .join("; ");
     HeaderValue::from_str(&policy).ok()

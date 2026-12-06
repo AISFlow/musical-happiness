@@ -87,6 +87,7 @@ fn new_webhook(id: &str) -> NewEndpointRow<'_> {
         url: "https://hooks.example.com/in",
         description: "",
         events: &[WebhookEventType::CardCreated],
+        payload_format: fvoci_model::WebhookPayloadFormat::Fvoci,
         secret_sealed: "sealed",
     }
 }
@@ -199,7 +200,7 @@ async fn audit_export_requires_capability_records_action_and_streams_with_cursor
     let mut cursor = None;
     loop {
         let page = test
-            .org_audit_export_page(&cutoff, cursor.as_ref(), 2)
+            .org_audit_export_page(&admin, &cutoff, cursor.as_ref(), 2)
             .await
             .expect("page");
         if page.is_empty() {
@@ -731,5 +732,267 @@ async fn product_daily_stats_excludes_personal_spaces_diaries_and_prunes_old_act
         .expect("remaining days");
     assert_eq!(kept, ["2026-12-04", "2026-12-05", "2026-12-06"]);
 
+    test.teardown().await;
+}
+
+async fn set_tier(store: &Store, org_id: &str, tier: &str) {
+    store
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE org_entitlements SET tier = '{tier}' WHERE org_id = '{org_id}'"
+        ))
+        .await
+        .expect("set tier");
+}
+
+async fn claim_next_mail(
+    store: &Store,
+    fence: &fvoci_store::ServerFence,
+    now: i64,
+) -> fvoci_store::ClaimedMail {
+    store
+        .claim_mail(
+            fence,
+            &MailClaim {
+                now,
+                lease_until: now + 60_000,
+                lanes: &fvoci_model::MailLane::ALL,
+                passing_orgs: &[],
+                passing: &[],
+            },
+        )
+        .await
+        .expect("claim")
+        .expect("mail claimed")
+}
+
+#[tokio::test]
+async fn audit_export_stops_paging_when_admin_or_plan_revoked_mid_stream() {
+    let test = common::setup().await;
+    test.set_entitlement_mode(EntitlementMode::On);
+    let (admin, other) = (
+        common::user(&test, "stream_admin").await,
+        common::user(&test, "stream_other").await,
+    );
+    make_admin(&test, &admin).await;
+    make_admin(&test, &other).await;
+    set_tier(&test, &test.org_id, "team").await;
+    for toggle in [false, true, false] {
+        test.update_organization(
+            &OrganizationPatch {
+                public_links: Some(toggle),
+                ..OrganizationPatch::default()
+            },
+            &admin,
+        )
+        .await
+        .expect("audit record");
+    }
+
+    let cutoff = test.begin_org_audit_export(&admin).await.expect("begin");
+    let page1 = test
+        .org_audit_export_page(&admin, &cutoff, None, 2)
+        .await
+        .expect("page 1");
+    assert_eq!(page1.len(), 2, "first page returns 2 rows");
+    let after1 = fvoci_store::AuditExportCutoff {
+        created_at: page1[1].created_at,
+        id: page1[1].id.clone(),
+    };
+
+    // Demoting `admin` mid-stream stops page 2 immediately.
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET is_admin = true WHERE id = '{other}'"
+        ))
+        .await
+        .expect("other is instance admin");
+    assert_eq!(
+        test.set_org_role(&admin, fvoci_model::OrgRole::Member, &other)
+            .await
+            .expect("demote admin"),
+        fvoci_store::OrgRoleChange::Done,
+        "admin must actually be demoted"
+    );
+    let revoked = test
+        .org_audit_export_page(&admin, &cutoff, Some(&after1), 2)
+        .await
+        .expect_err("revoked admin must not read further pages");
+    assert!(revoked.is_not_found(), "expected NotFound, got {revoked:?}");
+
+    // Downgrading the organization's plan mid-stream also stops further pages.
+    let cutoff2 = test.begin_org_audit_export(&other).await.expect("begin 2");
+    let p1 = test
+        .org_audit_export_page(&other, &cutoff2, None, 2)
+        .await
+        .expect("second page 1");
+    let after_p1 = fvoci_store::AuditExportCutoff {
+        created_at: p1[1].created_at,
+        id: p1[1].id.clone(),
+    };
+    set_tier(&test, &test.org_id, "free").await;
+    let downgraded = test
+        .org_audit_export_page(&other, &cutoff2, Some(&after_p1), 2)
+        .await
+        .expect_err("downgraded org must stop audit export paging");
+    assert!(
+        matches!(
+            downgraded,
+            StoreError::OverPlan(OverPlan::Limit(Capability::CanExportAuditLog))
+        ),
+        "expected CanExportAuditLog OverPlan, got {downgraded:?}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn superseded_edu_mail_cannot_overwrite_replacement_request_token() {
+    let test = common::setup().await;
+    let (_lock, fence) = crate::mail_outbox::server_lock(&test).await;
+    let admin = common::user(&test, "edu_superseded").await;
+    make_admin(&test, &admin).await;
+    verify_user_email(&test, &admin).await;
+
+    let d1 = "1111111111111111111111111111111111111111111111111111111111111111";
+    let d2 = "2222222222222222222222222222222222222222222222222222222222222222";
+    assert_eq!(
+        request_edu(&test, &test.org_id, &admin, d1, "first@mit.edu").await,
+        EduRequestOutcome::Queued
+    );
+    let claimed1 = claim_next_mail(&test, &fence, T0).await;
+
+    // Simulate an active-lease EPQ race where `edu_verification_requests` already holds a
+    // newer replacement `token_mail_id` before `claimed1` sees its outbox withdrawal:
+    // `token_mail_id = mail.id` must refuse to stamp `stale-tok`.
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE edu_verification_requests SET token_mail_id = '{}' WHERE org_id = '{}'",
+            new_id(),
+            test.org_id
+        ))
+        .await
+        .expect("point request to newer mail");
+    assert_eq!(
+        test.renew_edu_verification_link_for(&fence, &claimed1, "stale-tok", T0 + 1)
+            .await
+            .expect("stale renew under active lease"),
+        MailRenewal::Withdrawn,
+        "older mail must never stamp its token hash onto a replacement request"
+    );
+
+    // Real replacement via `request_edu_verification` also withdraws `claimed1` and binds `mail2`.
+    assert_eq!(
+        request_edu(&test, &test.org_id, &admin, d2, "second@stanford.edu").await,
+        EduRequestOutcome::Queued
+    );
+    assert_eq!(
+        test.renew_edu_verification_link_for(&fence, &claimed1, "stale-tok", T0 + 1)
+            .await
+            .expect("stale renew"),
+        MailRenewal::NotHeld,
+        "withdrawn first mail must not renew"
+    );
+    assert_eq!(
+        test.complete_edu_verification("stale-tok", 2, T0 + 2)
+            .await
+            .expect("stale confirm"),
+        EduConfirmOutcome::Invalid
+    );
+
+    // Complete the replacement request and verify `d2` (not `d1`) was recorded.
+    let claimed2 = claim_next_mail(&test, &fence, T0 + 2).await;
+    assert!(matches!(
+        test.renew_edu_verification_link_for(&fence, &claimed2, "fresh-tok", T0 + 2)
+            .await
+            .expect("renew second"),
+        MailRenewal::Renewed(_)
+    ));
+    assert_eq!(
+        test.complete_edu_verification("fresh-tok", 2, T0 + 3)
+            .await
+            .expect("complete second"),
+        EduConfirmOutcome::Upgraded {
+            org_id: test.org_id.clone()
+        }
+    );
+    let recorded = test
+        .system()
+        .texts_unchecked(&format!(
+            "SELECT address_digest FROM edu_verifications WHERE org_id = '{}'",
+            test.org_id
+        ))
+        .await
+        .expect("read digest");
+    assert_eq!(recorded, [d2], "must record replacement address digest");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn downgraded_org_with_hide_form_badge_true_can_still_rename() {
+    let test = common::setup().await;
+    test.set_entitlement_mode(EntitlementMode::On);
+    let admin = common::user(&test, "badge_admin").await;
+    make_admin(&test, &admin).await;
+
+    set_tier(&test, &test.org_id, "team").await;
+    let enabled = test
+        .update_organization(
+            &OrganizationPatch {
+                hide_form_badge: Some(true),
+                ..OrganizationPatch::default()
+            },
+            &admin,
+        )
+        .await
+        .expect("enable hide_form_badge on team");
+    assert!(enabled.hide_form_badge, "stored hide_form_badge is true");
+
+    // Downgraded to FREE: renaming while resending unchanged `hide_form_badge: Some(true)`
+    // succeeds, while turning it off and back on (`false -> true`) is still refused.
+    set_tier(&test, &test.org_id, "free").await;
+    let renamed = test
+        .update_organization(
+            &OrganizationPatch {
+                name: Some("Renamed After Downgrade".to_owned()),
+                hide_form_badge: Some(true),
+                ..OrganizationPatch::default()
+            },
+            &admin,
+        )
+        .await
+        .expect("renaming with unchanged hide_form_badge=true must succeed");
+    assert_eq!(renamed.name, "Renamed After Downgrade");
+    assert!(renamed.hide_form_badge);
+    assert!(!renamed.can_hide_form_badge);
+
+    let off = test
+        .update_organization(
+            &OrganizationPatch {
+                hide_form_badge: Some(false),
+                ..OrganizationPatch::default()
+            },
+            &admin,
+        )
+        .await
+        .expect("turning hide_form_badge off is always allowed");
+    assert!(!off.hide_form_badge);
+
+    let refused = test
+        .update_organization(
+            &OrganizationPatch {
+                hide_form_badge: Some(true),
+                ..OrganizationPatch::default()
+            },
+            &admin,
+        )
+        .await
+        .expect_err("re-enabling hide_form_badge on FREE must be refused");
+    assert!(
+        matches!(
+            refused,
+            StoreError::OverPlan(OverPlan::Limit(Capability::CanHideFormBadge))
+        ),
+        "expected CanHideFormBadge OverPlan, got {refused:?}"
+    );
     test.teardown().await;
 }

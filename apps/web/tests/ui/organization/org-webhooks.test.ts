@@ -23,13 +23,19 @@ import type {
 
 afterEach(cleanup);
 
-function endpoint(id: string, enabled = true, failures = 0): WebhookEndpoint {
+function endpoint(
+  id: string,
+  enabled = true,
+  failures = 0,
+  payloadFormat: WebhookEndpoint['payloadFormat'] = 'fvoci',
+): WebhookEndpoint {
   return {
     id,
     workspaceId: null,
     url: `https://hooks.example.com/${id}`,
     description: '',
     events: ['card.created'],
+    payloadFormat,
     enabled,
     disabledReason: enabled ? null : failures > 0 ? 'failing' : 'manual',
     failures,
@@ -314,6 +320,7 @@ describe('the webhooks of the organization', () => {
       url: 'https://10.0.0.1/in',
       description: '',
       events: ['card.created'],
+      payloadFormat: 'fvoci',
       workspaceId: 'w1',
     });
     await waitFor(() => {
@@ -321,5 +328,51 @@ describe('the webhooks of the organization', () => {
         /^That address is not taken/,
       );
     });
+  });
+
+  it('selects Slack or Discord payload formats when creating and editing an endpoint', async () => {
+    const create = vi.fn<Api['create']>(() =>
+      Promise.resolve({ endpoint: endpoint('s1', true, 0, 'slack'), secret: 'whsec_slack' }),
+    );
+    const change = vi.fn<Api['change']>((_orgId, endpointId, patch) =>
+      Promise.resolve(endpoint(endpointId, true, 0, patch.payloadFormat ?? 'slack')),
+    );
+    mount({
+      list: () => Promise.resolve([endpoint('s1', true, 0, 'slack')]),
+      create,
+      change,
+    });
+    expect(await screen.findByTestId('org-webhook-format-label')).toHaveTextContent(
+      'Slack (Block Kit)',
+    );
+    await fireEvent.click(screen.getByTestId('org-webhook-edit'));
+    const formatSelect = screen.getByTestId('org-webhook-format');
+    expect(formatSelect).toHaveValue('slack');
+    await fireEvent.change(formatSelect, { target: { value: 'discord' } });
+    expect(screen.getByTestId('org-webhook-format-hint')).toHaveTextContent('Discord Embed');
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    await waitFor(() => {
+      expect(change).toHaveBeenCalledWith(
+        'org',
+        's1',
+        expect.objectContaining({ payloadFormat: 'discord' }),
+      );
+    });
+
+    await fireEvent.click(screen.getByTestId('org-webhook-add'));
+    await fireEvent.input(screen.getByTestId('org-webhook-url'), {
+      target: { value: 'https://hooks.slack.com/services/T/B/X' },
+    });
+    await fireEvent.change(screen.getByTestId('org-webhook-format'), {
+      target: { value: 'slack' },
+    });
+    await fireEvent.click(screen.getByTestId('org-webhook-submit'));
+    expect(create).toHaveBeenCalledWith(
+      'org',
+      expect.objectContaining({
+        url: 'https://hooks.slack.com/services/T/B/X',
+        payloadFormat: 'slack',
+      }),
+    );
   });
 });

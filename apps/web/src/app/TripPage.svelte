@@ -18,7 +18,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
-  import { isOwnSpace } from '$lib/state/backend.ts';
+  import { isOwnSpace, type MapBasemapConfig } from '$lib/state/backend.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { takeImportNote } from '$lib/state/trip-create.ts';
   import { TripStore } from '$lib/state/trip.svelte.ts';
@@ -40,6 +40,27 @@
   const files = $derived(
     tripId ? tripFiles(workspace.backend, tripId, m.trip_voucher()) : undefined,
   );
+
+  let basemap = $state<MapBasemapConfig | undefined>(undefined);
+  $effect(() => {
+    const source = workspace.backend;
+    if (!source.mapBasemap) {
+      basemap = undefined;
+      return;
+    }
+    let active = true;
+    void source
+      .mapBasemap()
+      .then((resolved) => {
+        if (active) basemap = resolved;
+      })
+      .catch(() => {
+        if (active) basemap = undefined;
+      });
+    return () => {
+      active = false;
+    };
+  });
 
   // Read while it is shown, and the shell's container on the page: the board shown before lets go.
   $effect(() => {
@@ -126,6 +147,7 @@
     {tab}
     onTab={goToTab}
     own={isOwnSpace(workspace.info)}
+    {basemap}
     notice={importNote ? imported : undefined}
   >
     {#snippet tools()}

@@ -402,15 +402,21 @@ async fn handle_export_org_audit(org: OrgAdmin) -> ApiResult {
     let filename = CleanFilename::parse(&format!("audit-log-{day}.jsonl"))
         .map_err(|error| AppError::internal(format_args!("invalid export filename: {error}")))?;
     let disposition = content_disposition(Disposition::Attachment, &filename)?;
+    let actor_user_id = org.session.user_id;
     let app = org.app;
     let body_stream = stream::try_unfold(
-        (app, cutoff, None::<AuditExportCursor>, false),
-        |(app, cutoff, cursor, done)| async move {
+        (app, actor_user_id, cutoff, None::<AuditExportCursor>, false),
+        |(app, actor_user_id, cutoff, cursor, done)| async move {
             if done {
                 return Ok::<_, std::io::Error>(None);
             }
             let page = app
-                .org_audit_export_page(&cutoff, cursor.as_ref(), AUDIT_EXPORT_PAGE_SIZE)
+                .org_audit_export_page(
+                    &actor_user_id,
+                    &cutoff,
+                    cursor.as_ref(),
+                    AUDIT_EXPORT_PAGE_SIZE,
+                )
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "streaming organization audit export failed");
@@ -434,7 +440,7 @@ async fn handle_export_org_audit(org: OrgAdmin) -> ApiResult {
             }
             Ok(Some((
                 Bytes::from(chunk),
-                (app, cutoff, next_cursor, next_done),
+                (app, actor_user_id, cutoff, next_cursor, next_done),
             )))
         },
     );

@@ -1,3 +1,5 @@
+//! Macro giving closed string-backed enums their `ALL`, `as_str`, `FromStr`, and `Display`.
+
 /// Gives a closed set of words kept as text its `ALL`, its `as_str` and its `FromStr`.
 /// A word refused is `$error` of the text, which is also given a `Display`; or, given
 /// what the words are (`$what`), a `ParseComplianceValueError` naming that.

@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::bail;
 use fvoci_model::{EduDomainRules, EntitlementMode};
 
+use super::map_tiles::MapTilesPlan;
 use super::{
     ClientLog, Configuration, EduAndBadge, FormBadgeUrl, LegalLinks, ORG_CREATION_FIRST_USER_ONLY,
     ORG_CREATION_OPEN, TrustedProxies,
@@ -97,6 +98,7 @@ pub struct Settings {
     largest_import: NonZeroU64,
     legal: LegalLinks,
     edu: EduAndBadge,
+    map_tiles: MapTilesPlan,
     websocket_ping: Option<Duration>,
 }
 
@@ -112,6 +114,7 @@ pub(super) struct Read {
     pub(super) largest_import: NonZeroU64,
     pub(super) legal: LegalLinks,
     pub(super) edu: EduAndBadge,
+    pub(super) map_tiles: MapTilesPlan,
 }
 
 impl Settings {
@@ -132,6 +135,7 @@ impl Settings {
             largest_import: read.largest_import,
             legal: read.legal,
             edu: read.edu,
+            map_tiles: read.map_tiles,
             websocket_ping,
         }
     }
@@ -219,6 +223,12 @@ impl Settings {
     #[must_use]
     pub fn form_badge_url(&self) -> &FormBadgeUrl {
         &self.edu.form_badge_url
+    }
+
+    /// Validated self-hosted vector basemap plan (`map_base_path`, `map_tiles_*`).
+    #[must_use]
+    pub fn map_tiles(&self) -> &MapTilesPlan {
+        &self.map_tiles
     }
 
     /// How often the websockets are pinged (`websocket_ping_seconds`); `None` where they

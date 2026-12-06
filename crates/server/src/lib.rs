@@ -225,8 +225,13 @@ impl Server {
         } else {
             api
         };
+        let geo_tiles = api::geo_tiles::router()
+            .fallback(api_not_found)
+            .method_not_allowed_fallback(method_not_allowed)
+            .layer(middleware::from_fn(error_response::problems_only));
         let routes = Router::new()
             .nest(api::PREFIX, api)
+            .nest(api::geo_tiles::PREFIX, geo_tiles)
             .route("/ws", get(handle_websocket))
             // What the `type` of a problem points at.
             .merge(problems::routes())
@@ -973,24 +978,18 @@ mod tests {
 
     #[test]
     fn only_the_entries_that_refuse_identity_are_dropped() {
-        assert_eq!(
-            without_refused_identity("gzip, br"),
-            None,
-            "nothing refused"
-        );
-        assert_eq!(
-            without_refused_identity("gzip, identity;q=0"),
-            Some("gzip".to_owned())
-        );
-        assert_eq!(
-            without_refused_identity("deflate, *;q=0.000, br;q=0.5"),
-            Some("deflate, br;q=0.5".to_owned())
-        );
-        assert_eq!(
-            without_refused_identity("Identity; q=0"),
-            Some(String::new()),
-            "nothing left"
-        );
-        assert_eq!(without_refused_identity("identity;q=0.1"), None, "accepted");
+        for (input, expected) in [
+            ("gzip, br", None),
+            ("gzip, identity;q=0", Some("gzip")),
+            ("deflate, *;q=0.000, br;q=0.5", Some("deflate, br;q=0.5")),
+            ("Identity; q=0", Some("")),
+            ("identity;q=0.1", None),
+        ] {
+            assert_eq!(
+                without_refused_identity(input),
+                expected.map(str::to_owned),
+                "{input}"
+            );
+        }
     }
 }

@@ -109,8 +109,9 @@ async fn deliver(
     };
     let attempt = match open(&claimed.secret_sealed) {
         Some(secret) => {
-            let body = serde_json::to_vec(&claimed.event)
-                .map_err(|error| AppError::internal(format!("an event as JSON: {error}")))?;
+            let body =
+                crate::webhook::format::encode_payload(claimed.payload_format, &claimed.event)
+                    .map_err(|error| AppError::internal(format!("an event as JSON: {error}")))?;
             // The secret a rotation replaced signs too, while it does; one that does not
             // open signs nothing, and the post goes out signed with the new one.
             let previous = claimed.previous_secret_sealed.as_deref().and_then(open);
