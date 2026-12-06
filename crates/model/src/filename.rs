@@ -272,8 +272,9 @@ fn cut(name: &str, most: usize) -> String {
     kept
 }
 
-/// The stem of `name` and the extension a cut keeps whole ([`extension_at`]): its last `.`,
-/// after something, and one to 16 ASCII letters or digits after it; else `name` and none.
+/// The stem of `name` and the extension a cut keeps whole, as [`CleanFilename`] cuts a name:
+/// its last `.`, after something, and one to 16 ASCII letters or digits after it; else
+/// `name` and none.
 #[must_use]
 pub fn split_extension(name: &str) -> (&str, &str) {
     extension_at(name).map_or((name, ""), |dot| name.split_at(dot))

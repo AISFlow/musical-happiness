@@ -24,6 +24,35 @@ const CONTAINER_LINES: &str = "container.jsonl";
 /// The most bytes of a name a body may show a file by ([`is_file_id`]).
 const FILE_ID_BYTES: usize = 100;
 
+/// What the entry of a stored name keeps to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// That of a name a body may show ([`is_file_id`]): [`FILE_ID_BYTES`], and numbered
+    /// before its last dot, as such a name stays one only so.
+    FileId,
+    /// That of any other: [`MAX_FILENAME_BYTES`].
+    Name,
+}
+
+impl Room {
+    /// What the entry of `stored` keeps to.
+    fn of(stored: &str) -> Self {
+        if is_file_id(stored) {
+            Self::FileId
+        } else {
+            Self::Name
+        }
+    }
+
+    /// The most bytes of the entry.
+    const fn bytes(self) -> usize {
+        match self {
+            Self::FileId => FILE_ID_BYTES,
+            Self::Name => MAX_FILENAME_BYTES,
+        }
+    }
+}
+
 /// The files a container's blocks show, in the order they show them, and the entry of
 /// each.
 #[derive(Debug, Default)]
@@ -128,7 +157,7 @@ fn entries_of(files: &[String]) -> BTreeMap<String, String> {
     let mut taken = HashSet::from([CONTAINER_LINES.to_owned()]);
     let mut entries = BTreeMap::new();
     for stored in portable {
-        entries.insert(stored.clone(), own(stored, is_file_id(stored), &mut taken));
+        entries.insert(stored.clone(), own(stored, Room::of(stored), &mut taken));
     }
     if !projected.is_empty() {
         // The stored names stay out of the log: they are what the files are asked for by.
@@ -138,7 +167,7 @@ fn entries_of(files: &[String]) -> BTreeMap<String, String> {
         );
     }
     for stored in projected {
-        let entry = own(&projection(stored), is_file_id(stored), &mut taken);
+        let entry = own(&projection(stored), Room::of(stored), &mut taken);
         entries.insert(stored.clone(), entry);
     }
     entries
@@ -157,17 +186,11 @@ fn projection(stored: &str) -> String {
 }
 
 /// `name`, or the first of `name-2`, `name-3`, … that is not `taken` whatever the case of
-/// its letters; taken from then on. The entry of a name a body may show (`file_id`) stays
-/// one.
-fn own(name: &str, file_id: bool, taken: &mut HashSet<String>) -> String {
-    let room = if file_id {
-        FILE_ID_BYTES
-    } else {
-        MAX_FILENAME_BYTES
-    };
+/// its letters, each kept to `room`; taken from then on.
+fn own(name: &str, room: Room, taken: &mut HashSet<String>) -> String {
     let mut count = 1_u32;
     loop {
-        let candidate = numbered(name, count, room, file_id);
+        let candidate = numbered(name, count, room);
         if taken.insert(candidate.to_lowercase()) {
             return candidate;
         }
@@ -175,25 +198,24 @@ fn own(name: &str, file_id: bool, taken: &mut HashSet<String>) -> String {
     }
 }
 
-/// `name` numbered `count` (as it is, the first) and cut to `room` bytes. The number goes
-/// before the extension a cut keeps ([`split_extension`]), and in a name a body may show
-/// (`file_id`) before its last dot whatever follows it, as such a name stays one only so.
-/// The stem is cut, without the dots and spaces a cut leaves at its end, which would end a
-/// name or make an empty part of one; past an extension a cut keeps, what follows the dot
-/// is cut at its end.
-fn numbered(name: &str, count: u32, room: usize, file_id: bool) -> String {
+/// `name` numbered `count` (as it is, the first) and cut to the bytes of `room`. The number
+/// goes before the extension a cut keeps ([`split_extension`]), and in a name a body may
+/// show ([`Room::FileId`]) before its last dot whatever follows it. The stem is cut, without
+/// the dots and spaces a cut leaves at its end, which would end a name or make an empty part
+/// of one; past an extension a cut keeps, what follows the dot is cut at its end.
+fn numbered(name: &str, count: u32, room: Room) -> String {
     let number = if count == 1 {
         String::new()
     } else {
         format!("-{count}")
     };
     let (stem, extension) = split_extension(name);
-    if let (true, "", Some(dot)) = (file_id, extension, name.rfind('.')) {
+    if let (Room::FileId, "", Some(dot)) = (room, extension, name.rfind('.')) {
         let (stem, last) = name.split_at(dot);
-        let room = room.saturating_sub(stem.len() + number.len());
-        return format!("{stem}{number}{}", cut(last, room));
+        let left = room.bytes().saturating_sub(stem.len() + number.len());
+        return format!("{stem}{number}{}", cut(last, left));
     }
-    let room = room.saturating_sub(number.len() + extension.len());
+    let room = room.bytes().saturating_sub(number.len() + extension.len());
     let stem = if stem.len() <= room {
         stem
     } else {
