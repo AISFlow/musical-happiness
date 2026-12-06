@@ -19573,7 +19573,7 @@
     "/api/v1/operator/orgs/{orgId}/entitlements": {
       "get": {
         "description": "The tier, the overrides and who set them last, when and why, and what the\norganization may use with them were the plans enforced, within the server's limits.\nOf a live shared organization alone: the system's and personal spaces are 404.",
-        "operationId": "getOperatorOrgEntitlements",
+        "operationId": "operatorGetOrgEntitlements",
         "parameters": [
           {
             "description": "The identifier of a live shared organization. Personal spaces are 404.",
@@ -19614,7 +19614,7 @@
       },
       "put": {
         "description": "Sets the tier and every override (one left out is taken away), with a `reason`\n(1-500 characters) recorded in `operator_audit_log` in the same transaction; a\nrefused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization\non TEAM, and goes with no other tier (400). An override takes its tier's value's\nplace, raising it as well as lowering it; none (`null`) keeps the tier's. No tier\nor override lifts the server's own limits. Answers the plan as set.",
-        "operationId": "putOperatorOrgEntitlements",
+        "operationId": "operatorSetOrgEntitlements",
         "parameters": [
           {
             "description": "The identifier of a live shared organization. Personal spaces are 404.",

@@ -1044,7 +1044,7 @@ export interface paths {
          *     organization may use with them were the plans enforced, within the server's limits.
          *     Of a live shared organization alone: the system's and personal spaces are 404.
          */
-        get: operations["getOperatorOrgEntitlements"];
+        get: operations["operatorGetOrgEntitlements"];
         /**
          * Set an organization's plan
          * @description Sets the tier and every override (one left out is taken away), with a `reason`
@@ -1054,7 +1054,7 @@ export interface paths {
          *     place, raising it as well as lowering it; none (`null`) keeps the tier's. No tier
          *     or override lifts the server's own limits. Answers the plan as set.
          */
-        put: operations["putOperatorOrgEntitlements"];
+        put: operations["operatorSetOrgEntitlements"];
         post?: never;
         delete?: never;
         options?: never;
@@ -18996,7 +18996,7 @@ export interface operations {
             };
         };
     };
-    getOperatorOrgEntitlements: {
+    operatorGetOrgEntitlements: {
         parameters: {
             query?: never;
             header?: never;
@@ -19028,7 +19028,7 @@ export interface operations {
             };
         };
     };
-    putOperatorOrgEntitlements: {
+    operatorSetOrgEntitlements: {
         parameters: {
             query?: never;
             header?: never;

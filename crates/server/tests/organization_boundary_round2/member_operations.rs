@@ -67,7 +67,7 @@ struct Named {
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 61] = [
+const NOT_THERE_FOR_A_MEMBER: [&str; 62] = [
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
@@ -96,6 +96,7 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 61] = [
     "getOrgGeoSettings",
     "getOrgAudit",
     "getOrgMembers",
+    "getOrgUsage",
     "getOrgWorkspaces",
     "getOrganization",
     "joinOrgWorkspace",
@@ -1019,8 +1020,7 @@ async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizat
         operations().len(),
         "every operation of the contract is asked"
     );
-    // What a member reads of their workspace and its board is there for them in the
-    // second one too.
+    // What a member reads of their workspace and its board is there in the second too.
     for &read in MEMBER_READ_OPERATIONS {
         assert_eq!(
             of_second.get(read),

@@ -60,7 +60,7 @@ async fn handle_get_org_usage(org: OrgAdmin) -> ApiResult {
 #[utoipa::path(
     get,
     path = "/operator/orgs/{orgId}/entitlements",
-    operation_id = "getOperatorOrgEntitlements",
+    operation_id = "operatorGetOrgEntitlements",
     tag = tag::OPERATOR,
     params(OperatorOrgId),
     responses((status = 200, description = "The organization's plan.", body = OperatorOrgEntitlements)),
@@ -87,7 +87,7 @@ async fn handle_get_operator_org_entitlements(
 #[utoipa::path(
     put,
     path = "/operator/orgs/{orgId}/entitlements",
-    operation_id = "putOperatorOrgEntitlements",
+    operation_id = "operatorSetOrgEntitlements",
     tag = tag::OPERATOR,
     params(OperatorOrgId),
     request_body = EntitlementGrantRequest,

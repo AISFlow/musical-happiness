@@ -9,7 +9,7 @@ use fvoci_model::{
     EntitlementGrantRequest, EntitlementMode, InvalidGrant, OperatorAuditChannel,
     OperatorAuditOutcome, OperatorOrgEntitlements, Tier, is_id, operator_reason,
 };
-use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant, Tenant};
+use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant};
 use serde_json::{Value, json};
 
 use super::operator_compliance::audit_outcome;
@@ -109,10 +109,10 @@ impl App {
         }
     }
 
-    /// The handle of the organization `org_id`; 404 for what is no identifier.
+    /// The handle of the organization `org_id`, as the operator's release of its single
+    /// sign-on enters it; 404 for what is no identifier.
     fn operator_org(&self, org_id: &str) -> Result<Self, AppError> {
-        let tenant = Tenant::org(org_id).map_err(|_| not_found())?;
-        Ok(self.scoped(tenant))
+        self.enter_org_for_sign_in(org_id).ok_or_else(not_found)
     }
 
     /// `plan` as the operator sees it: what it lets its organization use were the
