@@ -10,7 +10,7 @@
   import type { AutomationCondition } from '$lib/state/board-automation-types.ts';
 
   import Choice from './Choice.svelte';
-  import { CONDITION_TYPES, conditionOf, fits, kindOf } from './rule-draft.ts';
+  import { comparedWith, CONDITION_TYPES, conditionOf, fits, kindOf } from './rule-draft.ts';
   import { CONDITION_NAMES } from './texts.ts';
   import ValueField from './ValueField.svelte';
 
@@ -45,7 +45,7 @@
       options={compared}
       onchange={(propertyId: string) => {
         const property = properties.find((one) => one.id === propertyId);
-        onChange({ ...at, propertyId, value: property?.options[0]?.id ?? '' });
+        onChange({ ...at, propertyId, value: comparedWith(property) });
       }}
     />
     <ValueField

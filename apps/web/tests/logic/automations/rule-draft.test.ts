@@ -176,3 +176,51 @@ describe('the days after today', () => {
     expect(ruleReady(rule(3651))).toBe(false);
   });
 });
+
+describe('a value compared with or set', () => {
+  const done: PropertyTemplate = { id: 'done', name: 'Done', type: 'checkbox', options: [] };
+
+  it('starts as one its select shows: checked, for a checkbox', () => {
+    expect(conditionOf('propertyEquals', [done], 'user-1')).toEqual({
+      type: 'propertyEquals',
+      propertyId: 'done',
+      value: 'true',
+    });
+    expect(actionOf('setProperty', [done], 'user-1')).toEqual({
+      type: 'setProperty',
+      propertyId: 'done',
+      value: { kind: 'text', text: 'true' },
+    });
+  });
+
+  it('that is none keeps the rule from being sent, as does a condition without its choice', () => {
+    const ruleWith = (rule: Partial<AutomationSettings>): AutomationSettings => ({
+      ...newRule('UTC'),
+      name: 'Check',
+      actions: [{ type: 'addComment', text: 'Seen.' }],
+      ...rule,
+    });
+    expect(
+      ruleReady(
+        ruleWith({ conditions: [{ type: 'propertyEquals', propertyId: 'done', value: 'true' }] }),
+      ),
+    ).toBe(true);
+    for (const condition of [
+      { type: 'propertyEquals', propertyId: 'done', value: '' },
+      { type: 'propertyEquals', propertyId: '', value: 'todo' },
+      { type: 'propertyEmpty', propertyId: '' },
+      { type: 'assigneeIncludes', userId: '' },
+    ] as const) {
+      expect(ruleReady(ruleWith({ conditions: [condition] })), condition.type).toBe(false);
+    }
+    expect(
+      ruleReady(
+        ruleWith({
+          actions: [
+            { type: 'setProperty', propertyId: 'status', value: { kind: 'option', optionId: '' } },
+          ],
+        }),
+      ),
+    ).toBe(false);
+  });
+});

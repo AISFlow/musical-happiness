@@ -114,8 +114,8 @@ export function conditionOf(
 ): AutomationCondition {
   switch (type) {
     case 'propertyEquals': {
-      const { propertyId, optionId } = first(properties, fits.compared);
-      return { type, propertyId, value: optionId };
+      const property = properties.find(fits.compared);
+      return { type, propertyId: property?.id ?? '', value: comparedWith(property) };
     }
     case 'propertyEmpty':
     case 'propertyNotEmpty':
@@ -153,12 +153,22 @@ export function actionOf(
   }
 }
 
-/** The value a set of `property` starts as: its first option, today, or no text. */
+/**
+ * The value a comparison with `property` starts as, one its select shows: its first
+ * option, or checked; no text for a property of text.
+ */
+export function comparedWith(property: PropertyTemplate | undefined): string {
+  if (property?.type === 'checkbox') return 'true';
+  return property?.options[0]?.id ?? '';
+}
+
+/** The value a set of `property` starts as: its first option, today, checked, or no text. */
 export function valueFor(property: PropertyTemplate | undefined) {
   if (property?.type === 'select' || property?.type === 'multiSelect') {
     return { kind: 'option', optionId: property.options[0]?.id ?? '' } as const;
   }
   if (property?.type === 'date') return { kind: 'today', days: 0 } as const;
+  if (property?.type === 'checkbox') return { kind: 'text', text: 'true' } as const;
   return { kind: 'text', text: '' } as const;
 }
 
@@ -200,11 +210,31 @@ export function changeOf(settings: AutomationSettings): AutomationPatch {
   return { name, trigger, conditions, actions, timeZone };
 }
 
+/**
+ * Whether the condition is whole: a property named, and a value to compare with (an
+ * option, checked or not; for text, "is empty" says what no text would), a person.
+ */
+function conditionReady(condition: AutomationCondition): boolean {
+  switch (condition.type) {
+    case 'propertyEquals':
+      return condition.propertyId !== '' && condition.value !== '';
+    case 'propertyEmpty':
+    case 'propertyNotEmpty':
+      return condition.propertyId !== '';
+    case 'assigneeIncludes':
+      return condition.userId !== '';
+    case 'isTopLevel':
+    case 'isChild':
+      return true;
+  }
+}
+
 /** Whether the rule may be sent: a name, and every part that needs words or a choice has one. */
 export function ruleReady(rule: AutomationSettings): boolean {
   if (rule.name.trim() === '' || rule.actions.length === 0) return false;
   const named = (id: string | null | undefined) => id === undefined || id === null || id !== '';
   if ('propertyId' in rule.trigger && !named(rule.trigger.propertyId)) return false;
+  if (!rule.conditions.every(conditionReady)) return false;
   return rule.actions.every((action) => {
     switch (action.type) {
       case 'addComment':
@@ -224,8 +254,9 @@ export function ruleReady(rule: AutomationSettings): boolean {
   });
 }
 
-/** Whether a value a rule sets is one: days after today a whole number in bounds. */
+/** Whether a value a rule sets is one: an option chosen, days after today a whole number in bounds. */
 function valueReady(value: AutomationValue): boolean {
+  if (value.kind === 'option') return value.optionId !== '';
   if (value.kind !== 'today') return true;
   const days = value.days ?? 0;
   return Number.isInteger(days) && Math.abs(days) <= DAYS_MAX;
