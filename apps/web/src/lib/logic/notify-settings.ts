@@ -1,12 +1,12 @@
 /**
  * What the reader is told of, as account settings: one switch for each kind
- * of notification (`notifyMentions`, `notifyAssignments`, `notifyComments`),
- * all on until the reader turns one off. What is off is not made at all:
+ * of notification (`notifyMentions`, `notifyAssignments`, `notifyComments`,
+ * `notifyDue`, `notifyAutomations`), all on until the reader turns one off. What is off is not made at all:
  * turned on again, nothing of the time between comes.
  */
 
 /** What a notification tells of. */
-export type NotificationKind = 'mention' | 'assignment' | 'comment' | 'due_soon';
+export type NotificationKind = 'mention' | 'assignment' | 'comment' | 'due_soon' | 'automation';
 
 export interface NotifySettings {
   /** Somebody mentioned the reader. */
@@ -17,6 +17,8 @@ export interface NotifySettings {
   notifyComments: boolean;
   /** A card assigned to the reader is due today or soon. */
   notifyDue: boolean;
+  /** A rule of a board told the reader of a card. */
+  notifyAutomations: boolean;
 }
 
 export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
@@ -24,6 +26,7 @@ export const DEFAULT_NOTIFY_SETTINGS: NotifySettings = {
   notifyAssignments: true,
   notifyComments: true,
   notifyDue: true,
+  notifyAutomations: true,
 };
 
 /** The switch of each kind, in the order the settings show them. */
@@ -33,6 +36,7 @@ export const NOTIFY_SWITCHES: readonly { kind: NotificationKind; setting: keyof 
     { kind: 'assignment', setting: 'notifyAssignments' },
     { kind: 'comment', setting: 'notifyComments' },
     { kind: 'due_soon', setting: 'notifyDue' },
+    { kind: 'automation', setting: 'notifyAutomations' },
   ];
 
 /**
@@ -51,6 +55,7 @@ export function readNotifySettings(stored: unknown): NotifySettings {
     notifyAssignments: on('notifyAssignments'),
     notifyComments: on('notifyComments'),
     notifyDue: on('notifyDue'),
+    notifyAutomations: on('notifyAutomations'),
   };
 }
 

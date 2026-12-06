@@ -47,6 +47,39 @@ describe('what a notification says', () => {
     );
   });
 
+  it('names the automation on rule-driven assignment, comment, and coalesced rows', () => {
+    expect(
+      notificationText(
+        subject({ kind: 'assignment', actorId: '', people: 0, automationName: 'Triage' }),
+        undefined,
+      ),
+    ).toBe('Triage gave you Plan');
+    expect(
+      notificationText(
+        subject({ kind: 'comment', actorId: '', people: 0, automationName: 'Triage' }),
+        undefined,
+      ),
+    ).toBe('Triage commented on Plan');
+    expect(
+      notificationText(
+        subject({ kind: 'comment', actorId: '', people: 1, times: 2, automationName: 'Triage' }),
+        undefined,
+      ),
+    ).toBe('Triage and 1 other commented 2 times on Plan');
+    expect(
+      notificationText(
+        subject({ kind: 'comment', actorId: '', people: 2, times: 3, automationName: 'Triage' }),
+        undefined,
+      ),
+    ).toBe('Triage and 2 others commented 3 times on Plan');
+    expect(
+      notificationText(
+        subject({ kind: 'automation', actorId: '', people: 0, times: 3, automationName: 'Triage' }),
+        undefined,
+      ),
+    ).toBe('Automation “Triage” (3 times) · Plan');
+  });
+
   it('says only that there was something, of what is no longer read', () => {
     expect(notificationText(null, 'Ada')).toBe('Something you no longer see');
   });

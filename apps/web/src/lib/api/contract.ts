@@ -15691,6 +15691,8 @@ export interface components {
             language?: string | null;
             /** @description Whether the user is told when somebody gives them a card (`assignment`). */
             notifyAssignments?: boolean | null;
+            /** @description Whether the user is told when a rule of a board tells them (`automation`). */
+            notifyAutomations?: boolean | null;
             /** @description Whether the user is told of the new comments on what they watch (`comment`). */
             notifyComments?: boolean | null;
             /** @description Whether the user is told when a card or review is due soon (`due_soon`). */
@@ -17977,6 +17979,8 @@ export interface components {
             language: string;
             /** @description Whether the user is told when somebody gives them a card (`assignment`). */
             notifyAssignments: boolean;
+            /** @description Whether the user is told when a rule of a board tells them (`automation`). */
+            notifyAutomations: boolean;
             /** @description Whether the user is told of the new comments on what they watch (`comment`). */
             notifyComments: boolean;
             /** @description Whether the user is told when an incomplete assigned card is due soon (`due_soon`). */

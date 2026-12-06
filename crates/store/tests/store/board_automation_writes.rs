@@ -5,7 +5,7 @@ use fvoci_model::{
     AutomationDryRunRequest, AutomationEffect, AutomationPause, AutomationRunOutcome,
     AutomationRunReason, Block, BlockPatch, BlockPatchBatch, BlockType, Body, BodyChange,
     CardRevertBatch, CardRevertItem, ContainerPatch, DoneWhen, DryRunVerdict, PropertyChanges,
-    new_id,
+    UserSettingsPatch, new_id,
 };
 use fvoci_store::ByAgent;
 use serde_json::json;
@@ -249,6 +249,95 @@ async fn a_rule_tells_those_of_its_people_who_read_the_board_and_says_who() {
         .await
         .expect("the outbox");
     assert_eq!(outbox, [ann]);
+    scene.test.teardown().await;
+}
+
+/// A person who switched off what the rules of boards tell them is not told, and the
+/// log and the dry run say so; switched on again, they are told the next time.
+#[tokio::test]
+async fn a_rule_tells_nobody_who_switched_its_notices_off() {
+    let scene = scene().await;
+    let ann = common::user(&scene.test, "ann").await;
+    let bo = common::user(&scene.test, "bo").await;
+    for user in [&ann, &bo] {
+        common::works_in(&scene.test, &scene.test.workspace_id, user).await;
+    }
+    let notices = |on: bool| {
+        UserSettingsPatch::from_members(
+            json!({"notifyAutomations": on})
+                .as_object()
+                .expect("members"),
+        )
+        .expect("a change of settings")
+    };
+    scene
+        .test
+        .patch_user_settings(&bo, &notices(false))
+        .await
+        .expect("Bo switches them off");
+    let rule = scene
+        .make(json!({
+            "name": "Tell",
+            "trigger": {"type": "propertyChanged", "propertyId": "kind"},
+            "actions": [{"type": "notifyUsers", "userIds": [ann, bo]}],
+        }))
+        .await;
+    let (card, _) = scene.card("Crash", json!({})).await;
+    let (second, _) = scene.card("Second", json!({})).await;
+    let told = |users: &[&String]| AutomationEffect::Notified {
+        user_ids: users.iter().map(|user| (*user).clone()).collect(),
+    };
+    let request = AutomationDryRunRequest {
+        card_id: card.id.clone(),
+        properties: Some(json!({"kind": "bug"}).as_object().expect("values").clone()),
+    };
+    let dry = scene
+        .test
+        .dry_run_board_automations(&scene.board_id, &request)
+        .await
+        .expect("a dry run");
+    assert_eq!(dry.rules[0].effects, [told(&[&ann])]);
+    let to_bug = BlockPatch {
+        property_changes: PropertyChanges {
+            updated: json!({"kind": "bug"})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ..PropertyChanges::default()
+        },
+        ..BlockPatch::default()
+    };
+    scene
+        .test
+        .patch_blocks_renumbering(
+            &BlockPatchBatch {
+                block_ids: vec![card.id.clone(), second.id.clone()],
+                block_patches: vec![to_bug.clone(), to_bug],
+            },
+            &scene.admin,
+        )
+        .await
+        .expect("batch written while Bo muted");
+    scene
+        .test
+        .patch_user_settings(&bo, &notices(true))
+        .await
+        .expect("Bo switches them on");
+    scene.set(&card.id, json!({"kind": "idea"})).await;
+    let runs = scene
+        .test
+        .board_automation_runs(&scene.board_id, &rule.id, 10)
+        .await
+        .expect("the log");
+    let mut both = [&ann, &bo];
+    both.sort();
+    assert_eq!(runs[2].effects, [told(&[&ann])], "first card while Bo off");
+    assert_eq!(
+        runs[1].effects,
+        [told(&[&ann])],
+        "second card cached Bo off"
+    );
+    assert_eq!(runs[0].effects, [told(&both)], "and then on");
     scene.test.teardown().await;
 }
 

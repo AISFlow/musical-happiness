@@ -367,6 +367,8 @@ pub struct UserSettings {
     pub notify_comments: bool,
     /// Whether the user is told when an incomplete assigned card is due soon (`due_soon`).
     pub notify_due: bool,
+    /// Whether the user is told when a rule of a board tells them (`automation`).
+    pub notify_automations: bool,
 }
 
 impl UserSettings {
@@ -379,10 +381,10 @@ impl UserSettings {
             crate::NotificationKind::Assignment => self.notify_assignments,
             crate::NotificationKind::Comment => self.notify_comments,
             crate::NotificationKind::DueSoon | crate::NotificationKind::DueToday => self.notify_due,
+            crate::NotificationKind::Automation => self.notify_automations,
             crate::NotificationKind::ReviewDue
             | crate::NotificationKind::MeetingUpcoming
             | crate::NotificationKind::AddedToContainer
-            | crate::NotificationKind::Automation
             | crate::NotificationKind::WebhookDisabled => true,
         }
     }
@@ -403,6 +405,7 @@ impl Default for UserSettings {
             notify_assignments: true,
             notify_comments: true,
             notify_due: true,
+            notify_automations: true,
         }
     }
 }
@@ -434,11 +437,13 @@ pub enum SettingName {
     NotifyComments,
     /// `notifyDue`
     NotifyDue,
+    /// `notifyAutomations`
+    NotifyAutomations,
 }
 
 impl SettingName {
     /// Every setting there is.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::TimeZone,
         Self::WeekStart,
         Self::HourCycle,
@@ -451,6 +456,7 @@ impl SettingName {
         Self::NotifyAssignments,
         Self::NotifyComments,
         Self::NotifyDue,
+        Self::NotifyAutomations,
     ];
 
     /// The name as it is written.
@@ -468,6 +474,7 @@ impl SettingName {
             Self::NotifyAssignments => "notifyAssignments",
             Self::NotifyComments => "notifyComments",
             Self::NotifyDue => "notifyDue",
+            Self::NotifyAutomations => "notifyAutomations",
         }
     }
 
@@ -480,6 +487,7 @@ impl SettingName {
                 | Self::NotifyAssignments
                 | Self::NotifyComments
                 | Self::NotifyDue
+                | Self::NotifyAutomations
         )
     }
 
@@ -504,7 +512,8 @@ impl SettingName {
             | Self::NotifyMentions
             | Self::NotifyAssignments
             | Self::NotifyComments
-            | Self::NotifyDue => "true or false".to_owned(),
+            | Self::NotifyDue
+            | Self::NotifyAutomations => "true or false".to_owned(),
             Self::Language => "\"auto\" or a language tag such as \"ko\" or \"en-US\"".to_owned(),
         }
     }
@@ -540,6 +549,7 @@ impl UserSettings {
             SettingName::NotifyAssignments => self.notify_assignments = parse_flag(value)?,
             SettingName::NotifyComments => self.notify_comments = parse_flag(value)?,
             SettingName::NotifyDue => self.notify_due = parse_flag(value)?,
+            SettingName::NotifyAutomations => self.notify_automations = parse_flag(value)?,
             SettingName::Language => self.language = value.parse()?,
         }
         Ok(())

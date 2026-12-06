@@ -25,7 +25,6 @@ export type NotificationKind =
   | 'review_due'
   | 'meeting_upcoming'
   | 'added_to_container'
-  | 'automation'
   /** An endpoint of an organization the reader administers kept failing: its title is the endpoint's, `containerId` the organization. */
   | 'webhook_disabled';
 

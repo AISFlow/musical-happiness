@@ -227,4 +227,25 @@ describe('the bell', () => {
     const agents = await screen.findAllByTestId('notification-agent');
     expect(agents.map((one) => one.textContent.trim())).toEqual(['Agent · Planner']);
   });
+
+  it('shows the automation badge and rule name on rule-driven assignment and comment notices', async () => {
+    const assigned = told('a', 3);
+    if (assigned.subject) {
+      assigned.subject.kind = 'assignment';
+      assigned.subject.people = 0;
+      assigned.subject.automationName = 'Triage';
+    }
+    const direct = told('b', 2);
+    if (direct.subject) {
+      direct.subject.kind = 'automation';
+      direct.subject.people = 0;
+      direct.subject.automationName = 'Alert';
+    }
+    const { answerNext } = mount([assigned, direct]);
+    await fireEvent.click(screen.getByTestId('open-notifications'));
+    answerNext();
+    const badges = await screen.findAllByTestId('notification-automation');
+    expect(badges.map((one) => one.textContent.trim())).toEqual(['Automation']);
+    expect(screen.getByText('Triage gave you Card a')).toBeInTheDocument();
+  });
 });

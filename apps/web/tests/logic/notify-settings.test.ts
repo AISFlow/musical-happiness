@@ -10,6 +10,7 @@ describe('the switches of notifications', () => {
       notifyAssignments: true,
       notifyComments: true,
       notifyDue: true,
+      notifyAutomations: true,
     });
     expect(
       readNotifySettings({
@@ -17,19 +18,26 @@ describe('the switches of notifications', () => {
         notifyAssignments: 'no',
         notifyComments: 0,
         notifyDue: false,
+        notifyAutomations: false,
       }),
     ).toEqual({
       notifyMentions: false,
       notifyAssignments: true,
       notifyComments: true,
       notifyDue: false,
+      notifyAutomations: false,
     });
   });
 
   it('each tell of their own kind', () => {
-    const settings = readNotifySettings({ notifyComments: false, notifyDue: false });
+    const settings = readNotifySettings({
+      notifyComments: false,
+      notifyDue: false,
+      notifyAutomations: false,
+    });
     expect(notifies(settings, 'comment')).toBe(false);
     expect(notifies(settings, 'due_soon')).toBe(false);
+    expect(notifies(settings, 'automation')).toBe(false);
     expect(notifies(settings, 'mention')).toBe(true);
     expect(notifies(settings, 'assignment')).toBe(true);
   });

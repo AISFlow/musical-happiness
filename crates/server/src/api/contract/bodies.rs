@@ -350,6 +350,8 @@ pub(crate) struct SettingsChange {
     notify_comments: Option<bool>,
     /// Whether the user is told when a card or review is due soon (`due_soon`).
     notify_due: Option<bool>,
+    /// Whether the user is told when a rule of a board tells them (`automation`).
+    notify_automations: Option<bool>,
 }
 
 /// The bytes of a file, as the body of an answer.

@@ -164,6 +164,11 @@
         {m.agent_badge({ name: notification.subject.agentTokenName })}
       </span>
     {/if}
+    {#if notification.subject?.automationName && notification.subject.kind !== 'automation'}
+      <span class="truncate text-xs text-muted-foreground" data-testid="notification-automation">
+        {m.automation_badge()}
+      </span>
+    {/if}
     {#if source}
       <span class="truncate text-xs text-muted-foreground" data-testid="notification-source">
         {source}

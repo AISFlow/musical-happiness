@@ -78,7 +78,7 @@ pub(crate) const WAITS: &str = "delete_after IS NOT NULL AND erase_started_at IS
 /// The columns of `user_settings` read for [`UserSettings`].
 const USER_SETTINGS_COLUMNS: &str = "language, theme, density, card_open, haptics, week_start, \
                                      hour_cycle, time_zone, notify_mentions, notify_assignments, \
-                                     notify_comments, notify_due";
+                                     notify_comments, notify_due, notify_automations";
 
 impl Store {
     /// Returns the number of users that are not deleted.
