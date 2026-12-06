@@ -123,6 +123,8 @@ pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
 pub use startup::{check_database, migrate_database};
 pub(crate) use startup::{open_store, prepare_store};
 pub(crate) use template_stock::start_restock as start_template_restock;
+pub(crate) use webhook_drain::start_upkeep as start_webhook_upkeep;
+pub use webhook_drain::tend as tend_webhooks;
 mod form_submissions;
 mod public_links;
 mod shared_reads;
@@ -145,6 +147,7 @@ mod unit_progress;
 mod unit_reviews;
 mod uploads;
 mod users;
+mod webhook_drain;
 mod webhooks;
 mod workspace_entry;
 mod workspace_graph;
@@ -225,7 +228,6 @@ pub use workspaces::Entered;
 
 use std::sync::Arc;
 
-use fvoci_model::OrgKind;
 use fvoci_store::Store;
 use tokio_util::task::TaskTracker;
 
@@ -240,7 +242,7 @@ use crate::metrics::Metrics;
 use crate::realtime::Hub;
 use crate::search::Search;
 use crate::storage::FileBackend;
-use crate::webhook::Webhook;
+use crate::webhook::WebhookClient;
 
 /// The shared state of the server. Cloning is cheap; every clone is the same server.
 ///
@@ -255,10 +257,6 @@ pub struct App {
     ws: Hub,
     /// What of its organization this handle reaches, as the request it serves entered.
     reach: Reach,
-    /// The immutable kind of this handle's organization, populated on entry or read at
-    /// most once per handle (`App::tell_webhooks`). Reset whenever [`App::scoped`]
-    /// changes the tenant.
-    org_kind: Arc<tokio::sync::OnceCell<OrgKind>>,
 }
 
 #[derive(Debug)]
@@ -271,8 +269,10 @@ struct Inner {
     mail_events: mail_events::MailEvents,
     password_work: HashQueue,
     files: FileBackend,
-    webhook: Webhook,
-    webhook_queue: webhooks::WebhookQueue,
+    /// The client of the organizations' webhooks.
+    webhooks: WebhookClient,
+    /// Held while the webhooks are posted (`webhook_drain::tend`): one run at a time.
+    posting_webhooks: tokio::sync::Mutex<()>,
     /// The client of the organizations' providers.
     oidc: Fetcher,
     /// The Prometheus metrics, kept if `metrics_address` is set.

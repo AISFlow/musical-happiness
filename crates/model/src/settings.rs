@@ -382,7 +382,8 @@ impl UserSettings {
             crate::NotificationKind::ReviewDue
             | crate::NotificationKind::MeetingUpcoming
             | crate::NotificationKind::AddedToContainer
-            | crate::NotificationKind::Automation => true,
+            | crate::NotificationKind::Automation
+            | crate::NotificationKind::WebhookDisabled => true,
         }
     }
 }

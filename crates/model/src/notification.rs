@@ -42,6 +42,9 @@ pub enum NotificationKind {
     AddedToContainer,
     /// A board automation told the person of a card (its `notifyUsers` action).
     Automation,
+    /// The server turned off a webhook endpoint of an organization the person
+    /// administers, after too many of its deliveries failed in a row.
+    WebhookDisabled,
 }
 
 impl NotificationKind {
@@ -58,6 +61,7 @@ impl NotificationKind {
             Self::DueToday => "due_today",
             Self::AddedToContainer => "added_to_container",
             Self::Automation => "automation",
+            Self::WebhookDisabled => "webhook_disabled",
         }
     }
 }
@@ -87,6 +91,7 @@ impl FromStr for NotificationKind {
             "due_today" => Ok(Self::DueToday),
             "added_to_container" => Ok(Self::AddedToContainer),
             "automation" => Ok(Self::Automation),
+            "webhook_disabled" => Ok(Self::WebhookDisabled),
             other => Err(UnknownNotificationKind(other.to_owned())),
         }
     }
@@ -267,6 +272,7 @@ mod tests {
             NotificationKind::DueToday,
             NotificationKind::AddedToContainer,
             NotificationKind::Automation,
+            NotificationKind::WebhookDisabled,
         ] {
             assert_eq!(kind.as_str().parse(), Ok(kind));
             assert_eq!(

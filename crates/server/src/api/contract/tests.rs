@@ -753,6 +753,8 @@ const ORDERS: &[(&str, &str)] = &[
         "listTrips",
         "ordered by `createdAt` descending, then by `id`",
     ),
+    ("listWebhookDeliveries", "the newest first"),
+    ("listWebhooks", "The oldest first"),
     ("listWorkspaceContainers", "Oldest first"),
     ("reorderCardProperties", "in their new order"),
     ("reorderCategories", "in their new order"),

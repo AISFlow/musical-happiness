@@ -453,43 +453,22 @@ async fn a_body_its_room_writes_is_told_as_the_card_read_whole_is() {
     th.teardown().await;
 }
 
-/// Where the webhook test's receiver listens: the server's configuration is changed by
-/// a plain function, which finds the address here.
-static WEBHOOK_URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// A body the room writes is still posted to the operator's webhooks whole: the store
-/// is asked for it again when a webhook is to post it.
+/// A body the room writes is a change of its card for the organization's webhooks,
+/// told by the card's identifiers: never what was typed.
 #[tokio::test]
-async fn a_body_its_room_writes_is_posted_to_the_webhooks_whole() {
-    let posted: std::sync::Arc<std::sync::Mutex<Vec<Value>>> = std::sync::Arc::default();
-    let keep = {
-        let posted = std::sync::Arc::clone(&posted);
-        move |axum::Json(block): axum::Json<Value>| async move {
-            posted.lock().expect("lock poisoned").push(block);
-        }
-    };
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-        .await
-        .expect("a local port is free");
-    let address = listener.local_addr().expect("an address");
-    WEBHOOK_URL
-        .set(format!("http://{address}/hook"))
-        .expect("only one test sets the webhook address");
-    let serving = tokio::spawn(async move {
-        let hook = axum::Router::new().route("/hook", axum::routing::post(keep));
-        axum::serve(listener, hook)
-            .await
-            .expect("the receiver serves");
-    });
+async fn a_body_its_room_writes_is_a_change_of_its_card_for_the_webhooks() {
+    use crate::webhook_sink::{WebhookSink, deliver, register, with_webhooks};
+
+    let sink = WebhookSink::start().await;
     let th = Setup::native()
-        .configure(|config| {
-            config.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
+    let org_id = crate::oidc::org_of(&th).await;
     let (_board_id, card_id) = card_of_every_summary(&th).await;
+    register(&th.client, &org_id, &sink.url, &["card.updated"], None).await;
     let mut writer = Peer::connect(&th.client2, 102).await;
     writer.joined(TEST_WORKSPACE_ID, &card_id).await;
     writer.write_acked("typed in the room").await;
@@ -498,20 +477,17 @@ async fn a_body_its_room_writes_is_posted_to_the_webhooks_whole() {
         .write_body(&th.app, &card_id)
         .await
         .expect("the room's body is written");
-    assert!(
-        th.app.finish_background(Duration::from_secs(10)).await,
-        "the webhook calls finish"
-    );
-    let posted = std::mem::take(&mut *posted.lock().expect("lock poisoned"));
-    let written = posted
+    deliver(&th).await;
+    let heard = sink.heard();
+    let written = heard
         .iter()
-        .rev()
-        .find(|block| block["id"] == card_id)
-        .unwrap_or_else(|| panic!("the card is posted: {posted:?}"));
+        .find(|heard| heard.body()["data"]["cardId"] == card_id.as_str())
+        .unwrap_or_else(|| panic!("the card is posted: {heard:?}"));
+    assert_eq!(written.kind(), "card.updated");
+    let text = String::from_utf8_lossy(&written.raw);
     assert!(
-        written["body"].to_string().contains("typed in the room"),
-        "posted with its body: {written}"
+        !text.contains("typed in the room"),
+        "identifiers alone: {text}"
     );
-    serving.abort();
     th.teardown().await;
 }

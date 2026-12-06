@@ -128,6 +128,9 @@ mod uploads;
 mod users;
 mod users_by_id;
 mod visibility;
+mod webhook_deliveries;
+mod webhook_endpoints;
+mod webhook_outbox;
 mod welcome;
 mod workspace_entry;
 mod workspace_graph;
@@ -253,6 +256,11 @@ pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{OpenUploads, PartRecord, UploadUsage};
 pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
+pub use webhook_deliveries::{
+    Attempt, ClaimLimits, ClaimedDelivery, DeliveryLimits, NotedTest, PREVIOUS_SECRET_SIGNS_MILLIS,
+    Redelivery, Settled,
+};
+pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
 pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};
 pub use workspace_membership::MembershipChange;

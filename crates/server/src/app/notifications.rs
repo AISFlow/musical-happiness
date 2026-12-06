@@ -23,6 +23,8 @@ use fvoci_store::{
     NotificationPlace, NotificationReader, StoredNotification, Told,
 };
 
+mod webhooks;
+
 use super::sso::Asker;
 use super::{App, ListPage};
 use crate::auth::now_millis;
@@ -351,7 +353,9 @@ impl App {
                     told.org_id == org_id
                         && !matches!(
                             told.kind,
-                            NotificationKind::MeetingUpcoming | NotificationKind::AddedToContainer
+                            NotificationKind::MeetingUpcoming
+                                | NotificationKind::AddedToContainer
+                                | NotificationKind::WebhookDisabled
                         )
                 })
                 .collect();
@@ -416,6 +420,8 @@ impl App {
                     }
                 }
             }
+            self.place_webhook_notifications(session, org_id, &stored, &mut places)
+                .await?;
         }
         Ok(as_seen(&stored, places, filter))
     }
@@ -570,6 +576,19 @@ const fn search_kind_of_container(kind: ContainerKind) -> SearchKind {
 /// Whether the person of `event` reads now what it happened in, as anybody they may
 /// come with later ([`Entry::Standing`]). `app` reaches every organization.
 async fn reads_it(app: &App, event: &NotificationEvent) -> Result<bool, AppError> {
+    if event.kind == NotificationKind::WebhookDisabled {
+        return Ok(app
+            .webhook_places_read_by(
+                &event.org_id,
+                &event.recipient_id,
+                Entry::Standing,
+                &[&event.block_id],
+            )
+            .await?
+            .first()
+            .and_then(Option::as_ref)
+            .is_some());
+    }
     if event.kind == NotificationKind::AddedToContainer {
         return Ok(app
             .in_organization(&event.org_id)?

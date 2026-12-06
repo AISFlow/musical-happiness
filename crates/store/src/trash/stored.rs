@@ -178,6 +178,7 @@ pub(crate) async fn undelete_block(
         return Err(block_not_in_trash());
     }
     crate::card_events::note_restored(scope, &restored, user_id, now).await?;
+    crate::webhook_outbox::note_restored(scope, &restored, user_id).await?;
     let order = parents_first(&restored);
     let mut slots: Vec<Option<Block>> = restored.into_iter().map(Some).collect();
     let ordered: Vec<Block> = order

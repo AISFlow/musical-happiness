@@ -58,6 +58,8 @@ export function notificationText(
       return subject.times > 1
         ? m.notifications_automation_times({ name: subject.automationName ?? '', title, times })
         : m.notifications_automation({ name: subject.automationName ?? '', title });
+    case 'webhook_disabled':
+      return m.notifications_webhook_disabled({ title });
   }
 }
 

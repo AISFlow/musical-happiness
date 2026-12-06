@@ -27,15 +27,25 @@ fn files_calling(call: &str) -> BTreeSet<String> {
 }
 
 #[test]
-fn blocks_are_broadcast_and_posted_to_the_webhooks_by_changes_alone() {
+fn blocks_are_broadcast_by_changes_alone() {
     assert_eq!(
         files_calling("broadcast_block_change"),
         BTreeSet::from(["app/changes.rs".to_owned(), "realtime.rs".to_owned()]),
         "a block's change is told by `App::tell` (app/changes.rs)"
     );
+}
+
+/// The client of the webhooks is made once, by the server, and only through the one
+/// guard of outbound requests (`egress::guarded_client_with`): nothing builds a client
+/// to an endpoint's address that skips it.
+#[test]
+fn the_webhook_client_is_built_through_the_guard_alone() {
     assert_eq!(
-        files_calling("tell_webhooks"),
-        BTreeSet::from(["app/changes.rs".to_owned(), "app/webhooks.rs".to_owned()]),
-        "a block is posted to the webhooks by `App::tell` (app/changes.rs)"
+        files_calling("WebhookClient::new"),
+        BTreeSet::from(["app/assembly.rs".to_owned()]),
+    );
+    assert_eq!(
+        files_calling("guarded_client_with"),
+        BTreeSet::from(["egress.rs".to_owned(), "webhook.rs".to_owned(),]),
     );
 }

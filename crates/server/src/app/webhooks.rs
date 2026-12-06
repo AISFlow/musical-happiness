@@ -1,152 +1,343 @@
-//! The one door to the server operator's webhooks (`block_change_webhooks`): what is
-//! posted there leaves the server, to an address its operator chose. A block of an
-//! organization people work in is posted when it changes; nothing of an account's own
-//! space is, which is its owner's alone.
+//! The webhook endpoints of an organization, as its administrators register, change,
+//! try and read them, through the handle of that organization ([`crate::api::org`]'s
+//! `OrgAdmin`).
 //!
-//! Outbound notifications flow through a bounded [`mpsc`] channel drained by at most one
-//! background worker task, preventing slow webhook endpoints from spawning
-//! unbounded tasks or exhausting memory during bulk mutations and archive imports.
+//! A signing secret is made here, shown once in the answer that made it, and stored as
+//! the server's key sealed it for the endpoint ([`secret_context`]): a server without
+//! `secret_key` registers no endpoint. An address is checked here as it is registered,
+//! and again by every post ([`crate::webhook::WebhookClient`]).
+//!
+//! An account's own space has no endpoint: what is in it is its owner's alone.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-
-use fvoci_model::{Block, OrgKind};
-use fvoci_store::Store;
-use tokio::sync::{OnceCell, mpsc};
-use tokio_util::task::TaskTracker;
+use fvoci_model::{
+    IssuedWebhookEndpoint, NewWebhookEndpoint, WebhookDelivery, WebhookEndpoint,
+    WebhookEndpointPatch, WebhookEvent, WebhookPayload, WebhookTest, is_id, new_id,
+};
+use fvoci_store::{EndpointChange, EndpointMade, NewEndpointRow, Redelivery};
 
 use super::App;
-use crate::webhook::Webhook;
+use super::list_page::ListPage;
+use crate::error::{AppError, OrMissing, Reason};
+use crate::webhook::{UrlRefusal, new_signing_secret, secret_context};
 
-/// Maximum queued block-change notifications held in memory before newer items are dropped.
-const WEBHOOK_QUEUE_CAPACITY: usize = 1_024;
+/// How many deliveries of an organization may be asked for again and not yet settled:
+/// what an administrator asks again is posted as fairly as the rest, a few at a time.
+const REDELIVERIES_AT_ONCE: i64 = 100;
 
-#[derive(Debug)]
-struct QueuedWebhook {
-    store: Store,
-    org_kind: Arc<OnceCell<OrgKind>>,
-    block: Block,
-}
-
-/// Bounded FIFO queue and single-worker dispatcher for outbound block-change webhooks.
-#[derive(Debug)]
-pub(super) struct WebhookQueue {
-    tx: mpsc::Sender<QueuedWebhook>,
-    rx: Arc<tokio::sync::Mutex<mpsc::Receiver<QueuedWebhook>>>,
-    active: Arc<AtomicBool>,
-}
-
-impl Default for WebhookQueue {
-    fn default() -> Self {
-        let (tx, rx) = mpsc::channel(WEBHOOK_QUEUE_CAPACITY);
-        Self {
-            tx,
-            rx: Arc::new(tokio::sync::Mutex::new(rx)),
-            active: Arc::new(AtomicBool::new(false)),
-        }
-    }
-}
-
-impl WebhookQueue {
-    fn enqueue(&self, item: QueuedWebhook, webhook: &Webhook, background: &TaskTracker) {
-        if self.tx.try_send(item).is_err() {
-            tracing::warn!("webhook queue is full; dropping block-change notification");
-            return;
-        }
-        self.ensure_worker(webhook, background);
-    }
-
-    fn ensure_worker(&self, webhook: &Webhook, background: &TaskTracker) {
-        if self
-            .active
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return;
-        }
-        let rx = Arc::clone(&self.rx);
-        let active = Arc::clone(&self.active);
-        let webhook = webhook.clone();
-        background.spawn(async move {
-            loop {
-                let next = {
-                    let mut guard = rx.lock().await;
-                    guard.try_recv().ok()
-                };
-                if let Some(item) = next {
-                    deliver(&webhook, item).await;
-                    continue;
-                }
-                active.store(false, Ordering::SeqCst);
-                let has_more = {
-                    let guard = rx.lock().await;
-                    !guard.is_empty()
-                };
-                if !has_more
-                    || active
-                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                        .is_err()
-                {
-                    break;
-                }
-            }
-        });
-    }
-}
-
-async fn deliver(webhook: &Webhook, item: QueuedWebhook) {
-    let QueuedWebhook {
-        store,
-        org_kind,
-        block,
-    } = item;
-    let kind = org_kind
-        .get_or_try_init(|| async {
-            let own = store.is_own_space().await?;
-            Ok::<_, fvoci_store::StoreError>(if own {
-                OrgKind::Personal
-            } else {
-                OrgKind::Shared
-            })
-        })
-        .await;
-    match kind {
-        Ok(OrgKind::Shared) => webhook.notify_update(&block.outward()).await,
-        Ok(OrgKind::Personal) => {}
-        Err(error) => {
-            tracing::warn!(
-                block_id = %block.id, %error,
-                "a change was not posted to the webhooks: whose it is could not be read"
-            );
-        }
-    }
-}
+/// How long one is told to wait who asked for more: a while for those asked to be posted.
+const REDELIVERIES_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl App {
-    /// Whether a block told of may be posted to the operator's webhooks: there are some,
-    /// and this handle is not known to work in an account's own space (whose blocks are
-    /// never posted). For a teller that reads the block whole only to post it.
-    pub(super) fn webhooks_may_hear(&self) -> bool {
-        !self.config().block_change_webhooks.is_empty()
-            && self.org_kind.get() != Some(&OrgKind::Personal)
+    /// The endpoints of the handle's organization, the oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn webhook_endpoints(&self) -> Result<Vec<WebhookEndpoint>, AppError> {
+        Ok(self.store().webhook_endpoints().await?)
     }
 
-    /// Queues the block, which is of the organization this handle works in, for the
-    /// operator's webhooks on the bounded single-worker channel, without a task of its
-    /// own; nothing is posted if the organization is an account's own space, or if the
-    /// server cannot tell whose the block is. Asked by [`App::tell`] alone.
-    pub(super) fn tell_webhooks(&self, block: &Block) {
-        if !self.webhooks_may_hear() {
-            return;
+    /// The endpoint `endpoint_id` of the handle's organization.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is none, and the store's error.
+    pub async fn webhook_endpoint(&self, endpoint_id: &str) -> Result<WebhookEndpoint, AppError> {
+        self.store()
+            .webhook_endpoint(endpoint_id)
+            .await?
+            .ok_or_else(|| AppError::not_found("webhook endpoint"))
+    }
+
+    /// Registers an endpoint of the organization `org_id`, the handle's, on behalf of
+    /// its administrator `actor_id`, with a new signing secret, answered once.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 for an endpoint that is refused (the address with the reason
+    /// `webhook_url_refused`), 404 for a workspace that is none of the organization's
+    /// in use or an actor who administers it no more, 409 for an account's own space,
+    /// for the organization's last endpoint taken (`webhook_limit`) and without the
+    /// server's key to seal the secret with (`secret_key_required`), and the store's
+    /// error.
+    pub async fn create_webhook_endpoint(
+        &self,
+        org_id: &str,
+        actor_id: &str,
+        new: &NewWebhookEndpoint,
+    ) -> Result<IssuedWebhookEndpoint, AppError> {
+        new.validate()?;
+        self.refuse_own_space().await?;
+        let id = new_id();
+        let secret = new_signing_secret();
+        // Before the address is resolved: a server without its key asks nothing of DNS.
+        let sealed = self.seal_signing_secret(org_id, &id, &secret)?;
+        self.check_webhook_url(&new.url).await?;
+        let row = NewEndpointRow {
+            id: &id,
+            workspace_id: new.workspace_id.as_deref(),
+            url: &new.url,
+            description: &new.description,
+            events: &new.events,
+            secret_sealed: &sealed,
+        };
+        match self
+            .store()
+            .create_webhook_endpoint(row, actor_id)
+            .await
+            .or_missing("organization")?
+        {
+            EndpointMade::Made(endpoint) => Ok(IssuedWebhookEndpoint { endpoint, secret }),
+            EndpointMade::TooMany => Err(AppError::conflict(
+                "the organization has as many webhook endpoints as it may",
+            )
+            .with_reason(Reason::WebhookLimit)),
+            EndpointMade::NoSuchWorkspace => Err(AppError::not_found("workspace")),
         }
-        self.inner.webhook_queue.enqueue(
-            QueuedWebhook {
-                store: self.store.clone(),
-                org_kind: Arc::clone(&self.org_kind),
-                block: block.clone(),
-            },
-            &self.inner.webhook,
-            &self.inner.background,
-        );
+    }
+
+    /// Changes the endpoint `endpoint_id` as `patch` says, on behalf of the
+    /// administrator `actor_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 for a change that is refused, 404 if there is no such endpoint or
+    /// the actor administers the organization no more, and the store's error.
+    pub async fn change_webhook_endpoint(
+        &self,
+        endpoint_id: &str,
+        actor_id: &str,
+        patch: &WebhookEndpointPatch,
+    ) -> Result<WebhookEndpoint, AppError> {
+        patch.validate()?;
+        let endpoint = self.webhook_endpoint(endpoint_id).await?;
+        if let Some(events) = &patch.events {
+            // What an endpoint of a workspace may hear of, as it is registered.
+            NewWebhookEndpoint {
+                url: endpoint.url.clone(),
+                description: String::new(),
+                events: events.clone(),
+                workspace_id: endpoint.workspace_id.clone(),
+            }
+            .validate()?;
+        }
+        if let Some(url) = &patch.url {
+            self.check_webhook_url(url).await?;
+        }
+        let change = EndpointChange {
+            url: patch.url.as_deref(),
+            description: patch.description.as_deref(),
+            events: patch.events.as_deref(),
+            enabled: patch.enabled,
+            secret_sealed: None,
+        };
+        self.store()
+            .change_webhook_endpoint(endpoint_id, change, actor_id)
+            .await
+            .or_missing("organization")?
+            .ok_or_else(|| AppError::not_found("webhook endpoint"))
+    }
+
+    /// Gives the endpoint `endpoint_id` a new signing secret, answered once, on behalf
+    /// of the administrator `actor_id`. The one it replaces signs beside it for a day
+    /// ([`PREVIOUS_SECRET_SIGNS_MILLIS`](fvoci_store::PREVIOUS_SECRET_SIGNS_MILLIS)),
+    /// for the receiver to take the new one; the one before that signs nothing more.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is no such endpoint or the actor administers the
+    /// organization no more, 409 without the server's key (`secret_key_required`), and
+    /// the store's error.
+    pub async fn rotate_webhook_secret(
+        &self,
+        org_id: &str,
+        endpoint_id: &str,
+        actor_id: &str,
+    ) -> Result<IssuedWebhookEndpoint, AppError> {
+        // There first: what is not there is not there, with the server's key or without.
+        self.webhook_endpoint(endpoint_id).await?;
+        let secret = new_signing_secret();
+        let sealed = self.seal_signing_secret(org_id, endpoint_id, &secret)?;
+        let change = EndpointChange {
+            secret_sealed: Some(&sealed),
+            ..EndpointChange::default()
+        };
+        let endpoint = self
+            .store()
+            .change_webhook_endpoint(endpoint_id, change, actor_id)
+            .await
+            .or_missing("organization")?
+            .ok_or_else(|| AppError::not_found("webhook endpoint"))?;
+        Ok(IssuedWebhookEndpoint { endpoint, secret })
+    }
+
+    /// Deletes the endpoint `endpoint_id` and its log, on behalf of the administrator
+    /// `actor_id`.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is no such endpoint or the actor administers the
+    /// organization no more, and the store's error.
+    pub async fn delete_webhook_endpoint(
+        &self,
+        endpoint_id: &str,
+        actor_id: &str,
+    ) -> Result<(), AppError> {
+        named(endpoint_id, "webhook endpoint")?;
+        if self
+            .store()
+            .delete_webhook_endpoint(endpoint_id, actor_id)
+            .await
+            .or_missing("organization")?
+        {
+            Ok(())
+        } else {
+            Err(AppError::not_found("webhook endpoint"))
+        }
+    }
+
+    /// Notes a test event for the endpoint `endpoint_id` of the organization `org_id`,
+    /// due now, and answers it as it is posted. An endpoint has one test at most still
+    /// to be posted: while one is, it is answered, and made due now unless its post is
+    /// under way.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is no such endpoint, or if `actor_id` administers the
+    /// organization no more, 409 if it is turned off, and the store's error.
+    pub async fn test_webhook_endpoint(
+        &self,
+        org_id: &str,
+        endpoint_id: &str,
+        actor_id: &str,
+    ) -> Result<WebhookEvent, AppError> {
+        let endpoint = self.webhook_endpoint(endpoint_id).await?;
+        if !endpoint.enabled {
+            return Err(AppError::conflict("the webhook endpoint is turned off"));
+        }
+        let Some(test) = self
+            .store()
+            .note_webhook_test(endpoint_id, &new_id(), actor_id)
+            .await
+            .or_missing("organization")?
+        else {
+            return Err(AppError::conflict("the webhook endpoint is turned off"));
+        };
+        Ok(WebhookEvent {
+            id: test.event_id,
+            created_at: test.created_at,
+            organization_id: org_id.to_owned(),
+            workspace_id: None,
+            actor_id: None,
+            payload: WebhookPayload::WebhookTest(WebhookTest {}),
+        })
+    }
+
+    /// One page of the deliveries of the endpoint `endpoint_id`, the newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is no such endpoint, and the store's error.
+    pub async fn webhook_deliveries(
+        &self,
+        endpoint_id: &str,
+        asked: ListPage,
+    ) -> Result<Vec<WebhookDelivery>, AppError> {
+        self.webhook_endpoint(endpoint_id).await?;
+        Ok(self
+            .store()
+            .webhook_deliveries(endpoint_id, asked.paging())
+            .await?)
+    }
+
+    /// Makes the delivery of the event `event_id` to the endpoint `endpoint_id` due now,
+    /// with every attempt again: no more than 100 of an organization's at once, asked
+    /// for again and not yet settled.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if there is no such delivery, or if `actor_id` administers the
+    /// organization no more, 409 if the endpoint is turned off or
+    /// the delivery is a test while another test of the endpoint is still to be posted
+    /// (`webhook_test_pending`), 429 while the organization has as many asked for again
+    /// as it may (`webhook_redeliveries_pending`), and the store's error.
+    pub async fn redeliver_webhook(
+        &self,
+        endpoint_id: &str,
+        event_id: &str,
+        actor_id: &str,
+    ) -> Result<(), AppError> {
+        named(endpoint_id, "webhook delivery")?;
+        named(event_id, "webhook delivery")?;
+        match self
+            .store()
+            .redeliver_webhook(endpoint_id, event_id, REDELIVERIES_AT_ONCE, actor_id)
+            .await
+            .or_missing("organization")?
+        {
+            Redelivery::Queued => Ok(()),
+            Redelivery::NotFound => Err(AppError::not_found("webhook delivery")),
+            Redelivery::EndpointDisabled => {
+                Err(AppError::conflict("the webhook endpoint is turned off"))
+            }
+            Redelivery::TooMany => Err(AppError::quota_reached(
+                "the organization has as many webhook deliveries asked for again as it may",
+                Reason::WebhookRedeliveriesPending,
+                REDELIVERIES_WAIT,
+            )),
+            Redelivery::TestPending => Err(AppError::conflict(
+                "another test of the webhook endpoint is still to be posted",
+            )
+            .with_reason(Reason::WebhookTestPending)),
+        }
+    }
+
+    /// Refuses the handle's organization if it is an account's own space.
+    async fn refuse_own_space(&self) -> Result<(), AppError> {
+        if self.store().is_own_space().await? {
+            return Err(AppError::conflict(
+                "an account's own space has no webhooks: what is in it is its owner's alone",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Refuses an address that is not one to post to, saying why without repeating it.
+    async fn check_webhook_url(&self, url: &str) -> Result<(), AppError> {
+        self.inner
+            .webhooks
+            .check_registered(url)
+            .await
+            .map_err(|refusal: UrlRefusal| {
+                AppError::bad_request(refusal)
+                    .with_reason(Reason::WebhookUrlRefused)
+                    .with_field("url")
+            })
+    }
+
+    /// `secret` sealed for the endpoint `endpoint_id` of `org_id`.
+    fn seal_signing_secret(
+        &self,
+        org_id: &str,
+        endpoint_id: &str,
+        secret: &str,
+    ) -> Result<String, AppError> {
+        let Some(key) = &self.config().secret_key else {
+            return Err(AppError::conflict(
+                "the server has no secret_key to seal the signing secret with",
+            )
+            .with_reason(Reason::SecretKeyRequired));
+        };
+        Ok(key.seal(secret, &secret_context(org_id, endpoint_id)))
+    }
+}
+
+/// Text that is no identifier names nothing: 404 `what`, as for an identifier of
+/// nothing, before the store is asked to write by it.
+fn named(id: &str, what: &str) -> Result<(), AppError> {
+    if is_id(id) {
+        Ok(())
+    } else {
+        Err(AppError::not_found(what))
     }
 }
