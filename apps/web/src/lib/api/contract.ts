@@ -2868,11 +2868,12 @@ export interface paths {
          *     ends after seven days.
          *
          *     The answer is 204 whether or not another account or a registration has the
-         *     address: the link is queued with the request, whether somebody has the address is
-         *     asked only as its turn to be sent comes, nothing is mailed for an address somebody
-         *     has, and nothing holds the address until it is confirmed. An
-         *     account, and an address, are mailed at most `mail_reset_per_account_hour` such
-         *     links an hour; more requests are answered the same and mail nothing.
+         *     address: whether somebody has the address is asked only as the message's turn to
+         *     be sent comes, nothing is mailed for an address somebody has, and nothing holds
+         *     the address until it is confirmed. An account, and an address, are mailed at most
+         *     `mail_reset_per_account_hour` such links an hour; when that hourly quota is
+         *     already reached, the pending change is still stored and answered 204 without
+         *     queuing a message.
          *
          *     **On a server that sends no mail** there is nothing to confirm an address with, as
          *     at registration: the address changes with this request, and the answer is 409 with
@@ -7406,11 +7407,14 @@ export interface paths {
          *     Each message is in the recipient's language when the mail is written in it, else the
          *     sender's setting, else `language`, else English. A server that sends no mail answers 404.
          *     A request names at most `invitation_mail_recipients` addresses, repeats counted
-         *     (400, `too_many_recipients`). Its messages are queued in the server's outbox all or
-         *     none, and kept there until they are sent: 429 (`invitation_mail_limit`, with
-         *     `Retry-After`) when the workspace would pass `invitation_mail_per_hour` messages
-         *     within an hour or its organization its own hourly limit
-         *     (`invitation_mail_per_org_hour`). A refused request sends nothing.
+         *     (400, `too_many_recipients`). Recipients already at the server-wide per-address
+         *     hourly cap (`invitation_mail_per_address_hour`) are silently skipped without
+         *     queuing a message or creating a guest link; the remaining admitted recipients'
+         *     messages are queued in the server's outbox all or none and kept there until they
+         *     are sent: 429 (`invitation_mail_limit`, with `Retry-After`) when the workspace
+         *     would pass `invitation_mail_per_hour` messages within an hour or its organization
+         *     its own hourly limit (`invitation_mail_per_org_hour`). A refused request sends
+         *     nothing.
          */
         post: operations["emailInvitation"];
         delete?: never;
