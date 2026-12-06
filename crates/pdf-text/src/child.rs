@@ -11,13 +11,16 @@
 //! 3. it holds itself to the limits of the request ([`rlimit::hold`]) and to no new
 //!    process ([`rlimit::no_new_processes`]);
 //! 4. once the PDF is read: no new privileges, and Landlock shuts it out of every file,
-//!    of TCP and of other processes ([`confine::landlock`]);
-//! 5. a filter of system calls refuses sockets, the metadata of files and the reach into
-//!    other processes ([`confine::seccomp`]).
+//!    of TCP and of other processes ([`confine::shut_out`]);
+//! 5. a filter of system calls lets through what reading needs of the kernel and kills
+//!    the child at any other call ([`confine::filter`]).
 //!
 //! Only then does it hand the PDF to the reader ([`read`], the one module that names
 //! the PDF library). Its standard error goes nowhere: the parent starts it with an
 //! empty environment and reads only its answer. Steps 1, 2, 4 and 5 are Linux's.
+//!
+//! Started with [`CONFINEMENT_ARGUMENT`] after its own, the child takes the same steps
+//! and, in place of reading, reports what held ([`crate::Confinement`]).
 
 pub(crate) mod confine;
 #[cfg(all(feature = "test-util", target_os = "linux"))]
@@ -29,10 +32,15 @@ use std::io::{self, BufWriter, Read, StdoutLock, Write};
 
 use thiserror::Error;
 
+use crate::confinement::Confinement;
+use crate::page::PageNumber;
 use crate::wire::{self, ChildLimits, REQUEST_BYTES, Refusal, Request};
 
 /// The first argument that starts the executable as the child.
 pub(crate) const CHILD_ARGUMENT: &str = "pdf-text-child";
+
+/// The second argument that has the child report its confinement instead of reading.
+pub(crate) const CONFINEMENT_ARGUMENT: &str = "confinement";
 
 /// Why the child ended without an answer. The parent sees only that it ended, with a
 /// code that is not 0.
@@ -59,24 +67,47 @@ pub enum ChildError {
 /// the process may own yet.
 #[must_use]
 pub fn run_if_child() -> Option<Result<(), ChildError>> {
-    let argument = std::env::args_os().nth(1)?;
-    (argument == CHILD_ARGUMENT).then(|| {
-        serve(Confine::Fully, |pdf, limits, output| {
-            read::answer(pdf, limits, output)
-        })
-    })
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next()? != CHILD_ARGUMENT {
+        return None;
+    }
+    if arguments
+        .next()
+        .is_some_and(|argument| argument == CONFINEMENT_ARGUMENT)
+    {
+        return Some(serve(
+            Confine::Fully,
+            |_pdf, _limits, landlock_abi, output| report_confinement(landlock_abi, output),
+        ));
+    }
+    Some(serve(
+        Confine::Fully,
+        |pdf, limits, _landlock_abi, output| read::answer(pdf, limits, output),
+    ))
 }
 
-/// Whether the child takes the steps that close its authority, or only holds itself to
-/// the limits of its resources: the probe of this crate's tests alone asks for the
-/// latter, to show what each step closes.
+/// In place of reading: says what holds the child, once it took every step, as its one
+/// page ([`Confinement::report`]).
+fn report_confinement(landlock_abi: Option<u8>, output: &mut Output<'_>) -> io::Result<()> {
+    let first = PageNumber::new(1).expect("1 is a page number");
+    wire::write_page(output, first, &Confinement::report(landlock_abi))?;
+    wire::write_end(output, None)
+}
+
+/// Which of the steps that close its authority the child takes: all of them, or (for
+/// the probe of this crate's tests alone, to show what each step closes) all but the
+/// filter, or none but the limits of its resources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Confine {
     Fully,
     #[cfg_attr(
         not(all(feature = "test-util", target_os = "linux")),
-        expect(dead_code, reason = "only the probe of the tests leaves the steps out")
+        expect(
+            dead_code,
+            reason = "only the probe of the tests leaves the filter out"
+        )
     )]
+    Unfiltered,
     ResourcesOnly,
 }
 
@@ -84,12 +115,13 @@ pub(crate) enum Confine {
 pub(crate) type Output<'stdout> = BufWriter<StdoutLock<'stdout>>;
 
 /// Confines this process, reads the request and the PDF from the standard input, and
-/// hands the PDF to `reader`, which answers on the standard output.
+/// hands the PDF to `reader`, with the ABI of Landlock's that holds; it answers on the
+/// standard output.
 fn serve(
     confine: Confine,
-    reader: impl FnOnce(Vec<u8>, &ChildLimits, &mut Output<'_>) -> io::Result<()>,
+    reader: impl FnOnce(Vec<u8>, &ChildLimits, Option<u8>, &mut Output<'_>) -> io::Result<()>,
 ) -> Result<(), ChildError> {
-    let fully = confine == Confine::Fully;
+    let fully = confine != Confine::ResourcesOnly;
     // Steps 1 and 2, before anything else; a failure is answered once the answer begins.
     let early = if fully {
         confine::close_inherited().and_then(|()| confine::die_with_parent())
@@ -117,10 +149,16 @@ fn serve(
     }
     let pdf = read_pdf(&mut input, request.pdf_bytes)?;
     // Steps 4 and 5: the PDF is read, and nothing but the pipes is left to reach.
-    if let Err(error) = fully.then(confine::lock_down).unwrap_or(Ok(())) {
+    let landlock_abi = match fully.then(confine::shut_out).unwrap_or(Ok(None)) {
+        Ok(abi) => abi,
+        Err(error) => return refuse(&mut output, "confining the reader failed", &error),
+    };
+    if confine == Confine::Fully
+        && let Err(error) = confine::filter()
+    {
         return refuse(&mut output, "confining the reader failed", &error);
     }
-    reader(pdf, &request.limits, &mut output)?;
+    reader(pdf, &request.limits, landlock_abi, &mut output)?;
     output.flush()?;
     Ok(())
 }

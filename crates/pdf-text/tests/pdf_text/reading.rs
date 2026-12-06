@@ -166,7 +166,7 @@ async fn a_pdf_over_the_input_limit_starts_no_child() {
     // A child that cannot be started would say so: the limit answers before.
     let nowhere = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-pdf-text"));
     let error = Extractor::new(nowhere.clone(), small)
-        .extract(&pdf)
+        .extract(pdf.clone())
         .await
         .expect_err("over the limit");
     assert!(
@@ -174,7 +174,7 @@ async fn a_pdf_over_the_input_limit_starts_no_child() {
         "{error:?}"
     );
     let error = Extractor::new(nowhere, Limits::default())
-        .extract(&pdf)
+        .extract(pdf)
         .await
         .expect_err("no child");
     assert!(matches!(error, ExtractError::Unavailable(_)), "{error:?}");

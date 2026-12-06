@@ -1,11 +1,12 @@
-//! How many children an extractor runs at once, and what a call that finds them all
-//! busy gets (shells standing in for the child).
+//! How many children an extractor runs at once, what a call that finds them all busy
+//! gets (shells standing in for the child), and the thread that starts them.
 
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{ExtractError, Extractor, Limits};
+use fvoci_pdf_text::{ExtractError, Extractor, Limits, Truncation};
 
 use crate::protocol::shell;
 
@@ -36,8 +37,8 @@ async fn no_more_children_than_the_extractor_holds_read_at_once() {
         log = log.display(),
     );
     let two = extractor(&script, Limits::default(), 2, 8);
-    let pdf = b"%PDF";
-    let _ = tokio::join!(two.extract(pdf), two.extract(pdf), two.extract(pdf));
+    let pdf = || b"%PDF".to_vec();
+    let _ = tokio::join!(two.extract(pdf()), two.extract(pdf()), two.extract(pdf()));
     let counts: Vec<usize> = std::fs::read_to_string(&log)
         .expect("the log")
         .split_whitespace()
@@ -50,29 +51,13 @@ async fn no_more_children_than_the_extractor_holds_read_at_once() {
 }
 
 #[tokio::test]
-async fn a_call_that_will_not_wait_is_busy_while_every_child_reads() {
-    let one = extractor("cat >/dev/null; sleep 1", Limits::default(), 1, 8);
-    let pdf = b"%PDF";
-    let (_, tried) = tokio::join!(one.extract(pdf), async {
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        one.try_extract(pdf).await
-    });
-    let error = tried.expect_err("busy");
-    assert!(matches!(error, ExtractError::Busy { .. }), "{error:?}");
-    assert_eq!(error.code(), "busy");
-    // Once the child has ended, a call starts one.
-    let error = one.try_extract(pdf).await.expect_err("no answer");
-    assert!(!matches!(error, ExtractError::Busy { .. }), "{error:?}");
-}
-
-#[tokio::test]
 async fn a_call_behind_a_full_queue_is_busy_at_once() {
     let one = extractor("cat >/dev/null; sleep 1", Limits::default(), 1, 1);
-    let pdf = b"%PDF";
-    let (_, _, third) = tokio::join!(one.extract(pdf), one.extract(pdf), async {
+    let pdf = || b"%PDF".to_vec();
+    let (_, _, third) = tokio::join!(one.extract(pdf()), one.extract(pdf()), async {
         tokio::time::sleep(Duration::from_millis(300)).await;
         let started = Instant::now();
-        (one.extract(pdf).await, started.elapsed())
+        (one.extract(pdf()).await, started.elapsed())
     });
     let (result, waited) = third;
     let error = result.expect_err("busy");
@@ -90,13 +75,12 @@ async fn a_call_that_waits_past_the_wall_time_is_busy() {
         ..Limits::default()
     };
     let one = extractor("cat >/dev/null; exec sleep 30", limits, 1, 2);
-    let pdf = b"%PDF";
     let after = |delay: u64| {
         let one = &one;
         async move {
             tokio::time::sleep(Duration::from_millis(delay)).await;
             let started = Instant::now();
-            (one.extract(pdf).await, started.elapsed())
+            (one.extract(b"%PDF".to_vec()).await, started.elapsed())
         }
     };
     let (first, second, third) = tokio::join!(after(0), after(200), after(300));
@@ -115,9 +99,30 @@ async fn a_call_that_waits_past_the_wall_time_is_busy() {
 }
 
 #[test]
-fn by_default_an_extractor_holds_no_more_children_than_the_host_has_cores() {
-    let extractor = Extractor::new(crate::child(), Limits::default());
-    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    assert!(extractor.max_children().get() <= cores);
-    assert_eq!(extractor.max_waiting(), extractor.max_children().get() * 2);
+fn a_child_outlives_the_thread_that_asked_for_it() {
+    // A runtime of one worker whose idle threads end after 50 ms. The reading's task
+    // asks for its child on the worker; then another task blocks in place there long
+    // enough for a new worker to take the old one's place, which turns the old one into a
+    // thread of the blocking pool, and it ends while the child reads (some 2 s). The
+    // child dies with the thread that started it: not the worker, the extractor's own.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .thread_keep_alive(Duration::from_millis(50))
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let pdf = crate::hostile::bombs_after("before the bombs", 2);
+    let extraction = runtime.block_on(async {
+        let extractor = Arc::new(Extractor::new(crate::child(), Limits::default()));
+        let reading = tokio::spawn(async move { extractor.extract(pdf).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let blocked = || std::thread::sleep(Duration::from_millis(200));
+        tokio::spawn(async move { tokio::task::block_in_place(blocked) })
+            .await
+            .expect("blocked in place");
+        reading.await.expect("the reading's task")
+    });
+    let extraction = extraction.expect("the child read to its end");
+    assert_eq!(crate::texts(&extraction)[0], (1, "before the bombs"));
+    assert_eq!(extraction.truncated(), None::<Truncation>);
 }

@@ -122,23 +122,28 @@ fn print_openapi() -> anyhow::Result<()> {
         .context("unable to write the contract")
 }
 
-/// Says once what confines the PDF reader's child on this host, and what the host
-/// leaves open to it (`fvoci_pdf_text::Confinement`). It does not stop the start.
-fn log_pdf_confinement() {
-    match fvoci_pdf_text::Confinement::of_this_host() {
-        Ok(confinement) if !confinement.reads() => tracing::error!(
-            "the PDF reader refuses every PDF: its filter of system calls does not load here"
-        ),
-        Ok(confinement) if confinement.open().is_empty() => tracing::info!(
+/// Says once what confines the PDF reader's child on this host, as a child started for
+/// it reports (`fvoci_pdf_text::Extractor::confinement`). It does not stop the start: a
+/// child that cannot confine itself refuses every PDF, and the error says so here first.
+async fn log_pdf_confinement() {
+    let command = match fvoci_pdf_text::ChildCommand::this_executable() {
+        Ok(command) => command,
+        Err(error) => {
+            tracing::error!(%error, "the PDF reader cannot find its child");
+            return;
+        }
+    };
+    let extractor = fvoci_pdf_text::Extractor::new(command, fvoci_pdf_text::Limits::default());
+    match extractor.confinement().await {
+        Ok(confinement) => tracing::info!(
+            filtered = confinement.filtered(),
             landlock_abi = confinement.landlock_abi(),
-            "the PDF reader's child is confined"
+            "what confines the PDF reader's child"
         ),
-        Ok(confinement) => tracing::warn!(
-            landlock_abi = confinement.landlock_abi(),
-            open = ?confinement.open(),
-            "the PDF reader's child is confined, but this host leaves some of it open"
+        Err(error) => tracing::error!(
+            %error,
+            "the PDF reader refuses every PDF: its child cannot confine itself here"
         ),
-        Err(error) => tracing::warn!(%error, "what confines the PDF reader's child is unknown"),
     }
 }
 
@@ -181,7 +186,6 @@ async fn serve() -> anyhow::Result<()> {
         return print_openapi();
     }
     init_logging();
-    log_pdf_confinement();
 
     let mut config = Configuration::read(&cli.config).context("unable to read the config file")?;
     if let Some(kind) = cli.database_kind.filter(|kind| !kind.is_empty()) {
@@ -220,6 +224,8 @@ async fn serve() -> anyhow::Result<()> {
     if cli.check_ready {
         return check_ready(&config, checked_base_path(&base_path)?).await;
     }
+    // A server that serves, not a check or a migration that ends at once.
+    log_pdf_confinement().await;
 
     let port = config.port;
     let loopback_only = config.listen_loopback_only;

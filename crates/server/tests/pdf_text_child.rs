@@ -41,11 +41,15 @@ fn one_page(text: &str) -> Vec<u8> {
     pdf.into_bytes()
 }
 
+/// The server's executable, as the child.
+fn servers_executable() -> ChildCommand {
+    ChildCommand::of_executable(PathBuf::from(env!("CARGO_BIN_EXE_fvoci-server")))
+}
+
 #[tokio::test]
 async fn the_servers_executable_reads_the_text_of_a_pdf() {
-    let command = ChildCommand::of_executable(PathBuf::from(env!("CARGO_BIN_EXE_fvoci-server")));
-    let extraction = Extractor::new(command, Limits::default())
-        .extract(&one_page("read by the server"))
+    let extraction = Extractor::new(servers_executable(), Limits::default())
+        .extract(one_page("read by the server"))
         .await
         .expect("the server's executable is the child");
     let pages: Vec<(u32, &str)> = extraction
@@ -54,4 +58,14 @@ async fn the_servers_executable_reads_the_text_of_a_pdf() {
         .map(|page| (page.number().get(), page.text()))
         .collect();
     assert_eq!(pages, [(1, "read by the server")]);
+}
+
+#[tokio::test]
+async fn the_servers_executable_says_what_confines_it() {
+    // What the server logs as it starts: the child's own steps, on this host.
+    let confinement = Extractor::new(servers_executable(), Limits::default())
+        .confinement()
+        .await
+        .expect("the server's executable confines itself");
+    assert_eq!(confinement.filtered(), cfg!(target_os = "linux"));
 }

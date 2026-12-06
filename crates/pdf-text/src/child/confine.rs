@@ -7,13 +7,14 @@
 //! its resources alone.
 
 #[cfg(target_os = "linux")]
-pub(crate) mod seccomp;
+mod seccomp;
 
 use std::io;
 
 #[cfg(target_os = "linux")]
 use landlock::{
-    ABI, Access, AccessFs, AccessNet, RestrictionStatus, Ruleset, RulesetAttr, RulesetError, Scope,
+    ABI, Access, AccessFs, AccessNet, LandlockStatus, RestrictionStatus, Ruleset, RulesetAttr,
+    RulesetError, RulesetStatus, Scope,
 };
 
 /// Closes every descriptor above 2. Whatever was left open without close-on-exec by the
@@ -47,9 +48,8 @@ pub(super) fn close_inherited() -> io::Result<()> {
 /// [`is_parent`] closes the window before it.
 ///
 /// The signal follows the thread that spawned the child, not its process: it comes when
-/// that thread ends. A thread of tokio's blocking pool ends once it has been idle a
-/// while, so the extractor is not to be called from `spawn_blocking`
-/// ([`crate::Extractor`]).
+/// that thread ends, and the extractor starts its children on a thread of its own that
+/// lasts as long as it ([`crate::Extractor`]).
 ///
 /// # Errors
 ///
@@ -67,21 +67,28 @@ pub(super) fn is_parent(parent: u32) -> bool {
     std::os::unix::process::parent_id() == parent
 }
 
-/// Shuts this process out of files, the network and other processes, for good: no new
-/// privileges, then Landlock ([`landlock`]), then the filter of system calls
-/// ([`seccomp`]).
-///
-/// Landlock is best effort: a kernel without it leaves the files open, and the server
-/// says so when it starts ([`crate::Confinement`]). The rest holds or the child does not
-/// read.
+/// Step 4: no new privileges, then Landlock ([`landlock`]); the ABI of Landlock's that
+/// holds, if the kernel has it. Landlock is best effort, a second wall behind the
+/// filter ([`filter`]): a kernel without it is no failure.
 ///
 /// # Errors
 ///
-/// Fails if a step fails; Landlock's absence is not a failure.
+/// Fails if the kernel refuses either: a kernel that has Landlock and will not apply
+/// it is a host this crate does not know, and the child does not read there.
 #[cfg(target_os = "linux")]
-pub(super) fn lock_down() -> io::Result<()> {
+pub(super) fn shut_out() -> io::Result<Option<u8>> {
     rustix::thread::set_no_new_privs(true)?;
-    landlock().map_err(io::Error::other)?;
+    let status = landlock().map_err(io::Error::other)?;
+    Ok(enforced_abi(&status))
+}
+
+/// Step 5: the filter of system calls ([`seccomp`]), for good.
+///
+/// # Errors
+///
+/// Fails if the kernel refuses it: the child does not read without it.
+#[cfg(target_os = "linux")]
+pub(super) fn filter() -> io::Result<()> {
     seccomp::load()
 }
 
@@ -89,12 +96,8 @@ pub(super) fn lock_down() -> io::Result<()> {
 /// signals and the abstract unix sockets of processes outside), and grants none. The
 /// ABI asked for is the newest this crate knows; the kernel's own, if older, is what
 /// holds, and none if the kernel has no Landlock.
-///
-/// # Errors
-///
-/// Fails if the kernel refuses the rules it has.
 #[cfg(target_os = "linux")]
-pub(crate) fn landlock() -> Result<RestrictionStatus, RulesetError> {
+fn landlock() -> Result<RestrictionStatus, RulesetError> {
     let newest = ABI::V10;
     Ruleset::default()
         .handle_access(AccessFs::from_all(newest))?
@@ -102,6 +105,32 @@ pub(crate) fn landlock() -> Result<RestrictionStatus, RulesetError> {
         .scope(Scope::from_all(newest))?
         .create()?
         .restrict_self()
+}
+
+/// The ABI of Landlock's that `status` says holds, if it holds at all.
+#[cfg(target_os = "linux")]
+fn enforced_abi(status: &RestrictionStatus) -> Option<u8> {
+    if status.ruleset == RulesetStatus::NotEnforced {
+        return None;
+    }
+    let LandlockStatus::Available { effective_abi, .. } = status.landlock else {
+        return None;
+    };
+    match effective_abi {
+        ABI::V1 => Some(1),
+        ABI::V2 => Some(2),
+        ABI::V3 => Some(3),
+        ABI::V4 => Some(4),
+        ABI::V5 => Some(5),
+        ABI::V6 => Some(6),
+        ABI::V7 => Some(7),
+        ABI::V8 => Some(8),
+        ABI::V9 => Some(9),
+        ABI::V10 => Some(10),
+        ABI::Unsupported => None,
+        // A newer ABI than this list names: the crate was raised without it.
+        _ => Some(11),
+    }
 }
 
 /// Nothing is closed off Linux.
@@ -116,8 +145,14 @@ pub(super) fn die_with_parent() -> io::Result<()> {
     Ok(())
 }
 
-/// Nothing is shut off Linux.
+/// No Landlock off Linux.
 #[cfg(not(target_os = "linux"))]
-pub(super) fn lock_down() -> io::Result<()> {
+pub(super) fn shut_out() -> io::Result<Option<u8>> {
+    Ok(None)
+}
+
+/// No filter off Linux.
+#[cfg(not(target_os = "linux"))]
+pub(super) fn filter() -> io::Result<()> {
     Ok(())
 }

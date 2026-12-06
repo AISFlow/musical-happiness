@@ -10,9 +10,10 @@
 //! a byte of the PDF, and the parent kills it when the wall clock runs out
 //! ([`Limits`]). It is a boundary of authority as well: before it reads, the child
 //! closes the descriptors it was left, arranges to die with its parent, and shuts
-//! itself out of new processes, files, sockets, the metadata of files and other
-//! processes (Landlock and a filter of system calls; [`Confinement`] says what holds on
-//! a host). Whatever the child does, dies, hangs, writes garbage or writes too
+//! itself out of everything but its memory and its pipes: a filter of system calls lets
+//! through only what reading needs and kills it at any other call, and Landlock stands
+//! behind the filter ([`Extractor::confinement`] says what holds on a host, as a child
+//! reports it). Whatever the child does, dies, hangs, writes garbage or writes too
 //! much, comes back as an [`ExtractError`], never as a panic of the caller; the pages a
 //! child wrote before it died or ran out of time come back, marked by how the reading
 //! ended ([`Truncation::Killed`], [`Truncation::TimedOut`]).
@@ -28,8 +29,9 @@
 //!
 //! # Platforms
 //!
-//! Linux is the target, and every limit and step of confinement holds there (Landlock
-//! from kernel 5.13; the server logs at start what its host leaves open). On Unix other
+//! Linux is the target, and every limit and step of confinement holds there (the filter
+//! on `x86_64` and `aarch64`, and on no other architecture the child reads; Landlock
+//! from kernel 5.13; the server logs at start what holds). On Unix other
 //! than Linux (macOS, the machines of developers, and the BSDs) the child does not set
 //! `RLIMIT_AS`, which macOS does not enforce, so its memory is not limited: it is
 //! bounded only by its CPU time, the wall clock and the bound of its output, and a

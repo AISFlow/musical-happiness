@@ -2,7 +2,9 @@
 //!
 //! A process may lower its own limits and not raise them again past the hard limit
 //! without a privilege the server does not have, so that the reader, whatever a PDF
-//! makes it do, cannot undo them. The parent's wall clock holds whatever happens.
+//! makes it do, cannot undo them. For the same reason the child cannot raise a hard
+//! limit it was left lower than the request asks (a server started under `ulimit`, or a
+//! container's): it holds to that one. The parent's wall clock holds whatever happens.
 
 use std::io;
 
@@ -30,8 +32,10 @@ pub(super) fn hold(limits: &ChildLimits) -> io::Result<()> {
     )?;
     let cpu = u64::from(limits.cpu_seconds.get());
     // At the soft limit the kernel sends SIGXCPU, which ends the process; at the hard
-    // limit a second later, SIGKILL, should anything have caught the first.
-    set(Resource::Cpu, cpu, cpu + 1)?;
+    // limit a second later, SIGKILL, should anything have caught the first. Under a hard
+    // limit left lower, a second before it.
+    let hard = within_what_was_left(Resource::Cpu, cpu + 1);
+    set(Resource::Cpu, cpu.min(hard.saturating_sub(1)).max(1), hard)?;
     set(Resource::Core, 0, 0)?;
     set(Resource::Fsize, 0, 0)?;
     set(Resource::Nofile, OPEN_FILES, OPEN_FILES)?;
@@ -54,12 +58,20 @@ pub(super) fn no_new_processes() -> io::Result<()> {
     set(Resource::Nproc, 0, 0)
 }
 
-/// Sets the soft and the hard limit of a resource.
+/// Sets the soft and the hard limit of a resource, neither above the hard limit this
+/// process was left.
 fn set(resource: Resource, soft: u64, hard: u64) -> io::Result<()> {
+    let hard = within_what_was_left(resource, hard);
     let limit = Rlimit {
-        current: Some(soft),
+        current: Some(soft.min(hard)),
         maximum: Some(hard),
     };
     rustix::process::setrlimit(resource, limit)?;
     Ok(())
+}
+
+/// `wanted`, or the hard limit of `resource` this process was left if that is lower.
+fn within_what_was_left(resource: Resource, wanted: u64) -> u64 {
+    let left = rustix::process::getrlimit(resource).maximum;
+    left.map_or(wanted, |left| wanted.min(left))
 }

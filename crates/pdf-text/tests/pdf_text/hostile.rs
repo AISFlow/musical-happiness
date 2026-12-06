@@ -4,7 +4,9 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{Death, ExtractError, Extraction, Limits, Truncation};
+use fvoci_pdf_text::{
+    ChildCommand, Death, ExtractError, Extraction, Extractor, Limits, Truncation,
+};
 
 use crate::fixtures::{Pdf, deflate_bomb, document, fonts, line, page_dictionary, stream};
 use crate::{extract_within, texts};
@@ -43,7 +45,7 @@ fn bomb_page() -> Vec<u8> {
 /// and 0.8 s more if it is read for its text (measured on the child of the tests, in
 /// the dev and the release profile alike: the reader and its inflater are optimized in
 /// both).
-fn bombs_after(text: &str, bombs: u32) -> Vec<u8> {
+pub(crate) fn bombs_after(text: &str, bombs: u32) -> Vec<u8> {
     let mut pages = vec![line(72, 700, text).into_bytes()];
     pages.extend((0..bombs).map(|_| Vec::new()));
     let mut pdf = document(&pages);
@@ -64,15 +66,16 @@ async fn a_deflate_bomb_in_a_content_stream() {
 }
 
 #[tokio::test]
-async fn deflate_bombs_under_a_short_cpu_time_end_the_child() {
-    // Four bomb pages, read, take some 4 s of CPU: four times the limit. The reader's
-    // first pass over them alone (some 0.85 s) may or may not leave page 1 time to
-    // come back; either way the reading ends for its CPU time.
+async fn a_page_that_ends_the_child_leaves_the_pages_before_it() {
+    // Two bomb pages, read, take some 2 s of CPU: twice the limit. The reader's first
+    // pass over them (some 0.4 s on an idle machine, more on a busy one, where inflating
+    // waits on memory) comes before page 1: page 1 comes back if the pass leaves it
+    // time, and either way the reading ends for its CPU time, never for the clock.
     let short = Limits {
         cpu_seconds: NonZeroU32::new(1).expect("1 s"),
         ..limits()
     };
-    match survive(&short, &bombs_after("before the bombs", 4)).await {
+    match survive(&short, &bombs_after("before the bombs", 2)).await {
         Err(error) => {
             assert!(
                 matches!(error, ExtractError::Killed(Death::CpuTime)),
@@ -81,7 +84,9 @@ async fn deflate_bombs_under_a_short_cpu_time_end_the_child() {
             assert_eq!(error.code(), "killed");
         }
         Ok(extraction) => {
-            assert_eq!(texts(&extraction)[0], (1, "before the bombs"));
+            let pages = texts(&extraction);
+            assert_eq!(pages[0], (1, "before the bombs"));
+            assert!(pages.len() < 3, "{pages:?}");
             assert_eq!(
                 extraction.truncated(),
                 Some(Truncation::Killed(Death::CpuTime))
@@ -91,35 +96,14 @@ async fn deflate_bombs_under_a_short_cpu_time_end_the_child() {
 }
 
 #[tokio::test]
-async fn a_page_that_ends_the_child_leaves_the_pages_before_it() {
-    // The first pass over two bomb pages (some 0.43 s of CPU) comes before page 1;
-    // reading page 2 for its text costs 0.85 s more and the child dies of its CPU time
-    // there (or on page 3, on a faster machine). Page 1, written before, comes back.
-    let short = Limits {
-        cpu_seconds: NonZeroU32::new(1).expect("1 s"),
-        ..limits()
-    };
-    let extraction = survive(&short, &bombs_after("before the bombs", 2))
-        .await
-        .expect("page 1");
-    let pages = texts(&extraction);
-    assert_eq!(pages[0], (1, "before the bombs"));
-    assert!(pages.len() < 3, "{pages:?}");
-    assert_eq!(
-        extraction.truncated(),
-        Some(Truncation::Killed(Death::CpuTime))
-    );
-}
-
-#[tokio::test]
 async fn a_spent_budget_of_text_reads_no_further_page() {
-    // The first page spends the text of the document to its last byte. The reader's
-    // first pass over the two bomb pages after it costs some 0.4 s of CPU; reading
-    // them for their text would cost 1.6 s more, past the limit, and the first page
-    // would go with it. (Without the clock, `reading.rs` holds the same rule.)
+    // The first page spends the text of the document to its last byte; the two bomb
+    // pages after it would cost some 1.6 s of CPU to read for their text, and give two
+    // pages more. The child stops at once instead: the first page alone comes back, with
+    // the budget as its end. (The CPU time is the default's, so that no machine's load
+    // decides; `reading.rs` holds the same rule without bombs.)
     let spent = Limits {
         total_text_bytes: NonZeroU64::new(10).expect("10"),
-        cpu_seconds: NonZeroU32::new(1).expect("1 s"),
         ..limits()
     };
     let extraction = survive(&spent, &bombs_after("first page", 2))
@@ -323,4 +307,48 @@ async fn a_font_that_inflates() {
         .await
         .expect("the Helvetica line");
     assert_eq!(texts(&extraction), [(1, "beside the font")]);
+}
+
+/// The tests' child, started by a shell under the lower limits, soft and hard, that
+/// `ulimit` gives for each of `limits`.
+#[cfg(target_os = "linux")]
+fn under_hard_limits(limits: &[&str]) -> ChildCommand {
+    let script = format!(
+        "ulimit {}; exec \"$0\" pdf-text-child",
+        limits.join("; ulimit ")
+    );
+    ChildCommand {
+        program: "/bin/sh".into(),
+        args: vec!["-c".into(), script.into(), crate::child().program.into()],
+    }
+}
+
+/// What ended a reading, if anything did: before any page, or after some.
+#[cfg(target_os = "linux")]
+fn death(read: &Result<Extraction, ExtractError>) -> Option<Death> {
+    match read {
+        Err(ExtractError::Killed(death)) => Some(*death),
+        Ok(extraction) => match extraction.truncated() {
+            Some(Truncation::Killed(death)) => Some(death),
+            _ => None,
+        },
+        Err(_) => None,
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_child_left_lower_hard_limits_holds_to_those() {
+    // A server started under lower hard limits than a reading asks for (`ulimit`, a
+    // container's): its child may not raise them, and holds to what it was left. 20 s of
+    // CPU time and 800 MiB of address space are less than the defaults.
+    let pdf = document(&[line(72, 700, "under lower limits").into_bytes()]).build();
+    let lower = Extractor::new(under_hard_limits(&["-t 20", "-v 819200"]), limits());
+    let read = lower.extract(pdf).await.expect("read");
+    assert_eq!(texts(&read), [(1, "under lower limits")]);
+    // Under 2 s, a second of CPU time ends it as its own limit would: by `SIGXCPU`, with
+    // `SIGKILL` a second later.
+    let short = Extractor::new(under_hard_limits(&["-t 2"]), limits());
+    let read = short.extract(bombs_after("before the bombs", 3)).await;
+    assert_eq!(death(&read), Some(Death::CpuTime), "{read:?}");
 }

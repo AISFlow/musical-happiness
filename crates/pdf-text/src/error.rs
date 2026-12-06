@@ -83,10 +83,12 @@ pub enum Death {
     Aborted,
     /// The reader panicked (the exit code of a panic, 101).
     Panicked,
+    /// It made a system call its filter does not let through (`SIGSYS`): a reader taken
+    /// over by its PDF, or a call the reader needs that the filter's list misses (a new
+    /// version of the reader or of the C library), which is this crate's to fix.
+    ForbiddenCall,
     /// Another signal ended it: `SIGKILL` from the kernel's out-of-memory killer, from
-    /// the kernel because the thread that started it ended (its death signal follows
-    /// that thread: [`crate::Extractor`] is not to be called from `spawn_blocking`), or
-    /// from somebody else.
+    /// the kernel because the server ended, or from somebody else.
     Signal(i32),
     /// It exited with this code and no answer.
     Exit(i32),
@@ -101,6 +103,7 @@ impl Death {
         match signal {
             libc::SIGXCPU => Self::CpuTime,
             libc::SIGABRT | libc::SIGSEGV | libc::SIGBUS => Self::Aborted,
+            libc::SIGSYS => Self::ForbiddenCall,
             other => Self::Signal(other),
         }
     }
@@ -121,6 +124,7 @@ impl fmt::Display for Death {
             Self::CpuTime => formatter.write_str("it used up its CPU time"),
             Self::Aborted => formatter.write_str("it aborted (out of memory or stack)"),
             Self::Panicked => formatter.write_str("it panicked"),
+            Self::ForbiddenCall => formatter.write_str("it made a system call it may not"),
             Self::Signal(signal) => write!(formatter, "signal {signal}"),
             Self::Exit(code) => write!(formatter, "it exited with {code}"),
         }

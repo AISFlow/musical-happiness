@@ -24,7 +24,7 @@ pub(crate) fn shell(script: &str) -> ChildCommand {
 async fn misbehave(script: &str, limits: &Limits) -> ExtractError {
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
     Extractor::new(shell(script), *limits)
-        .extract(&pdf)
+        .extract(pdf)
         .await
         .expect_err("a child that misbehaves gives no text")
 }
@@ -36,6 +36,7 @@ async fn a_child_that_dies_is_killed_by_its_cause() {
         ("kill -SEGV $$", Death::Aborted),
         ("kill -ABRT $$", Death::Aborted),
         ("kill -XCPU $$", Death::CpuTime),
+        ("kill -SYS $$", Death::ForbiddenCall),
         ("kill -KILL $$", Death::Signal(9)),
         ("exit 3", Death::Exit(3)),
         ("exit 101", Death::Panicked),
@@ -64,7 +65,7 @@ async fn the_pages_a_child_wrote_before_it_died_come_back() {
         format!("{}; kill -XCPU $$", page_one_then("P\\002\\000")),
     ] {
         let extraction = Extractor::new(shell(&script), Limits::default())
-            .extract(&pdf)
+            .extract(pdf.clone())
             .await
             .expect("page 1");
         let pages: Vec<(u32, &str)> = extraction
@@ -98,7 +99,7 @@ async fn the_pages_a_child_wrote_before_the_wall_time_come_back() {
     let script = format!("{}; exec sleep 30", page_one_then(""));
     let started = Instant::now();
     let extraction = Extractor::new(shell(&script), limits)
-        .extract(&pdf)
+        .extract(pdf)
         .await
         .expect("page 1");
     assert!(
@@ -188,7 +189,7 @@ async fn a_child_that_writes_too_much_and_reads_nothing_is_cut_off_at_once() {
     let started = Instant::now();
     let script = "head -c 1000000 /dev/zero; exec sleep 30";
     let error = Extractor::new(shell(script), limits)
-        .extract(&pdf)
+        .extract(pdf)
         .await
         .expect_err("too much");
     assert!(
@@ -207,7 +208,7 @@ async fn a_child_that_cannot_be_started_is_unavailable() {
     let command = ChildCommand::of_executable(PathBuf::from("/nonexistent/fvoci-server"));
     let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
     let error = Extractor::new(command, Limits::default())
-        .extract(&pdf)
+        .extract(pdf)
         .await
         .expect_err("no child");
     assert!(matches!(error, ExtractError::Unavailable(_)), "{error:?}");

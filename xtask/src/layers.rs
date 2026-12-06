@@ -210,12 +210,13 @@ pub(crate) const LAYERS: &[Layer] = &[
         handles: &[],
         // The parent starts the child and speaks to it through pipes under a clock; the
         // child reads its standard input, writes its standard output and sets its own
-        // limits (`libc`). Neither opens a file or a socket. The parent names the
-        // server's own executable, which it starts as the child, and holds how many
-        // children run at once (a semaphore, the host's cores and memory). The child
-        // confines itself by the ids of its process and its parent; what a host leaves
-        // open is found on a thread of its own. The acts the tests' probe tries on files
-        // and sockets are in the tests' executable, not here.
+        // limits (`libc`, `rustix`). Neither opens a file or a socket. The parent names
+        // the server's own executable, which it starts as the child, holds how many
+        // children run at once (a semaphore, the host's cores and memory), and starts
+        // them on a thread of its own, on a runtime of one thread. The child confines
+        // itself by the ids of its process and its parent, Landlock and a filter of
+        // system calls. The acts the tests' probe tries on files and sockets are in the
+        // tests' executable, not here.
         unlayered: Some(&[
             "std::env::args_os",
             "std::env::current_exe",
@@ -227,6 +228,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::num::NonZeroUsize",
             "std::os::unix::process::ExitStatusExt",
             "std::os::unix::process::parent_id",
+            "std::panic::resume_unwind",
             "std::path::Path",
             "std::path::PathBuf",
             "std::process::ExitStatus",
@@ -234,16 +236,34 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::process::Stdio",
             "std::str::Chars",
             "std::str::from_utf8",
+            "std::sync::Arc",
             "std::sync::atomic",
+            "std::sync::mpsc::sync_channel",
             "std::thread::Builder",
             "std::thread::available_parallelism",
             "std::time::Duration",
+            "landlock",
             "libc",
+            "rustix::process::Resource",
+            "rustix::process::Rlimit",
+            "rustix::process::Signal::Kill",
+            "rustix::process::getrlimit",
+            "rustix::process::parent_process_death_signal",
+            "rustix::process::set_parent_process_death_signal",
+            "rustix::process::setrlimit",
+            "rustix::system::sysinfo",
+            "rustix::thread::set_no_new_privs",
+            "seccompiler::apply_filter",
+            "seccompiler::sock_filter",
             "thiserror",
             "tokio::io",
             "tokio::process",
+            "tokio::runtime::Builder",
+            "tokio::runtime::Handle",
+            "tokio::sync::OwnedSemaphorePermit",
             "tokio::sync::Semaphore",
-            "tokio::sync::SemaphorePermit",
+            "tokio::sync::oneshot",
+            "tokio::task::JoinHandle",
             "tokio::try_join",
             "tokio::time::timeout",
             "tracing",

@@ -20,7 +20,7 @@ fn child() -> ChildCommand {
 
 /// The text of `pdf` read by the tests' child within `limits`.
 async fn extract_within(limits: &Limits, pdf: &[u8]) -> Result<Extraction, ExtractError> {
-    Extractor::new(child(), *limits).extract(pdf).await
+    Extractor::new(child(), *limits).extract(pdf.to_vec()).await
 }
 
 /// The text of `pdf` read by the tests' child within the default limits.

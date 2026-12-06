@@ -3,13 +3,15 @@
 //! It is the child's own sequence of steps ([`super::serve`]), the same function, with
 //! one act in place of the reader: something the confined child should no longer be
 //! able to do. Its answer is one page, the act's outcome: `done`, or `refused` and the
-//! number of the error, and the death signal the kernel holds for it then. Unconfined
-//! (the steps that close authority left out, the limits of resources kept), the same act
-//! shows that it can be done.
+//! number of the error, and the death signal the kernel holds for it then; or, confined,
+//! the filter kills it. Unfiltered (every step but the filter), the act shows what the
+//! steps before the filter close; unconfined (the limits of resources alone), that it
+//! can be done.
 //!
 //! The acts are the tests' child's (`tests/bin/child.rs`), which opens files and
-//! sockets as this crate does not. It is started as `pdf-text-probe confined|unconfined
-//! <act>`; the act's argument (a path or an address) comes as the "PDF".
+//! sockets as this crate does not. It is started as `pdf-text-probe
+//! confined|unfiltered|unconfined <act>`; the act's argument (a path or an address)
+//! comes as the "PDF".
 
 use std::io;
 
@@ -32,14 +34,18 @@ pub fn run_if_probe(act: fn(&str, &str) -> io::Result<()>) -> Option<Result<(), 
     }
     let confine = match arguments.next()?.to_str()? {
         "confined" => Confine::Fully,
+        "unfiltered" => Confine::Unfiltered,
         "unconfined" => Confine::ResourcesOnly,
         _ => return None,
     };
     let name = arguments.next()?.into_string().ok()?;
-    Some(serve(confine, |argument, _limits, output| {
-        let acted = act(&name, &String::from_utf8_lossy(&argument));
-        answer(output, &outcome(acted))
-    }))
+    Some(serve(
+        confine,
+        |argument, _limits, _landlock_abi, output| {
+            let acted = act(&name, &String::from_utf8_lossy(&argument));
+            answer(output, &outcome(acted))
+        },
+    ))
 }
 
 /// What the probe answers of an act's outcome.
