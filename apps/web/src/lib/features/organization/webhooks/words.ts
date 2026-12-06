@@ -56,6 +56,8 @@ export function refusalOf(error: unknown): string {
       return m.org_webhooks_refused_limit();
     case 'secret_key_required':
       return m.org_webhooks_refused_secret_key();
+    case 'webhook_redeliveries_pending':
+      return m.org_webhooks_refused_redeliveries();
     default:
   }
   if (error.status === 409) return m.org_webhooks_refused_off();

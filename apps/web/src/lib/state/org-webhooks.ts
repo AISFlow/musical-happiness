@@ -101,12 +101,18 @@ export interface OrgWebhooks {
   create(orgId: string, endpoint: NewWebhookEndpoint): Promise<IssuedWebhookEndpoint>;
   change(orgId: string, endpointId: string, patch: WebhookEndpointPatch): Promise<WebhookEndpoint>;
   remove(orgId: string, endpointId: string): Promise<void>;
-  /** A new secret; the old one signs nothing more. */
+  /** A new secret; for a day the old one signs beside it, then it signs nothing. */
   rotateSecret(orgId: string, endpointId: string): Promise<IssuedWebhookEndpoint>;
-  /** Owes the endpoint a `webhook.test` event. 409 if it is off. */
+  /**
+   * Owes the endpoint a `webhook.test` event: the one still owed, if there is one. 409
+   * if it is off.
+   */
   test(orgId: string, endpointId: string): Promise<void>;
   /** One page (from 0) of its log, the newest first. */
   deliveries(orgId: string, endpointId: string, page: number): Promise<WebhookDelivery[]>;
-  /** Owes the endpoint the event again, with every attempt. 409 if it is off. */
+  /**
+   * Owes the endpoint the event again, with every attempt. 409 if it is off, 429
+   * `webhook_redeliveries_pending` while the organization has 100 owed again.
+   */
   redeliver(orgId: string, endpointId: string, eventId: string): Promise<void>;
 }
