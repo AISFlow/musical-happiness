@@ -122,6 +122,26 @@ fn print_openapi() -> anyhow::Result<()> {
         .context("unable to write the contract")
 }
 
+/// Says once what confines the PDF reader's child on this host, and what the host
+/// leaves open to it (`fvoci_pdf_text::Confinement`). It does not stop the start.
+fn log_pdf_confinement() {
+    match fvoci_pdf_text::Confinement::of_this_host() {
+        Ok(confinement) if !confinement.reads() => tracing::error!(
+            "the PDF reader refuses every PDF: its filter of system calls does not load here"
+        ),
+        Ok(confinement) if confinement.open().is_empty() => tracing::info!(
+            landlock_abi = confinement.landlock_abi(),
+            "the PDF reader's child is confined"
+        ),
+        Ok(confinement) => tracing::warn!(
+            landlock_abi = confinement.landlock_abi(),
+            open = ?confinement.open(),
+            "the PDF reader's child is confined, but this host leaves some of it open"
+        ),
+        Err(error) => tracing::warn!(%error, "what confines the PDF reader's child is unknown"),
+    }
+}
+
 fn init_logging() {
     let filter =
         EnvFilter::try_from_env("FVOCI_LOG_LEVEL").unwrap_or_else(|_| EnvFilter::new("info"));
@@ -161,6 +181,7 @@ async fn serve() -> anyhow::Result<()> {
         return print_openapi();
     }
     init_logging();
+    log_pdf_confinement();
 
     let mut config = Configuration::read(&cli.config).context("unable to read the config file")?;
     if let Some(kind) = cli.database_kind.filter(|kind| !kind.is_empty()) {

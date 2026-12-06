@@ -27,6 +27,11 @@ fn written(write: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> Vec<u8> {
 fn a_request_reads_back_as_written() {
     let request = Request::new(&limits(), 12_345);
     assert_eq!(Request::decode(&request.encode()), Some(request));
+    assert_eq!(
+        request.parent,
+        std::process::id(),
+        "the parent says who it is"
+    );
     let mut zero_pages = request.encode();
     zero_pages[16..20].copy_from_slice(&0_u32.to_le_bytes());
     assert_eq!(

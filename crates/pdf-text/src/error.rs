@@ -83,7 +83,9 @@ pub enum Death {
     Aborted,
     /// The reader panicked (the exit code of a panic, 101).
     Panicked,
-    /// Another signal ended it: `SIGKILL` from the kernel's out-of-memory killer, or
+    /// Another signal ended it: `SIGKILL` from the kernel's out-of-memory killer, from
+    /// the kernel because the thread that started it ended (its death signal follows
+    /// that thread: [`crate::Extractor`] is not to be called from `spawn_blocking`), or
     /// from somebody else.
     Signal(i32),
     /// It exited with this code and no answer.

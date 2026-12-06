@@ -212,7 +212,10 @@ pub(crate) const LAYERS: &[Layer] = &[
         // child reads its standard input, writes its standard output and sets its own
         // limits (`libc`). Neither opens a file or a socket. The parent names the
         // server's own executable, which it starts as the child, and holds how many
-        // children run at once (a semaphore, the host's cores and memory).
+        // children run at once (a semaphore, the host's cores and memory). The child
+        // confines itself by the ids of its process and its parent; what a host leaves
+        // open is found on a thread of its own. The acts the tests' probe tries on files
+        // and sockets are in the tests' executable, not here.
         unlayered: Some(&[
             "std::env::args_os",
             "std::env::current_exe",
@@ -223,13 +226,16 @@ pub(crate) const LAYERS: &[Layer] = &[
             "std::num::NonZeroU64",
             "std::num::NonZeroUsize",
             "std::os::unix::process::ExitStatusExt",
+            "std::os::unix::process::parent_id",
             "std::path::Path",
             "std::path::PathBuf",
             "std::process::ExitStatus",
+            "std::process::id",
             "std::process::Stdio",
             "std::str::Chars",
             "std::str::from_utf8",
             "std::sync::atomic",
+            "std::thread::Builder",
             "std::thread::available_parallelism",
             "std::time::Duration",
             "libc",

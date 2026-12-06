@@ -2,6 +2,8 @@
 //! among them), and children that misbehave on purpose.
 
 mod concurrency;
+#[cfg(target_os = "linux")]
+mod confinement;
 mod fixtures;
 mod hostile;
 mod protocol;

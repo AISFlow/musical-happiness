@@ -8,7 +8,11 @@
 //! the bytes on its standard input and reads its answer from its standard output up
 //! to a bound. The child sets its own limits of address space and CPU time before it reads
 //! a byte of the PDF, and the parent kills it when the wall clock runs out
-//! ([`Limits`]). Whatever the child does, dies, hangs, writes garbage or writes too
+//! ([`Limits`]). It is a boundary of authority as well: before it reads, the child
+//! closes the descriptors it was left, arranges to die with its parent, and shuts
+//! itself out of new processes, files, sockets, the metadata of files and other
+//! processes (Landlock and a filter of system calls; [`Confinement`] says what holds on
+//! a host). Whatever the child does, dies, hangs, writes garbage or writes too
 //! much, comes back as an [`ExtractError`], never as a panic of the caller; the pages a
 //! child wrote before it died or ran out of time come back, marked by how the reading
 //! ended ([`Truncation::Killed`], [`Truncation::TimedOut`]).
@@ -24,17 +28,21 @@
 //!
 //! # Platforms
 //!
-//! Linux is the target, and every limit holds there. macOS (machines of developers)
-//! does not enforce `RLIMIT_AS`, so the child does not set it there and its memory is
-//! not limited: it is bounded only by its CPU time, the wall clock and the bound of its
-//! output, and a deflate bomb can take the machine's memory before either ends it. The
-//! limits of CPU time, files and core dumps, the wall clock and the protocol hold as on
-//! Linux. Elsewhere than Unix the crate does not build.
+//! Linux is the target, and every limit and step of confinement holds there (Landlock
+//! from kernel 5.13; the server logs at start what its host leaves open). On Unix other
+//! than Linux (macOS, the machines of developers, and the BSDs) the child does not set
+//! `RLIMIT_AS`, which macOS does not enforce, so its memory is not limited: it is
+//! bounded only by its CPU time, the wall clock and the bound of its output, and a
+//! deflate bomb can take the machine's memory before either ends it. Nor is it confined
+//! beyond the limits of its resources: those of CPU time, processes, files and core
+//! dumps, the wall clock and the protocol hold as on Linux. Elsewhere than Unix the
+//! crate does not build.
 
 #[cfg(not(unix))]
 compile_error!("fvoci-pdf-text starts its child with the process limits of Unix");
 
 mod child;
+mod confinement;
 mod error;
 mod extractor;
 mod limits;
@@ -43,7 +51,10 @@ mod parent;
 mod text;
 mod wire;
 
+#[cfg(all(feature = "test-util", target_os = "linux"))]
+pub use child::probe::run_if_probe;
 pub use child::{ChildError, run_if_child};
+pub use confinement::Confinement;
 pub use error::{Death, ExtractError, ProtocolError};
 pub use extractor::Extractor;
 pub use limits::Limits;

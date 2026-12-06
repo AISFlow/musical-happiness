@@ -1,8 +1,9 @@
 //! The protocol between the parent and the child, both ends of it.
 //!
-//! The parent writes a [`Request`] of fixed size to the child's standard input, then
-//! the bytes of the PDF, as many as the request says, and closes it. The child answers
-//! on its standard output with [`REPLY_MAGIC`] and then frames, numbers little-endian:
+//! The parent writes a [`Request`] of fixed size to the child's standard input (the
+//! length of the PDF, the limits and the parent's process id), then the bytes of the
+//! PDF, as many as the request says, and closes it. The child answers on its standard
+//! output with [`REPLY_MAGIC`] and then frames, numbers little-endian:
 //!
 //! * `P`, a page: its number (`u32`), the length (`u32`) and that many bytes of its
 //!   text, UTF-8 in NFC. Pages come in order from 1.
@@ -24,13 +25,14 @@ use crate::limits::Limits;
 use crate::page::{LimitReached, PageNumber, PageText, Truncation};
 
 /// What a request begins with.
-const REQUEST_MAGIC: [u8; 8] = *b"FVPDFQ01";
+const REQUEST_MAGIC: [u8; 8] = *b"FVPDFQ02";
 
 /// What an answer begins with.
 const REPLY_MAGIC: [u8; 8] = *b"FVPDFR01";
 
-/// The bytes of a request: the magic, the length of the PDF and five limits.
-pub(crate) const REQUEST_BYTES: usize = 8 + 8 + 4 + 4 + 8 + 8 + 4;
+/// The bytes of a request: the magic, the length of the PDF, five limits and the
+/// parent's process id.
+pub(crate) const REQUEST_BYTES: usize = 8 + 8 + 4 + 4 + 8 + 8 + 4 + 4;
 
 /// The most bytes of the detail of a refusal.
 pub(crate) const DETAIL_BYTES: u16 = 256;
@@ -49,17 +51,21 @@ pub(crate) struct ChildLimits {
     pub(crate) cpu_seconds: NonZeroU32,
 }
 
-/// What the parent asks: how many bytes of PDF follow, and the limits.
+/// What the parent asks: how many bytes of PDF follow, and the limits. It says who
+/// it is: a child whose parent is another process was orphaned before it could arrange
+/// to die with it, and ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Request {
     pub(crate) pdf_bytes: u64,
     pub(crate) limits: ChildLimits,
+    pub(crate) parent: u32,
 }
 
 impl Request {
-    /// The request for a PDF of `pdf_bytes` under `limits`.
+    /// The request of this process for a PDF of `pdf_bytes` under `limits`.
     pub(crate) fn new(limits: &Limits, pdf_bytes: u64) -> Self {
         Self {
+            parent: std::process::id(),
             pdf_bytes,
             limits: ChildLimits {
                 pages: limits.pages,
@@ -81,6 +87,7 @@ impl Request {
         bytes.extend_from_slice(&self.limits.total_text_bytes.get().to_le_bytes());
         bytes.extend_from_slice(&self.limits.address_space_bytes.get().to_le_bytes());
         bytes.extend_from_slice(&self.limits.cpu_seconds.get().to_le_bytes());
+        bytes.extend_from_slice(&self.parent.to_le_bytes());
         bytes
             .try_into()
             .expect("the fields of a request add up to REQUEST_BYTES")
@@ -101,6 +108,7 @@ impl Request {
                 address_space_bytes: NonZeroU64::new(reader.u64()?)?,
                 cpu_seconds: NonZeroU32::new(reader.u32()?)?,
             },
+            parent: reader.u32()?,
         })
     }
 }

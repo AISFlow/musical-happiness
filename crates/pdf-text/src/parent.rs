@@ -76,6 +76,11 @@ pub(crate) async fn read(
     pdf: &[u8],
 ) -> Result<Extraction, ExtractError> {
     let bytes = u64::try_from(pdf.len()).unwrap_or(u64::MAX);
+    // std's spawn (tokio's), with no `pre_exec` hook: one would run in the copy of a
+    // server of many threads, where only calls safe in a signal handler are sound, and
+    // std would give up `posix_spawn` for it. The child confines itself instead, and
+    // the request names this process, so that the child can tell whether its parent
+    // is still the one that started it (`child::confine::die_with_parent`).
     let mut child = Command::new(&command.program)
         .args(&command.args)
         .env_clear()

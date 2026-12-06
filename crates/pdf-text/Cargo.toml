@@ -27,9 +27,14 @@ unicode-normalization.workspace = true
 libc.workspace = true
 rustix.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock.workspace = true
+seccompiler.workspace = true
+
 [features]
-# The child executable of this crate's tests.
-test-util = []
+# The child executable of this crate's tests, and the probe of its confinement (the
+# times of a file, `rustix/fs`).
+test-util = ["rustix/fs"]
 
 [dev-dependencies]
 fvoci-pdf-text = { path = ".", features = ["test-util"] }
