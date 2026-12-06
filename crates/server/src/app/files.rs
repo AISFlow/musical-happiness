@@ -12,8 +12,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use futures_util::StreamExt as _;
 use fvoci_model::{
-    Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, Container, FileKey,
-    FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, new_id,
+    Block, BlockError, BlockFields, BlockPatch, BlockPatchBatch, Body, CleanFilename, Container,
+    FileKey, FileRecord, JsonMap, ListedFile, OLD_ATTACHMENT_FILE_FIELD, Upload, is_portable_path,
+    new_id,
 };
 use tokio::io::AsyncRead;
 use unicode_normalization::UnicodeNormalization as _;
@@ -83,7 +84,7 @@ pub(crate) struct FilePlace {
     pub(crate) path: String,
     /// The name blocks refer to the file by: the secret of the key, with `extension`.
     stored_name: String,
-    /// The name the client gave, without directories.
+    /// The name the client gave ([`CleanFilename`]).
     name: String,
     /// The extension of the stored name, with its dot, or empty.
     extension: String,
@@ -94,7 +95,7 @@ impl FilePlace {
     /// client calls `filename`: a key of a new secret, and the stored name of that secret
     /// with the lower-cased extension of `filename` (`.jpeg` becomes `.jpg`). Nothing of
     /// the client's name ends up in the key.
-    pub(crate) fn new(org_id: &str, container_id: &str, filename: &str) -> Self {
+    pub(crate) fn new(org_id: &str, container_id: &str, filename: &CleanFilename) -> Self {
         let secret = new_secret();
         let key = FileKey {
             org_id,
@@ -106,13 +107,16 @@ impl FilePlace {
 
     /// The place chosen with [`FilePlace::new`] at `path`, for the file the client calls
     /// `filename`.
-    pub(crate) fn at(path: &str, filename: &str) -> Self {
-        let name: String = base_name(filename).nfc().collect();
+    pub(crate) fn at(path: &str, filename: &CleanFilename) -> Self {
+        let name = filename.as_str().to_owned();
         let extension = stored_extension(&name);
         let secret = path.rsplit('/').next().unwrap_or(path);
+        let stored_name = format!("{secret}{extension}");
+        // A stored name is an entry of an export as it is (`app::export`).
+        debug_assert!(is_portable_path(&stored_name), "{stored_name:?}");
         Self {
             path: path.to_owned(),
-            stored_name: format!("{secret}{extension}"),
+            stored_name,
             name,
             extension,
         }
@@ -154,7 +158,9 @@ impl App {
         container_id: &str,
         filename: &str,
     ) -> Result<String, AppError> {
-        self.save_file_by(reader, container_id, filename, "").await
+        let filename = CleanFilename::parse(filename)
+            .map_err(|unfit| AppError::bad_request(format_args!("the name {unfit}")))?;
+        self.save_file_by(reader, container_id, &filename, "").await
     }
 
     /// Stores an uploaded file for a board and returns the name it is stored under,
@@ -179,7 +185,7 @@ impl App {
         &self,
         reader: &mut (dyn AsyncRead + Send + Unpin),
         container_id: &str,
-        filename: &str,
+        filename: &CleanFilename,
         user_id: &str,
     ) -> Result<String, AppError> {
         self.check_org_storage_room(0).await?;
@@ -310,7 +316,7 @@ impl App {
     pub(crate) async fn new_file_place(
         &self,
         container_id: &str,
-        filename: &str,
+        filename: &CleanFilename,
     ) -> Result<FilePlace, AppError> {
         let org_id = self.org_of_container(container_id).await?;
         Ok(FilePlace::new(&org_id, container_id, filename))
@@ -444,13 +450,9 @@ impl App {
         reader: &mut (dyn AsyncRead + Send + Unpin),
         upload: &Upload,
     ) -> Result<String, AppError> {
-        let Upload {
-            container_id,
-            name,
-            user_id,
-            ..
-        } = upload;
-        self.save_file_by(reader, container_id, name, user_id).await
+        let name = super::uploads::upload_name(upload)?;
+        self.save_file_by(reader, &upload.container_id, &name, &upload.user_id)
+            .await
     }
 
     /// Returns the record of the file a board has under a stored name, or `None` if the
@@ -891,12 +893,6 @@ fn rename_body_files(body: Body, new_file_names: &HashMap<String, String>) -> Op
     body.with_files_renamed(|old| new_file_names.get(old).cloned())
 }
 
-/// The last path segment of a client-supplied name, so that a name with directory parts
-/// cannot escape its directory.
-pub(crate) fn base_name(name: &str) -> &str {
-    name.rsplit('/').next().unwrap_or(name)
-}
-
 /// The lower-cased extension of a name, with its leading dot, as kept in the record.
 /// `.jpeg` is stored as `.jpg`.
 pub(crate) fn stored_extension(name: &str) -> String {
@@ -905,8 +901,10 @@ pub(crate) fn stored_extension(name: &str) -> String {
         None => String::new(),
     };
     // What ends up in a stored name and a path is plain: an extension with anything
-    // else in it is dropped from the name. The record keeps the client's name.
-    let plain = extension.len() <= MAX_EXTENSION_LENGTH
+    // else in it is dropped from the name, and so is a dot with nothing after it
+    // (`report.`), which no system keeps at the end of a name. The record keeps the
+    // client's name.
+    let plain = (2..=MAX_EXTENSION_LENGTH).contains(&extension.len())
         && extension
             .bytes()
             .skip(1)

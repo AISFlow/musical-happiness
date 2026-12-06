@@ -365,14 +365,14 @@ async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
     });
 
     let th = Setup::local_mode()
-        .configure(|cfg| {
-            cfg.block_change_webhooks = WEBHOOK_URL.get().into_iter().cloned().collect();
-        })
+        .configure(crate::webhook_sink::with_webhooks)
         .start()
         .await
         .init_basic()
         .await;
     let org_id = org_of(&th).await;
+    let hook_url = WEBHOOK_URL.get().expect("the sink's address");
+    crate::webhook_sink::hear_everything(&th, hook_url).await;
     let board: Container = th
         .client
         .create_board(&new_board(
@@ -386,7 +386,7 @@ async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
     give(&th, &board.id, &user2_id, "editor").await;
     let card_id = create_card(&th.client, TEST_WORKSPACE_ID, &board.id, "Tracked Card").await;
 
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    crate::webhook_sink::deliver(&th).await;
     let hooks_before = webhook_hits.load(Ordering::SeqCst);
 
     let mut ws = th.client2.connect_websocket().await;
@@ -410,7 +410,7 @@ async fn time_entries_do_not_leak_via_export_search_audit_webhooks_or_ws() {
         ws_event.is_err(),
         "time operations must emit zero WS broadcasts: {ws_event:?}"
     );
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    crate::webhook_sink::deliver(&th).await;
     assert_eq!(
         webhook_hits.load(Ordering::SeqCst),
         hooks_before,

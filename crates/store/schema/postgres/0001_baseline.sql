@@ -1532,7 +1532,7 @@ CREATE TABLE notification_outbox (
     CONSTRAINT notification_outbox_pkey PRIMARY KEY (org_id, recipient_id, kind, source_id),
     CONSTRAINT notification_outbox_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container'))
+        'due_today', 'added_to_container', 'webhook_disabled'))
 ) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
 CREATE INDEX notification_outbox_block_idx ON notification_outbox (block_id);
 CREATE INDEX notification_outbox_container_idx ON notification_outbox (container_id);
@@ -1567,7 +1567,7 @@ CREATE TABLE notifications (
     CONSTRAINT notifications_pkey PRIMARY KEY (org_id, id),
     CONSTRAINT notifications_kind_check CHECK (kind IN (
         'mention', 'assignment', 'comment', 'review_due', 'meeting_upcoming', 'due_soon',
-        'due_today', 'added_to_container', 'form_quota_reached'))
+        'due_today', 'added_to_container', 'form_quota_reached', 'webhook_disabled'))
 );
 CREATE INDEX notifications_block_idx ON notifications (block_id);
 CREATE INDEX notifications_container_idx ON notifications (container_id);
@@ -1941,6 +1941,185 @@ CREATE INDEX mail_outbox_org_id_idx ON mail_outbox (org_id) WHERE org_id IS NOT 
 CREATE TRIGGER mail_outbox_outcome_is_kept
     BEFORE UPDATE ON mail_outbox
     FOR EACH ROW EXECUTE FUNCTION mail_outbox_outcome_is_kept();
+
+-- The webhooks of an organization people work in together: the endpoints its
+-- administrators register (`webhook_endpoints`), and what each is to be posted
+-- (`webhook_deliveries`), noted in the transaction of the write it tells of and posted
+-- afterwards by the server that holds the lock. A delivery names what happened by
+-- identifiers alone. The secret an endpoint signs with is sealed with the server's key;
+-- the one it replaced (`previous_secret_sealed`) signs beside it for a while after.
+CREATE FUNCTION webhook_endpoints_of_shared_organizations() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM organizations AS o
+                   WHERE o.id = NEW.org_id AND o.kind = 'shared' AND o.is_system = false) THEN
+        RAISE EXCEPTION 'a webhook endpoint is of an organization people work in together'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION webhook_endpoints_of_shared_organizations() FROM PUBLIC;
+
+CREATE TABLE webhook_endpoints (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid,
+    url text NOT NULL,
+    description text NOT NULL DEFAULT '',
+    events jsonb NOT NULL,
+    secret_sealed text NOT NULL,
+    previous_secret_sealed text,
+    enabled boolean NOT NULL DEFAULT true,
+    disabled_reason text,
+    disabled_at timestamptz,
+    failures bigint NOT NULL DEFAULT 0,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    secret_rotated_at timestamptz NOT NULL,
+    -- When the drain last claimed a row of it: the organization whose endpoints were
+    -- served the longest ago has its turn first. NULL before the first.
+    served_at timestamptz,
+    CONSTRAINT webhook_endpoints_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT webhook_endpoints_url_check CHECK (char_length(url) BETWEEN 1 AND 2048),
+    CONSTRAINT webhook_endpoints_description_check CHECK (char_length(description) <= 500),
+    CONSTRAINT webhook_endpoints_events_check CHECK (
+        jsonb_typeof(events) = 'array' AND jsonb_array_length(events) > 0
+        AND events <@ '["card.created", "card.updated", "card.deleted", "comment.added",
+                        "form.submitted", "member.joined", "member.left"]'::jsonb),
+    CONSTRAINT webhook_endpoints_disabled_check CHECK (
+        (enabled AND disabled_reason IS NULL AND disabled_at IS NULL)
+        OR (NOT enabled AND disabled_reason IN ('manual', 'failing')
+            AND disabled_at IS NOT NULL)),
+    CONSTRAINT webhook_endpoints_failures_check CHECK (failures >= 0),
+    CONSTRAINT webhook_endpoints_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT webhook_endpoints_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT webhook_endpoints_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX webhook_endpoints_workspace_idx ON webhook_endpoints (org_id, workspace_id)
+    WHERE workspace_id IS NOT NULL;
+-- The secrets that rotations replaced, forgotten a day after.
+CREATE INDEX webhook_endpoints_rotated_idx ON webhook_endpoints (secret_rotated_at)
+    WHERE previous_secret_sealed IS NOT NULL;
+CREATE INDEX webhook_endpoints_created_by_idx ON webhook_endpoints (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE TRIGGER webhook_endpoints_of_shared_organizations
+    BEFORE INSERT OR UPDATE OF org_id ON webhook_endpoints
+    FOR EACH ROW EXECUTE FUNCTION webhook_endpoints_of_shared_organizations();
+ALTER TABLE webhook_endpoints ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_endpoints FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON webhook_endpoints USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- One row an endpoint and an event: the event's identifier is the same in every row of
+-- it, and in every attempt (`fvoci-event-id`). What happened is named by the columns of
+-- its type alone; `actor_id` only where the doer is a member of the organization.
+-- `claim` counts the claims of the row and the times it was asked for again: an attempt
+-- is settled only under the claim it was made under, and a row asked for again has more
+-- claims than attempts. `leased_until` is how long the post of a claimed row may take:
+-- set while it is under way. `settled_at` is when it was delivered or failed for good,
+-- from which the retention counts. A row still to be posted to an endpoint that is off
+-- is due at no time (`due_at` NULL), out of the drain's index, until the endpoint is on.
+CREATE TABLE webhook_deliveries (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    endpoint_id uuid NOT NULL,
+    event_id uuid NOT NULL,
+    event_type text NOT NULL,
+    workspace_id uuid,
+    board_id uuid,
+    card_id uuid,
+    comment_id uuid,
+    form_id uuid,
+    member_id uuid,
+    member_role text,
+    actor_id uuid,
+    created_at timestamptz NOT NULL,
+    state text NOT NULL DEFAULT 'pending',
+    attempts bigint NOT NULL DEFAULT 0,
+    claim bigint NOT NULL DEFAULT 0,
+    due_at timestamptz,
+    leased_until timestamptz,
+    last_attempt_at timestamptz,
+    last_status bigint,
+    last_latency_ms bigint,
+    last_error text,
+    delivered_at timestamptz,
+    settled_at timestamptz,
+    CONSTRAINT webhook_deliveries_pkey PRIMARY KEY (org_id, endpoint_id, event_id),
+    CONSTRAINT webhook_deliveries_state_check
+        CHECK (state IN ('pending', 'delivered', 'failed')),
+    CONSTRAINT webhook_deliveries_delivered_check
+        CHECK ((state = 'delivered') = (delivered_at IS NOT NULL)),
+    CONSTRAINT webhook_deliveries_settled_check
+        CHECK ((state = 'pending') = (settled_at IS NULL)),
+    CONSTRAINT webhook_deliveries_lease_check CHECK (leased_until IS NULL OR state = 'pending'),
+    CONSTRAINT webhook_deliveries_attempts_check CHECK (attempts >= 0),
+    CONSTRAINT webhook_deliveries_claim_check CHECK (claim >= 0),
+    CONSTRAINT webhook_deliveries_status_check
+        CHECK (last_status IS NULL OR last_status BETWEEN 100 AND 999),
+    CONSTRAINT webhook_deliveries_latency_check
+        CHECK (last_latency_ms IS NULL OR last_latency_ms >= 0),
+    CONSTRAINT webhook_deliveries_error_check CHECK (last_error IS NULL OR last_error IN (
+        'timeout', 'unreachable', 'refused_address', 'status', 'redirect',
+        'secret_unreadable')),
+    CONSTRAINT webhook_deliveries_member_role_check
+        CHECK (member_role IS NULL OR member_role IN ('admin', 'member')),
+    CONSTRAINT webhook_deliveries_subject_check CHECK (CASE event_type
+        WHEN 'card.created' THEN board_id IS NOT NULL AND card_id IS NOT NULL
+        WHEN 'card.updated' THEN board_id IS NOT NULL AND card_id IS NOT NULL
+        WHEN 'card.deleted' THEN board_id IS NOT NULL AND card_id IS NOT NULL
+        WHEN 'comment.added' THEN board_id IS NOT NULL AND card_id IS NOT NULL
+            AND comment_id IS NOT NULL
+        WHEN 'form.submitted' THEN board_id IS NOT NULL AND card_id IS NOT NULL
+            AND form_id IS NOT NULL
+        WHEN 'member.joined' THEN member_id IS NOT NULL AND member_role IS NOT NULL
+        WHEN 'member.left' THEN member_id IS NOT NULL
+        WHEN 'webhook.test' THEN true
+        ELSE false END),
+    CONSTRAINT webhook_deliveries_endpoint_fkey FOREIGN KEY (org_id, endpoint_id)
+        REFERENCES webhook_endpoints (org_id, id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+-- What is due, an endpoint's together: the claim goes from endpoint to endpoint.
+CREATE INDEX webhook_deliveries_due_idx
+    ON webhook_deliveries (org_id, endpoint_id, due_at, event_id)
+    WHERE state = 'pending' AND due_at IS NOT NULL;
+-- The posts under way, a few in the whole server: how many more a claim may take.
+CREATE INDEX webhook_deliveries_leased_idx
+    ON webhook_deliveries (leased_until, org_id, endpoint_id)
+    WHERE leased_until IS NOT NULL;
+-- The rows asked for again and not yet settled, an organization's together: those
+-- parked under an endpoint that is off wait for no post, and are not among them.
+CREATE INDEX webhook_deliveries_redelivered_idx ON webhook_deliveries (org_id)
+    WHERE state = 'pending' AND claim > attempts AND due_at IS NOT NULL;
+-- An endpoint's log, the newest first.
+CREATE INDEX webhook_deliveries_log_idx
+    ON webhook_deliveries (org_id, endpoint_id, created_at DESC, event_id DESC);
+-- What the retention takes away: rows that are settled, the longest settled first.
+CREATE INDEX webhook_deliveries_settled_idx ON webhook_deliveries (settled_at)
+    WHERE settled_at IS NOT NULL;
+-- A card changed again before its change was first tried is told of once.
+CREATE UNIQUE INDEX webhook_deliveries_unsent_change_key
+    ON webhook_deliveries (org_id, endpoint_id, card_id)
+    WHERE event_type = 'card.updated' AND state = 'pending' AND last_attempt_at IS NULL;
+-- An endpoint has one test at most still to be posted.
+CREATE UNIQUE INDEX webhook_deliveries_pending_test_key
+    ON webhook_deliveries (org_id, endpoint_id)
+    WHERE event_type = 'webhook.test' AND state = 'pending';
+CREATE INDEX webhook_deliveries_actor_idx ON webhook_deliveries (actor_id)
+    WHERE actor_id IS NOT NULL;
+CREATE INDEX webhook_deliveries_member_idx ON webhook_deliveries (member_id)
+    WHERE member_id IS NOT NULL;
+ALTER TABLE webhook_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE webhook_deliveries FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON webhook_deliveries USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 CREATE TABLE sessions (
     id uuid NOT NULL,

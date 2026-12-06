@@ -1,13 +1,12 @@
 use std::io::{self, Cursor, Read};
 
-use fvoci_model::{Block, Container};
+use fvoci_model::{Block, Container, MAX_FILENAME_BYTES};
 
 use super::archive::{
     CENTRAL_HEADER, SCAN_CHUNK_BYTES, clean_dir, count_central_headers, split_entry_name,
 };
 use super::native_stream::read_bounded_line;
 use super::*;
-use crate::app::MAX_UPLOAD_NAME_CHARS;
 use crate::error::{ErrorKind, Reason};
 
 /// The central headers are counted wherever they are, a chunk's end included, and
@@ -158,13 +157,13 @@ fn split_entry_name_takes_the_base_name() {
 /// its entry.
 #[test]
 fn the_names_of_files_are_taken_as_an_upload_names_them() {
-    let longest = format!("{}.pdf", "x".repeat(MAX_UPLOAD_NAME_CHARS - 4));
+    let longest = format!("{}.pdf", "x".repeat(MAX_FILENAME_BYTES - 4));
     let board = serde_json::json!({"id": "b1", "fileNames": {
         "7a.pdf": "회의록.pdf",
         "7b.pdf": "renamed.exe",
         "7c": "  ",
         "7d.pdf": "nul\u{0}.pdf",
-        "7e.pdf": format!("{}.pdf", "x".repeat(MAX_UPLOAD_NAME_CHARS)),
+        "7e.pdf": format!("{}.pdf", "x".repeat(MAX_FILENAME_BYTES)),
         "7f.pdf": 3,
         "7g.pdf": longest,
         "7h.jpg": "Photo.JPEG",
@@ -175,15 +174,20 @@ fn the_names_of_files_are_taken_as_an_upload_names_them() {
         "7m": "dir/.",
     }});
     let names = file_names_of(&board);
-    let taken = |entry: &str, name: &str| (entry.to_owned(), name.to_owned());
+    let taken = |entry: &str, name: &str| {
+        let name = CleanFilename::parse(name).expect("a name");
+        (entry.to_owned(), name)
+    };
     assert_eq!(
         names,
         FileNames::from([
             taken("7a.pdf", "회의록.pdf"),
+            // Cut before its extension, as an upload's is.
+            taken("7e.pdf", &longest),
             taken("7g.pdf", &longest),
             taken("7h.jpg", "Photo.JPEG"),
-            // Whose record keeps the part after the last `/` alone (`FilePlace::new`).
-            taken("7i.pdf", "../../minutes.pdf"),
+            // The part after the last `/` alone.
+            taken("7i.pdf", "minutes.pdf"),
         ]),
         "only the names that fit"
     );
@@ -200,13 +204,10 @@ fn the_names_of_files_are_taken_as_an_upload_names_them() {
             ..ArchiveFiles::default()
         },
     )]);
-    assert_eq!(name_in(&by_dir, "b1", "7a.pdf"), "회의록.pdf");
-    assert_eq!(name_in(&by_dir, "b1", "7b.pdf"), "7b.pdf", "left out");
-    assert_eq!(
-        name_in(&by_dir, "b2", "7a.pdf"),
-        "7a.pdf",
-        "another board's"
-    );
+    let name = |dir: &str, entry: &str| name_in(&by_dir, dir, entry).expect("a name").into_string();
+    assert_eq!(name("b1", "7a.pdf"), "회의록.pdf");
+    assert_eq!(name("b1", "7b.pdf"), "7b.pdf", "left out");
+    assert_eq!(name("b2", "7a.pdf"), "7a.pdf", "another board's");
 }
 
 #[test]

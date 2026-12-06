@@ -353,14 +353,16 @@ async fn queue_notices(
     sql.push(
         ") AS v (id, user_id) JOIN users AS u ON u.id = v.user_id \
          ON CONFLICT (user_id, notice_year) WHERE outcome IS NULL AND notice_year IS NOT NULL \
-         DO NOTHING RETURNING user_id",
+         DO NOTHING RETURNING id, user_id",
     );
-    let mut queued = scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(|row| row.id(0))
-        .collect::<Result<Vec<String>, StoreError>>()?;
+    let rows = scope.fetch_all(sql).await?;
+    let mut queued = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let mail_id = row.id(0)?;
+        let user_id = row.id(1)?;
+        crate::mail_outbox::log_queued(&mail_id, kind);
+        queued.push(user_id);
+    }
     queued.sort_unstable();
     Ok(queued)
 }

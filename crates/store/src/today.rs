@@ -17,13 +17,17 @@ use crate::error::StoreError;
 use crate::mail_outbox::{self, NewMail};
 use crate::notification_outbox::keep_newest;
 
-/// The titles a reminder's message names, as they are when it is written.
+/// The titles and live recipient settings a reminder's message uses when it is written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DueReminderTitles {
     /// The card's.
     pub card: String,
     /// Its board's.
     pub board: String,
+    /// Recipient's current time-zone setting (`"auto"` or an IANA zone name).
+    pub user_time_zone: String,
+    /// Recipient's current language setting (`"auto"` or a BCP 47 tag).
+    pub user_language: String,
 }
 
 /// Candidate incomplete assigned card inspected by background `D-1` / due-day reminder sweeps.
@@ -498,6 +502,32 @@ impl Store {
             .await
     }
 
+    /// Whether `(org_id, user_id, block_id, due_date, kind)` is already recorded in
+    /// `due_reminder_sent`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn is_due_reminder_sent(
+        &self,
+        org_id: &str,
+        user_id: &str,
+        block_id: &str,
+        due_date: &str,
+        kind: DueReminderKind,
+    ) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT 1 FROM due_reminder_sent WHERE org_id = ");
+            sql.bind(Id(org_id))
+                .push_bind(" AND user_id = ", Id(user_id))
+                .push_bind(" AND block_id = ", Id(block_id))
+                .push_bind(" AND due_date = ", due_date)
+                .push_bind(" AND kind = ", kind.as_str());
+            scope.exists(sql).await
+        })
+        .await
+    }
+
     /// Claims one deduplication slot in `due_reminder_sent` for an arbitrary entity
     /// (`block_id`, such as a card or future Trip lodging item). Returns `true` if this
     /// call recorded the first delivery for `(org_id, user_id, block_id, due_date, kind)`.
@@ -608,7 +638,8 @@ async fn card_still_eligible(
 ) -> Result<Option<DueReminderTitles>, StoreError> {
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
-        "SELECT b.title, c.title FROM blocks AS b \
+        "SELECT b.title, c.title, COALESCE(us.time_zone, 'auto'), \
+         COALESCE(us.language, 'auto') FROM blocks AS b \
          JOIN card_assignees AS ca \
            ON ca.card_id = b.id AND ca.container_id = b.container_id \
          JOIN containers AS c ON c.id = b.container_id \
@@ -658,6 +689,8 @@ async fn card_still_eligible(
         Some(row) => Ok(Some(DueReminderTitles {
             card: row.text(0)?,
             board: row.text(1)?,
+            user_time_zone: row.text(2)?,
+            user_language: row.text(3)?,
         })),
         None => Ok(None),
     }

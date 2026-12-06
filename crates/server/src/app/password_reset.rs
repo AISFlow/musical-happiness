@@ -6,7 +6,7 @@ use std::time::Instant;
 use tracing::Instrument as _;
 
 use fvoci_model::{MailKind, new_id};
-use fvoci_store::{ClaimedMail, NewMail};
+use fvoci_store::{ClaimedMail, MailRenewal, NewMail, ServerFence};
 use serde::{Deserialize, Serialize};
 
 use super::language::Language;
@@ -50,40 +50,25 @@ impl App {
             copy.subject_user_id = Some(user.id.as_str());
             copy
         });
-        let link = self
-            .reset_link_for(&user.id, Asked::ByOperator(bound_audit.as_ref()))
-            .await?;
-        Ok(link.into_string())
-    }
-
-    async fn reset_link_for(
-        &self,
-        user_id: &str,
-        asked: Asked<'_>,
-    ) -> Result<SecretLink, AppError> {
         let token = new_secret();
-        let (digest, now) = (token_digest(&token), now_millis());
-        let store = self.store();
-        let stored = match asked {
-            Asked::ByOperator(operator_audit) => {
-                store
-                    .create_password_reset_by_operator(user_id, &digest, now, operator_audit)
-                    .await?
-            }
-            Asked::ByMail { to, mail } => {
-                store
-                    .create_mailed_password_reset(user_id, to, &digest, now, mail)
-                    .await?
-            }
-        };
+        let stored = self
+            .store()
+            .create_password_reset_by_operator(
+                &user.id,
+                &token_digest(&token),
+                now_millis(),
+                bound_audit.as_ref(),
+            )
+            .await?;
         if !stored {
             return Err(AppError::not_found("account with a password"));
         }
-        Ok(SecretLink::new(
+        let link = SecretLink::new(
             self.settings().server_url(),
             SecretPage::ResetPassword,
             &token,
-        ))
+        );
+        Ok(link.into_string())
     }
 
     /// Admits recovery identically for existing and absent accounts and returns unstarted work.
@@ -185,13 +170,15 @@ impl App {
         Ok(())
     }
 
-    /// Writes the reset message `mail` as its attempt comes: with a new link, made only
-    /// while the address it goes to is still the account's (a change of it confirmed
-    /// while the message waited withdraws it) and the message was not withdrawn (as a
-    /// password set meanwhile does), which ends the link of an attempt before.
+    /// Writes the reset message `mail` as its attempt comes: with a fresh single-use link,
+    /// made only while the address it goes to is still the account's (a change of it
+    /// confirmed while the message waited withdraws it) and the message was not withdrawn
+    /// (as a password set meanwhile does). Earlier reset links for the account remain
+    /// valid until any one is used (which ends them all) or expires.
     pub(super) async fn write_password_reset(
         &self,
         mail: &ClaimedMail,
+        fence: &ServerFence,
     ) -> Result<Written, AppError> {
         let Ok(fields) = Mailer::fields::<InLanguage>(&mail.payload) else {
             return Ok(Written::Unreadable);
@@ -199,20 +186,35 @@ impl App {
         let Some(user_id) = mail.user_id.as_deref() else {
             return Ok(Written::Withdrawn);
         };
-        let asked = Asked::ByMail {
-            to: &mail.recipient,
-            mail: &mail.id,
-        };
-        match self.reset_link_for(user_id, asked).await {
-            Ok(link) => Ok(Written::Letter(
-                Letter {
-                    to: mail.recipient.clone(),
-                    content: Content::reset(&link, fields.language()),
-                },
-                None,
-            )),
-            Err(error) if error.is_not_found() => Ok(Written::Withdrawn),
-            Err(error) => Err(error),
+        let token = new_secret();
+        match self
+            .store()
+            .create_mailed_password_reset(
+                fence,
+                mail,
+                user_id,
+                &mail.recipient,
+                &token_digest(&token),
+                now_millis(),
+            )
+            .await?
+        {
+            MailRenewal::Renewed(()) => {
+                let link = SecretLink::new(
+                    self.settings().server_url(),
+                    SecretPage::ResetPassword,
+                    &token,
+                );
+                Ok(Written::Letter(
+                    Letter {
+                        to: mail.recipient.clone(),
+                        content: Content::reset(&link, fields.language()),
+                    },
+                    None,
+                ))
+            }
+            MailRenewal::Withdrawn => Ok(Written::Withdrawn),
+            MailRenewal::NotHeld => Ok(Written::NotHeld),
         }
     }
 
@@ -259,19 +261,6 @@ impl App {
         }
         Ok(())
     }
-}
-
-/// Who asked for a reset link: the server's operator, whose act each organization of
-/// the user records, or the person by mail, which is no one's act on them.
-#[derive(Debug, Clone, Copy)]
-enum Asked<'a> {
-    ByOperator(Option<&'a fvoci_store::NewOperatorAudit<'a>>),
-    /// To the address `to`, which was the account's when the mail was asked for, by
-    /// the message `mail`, which a password set meanwhile withdrew.
-    ByMail {
-        to: &'a str,
-        mail: &'a str,
-    },
 }
 
 /// The payload of a message whose language is all it is written of beyond its account.

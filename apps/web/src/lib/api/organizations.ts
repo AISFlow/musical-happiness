@@ -20,10 +20,12 @@ import type { OrgApiTokens } from '../state/api-tokens.ts';
 import type { OrgAi } from '../state/assistant.ts';
 import type { OrgUsage } from '../state/plan-types.ts';
 import type { OrgGeo } from '../state/trip-types.ts';
+import type { OrgWebhooks } from '../state/org-webhooks.ts';
 
 import { ServerOrgAi } from './ai.ts';
 import { ServerOrgApiTokens } from './api-tokens.ts';
 import { ServerOrgGeo } from './org-geo.ts';
+import { ServerOrgWebhooks } from './org-webhooks.ts';
 import { personNameOf, workspaceOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { safeOidcAuthorizationUrl, type OidcProvider, type OidcSettings } from '../state/oidc.ts';
@@ -37,12 +39,14 @@ export class ServerOrganizations implements Organizations {
   readonly apiTokens: OrgApiTokens;
   readonly ai: OrgAi;
   readonly geo: OrgGeo;
+  readonly webhooks: OrgWebhooks;
 
   constructor(http: Http) {
     this.#http = http;
     this.apiTokens = new ServerOrgApiTokens(http);
     this.ai = new ServerOrgAi(http);
     this.geo = new ServerOrgGeo(http);
+    this.webhooks = new ServerOrgWebhooks(http);
   }
 
   async administered(workspaces: readonly WorkspaceInfo[]): Promise<string | undefined> {

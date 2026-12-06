@@ -702,3 +702,97 @@ async fn a_reminder_the_plan_holds_gives_the_hour_back() {
     th.teardown().await;
     smtp.stop().await;
 }
+
+/// When a recipient changes their time zone while a queued due reminder waits, so the
+/// card is no longer due tomorrow/today in their current time zone, the reminder is
+/// withdrawn instead of sent stale.
+#[tokio::test]
+async fn queued_due_reminder_is_withdrawn_if_recipient_time_zone_moves_past_window() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let th = Setup::native()
+        .smtp(smtp.settings())
+        .configure(|config| config.smtp.mail_drain_concurrency = 3)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let me = th.client.me().await;
+    // At 2026-08-14T16:00Z, Asia/Seoul (UTC+9) is 2026-08-15 01:00 (D-0 for 2026-08-15),
+    // while Pacific/Honolulu (UTC-10) is 2026-08-14 06:00 (D-1, not D-0).
+    th.client
+        .patch(
+            "/users/me/settings",
+            &json!({"timeZone": "Asia/Seoul", "language": "en"}),
+        )
+        .await
+        .check_ok();
+    let board_id = create_reminder_board(&th.client, ROOT_WS, "open", "TZ Board").await;
+    create_assigned_card(
+        &th.client,
+        ROOT_WS,
+        &board_id,
+        "Shifted Card",
+        &me.id,
+        "2026-08-15",
+        "todo",
+    )
+    .await;
+    // Occupy both non-recovery drain permits (`mail_drain_concurrency - 1 = 2`) with held
+    // invitations so the due reminder waits unclaimed while the recipient changes TZ.
+    let inv_path = format!("{ROOT_WS}/invitations");
+    let link: fvoci_model::Invitation = th
+        .client
+        .post(&inv_path, &json!({"role": "member"}))
+        .await
+        .created_json();
+    smtp.hold("@held.test");
+    th.client
+        .post(
+            &format!("{inv_path}/mail"),
+            &json!({
+                "token": link.token.expect("token"),
+                "recipients": ["h1@held.test", "h2@held.test"],
+            }),
+        )
+        .await
+        .check_no_content();
+    smtp.attempted(2).await;
+
+    let seoul_due_day: i64 = 1_786_723_200_000; // 2026-08-14T16:00:00Z
+    assert_eq!(
+        th.app
+            .notify_due_reminders(seoul_due_day)
+            .await
+            .expect("sweep"),
+        1
+    );
+    th.client
+        .patch(
+            "/users/me/settings",
+            &json!({"timeZone": "Pacific/Honolulu"}),
+        )
+        .await
+        .check_ok();
+    smtp.release();
+    assert!(th.app.finish_background(Duration::from_secs(10)).await);
+    let rows = th
+        .app
+        .store()
+        .texts_unchecked(
+            "SELECT concat_ws(' ', kind, coalesce(outcome, 'waits')) \
+             FROM mail_outbox WHERE kind = 'due_reminder'",
+        )
+        .await
+        .expect("outbox");
+    assert_eq!(rows, ["due_reminder withdrawn"]);
+    assert!(
+        !smtp
+            .messages()
+            .await
+            .iter()
+            .any(|m| m.recipient == "user1@sample.com"),
+        "stale reminder must not be sent"
+    );
+    th.teardown().await;
+    smtp.stop().await;
+}

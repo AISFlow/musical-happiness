@@ -9,9 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use fvoci_model::{
-    Block, BlockType, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks,
-    CourseScheduleUpdate, FileRecord, TEMPLATE_SCHEDULE_PROPERTY, WorkspaceRole,
-    renew_containers_and_blocks_ids,
+    Block, BlockType, CleanFilename, Container, ContainerKind, ContainerVisibility,
+    ContainersAndBlocks, CourseScheduleUpdate, FileRecord, TEMPLATE_SCHEDULE_PROPERTY,
+    WorkspaceRole, renew_containers_and_blocks_ids,
 };
 use fvoci_store::{CopyChanges, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, Tenant};
 use serde::Deserialize;
@@ -193,7 +193,7 @@ struct TemplateAsset {
     /// Its name in `assets/templates/files/`, which is what the bodies name it by.
     asset: String,
     /// The name it is shown under.
-    name: String,
+    name: CleanFilename,
 }
 
 /// The built-in templates as boards and blocks with new identifiers, ready to be

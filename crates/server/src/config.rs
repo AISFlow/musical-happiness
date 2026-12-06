@@ -47,6 +47,7 @@ mod settings;
 pub mod smtp;
 mod trusted_proxies;
 mod upload_limits;
+pub mod webhooks;
 pub mod wiki;
 
 pub use client_log::ClientLog;
@@ -170,8 +171,6 @@ pub struct Configuration {
     /// The bearer token a scrape of the metrics must send; empty for none. Never
     /// written by `Debug` ([`Configuration::metrics_scrape_token`]).
     pub metrics_token: String,
-    /// URLs that receive a POST with every changed block.
-    pub block_change_webhooks: Vec<String>,
     /// Further origins whose pages may send requests that change something and open
     /// websocket connections, next to the origin of `server_url`. For development,
     /// where the web app is served by a tool of its own on another port.
@@ -343,6 +342,9 @@ pub struct Configuration {
     /// The keys `google_maps_*`, `google_*_api_url`, and `geo_*` (Trip geo proxy).
     #[serde(flatten)]
     pub geo: geo::GeoSettings,
+    /// The keys `webhook_*`: the delivery of the organizations' webhooks.
+    #[serde(flatten)]
+    pub webhooks: webhooks::WebhookSettings,
     /// Whether to skip importing the built-in templates at startup. Not a configuration
     /// file key; the test harness sets it so a server that does not need templates
     /// starts quickly.
@@ -359,11 +361,6 @@ pub struct Configuration {
     /// set `upkeep_by_hand` of the search.
     #[serde(skip)]
     pub notifications_by_hand: bool,
-    /// Whether `block_change_webhooks` may reach loopback/private addresses over plain
-    /// HTTP. Not a configuration file key: integration tests set it for local mock
-    /// webhook receivers.
-    #[serde(skip)]
-    pub webhook_allow_private_addresses: bool,
     /// The keys of the file that no setting reads. Last: it takes what the others,
     /// the flattened ones among them, leave.
     #[serde(flatten)]
@@ -448,6 +445,7 @@ impl Configuration {
             .chain(legal::ENV_KEYS)
             .chain(ai::ENV_KEYS)
             .chain(geo::ENV_KEYS)
+            .chain(webhooks::ENV_KEYS)
         {
             let name = env_name(key);
             if let Some(text) = env(&name)

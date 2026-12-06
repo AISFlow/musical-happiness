@@ -703,6 +703,7 @@ async fn invitation(case: &mut Case, server: &TestServer, smtp: &FakeSmtp) {
     assert_eq!(accepted.status.as_u16(), 202, "{}", accepted.text());
     case.record("acceptInvitation", &accepted);
     let invited = format!("{}-invited@example.test", case.label);
+    let _first = mail_to(case, smtp, &invited, "/verify-email#").await;
     let resent = server
         .anonymous()
         .post("/email-verification/request", &json!({"email": invited}))

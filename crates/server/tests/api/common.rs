@@ -16,6 +16,7 @@ use fvoci_server::app::App;
 use fvoci_server::collab::worker::WorkerCommand;
 use fvoci_server::config::Configuration;
 use fvoci_server::config::collab::CollabSettings;
+use fvoci_server::config::webhooks::WebhookSettings;
 use fvoci_server::realtime::Hub;
 use fvoci_server::{Server, TlsFiles};
 use fvoci_store::Store;
@@ -377,9 +378,14 @@ impl Setup {
             // Every client of a test comes from one address, and many sign in at once.
             // The limit by address is tested where a test turns it on.
             login_address_attempts_per_minute: 0,
-            // Webhook integration tests bind sinks on 127.0.0.1; SSRF refusal is tested
-            // where a test turns this off or uses `Webhook::new` directly.
-            webhook_allow_private_addresses: true,
+            // The webhooks are posted where a test says so (`tend_webhooks`), to sinks
+            // on 127.0.0.1; the guard of the addresses is tested where a test turns
+            // this off.
+            webhooks: WebhookSettings {
+                webhook_allow_private_addresses: true,
+                webhooks_by_hand: true,
+                ..WebhookSettings::default()
+            },
             // The executable of the tests is no server: the workers of editing together
             // are started from the worker of the tests, which is built with what the
             // tests ask of a worker whatever the server's executable was last built
@@ -418,6 +424,15 @@ impl Setup {
         config.geo = self.geo.take().unwrap_or_default();
         if let Some(s3) = self.s3.take() {
             config.file_storage_s3 = s3;
+        }
+        if config.mail_enabled() {
+            config.secret_key.get_or_insert_with(|| {
+                use base64::Engine as _;
+                fvoci_server::auth::sealed::SecretKey::from_base64(
+                    &base64::engine::general_purpose::STANDARD.encode([42_u8; 32]),
+                )
+                .expect("valid test secret key")
+            });
         }
         for change in &self.configure {
             change(&mut config);

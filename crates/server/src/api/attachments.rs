@@ -66,8 +66,9 @@ async fn handle_get_card_attachments(
 
 /// Attach an uploaded file to a card
 ///
-/// Verifies under the board lock that `fileId` belongs to `boardId`, sets the attachment
-/// block's trusted filename and size from `files`, and stores the attachment block.
+/// Verifies under the board lock that `fileId` belongs to `boardId`, and stores the
+/// attachment block with the file's size and its name as the title: the name the upload
+/// answered (`UploadedFile`), which the card shows and saves the file under.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/boards/{boardId}/cards/{cardId}/attachments",

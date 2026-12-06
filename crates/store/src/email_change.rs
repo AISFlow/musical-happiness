@@ -5,7 +5,8 @@
 use fvoci_model::MailKind;
 
 use crate::db::{Id, LockRank, OptTime, RowLock, Scope, Sql, Time};
-use crate::mail_outbox::{self, ClaimedMail, MailDraft, NewMail};
+use crate::mail_outbox::{self, ClaimedMail, MailDraft, MailRenewal, NewMail};
+use crate::server_lock::ServerFence;
 use crate::signups::{self, SIGNUP_LIFETIME_MILLIS, SIGNUP_LINK_LIFETIME_MILLIS};
 use crate::{Store, StoreError, Taken, email_revert, password_reset};
 
@@ -60,6 +61,7 @@ impl Store {
                 return Ok(false);
             }
             discard_of_user(scope, user_id).await?;
+            mail_outbox::withdraw_of_user(scope, user_id, &[MailKind::EmailChange]).await?;
             let mut sql = scope.sql(
                 "INSERT INTO email_changes (user_id, new_email, created_at, expires_at) VALUES (",
             );
@@ -96,15 +98,20 @@ impl Store {
         .await
     }
 
-    /// Ends what the account waits for: its link confirms nothing any more. Says
-    /// whether it waited for anything.
+    /// Ends what the account waits for: its link confirms nothing any more, and any
+    /// open `email_change` outbox rows for the account are withdrawn in the same
+    /// transaction. Says whether it waited for anything.
     ///
     /// # Errors
     ///
     /// Returns the database error.
     pub async fn cancel_email_change(&self, user_id: &str) -> Result<bool, StoreError> {
-        self.with_write_conn(async |scope| discard_of_user(scope, user_id).await)
-            .await
+        self.transaction(async |scope| {
+            let cancelled = discard_of_user(scope, user_id).await?;
+            mail_outbox::withdraw_of_user(scope, user_id, &[MailKind::EmailChange]).await?;
+            Ok(cancelled)
+        })
+        .await
     }
 
     /// Whether an account other than `asking`, deleted or not, a registration that has
@@ -128,27 +135,44 @@ impl Store {
 
     /// Gives the change to the address of `mail`, its message, that the account of
     /// `mail` waits for the one link under `digest`, for a day from `now`, as its
-    /// attempt comes: the link of a mail before confirms nothing any more. Says whether
-    /// it did: not once the account waits for another address or for none, the change
-    /// ended, or the account is not in use; nor once a message queued after `mail` made
-    /// the link, which stands: a stale attempt ends no link mailed after it. An older
-    /// message's link the newer one's attempt replaces in turn, so each asking is mailed.
+    /// attempt comes under `fence`: the link of a mail before confirms nothing any more.
+    /// Returns [`MailRenewal::Renewed`] if it did; [`MailRenewal::Withdrawn`] while
+    /// `mail` is still held if the account waits for another address or none, the change
+    /// ended, the account is not in use, or a message queued after `mail` made the link;
+    /// or [`MailRenewal::NotHeld`] if `mail`'s lease or `fence` was lost (or `mail` was
+    /// concurrently withdrawn), so a stale claim never overwrites a reclaimed worker's
+    /// link.
     ///
     /// # Errors
     ///
     /// Returns the database error.
     pub async fn renew_email_change_link_for(
         &self,
+        fence: &ServerFence,
         mail: &ClaimedMail,
         digest: &str,
         now: i64,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<MailRenewal<()>, StoreError> {
         let Some(user_id) = mail.user_id.as_deref() else {
-            return Ok(false);
+            return Ok(MailRenewal::Withdrawn);
         };
-        self.with_write_conn(async |scope| {
-            let sql = renewal(scope, user_id, &mail.recipient, digest, now, Some(mail));
-            Ok(scope.execute(sql).await? == 1)
+        self.transaction(async |scope| {
+            let sql = renewal(
+                scope,
+                user_id,
+                &mail.recipient,
+                digest,
+                now,
+                Some((fence, mail)),
+            );
+            if scope.execute(sql).await? == 1 {
+                return Ok(MailRenewal::Renewed(()));
+            }
+            if mail_outbox::is_still_claimed(scope, fence, mail).await? {
+                Ok(MailRenewal::Withdrawn)
+            } else {
+                Ok(MailRenewal::NotHeld)
+            }
         })
         .await
     }
@@ -447,14 +471,14 @@ fn renewal(
     new_email: &str,
     digest: &str,
     now: i64,
-    mail: Option<&ClaimedMail>,
+    claim: Option<(&ServerFence, &ClaimedMail)>,
 ) -> Sql {
     let mut sql = scope.sql("UPDATE email_changes SET token_hash = ");
     sql.bind(digest).push_bind(
         ", token_expires_at = ",
         Time(now.saturating_add(EMAIL_CHANGE_LINK_LIFETIME_MILLIS)),
     );
-    if let Some(mail) = mail {
+    if let Some((_, mail)) = claim {
         mail_outbox::push_link_maker(&mut sql, mail);
     }
     sql.push_bind(" WHERE user_id = ", Id(user_id))
@@ -464,8 +488,9 @@ fn renewal(
             " AND EXISTS (SELECT 1 FROM users \
              WHERE users.id = email_changes.user_id AND users.deleted_at IS NULL)",
         );
-    if let Some(mail) = mail {
+    if let Some((fence, mail)) = claim {
         mail_outbox::push_no_newer_maker(&mut sql, mail);
+        mail_outbox::push_still_claimed(&mut sql, fence, mail);
     }
     sql
 }

@@ -7,7 +7,9 @@
   personal API tokens), its AI assistant (`OrgAi.svelte`), the map service of its
   trips (`OrgGeoSettings.svelte`), the members'
   tokens that reach it (`OrgApiTokens.svelte`), its plan and what it used
-  (`OrgUsage.svelte`), and what was done to the organization.
+  (`OrgUsage.svelte`), its integrations (the webhooks,
+  `webhooks/OrgWebhooks.svelte`, fetched when they are opened), and what was
+  done to the organization.
   An administrator manages here; what is in a workspace they read by joining
   it. A refused change is told in a line at the top; the lists show what the
   server has.
@@ -16,6 +18,12 @@
   made another way, shows what the app gives it for that (`closed`): the
   way to that sign-in is the app's, not this screen's.
 -->
+<script module lang="ts">
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const webhooksChunk = new LazyChunk(() => import('./webhooks/OrgWebhooks.svelte'));
+</script>
+
 <script lang="ts">
   import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
   import type { Snippet } from 'svelte';
@@ -83,6 +91,21 @@
   };
 
   let stepDownOpen = $state(false);
+  /**
+   * The screen of an organization whose webhooks were opened, by a press: they are
+   * fetched the first time they are. Each switch of organization makes a new
+   * screen, which has them closed and takes no focus to them, coming back too.
+   */
+  let webhooksOpenFor = $state.raw<OrgAdmin | undefined>(undefined);
+  const webhooksOpen = $derived(webhooksOpenFor === admin);
+  /** The organization's workspaces, for its webhooks: one in the trash names its endpoints. */
+  const webhookWorkspaces = $derived(
+    admin.workspaces.map((one) => ({
+      id: one.id,
+      name: one.name,
+      inTrash: one.deletedAt !== undefined,
+    })),
+  );
   let removing = $state.raw<OrgMember | undefined>(undefined);
   let removeOpen = $state(false);
   let membersHeading: HTMLElement | null = null;
@@ -267,6 +290,54 @@
         }}
       />
     {/key}
+
+    <section class="flex flex-col gap-3" aria-labelledby="org-integrations">
+      <h2 id="org-integrations" class="text-base font-semibold">{m.org_integrations()}</h2>
+      {#if webhooksOpen && webhooksChunk.value}
+        {@const OrgWebhooks = webhooksChunk.value}
+        {#key admin.orgId}
+          <OrgWebhooks
+            api={admin.webhooks}
+            orgId={admin.orgId}
+            workspaces={webhookWorkspaces}
+            focusOnMount
+          />
+        {/key}
+      {:else if webhooksOpen && webhooksChunk.failed}
+        <div class="flex items-center gap-3">
+          <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+          <Button
+            variant="outline"
+            class="roomy:min-h-touch"
+            onclick={() => {
+              webhooksChunk.retry();
+            }}
+          >
+            {m.app_retry()}
+          </Button>
+        </div>
+      {:else}
+        <Button
+          variant="outline"
+          class="self-start roomy:min-h-touch"
+          aria-expanded={webhooksOpen}
+          aria-busy={webhooksOpen}
+          onpointerenter={() => {
+            webhooksChunk.prefetch();
+          }}
+          onfocus={() => {
+            webhooksChunk.prefetch();
+          }}
+          onclick={() => {
+            webhooksOpenFor = admin;
+            webhooksChunk.ensure();
+          }}
+          data-testid="org-webhooks-open"
+        >
+          {webhooksOpen ? m.app_loading() : m.org_webhooks_open()}
+        </Button>
+      {/if}
+    </section>
 
     <section class="flex flex-col gap-3" aria-labelledby="org-records">
       <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>

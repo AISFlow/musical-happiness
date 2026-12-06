@@ -95,10 +95,12 @@ mod entitlements;
 mod favorite;
 mod file_lease;
 mod file_version;
+mod filename;
 mod files;
 mod geo;
 mod graph;
 mod handle;
+mod hidden;
 mod id;
 mod invitation;
 mod linked;
@@ -142,6 +144,7 @@ mod upload;
 mod user;
 mod view_canvas;
 mod view_fields;
+mod webhook;
 mod workspace;
 mod workspace_entry;
 
@@ -171,8 +174,7 @@ pub use auth::{
     DISPLAY_NAME_MAX_LENGTH, LoginRequest, MAXIMUM_EMAIL_BYTES, MAXIMUM_PASSWORD_BYTES,
     MINIMUM_PASSWORD_LENGTH, NewAccount, NewOrganization, ORGANIZATION_NAME_MAX_LENGTH,
     RegisterRequest, Registration, SetPasswordRequest, USERNAME_MAX_LENGTH, check_new_password,
-    check_new_password_for, display_name, is_email_valid, is_invisible_or_control,
-    organization_name,
+    check_new_password_for, display_name, is_email_valid, organization_name,
 };
 pub use block::{
     ATTACHMENT_FILE_FIELD, ATTACHMENT_SIZE_FIELD, BLOCK_FIELDS_MAX_CHARS, BLOCK_TITLE_MAX_CHARS,
@@ -318,6 +320,10 @@ pub use file_version::{
     FileVersion, FileVersionBase, FileVersionDiff, FileVersionDiffHunk, FileVersionDiffLine,
     FileVersionDiffLineKind, NewFileVersion,
 };
+pub use filename::{
+    CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
+    split_extension,
+};
 pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
 pub use geo::{
     GEO_KEY_HINT_CHARS, GEO_MAX_API_KEY_CHARS, GEO_MAX_LANGUAGE_CHARS, GEO_MAX_PLACES_RESULTS,
@@ -336,6 +342,7 @@ pub use handle::{
     derive_handle_base, handle, handle_member, made_handle_in_password, numbered_handles,
     random_handle,
 };
+pub use hidden::is_invisible_or_control;
 pub use id::{is_id, new_id};
 pub use invitation::{
     AcceptInvitation, AcceptedInvitation, GUEST_INVITATION_USES, INVITATION_LIFETIME_MILLIS,
@@ -492,6 +499,15 @@ pub use view_fields::{
     ViewFieldsError, ViewType, drop_malformed_view_fields, gantt_dependency_property_ids,
     place_view_at, sort_board_views, spread_view_orders, validate_view_fields,
     validate_view_filter_values, view_order_of,
+};
+pub use webhook::{
+    IssuedWebhookEndpoint, NewWebhookEndpoint, ParseWebhookEventTypeError,
+    WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG, WEBHOOK_EVENT_ID_HEADER,
+    WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_URL_MAX_CHARS, WebhookCard,
+    WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
+    WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch,
+    WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember, WebhookPayload,
+    WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;

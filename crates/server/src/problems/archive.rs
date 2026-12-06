@@ -1,0 +1,29 @@
+//! The descriptions of the reasons an archive to import is refused for.
+
+use crate::error::Reason;
+
+/// The descriptions of the reasons an archive to import is refused for: its size, the size
+/// of an entry, and two entries of one path.
+pub(super) fn describe_archive(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::ArchiveTooLarge => {
+            "Status 413. The archive is larger than the largest the server imports (`limit`, \
+             the `maxImportBytes` of `getClientConfig`)."
+        }
+        Reason::ArchiveEntryTooLarge => {
+            "Status 413. An entry of the archive unpacks to more than an entry of its kind \
+             may (`limit`, in bytes): a file to more than the largest the server stores (the \
+             `maxFileBytes` of `getClientConfig`), a `container.jsonl` to more than the server \
+             reads of one. Nothing of the archive is stored."
+        }
+        Reason::ArchiveEntriesCollide => {
+            "Status 400. Two entries of the archive have names that are one path once \
+             composed (NFC): `café.md` written composed and decomposed, which an archive made \
+             on Linux can hold side by side. The server knows a file by its composed name, \
+             and would keep one of the two; the detail names both, each character outside \
+             ASCII as its code point. Rename one and zip the archive again. Nothing of the \
+             archive is stored."
+        }
+        _ => return None,
+    })
+}

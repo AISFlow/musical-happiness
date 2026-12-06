@@ -20,7 +20,7 @@ use crate::containers;
 use crate::db::{Id, Scope};
 use crate::error::StoreError;
 use crate::notification_noting::Telling;
-use crate::{Store, trash};
+use crate::{Store, trash, webhook_outbox};
 
 /// What [`Store::revert_cards`] wrote.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -79,6 +79,8 @@ impl Store {
             let mut placed: Vec<(String, String)> = Vec::new();
             let mut named = Vec::new();
             let telling = Telling::of(scope);
+            // The changes of the cards set back are noted at once, not one a card.
+            let holding = webhook_outbox::hold_changes(scope);
             for (index, item) in batch.cards.iter().enumerate() {
                 let Some(existing) = live.get(&item.card_id) else {
                     continue;
@@ -109,6 +111,7 @@ impl Store {
                 }
             }
             card_room::write_orders(scope, board_id, &placed).await?;
+            webhook_outbox::note_held_changes(scope, holding).await?;
             // Against the cards as the whole batch left them: a dependency two of them
             // turn around is no cycle.
             card_values::check_named_cards(scope, &named).await?;

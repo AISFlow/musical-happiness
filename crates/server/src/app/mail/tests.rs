@@ -47,24 +47,39 @@ fn invitation_address_quota_admits_up_to_hourly_limit_case_insensitively() {
         ..SmtpSettings::default()
     };
     let mailer = mailer_with(&settings, Metrics::none());
-    let first = mailer.admit_invitation_addresses(&[
+    let first_recipients = [
         "Target@Example.test".to_owned(),
         "other@example.test".to_owned(),
-    ]);
-    assert_eq!(first, [true, true]);
+    ];
+    let first = mailer.admit_invitation_addresses(&first_recipients);
+    assert_eq!(
+        first.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [true, true]
+    );
     let second = mailer.admit_invitation_addresses(&[
         "target@example.test".to_owned(),
         "other@example.test".to_owned(),
     ]);
-    assert_eq!(second, [true, true], "second message in the hour fits");
+    assert_eq!(
+        second.iter().map(Option::is_some).collect::<Vec<_>>(),
+        [true, true],
+        "second message in the hour fits"
+    );
     let third = mailer.admit_invitation_addresses(&[
         "TARGET@EXAMPLE.TEST".to_owned(),
         "fresh@example.test".to_owned(),
     ]);
     assert_eq!(
-        third,
+        third.iter().map(Option::is_some).collect::<Vec<_>>(),
         [false, true],
         "third to target in the same hour is silently skipped while fresh address passes"
+    );
+    // Refunding `first` frees one slot for target and other without disturbing `third`.
+    mailer.give_back_invitation_addresses(&first_recipients, &first);
+    let after_refund = mailer.admit_invitation_addresses(&["target@example.test".to_owned()]);
+    assert!(
+        after_refund[0].is_some(),
+        "refunded slot is available again"
     );
 }
 
@@ -75,7 +90,7 @@ fn a_workspace_is_told_of_its_hour_before_its_organization_of_its_own() {
         ..SmtpSettings::default()
     };
     let mailer = mailer_with(&settings, Metrics::none());
-    mailer
+    let first = mailer
         .count_invitations("w1", "org", 6, 3)
         .expect("three of the workspace's four");
     assert!(matches!(
@@ -92,6 +107,10 @@ fn a_workspace_is_told_of_its_hour_before_its_organization_of_its_own() {
     mailer
         .count_invitations("w3", "other", 6, 1)
         .expect("another organization has its own hour");
+    mailer.give_back_invitations("w1", "org", first);
+    mailer
+        .count_invitations("w1", "org", 6, 3)
+        .expect("refunded workspace and org invitation quota is available again");
 }
 
 #[test]
@@ -104,41 +123,98 @@ fn every_recovery_hour_is_its_own_and_counts_any_letter_case() {
     assert!(mailer.count_reset("Pia@Example.test"));
     assert!(mailer.count_reset("pia@example.test"));
     assert!(!mailer.count_reset("PIA@EXAMPLE.TEST"));
+    let first_verification = mailer
+        .count_verification("pia@example.test")
+        .expect("an hour of its own");
+    assert!(mailer.count_verification("PIA@EXAMPLE.TEST").is_some());
+    assert!(mailer.count_verification("pia@example.test").is_none());
+    mailer.give_back_verification("Pia@Example.test", first_verification);
     assert!(
-        mailer.count_verification("pia@example.test"),
-        "an hour of its own"
+        mailer.count_verification("pia@example.test").is_some(),
+        "giving back frees the verification slot case-insensitively"
     );
-    assert!(mailer.count_email_change("account"));
-    assert!(mailer.count_email_change("account"));
-    assert!(!mailer.count_email_change("account"));
     assert!(
-        !mailer.count_due_reminder("account"),
+        mailer.count_verification_resend("pia@example.test"),
+        "verification resends have their own hourly bucket"
+    );
+    assert!(mailer.count_verification_resend("PIA@EXAMPLE.TEST"));
+    assert!(!mailer.count_verification_resend("pia@example.test"));
+    let first_change = mailer
+        .count_email_change("account")
+        .expect("first email change");
+    assert!(mailer.count_email_change("account").is_some());
+    assert!(mailer.count_email_change("account").is_none());
+    mailer.give_back_email_change("account", first_change);
+    assert!(
+        mailer.count_email_change("account").is_some(),
+        "refunding email-change reservation frees its slot"
+    );
+    assert!(
+        mailer.count_due_reminder("account").is_none(),
         "a server that sends no mail counts no reminder"
     );
 }
 
 #[test]
 fn a_secret_opens_for_its_message_only_and_with_this_key_only() {
-    let mailer = mailer_with(&SmtpSettings::default(), Metrics::none());
-    let sealed = mailer.seal("the token", "message-1");
-    assert!(!sealed.contains("the token"));
-    assert_eq!(
-        mailer.open(&sealed, "message-1"),
-        Ok("the token".to_owned())
+    let smtp = SmtpSettings {
+        smtp_host: "smtp.example.test".to_owned(),
+        mail_from: "sender@example.test".to_owned(),
+        ..SmtpSettings::default()
+    };
+    let mail = MailSettings::default();
+    let err = Mailer::new(&smtp, &mail, "https://example.test", Metrics::none(), None)
+        .expect_err("enabled mail without FVOCI_SECRET_KEY must fail");
+    assert!(
+        err.to_string().contains(crate::config::SECRET_KEY_ENV),
+        "{err}"
     );
-    assert_eq!(mailer.open(&sealed, "message-2"), Err(Unreadable));
-    let restarted = mailer_with(&SmtpSettings::default(), Metrics::none());
+
+    let key = SecretKey::from_base64(&format!("{}=", "A".repeat(43))).expect("a key");
+    let first = Mailer::new(
+        &smtp,
+        &mail,
+        "https://example.test",
+        Metrics::none(),
+        Some(&key),
+    )
+    .expect("first mailer");
+    let sealed = first.seal("the token", "message-1");
+    assert!(!sealed.contains("the token"));
+    assert_eq!(first.open(&sealed, "message-1"), Ok("the token".to_owned()));
+    assert_eq!(first.open(&sealed, "message-2"), Err(Unreadable));
+
+    let restarted = Mailer::new(
+        &smtp,
+        &mail,
+        "https://example.test",
+        Metrics::none(),
+        Some(&key),
+    )
+    .expect("restarted mailer");
     assert_eq!(
         restarted.open(&sealed, "message-1"),
-        Err(Unreadable),
-        "a key of a process before does not open"
-    );
-    let key = SecretKey::from_base64(&format!("{}=", "A".repeat(43))).expect("a key");
-    let one = key.derived(SEALING_PURPOSE).seal("the token", b"message-1");
-    assert_eq!(
-        key.derived(SEALING_PURPOSE).open(&one, b"message-1"),
         Ok("the token".to_owned()),
-        "the server's key opens again after a restart"
+        "a restarted Mailer with the same FVOCI_SECRET_KEY opens sealed payloads"
+    );
+
+    let rotated_key = {
+        use base64::Engine as _;
+        SecretKey::from_base64(&base64::engine::general_purpose::STANDARD.encode([2_u8; 32]))
+            .expect("other key")
+    };
+    let rotated = Mailer::new(
+        &smtp,
+        &mail,
+        "https://example.test",
+        Metrics::none(),
+        Some(&rotated_key),
+    )
+    .expect("rotated mailer");
+    assert_eq!(
+        rotated.open(&sealed, "message-1"),
+        Err(Unreadable),
+        "a different FVOCI_SECRET_KEY does not open earlier payloads"
     );
 }
 

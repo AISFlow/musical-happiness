@@ -6,6 +6,7 @@
  * not offered there.
  */
 import type { PersonName } from '../logic/person-names.ts';
+import type { OrgWebhooks } from './org-webhooks.ts';
 import type { OrgRole } from './workspace-types.ts';
 
 export type { OrgRole };
@@ -133,4 +134,6 @@ export interface Organizations {
   readonly ai: OrgAi;
   /** Its map service for trips (Google, through the server): whether it is on, and whose key it uses. */
   readonly geo: OrgGeo;
+  /** Its webhooks: endpoints posted its events, signed, and their logs. */
+  readonly webhooks: OrgWebhooks;
 }

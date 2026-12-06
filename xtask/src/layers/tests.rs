@@ -685,6 +685,24 @@ fn what_the_reading_cannot_follow_is_refused() {
 }
 
 #[test]
+fn the_dependencies_of_every_platform_are_read() {
+    let manifest = "[package]\nname = \"x\"\n\n\
+        [dependencies]\n# a comment\ntokio = { workspace = true, features = [\n  \"rt\",\n] }\n\
+        this-one.workspace = true\n\n\
+        [target.'cfg(unix)'.dependencies]\nrustix.workspace = true\n\n\
+        [target.'cfg(target_os = \"linux\")'.dependencies]\nlandlock = \"0.4\"\n\n\
+        [dependencies.serde]\nversion = \"1\"\n\n\
+        [target.'cfg(unix)'.dependencies.nix]\nversion = \"1\"\n\n\
+        [dev-dependencies]\nflate2 = \"1\"\n\n\
+        [target.'cfg(unix)'.dev-dependencies]\ntempfile = \"3\"\n\n\
+        [build-dependencies]\ncc = \"1\"\n\n[[bin]]\nname = \"y\"\n";
+    assert_eq!(
+        dependencies(manifest),
+        ["tokio", "this_one", "rustix", "landlock", "serde", "nix"]
+    );
+}
+
+#[test]
 fn every_dependency_of_the_read_crates_is_placed() {
     assert_eq!(
         undecided_dependencies(&crate::workspace_root()).expect("the manifests read"),
@@ -1041,12 +1059,19 @@ fn planted_workspace(name: &str) -> std::path::PathBuf {
     write(&root, "crates/webdav/src/lib.rs", "use fvoci_model::Board;");
     write(&root, "crates/model/src/lib.rs", "");
     write(&root, "crates/analyzer/src/lib.rs", "");
+    write(&root, "crates/pdf-text/src/lib.rs", "");
     root
 }
 
 #[test]
 fn a_planted_violation_is_found_in_a_workspace() {
     let root = planted_workspace("layers-workspace");
+    // `main` (HTTP) may start the PDF reader's child, but not read a PDF itself.
+    write(
+        &root,
+        "crates/server/src/main.rs",
+        "use fvoci_pdf_text::run_if_child;\nuse pdf_oxide::PdfDocument;\n",
+    );
     let found: Vec<String> = Sources::read(&root)
         .expect("the sources read")
         .violations()
@@ -1058,6 +1083,7 @@ fn a_planted_violation_is_found_in_a_workspace() {
         [
             "crates/server/src/api/mod.rs:3 .store().purge",
             "crates/server/src/app.rs:2 axum::response::Response",
+            "crates/server/src/main.rs:2 pdf_oxide::PdfDocument",
         ]
     );
     let _ = std::fs::remove_dir_all(&root);
@@ -1076,6 +1102,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         ("webdav", "quick-xml.workspace = true"),
         ("model", ""),
         ("analyzer", "lindera.workspace = true"),
+        ("pdf-text", "pdf_oxide.workspace = true"),
     ] {
         write(
             &root,
@@ -1091,6 +1118,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         "collab",
         "collab_worker",
         "config",
+        "egress",
         "error",
         "file_text",
         "geo",
@@ -1108,7 +1136,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         &root,
         "crates/server/src/lib.rs",
         "mod ai; pub mod api; pub mod app; mod auth; mod collab; mod collab_worker; mod config; \
-         mod error; pub mod file_text; mod geo; mod metrics; mod permissions; mod realtime; mod scheduler; \
+         mod egress; mod error; pub mod file_text; mod geo; mod metrics; mod permissions; mod realtime; mod scheduler; \
          mod search; mod storage; mod webhook;",
     );
     run(&root).expect_err("the planted uses fail the step");
@@ -1128,7 +1156,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
     write(
         &root,
         "crates/server/src/lib.rs",
-        "pub mod api; pub mod app; mod auth; mod config; mod error; mod metrics; mod permissions; \
+        "pub mod api; pub mod app; mod auth; mod config; mod egress; mod error; mod metrics; mod permissions; \
          mod realtime; mod scheduler; mod storage;",
     );
     run(&root).expect_err("a module of the table that is gone fails the step");
@@ -1138,7 +1166,7 @@ fn the_step_fails_a_workspace_for_any_use_that_breaks_the_rule() {
         &root,
         "crates/server/src/lib.rs",
         "mod ai; pub mod api; pub mod app; mod auth; mod collab; mod collab_worker; mod config; \
-         mod error; pub mod file_text; mod geo; mod metrics; mod permissions; mod realtime; mod scheduler; \
+         mod egress; mod error; pub mod file_text; mod geo; mod metrics; mod permissions; mod realtime; mod scheduler; \
          mod search; mod storage; mod webhook;",
     );
     run(&root).expect("the module is back");

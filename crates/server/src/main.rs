@@ -122,6 +122,31 @@ fn print_openapi() -> anyhow::Result<()> {
         .context("unable to write the contract")
 }
 
+/// Says once what confines the PDF reader's child on this host, as a child started for
+/// it reports (`fvoci_pdf_text::Extractor::confinement`). It does not stop the start: a
+/// child that cannot confine itself refuses every PDF, and the error says so here first.
+async fn log_pdf_confinement() {
+    let command = match fvoci_pdf_text::ChildCommand::this_executable() {
+        Ok(command) => command,
+        Err(error) => {
+            tracing::error!(%error, "the PDF reader cannot find its child");
+            return;
+        }
+    };
+    let extractor = fvoci_pdf_text::Extractor::new(command, fvoci_pdf_text::Limits::default());
+    match extractor.confinement().await {
+        Ok(confinement) => tracing::info!(
+            filtered = confinement.filtered(),
+            landlock_abi = confinement.landlock_abi(),
+            "what confines the PDF reader's child"
+        ),
+        Err(error) => tracing::error!(
+            %error,
+            "the PDF reader refuses every PDF: its child cannot confine itself here"
+        ),
+    }
+}
+
 fn init_logging() {
     let filter =
         EnvFilter::try_from_env("FVOCI_LOG_LEVEL").unwrap_or_else(|_| EnvFilter::new("info"));
@@ -143,6 +168,10 @@ fn main() -> anyhow::Result<()> {
     // with one argument: it reads no configuration, starts no runtime and logs nothing.
     if let Some(ended) = fvoci_server::collab::run_as_worker() {
         return ended;
+    }
+    // So is the reader of PDF text, with its own argument (`fvoci_pdf_text`).
+    if let Some(ended) = fvoci_pdf_text::run_if_child() {
+        return ended.context("the PDF text child failed");
     }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -195,6 +224,8 @@ async fn serve() -> anyhow::Result<()> {
     if cli.check_ready {
         return check_ready(&config, checked_base_path(&base_path)?).await;
     }
+    // A server that serves, not a check or a migration that ends at once.
+    log_pdf_confinement().await;
 
     let port = config.port;
     let loopback_only = config.listen_loopback_only;

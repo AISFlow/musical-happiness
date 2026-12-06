@@ -159,6 +159,7 @@ impl Store {
             if let Some(given) = &consent {
                 consents::record(scope, card_id, form_id, given, at).await?;
             }
+            crate::webhook_outbox::note_form_submitted(scope, form_id, &blocks[0]).await?;
             // Counted last: the count's row is held to the commit, so it is held for as
             // short a while as can be; past the cap, all the above is rolled back.
             let alert = match count_form(scope, &org_id, at).await? {

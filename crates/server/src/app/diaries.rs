@@ -329,9 +329,8 @@ impl App {
         Ok(DiaryEntry::from(entry))
     }
 
-    /// Tells websocket listeners in the background of the entry. Nothing of a user's own
-    /// space goes to the operator's webhooks ([`App::tell_webhooks`]), which are asked
-    /// all the same: they are told as of any block.
+    /// Tells websocket listeners in the background of the entry. Nothing of a diary goes
+    /// to a webhook: an entry is no card, and an account's own space has no endpoint.
     fn tell_of_entry(&self, workspace_id: &str, entry: Block) {
         self.tell(Changes::in_workspace(workspace_id).changed([entry]));
     }

@@ -21,7 +21,10 @@
  * 4. The bytes are uploaded and made the file's new version, written from the
  *    version that was opened. When the file has a newer one by then, nothing
  *    of the file is changed: the writer is asked whether to keep the edit as
- *    a file of its own, and what was uploaded is used for it.
+ *    a file of its own, and what was uploaded is used for it. So they go up
+ *    under the name they keep as one (`apartName`): a version keeps the file's
+ *    name whatever the upload's, and a file is attached and listed under the
+ *    name it was uploaded with, which the server may have cut.
  *
  * A save under way is finished even when the editor is closed meanwhile; if
  * the file got a newer version by then, the edit is kept as a file of its own
@@ -30,6 +33,7 @@
 import { tick } from 'svelte';
 
 import { focusRevealed } from '$lib/focus.ts';
+export { markedName } from '$lib/save.ts';
 
 import {
   readFromEditor,
@@ -126,29 +130,13 @@ export type Saving =
 /** What the last save came to. */
 export type Saved =
   | { as: 'version'; version: FileVersion }
-  /** A file of its own beside the edited one, by this name. */
+  /** A file of its own beside the edited one, by the name the server kept it under. */
   | { as: 'apart'; name: string };
 
 const MIME: Record<EditFormat, string> = {
   hwp: 'application/x-hwp',
   hwpx: 'application/hwp+zip',
 };
-
-/** The longest name the server takes for a file, in characters. */
-export const NAME_LIMIT = 255;
-
-/**
- * The name a file of its own is kept under: `name` with its stem marked as an edit by
- * `mark`, its extension kept, and the stem cut short where the whole would be longer
- * than the server takes.
- */
-export function markedName(name: string, mark: (stem: string) => string): string {
-  const dot = name.lastIndexOf('.');
-  const [stem, extension] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
-  const over = Array.from(mark(stem) + extension).length - NAME_LIMIT;
-  const kept = over > 0 ? Array.from(stem).slice(0, -over).join('') : stem;
-  return mark(kept) + extension;
-}
 
 /** The address of the editor's frame: the editor's profile for a host that owns opening and saving. */
 export function editorAddress(document: Document): string {
@@ -372,7 +360,8 @@ export class EditingSession {
       this.saving = { name: 'failed', reason: 'not-a-document' };
       return;
     }
-    const file = new File([bytes], this.file.name, { type: MIME[this.file.format] });
+    const name = this.#apartName(this.file.name);
+    const file = new File([bytes], name, { type: MIME[this.file.format] });
     const exported = { request, file };
     if (count > 0 || unprotected || recounts.length > 0) {
       this.saving = { name: 'lossy', count, losses, unprotected, recounts, exported };
@@ -417,12 +406,7 @@ export class EditingSession {
 
   async #store(exported: Exported, as: 'version' | 'apart'): Promise<void> {
     this.saving = { name: 'storing' };
-    const { request } = exported;
-    // A file of its own goes up under its own name.
-    const file =
-      as === 'apart'
-        ? new File([exported.file], this.#apartName(exported.file.name), exported.file)
-        : exported.file;
+    const { request, file } = exported;
     const upload = await this.#source.upload(file).catch(() => undefined);
     if (!upload || upload === 'stopped') {
       this.saving = { name: 'failed', reason: upload ?? 'upload' };
@@ -450,11 +434,9 @@ export class EditingSession {
 
   async #attachApart(request: number, upload: VersionUpload): Promise<void> {
     this.saving = { name: 'storing' };
-    // What went up for a version has the edited file's name; what went up apart has its own.
-    const name = this.#apartName(this.file.name);
     try {
-      await this.#source.attachApart({ ...upload, name });
-      this.#stored(request, { as: 'apart', name });
+      await this.#source.attachApart(upload);
+      this.#stored(request, { as: 'apart', name: upload.name });
     } catch {
       this.saving = { name: 'failed', reason: 'refused' };
     }

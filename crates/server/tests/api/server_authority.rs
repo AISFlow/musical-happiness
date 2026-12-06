@@ -123,8 +123,8 @@ async fn atomic_card_duplicate_rolls_back_when_file_copy_fails() {
     ts.teardown().await;
 }
 
-/// Attaches the file to the card, under the file's name, and checks that an attachment
-/// given a title of its own (an edit kept apart) is shown under it; that one goes again.
+/// Attaches the file to the card, under the file's name; a request that names the
+/// attachment otherwise is refused.
 async fn attach_named(ts: &TestServer, board_id: &str, card_id: &str, file_id: &str) {
     let attachments = format!("{TEST_WS}/boards/{board_id}/cards/{card_id}/attachments");
     let attached: Value = ts
@@ -133,23 +133,13 @@ async fn attach_named(ts: &TestServer, board_id: &str, card_id: &str, file_id: &
         .await
         .created_json();
     assert_eq!(attached["title"], "attach.txt", "named as its file");
-    let apart: Value = ts
-        .client
+    ts.client
         .post(
             &attachments,
             &json!({"fileId": file_id, "title": "attach (edited).txt"}),
         )
         .await
-        .created_json();
-    assert_eq!(
-        apart["title"], "attach (edited).txt",
-        "an edit kept apart is shown under the name its uploader gave it"
-    );
-    let apart_id = apart["id"].as_str().expect("its id");
-    ts.client
-        .delete(&format!("{attachments}/{apart_id}"))
-        .await
-        .check_no_content();
+        .check_bad_request();
 }
 
 async fn assert_zero_cloned_refs_to_original(

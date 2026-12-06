@@ -264,21 +264,32 @@ impl MailSettings {
         ]
     }
 
-    /// Checks the way mail leaves ([`MailSettings::way`]), and that a registration that
-    /// is to be confirmed by mail has one.
+    /// Checks the way mail leaves ([`MailSettings::way`]), that outbound mail has
+    /// `FVOCI_SECRET_KEY` to seal outbox secrets across restarts, and that a
+    /// registration confirmed by mail has a way of sending.
     ///
     /// # Errors
-    /// Returns the error of [`MailSettings::way`], or one naming `email_verification`
+    /// Returns the error of [`MailSettings::way`], one naming `FVOCI_SECRET_KEY` when
+    /// outbound mail is enabled without a secret key, or one naming `email_verification`
     /// when it is on and no mail is sent.
-    pub fn check(&self, smtp: &SmtpSettings) -> anyhow::Result<()> {
-        if self.way(smtp)?.is_none() && self.email_verification {
-            bail!(
+    pub fn check(
+        &self,
+        smtp: &SmtpSettings,
+        secret_key: Option<&crate::auth::sealed::SecretKey>,
+    ) -> anyhow::Result<()> {
+        match self.way(smtp)? {
+            Some(_) if secret_key.is_none() => bail!(
+                "mail is enabled, which needs {} (32 bytes, base64) to seal queued mail secrets \
+                 across restarts",
+                super::SECRET_KEY_ENV,
+            ),
+            None if self.email_verification => bail!(
                 "email_verification is on, but this server sends no mail: set mail_transport \
                  or smtp_host (FVOCI_MAIL_TRANSPORT, FVOCI_SMTP_HOST), or turn \
                  email_verification (FVOCI_EMAIL_VERIFICATION) off"
-            );
+            ),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// The way mail leaves, or `None` for no mail, with the sender (`mail_from`) checked
@@ -556,12 +567,38 @@ mod tests {
 
     const TOKEN: &str = "private-cloudflare-token-0123456789";
 
-    /// The configuration of `keys`, checked: the error's text, or the way.
+    /// The configuration of `keys`, checked with `FVOCI_SECRET_KEY` set: the error's
+    /// text, or the way.
     fn checked(keys: &Value) -> Result<Option<Way>, String> {
-        let config =
-            Configuration::parse(&keys.to_string(), |_| None).map_err(|e| e.to_string())?;
+        let secret = format!("{}=", "A".repeat(43));
+        let config = Configuration::parse(&keys.to_string(), |name| {
+            (name == crate::config::SECRET_KEY_ENV).then(|| secret.clone())
+        })
+        .map_err(|e| e.to_string())?;
         config.clone().check().map_err(|e| e.to_string())?;
         config.mail.way(&config.smtp).map_err(|e| e.to_string())
+    }
+
+    #[test]
+    fn enabled_mail_requires_secret_key() {
+        Configuration::parse("{}", |_| None)
+            .expect("parse")
+            .check()
+            .expect("disabled mail needs no FVOCI_SECRET_KEY");
+        for keys in [
+            json!({"smtp_host": "smtp.example.test", "mail_from": "sender@example.test"}),
+            cloudflare(),
+        ] {
+            let error = Configuration::parse(&keys.to_string(), |_| None)
+                .expect("parse")
+                .check()
+                .expect_err("enabled mail without FVOCI_SECRET_KEY must fail")
+                .to_string();
+            assert!(
+                error.contains(crate::config::SECRET_KEY_ENV),
+                "expected FVOCI_SECRET_KEY in error: {error}"
+            );
+        }
     }
 
     fn cloudflare() -> Value {

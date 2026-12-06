@@ -76,7 +76,7 @@ impl App {
             .await?;
         let takes = SessionTaken::of_organization(required);
         sso::require_session_opens(session.into(), org_id, &takes)?;
-        Ok(Some(self.scoped(tenant).with_org_kind(OrgKind::Shared)))
+        Ok(Some(self.scoped(tenant)))
     }
 
     /// The same server reaching the rows of the organization `org_id`, for a member of
@@ -98,7 +98,7 @@ impl App {
         if self.org_actor(user_id, org_id).await?.org.is_none() {
             return Ok(None);
         }
-        Ok(Some(self.scoped(tenant).with_org_kind(OrgKind::Shared)))
+        Ok(Some(self.scoped(tenant)))
     }
 
     /// The same server reaching the rows of the organization `org_id`, for a sign-in
@@ -171,9 +171,7 @@ impl App {
         let Some((access, read_after)) = self.admit_to_workspace(asker, workspace_id).await? else {
             return Ok(None);
         };
-        let mut app = self
-            .in_organization(&access.org_id)?
-            .with_org_kind(access.kind);
+        let mut app = self.in_organization(&access.org_id)?;
         if let Some(delegation) = asker.delegation {
             self.authenticator()
                 .token_limits()

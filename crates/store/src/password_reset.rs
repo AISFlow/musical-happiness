@@ -1,8 +1,10 @@
 //! Single-use password reset credentials, stored only as digests, outside any organization.
 
 use crate::db::{Id, LockRank, RowLock, Scope, Time};
+use crate::mail_outbox::{self, ClaimedMail, MailRenewal};
+use crate::server_lock::ServerFence;
 use crate::{Store, StoreError};
-use crate::{email_change, mail_outbox, sessions, users};
+use crate::{email_change, sessions, users};
 
 /// A reset link is valid for one hour from its creation, in milliseconds.
 pub const PASSWORD_RESET_LIFETIME_MILLIS: i64 = 60 * 60 * 1_000;
@@ -17,27 +19,29 @@ const RESETTABLE: [&str; 3] = [
 ];
 
 impl Store {
-    /// Stores a reset credential for the reset message `mail_id` as it is sent, for an
-    /// account that has a password and that somebody can sign in to: in use, or waiting
-    /// to be deleted (`users::WAITS`), whose person may have forgotten the password they
-    /// would take the deletion back with. Expired credentials are removed before the new
-    /// one is stored. `email` is the address the credential is mailed to: none is stored
-    /// once that is no more the account's, in any letter case, so that no link made
-    /// after a change of address goes to the address before it. Nor once the message is
-    /// withdrawn: the transaction that sets the password, or otherwise ends the
-    /// account's links, withdraws its messages (`end_links_of_user`), and this one
+    /// Stores a reset credential for the claimed reset message `mail` under `fence` as it
+    /// is sent, for an account that has a password and that somebody can sign in to: in
+    /// use, or waiting to be deleted (`users::WAITS`), whose person may have forgotten
+    /// the password they would take the deletion back with. Expired credentials are
+    /// removed before the new one is stored. `email` is the address the credential is
+    /// mailed to: returns [`MailRenewal::Withdrawn`] once that is no more the account's,
+    /// in any letter case, so that no link made after a change of address goes to the
+    /// address before it; or [`MailRenewal::NotHeld`] once `mail` is withdrawn, lost its
+    /// lease, or lost `fence`: the transaction that sets the password, or otherwise ends
+    /// the account's links, withdraws its messages (`end_links_of_user`), and this one
     /// holds the account before it looks, so that one that ran meanwhile has committed.
     ///
     /// # Errors
     /// Returns the database error if the credential cannot be stored.
     pub async fn create_mailed_password_reset(
         &self,
+        fence: &ServerFence,
+        mail: &ClaimedMail,
         user_id: &str,
         email: &str,
         digest: &str,
         now: i64,
-        mail_id: &str,
-    ) -> Result<bool, StoreError> {
+    ) -> Result<MailRenewal<()>, StoreError> {
         self.with_write_conn(async |scope| delete_expired_password_resets(scope, now).await)
             .await?;
         self.transaction(async |scope| {
@@ -47,8 +51,12 @@ impl Store {
                 .push_bind(" AND lower(email) = lower(", email)
                 .push(")")
                 .push_lock(scope.row_lock(LockRank::Users, user_id, RowLock::Update));
-            if !scope.exists(hold).await? || !mail_outbox::is_open(scope, mail_id).await? {
-                return Ok(false);
+            let eligible = scope.exists(hold).await?;
+            if !mail_outbox::is_still_claimed(scope, fence, mail).await? {
+                return Ok(MailRenewal::NotHeld);
+            }
+            if !eligible {
+                return Ok(MailRenewal::Withdrawn);
             }
             let mut insert =
                 scope.sql("INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (");
@@ -61,7 +69,7 @@ impl Store {
                 )
                 .push(")");
             scope.execute(insert).await?;
-            Ok(true)
+            Ok(MailRenewal::Renewed(()))
         })
         .await
     }

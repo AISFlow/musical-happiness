@@ -9,7 +9,7 @@ use tokio::fs;
 use super::super::App;
 use super::super::doomed::Doomed;
 use super::super::files::FilePlace;
-use super::{closed, join_parts, part_error, parts_reader, remove_dir_quietly};
+use super::{closed, join_parts, part_error, parts_reader, remove_dir_quietly, upload_name};
 use crate::auth::now_millis;
 use crate::auth::secret::new_secret;
 use crate::error::AppError;
@@ -76,6 +76,13 @@ impl App {
         parts: &[UploadPart],
     ) -> Result<String, AppError> {
         let size = u64::try_from(upload.size).unwrap_or_default();
+        let name = match upload_name(upload) {
+            Ok(name) => name,
+            Err(error) => {
+                self.discard_in_turn(upload).await;
+                return Err(error);
+            }
+        };
         let storage_turn = match self.lock_org_storage_room(size).await {
             Ok(turn) => turn,
             Err(error) => {
@@ -106,7 +113,7 @@ impl App {
         // Recorded before the session is forgotten: a server that stops in between leaves
         // a closed session, which the clean-up throws away with the object if it has no
         // record.
-        let place = FilePlace::at(&upload.path, &upload.name);
+        let place = FilePlace::at(&upload.path, &name);
         let recorded = self.record_file(upload, place, size).await;
         drop(storage_turn);
         // A record whose answer was lost may be there all the same.
