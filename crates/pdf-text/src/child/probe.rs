@@ -4,14 +4,15 @@
 //! one act in place of the reader: something the confined child should no longer be
 //! able to do. Its answer is one page, the act's outcome: `done`, or `refused` and the
 //! number of the error, and the death signal the kernel holds for it then; or, confined,
-//! the filter kills it. Unfiltered (every step but the filter), the act shows what the
+//! the filter kills it. Confined, it does not ask for its death signal, a call the filter
+//! kills: an act let through answers, and is not taken for one the filter killed. Unfiltered (every step but the filter), the act shows what the
 //! steps before the filter close; unconfined (the limits of resources alone), that it
 //! can be done.
 //!
 //! The acts are the tests' child's (`tests/bin/child.rs`), which opens files and
 //! sockets as this crate does not. It is started as `pdf-text-probe
-//! confined|unfiltered|unconfined <act>`; the act's argument (a path or an address)
-//! comes as the "PDF".
+//! confined|unfiltered|unconfined <act>`; the act's argument (a path, an address or the
+//! server's process id) comes as the "PDF".
 
 use std::io;
 
@@ -43,7 +44,7 @@ pub fn run_if_probe(act: fn(&str, &str) -> io::Result<()>) -> Option<Result<(), 
         confine,
         |argument, _limits, _landlock_abi, output| {
             let acted = act(&name, &String::from_utf8_lossy(&argument));
-            answer(output, &outcome(acted))
+            answer(output, &outcome(acted), confine)
         },
     ))
 }
@@ -60,12 +61,16 @@ fn outcome(acted: io::Result<()>) -> String {
 }
 
 /// Answers one page: `text`, and the death signal the kernel holds for the probe (the
-/// steps before must not have cleared it).
-fn answer(output: &mut Output<'_>, text: &str) -> io::Result<()> {
-    let signal = match rustix::process::parent_process_death_signal()? {
-        Some(rustix::process::Signal::Kill) => "SIGKILL",
-        Some(_) => "another",
-        None => "none",
+/// steps before must not have cleared it), or `unread` if the filter holds it.
+fn answer(output: &mut Output<'_>, text: &str, confine: Confine) -> io::Result<()> {
+    let signal = if confine == Confine::Fully {
+        "unread"
+    } else {
+        match rustix::process::parent_process_death_signal()? {
+            Some(rustix::process::Signal::Kill) => "SIGKILL",
+            Some(_) => "another",
+            None => "none",
+        }
     };
     let first = PageNumber::new(1).expect("1 is a page number");
     wire::write_page(output, first, &format!("{text}; death signal {signal}"))?;

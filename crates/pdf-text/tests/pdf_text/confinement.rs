@@ -118,11 +118,16 @@ async fn on_a_file<T>(act: &str, look: impl Fn(&Path) -> T) -> [(String, T); 3] 
     outcomes.try_into().ok().expect("three")
 }
 
+/// This process's id: the server's, to the probe it starts.
+fn server() -> String {
+    std::process::id().to_string()
+}
+
 #[tokio::test]
 async fn the_child_cannot_read_the_environment_of_the_server() {
     let landlock = by_landlock(1, libc::EACCES).await;
     assert_eq!(
-        three("environ", "").await,
+        three("environ", &server()).await,
         [forbidden(), landlock, DONE.into()]
     );
 }
@@ -221,7 +226,7 @@ async fn the_child_cannot_signal_the_server() {
     // Landlock's scope of signals came with its ABI 6.
     let landlock = by_landlock(6, libc::EPERM).await;
     assert_eq!(
-        three("kill", "").await,
+        three("kill", &server()).await,
         [forbidden(), landlock, DONE.into()]
     );
 }
@@ -232,7 +237,12 @@ async fn the_child_cannot_change_the_limits_of_the_server() {
     let core = rustix::process::getrlimit(rustix::process::Resource::Core);
     let value =
         |limit: Option<u64>| limit.map_or_else(|| "inf".to_owned(), |limit| limit.to_string());
-    let argument = format!("{} {}", value(core.current), value(core.maximum));
+    let argument = format!(
+        "{} {} {}",
+        server(),
+        value(core.current),
+        value(core.maximum)
+    );
     let outcomes = three("prlimit", &argument).await;
     assert_eq!(outcomes, [forbidden(), HELD_DONE.into(), DONE.into()]);
 }
@@ -249,6 +259,26 @@ async fn closed_by_the_filter(acts: &[&str]) {
         .map(|&act| (act, [forbidden(), HELD_DONE.into(), DONE.into()]))
         .collect();
     assert_eq!(outcomes, expected, "confined, unfiltered, unconfined");
+}
+
+/// Acts that only the filter of system calls closes here, and that a host may refuse
+/// of its own (a container's filter refuses `unshare`, `keyctl` and `kcmp` with
+/// `EPERM`): confined, each kills the child; unfiltered and unconfined, it is done, or
+/// refused alike by the host.
+async fn closed_by_the_filter_or_the_host(acts: &[&str]) {
+    let done = [forbidden(), HELD_DONE.into(), DONE.into()];
+    let refused_by_the_host = [
+        forbidden(),
+        refused(libc::EPERM),
+        format!("refused {}; death signal none", libc::EPERM),
+    ];
+    for &act in acts {
+        let outcomes = three(act, "").await;
+        assert!(
+            outcomes == done || outcomes == refused_by_the_host,
+            "{act}: {outcomes:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -271,7 +301,8 @@ async fn the_child_cannot_clear_its_death_signal() {
 async fn the_child_leaves_nothing_in_the_kernel_for_the_next() {
     // Shared memory, a queue of messages, semaphores or a key outlive the child, outside
     // its limits, for the child of the next PDF (another organization's) to read.
-    closed_by_the_filter(&["shm", "msg", "sem", "key"]).await;
+    closed_by_the_filter(&["shm", "msg", "sem"]).await;
+    closed_by_the_filter_or_the_host(&["key"]).await;
     // Landlock refuses to open a POSIX queue, and the kernel has made it all the same.
     let landlock = by_landlock(1, libc::EACCES).await;
     assert_eq!(three("mq", "").await, [forbidden(), landlock, DONE.into()]);
@@ -281,7 +312,8 @@ async fn the_child_leaves_nothing_in_the_kernel_for_the_next() {
 async fn the_child_cannot_reach_past_its_own_calls() {
     // A namespace of its own, the identity of another process's memory, the events of
     // files Landlock lets it name, and memory without a file.
-    closed_by_the_filter(&["unshare", "kcmp", "inotify", "memfd"]).await;
+    closed_by_the_filter(&["inotify", "memfd"]).await;
+    closed_by_the_filter_or_the_host(&["unshare", "kcmp"]).await;
     // Counting events is a host's choice (`perf_event_paranoid`): wherever the host
     // allows or refuses it, the filter kills the child first.
     let [confined, ..] = three("perf", "").await;
@@ -307,12 +339,13 @@ async fn what_ends_a_reader_ends_the_filtered_child_alike() {
 
 #[tokio::test]
 async fn the_child_keeps_no_descriptor_it_was_left() {
-    // A shell opens 9 without close-on-exec and becomes the probe.
+    // A shell opens 9 without close-on-exec and becomes the probe, which writes nothing
+    // to it: confined, the filter kills it (it may write to 1 and 2 alone).
     let left_open = |mode: &str| ChildCommand {
         program: PathBuf::from("/bin/sh"),
         args: [
             "-c",
-            "exec 9</dev/null; exec \"$0\" pdf-text-probe \"$1\" fd",
+            "exec 9<>/dev/null; exec \"$0\" pdf-text-probe \"$1\" fd",
         ]
         .map(OsString::from)
         .into_iter()
@@ -323,7 +356,7 @@ async fn the_child_keeps_no_descriptor_it_was_left() {
     for mode in MODES {
         outcomes.push(outcome(left_open(mode), "").await);
     }
-    assert_eq!(outcomes, [forbidden(), refused(libc::ENOENT), DONE.into()]);
+    assert_eq!(outcomes, [forbidden(), refused(libc::EBADF), DONE.into()]);
 }
 
 #[tokio::test]

@@ -100,15 +100,19 @@ mod acts {
     use std::net::{SocketAddr, TcpStream, UdpSocket};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixStream;
-    use std::os::unix::process::parent_id;
     use std::time::Duration;
 
     use libc::c_long;
 
-    /// Does the act `name` on `argument`.
+    /// Does the act `name` on `argument`: a path, an address, or the server's process id
+    /// (which the probe cannot ask for: after the filter, `getppid` would kill it before
+    /// the act).
     pub(crate) fn act(name: &str, argument: &str) -> io::Result<()> {
         match name {
-            "environ" => std::fs::read(format!("/proc/{}/environ", parent_id())).map(drop),
+            "environ" => {
+                let server = process(argument)?.as_raw_nonzero();
+                std::fs::read(format!("/proc/{server}/environ")).map(drop)
+            }
             "read" => std::fs::read(argument).map(drop),
             "unlink" => std::fs::remove_file(argument),
             "chmod" => std::fs::set_permissions(argument, PermissionsExt::from_mode(0o600)),
@@ -121,11 +125,14 @@ mod acts {
                 socket.send_to(b"probe", address(argument)?).map(drop)
             }
             "fork" => std::process::Command::new("/bin/true").status().map(drop),
-            // A descriptor the shell that became the probe opened as 9, without
-            // close-on-exec.
-            "fd" => std::fs::symlink_metadata("/proc/self/fd/9").map(drop),
-            "kill" => signal_the_parent(),
-            "prlimit" => limit_the_parent(argument),
+            // A descriptor the shell that became the probe opened as 9, for reading and
+            // writing, without close-on-exec: nothing written to it.
+            "fd" => {
+                let nothing = [0_u8; 0];
+                call(libc::SYS_write, [9, address_of(nothing.as_ptr()), 0, 0, 0]).map(drop)
+            }
+            "kill" => signal_the_server(argument),
+            "prlimit" => limit_the_server(argument),
             // What would give the server's pipe, or a socket, an owner to signal: a
             // pair of sockets, `ioctl` and `fcntl` (here a harmless command of each).
             "socketpair" => UnixStream::pair().map(drop),
@@ -281,16 +288,20 @@ mod acts {
         Ok(rustix::fs::utimensat(rustix::fs::CWD, path, &times, flags)?)
     }
 
-    /// Signal 0 to the parent: whether a signal would be let through, sending none.
-    fn signal_the_parent() -> io::Result<()> {
-        Ok(rustix::process::test_kill_process(parent()?)?)
+    /// Signal 0 to the server, whose process id is `argument`: whether a signal would be
+    /// let through, sending none.
+    fn signal_the_server(argument: &str) -> io::Result<()> {
+        Ok(rustix::process::test_kill_process(process(argument)?)?)
     }
 
-    /// Sets the parent's limit of core files to `argument`'s, `current maximum` (each a
-    /// number or `inf`): the parent's own values, so that nothing changes if it is let
-    /// through.
-    fn limit_the_parent(argument: &str) -> io::Result<()> {
-        let mut values = argument.split(' ').map(|value| match value {
+    /// Sets the limit of core files of the server to `argument`'s, `pid current maximum`
+    /// (each limit a number or `inf`): the server's own values, so that nothing changes if
+    /// it is let through.
+    fn limit_the_server(argument: &str) -> io::Result<()> {
+        let (server, limits) = argument
+            .split_once(' ')
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        let mut values = limits.split(' ').map(|value| match value {
             "inf" => Ok(None),
             number => number.parse().map(Some).map_err(io::Error::other),
         });
@@ -304,14 +315,14 @@ mod acts {
             maximum: next()?,
         };
         let core = rustix::process::Resource::Core;
-        rustix::process::prlimit(Some(parent()?), core, limit)?;
+        rustix::process::prlimit(Some(process(server)?), core, limit)?;
         Ok(())
     }
 
-    /// The parent's process id.
-    fn parent() -> io::Result<rustix::process::Pid> {
-        let parent = i32::try_from(parent_id()).map_err(io::Error::other)?;
-        rustix::process::Pid::from_raw(parent).ok_or_else(|| io::ErrorKind::NotFound.into())
+    /// The process whose id is `argument`.
+    fn process(argument: &str) -> io::Result<rustix::process::Pid> {
+        let id = argument.parse().map_err(io::Error::other)?;
+        rustix::process::Pid::from_raw(id).ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     /// The address in `argument`.

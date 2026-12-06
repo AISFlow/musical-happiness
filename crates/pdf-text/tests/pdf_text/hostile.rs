@@ -4,9 +4,9 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{
-    ChildCommand, Death, ExtractError, Extraction, Extractor, Limits, Truncation,
-};
+#[cfg(target_os = "linux")]
+use fvoci_pdf_text::{ChildCommand, Extractor};
+use fvoci_pdf_text::{Death, ExtractError, Extraction, Limits, Truncation};
 
 use crate::fixtures::{Pdf, deflate_bomb, document, fonts, line, page_dictionary, stream};
 use crate::{extract_within, texts};
