@@ -1,15 +1,29 @@
 //! Mail through Cloudflare Email Service's REST API, faked: recovery and invitation
 //! messages leave through the queue under the account's token, and its answers sort
-//! the attempts.
+//! the attempts; a message past its last attempt is not sent again.
 
 use std::time::Duration;
 
-use fvoci_model::Invitation;
+use fvoci_model::{Invitation, new_id};
+use fvoci_server::auth::now_millis;
+use fvoci_store::testing::time_sql;
 use serde_json::json;
 
 use crate::common::{ROOT_WORKSPACE_ID, Setup, TestServer};
 use crate::fake_provider::{CLOUDFLARE_TOKEN, FakeProvider, Provider};
+use crate::mail_outbox::settled;
 use crate::metrics::{sample, scrape_until};
+
+/// Makes every message that waits due now, as its retry comes, and starts the server
+/// again, whose drain finds it so.
+async fn retried(th: TestServer) -> TestServer {
+    th.app
+        .store()
+        .execute_unchecked("UPDATE mail_outbox SET not_before = created_at WHERE outcome IS NULL")
+        .await
+        .expect("due");
+    th.killed_and_started_again(async |_| {}).await
+}
 
 async fn request_reset(th: &TestServer) {
     th.anonymous()
@@ -168,5 +182,54 @@ async fn a_server_choosing_cloudflare_without_a_key_does_not_start() {
         assert!(refusal.contains(key), "{key}: {refusal}");
         assert!(!refusal.contains(CLOUDFLARE_TOKEN), "{refusal}");
     }
+    fake.stop();
+}
+
+/// A message left unfinished after its last attempt (its server stopped, or could not
+/// write how the attempt ended) is claimed again once its lease runs out, or the
+/// server starts again: given up then, not sent again.
+#[tokio::test]
+async fn a_message_left_after_its_last_attempt_is_not_sent_again() {
+    let fake = FakeProvider::start().await;
+    let th = Setup::native()
+        .mail(fake.settings(Provider::Cloudflare))
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let user = th
+        .app
+        .store()
+        .get_user_by_username("user1")
+        .await
+        .expect("user1");
+    let last = th.config.smtp.mail_attempts;
+    let now = now_millis();
+    th.app
+        .store()
+        .execute_unchecked(&format!(
+            "INSERT INTO mail_outbox (id, kind, lane, recipient, user_id, payload, created_at, \
+             not_before, attempts, last_error, leased_until, leased_by) VALUES ('{}', \
+             'password_reset', 0, '{}', '{}', '{{\"language\":\"en\"}}', {now}, {now}, {last}, \
+             'deferred', {now}, '{}')",
+            new_id(),
+            user.email,
+            user.id,
+            new_id(),
+            now = time_sql(now),
+        ))
+        .await
+        .expect("left after its last attempt, its lease run out");
+    let th = retried(th).await;
+    assert_eq!(
+        settled(&th, 1).await,
+        [format!(
+            "password_reset user1@sample.com given_up deferred {}",
+            last + 1
+        )]
+    );
+    assert!(th.app.finish_background(Duration::from_secs(5)).await);
+    assert!(fake.recorded().await.is_empty(), "not sent again");
+    th.teardown().await;
     fake.stop();
 }

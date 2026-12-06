@@ -20,12 +20,17 @@ use crate::error::AppError;
 
 impl App {
     /// Sends the claimed `mail` once its turn comes, and writes what became of it. A
-    /// stop before its turn lets the message go, its attempt not counted. A recovery
-    /// message whose quarter of an hour is over, as one left by a server that stopped,
-    /// is given up as it is claimed: it does not ask for a turn, which a wait of nothing
-    /// for a turn that is free would still give it.
+    /// stop before its turn lets the message go, its attempt not counted. Given up as it
+    /// is claimed, before it asks for a turn (which a wait of nothing for a turn that is
+    /// free would still give it), and kept with the error of its last attempt: a message
+    /// whose claim counts an attempt past `mail_attempts`, left after its last by a
+    /// server that stopped or could not write how it ended, and a recovery message
+    /// whose quarter of an hour is over.
     pub(super) async fn send_mail(&self, mail: ClaimedMail, held: Held, stop: CancellationToken) {
         let ended = match recovery_late(&mail, Duration::ZERO) {
+            _ if mail.attempts > self.inner.mail.drain.attempts => {
+                Ended::Finished(MailOutcome::GivenUp, None)
+            }
             Some(left) if left.is_zero() => Ended::Finished(MailOutcome::GivenUp, None),
             late => self.attempt_in_turn(&mail, late, held.fence, &stop).await,
         };
