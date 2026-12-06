@@ -12,6 +12,7 @@ pub mod client_address;
 pub mod collab;
 pub mod collab_worker;
 pub mod config;
+pub mod egress;
 pub mod error;
 pub mod file_text;
 mod geo;
@@ -362,12 +363,13 @@ impl Server {
         let restock = app::start_template_restock(&self.app);
         let search = search::start_upkeep(&self.app);
         let telling = app::start_notification_upkeep(&self.app);
+        let stop = CancellationToken::new();
+        let posting = app::start_webhook_upkeep(&self.app, &stop);
         let mail_upkeep = app::start_mail_upkeep(&self.app);
 
         let service = self
             .router()
             .into_make_service_with_connect_info::<Connection>();
-        let stop = CancellationToken::new();
         // When the connections have to be closed by, once the server stops: one
         // deadline for the API's listener and the metrics listener together.
         let drain_by = std::sync::OnceLock::new();
@@ -433,8 +435,8 @@ impl Server {
         uploads.cancel().await;
         restock.cancel().await;
         search::stop_upkeep(search).await;
-        if let Some(telling) = telling {
-            telling.cancel().await;
+        for upkeep in [telling, posting].into_iter().flatten() {
+            upkeep.cancel().await;
         }
         mail_upkeep.cancel().await;
         served.context("serving HTTP")

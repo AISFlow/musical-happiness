@@ -92,6 +92,7 @@ mod upload;
 mod user;
 mod view_canvas;
 mod view_fields;
+mod webhook;
 mod workspace;
 mod workspace_entry;
 
@@ -435,6 +436,15 @@ pub use view_fields::{
     ViewFieldsError, ViewType, drop_malformed_view_fields, gantt_dependency_property_ids,
     place_view_at, sort_board_views, spread_view_orders, validate_view_fields,
     validate_view_filter_values, view_order_of,
+};
+pub use webhook::{
+    IssuedWebhookEndpoint, NewWebhookEndpoint, ParseWebhookEventTypeError,
+    WEBHOOK_DESCRIPTION_MAX_CHARS, WEBHOOK_ENDPOINTS_PER_ORG, WEBHOOK_EVENT_ID_HEADER,
+    WEBHOOK_SECRET_PREFIX, WEBHOOK_SIGNATURE_HEADER, WEBHOOK_URL_MAX_CHARS, WebhookCard,
+    WebhookComment, WebhookDelivery, WebhookDeliveryError, WebhookDeliveryState,
+    WebhookDeliveryType, WebhookDisabledReason, WebhookEndpoint, WebhookEndpointPatch,
+    WebhookEvent, WebhookEventType, WebhookFormSubmission, WebhookMember, WebhookPayload,
+    WebhookTest,
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;

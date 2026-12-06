@@ -1835,6 +1835,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/{orgId}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The webhook endpoints of an organization
+         * @description The oldest first. A secret is never among them.
+         */
+        get: operations["listWebhooks"];
+        put?: never;
+        /**
+         * Register a webhook endpoint
+         * @description Posts the events of `events` to `url` from now on: of the whole organization, or of
+         *     the workspace `workspaceId` alone (which hears of no member). The address is
+         *     `https` and at a public address (400 `webhook_url_refused` otherwise; a server that
+         *     allows private addresses takes `http` too). The answer has the signing secret, this
+         *     once: it is stored sealed with the server's key (409 `secret_key_required` without
+         *     one). An organization has at most 10 endpoints (409 `webhook_limit`); an account's
+         *     own space has none: it has no administrator here, and is answered 404, as every
+         *     route of the webhooks is.
+         */
+        post: operations["createWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/webhooks/{webhookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A webhook endpoint */
+        get: operations["getWebhook"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a webhook endpoint
+         * @description With its log. What it was owed is not posted.
+         */
+        delete: operations["deleteWebhook"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a webhook endpoint
+         * @description What is left out stays; a member is never `null` (400). `enabled` true turns it on
+         *     again and forgets its failures, and what it is owed is due at once; false turns it
+         *     off, and nothing is posted to it until it is on (its deliveries are due at no time,
+         *     `nextAttemptAt` none). A change reaches every delivery but one whose post is under
+         *     way as it is made, which goes out as it began: at the address before, and signed
+         *     with the secret it had.
+         */
+        patch: operations["patchWebhook"];
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The log of a webhook endpoint
+         * @description One page of its deliveries, the newest first: each with its state, how many times
+         *     it was tried, and how the latest try went (the status the endpoint answered, how
+         *     long it took, why it failed). A delivery is kept `webhook_retention_days` after it
+         *     was settled.
+         */
+        get: operations["listWebhookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/deliveries/{eventId}/redeliver": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deliver an event again
+         * @description Makes the delivery due now, with every try again, however it went: under the same
+         *     event identifier, which a receiver that took it already knows. 409 for an endpoint
+         *     that is off, and `webhook_test_pending` for a test while another test of the endpoint
+         *     is still to be posted; 429 while the organization has 100 deliveries asked for
+         *     again that are not yet delivered or failed for good.
+         */
+        post: operations["redeliverWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a webhook endpoint a new secret
+         * @description The answer has it, this once. For a day the old one signs beside it: every post has a
+         *     second `v1`, by the old secret, so that a receiver not yet given the new one still
+         *     takes it; then the new one signs alone. Rotated again within the day, the one it
+         *     replaces signs beside the new one and the one before that signs no more: a rotation
+         *     ends a secret that may have leaked. A post under way as it is rotated goes out
+         *     signed as it began (409 `secret_key_required` without the server's key).
+         */
+        post: operations["rotateWebhookSecret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/{orgId}/webhooks/{webhookId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a webhook endpoint a test
+         * @description An event of the type `webhook.test`, posted within seconds as any event is, and
+         *     logged with the others. The answer is the event. An endpoint has one test still to
+         *     be posted at most: asked for another, the answer is that one, made due now unless
+         *     its post is under way. 409 for an endpoint that is off.
+         */
+        post: operations["testWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/{orgId}/workspaces": {
         parameters: {
             query?: never;
@@ -12043,6 +12199,19 @@ export interface components {
             /** @description Full `webcal://` subscription URL for Apple Calendar on macOS and iOS. */
             webcalUrl: string;
         };
+        /**
+         * @description An endpoint with its signing secret: the one answer that shows the secret, to its
+         *     registration and to the rotation of its secret.
+         */
+        IssuedWebhookEndpoint: {
+            /** @description The endpoint. */
+            endpoint: components["schemas"]["WebhookEndpoint"];
+            /**
+             * @description The secret its deliveries are signed with (`whsec_…`): shown this once. The
+             *     receiver keys HMAC-SHA256 by this text, whole.
+             */
+            secret: string;
+        };
         /** @description The answer to an editor who asked to keep a body as a version now. */
         KeptBodyVersion: {
             /** @description Whether a version was kept, and if not, why. */
@@ -13240,6 +13409,23 @@ export interface components {
              */
             size: number;
         };
+        /** @description An endpoint to register. */
+        NewWebhookEndpoint: {
+            /** @description What it is for. */
+            description?: string;
+            /** @description What to tell it of: at least one. */
+            events: components["schemas"]["WebhookEventType"][];
+            /**
+             * @description Where to post: `https`, at a public address, unless the server lets its webhooks
+             *     reach private addresses.
+             */
+            url: string;
+            /**
+             * @description The workspace whose boards it is to hear of; left out for the whole organization.
+             *     An endpoint of a workspace is told of no member.
+             */
+            workspaceId?: string;
+        };
         /** @description A wiki to make. */
         NewWiki: {
             /** @description The wiki's description. Left out, empty. */
@@ -13288,7 +13474,7 @@ export interface components {
          * @description What a notification tells of.
          * @enum {string}
          */
-        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
+        NotificationKind: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "webhook_disabled";
         /** @description What a notification is about, for a reader who reads it now. */
         NotificationSubject: {
             /**
@@ -17323,6 +17509,245 @@ export interface components {
          * @enum {string}
          */
         ViewType: "board" | "table" | "gallery" | "calendar" | "gantt" | "canvas";
+        /** @description A card an event is about. */
+        WebhookCard: {
+            /** @description The board it is on. */
+            boardId: string;
+            /** @description The card. */
+            cardId: string;
+        };
+        /** @description A comment an event is about. */
+        WebhookComment: {
+            /** @description The board of the card. */
+            boardId: string;
+            /** @description The card it is on. */
+            cardId: string;
+            /** @description The comment. */
+            commentId: string;
+        };
+        /** @description One event's delivery to an endpoint, as its log lists it. */
+        WebhookDelivery: {
+            /**
+             * Format: int64
+             * @description How many times it was posted.
+             */
+            attempts: number;
+            /**
+             * Format: int64
+             * @description When it happened, in milliseconds since the epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description When the endpoint took it.
+             */
+            deliveredAt: number | null;
+            /** @description The event's identifier (`fvoci-event-id`). */
+            eventId: string;
+            /**
+             * Format: int64
+             * @description When it was posted last.
+             */
+            lastAttemptAt: number | null;
+            lastError: components["schemas"]["WebhookDeliveryError"] | null;
+            /**
+             * Format: int64
+             * @description How long the last attempt took, in milliseconds.
+             */
+            lastLatencyMs: number | null;
+            /**
+             * Format: int64
+             * @description The status the endpoint answered last; `null` where it gave none.
+             */
+            lastStatus: number | null;
+            /**
+             * Format: int64
+             * @description When it is posted next, while it is pending; none while its endpoint is off.
+             */
+            nextAttemptAt: number | null;
+            /** @description How it stands. */
+            state: components["schemas"]["WebhookDeliveryState"];
+            /** @description What happened; `webhook.test` for a test. */
+            type: components["schemas"]["WebhookDeliveryType"];
+        };
+        /**
+         * @description Why an attempt failed, in the server's words: never the receiver's.
+         * @enum {string}
+         */
+        WebhookDeliveryError: "timeout" | "unreachable" | "refused_address" | "status" | "redirect" | "secret_unreadable";
+        /**
+         * @description How a delivery stands.
+         * @enum {string}
+         */
+        WebhookDeliveryState: "pending" | "delivered" | "failed";
+        /**
+         * @description What a delivery of the log is of: an event of a type an endpoint hears of
+         *     (`WebhookEventType`), or a test.
+         * @enum {string}
+         */
+        WebhookDeliveryType: "card.created" | "card.updated" | "card.deleted" | "comment.added" | "form.submitted" | "member.joined" | "member.left" | "webhook.test";
+        /**
+         * @description Why an endpoint is told nothing for now.
+         * @enum {string}
+         */
+        WebhookDisabledReason: "manual" | "failing";
+        /** @description An endpoint, as its organization's administrators read it: never its secret. */
+        WebhookEndpoint: {
+            /**
+             * Format: int64
+             * @description When it was registered, in milliseconds since the epoch.
+             */
+            createdAt: number;
+            /** @description Who registered it; `null` once that account is gone. */
+            createdBy: string | null;
+            /** @description What it is for, in the administrators' words; empty for nothing. */
+            description: string;
+            disabledReason: components["schemas"]["WebhookDisabledReason"] | null;
+            /** @description Whether it is posted to now. */
+            enabled: boolean;
+            /** @description What it is told of. */
+            events: components["schemas"]["WebhookEventType"][];
+            /**
+             * Format: int64
+             * @description How many attempts to post to it failed in a row since the last that did not.
+             */
+            failures: number;
+            /** @description Its identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description When its secret was made: at registration, and at each rotation.
+             */
+            secretRotatedAt: number;
+            /**
+             * Format: int64
+             * @description When it was last changed.
+             */
+            updatedAt: number;
+            /** @description Where the events are posted. */
+            url: string;
+            /**
+             * @description The workspace whose boards it hears of; `null` for the whole organization, which
+             *     also hears of its members.
+             */
+            workspaceId: string | null;
+        };
+        /** @description A change of an endpoint: the members left out stay as they are; none is `null`. */
+        WebhookEndpointPatch: {
+            /** @description A new description. */
+            description?: string;
+            /**
+             * @description `false` stops posting to it; `true` starts again, from now on, and forgets the
+             *     failures that turned it off.
+             */
+            enabled?: boolean;
+            /** @description What to tell it of from now on. */
+            events?: components["schemas"]["WebhookEventType"][];
+            /** @description A new address. */
+            url?: string;
+        };
+        /**
+         * @description What is posted to an endpoint: the body of every delivery, signed
+         *     (`fvoci-signature`) and named (`fvoci-event-id`, the same as `id`) in its headers.
+         *     The same event is posted with the same body every time it is tried, but that
+         *     `actorId` turns `null` once its account is erased; a receiver that has an event's
+         *     `id` already has it, whatever the bytes of the body.
+         */
+        WebhookEvent: components["schemas"]["WebhookPayload"] & {
+            /**
+             * @description Who did it, where they are a member of the organization; `null` for a guest, a
+             *     form's sender, the server, or an account that is gone: an account erased before
+             *     its event is delivered is forgotten from it, and the attempts after are posted
+             *     with `null` where those before carried the identifier.
+             */
+            actorId?: string | null;
+            /**
+             * Format: int64
+             * @description When it happened, in milliseconds since the epoch.
+             */
+            createdAt: number;
+            /** @description The event's identifier. */
+            id: string;
+            /** @description The organization it happened in. */
+            organizationId: string;
+            /**
+             * @description The workspace it happened in; `null` for an event of the organization's members
+             *     and for a test.
+             */
+            workspaceId?: string | null;
+        };
+        /**
+         * @description What an endpoint may be told of: a closed list.
+         * @enum {string}
+         */
+        WebhookEventType: "card.created" | "card.updated" | "card.deleted" | "comment.added" | "form.submitted" | "member.joined" | "member.left";
+        /** @description A form's submission an event is about. */
+        WebhookFormSubmission: {
+            /** @description The board of the form. */
+            boardId: string;
+            /** @description The card it made. */
+            cardId: string;
+            /** @description The form. */
+            formId: string;
+        };
+        /** @description A member an event is about. */
+        WebhookMember: {
+            role: components["schemas"]["OrgRole"] | null;
+            /** @description The member's identifier. */
+            userId: string;
+        };
+        /**
+         * @description What an event is about, by its type: the `type` and `data` members of a
+         *     `WebhookEvent`.
+         */
+        WebhookPayload: {
+            /** @description A card was made, or came back from the trash. */
+            data: components["schemas"]["WebhookCard"];
+            /** @enum {string} */
+            type: "card.created";
+        } | {
+            /**
+             * @description A card was changed (not moved in the order of a view alone). Several changes of it
+             *     before the first was posted are one.
+             */
+            data: components["schemas"]["WebhookCard"];
+            /** @enum {string} */
+            type: "card.updated";
+        } | {
+            /** @description A card went to the trash. */
+            data: components["schemas"]["WebhookCard"];
+            /** @enum {string} */
+            type: "card.deleted";
+        } | {
+            /** @description A comment was added to a card. */
+            data: components["schemas"]["WebhookComment"];
+            /** @enum {string} */
+            type: "comment.added";
+        } | {
+            /** @description A public form made a card. */
+            data: components["schemas"]["WebhookFormSubmission"];
+            /** @enum {string} */
+            type: "form.submitted";
+        } | {
+            /** @description Somebody became a member. */
+            data: components["schemas"]["WebhookMember"];
+            /** @enum {string} */
+            type: "member.joined";
+        } | {
+            /** @description A member left, or was removed. */
+            data: components["schemas"]["WebhookMember"];
+            /** @enum {string} */
+            type: "member.left";
+        } | {
+            /** @description An administrator asked for a test: nothing happened. */
+            data: components["schemas"]["WebhookTest"];
+            /** @enum {string} */
+            type: "webhook.test";
+        };
+        /** @description The data of a test: nothing. */
+        WebhookTest: {
+            [key: string]: unknown;
+        };
         /**
          * @description The day a week starts on.
          * @enum {string}
@@ -18380,7 +18805,7 @@ export interface operations {
                 /** @description `true` lists only the notifications not read; `false`, or left out, every one. Anything else is 400. */
                 unread?: boolean;
                 /** @description Lists only the notifications of this kind (`mention`, `assignment`, ...), and of them only those whose `subject` the user reads now: one that says nothing says no kind either, and a page may hold fewer than `perPage` while more follow. Left out, every kind. Anything else is 400. */
-                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container";
+                kind?: "mention" | "assignment" | "comment" | "review_due" | "meeting_upcoming" | "due_soon" | "due_today" | "added_to_container" | "webhook_disabled";
                 /** @description `true` lists the notifications put away (`archiveNotification`) in place of those of the inbox; `false`, or left out, the inbox. Anything else is 400. */
                 archived?: boolean;
             };
@@ -19927,6 +20352,330 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWebhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoints. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewWebhookEndpoint"];
+            };
+        };
+        responses: {
+            /** @description The endpoint, and its secret told this once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedWebhookEndpoint"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookEndpointPatch"];
+            };
+        };
+        responses: {
+            /** @description The endpoint as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWebhookDeliveries: {
+        parameters: {
+            query?: {
+                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
+                page?: number;
+                /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
+                perPage?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The deliveries of the page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    redeliverWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+                /** @description The identifier of an event delivered to the endpoint: `fvoci-event-id` of its posts. */
+                eventId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is due. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many deliveries asked for again (`webhook_redeliveries_pending`). `retryAfter`, and the `Retry-After` header, say how long to wait. */
+            429: {
+                headers: {
+                    /** @description How many seconds to wait before trying again. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotateWebhookSecret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The endpoint, and its new secret told this once. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedWebhookEndpoint"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    testWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers. */
+                orgId: string;
+                /** @description The identifier of a webhook endpoint of the organization. 404 for one of no other organization. */
+                webhookId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The event, owed to the endpoint. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEvent"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */

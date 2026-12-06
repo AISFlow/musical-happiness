@@ -133,7 +133,7 @@ async fn add_organization_member(
         .push_bind(", ", Time(scope.now_millis()))
         .push(")");
     scope.execute(sql).await?;
-    Ok(())
+    crate::webhook_outbox::note_member(scope, user_id, Some(role), "").await
 }
 
 /// The role in an organization that goes with being, or not being, an administrator

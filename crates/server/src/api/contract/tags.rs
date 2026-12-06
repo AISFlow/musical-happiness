@@ -24,6 +24,7 @@ pub(crate) mod tag {
     pub(crate) const NOTIFICATIONS: &str = "notifications";
     pub(crate) const TIME: &str = "time";
     pub(crate) const ORGANIZATION: &str = "organization";
+    pub(crate) const WEBHOOKS: &str = "webhooks";
     pub(crate) const API_TOKENS: &str = "api-tokens";
     pub(crate) const MCP: &str = "mcp";
     pub(crate) const AI: &str = "ai";
@@ -31,7 +32,7 @@ pub(crate) mod tag {
 }
 
 /// The tags in the order the document lists them, each with what it is about.
-pub(super) const TAGS: [(&str, &str); 25] = [
+pub(super) const TAGS: [(&str, &str); 26] = [
     (
         tag::SYSTEM,
         "Whether the server is there, and what a client must know before it signs in.",
@@ -126,6 +127,15 @@ pub(super) const TAGS: [(&str, &str); 25] = [
         tag::ORGANIZATION,
         "What an organization's administrators manage: the organization, its members' \
          roles, its workspaces and their trash, joining a workspace, and the audit logs.",
+    ),
+    (
+        tag::WEBHOOKS,
+        "The webhooks of an organization, for its administrators: the endpoints the server \
+         posts its events to, signed (`fvoci-signature: t=<unix seconds>,v1=<hex>`, the \
+         HMAC-SHA256 under the endpoint's secret of `t`, a dot, and the body) and named \
+         (`fvoci-event-id`, the same every time the event is posted), and the log of what \
+         was posted. The body of a post is a `WebhookEvent`, which names what happened by \
+         identifiers alone. An account's own space has no webhooks.",
     ),
     (
         tag::API_TOKENS,

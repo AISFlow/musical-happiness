@@ -13,7 +13,8 @@ use reqwest::Url;
 use tokio_rustls::rustls::pki_types::CertificateDer;
 use tokio_rustls::rustls::pki_types::pem::PemObject as _;
 
-use crate::auth::oidc::fetch::{Addresses, CONNECT_TIMEOUT, CheckedResolver};
+use crate::auth::oidc::fetch::CONNECT_TIMEOUT;
+use crate::egress::{Addresses, check_target, guarded_client};
 
 /// The most bytes of a certificate's PEM.
 const MAX_CERTIFICATE_BYTES: usize = 16 * 1024;
@@ -95,20 +96,26 @@ impl Certificates {
     ///
     /// Returns an error if the TLS backend cannot be set up, or `test_origin` is no URL.
     pub(super) fn new(test_origin: Option<&str>) -> anyhow::Result<Self> {
-        let builder = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .no_proxy()
-            .timeout(FETCH_TIMEOUT)
-            .connect_timeout(CONNECT_TIMEOUT);
         let (http, test_origin) = match test_origin {
             None => (
-                builder
+                guarded_client(Addresses::PublicOnly)
                     .https_only(true)
-                    .dns_resolver(Arc::new(CheckedResolver::new(Addresses::PublicOnly)))
+                    .timeout(FETCH_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT)
                     .build()?,
                 None,
             ),
-            Some(origin) => (builder.build()?, Some(Url::parse(origin)?)),
+            // The tests' own origin, which the server reads its certificates from
+            // instead of the address a notice names.
+            Some(origin) => (
+                reqwest::Client::builder()
+                    .redirect(reqwest::redirect::Policy::none())
+                    .no_proxy()
+                    .timeout(FETCH_TIMEOUT)
+                    .connect_timeout(CONNECT_TIMEOUT)
+                    .build()?,
+                Some(Url::parse(origin)?),
+            ),
         };
         Ok(Self {
             http,
@@ -179,9 +186,11 @@ impl Certificates {
             tracing::warn!(host = url.host_str(), %cause, "a fetch from SNS failed: {what}");
             failure
         };
-        // A host named by an address would be connected to as it is, without the
-        // resolver that keeps the fetches to public addresses.
-        if self.test_origin.is_none() && url.domain().is_none() {
+        // Checked as every guarded request is ([`check_target`]); and SNS names its
+        // certificates by a name, never by an address, public or not.
+        if self.test_origin.is_none()
+            && (check_target(url, Addresses::PublicOnly).is_err() || url.domain().is_none())
+        {
             return Err(failed("an address", &url.as_str(), FetchFailed::Permanent));
         }
         let mut response = self
@@ -261,6 +270,8 @@ mod tests {
             "https://127.0.0.1:9/SimpleNotificationService-a.pem",
             "https://[::1]:9/SimpleNotificationService-a.pem",
             "https://0x7f.1:9/SimpleNotificationService-a.pem",
+            // A name, but with credentials: refused as every guarded request refuses it.
+            "https://u:p@sns.invalid:9/SimpleNotificationService-a.pem",
         ] {
             let url = Url::parse(url).expect("a URL");
             assert_eq!(

@@ -302,7 +302,7 @@ impl App {
 
         let changes = Changes::in_workspace(workspace_id)
             .made(copies.containers, members)
-            .copied(copies.blocks);
+            .changed(copies.blocks);
         self.tell(changes);
     }
 

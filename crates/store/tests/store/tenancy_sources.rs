@@ -594,7 +594,7 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 10] = [
+    const ALLOWED: [&str; 11] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
@@ -605,6 +605,9 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
         "app/due_reminders.rs",
         "app/housekeeping.rs",
         "app/notifications.rs",
+        // The organization of an endpoint its administrator is told was turned off,
+        // as the row of the notification names it.
+        "app/notifications/webhooks.rs",
         // The application's own `App::scoped`.
         "app/reach.rs",
         "app/templates.rs",
@@ -658,7 +661,7 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 9] = [
+    const TAKEN: [(&str, usize); 10] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
         ("app/course_events.rs", 1),
@@ -666,6 +669,7 @@ fn the_housekeepings_reach_is_taken_in_few_places() {
         ("app/housekeeping.rs", 2),
         ("app/notifications.rs", 2),
         ("app/privacy_notice.rs", 1),
+        ("app/webhook_drain.rs", 1),
         ("lib.rs", 7),
         ("search/upkeep.rs", 3),
     ];
@@ -803,7 +807,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
     // The harnesses that hand the owner's connection out, the tests named in
     // `few_tests_connect_as_a_superuser`, and those that make a database fail or wait on
     // purpose, analyze it, or read its catalog past the wall; and this file.
-    const ALLOWED: [&str; 20] = [
+    const ALLOWED: [&str; 21] = [
         "server/tests/api/common.rs",
         "server/tests/api/email_verification_again.rs",
         "server/tests/api/metrics_work.rs",
@@ -824,6 +828,7 @@ fn few_tests_act_as_the_owner_of_the_tables() {
         "store/tests/store/tenancy_sources.rs",
         "store/tests/store/tenancy_tables.rs",
         "store/tests/store/trash_file_race.rs",
+        "store/tests/store/webhooks.rs",
     ];
     let acting = files_naming(&["owner_database_connection", "execute_as_owner"]);
     assert_eq!(
@@ -856,40 +861,61 @@ fn files_naming(names: &[&str]) -> Vec<String> {
     naming
 }
 
-/// What leaves the server for an address its operator chose, the webhooks of
-/// `block_change_webhooks`, is posted from one place in the server
-/// (`App::tell_webhooks`), which posts nothing of an account's own space. A second
-/// place that posted would post what the first holds back.
-#[test]
-fn the_operators_webhooks_are_posted_from_one_place() {
-    let server = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// The lines of the Rust sources under `crates/<dir>` that `matches`, by their file.
+fn files_with_lines(dir: &str, matches: impl Fn(&str) -> bool) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("the crates directory")
-        .join("server/src");
+        .join(dir);
     let mut files = Vec::new();
-    rust_sources(&server, &mut files);
-    let mut posting = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(&file).expect("a source file");
-        let name = file
-            .strip_prefix(&server)
-            .expect("under the server's sources")
-            .to_string_lossy()
-            .replace('\\', "/");
-        for line in text.lines() {
-            let code = line.trim_start();
-            if code.starts_with("//") || code.starts_with("pub async fn notify_update(") {
-                continue;
-            }
-            if code.contains("notify_update(") || code.contains("inner.webhook") {
-                posting.push(name.clone());
-            }
-        }
-    }
-    posting.dedup();
+    rust_sources(&root, &mut files);
+    let mut found: Vec<String> = files
+        .into_iter()
+        .filter(|file| {
+            let text = std::fs::read_to_string(file).expect("a source file");
+            text.lines().any(|line| {
+                let code = line.trim_start();
+                !code.starts_with("//") && matches(code)
+            })
+        })
+        .map(|file| {
+            file.strip_prefix(&root)
+                .expect("under the directory")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// What the organizations' webhooks are posted leaves the server for addresses their
+/// administrators chose. It is noted in one module of the store (`webhook_outbox`),
+/// which notes nothing of an account's own space and names what happened by
+/// identifiers alone, and the test event of `webhook_deliveries`; and it is posted
+/// from one place in the server, the drain, through the client the registration
+/// checks addresses with. A second place that noted or posted would post what the
+/// first holds back.
+#[test]
+fn the_webhooks_are_noted_and_posted_from_one_place() {
+    // A unit test's text of such a statement (what the visibility makes of it) notes
+    // nothing.
+    let noting: Vec<String> = files_with_lines("store/src", |code| {
+        code.contains("INSERT INTO webhook_deliveries")
+    })
+    .into_iter()
+    .filter(|file| !file.ends_with("tests.rs"))
+    .collect();
     assert_eq!(
-        posting,
-        ["app/webhooks.rs"],
+        noting,
+        ["webhook_deliveries.rs", "webhook_outbox.rs"],
+        "the modules that note what a webhook is posted"
+    );
+    assert_eq!(
+        files_with_lines("server/src", |code| {
+            code == ".webhooks" || code.contains("inner.webhooks")
+        }),
+        ["app/webhook_drain.rs", "app/webhooks.rs"],
         "the lines that reach the webhook client"
     );
 }

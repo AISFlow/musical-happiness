@@ -67,7 +67,7 @@ struct Named {
 /// too, for what the sweep names: one board and one card for every operation. Any
 /// other 404 fails the test, as an answer of the second organization equal to a
 /// wrong first one would hide a lookup in another organization.
-const NOT_THERE_FOR_A_MEMBER: [&str; 61] = [
+const NOT_THERE_FOR_A_MEMBER: [&str; 70] = [
     // No workspace of an organization has a diary: a diary is of a user's own space.
     "getDiaries",
     "createDiary",
@@ -112,6 +112,15 @@ const NOT_THERE_FOR_A_MEMBER: [&str; 61] = [
     "revokeOrgApiToken",
     "startOidcTrial",
     "testOrgAi",
+    "createWebhook",
+    "deleteWebhook",
+    "getWebhook",
+    "listWebhookDeliveries",
+    "listWebhooks",
+    "patchWebhook",
+    "redeliverWebhook",
+    "rotateWebhookSecret",
+    "testWebhook",
     // A token the member never made.
     "revokeApiToken",
     "getCalendarFeedIcs",
@@ -319,6 +328,9 @@ impl Named {
             .replace("{token}", "a-token-never-made")
             // The instance's suppression list of outgoing mail, which no member reads.
             .replace("{suppressionId}", "a-suppression-never-made")
+            // An endpoint and an event never made: the routes are the administrators'.
+            .replace("{webhookId}", "a-webhook-never-made")
+            .replace("{eventId}", "an-event-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

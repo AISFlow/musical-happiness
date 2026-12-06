@@ -26,6 +26,7 @@ use crate::members;
 use crate::notification_noting::Telling;
 use crate::org_admin;
 use crate::trash;
+use crate::webhook_outbox::Posting;
 use crate::workspace_membership;
 
 /// Message sent from a streaming block producer into [`Store::create_containers`]
@@ -268,7 +269,8 @@ impl Store {
     /// of [`Creator::Admin`] in the order of the boards and then those of
     /// [`NewContainers::with_members`]; the boards and blocks of `new` are left as they
     /// were stored. What is made with its board is a copy, a template's or an
-    /// archive's: it names whom the original named, and nobody is told.
+    /// archive's: it names whom the original named, and nobody is told; nor is a card
+    /// or a comment of it posted to a webhook (`webhook_outbox`).
     ///
     /// # Errors
     ///
@@ -383,7 +385,8 @@ pub(crate) async fn create_containers<E>(
         // Parents first, wherever in the list they are: a copied board hands its blocks
         // over oldest first, and a block may be older than the block it is on.
         NewBlocks::Whole(blocks) => {
-            blocks::insert_blocks(scope, blocks, user_id, body_files, Telling::Nobody).await?;
+            let how = (body_files, Telling::Nobody);
+            blocks::store_blocks(scope, blocks, user_id, how, Posting::WithTheirBoard).await?;
         }
         NewBlocks::Streamed(batches) => {
             stream_block_batches_in_tx(scope, user_id, body_files, batches, abort).await?;
@@ -396,13 +399,14 @@ pub(crate) async fn create_containers<E>(
                 first.container_id, first.id
             )));
         };
-        blocks::insert_new_cards(
+        let how = (body_files, Telling::Nobody);
+        blocks::store_new_cards(
             scope,
             board,
             new_cards,
             user_id,
-            body_files,
-            Telling::Nobody,
+            how,
+            Posting::WithTheirBoard,
         )
         .await?;
     }
@@ -469,6 +473,7 @@ async fn stream_block_batches_in_tx<E>(
                         telling: Telling::Nobody,
                     },
                     &mut rooms,
+                    Posting::WithTheirBoard,
                 )
                 .await?,
             );

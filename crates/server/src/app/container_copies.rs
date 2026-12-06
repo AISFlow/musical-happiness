@@ -271,7 +271,7 @@ impl App {
             .map_or("", |container| container.workspace_id.as_str());
         let changes = Changes::in_workspace(workspace_id)
             .made(copies.containers.iter().cloned(), members.iter().cloned())
-            .copied(copies.blocks.iter().cloned());
+            .changed(copies.blocks.iter().cloned());
         self.tell(changes);
 
         Ok((copies, members))
