@@ -61,9 +61,12 @@ impl<'a> BoardEvent<'a> {
 /// The change of a card, held to be noted at the end of its batch.
 #[derive(Debug, Clone)]
 pub(crate) struct HeldChange {
-    board_id: String,
-    card_id: String,
-    actor_id: String,
+    /// The card's board.
+    board: String,
+    /// The card.
+    card: String,
+    /// Who changed it.
+    actor: String,
 }
 
 /// The changes of cards a batch holds, from [`hold_changes`] to [`note_held_changes`].
@@ -95,18 +98,18 @@ pub(crate) async fn note_held_changes(
     let held = scope.take_held_changes();
     let mut actors: Vec<&str> = Vec::new();
     for change in &held {
-        if !actors.contains(&change.actor_id.as_str()) {
-            actors.push(&change.actor_id);
+        if !actors.contains(&change.actor.as_str()) {
+            actors.push(&change.actor);
         }
     }
     for actor_id in actors {
         let events: Vec<BoardEvent<'_>> = held
             .iter()
-            .filter(|change| change.actor_id == actor_id)
+            .filter(|change| change.actor == actor_id)
             .map(|change| BoardEvent {
                 kind: WebhookEventType::CardUpdated,
-                board_id: &change.board_id,
-                card_id: &change.card_id,
+                board_id: &change.board,
+                card_id: &change.card,
                 comment_id: "",
                 form_id: "",
             })
@@ -202,9 +205,9 @@ pub(crate) async fn note_changed(
     }
     if let Some(held) = scope.held_changes() {
         held.push(HeldChange {
-            board_id: after.container_id.clone(),
-            card_id: after.id.clone(),
-            actor_id: actor_id.to_owned(),
+            board: after.container_id.clone(),
+            card: after.id.clone(),
+            actor: actor_id.to_owned(),
         });
         return Ok(());
     }
