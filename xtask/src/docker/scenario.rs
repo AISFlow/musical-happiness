@@ -210,7 +210,7 @@ pub(super) fn run(trial: &Trial, directory: &Path) -> Result<()> {
     client.expect(
         "POST",
         "/api/v1/login",
-        Some(&json!({"username": "smoke", "password": password})),
+        Some(&json!({"email": "smoke@example.com", "password": password})),
     )?;
     let workspaces = client.expect("GET", "/api/v1/users/me/workspaces", None)?;
     let workspace = workspaces

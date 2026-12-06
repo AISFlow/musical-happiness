@@ -4,7 +4,7 @@ fn probe() -> Container {
     Container {
         name: "probe-pg".to_owned(),
         host_port: 15999,
-        image: "postgres:18",
+        image: POSTGRES_IMAGE,
         internal_port: 5432,
         environment: vec!["POSTGRES_USER=postgres".to_owned()],
         shm_bytes: None,
@@ -46,7 +46,7 @@ fn a_container_is_published_on_the_loopback_interface_only() {
             "POSTGRES_USER=postgres",
             "--publish",
             "127.0.0.1:15999:5432",
-            "postgres:18",
+            POSTGRES_IMAGE,
             "server",
             "-s3",
         ],
@@ -261,14 +261,8 @@ fn the_default_containers_use_digest_pinned_images_matching_ci() {
     let postgres = Container::postgres().expect("the default container");
     let object_store = Container::object_store().expect("the default container");
     for image in [postgres.image, object_store.image] {
-        let digest = image
-            .split_once("@sha256:")
-            .map_or_default(|(_, digest)| digest);
         assert!(
-            digest.len() == 64
-                && digest
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')),
+            pinned_by_digest(image),
             "expected a 64-hex sha256 digest pin, got {image}"
         );
     }
@@ -285,6 +279,57 @@ fn the_default_containers_use_digest_pinned_images_matching_ci() {
             "test-services.sh does not define {expected}"
         );
     }
+}
+
+/// Whether `image` names a 64-hex sha256 digest.
+fn pinned_by_digest(image: &str) -> bool {
+    let digest = image
+        .split_once("@sha256:")
+        .map_or_default(|(_, digest)| digest);
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+}
+
+/// Every PostgreSQL pin names pgvector's image of its major on trixie (whose glibc
+/// orders text as the stock image's does) by its tag, pinned by digest, and
+/// `docker/compose.yaml` runs the one the tests run, for the server and the role script.
+/// This reads the text only: Docker reads no tag beside a digest, so what the digest
+/// names (an index for amd64 and arm64, its Debian and collation) is checked where it is
+/// pulled, by `.github/scripts/test-services.sh` in CI.
+#[test]
+fn every_postgres_image_is_pgvectors_of_its_major_and_compose_runs_the_tests_one() {
+    let root = crate::workspace_root();
+    let read = |path: &str| {
+        std::fs::read_to_string(root.join(path)).unwrap_or_else(|error| panic!("{path}: {error}"))
+    };
+    let script = read(".github/scripts/test-services.sh");
+    for (variable, major) in [
+        ("POSTGRES_17_IMAGE", 17),
+        ("POSTGRES_IMAGE", 18),
+        ("POSTGRES_19_IMAGE", 19),
+    ] {
+        let prefix = format!("{variable}='");
+        let image = script
+            .lines()
+            .find_map(|line| line.strip_prefix(&prefix)?.strip_suffix('\''))
+            .unwrap_or_else(|| panic!("test-services.sh defines no {variable}"));
+        let tag = image.split_once("@sha256:").map_or(image, |(tag, _)| tag);
+        assert!(
+            tag.starts_with("pgvector/pgvector:")
+                && tag.ends_with(&format!("-pg{major}-trixie"))
+                && pinned_by_digest(image),
+            "{variable} is not pgvector's image of {major} on trixie, pinned: {image}"
+        );
+    }
+    let wanted = format!("image: {POSTGRES_IMAGE}");
+    let compose = read("docker/compose.yaml");
+    assert_eq!(
+        compose.lines().filter(|line| line.trim() == wanted).count(),
+        2,
+        "docker/compose.yaml runs {POSTGRES_IMAGE} for `postgres` and `roles`"
+    );
 }
 
 #[test]

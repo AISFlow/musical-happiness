@@ -1,0 +1,18 @@
+[package]
+name = "fvoci-webdav"
+description = "WebDAV as RFC 4918, 4331 and 5689 write it: methods, headers, the If header and bounded XML bodies, without input or output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fvoci-model.workspace = true
+jiff.workspace = true
+percent-encoding.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true
