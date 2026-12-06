@@ -9,8 +9,10 @@
 //! * a chain of two or more `replace`, `replacen` or `replaceAll` calls where one
 //!   replaces a markup character ([`is_markup`]) with an escape (`&…;`, `\<`, `%3C`),
 //!   or reads or writes an entity;
-//! * in the web app, a regular expression that matches a tag: one that opens with `<`
-//!   and something after it (`/<body[^>]*>/`, not `/</g`).
+//! * in the web app, a regular expression that may match a tag: one with a branch that
+//!   opens with `<`, bare or in a group or a lookaround, and is not known to go on as text
+//!   ([`pattern`]: `/<body[^>]*>/`, `/<+div/` and `/(<)script/` are refused, `/</g`,
+//!   `/<=/` and `/(<=|<)\s*(-?\d+)/` pass). What it cannot read refuses.
 
 use anyhow::Result;
 use syn::spanned::Spanned as _;
@@ -20,6 +22,8 @@ use crate::guard::{Guard, Place, Switch};
 use crate::guards::{Found, Workspace};
 use crate::production::Source;
 use crate::web_sources::{self, WebSource};
+
+use self::pattern::{Budget, branches, opens_tag};
 
 pub(crate) const GUARD: Guard = Guard {
     name: "markup escaped or parsed by hand",
@@ -221,9 +225,19 @@ fn web_findings(
             .rfind('/')
             .filter(|close| *close > 0)
             .map_or("", |close| &literal[1..close]);
-        let tag = body.strip_prefix('^').unwrap_or(body).strip_prefix('<');
-        if tag.is_some_and(|rest| !rest.is_empty()) {
-            found.push((start, "a regular expression reads markup"));
+        let budget = Budget::new();
+        if branches(body)
+            .into_iter()
+            .any(|branch| opens_tag(branch, &budget))
+        {
+            found.push((
+                start,
+                if budget.spent() {
+                    "a regular expression too complex to tell it reads no markup"
+                } else {
+                    "a regular expression reads markup"
+                },
+            ));
         }
     }
     found
@@ -273,5 +287,6 @@ fn literal_text(argument: &str) -> &str {
     quoted.or(regex).unwrap_or("")
 }
 
+mod pattern;
 #[cfg(test)]
 mod tests;

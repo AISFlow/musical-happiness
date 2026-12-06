@@ -76,6 +76,9 @@
   }: Props = $props();
 
   const uid = $props.id();
+  // The column hands a card a piece of its window anew whenever the window moves: the box is
+  // measured again only for another card, not observed anew in the observer's own pass.
+  const cardId = $derived(card.id);
   const badges = $derived(badgesOf(card));
   const subcards = $derived(face.hierarchy?.progressOf(card.id));
   const parentHint = $derived(face.hierarchy?.parentOf(card));
@@ -125,7 +128,7 @@
   aria-posinset={position + 1}
   aria-setsize={count}
   class={['group/card relative shrink-0', dragged && 'hidden']}
-  {@attach (element: HTMLElement) => measure?.(element, card.id)}
+  {@attach (element: HTMLElement) => measure?.(element, cardId)}
 >
   <div
     role="link"

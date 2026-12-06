@@ -35,16 +35,17 @@
   import { badgesOf, changeOption, type FaceContext } from './board-data.ts';
   import ColumnMenu from './ColumnMenu.svelte';
   import {
-    CardHeights,
     cardsBetween,
     contentHeight,
     drawnRuns,
+    heightsOf,
     guessHeight,
     piecesOf,
     topsOf,
     WINDOW_FROM,
   } from './column-window.ts';
   import type { Activation } from '../selection.svelte.ts';
+  import { WindowHeights } from '../window-heights.ts';
 
   import { columnIdOf, type MoveTarget } from './kanban.ts';
   import KanbanCard from './KanbanCard.svelte';
@@ -160,13 +161,15 @@
   const windowed = $derived(group.cards.length > WINDOW_FROM);
   let list = $state<HTMLElement | null>(null);
   let scrollTop = $state(0);
+  /** Where the list is scrolled, at once: `scrollTop` follows a card's scroll at its scroll event. */
+  let scrolled = 0;
   let viewHeight = $state(0);
   /** The card that has, or last had, the focus in the list. */
   let focusId = $state<string | undefined>(undefined);
-  const cardHeights = new CardHeights(
+  const cardHeights = new WindowHeights(
     (cardId) => guesses?.get(cardId),
-    (next) => {
-      scrollTop = next;
+    () => {
+      scrolled = list?.scrollTop ?? scrolled;
     },
   );
 
@@ -194,10 +197,11 @@
         )
       : undefined,
   );
-  const heights = $derived(
-    guesses ? staying.map((card) => cardHeights.get(card.id) ?? guesses.get(card.id) ?? 0) : [],
-  );
-  const tops = $derived(topsOf(heights));
+  // The room of the cards left out and the column's height follow a card as soon as it is
+  // measured; which cards are drawn, a frame later (`tops`, window-heights.ts).
+  const heights = $derived(guesses ? heightsOf(staying, cardHeights.readerNow(), guesses) : []);
+  const tops = $derived(topsOf(guesses ? heightsOf(staying, cardHeights.reader(), guesses) : []));
+  const extent = $derived(contentHeight(topsOf(heights), gap, gapHeight));
   const atOf = $derived(windowed ? new Map(staying.map((card, at) => [card.id, at])) : undefined);
   // The card opened last stays drawn once it is closed, even if the column crossed `WINDOW_FROM` meanwhile.
   let openedLast: string | undefined;
@@ -223,8 +227,7 @@
   // back scrolled to its top without a scroll event: put it back where its window is.
   $effect(() => {
     if (drawnAt < 0 || panelId === '' || hidden || !list) return;
-    const wanted = untrack(() => scrollTop);
-    if (list.scrollTop !== wanted) list.scrollTop = wanted;
+    if (list.scrollTop !== scrolled) list.scrollTop = scrolled;
   });
 
   /** The card of whatever took the focus in the list: the card, its menu, the stand-in it is carried as. */
@@ -398,6 +401,7 @@
     bind:clientHeight={viewHeight}
     onscroll={(event) => {
       scrollTop = event.currentTarget.scrollTop;
+      scrolled = scrollTop;
     }}
     onfocusin={onFocusIn}
     {@attach cardHeights.watch}
@@ -411,7 +415,7 @@
       <div
         aria-hidden="true"
         class="pointer-events-none absolute top-0 left-0 w-px"
-        style:height="{contentHeight(tops, gap, gapHeight)}px"
+        style:height="{extent}px"
       ></div>
     {/if}
     {#each pieces as entry (entry.kind === 'card' ? entry.card.id : entry.kind === 'gap' ? GAP_KEY : ` blank ${entry.key}`)}
