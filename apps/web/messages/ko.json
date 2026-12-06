@@ -3927,6 +3927,7 @@
   "automation_date_now": "지금",
   "automation_date_today": "오늘부터 며칠 뒤",
   "automation_days": "오늘부터 며칠 뒤",
+  "automation_days_wrong": "-{max}부터 {max}까지의 정수를 입력하세요. 오늘보다 앞선 날은 0보다 작은 수입니다.",
   "automation_column": "열",
   "automation_no_property": "이 보드에는 이런 종류의 속성이 없습니다.",
   "automation_badge": "자동화",

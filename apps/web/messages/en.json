@@ -3927,6 +3927,7 @@
   "automation_date_now": "Now",
   "automation_date_today": "Today, plus days",
   "automation_days": "Days after today",
+  "automation_days_wrong": "A whole number from -{max} to {max}: below zero for days before today.",
   "automation_column": "Column",
   "automation_no_property": "This board has no property of this kind.",
   "automation_badge": "Automation",

@@ -30,6 +30,7 @@ const PROPERTIES: PropertyTemplate[] = [
     ],
   },
   { id: 'owner', name: 'Owner', type: 'person', options: [] },
+  { id: 'due', name: 'Due', type: 'date', options: [] },
 ];
 
 const RULE: Automation = {
@@ -210,6 +211,39 @@ describe('the builder', () => {
       timeZone: 'Asia/Seoul',
     });
     expect(await screen.findAllByTestId('automation-rule')).toHaveLength(2);
+  });
+
+  it('keeps the days after today as they are typed, and sends them once they are a number', async () => {
+    const create = vi.fn<BoardAutomations['create']>((_ws, boardId, settings) =>
+      Promise.resolve({ ...RULE, ...settings, id: 'rule-2', boardId, paused: null }),
+    );
+    shown({ create });
+    await fireEvent.click(await screen.findByTestId('automation-new'));
+    await fireEvent.input(screen.getByTestId('automation-name'), { target: { value: 'Due' } });
+    await fireEvent.change(screen.getByTestId('automation-action'), {
+      target: { value: 'setProperty' },
+    });
+    await fireEvent.change(screen.getByTestId('automation-action-property'), {
+      target: { value: 'due' },
+    });
+    const days = screen.getByTestId<HTMLInputElement>('automation-action-days');
+    const save = screen.getByTestId<HTMLButtonElement>('automation-save');
+    await fireEvent.input(days, { target: { value: '' } });
+    expect(days.value).toBe('');
+    expect(save.disabled).toBe(true);
+    expect(screen.getByTestId('automation-action-days-wrong').textContent).toContain(
+      'A whole number from -3650 to 3650',
+    );
+    await fireEvent.input(days, { target: { value: '-3' } });
+    expect(days.value).toBe('-3');
+    expect(screen.queryByTestId('automation-action-days-wrong')).toBeNull();
+    await fireEvent.click(save);
+    await waitFor(() => {
+      expect(create).toHaveBeenCalledOnce();
+    });
+    expect(create.mock.calls[0]?.[2].actions).toEqual([
+      { type: 'setProperty', propertyId: 'due', value: { kind: 'today', days: -3 } },
+    ]);
   });
 
   it('names where the server refused the rule, and stays', async () => {

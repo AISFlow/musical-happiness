@@ -11,6 +11,7 @@ import {
   actionOf,
   CONDITION_TYPES,
   conditionOf,
+  daysOf,
   effectText,
   kindOf,
   namesOf,
@@ -144,5 +145,34 @@ describe('the summary of a rule', () => {
       effectText({ type: 'set', propertyId: 'status', before: 'todo', after: 'done' }, names),
     ).toContain('todo label');
     expect(effectText({ type: 'notified', userIds: ['a', 'b'] }, names)).toContain('2');
+  });
+});
+
+describe('the days after today', () => {
+  it('are a whole number the server takes, written as one', () => {
+    expect(['-3', '0', '5', ' 12 ', '-3650', '3650'].map(daysOf)).toEqual([
+      -3, 0, 5, 12, -3650, 3650,
+    ]);
+    expect(['', '-', '3.5', '1e3', '3651', '-3651', 'five'].map(daysOf)).toEqual(
+      Array.from({ length: 7 }, () => undefined),
+    );
+  });
+
+  it('that are no such number keep the rule from being sent', () => {
+    const rule = (days: number | undefined): AutomationSettings => ({
+      ...newRule('UTC'),
+      name: 'Due',
+      actions: [
+        {
+          type: 'setProperty',
+          propertyId: 'due',
+          value: days === undefined ? { kind: 'today' } : { kind: 'today', days },
+        },
+      ],
+    });
+    expect(ruleReady(rule(-3))).toBe(true);
+    expect(ruleReady(rule(undefined))).toBe(true);
+    expect(ruleReady(rule(Number.NaN))).toBe(false);
+    expect(ruleReady(rule(3651))).toBe(false);
   });
 });

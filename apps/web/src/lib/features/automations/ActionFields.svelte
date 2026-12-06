@@ -9,20 +9,19 @@
   import type { PropertyTemplate } from '$lib/logic/wire.ts';
   import type { User } from '$lib/state/backend-model.ts';
   import type { AutomationAction } from '$lib/state/board-automation-types.ts';
-  import { Input } from '$lib/ui/input/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
   import Choice from './Choice.svelte';
   import {
     ACTION_TYPES,
     actionOf,
-    DAYS_MAX,
     fits,
     kindOf,
     TEXT_MAX,
     valueFor,
   } from './rule-draft.ts';
   import { ACTION_NAMES } from './texts.ts';
+  import DaysField from './DaysField.svelte';
   import ValueField from './ValueField.svelte';
 
   interface Props {
@@ -87,26 +86,18 @@
       label={m.automation_value()}
       value={value.kind}
       options={dates}
+      testId="automation-action-date"
       onchange={(kind: string) => {
         onChange({ ...at, value: kind === 'now' ? { kind: 'now' } : { kind: 'today', days: 0 } });
       }}
     />
     {#if value.kind === 'today'}
-      <label class="grid gap-1 text-sm">
-        {m.automation_days()}
-        <Input
-          type="number"
-          class="min-h-touch"
-          min={-DAYS_MAX}
-          max={DAYS_MAX}
-          step={1}
-          value={String(value.days ?? 0)}
-          oninput={(event: Event & { currentTarget: HTMLInputElement }) => {
-            const days = Math.trunc(Number(event.currentTarget.value));
-            if (Number.isFinite(days)) onChange({ ...at, value: { kind: 'today', days } });
-          }}
-        />
-      </label>
+      <DaysField
+        days={value.days}
+        onchange={(days: number) => {
+          onChange({ ...at, value: { kind: 'today', days } });
+        }}
+      />
     {/if}
   {:else}
     <ValueField

@@ -13,6 +13,7 @@ import type {
   AutomationPatch,
   AutomationSettings,
   AutomationTrigger,
+  AutomationValue,
 } from '$lib/state/board-automation-types.ts';
 
 import { ACTION_NAMES, CONDITION_NAMES, TRIGGER_NAMES } from './texts.ts';
@@ -161,6 +162,17 @@ export function valueFor(property: PropertyTemplate | undefined) {
   return { kind: 'text', text: '' } as const;
 }
 
+/**
+ * The days a field's `text` says, as the server takes them: a whole number from
+ * `-DAYS_MAX` to `DAYS_MAX`, written as such (no fraction, no exponent); `undefined`
+ * for anything else, an empty field among it.
+ */
+export function daysOf(text: string): number | undefined {
+  if (!/^-?\d+$/.test(text.trim())) return undefined;
+  const days = Number(text);
+  return Math.abs(days) <= DAYS_MAX ? days : undefined;
+}
+
 /** The kind among `kinds` that a select's `value` names, if it names one. */
 export function kindOf<T extends string>(kinds: readonly T[], value: string): T | undefined {
   return kinds.find((kind) => kind === value);
@@ -202,7 +214,7 @@ export function ruleReady(rule: AutomationSettings): boolean {
       case 'moveToColumn':
         return action.propertyId !== '' && action.optionId !== '';
       case 'setProperty':
-        return action.propertyId !== '';
+        return action.propertyId !== '' && valueReady(action.value);
       case 'clearProperty':
         return action.propertyId !== '';
       case 'addAssignee':
@@ -210,6 +222,13 @@ export function ruleReady(rule: AutomationSettings): boolean {
         return action.propertyId !== '' && action.userId !== '';
     }
   });
+}
+
+/** Whether a value a rule sets is one: days after today a whole number in bounds. */
+function valueReady(value: AutomationValue): boolean {
+  if (value.kind !== 'today') return true;
+  const days = value.days ?? 0;
+  return Number.isInteger(days) && Math.abs(days) <= DAYS_MAX;
 }
 
 /** How the summary names what a rule names: a property, an option of one, a person. */
