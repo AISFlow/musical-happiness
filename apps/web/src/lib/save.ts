@@ -79,26 +79,48 @@ function extensionAt(name: string): number | undefined {
   return plain ? dot : undefined;
 }
 
+/**
+ * The most of `text` that is at most `room` bytes, cut between its characters as they show;
+ * between code points where not even the first of those fits.
+ */
+function within(text: string, room: number): string {
+  let kept = '';
+  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text);
+  for (const { segment } of graphemes) {
+    if (bytesOf(kept + segment) > room) break;
+    kept += segment;
+  }
+  if (kept === '') {
+    for (const character of text) {
+      if (bytesOf(kept + character) > room) break;
+      kept += character;
+    }
+  }
+  return kept;
+}
+
 /** `name` cut to {@link NAME_BYTES} between its characters as they show, before its extension. */
 function cut(name: string): string {
   if (bytesOf(name) <= NAME_BYTES) return name;
   const dot = extensionAt(name);
   const stem = dot === undefined ? name : name.slice(0, dot);
   const extension = dot === undefined ? '' : name.slice(dot);
-  const room = NAME_BYTES - bytesOf(extension);
-  let kept = '';
-  const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(stem);
-  for (const { segment } of graphemes) {
-    if (bytesOf(kept + segment) > room) break;
-    kept += segment;
-  }
-  if (kept === '') {
-    for (const character of stem) {
-      if (bytesOf(kept + character) > room) break;
-      kept += character;
-    }
-  }
-  return kept + extension;
+  return within(stem, NAME_BYTES - bytesOf(extension)) + extension;
+}
+
+/**
+ * The name of a file made from the file `name` (an edit kept as a file of its own:
+ * `회의록.hwpx` → `회의록 (편집본).hwpx`): its stem marked by `mark`, and cut between its
+ * characters as they show so that the whole is a name the server keeps as it is, mark and
+ * all. What follows its last `.`, wherever that is, stays at the end where it is short (as
+ * long as an extension a cut keeps): a version is told by it, so the edit can still be one.
+ */
+export function markedName(name: string, mark: (stem: string) => string): string {
+  const dot = name.lastIndexOf('.');
+  const short = dot >= 0 && bytesOf(name.slice(dot)) <= EXTENSION_BYTES;
+  const [stem, extension] = short ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  const marking = bytesOf(mark(stem) + extension) - bytesOf(stem);
+  return mark(within(stem, NAME_BYTES - marking)) + extension;
 }
 
 /** A name, or why a name sent is none. */

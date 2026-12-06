@@ -7,7 +7,8 @@
  * The name of a file is then held against the vectors the server passes too
  * (`contracts/filename-vectors.json`): the name kept of a name sent or why it is none, its
  * projection every system takes, and the name of a file written from a title. The memory
- * backend keeps names by these rules, and the page saves under them (`save.ts`).
+ * backend keeps names by these rules, and the page saves under them (`save.ts`). An edit kept
+ * as a file of its own is named so that the server keeps its name whole (`markedName`).
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -16,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RequestOptions } from '../../src/lib/api/http.ts';
 import { fileForm, uploadName } from '../../src/lib/api/upload-name.ts';
-import { cleanFilename, fileName, fromTitle, windowsSafe } from '../../src/lib/save.ts';
+import { cleanFilename, fileName, fromTitle, markedName, windowsSafe } from '../../src/lib/save.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const HELPER = 'src/lib/api/upload-name.ts';
@@ -110,5 +111,33 @@ describe('the name of a file', () => {
     const long = fileName('가'.repeat(100), '.csv', 'view');
     expect(long.endsWith('.csv')).toBe(true);
     expect(new TextEncoder().encode(long).length).toBeLessThanOrEqual(255);
+  });
+
+  it('of an edit kept apart is marked, and kept by the server as marked', () => {
+    const mark = (stem: string): string => `${stem} (편집본)`;
+    // What a version is told by stays at the end (the server's extension, the memory
+    // backend's), so that the edit can still be one.
+    expect(markedName('회의록.hwpx', mark)).toBe('회의록 (편집본).hwpx');
+    expect(markedName('.hwp', mark)).toBe(' (편집본).hwp');
+    expect(markedName('보고서.한글', mark)).toBe('보고서 (편집본).한글');
+    expect(markedName('a.v2 final draft copy', mark)).toBe('a.v2 final draft copy (편집본)');
+    expect(markedName('메모', mark)).toBe('메모 (편집본)');
+    const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+    const graphemes = (text: string): string[] =>
+      Array.from(segmenter.segment(text), ({ segment }) => segment);
+    // Up to the longest name kept, in characters of 1 to 8 bytes: the stem is cut by bytes,
+    // between characters as they show (a mark below a letter, a skin tone), and the mark and
+    // the extension stay.
+    for (const piece of ['a', '가', 'e\u0301', 'a\u0332', '😀', '👍🏽']) {
+      for (let count = 1; count <= 260; count += 3) {
+        const edited = cleanFilename(`${piece.repeat(count)}.hwpx`);
+        if (!('name' in edited)) throw new Error(`no name: ${piece}`);
+        const marked = markedName(edited.name, mark);
+        expect(cleanFilename(marked), marked).toEqual({ name: marked });
+        expect(marked.endsWith(' (편집본).hwpx'), marked).toBe(true);
+        const stem = graphemes(marked.slice(0, -' (편집본).hwpx'.length));
+        expect(stem, marked).toEqual(graphemes(edited.name).slice(0, stem.length));
+      }
+    }
   });
 });
