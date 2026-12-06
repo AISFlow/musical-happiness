@@ -8,7 +8,9 @@
 //! bound. The child sets its own limits of address space and CPU time before it reads
 //! a byte of the PDF, and the parent kills it when the wall clock runs out
 //! ([`Limits`]). Whatever the child does, dies, hangs, writes garbage or writes too
-//! much, comes back as an [`ExtractError`], never as a panic of the caller.
+//! much, comes back as an [`ExtractError`], never as a panic of the caller; the pages a
+//! child wrote before it died or ran out of time come back, marked by how the reading
+//! ended ([`Truncation::Killed`], [`Truncation::TimedOut`]).
 //!
 //! The crate holds both ends of the protocol: [`extract`] in the parent, and
 //! [`run_if_child`] in the child, which the executable calls first thing in `main`.

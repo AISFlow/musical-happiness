@@ -85,6 +85,12 @@ ctrlc = { version = "3", features = ["termination"] }
 # the zlib-rs backend of `flate2`, which then serves every user of `flate2` in the server
 # (zip, gzip) in place of miniz_oxide: the same streams inflate the same, and deflating
 # gives other sizes at the same level.
+#
+# Its first `extract_text` reads every page of the document, to find running headers
+# and footers (`ensure_running_artifact_signatures`, `document.rs:16849` in 0.3.78), and
+# no option turns that off: a limit of pages bounds what comes back, not the work. The
+# option to ask upstream for is a field of `ConversionOptions` that turns the pass off,
+# or holds it to the pages read.
 pdf_oxide = { version = "0.3.78", default-features = false, features = ["legacy-crypto"] }
 # The metrics: a registry per server, the Prometheus text format and the process
 # metrics (procfs, Linux). License: Apache-2.0.

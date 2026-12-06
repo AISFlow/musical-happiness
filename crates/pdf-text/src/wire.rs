@@ -8,8 +8,8 @@
 //!   text, UTF-8 in NFC. Pages come in order from 1.
 //! * `U`, an unreadable page: its number (`u32`). It takes its place in the order, and
 //!   its text is empty.
-//! * `E`, the end: one byte, the [`Truncation`] (0 none, 1 pages, 2 the text of a page,
-//!   3 the text of the document). Nothing follows.
+//! * `E`, the end: one byte, the limit the child reached (0 none, 1 pages, 2 the text
+//!   of a page, 3 the text of the document). Nothing follows.
 //! * `R`, a refusal: one byte, why (1 encrypted, 2 malformed, 3 unavailable), a length
 //!   (`u16`) and that many bytes of UTF-8, the detail. Nothing follows; pages before it
 //!   count for nothing.
@@ -21,7 +21,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 
 use crate::error::ProtocolError;
 use crate::limits::Limits;
-use crate::page::{PageNumber, PageText, Truncation};
+use crate::page::{LimitReached, PageNumber, PageText, Truncation};
 
 /// What a request begins with.
 const REQUEST_MAGIC: [u8; 8] = *b"FVPDFQ01";
@@ -164,12 +164,12 @@ pub(crate) fn write_unreadable(output: &mut impl Write, number: PageNumber) -> i
 }
 
 /// Writes the end of an answer of pages.
-pub(crate) fn write_end(output: &mut impl Write, truncated: Option<Truncation>) -> io::Result<()> {
-    let code = match truncated {
+pub(crate) fn write_end(output: &mut impl Write, limit: Option<LimitReached>) -> io::Result<()> {
+    let code = match limit {
         None => 0,
-        Some(Truncation::Pages) => 1,
-        Some(Truncation::PageText) => 2,
-        Some(Truncation::TotalText) => 3,
+        Some(LimitReached::Pages) => 1,
+        Some(LimitReached::PageText) => 2,
+        Some(LimitReached::TotalText) => 3,
     };
     output.write_all(&[b'E', code])
 }
@@ -194,91 +194,164 @@ pub(crate) fn write_refusal(output: &mut impl Write, refusal: &Refusal) -> io::R
 ///
 /// Says where `bytes` is not such an answer.
 pub(crate) fn decode_reply(bytes: &[u8], limits: &Limits) -> Result<Answer, ProtocolError> {
-    let garbled = ProtocolError::Garbled;
-    let mut reader = Reader { bytes };
-    if reader.take(REPLY_MAGIC.len()) != Some(REPLY_MAGIC.as_slice()) {
-        return Err(garbled("it does not begin as an answer"));
-    }
-    let mut pages = Vec::new();
-    let mut unreadable = Vec::new();
-    let mut text_bytes: u64 = 0;
+    let mut frames = Frames::new(bytes, limits)?;
     loop {
-        let tag = reader.u8().ok_or(garbled("it ends without an end"))?;
-        match tag {
-            b'P' | b'U' => {
-                let number = reader.u32().ok_or(garbled("a page is cut short"))?;
-                let expected = u32::try_from(pages.len() + 1).ok();
-                let number = PageNumber::new(number)
-                    .filter(|number| Some(number.get()) == expected)
-                    .ok_or(garbled("a page is out of order"))?;
-                if number.get() > limits.pages.get() {
-                    return Err(garbled("it has more pages than the limit"));
-                }
-                if tag == b'U' {
-                    unreadable.push(number);
-                    pages.push(PageText::unreadable(number));
-                    continue;
-                }
-                let text = page_text(&mut reader, limits)?;
-                text_bytes += u64::try_from(text.len()).expect("a page's length is a u32");
-                if text_bytes > limits.total_text_bytes.get() {
-                    return Err(garbled("its text is over the limit of the document"));
-                }
-                pages.push(PageText::new(number, text).ok_or(garbled("a page is not in NFC"))?);
+        let ending = frames.next().map_err(|stop| match stop {
+            Stop::Cut(reason) | Stop::Garbled(reason) => ProtocolError::Garbled(reason),
+        })?;
+        let Some(ending) = ending else { continue };
+        frames.reader.finish()?;
+        return Ok(match ending {
+            Ending::End(limit) => Answer::Read {
+                pages: frames.pages,
+                unreadable: frames.unreadable,
+                truncated: limit.map(Truncation::from),
+            },
+            Ending::Refused(refusal) => Answer::Refused(refusal),
+        });
+    }
+}
+
+/// The pages whole at the front of the answer of a child that ended before it
+/// finished it: those before the frame the bytes end in, or before the end of the
+/// answer, the pages and those of them unreadable. `None` if the bytes are not the
+/// front of an answer of pages: garbled, or a refusal.
+pub(crate) fn decode_front(
+    bytes: &[u8],
+    limits: &Limits,
+) -> Option<(Vec<PageText>, Vec<PageNumber>)> {
+    let mut frames = Frames::new(bytes, limits).ok()?;
+    loop {
+        match frames.next() {
+            Ok(None) => {}
+            Ok(Some(Ending::End(_))) | Err(Stop::Cut(_)) => {
+                return Some((frames.pages, frames.unreadable));
             }
-            b'E' => {
-                let truncated = match reader.u8() {
-                    Some(0) => None,
-                    Some(1) => Some(Truncation::Pages),
-                    Some(2) => Some(Truncation::PageText),
-                    Some(3) => Some(Truncation::TotalText),
-                    _ => return Err(garbled("its end is unknown")),
-                };
-                return reader.finish().map(|()| Answer::Read {
-                    pages,
-                    unreadable,
-                    truncated,
-                });
-            }
-            b'R' => {
-                let refusal = refusal(&mut reader)?;
-                return reader.finish().map(|()| Answer::Refused(refusal));
-            }
-            _ => return Err(garbled("a frame is unknown")),
+            Ok(Some(Ending::Refused(_))) | Err(Stop::Garbled(_)) => return None,
         }
     }
 }
 
+/// Why a frame was not read: the reason, as [`ProtocolError::Garbled`] says it.
+enum Stop {
+    /// The bytes end before the frame does: an answer cut short.
+    Cut(&'static str),
+    /// The frame breaks the protocol.
+    Garbled(&'static str),
+}
+
+/// What ends an answer.
+enum Ending {
+    /// The end of the pages, and the limit the child reached.
+    End(Option<LimitReached>),
+    /// A refusal.
+    Refused(Refusal),
+}
+
+/// The frames of an answer, read in order, and the pages read so far.
+struct Frames<'bytes, 'limits> {
+    reader: Reader<'bytes>,
+    limits: &'limits Limits,
+    pages: Vec<PageText>,
+    unreadable: Vec<PageNumber>,
+    text_bytes: u64,
+}
+
+impl<'bytes, 'limits> Frames<'bytes, 'limits> {
+    /// The frames after the magic at the front of `bytes`.
+    fn new(bytes: &'bytes [u8], limits: &'limits Limits) -> Result<Self, ProtocolError> {
+        let mut reader = Reader { bytes };
+        if reader.take(REPLY_MAGIC.len()) != Some(REPLY_MAGIC.as_slice()) {
+            return Err(ProtocolError::Garbled("it does not begin as an answer"));
+        }
+        Ok(Self {
+            reader,
+            limits,
+            pages: Vec::new(),
+            unreadable: Vec::new(),
+            text_bytes: 0,
+        })
+    }
+
+    /// Reads the next frame: a page joins the pages (`None`), an end or a refusal is
+    /// returned.
+    fn next(&mut self) -> Result<Option<Ending>, Stop> {
+        let tag = self
+            .reader
+            .u8()
+            .ok_or(Stop::Cut("it ends without an end"))?;
+        match tag {
+            b'P' | b'U' => self.page(tag).map(|()| None),
+            b'E' => {
+                let limit = match self.reader.u8() {
+                    Some(0) => None,
+                    Some(1) => Some(LimitReached::Pages),
+                    Some(2) => Some(LimitReached::PageText),
+                    Some(3) => Some(LimitReached::TotalText),
+                    None => return Err(Stop::Cut("its end is unknown")),
+                    Some(_) => return Err(Stop::Garbled("its end is unknown")),
+                };
+                Ok(Some(Ending::End(limit)))
+            }
+            b'R' => refusal(&mut self.reader).map(|refusal| Some(Ending::Refused(refusal))),
+            _ => Err(Stop::Garbled("a frame is unknown")),
+        }
+    }
+
+    /// The frame of a page after its `tag`: `P` with its text, `U` unreadable.
+    fn page(&mut self, tag: u8) -> Result<(), Stop> {
+        let number = self.reader.u32().ok_or(Stop::Cut("a page is cut short"))?;
+        let expected = u32::try_from(self.pages.len() + 1).ok();
+        let number = PageNumber::new(number)
+            .filter(|number| Some(number.get()) == expected)
+            .ok_or(Stop::Garbled("a page is out of order"))?;
+        if number.get() > self.limits.pages.get() {
+            return Err(Stop::Garbled("it has more pages than the limit"));
+        }
+        if tag == b'U' {
+            self.unreadable.push(number);
+            self.pages.push(PageText::unreadable(number));
+            return Ok(());
+        }
+        let text = page_text(&mut self.reader, self.limits)?;
+        self.text_bytes += u64::try_from(text.len()).expect("a page's length is a u32");
+        if self.text_bytes > self.limits.total_text_bytes.get() {
+            return Err(Stop::Garbled("its text is over the limit of the document"));
+        }
+        let page = PageText::new(number, text).ok_or(Stop::Garbled("a page is not in NFC"))?;
+        self.pages.push(page);
+        Ok(())
+    }
+}
+
 /// The text of a page's frame, after its number.
-fn page_text(reader: &mut Reader<'_>, limits: &Limits) -> Result<String, ProtocolError> {
-    let garbled = ProtocolError::Garbled;
-    let length = reader.u32().ok_or(garbled("a page is cut short"))?;
+fn page_text(reader: &mut Reader<'_>, limits: &Limits) -> Result<String, Stop> {
+    let length = reader.u32().ok_or(Stop::Cut("a page is cut short"))?;
     if length > limits.page_text_bytes.get() {
-        return Err(garbled("a page's text is over the limit of a page"));
+        return Err(Stop::Garbled("a page's text is over the limit of a page"));
     }
     let text = reader
         .take_u32(length)
-        .ok_or(garbled("a page is cut short"))?;
-    utf8(text).ok_or(garbled("a page is not UTF-8"))
+        .ok_or(Stop::Cut("a page is cut short"))?;
+    utf8(text).ok_or(Stop::Garbled("a page is not UTF-8"))
 }
 
 /// The refusal of an `R` frame, after its tag.
-fn refusal(reader: &mut Reader<'_>) -> Result<Refusal, ProtocolError> {
-    let garbled = ProtocolError::Garbled;
-    let code = reader.u8().ok_or(garbled("a refusal is cut short"))?;
-    let length = reader.u16().ok_or(garbled("a refusal is cut short"))?;
+fn refusal(reader: &mut Reader<'_>) -> Result<Refusal, Stop> {
+    let code = reader.u8().ok_or(Stop::Cut("a refusal is cut short"))?;
+    let length = reader.u16().ok_or(Stop::Cut("a refusal is cut short"))?;
     if length > DETAIL_BYTES {
-        return Err(garbled("a refusal's detail is too long"));
+        return Err(Stop::Garbled("a refusal's detail is too long"));
     }
     let detail = reader
         .take(usize::from(length))
-        .ok_or(garbled("a refusal is cut short"))?;
-    let detail = utf8(detail).ok_or(garbled("a refusal's detail is not UTF-8"))?;
+        .ok_or(Stop::Cut("a refusal is cut short"))?;
+    let detail = utf8(detail).ok_or(Stop::Garbled("a refusal's detail is not UTF-8"))?;
     match code {
         1 => Ok(Refusal::Encrypted),
         2 => Ok(Refusal::Malformed(detail)),
         3 => Ok(Refusal::Unavailable(detail)),
-        _ => Err(garbled("a refusal is unknown")),
+        _ => Err(Stop::Garbled("a refusal is unknown")),
     }
 }
 

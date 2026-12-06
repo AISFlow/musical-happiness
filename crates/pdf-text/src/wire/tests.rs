@@ -45,7 +45,7 @@ fn pages_read_back_with_their_numbers_and_their_end() {
         write_page(out, page(1), "한글")?;
         write_unreadable(out, page(2))?;
         write_page(out, page(3), "text")?;
-        write_end(out, Some(Truncation::Pages))
+        write_end(out, Some(LimitReached::Pages))
     });
     let Ok(Answer::Read {
         pages,
@@ -59,6 +59,37 @@ fn pages_read_back_with_their_numbers_and_their_end() {
     assert_eq!(texts, [(1, "한글"), (2, ""), (3, "text")]);
     assert_eq!(unreadable, [page(2)]);
     assert_eq!(truncated, Some(Truncation::Pages));
+}
+
+#[test]
+fn the_front_of_an_answer_cut_short_gives_its_whole_pages() {
+    let two = written(|out| {
+        write_page(out, page(1), "one")?;
+        write_unreadable(out, page(2))
+    });
+    let pages = |bytes: &[u8]| {
+        decode_front(bytes, &limits()).map(|(pages, unreadable)| {
+            let numbers: Vec<u32> = pages.iter().map(|p| p.number().get()).collect();
+            (numbers, unreadable.len())
+        })
+    };
+    assert_eq!(pages(&two), Some((vec![1, 2], 1)));
+    // A frame the bytes end in is left; so is all after an end.
+    let mut cut = written(|out| write_page(out, page(1), "one"));
+    cut.extend_from_slice(b"P\x02\x00");
+    assert_eq!(pages(&cut), Some((vec![1], 0)));
+    let ended = written(|out| {
+        write_page(out, page(1), "one")?;
+        write_end(out, None)
+    });
+    assert_eq!(pages(&ended), Some((vec![1], 0)));
+    assert_eq!(pages(&written(|_| Ok(()))), Some((vec![], 0)));
+    // Garbled bytes, a refusal or no beginning give nothing to keep.
+    let garbled = written(|out| write_page(out, page(2), "two"));
+    assert_eq!(pages(&garbled), None);
+    let refused = written(|out| write_refusal(out, &Refusal::Encrypted));
+    assert_eq!(pages(&refused), None);
+    assert_eq!(pages(b"FVPD"), None);
 }
 
 #[test]

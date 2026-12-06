@@ -65,19 +65,50 @@ async fn a_deflate_bomb_in_a_content_stream() {
 
 #[tokio::test]
 async fn deflate_bombs_under_a_short_cpu_time_end_the_child() {
-    // Four bomb pages, read, take some 4 s of CPU: four times the limit.
+    // Four bomb pages, read, take some 4 s of CPU: four times the limit. The reader's
+    // first pass over them alone (some 0.85 s) may or may not leave page 1 time to
+    // come back; either way the reading ends for its CPU time.
     let short = Limits {
         cpu_seconds: NonZeroU32::new(1).expect("1 s"),
         ..limits()
     };
-    let error = survive(&short, &bombs_after("before the bombs", 4))
+    match survive(&short, &bombs_after("before the bombs", 4)).await {
+        Err(error) => {
+            assert!(
+                matches!(error, ExtractError::Killed(Death::CpuTime)),
+                "{error:?}"
+            );
+            assert_eq!(error.code(), "killed");
+        }
+        Ok(extraction) => {
+            assert_eq!(texts(&extraction)[0], (1, "before the bombs"));
+            assert_eq!(
+                extraction.truncated(),
+                Some(Truncation::Killed(Death::CpuTime))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_page_that_ends_the_child_leaves_the_pages_before_it() {
+    // The first pass over two bomb pages (some 0.43 s of CPU) comes before page 1;
+    // reading page 2 for its text costs 0.85 s more and the child dies of its CPU time
+    // there (or on page 3, on a faster machine). Page 1, written before, comes back.
+    let short = Limits {
+        cpu_seconds: NonZeroU32::new(1).expect("1 s"),
+        ..limits()
+    };
+    let extraction = survive(&short, &bombs_after("before the bombs", 2))
         .await
-        .expect_err("out of CPU time");
-    assert!(
-        matches!(error, ExtractError::Killed(Death::CpuTime)),
-        "{error:?}"
+        .expect("page 1");
+    let pages = texts(&extraction);
+    assert_eq!(pages[0], (1, "before the bombs"));
+    assert!(pages.len() < 3, "{pages:?}");
+    assert_eq!(
+        extraction.truncated(),
+        Some(Truncation::Killed(Death::CpuTime))
     );
-    assert_eq!(error.code(), "killed");
 }
 
 #[tokio::test]

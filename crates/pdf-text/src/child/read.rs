@@ -6,7 +6,7 @@ use std::io::{self, Write};
 use pdf_oxide::PdfDocument;
 use pdf_oxide::error::Error as PdfError;
 
-use crate::page::{PageNumber, Truncation};
+use crate::page::{LimitReached, PageNumber};
 use crate::text;
 use crate::wire::{self, ChildLimits, Refusal};
 
@@ -57,7 +57,7 @@ fn pages(
     count: usize,
     limits: &ChildLimits,
     output: &mut impl Write,
-) -> io::Result<Option<Truncation>> {
+) -> io::Result<Option<LimitReached>> {
     let page_limit = usize::try_from(limits.page_text_bytes.get()).map_err(io::Error::other)?;
     let mut text_left = limits.total_text_bytes.get();
     let mut truncated = None;
@@ -67,28 +67,32 @@ fn pages(
             .and_then(PageNumber::new)
             .filter(|number| number.get() <= limits.pages.get())
         else {
-            return Ok(Some(Truncation::Pages));
+            return Ok(Some(LimitReached::Pages));
         };
         // A page past a spent budget could only cost time, or end the child and the
         // pages already read with it: the reader read every page once on the first
         // (running headers and footers), and reads a page again to give its text.
         if text_left == 0 {
-            return Ok(Some(Truncation::TotalText));
+            return Ok(Some(LimitReached::TotalText));
         }
         let Ok(raw) = document.extract_text(index) else {
             wire::write_unreadable(output, number)?;
+            output.flush()?;
             continue;
         };
         // Past the size of the address space, the text left does not limit a page.
         let room = usize::try_from(text_left).map_or(page_limit, |left| left.min(page_limit));
         let cleaned = text::clean(&raw, room);
         wire::write_page(output, number, &cleaned.text)?;
+        // Each page goes to the parent as it is read: a page after it that ends the
+        // child does not take it along.
+        output.flush()?;
         text_left -= u64::try_from(cleaned.text.len()).map_err(io::Error::other)?;
         if cleaned.cut {
             if room < page_limit {
-                return Ok(Some(Truncation::TotalText));
+                return Ok(Some(LimitReached::TotalText));
             }
-            truncated = Some(Truncation::PageText);
+            truncated = Some(LimitReached::PageText);
         }
     }
     Ok(truncated)

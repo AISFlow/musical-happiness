@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fvoci_pdf_text::{ChildCommand, Death, ExtractError, Limits, ProtocolError};
+use fvoci_pdf_text::{ChildCommand, Death, ExtractError, Limits, ProtocolError, Truncation};
 
 use crate::fixtures::{document, line};
 
@@ -44,6 +44,69 @@ async fn a_child_that_dies_is_killed_by_its_cause() {
             "{script}: {error:?}"
         );
     }
+}
+
+/// The front of an answer: its magic and page 1, `hello`, then `more` bytes.
+fn page_one_then(more: &str) -> String {
+    format!("cat >/dev/null; printf 'FVPDFR01P\\001\\000\\000\\000\\005\\000\\000\\000hello{more}'")
+}
+
+#[tokio::test]
+async fn the_pages_a_child_wrote_before_it_died_come_back() {
+    // Page 1, whole, then the child ends: the page is kept, with the death that
+    // ended the reading; a frame cut short after it is left.
+    let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
+    for script in [
+        format!("{}; kill -XCPU $$", page_one_then("")),
+        format!("{}; kill -XCPU $$", page_one_then("P\\002\\000")),
+    ] {
+        let extraction = fvoci_pdf_text::extract(&shell(&script), &Limits::default(), &pdf)
+            .await
+            .expect("page 1");
+        let pages: Vec<(u32, &str)> = extraction
+            .pages()
+            .iter()
+            .map(|page| (page.number().get(), page.text()))
+            .collect();
+        assert_eq!(pages, [(1, "hello")], "{script}");
+        assert_eq!(
+            extraction.truncated(),
+            Some(Truncation::Killed(Death::CpuTime)),
+            "{script}"
+        );
+    }
+    // A front that is garbled keeps nothing: the death is the answer.
+    let script = "cat >/dev/null; printf 'FVPDFR01P\\002\\000\\000\\000'; kill -XCPU $$";
+    let error = misbehave(script, &Limits::default()).await;
+    assert!(
+        matches!(error, ExtractError::Killed(Death::CpuTime)),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn the_pages_a_child_wrote_before_the_wall_time_come_back() {
+    let limits = Limits {
+        wall_time: Duration::from_millis(500),
+        ..Limits::default()
+    };
+    let pdf = document(&[line(72, 700, "a page").into_bytes()]).build();
+    let script = format!("{}; exec sleep 30", page_one_then(""));
+    let started = Instant::now();
+    let extraction = fvoci_pdf_text::extract(&shell(&script), &limits, &pdf)
+        .await
+        .expect("page 1");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(extraction.pages().len(), 1);
+    assert_eq!(extraction.pages()[0].text(), "hello");
+    assert_eq!(
+        extraction.truncated(),
+        Some(Truncation::TimedOut(limits.wall_time))
+    );
 }
 
 #[tokio::test]

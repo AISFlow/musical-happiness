@@ -2,8 +2,11 @@
 
 use std::fmt;
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use unicode_normalization::is_nfc;
+
+use crate::error::Death;
 
 /// The number of a page as people count pages: the first is 1. Wave 25B keys
 /// `library_pages` by it and Wave 28A cites it.
@@ -94,15 +97,44 @@ pub enum Truncation {
     /// The text of the document reached [`crate::Limits::total_text_bytes`]; the page
     /// that reached it was cut and no page after it was read.
     TotalText,
+    /// The child ended while it read the page after the last one given, as
+    /// [`crate::ExtractError::Killed`] says: the pages it had written are kept, the
+    /// rest are lost. A death before the first page is that error.
+    Killed(Death),
+    /// The wall clock ([`crate::Limits::wall_time`]) ran out while the child read the
+    /// page after the last one given; it was killed, and the pages it had written are
+    /// kept. Before the first page it is [`crate::ExtractError::TimedOut`].
+    TimedOut(Duration),
 }
 
 impl fmt::Display for Truncation {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Pages => "the limit of pages",
-            Self::PageText => "the limit of text of a page",
-            Self::TotalText => "the limit of text of the document",
-        })
+        match self {
+            Self::Pages => formatter.write_str("the limit of pages"),
+            Self::PageText => formatter.write_str("the limit of text of a page"),
+            Self::TotalText => formatter.write_str("the limit of text of the document"),
+            Self::Killed(death) => write!(formatter, "the end of the reader: {death}"),
+            Self::TimedOut(wall) => write!(formatter, "the wall time of {wall:?}"),
+        }
+    }
+}
+
+/// A limit at which the child stopped reading: what the end of its answer says, the
+/// part of [`Truncation`] that the child itself can know.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LimitReached {
+    Pages,
+    PageText,
+    TotalText,
+}
+
+impl From<LimitReached> for Truncation {
+    fn from(limit: LimitReached) -> Self {
+        match limit {
+            LimitReached::Pages => Self::Pages,
+            LimitReached::PageText => Self::PageText,
+            LimitReached::TotalText => Self::TotalText,
+        }
     }
 }
 

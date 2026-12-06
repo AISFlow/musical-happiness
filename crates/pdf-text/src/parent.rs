@@ -13,7 +13,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use crate::child::CHILD_ARGUMENT;
 use crate::error::{Death, ExtractError, ProtocolError};
 use crate::limits::Limits;
-use crate::page::Extraction;
+use crate::page::{Extraction, Truncation};
 use crate::wire::{self, Answer, Refusal, Request};
 
 /// How a child is started: an executable whose `main` calls
@@ -94,16 +94,19 @@ pub async fn extract(
     };
     let request = Request::new(limits, bytes).encode();
     let bound = wire::reply_bound(limits);
+    // Outside the exchange, so that what came before the wall clock ran out is kept.
+    let mut answer = Vec::new();
     let exchange = async {
         // A broken answer ends the exchange at once, whatever the input is waiting on;
         // how the input went is judged with the answer.
-        let (sent, answer) = tokio::try_join!(
+        let (sent, ()) = tokio::try_join!(
             async { Ok::<_, Broken>(send(stdin, &request, pdf).await) },
-            receive(stdout, bound),
+            receive(stdout, bound, &mut answer),
         )?;
-        Ok((sent, answer, child.wait().await))
+        Ok((sent, child.wait().await))
     };
-    let ended = match tokio::time::timeout(limits.wall_time, exchange).await {
+    let ended = tokio::time::timeout(limits.wall_time, exchange).await;
+    let (sent, status) = match ended {
         Ok(Ok(ended)) => ended,
         Ok(Err(broken)) => {
             end(&mut child).await;
@@ -114,16 +117,37 @@ pub async fn extract(
         }
         Err(_elapsed) => {
             end(&mut child).await;
-            return Err(ExtractError::TimedOut(limits.wall_time));
+            let wall = limits.wall_time;
+            return salvage(
+                &answer,
+                limits,
+                Truncation::TimedOut(wall),
+                ExtractError::TimedOut(wall),
+            );
         }
     };
-    let (sent, answer, status) = ended;
     judge(
         &sent,
         &answer,
         status.map_err(ExtractError::Unavailable)?,
         limits,
     )
+}
+
+/// The pages a child that stopped as `stopped` had written whole in `answer`, as an
+/// extraction cut there; `error` if it had written none.
+fn salvage(
+    answer: &[u8],
+    limits: &Limits,
+    stopped: Truncation,
+    error: ExtractError,
+) -> Result<Extraction, ExtractError> {
+    match wire::decode_front(answer, limits) {
+        Some((pages, unreadable)) if !pages.is_empty() => {
+            Extraction::new(pages, unreadable, Some(stopped)).ok_or(error)
+        }
+        _ => Err(error),
+    }
 }
 
 /// Why a child's output could not be read to its end.
@@ -141,16 +165,16 @@ async fn send(mut stdin: ChildStdin, request: &[u8], pdf: &[u8]) -> io::Result<(
     stdin.shutdown().await
 }
 
-/// Reads the child's output to its end, unless it is longer than `bound`.
-async fn receive(stdout: ChildStdout, bound: u64) -> Result<Vec<u8>, Broken> {
-    let mut answer = Vec::new();
+/// Reads the child's output to its end into `answer`, unless it is longer than
+/// `bound`. What was read stays in `answer` if the future is dropped before the end.
+async fn receive(stdout: ChildStdout, bound: u64, answer: &mut Vec<u8>) -> Result<(), Broken> {
     let read = stdout
         .take(bound.saturating_add(1))
-        .read_to_end(&mut answer)
+        .read_to_end(answer)
         .await;
     match read {
         Ok(read) if u64::try_from(read).map_or(true, |read| read > bound) => Err(Broken::TooLong),
-        Ok(_) => Ok(answer),
+        Ok(_) => Ok(()),
         Err(error) => Err(Broken::Failed(error)),
     }
 }
@@ -172,15 +196,23 @@ fn judge(
     status: ExitStatus,
     limits: &Limits,
 ) -> Result<Extraction, ExtractError> {
-    match (status.code(), status.signal()) {
-        (Some(0), _) => {}
-        (Some(code), _) => return Err(ExtractError::Killed(Death::of_code(code))),
-        (None, Some(signal)) => return Err(ExtractError::Killed(Death::of_signal(signal))),
+    let death = match (status.code(), status.signal()) {
+        (Some(0), _) => None,
+        (Some(code), _) => Some(Death::of_code(code)),
+        (None, Some(signal)) => Some(Death::of_signal(signal)),
         (None, None) => {
             return Err(ExtractError::Unavailable(io::Error::other(format!(
                 "the child ended with {status}, neither a code nor a signal"
             ))));
         }
+    };
+    if let Some(death) = death {
+        return salvage(
+            answer,
+            limits,
+            Truncation::Killed(death),
+            ExtractError::Killed(death),
+        );
     }
     match wire::decode_reply(answer, limits).map_err(ExtractError::Protocol)? {
         // A refusal may come before the PDF is read, which ends the pipe to it.
