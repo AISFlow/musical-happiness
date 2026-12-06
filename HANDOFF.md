@@ -207,7 +207,7 @@ Use one of the two ready-to-paste coordinator kickoff prompts below (plus its ma
 ```text
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.
 
-You are cold-starting as the fvoci coordinator session in Mode A (Pre-Launch Wave Resume, Wave 22x+). First read `HANDOFF.md`, `docs/handoff.md`, `apps/web/docs/handoff.md`, and `AGENTS.md`, then verify the repository is on clean `origin/master` (PostgreSQL 18 `0001_baseline.sql` with 91 tables, 70 `org_wall` RLS policies, 23 triggers, 192 indexes; OpenAPI 312 paths / 418 operations; 25 Svelte 5 feature modules; zero length exceptions).
+You are cold-starting as the fvoci coordinator session in Mode A (Pre-Launch Wave Resume, Wave 22x+). First read `HANDOFF.md`, `docs/handoff.md`, `apps/web/docs/handoff.md`, and `AGENTS.md`, then verify the repository is on clean `origin/master` (PostgreSQL 18 `0001_baseline.sql` with 91 tables, 70 `org_wall` RLS policies, 23 triggers, 196 indexes; OpenAPI 312 paths / 418 operations; 25 Svelte 5 feature modules; zero length exceptions).
 
 Operating rules to preserve strictly:
 1. Worktrees & Git Hygiene: Spawn every implementation lane in its own conflict-isolated ORCA worktree off `origin/master` (never commit directly to `master`, never force-push or amend/rebase pushed commits, omit co-author trailers, and keep every `orca-ide` command suffixed with `< /dev/null`). Open every worker prompt with the exact ownership line and instruct workers to read `.agents/skills/` before editing Rust, store, or Svelte files.
