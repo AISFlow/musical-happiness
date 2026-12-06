@@ -16,7 +16,7 @@ type Golden = (
     Option<&'static str>,
 );
 
-const KOREAN: [Golden; 16] = [
+const KOREAN: [Golden; 18] = [
     (
         "보고서를 작성했습니다",
         "보고 서 -0 보고서 작성",
@@ -74,6 +74,13 @@ const KOREAN: [Golden; 16] = [
         "",
         Some("('카카오톡' | '카카오' <-> '톡') & '공유'"),
     ),
+    (
+        "뒷거래 의혹",
+        "거래 -0 뒷거래 의혹",
+        "",
+        Some("('뒷거래' | '거래') & '의혹'"),
+    ),
+    ("긴긴밤", "밤 -0 긴긴밤", "", Some("('긴긴밤' | '밤')")),
     ("을를이가", "을 이가", "", Some("'을' & '이가'")),
     ("ㅋㅋㅋ", "", "", None),
     (
@@ -197,5 +204,21 @@ fn the_next_reading_adds_nouns_and_not_pieces_of_words() {
         ("함", "함수를 호출합니다"),
     ] {
         assert!(!finds(query, text), "{query} misses {text}");
+    }
+}
+
+#[test]
+fn the_next_reading_adds_a_noun_once_and_none_the_best_has_anywhere() {
+    let far = format!("협력 {}협력사", "가나다 ".repeat(200));
+    for (text, added) in [
+        ("협력 2026 협력사", ""),
+        ("협력사 1 협력사", "-0 협력"),
+        (far.as_str(), ""),
+    ] {
+        assert_eq!(
+            analyze(text).added.as_str(),
+            added,
+            "what the next reading adds to {text}, whose Korean is in more than one span"
+        );
     }
 }

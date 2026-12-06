@@ -239,28 +239,46 @@ async fn the_longest_query_postgres_is_given_is_one_it_evaluates() {
     }
 }
 
+/// The rank PostgreSQL gives `text` as the index holds it for the query typed as
+/// `query` (`ts_rank`); 0 if the query does not find it.
+async fn rank(connection: &mut PgConnection, query: &str, text: &str) -> f32 {
+    let tsquery = analyze_query(query)
+        .unwrap_or_else(|| panic!("{query} is something to search for"))
+        .tsquery();
+    let analysis = analyze(text);
+    sqlx::query_scalar(
+        "SELECT ts_rank(setweight(to_tsvector('simple', $1), 'A') \
+         || setweight(to_tsvector('simple', $2), 'D'), $3::tsquery)",
+    )
+    .bind(analysis.best.as_str())
+    .bind(analysis.added.as_str())
+    .bind(&tsquery)
+    .fetch_one(connection)
+    .await
+    .unwrap_or_else(|error| panic!("the rank of {text} for {tsquery}: {error}"))
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_text_found_by_its_best_reading_ranks_above_one_found_by_what_the_next_adds() {
     let mut connection = connect().await;
-    let tsquery = analyze_query("협력").expect("a noun").tsquery();
-    let mut ranks = Vec::new();
-    for text in ["협력 업체 목록", "협력사 미팅 일정"] {
-        let analysis = analyze(text);
-        let rank: f32 = sqlx::query_scalar(
-            "SELECT ts_rank(setweight(to_tsvector('simple', $1), 'A') \
-             || setweight(to_tsvector('simple', $2), 'D'), $3::tsquery)",
-        )
-        .bind(analysis.best.as_str())
-        .bind(analysis.added.as_str())
-        .bind(&tsquery)
-        .fetch_one(&mut connection)
-        .await
-        .unwrap_or_else(|error| panic!("the rank of {text}: {error}"));
-        ranks.push(rank);
-    }
+    let by_best = rank(&mut connection, "협력", "협력 업체 목록").await;
+    let by_added = rank(&mut connection, "협력", "협력사 미팅 일정").await;
     assert!(
-        ranks[1] > 0.0 && ranks[0] > ranks[1],
-        "협력 ranks 협력 업체 above 협력사, which the next reading finds: {ranks:?}"
+        by_added > 0.0 && by_best > by_added,
+        "협력 ranks 협력 업체 ({by_best}) above 협력사, which the next reading finds \
+         ({by_added})"
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_compound_ranks_a_text_that_has_it_above_one_that_has_its_kept_part() {
+    let mut connection = connect().await;
+    let whole = rank(&mut connection, "뒷거래", "뒷거래 의혹").await;
+    let part = rank(&mut connection, "뒷거래", "거래 의혹").await;
+    assert!(
+        part > 0.0 && whole > part,
+        "뒷거래, of which only 거래 is kept, ranks 뒷거래 의혹 ({whole}) above 거래 의혹 \
+         ({part})"
     );
 }
 

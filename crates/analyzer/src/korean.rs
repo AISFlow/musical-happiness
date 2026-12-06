@@ -9,13 +9,12 @@
 //! (`대학교` gives `대`, `학교` and `대학교`).
 //!
 //! For the index, the reading the dictionary ranks next adds its nouns of two syllables
-//! or more that the best has not: `협력사` reads best as `협`, `력사`, and next as
-//! `협력`, `사`, so `협력` finds it. The rest of that reading is more often a piece of a
-//! word than a word (`보` of `보고서`, `인하` of `확인하세요`, `포` of `배포`), and found
-//! more texts that were not asked for than ones that were.
+//! or more that the best reading of the text has not: `협력사` reads best as `협`,
+//! `력사`, and next as `협력`, `사`, so `협력` finds it. The rest of that reading is more
+//! often a piece of a word than a word (`보` of `보고서`, `인하` of `확인하세요`, `포` of
+//! `배포`), and found more texts that were not asked for than ones that were.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
 use std::ops::Range;
 
 use lindera::token::Token as Segment;
@@ -67,10 +66,11 @@ const ADDED: [&str; 2] = ["NNG", "NNP"];
 const ADDED_SYLLABLES: usize = 2;
 
 /// Adds the tokens of the best reading of the span of Korean `span` to `tokens`, in the
-/// order of the text, and with `added` the nouns of the next reading that the index
-/// adds (see the module) to it. `after` is the character of another script the span
-/// follows without a space: it is read before the span, so that a particle on a
-/// foreign word (`fvoci의`) is read as one, not as a noun at the start of a sentence.
+/// order of the text, and with `added` the nouns of two syllables or more of the next
+/// reading to it, which the index adds where the best reading of the text has not
+/// (see the module). `after` is the character of another script the span follows
+/// without a space: it is read before the span, so that a particle on a foreign word
+/// (`fvoci의`) is read as one, not as a noun at the start of a sentence.
 ///
 /// # Panics
 ///
@@ -98,30 +98,20 @@ pub(crate) fn tokens(
     let Some((best, _)) = results.next() else {
         return;
     };
-    let from = tokens.len();
     read(best, &within, tokens);
     let (Some(added), Some((next, _))) = (added, results.next()) else {
         return;
     };
-    let mut seen: HashSet<Lexeme> = tokens[from..]
-        .iter()
-        .flat_map(Token::lexemes)
-        .cloned()
-        .collect();
     for mut segment in next {
         if within.contains(&segment.byte_start) {
-            let lexemes = nouns(&mut segment);
-            added.extend(
-                lexemes
-                    .into_iter()
-                    .filter(|lexeme| seen.insert(lexeme.clone())),
-            );
+            added.extend(nouns(&mut segment));
         }
     }
 }
 
 /// The nouns of two syllables or more of the morpheme `segment`: itself, and what it is
-/// made of (the parts of a compound), as the index adds them from the next reading.
+/// made of (the parts of a compound), of which the index adds those the best reading
+/// has not.
 fn nouns(segment: &mut Segment<'_>) -> Vec<Lexeme> {
     let surface = segment.surface.to_string();
     let details: Vec<&str> = segment.details_iter().collect();
@@ -208,6 +198,16 @@ mod tests {
         );
         assert_eq!(written("작성했습니다"), "작성");
         assert_eq!(written("찾았다"), "찾");
+    }
+
+    #[test]
+    fn a_compound_is_kept_whole_whatever_of_it_is_kept() {
+        assert_eq!(written("대학교"), "대 학교 -0 대학교");
+        assert_eq!(
+            written("뒷거래를"),
+            "거래 -0 뒷거래",
+            "of `뒷/MM+거래/NNG` only the noun is kept"
+        );
     }
 
     #[test]
