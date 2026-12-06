@@ -89,9 +89,8 @@ pub(crate) fn entry_name(
     };
     let text = match std::str::from_utf8(raw) {
         Ok(text) if flags & UTF8_NAME != 0 || unmarked == Unmarked::Utf8 => Cow::Borrowed(text),
-        Ok(_) => cp949()?,
         Err(_) if flags & UTF8_NAME != 0 => return Err(UnreadableName::MarkedUtf8),
-        Err(_) => cp949()?,
+        _ => cp949()?,
     };
     Ok(EntryName {
         path: text.nfc().collect(),
@@ -207,7 +206,7 @@ const SPELLED_CHARS: usize = 300;
 /// Past [`SPELLED_CHARS`] characters, `…`.
 pub(crate) fn spelled(name: &str) -> String {
     let mut characters = name.chars();
-    let spelled: String = characters
+    let mut spelled: String = characters
         .by_ref()
         .take(SPELLED_CHARS)
         .map(|character| {
@@ -219,10 +218,9 @@ pub(crate) fn spelled(name: &str) -> String {
         })
         .collect();
     if characters.next().is_some() {
-        spelled + "…"
-    } else {
-        spelled
+        spelled.push('…');
     }
+    spelled
 }
 
 /// Whether the segments of an entry's path are what macOS's Archive Utility and Finder add

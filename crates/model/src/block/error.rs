@@ -1,4 +1,4 @@
-//! Why a [`Block`](super::Block)(super::Block) is refused before it is stored.
+//! Why a [`Block`](super::Block) is refused before it is stored.
 
 use thiserror::Error;
 

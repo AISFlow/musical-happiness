@@ -1,5 +1,5 @@
 {
-  "description": "Shared test vectors of the name of a file: for each name sent, the name the server keeps of it (CleanFilename::parse) or why it is none (too_long, control, hidden, blank, dots), the projection of the name kept that every system takes (windows_safe), and the name of a file written from it as a title (from_title). Made by crates/model/tests/filename_vectors.rs; FVOCI_REGRESSION_UPDATE=1 writes it anew.",
+  "description": "Shared test vectors of the name of a file: for each name sent, the name the server keeps of it (CleanFilename::parse) or why it is none (too_long, control, hidden, blank, dots), the projection of the name kept that every system takes (windows_safe), and the name of a file written from it as a title (from_title). Made by crates/model/tests/name_vectors.rs; FVOCI_REGRESSION_UPDATE=1 writes it anew.",
   "cases": [
     {"sent":"report.pdf","name":"report.pdf","unfit":null,"projected":"report.pdf","titled":"report.pdf"},
     {"sent":"report.","name":"report.","unfit":null,"projected":"report","titled":"report."},
