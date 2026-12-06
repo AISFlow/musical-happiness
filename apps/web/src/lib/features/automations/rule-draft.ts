@@ -18,35 +18,24 @@ import type {
 
 import { ACTION_NAMES, CONDITION_NAMES, TRIGGER_NAMES } from './texts.ts';
 
-export const TRIGGER_TYPES = [
-  'cardCreated',
-  'propertyChanged',
-  'assigned',
-  'unassigned',
-  'dueReached',
-  'commentAdded',
-] as const satisfies readonly AutomationTrigger['type'][];
+/**
+ * The kinds of each part, in the order the builder offers them: those of the Records of
+ * their names, which name every kind of the contract's unions (a kind the server adds
+ * fails the build until it is named, and is then offered).
+ */
+export const TRIGGER_TYPES = kindsOf(TRIGGER_NAMES);
+export const CONDITION_TYPES = kindsOf(CONDITION_NAMES);
+export const ACTION_TYPES = kindsOf(ACTION_NAMES);
 
-export const CONDITION_TYPES = [
-  'propertyEquals',
-  'propertyEmpty',
-  'propertyNotEmpty',
-  'assigneeIncludes',
-  'isTopLevel',
-  'isChild',
-] as const satisfies readonly AutomationCondition['type'][];
+function kindsOf<Kind extends string>(names: Record<Kind, unknown>): readonly Kind[] {
+  return Object.keys(names) as Kind[];
+}
 
-export const ACTION_TYPES = [
-  'moveToColumn',
-  'setProperty',
-  'clearProperty',
-  'addAssignee',
-  'removeAssignee',
-  'addComment',
-  'notifyUsers',
-] as const satisfies readonly AutomationAction['type'][];
-
-/** The server's limits (`fvoci_model::AUTOMATION_*`). */
+/**
+ * The server's limits (`fvoci_model::AUTOMATION_*`), each held equal to what the contract
+ * publishes by `tests/logic/automations/contract-limits.test.ts`; the rules of a board,
+ * which the contract does not say, by the refusal the server answers past them.
+ */
 export const AUTOMATIONS_MAX = 50;
 export const CONDITIONS_MAX = 10;
 export const ACTIONS_MAX = 10;

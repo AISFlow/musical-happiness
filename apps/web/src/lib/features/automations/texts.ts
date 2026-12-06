@@ -30,14 +30,15 @@ export const CONDITION_NAMES: Record<AutomationCondition['type'], () => string> 
   isChild: m.automation_condition_isChild,
 };
 
+/** In the order the builder offers them. */
 export const ACTION_NAMES: Record<AutomationAction['type'], () => string> = {
+  moveToColumn: m.automation_action_moveToColumn,
   setProperty: m.automation_action_setProperty,
   clearProperty: m.automation_action_clearProperty,
   addAssignee: m.automation_action_addAssignee,
   removeAssignee: m.automation_action_removeAssignee,
   addComment: m.automation_action_addComment,
   notifyUsers: m.automation_action_notifyUsers,
-  moveToColumn: m.automation_action_moveToColumn,
 };
 
 export const OUTCOME_NAMES: Record<AutomationRun['outcome'], () => string> = {
