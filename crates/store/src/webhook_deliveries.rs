@@ -217,7 +217,7 @@ impl Store {
     /// due at no time, and those whose post was under way and never settled (a server
     /// stopped), whose lease is past. For the drain's retention. Returns how many went.
     /// Parks first the rows of endpoints that are off that are due with no lease
-    /// ([`rows::park_strays`]), so that the retention takes them too.
+    /// (`rows::park_strays`), so that the retention takes them too.
     /// Forgets the secrets that rotations replaced [`PREVIOUS_SECRET_SIGNS_MILLIS`] ago
     /// besides.
     ///

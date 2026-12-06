@@ -1296,7 +1296,7 @@ async fn an_account_erased_while_its_delivery_settles_waits_its_turn() {
     let actors = test.texts_unchecked("SELECT actor_id::text FROM webhook_deliveries");
     assert_eq!(
         actors.await.expect("read"),
-        [carol.clone()],
+        [carol.as_str()],
         "hers until erased"
     );
 
