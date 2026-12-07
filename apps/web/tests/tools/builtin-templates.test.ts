@@ -459,6 +459,8 @@ const NOT_SHOWN: Record<'views' | 'properties' | 'nodes' | 'marks', Record<strin
   },
   properties: {
     file: 'has no editor and no value of its own yet: it is shown as an unknown kind',
+    formula: 'is computed by the server from the other properties: no template has one yet',
+    rollup: 'is computed by the server from sub-cards and time entries: a template copies neither',
     // A person property is there, without a value: see the test of the people.
   },
   nodes: {
