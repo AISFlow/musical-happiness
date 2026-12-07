@@ -29,7 +29,6 @@
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
-  import BodyVersions from '$lib/features/card/BodyVersions.svelte';
   import {
     keepVersion,
     pageVersions,
@@ -37,6 +36,7 @@
   } from '$lib/features/card/body-versions.svelte.ts';
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
+  import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
@@ -404,18 +404,23 @@
     </div>
   </div>
   <!-- Another page shown, the dialog of the one before goes with it. -->
-  {#if versions.reading}
-    <BodyVersions
-      bind:open={
-        () => versions.open,
-        (next: boolean) => {
-          versions = { ...versions, open: next };
-        }
-      }
-      reading={versions.reading}
-      container={wiki}
-      of="page"
-    />
+  {#if versions.reading && versions.wikiId && versions.pageId}
+    {@const activeWikiId = versions.wikiId}
+    {@const activePageId = versions.pageId}
+    {@const setVersionsOpen = (next: boolean) => {
+      versions = { ...versions, open: next };
+    }}
+    <LazyDialog chunk={wikiRevisionsDialogChunk} bind:open={() => versions.open, setVersionsOpen}>
+      {#snippet children(WikiRevisionsDialog)}
+        <WikiRevisionsDialog
+          bind:open={() => versions.open, setVersionsOpen}
+          reading={versions.reading}
+          container={wiki}
+          wikiId={activeWikiId}
+          pageId={activePageId}
+        />
+      {/snippet}
+    </LazyDialog>
   {/if}
   {@const title = deleting?.title || m.wiki_page_untitled()}
   {@const days = workspace.trashRetentionDays}

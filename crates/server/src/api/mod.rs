@@ -101,6 +101,7 @@ mod unit_versions;
 mod uploads;
 mod users;
 mod views;
+mod wiki_seals;
 mod wikis;
 mod workspace;
 mod workspace_members;
@@ -181,6 +182,7 @@ fn routes() -> Routes {
         .merge(wikis::routes())
         .merge(page_comments::routes())
         .merge(page_versions::routes())
+        .merge(wiki_seals::routes())
         .merge(diaries::routes())
         .merge(diary_versions::routes())
         .merge(courses::routes())

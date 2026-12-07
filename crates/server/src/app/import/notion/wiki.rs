@@ -11,6 +11,7 @@ use fvoci_model::{
 use fvoci_store::StoreError;
 use serde_json::Value;
 
+use super::super::bundle_stream::check_parse_deadline;
 use super::super::staged::StagedContainer;
 use super::super::summary::{ImportSummary, ImportWarningCode};
 use super::bodies::convert_markdown_off_thread;
@@ -153,9 +154,14 @@ pub(super) async fn build_wiki_container(
     let mut blocks = Vec::with_capacity(plan.pages.len());
 
     for page in &plan.pages {
+        check_parse_deadline(conversion.deadline, limits.parse_timeout)?;
         let body = if let Some(source) = page.source {
             let md_text = bundle
-                .read_text(source.entry, limits.max_text_entry_bytes)
+                .read_text_before(
+                    source.entry,
+                    limits.max_text_entry_bytes,
+                    conversion.deadline,
+                )
                 .await?;
             let base_dir = source
                 .logical_path
