@@ -73,9 +73,9 @@ pub(crate) async fn mark_tus_upload_completed_in_tx(
     upd.bind(Time(complete.completed_at))
         .push_bind(", patching = ", false)
         .push(", patching_since = NULL, patch_lease = NULL, tail_lease = NULL, ")
-        .push("tail_sha256 = NULL, reservation_id = NULL, staged_tail_bytes = 0, ")
-        .push("multipart_id = '', sha256_state = NULL, part_etags = '[]'::jsonb, ")
-        .push("completed_file_id = ")
+        .push("tail_sha256 = NULL, reservation_id = NULL, blob_id = NULL, path = '', ")
+        .push("staged_tail_bytes = 0, multipart_id = '', sha256_state = NULL, ")
+        .push("part_etags = '[]'::jsonb, completed_file_id = ")
         .bind(stored_name)
         .push_bind(" WHERE id = ", Id(complete.upload_id))
         .push_bind(" AND patch_lease = ", Id(complete.patch_lease));

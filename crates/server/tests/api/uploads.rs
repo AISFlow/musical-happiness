@@ -881,11 +881,15 @@ async fn run_stale_lease_race(ts: &TestServer, uid: &str, bytes_a: &[u8], bytes_
         .await
         .expect("send A");
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    ts.execute_as_owner(&format!(
-        "UPDATE uploads SET patching_since = patching_since - interval '10 minutes' \
-         WHERE id = '{uid}' AND patching"
-    ))
-    .await;
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE uploads SET patching_since = patching_since - interval '10 minutes' \
+             WHERE id = '{uid}' AND patching"
+        ))
+        .await
+        .expect("age patch lease");
     let (tx_b, task_b) = spawn_tus_patch(&ts.client, uid, 0);
     tx_b.send(Ok(bytes::Bytes::copy_from_slice(bytes_b)))
         .await
