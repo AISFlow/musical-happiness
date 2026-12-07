@@ -10,7 +10,7 @@ use fvoci_model::fsrs::{
     FsrsCardView, FsrsExportCursor, FsrsRating, FsrsSourceAnchor, FsrsSourceJump, FsrsSourceKind,
     ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewedFsrsCard, parse_anki_tsv,
 };
-use fvoci_model::{BlockType, CleanFilename, ContainerKind, is_id};
+use fvoci_model::{BlockType, CleanFilename, ContainerKind, WorkspaceRole, is_id};
 
 use super::App;
 use crate::error::{AppError, ErrorKind};
@@ -66,7 +66,7 @@ impl App {
             require_readable_linked_container(self, user_id, deck_id, "deck container").await?;
         }
         if let Some(anchor) = new.source.as_ref() {
-            verify_source_anchor_exists(self, user_id, anchor).await?;
+            verify_source_anchor_exists(self, (workspace_id, user_id), anchor).await?;
         }
         let card = self
             .store()
@@ -167,7 +167,7 @@ impl App {
         let Some(anchor) = card.source.as_ref() else {
             return Ok(FsrsSourceJump::unavailable("no_source"));
         };
-        resolve_live_anchor(self, user_id, anchor).await
+        resolve_live_anchor(self, (workspace_id, user_id), anchor).await
     }
 
     /// Parses and imports an Anki-compatible `.tsv` deck under hard byte/row/column bounds
@@ -322,10 +322,10 @@ async fn require_readable_linked_container(
 
 async fn verify_source_anchor_exists(
     app: &App,
-    user_id: &str,
+    (workspace_id, user_id): (&str, &str),
     anchor: &FsrsSourceAnchor,
 ) -> Result<(), AppError> {
-    let jump = resolve_live_anchor(app, user_id, anchor).await?;
+    let jump = resolve_live_anchor(app, (workspace_id, user_id), anchor).await?;
     if jump.available {
         Ok(())
     } else {
@@ -335,10 +335,23 @@ async fn verify_source_anchor_exists(
 
 async fn resolve_live_anchor(
     app: &App,
-    user_id: &str,
+    (workspace_id, user_id): (&str, &str),
     anchor: &FsrsSourceAnchor,
 ) -> Result<FsrsSourceJump, AppError> {
     match anchor.kind {
+        // An item of the workspace's reader, which a guest does not reach.
+        FsrsSourceKind::Reader => {
+            let role = app.actor(user_id, workspace_id).await?.workspace;
+            if role.is_none_or(|role| role == WorkspaceRole::Guest) {
+                return Ok(FsrsSourceJump::unavailable("unavailable"));
+            }
+            let store = app.store();
+            let title = store.reader_item_title(workspace_id, &anchor.target_id);
+            let Some(title) = title.await? else {
+                return Ok(FsrsSourceJump::unavailable("unavailable"));
+            };
+            Ok(available_jump(anchor, None, Some(title), None))
+        }
         FsrsSourceKind::Wiki | FsrsSourceKind::Card | FsrsSourceKind::Unit => {
             let Some(cid) = anchor.container_id.as_deref() else {
                 return Ok(FsrsSourceJump::unavailable("unavailable"));
@@ -350,7 +363,9 @@ async fn resolve_live_anchor(
                 FsrsSourceKind::Wiki => (ContainerKind::Wiki, BlockType::Page),
                 FsrsSourceKind::Card => (ContainerKind::Board, BlockType::Card),
                 FsrsSourceKind::Unit => (ContainerKind::Course, BlockType::Unit),
-                FsrsSourceKind::File | FsrsSourceKind::Paper => unreachable!(),
+                FsrsSourceKind::File | FsrsSourceKind::Paper | FsrsSourceKind::Reader => {
+                    unreachable!()
+                }
             };
             if container.kind != expected_kind {
                 return Ok(FsrsSourceJump::unavailable("unavailable"));
