@@ -96,7 +96,7 @@ describe('FileEditor closeOnBack', () => {
     });
     flushSync();
 
-    const frame = screen.getByTestId<HTMLIFrameElement>('file-editor-frame');
+    const frame = await screen.findByTestId<HTMLIFrameElement>('file-editor-frame');
     const frameWindow = frame.contentWindow;
     if (!frameWindow) throw new Error('iframe has no contentWindow');
     const postMessage = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
@@ -157,7 +157,7 @@ describe('FileEditor closeOnBack', () => {
     });
     flushSync();
 
-    const frame = screen.getByTestId<HTMLIFrameElement>('file-editor-frame');
+    const frame = await screen.findByTestId<HTMLIFrameElement>('file-editor-frame');
     const frameWindow = frame.contentWindow;
     if (!frameWindow) throw new Error('iframe has no contentWindow');
     const postMessage = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);
@@ -193,7 +193,7 @@ describe('FileEditor closeOnBack', () => {
     });
     flushSync();
 
-    const frame = screen.getByTestId<HTMLIFrameElement>('file-editor-frame');
+    const frame = await screen.findByTestId<HTMLIFrameElement>('file-editor-frame');
     const frameWindow = frame.contentWindow;
     if (!frameWindow) throw new Error('iframe has no contentWindow');
     const postMessage = vi.spyOn(frameWindow, 'postMessage').mockImplementation(() => undefined);

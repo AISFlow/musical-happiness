@@ -38,6 +38,7 @@
     type SaveFailure,
   } from '$lib/file-viewer/editing.svelte.ts';
   import { IDLE_AFTER, type EditLease } from '$lib/file-viewer/lease.svelte.ts';
+  import { mountRhwpHost, type RhwpHostHandle } from '$lib/file-viewer/rhwp-host.ts';
   import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -91,6 +92,7 @@
 
   const address = editorAddress(document);
   const compact = $derived(page.stage === 'compact');
+  let editorHandle = $state.raw<RhwpHostHandle | undefined>(undefined);
   /** Short of the widest screens, what the editor says has a line of its own, whole. */
   // What the lease says is long: a line of its own, whole, on the widest screens too.
   const sayApart = $derived(
@@ -100,7 +102,39 @@
       lease?.idleSoon === true,
   );
   const status = $derived(session.status);
+  const failed = $derived(status.name === 'failed');
   const saving = $derived(session.saving);
+
+  /**
+   * Mounts the sandboxed editor iframe directly inside `FileEditor`'s lazy chunk via
+   * `{@attach}` + local `AbortController`, starting `session.attach` and its `ready`
+   * timeout immediately while keeping boot, pre-auth, and board closures at `+0 B`.
+   */
+  function mountHost(container: HTMLDivElement): () => void {
+    const controller = new AbortController();
+    const title = untrack(() => m.file_editor_frame_title({ name: file.name }));
+    const handle = mountRhwpHost(container, session, {
+      address,
+      title,
+      theme: () => display.resolved.theme,
+      signal: controller.signal,
+    });
+    editorHandle = handle;
+    return () => {
+      controller.abort();
+      handle.destroy();
+      if (editorHandle === handle) editorHandle = undefined;
+    };
+  }
+
+  $effect(() => {
+    const handle = editorHandle;
+    const ready = status.name === 'ready';
+    const theme = display.resolved.theme;
+    if (!handle) return;
+    handle.setVisible(ready);
+    if (ready) handle.syncTheme(theme);
+  });
   /** Asked whether to close over changes that are not saved. */
   let discarding = $state(false);
   /** Re-arms the back-button entry whenever Back is intercepted while the editor stays open. */
@@ -140,6 +174,7 @@
     'too-large': () => m.file_editor_save_too_large({ size: humanFileSize(EDIT_LIMITS.bytes) }),
     upload: m.file_editor_save_upload,
     stopped: m.file_editor_save_stopped,
+    plan: m.file_editor_save_plan_limit,
     refused: m.file_editor_save_refused,
   };
 
@@ -268,16 +303,8 @@
     </header>
 
     <div class="relative min-h-0 flex-1 bg-muted">
-      {#if status.name !== 'failed'}
-        <iframe
-          {@attach session.attach}
-          src={address}
-          sandbox="allow-scripts"
-          referrerpolicy="no-referrer"
-          title={m.file_editor_frame_title({ name: file.name })}
-          class={['size-full border-0', status.name !== 'ready' && 'invisible']}
-          data-testid="file-editor-frame"
-        ></iframe>
+      {#if !failed}
+        <div {@attach mountHost} class="size-full" data-testid="file-editor-host"></div>
       {/if}
       {#if status.name === 'opening'}
         <p

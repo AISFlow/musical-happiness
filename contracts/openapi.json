@@ -6143,6 +6143,10 @@
       "FileLease": {
         "description": "Whether somebody has a file open in the editor now, and who.",
         "properties": {
+          "canEditHwpStudio": {
+            "description": "Whether the organization's plan allows Hangul (`.hwp`, `.hwpx`) web studio editing\n(`can_edit_hwp_studio`). Always `true` when entitlements are off or for personal spaces.",
+            "type": "boolean"
+          },
           "editing": {
             "description": "Whether somebody holds the file's lease: has it open in the editor.",
             "type": "boolean"
@@ -6153,6 +6157,7 @@
           }
         },
         "required": [
+          "canEditHwpStudio",
           "editing",
           "editorId"
         ],
@@ -33667,7 +33672,7 @@
         ]
       },
       "put": {
-        "description": "With an empty `leaseId`, takes the file's lease if nobody holds it; with the lease\nthe caller holds, holds on to it. Either way the lease lasts `seconds` from now,\nand is held on to before then (the web app does so every 30 seconds while the\neditor is open). A lease that ended and that nobody else took meanwhile is taken\nanew, under a new `leaseId`. A lease is one editor's: the caller's other window is\nrefused as anybody else is. 409 with the reason `file_being_edited` while another\nlease of the file is held; `getFileLease` then says who. For editors.",
+        "description": "With an empty `leaseId`, takes the file's lease if nobody holds it; with the lease\nthe caller holds, holds on to it. Either way the lease lasts `seconds` from now,\nand is held on to before then (the web app does so every 30 seconds while the\neditor is open). A lease that ended and that nobody else took meanwhile is taken\nanew, under a new `leaseId`. A lease is one editor's: the caller's other window is\nrefused as anybody else is. 409 with the reason `file_being_edited` while another\nlease of the file is held; `getFileLease` then says who. For Hangul documents\n(`.hwp`/`.hwpx` by extension or sniffed bytes) under `entitlements = on`, requires\n`can_edit_hwp_studio` (403 `plan_limit` otherwise). For editors.",
         "operationId": "holdFileLease",
         "parameters": [
           {
@@ -33718,6 +33723,16 @@
               }
             },
             "description": "The lease the caller holds now."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {
@@ -33874,7 +33889,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "Makes a file that was uploaded to the same board or wiki (`uploadFile`,\n`tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what\n`getFile` gives from now on, wherever the file is shown, and the version before\nstays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The\nuploaded file is no file of its own after: its `fileId` names nothing. The file of\nthe path keeps its `fileId` and the name it was uploaded with. Versions past those\nthe server keeps go, the oldest first.\n\n`baseVersion` is the version the new one was made from. If the file has a newer\none by now, nothing changes: 409 with the reason `file_version_stale`, and the\nuploaded file is still a file of the board, to be attached on its own.\n\nThe uploaded file is one that no block shows and that has no versions of its own,\nand its `fileId` ends in the same extension as the file's; any other, and one the\nboard does not have, is 400 at `/fileId`. For editors.",
+        "description": "Makes a file that was uploaded to the same board or wiki (`uploadFile`,\n`tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what\n`getFile` gives from now on, wherever the file is shown, and the version before\nstays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The\nuploaded file is no file of its own after: its `fileId` names nothing. The file of\nthe path keeps its `fileId` and the name it was uploaded with. Versions past those\nthe server keeps go, the oldest first.\n\n`baseVersion` is the version the new one was made from. If the file has a newer\none by now, nothing changes: 409 with the reason `file_version_stale`, and the\nuploaded file is still a file of the board, to be attached on its own.\n\nThe uploaded file is one that no block shows and that has no versions of its own,\nand its `fileId` ends in the same extension as the file's; any other, and one the\nboard does not have, is 400 at `/fileId`. For Hangul documents (`.hwp`/`.hwpx` by\nextension or sniffed bytes) under `entitlements = on`, requires `can_edit_hwp_studio`\n(403 `plan_limit` otherwise). For editors.",
         "operationId": "addFileVersion",
         "parameters": [
           {
@@ -33925,6 +33940,16 @@
               }
             },
             "description": "The new version, the file's newest."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {
@@ -34156,7 +34181,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}/restore": {
       "post": {
-        "description": "Makes the bytes of the version the file's newest version again, as a new version\nby the caller (`restoredFrom` names the one gone back to): the versions between\nstay. A file whose newest version is the one asked for is left as it is, and that\nversion is the answer. `baseVersion` is the file's newest version as the caller\nread it; if the file has a newer one by now, nothing changes: 409 with the reason\n`file_version_stale`. A number the file has no version of, or has none of any more,\nis 404. For editors.",
+        "description": "Makes the bytes of the version the file's newest version again, as a new version\nby the caller (`restoredFrom` names the one gone back to): the versions between\nstay. A file whose newest version is the one asked for is left as it is, and that\nversion is the answer. `baseVersion` is the file's newest version as the caller\nread it; if the file has a newer one by now, nothing changes: 409 with the reason\n`file_version_stale`. A number the file has no version of, or has none of any more,\nis 404. For Hangul documents (`.hwp`/`.hwpx` by extension or sniffed bytes) under\n`entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise). For\neditors.",
         "operationId": "restoreFileVersion",
         "parameters": [
           {
@@ -34217,6 +34242,16 @@
               }
             },
             "description": "The file's newest version as it is now."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {

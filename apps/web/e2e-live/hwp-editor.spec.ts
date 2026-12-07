@@ -79,6 +79,30 @@ test('a member edits an HWPX and saves it as a version; over a newer version, as
   // The frame's document came from the server sandboxed: without an origin, scripts only.
   expect(frames).toEqual([{ status: 200, policy: 'sandbox allow-scripts' }]);
 
+  // Live dark ↔ light theme switch mirrors post-toggle host --background into --fvoci-background.
+  const editorIframe = page.frame({ url: /editor-frame\.html/ });
+  if (!editorIframe) throw new Error('expected sandboxed editor frame');
+  const readHostBg = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+    );
+  const readFrameBg = () =>
+    editorIframe.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--fvoci-background').trim(),
+    );
+  const lightBg = await readHostBg();
+  await expect.poll(readFrameBg).toBe(lightBg);
+  await page.evaluate(() => {
+    document.documentElement.classList.add('dark');
+  });
+  const darkBg = await readHostBg();
+  expect(darkBg).not.toBe(lightBg);
+  await expect.poll(readFrameBg).toBe(darkBg);
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('dark');
+  });
+  await expect.poll(readFrameBg).toBe(lightBg);
+
   await type(page, TYPED);
   await page.getByTestId('file-editor-save').click();
   await expect(said(page)).toHaveText('Saved as version 2.');
@@ -131,6 +155,54 @@ test('a member edits an HWPX and saves it as a version; over a newer version, as
   await expect(attachments).toHaveCount(2);
   await view(page, '회의록 (edited).hwpx');
   await expect(shownText(page)).toContainText(`${TYPED}!`);
+
+  await api.dispose();
+  expect(errors).toEqual([]);
+});
+
+test('a .docx-named HWPX opens read-only in FileViewer when canEditHwpStudio is false', async ({
+  page,
+  baseURL,
+}) => {
+  const base = baseURL ?? '';
+  const owner = person('hwp-docx-gate');
+  await register(base, owner);
+  const api = await signedIn(base, owner);
+  const board = await makeBoard(api, {
+    title: 'Disguised HWPX gate',
+    cards: [{ title: 'Check renamed file', status: 'To do' }],
+  });
+  const cardId = board.cards['Check renamed file'] ?? '';
+  const errors = watchErrors(page);
+
+  await page.route('**/files/*/lease', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ editing: false, editorId: '', canEditHwpStudio: false }),
+      });
+      return;
+    }
+    await route.continue();
+  });
+
+  await page.goto(boardPath(board, board.viewId, cardId));
+  await signInOnPage(page, owner);
+  await page.getByTestId('attach-input').setInputFiles({
+    name: 'disguised.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    buffer: koreanHwpx(),
+  });
+  await expect(page.getByTestId('card-attachments').locator('[data-attachment]')).toHaveCount(1);
+
+  await view(page, 'disguised.docx');
+  await expect(page.getByTestId('file-viewer-editing')).toHaveAttribute(
+    'data-plan-limited',
+    'true',
+  );
+  await expect(page.getByTestId('file-viewer-edit')).toHaveCount(0);
+  await expect(page.getByTestId('file-viewer-studio')).toHaveCount(0);
 
   await api.dispose();
   expect(errors).toEqual([]);

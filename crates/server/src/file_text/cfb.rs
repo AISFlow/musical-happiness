@@ -13,11 +13,14 @@ pub(crate) const CFB_SIGNATURE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0
 pub(crate) const MAX_CFB_META_SECTORS: usize = 4_096;
 /// Maximum sectors followed in a single data-stream chain (65,536 × 512 B = 32 MiB).
 pub(crate) const MAX_CFB_DATA_SECTORS: usize = 65_536;
-/// Maximum directory entries parsed from a compound file.
+/// Maximum directory entries parsed from a compound file during text extraction.
 pub(crate) const MAX_CFB_ENTRIES: usize = 4_096;
+/// Maximum directory entries parsed when sniffing HWP format, matching web's
+/// `compound-file.ts` (`ENTRY_LIMIT`).
+pub(crate) const MAX_CFB_SNIFF_ENTRIES: usize = 10_000;
 
 /// Size of the CFB file header in bytes.
-const HEADER_SIZE: usize = 512;
+pub(crate) const HEADER_SIZE: usize = 512;
 /// Number of initial FAT sector pointers embedded in the CFB header.
 const HEADER_DIFAT_COUNT: usize = 109;
 /// Size of one CFB directory entry in bytes.
@@ -74,22 +77,12 @@ impl<'a> Cfb<'a> {
     /// Parses a compound file header, FAT, directory, and `MiniFAT` with strict bounds.
     /// Returns `None` if the bytes are truncated, cyclic, or not a valid v3/v4 CFB.
     pub(crate) fn parse(bytes: &'a [u8]) -> Option<Self> {
-        if bytes.len() < HEADER_SIZE || bytes.get(..8)? != CFB_SIGNATURE {
-            return None;
-        }
-        let major = read_u16_le(bytes, 26)?;
-        let byte_order = read_u16_le(bytes, 28)?;
-        let sector_shift = read_u16_le(bytes, 30)?;
-        let mini_shift = read_u16_le(bytes, 32)?;
-        let mini_cutoff = read_u32_le(bytes, 56)?;
-        if byte_order != 0xFFFE || mini_shift != 6 || mini_cutoff != MINI_STREAM_CUTOFF {
-            return None;
-        }
-        let sector_size: usize = match (major, sector_shift) {
-            (3, 9) => 512,
-            (4, 12) => 4096,
-            _ => return None,
-        };
+        Self::parse_with_entry_limit(bytes, MAX_CFB_ENTRIES)
+    }
+
+    /// Parses a compound file allowing up to `max_entries` directory slots.
+    pub(crate) fn parse_with_entry_limit(bytes: &'a [u8], max_entries: usize) -> Option<Self> {
+        let (major, sector_size) = parse_header(bytes)?;
         let total_sectors = bytes.len().checked_sub(sector_size)? / sector_size;
         let fat_sectors = read_fat_sector_list(bytes, sector_size, total_sectors)?;
         let mut fat = read_u32_table(bytes, &fat_sectors, sector_size)?;
@@ -98,11 +91,11 @@ impl<'a> Cfb<'a> {
         let first_dir = read_u32_le(bytes, 48)?;
         let dir_sectors = follow_chain(&fat, first_dir, MAX_CFB_META_SECTORS)?;
         let entries_per_sector = sector_size / ENTRY_SIZE;
-        if dir_sectors.len().saturating_mul(entries_per_sector) > MAX_CFB_ENTRIES {
+        if dir_sectors.len().saturating_mul(entries_per_sector) > max_entries {
             return None;
         }
         let dir_bytes = gather_sectors(bytes, &dir_sectors, sector_size, usize::MAX)?;
-        let entries = parse_directory(&dir_bytes, major)?;
+        let entries = parse_directory(&dir_bytes, major, max_entries)?;
         if entries.first()?.entry_type != ENTRY_ROOT {
             return None;
         }
@@ -169,7 +162,7 @@ impl<'a> Cfb<'a> {
             let Some(entry) = self.entries.get(idx) else {
                 continue;
             };
-            if seen.len() >= MAX_CFB_ENTRIES || !seen.insert(idx) {
+            if seen.len() >= self.entries.len() || !seen.insert(idx) {
                 continue;
             }
             found.push(idx);
@@ -425,10 +418,14 @@ fn gather_sectors(
     Some(out)
 }
 
-/// Parses 128-byte directory entries from the directory stream.
-fn parse_directory(directory: &[u8], major: u16) -> Option<Vec<DirectoryEntry>> {
+/// Parses 128-byte directory entries from the directory stream up to `max_entries`.
+fn parse_directory(
+    directory: &[u8],
+    major: u16,
+    max_entries: usize,
+) -> Option<Vec<DirectoryEntry>> {
     let count = directory.len() / ENTRY_SIZE;
-    if count == 0 || count > MAX_CFB_ENTRIES {
+    if count == 0 || count > max_entries {
         return None;
     }
     let mut entries = Vec::with_capacity(count);
@@ -465,6 +462,27 @@ fn sector_byte_offset(sector: u32, sector_size: usize) -> Option<usize> {
         .ok()?
         .checked_add(1)?
         .checked_mul(sector_size)
+}
+
+/// Validates a 512-byte OLE2 CFB header and returns `(major_version, sector_size)`.
+pub(crate) fn parse_header(bytes: &[u8]) -> Option<(u16, usize)> {
+    if bytes.len() < HEADER_SIZE || bytes.get(..8)? != CFB_SIGNATURE {
+        return None;
+    }
+    let major = read_u16_le(bytes, 26)?;
+    let byte_order = read_u16_le(bytes, 28)?;
+    let sector_shift = read_u16_le(bytes, 30)?;
+    let mini_shift = read_u16_le(bytes, 32)?;
+    let mini_cutoff = read_u32_le(bytes, 56)?;
+    if byte_order != 0xFFFE || mini_shift != 6 || mini_cutoff != MINI_STREAM_CUTOFF {
+        return None;
+    }
+    let sector_size = match (major, sector_shift) {
+        (3, 9) => 512,
+        (4, 12) => 4096,
+        _ => return None,
+    };
+    Some((major, sector_size))
 }
 
 pub(crate) fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
