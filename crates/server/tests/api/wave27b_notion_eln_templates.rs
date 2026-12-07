@@ -80,17 +80,7 @@ async fn make_wiki_page_with_revisions(client: &Client, wiki_id: &str) -> (Strin
     (page_id, oldest, newest)
 }
 
-#[tokio::test]
-async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_dedup() {
-    let s3 = FakeS3::start().await;
-    let ts = Setup::native()
-        .s3(s3.config())
-        .start()
-        .await
-        .init_basic()
-        .await;
-    let org_id = org_of(&ts).await;
-
+fn build_wave27b_notion_obsidian_zip() -> Vec<u8> {
     let mut payload = vec![0_u8; 10 * MIB + 512 * 1024];
     for (idx, byte) in payload.iter_mut().enumerate() {
         *byte = u8::try_from((idx.wrapping_mul(29) + (idx >> 10)) % 251).expect("byte");
@@ -98,7 +88,7 @@ async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_ded
     let root_md = b"# Research Index\nSee [[Experiment Alpha|Alpha Run]] and [Direct](Experiment%20Alpha%2022222222222222222222222222222222.md).\n![[big_capture.bin]]\n![[big_capture_copy.bin]]\n";
     let child_md = b"# Experiment Alpha\nObservations verified.\n";
     let csv = "Name,완료,날짜,연락처\n세미나 1,예,2026년 5월 1일,pi@univ.ac.kr\n".as_bytes();
-    let archive = build_stored_and_deflated_zip(&[
+    build_stored_and_deflated_zip(&[
         (
             "Research Index 11111111111111111111111111111111.md",
             root_md,
@@ -124,7 +114,20 @@ async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_ded
             &payload,
             zip::CompressionMethod::Stored,
         ),
-    ]);
+    ])
+}
+
+#[tokio::test]
+async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_dedup() {
+    let s3 = FakeS3::start().await;
+    let ts = Setup::native()
+        .s3(s3.config())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let archive = build_wave27b_notion_obsidian_zip();
 
     let upload_id =
         crate::uploads::tus_upload_import(&ts.client, TEST_WORKSPACE_ID, "notion.zip", &archive)
@@ -182,10 +185,9 @@ async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_ded
     let part_sizes = s3
         .recorded_part_sizes(blob_key)
         .expect("recorded part sizes for deduplicated 10.5 MiB blob");
-    let expected_part = usize::try_from(BLOB_PART_BYTES).expect("part size");
     assert_eq!(
         part_sizes,
-        vec![expected_part, 512 * 1024],
+        vec![BLOB_PART_BYTES, 512 * 1024],
         "R2 strict 10 MiB equal non-trailing part invariant"
     );
     assert_eq!(
@@ -232,7 +234,11 @@ async fn wiki_revision_line_diff_and_non_destructive_restore() {
         after.len() >= 3,
         "restore creates a new revision without rewriting history: {after:?}"
     );
-    assert_eq!(after[0]["cause"], json!("restored"), "latest cause restored");
+    assert_eq!(
+        after[0]["cause"],
+        json!("restored"),
+        "latest cause restored"
+    );
     assert!(
         after.iter().any(|v| v["version"] == json!(v1))
             && after.iter().any(|v| v["version"] == json!(v2)),
@@ -262,7 +268,7 @@ async fn setup_eln_seal_fixture() -> (TestServer, Client, Client, String, String
 async fn eln_revision_seal_plan_gate_pi_signoff_receipt_and_downgrade_safety() {
     let (_ts, op, pi, org_id, wiki_id, page_id, v1) = setup_eln_seal_fixture().await;
     let seal_url = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/body-versions/{v1}/seal");
-    let seals_url = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/seals");
+    let list_seals_url = format!("{TEST_WS}/wikis/{wiki_id}/pages/{page_id}/seals");
 
     // Free org lacks can_seal_revisions -> 403 plan_limit.
     check_plan_limit(
@@ -327,15 +333,19 @@ async fn eln_revision_seal_plan_gate_pi_signoff_receipt_and_downgrade_safety() {
     );
 
     // Downgrade back to Free: new seals/sign-offs blocked, existing audit reads/verify remain intact.
-    grant(&op, &org_id, &json!({"tier": "free", "reason": "downgrade"}))
-        .await
-        .check_ok();
+    grant(
+        &op,
+        &org_id,
+        &json!({"tier": "free", "reason": "downgrade"}),
+    )
+    .await
+    .check_ok();
     check_plan_limit(
         &pi.post(&format!("{seal_url}/sign-off"), &json!({"note": "after"}))
             .await,
         "can_seal_revisions",
     );
-    let listed: Vec<Value> = op.get(&seals_url).await.ok_json();
+    let listed: Vec<Value> = op.get(&list_seals_url).await.ok_json();
     assert_eq!(
         listed.len(),
         1,

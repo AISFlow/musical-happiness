@@ -158,6 +158,22 @@ async fn assert_seal_and_signoff_immutable(org_store: &Store, seal_id: &str, sig
     );
 }
 
+async fn erase_organization_for_pipa(test: &common::TestStore, org_id: &str) {
+    let steps = [
+        format!("UPDATE organizations SET default_workspace_id = NULL WHERE id = '{org_id}'"),
+        format!("DELETE FROM blocks WHERE org_id = '{org_id}'"),
+        format!("DELETE FROM containers WHERE org_id = '{org_id}'"),
+        format!("DELETE FROM workspaces WHERE org_id = '{org_id}'"),
+        format!("DELETE FROM organizations WHERE id = '{org_id}'"),
+    ];
+    for sql in steps {
+        test.system()
+            .execute_unchecked(&sql)
+            .await
+            .expect("PIPA org cascade erasure step must succeed");
+    }
+}
+
 #[tokio::test]
 async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
     let test = common::setup().await;
@@ -231,36 +247,8 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
 
     assert_seal_and_signoff_immutable(&org_store, &seal_id, &signoff_id).await;
 
-    // 5. PIPA statutory organization cascade erasure MUST succeed and remove both rows
-    // (mirroring `account_erasure::remove_organization`: workspaces first, then org).
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE organizations SET default_workspace_id = NULL WHERE id = '{org_id}'"
-        ))
-        .await
-        .expect("clear default_workspace_id");
-    test.system()
-        .execute_unchecked(&format!(
-            "DELETE FROM blocks WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("remove org blocks");
-    test.system()
-        .execute_unchecked(&format!(
-            "DELETE FROM containers WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("remove org containers");
-    test.system()
-        .execute_unchecked(&format!(
-            "DELETE FROM workspaces WHERE org_id = '{org_id}'"
-        ))
-        .await
-        .expect("remove org workspaces");
-    test.system()
-        .execute_unchecked(&format!("DELETE FROM organizations WHERE id = '{org_id}'"))
-        .await
-        .expect("PIPA org cascade delete must succeed past immutability trigger");
+    // 5. PIPA statutory organization cascade erasure MUST succeed and remove both rows.
+    erase_organization_for_pipa(&test, &org_id).await;
 
     let remaining_seals: i64 = test
         .system()

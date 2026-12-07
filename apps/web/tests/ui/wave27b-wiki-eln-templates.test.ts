@@ -159,7 +159,7 @@ function makeWorkspaceStub(
     me: { id: currentUserId },
     userName: (id: string) => names[id] ?? id,
     learnUsers: () => Promise.resolve(),
-    report: () => {},
+    report: vi.fn(),
     receiveContainer: (c: Container) => {
       onReceive?.(c);
     },
@@ -365,7 +365,8 @@ describe('StarterTemplatesSection (EDU / IRB / TEAM)', () => {
       containers: [primary, wiki],
       form: null,
     };
-    const starterApi: StarterTemplates = { create: vi.fn().mockResolvedValue(created) };
+    const createSpy = vi.fn().mockResolvedValue(created);
+    const starterApi: StarterTemplates = { create: createSpy };
     const received: Container[] = [];
     const onCreated = vi.fn();
     const workspace = makeWorkspaceStub(AUTHOR_ID, {} as WikiRevisions, starterApi, (c) => {
@@ -380,7 +381,7 @@ describe('StarterTemplatesSection (EDU / IRB / TEAM)', () => {
       expect(onCreated).toHaveBeenCalledWith(primary);
     });
     expect(received).toEqual([primary, wiki]);
-    expect(starterApi.create).toHaveBeenCalledWith('ws-1', 'irb_recruitment', 'open');
+    expect(createSpy).toHaveBeenCalledWith('ws-1', 'irb_recruitment', 'open');
     view.unmount();
   });
 
