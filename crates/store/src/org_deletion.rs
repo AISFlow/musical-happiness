@@ -16,7 +16,7 @@ mod policy;
 
 use fvoci_model::org_deletion::{OrgDeletion, OrgDeletionRefusal, ScheduledOrgDeletion};
 use fvoci_model::{
-    AuditAction, OperatorAuditChannel, OperatorAuditOutcome, PrivacyDestructionChannel,
+    AuditAction, OperatorAuditChannel, OperatorAuditOutcome, OrgRole, PrivacyDestructionChannel,
     PrivacyDestructionKind,
 };
 use serde_json::json;
@@ -158,7 +158,11 @@ impl Store {
             let Some(row) = hold_standing(scope, actor_id, RowLock::Update).await? else {
                 return Ok(false);
             };
-            if row.opt_time(5)?.is_none() {
+            // Its 30 days over, it goes, whether the housekeeping came by yet or not.
+            if row
+                .opt_time(5)?
+                .is_none_or(|purge_after| purge_after <= now)
+            {
                 return Ok(false);
             }
             let mut sql = scope.sql(
@@ -276,7 +280,9 @@ impl Store {
 }
 
 /// Holds the handle's organization's row, if `actor_id` administers it and it is in use
-/// or asked to be deleted, and reads its standing.
+/// or asked to be deleted, and reads its standing. Whether `actor_id` administers it is
+/// read by a statement of its own once the row is held: one who stopped meanwhile, while
+/// a change of roles held the row, is seen to.
 async fn hold_standing(
     scope: &mut Scope<'_>,
     actor_id: &str,
@@ -289,15 +295,13 @@ async fn hold_standing(
         " FROM organizations AS o WHERE o.id = ",
     ]);
     sql.bind(scope.org()?)
-        .push(" AND (o.deleted_at IS NULL OR o.purge_after IS NOT NULL)")
-        .push_bind(
-            " AND EXISTS (SELECT 1 FROM organization_members AS om WHERE om.org_id = o.id \
-             AND om.role = 'admin' AND om.user_id = ",
-            Id(actor_id),
-        )
-        .push(")");
+        .push(" AND (o.deleted_at IS NULL OR o.purge_after IS NOT NULL)");
     sql.push_lock(scope.row_lock(LockRank::Organization, &org_key, lock));
-    scope.fetch_optional(sql).await
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(None);
+    };
+    let administers = org_admin::org_role_of(scope, actor_id).await? == Some(OrgRole::Admin);
+    Ok(administers.then_some(row))
 }
 
 /// The standing of the organization of a row of [`STANDING`]; `first` is the server's

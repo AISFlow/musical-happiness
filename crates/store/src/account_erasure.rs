@@ -909,6 +909,7 @@ pub(crate) async fn remove_organization<'c>(
         .push_lock(scope.row_lock(LockRank::Organization, &org_id, RowLock::Update));
     let workspaces: Vec<String> = scope.all(sql).await?;
     let mut removed = Purged::default();
+    scope.hold_blob_refs();
     for workspace_id in &workspaces {
         scope.record_lock(LockRank::Workspace, workspace_id, RowLock::Update);
         let of_workspace = org_admin::remove_workspace(scope, held_org, workspace_id).await?;
@@ -919,12 +920,10 @@ pub(crate) async fn remove_organization<'c>(
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
     crate::api_tokens::revoke_of_organization_providers(scope).await?;
-    let mut sql = scope.sql("SELECT id FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    let sessions: Vec<String> = scope.all(sql).await?;
     let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
-    sql.bind(scope.org()?);
-    scope.execute(sql).await?;
+    sql.bind(scope.org()?).push(" RETURNING id");
+    let sessions: Vec<String> = scope.all(sql).await?;
+    crate::blobs::let_go_of_held_refs(scope).await?;
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;

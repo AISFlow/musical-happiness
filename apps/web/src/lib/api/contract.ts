@@ -1694,8 +1694,9 @@ export interface paths {
          *     of a session that stepped up in the last 15 minutes (403, `step_up_required`),
          *     with a passkey where the organization requires passkeys (403,
          *     `passkey_step_up_required`). The server's first organization is 409 with the reason
-         *     `org_deletion_refused`; an own space is 404, as nobody administers it. Recorded in
-         *     the organization's audit log and the operator's.
+         *     `org_deletion_refused`; an own space is 404, as nobody administers it, and so is one
+         *     asked to be deleted already, which is out of use (409 for one asked meanwhile).
+         *     Recorded in the organization's audit log and the operator's.
          */
         post: operations["scheduleOrgDeletion"];
         delete?: never;
@@ -3393,8 +3394,10 @@ export interface paths {
         /**
          * Keep the organization
          * @description Takes back the asking to delete the organization: it is in use again as it was.
-         *     Asked of a session that stepped up as `scheduleOrgDeletion` is. 404 for an
-         *     organization that does not wait to be deleted, or that the account does not
+         *     Asked of a session that stepped up as `scheduleOrgDeletion` is, and, where the
+         *     organization takes no password, one made through its provider (401, `sso_required`):
+         *     its administrators sign in through it while it waits. 404 for an organization that
+         *     does not wait to be deleted, whose 30 days are over, or that the account does not
          *     administer.
          */
         delete: operations["cancelOrgDeletion"];
@@ -3695,8 +3698,9 @@ export interface paths {
          * Step up with a passkey
          * @description Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15
          *     minutes it does what asks a recent step-up (the operator's console, making or
-         *     removing a passkey, deleting an organization). An answer that does not hold is 400
-         *     with the reason `passkey_refused`.
+         *     removing a passkey, deleting an organization). The session goes on under a new token,
+         *     in the cookie in place of the old one, as after `confirmPassword`. An answer that
+         *     does not hold is 400 with the reason `passkey_refused`.
          */
         post: operations["stepUpWithPasskey"];
         delete?: never;
@@ -25509,6 +25513,8 @@ export interface operations {
             /** @description The session stepped up. */
             204: {
                 headers: {
+                    /** @description The session cookie, with its new value. */
+                    "Set-Cookie"?: string;
                     [name: string]: unknown;
                 };
                 content?: never;

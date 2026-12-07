@@ -24796,7 +24796,7 @@
         ]
       },
       "post": {
-        "description": "Puts the organization out of use for 30 days, then the server removes it for good,\nwith everything in it and its files; an administrator takes the asking back until\nthen (`cancelOrgDeletion`). Nobody enters it meanwhile, and it is in no list.\n`organizationName` is the organization's name, typed out: another is 400 naming it.\nA member who does not administer it is 403 with the reason `admin_required`. Asked\nof a session that stepped up in the last 15 minutes (403, `step_up_required`),\nwith a passkey where the organization requires passkeys (403,\n`passkey_step_up_required`). The server's first organization is 409 with the reason\n`org_deletion_refused`; an own space is 404, as nobody administers it. Recorded in\nthe organization's audit log and the operator's.",
+        "description": "Puts the organization out of use for 30 days, then the server removes it for good,\nwith everything in it and its files; an administrator takes the asking back until\nthen (`cancelOrgDeletion`). Nobody enters it meanwhile, and it is in no list.\n`organizationName` is the organization's name, typed out: another is 400 naming it.\nA member who does not administer it is 403 with the reason `admin_required`. Asked\nof a session that stepped up in the last 15 minutes (403, `step_up_required`),\nwith a passkey where the organization requires passkeys (403,\n`passkey_step_up_required`). The server's first organization is 409 with the reason\n`org_deletion_refused`; an own space is 404, as nobody administers it, and so is one\nasked to be deleted already, which is out of use (409 for one asked meanwhile).\nRecorded in the organization's audit log and the operator's.",
         "operationId": "scheduleOrgDeletion",
         "parameters": [
           {
@@ -28533,7 +28533,7 @@
     },
     "/api/v1/users/me/organization-deletions/{orgId}": {
       "delete": {
-        "description": "Takes back the asking to delete the organization: it is in use again as it was.\nAsked of a session that stepped up as `scheduleOrgDeletion` is. 404 for an\norganization that does not wait to be deleted, or that the account does not\nadminister.",
+        "description": "Takes back the asking to delete the organization: it is in use again as it was.\nAsked of a session that stepped up as `scheduleOrgDeletion` is, and, where the\norganization takes no password, one made through its provider (401, `sso_required`):\nits administrators sign in through it while it waits. 404 for an organization that\ndoes not wait to be deleted, whose 30 days are over, or that the account does not\nadminister.",
         "operationId": "cancelOrgDeletion",
         "parameters": [
           {
@@ -29114,7 +29114,7 @@
     },
     "/api/v1/users/me/step-up/passkey": {
       "post": {
-        "description": "Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15\nminutes it does what asks a recent step-up (the operator's console, making or\nremoving a passkey, deleting an organization). An answer that does not hold is 400\nwith the reason `passkey_refused`.",
+        "description": "Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15\nminutes it does what asks a recent step-up (the operator's console, making or\nremoving a passkey, deleting an organization). The session goes on under a new token,\nin the cookie in place of the old one, as after `confirmPassword`. An answer that\ndoes not hold is 400 with the reason `passkey_refused`.",
         "operationId": "stepUpWithPasskey",
         "requestBody": {
           "content": {
@@ -29128,7 +29128,15 @@
         },
         "responses": {
           "204": {
-            "description": "The session stepped up."
+            "description": "The session stepped up.",
+            "headers": {
+              "Set-Cookie": {
+                "description": "The session cookie, with its new value.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "default": {
             "content": {

@@ -52,10 +52,13 @@ impl App {
     ///
     /// Returns 404 for an organization that is not there, and the store's error.
     pub async fn org_deletion(&self) -> Result<OrgDeletion, AppError> {
-        self.store()
+        let mut deletion = self
+            .store()
             .org_deletion()
             .await?
-            .ok_or_else(|| AppError::not_found("organization"))
+            .ok_or_else(|| AppError::not_found("organization"))?;
+        deletion.require_passkey = self.org_step_up_rule().await? == StepUpRule::PasskeyOnly;
+        Ok(deletion)
     }
 
     /// Asks to delete the organization `org_id` for the session's account, its
@@ -68,8 +71,8 @@ impl App {
     /// (`admin_required`) for a member who does not administer it, 403
     /// (`step_up_required`, `passkey_step_up_required`), 400 naming `organizationName`
     /// for a name that is not the organization's, 409 (`org_deletion_refused`) for the
-    /// server's first organization or an own space, 409 for one asked before, and the
-    /// store's error.
+    /// server's first organization, 404 for one asked before (it is out of use), 409
+    /// for one asked meanwhile, and the store's error.
     pub async fn schedule_org_deletion(
         &self,
         session: &Session,
@@ -141,7 +144,19 @@ impl App {
     ///
     /// Returns the store's error.
     pub async fn my_org_deletions(&self, session: &Session) -> Result<Vec<OrgDeletion>, AppError> {
-        Ok(self.store().org_deletions_of_user(&session.user_id).await?)
+        let mut deletions = self.store().org_deletions_of_user(&session.user_id).await?;
+        // Whether a passkey is asked, as the organization's plan has it.
+        for deletion in deletions
+            .iter_mut()
+            .filter(|deletion| deletion.require_passkey)
+        {
+            let org = Tenant::org(&deletion.org_id).map(|tenant| self.scoped(tenant));
+            deletion.require_passkey = match org {
+                Ok(org) => org.org_step_up_rule().await? == StepUpRule::PasskeyOnly,
+                Err(_) => false,
+            };
+        }
+        Ok(deletions)
     }
 
     /// Takes back the asking to delete the organization `org_id`, for the session's

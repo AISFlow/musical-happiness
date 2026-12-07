@@ -127,6 +127,11 @@ impl App {
         if !taken.is_of(&session.user_id, &session.id) {
             return Err(refused(webauthn::Refused::Malformed("challenge")));
         }
+        // The proof is asked again as the account stands now: a passkey made meanwhile
+        // with another challenge of the same session asks for a step-up as any does.
+        let user = self.user(&session.user_id).await?;
+        let existing = self.store().passkey_credentials_of_user(&user.id).await?;
+        require_proof_to_make(session, &user, &existing)?;
         let made = webauthn::verify_registration(&party, &new.credential).map_err(refused)?;
         let added = self
             .store()

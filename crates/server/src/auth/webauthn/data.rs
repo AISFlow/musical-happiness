@@ -8,6 +8,10 @@ use super::cbor::{self, Value};
 use super::cose::PublicKey;
 use super::{Refused, RelyingParty};
 
+/// The most bytes of a credential's COSE key kept, as the schema holds them
+/// (`user_passkeys.public_key`): an RSA key of 8192 bits takes about half.
+const MAX_COSE_KEY_BYTES: usize = 2048;
+
 /// The most bytes of client data taken.
 const MAX_CLIENT_DATA_BYTES: usize = 4096;
 
@@ -172,6 +176,9 @@ fn attested_credential(bytes: &[u8]) -> Result<(Attested, usize), Refused> {
     }
     let (credential_id, rest) = rest.split_at_checked(length).ok_or_else(malformed)?;
     let (value, used) = cbor::decode_prefix(rest).map_err(|_| malformed())?;
+    if used > MAX_COSE_KEY_BYTES {
+        return Err(malformed());
+    }
     let key = PublicKey::from_cose(&value).map_err(|_| Refused::Algorithm)?;
     let attested = Attested {
         credential_id: credential_id.to_vec(),

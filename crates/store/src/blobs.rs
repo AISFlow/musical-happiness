@@ -276,12 +276,18 @@ pub(crate) async fn apply_locked_deltas_in_tx(
 ///
 /// Any blob whose `ref_count` reaches `0` is deleted from `blobs` and recorded in
 /// `loose_objects` (`doomed`) in the same transaction. Returns the `blobs/{blob_id}` paths
-/// that reached `0` so callers can delete them from storage right after commit.
+/// that reached `0` so callers can delete them from storage right after commit; none
+/// while the scope holds the references ([`Scope::hold_blob_refs`]), which its holder
+/// lets go of later.
 pub(crate) async fn dec_refs_in_tx(
     scope: &mut Scope<'_>,
     refs: &[(String, Option<String>)],
 ) -> Result<Vec<String>, StoreError> {
     if refs.is_empty() {
+        return Ok(Vec::new());
+    }
+    if let Some(held) = scope.held_blob_refs() {
+        held.extend_from_slice(refs);
         return Ok(Vec::new());
     }
     let deltas: Vec<(String, Option<String>, i64)> = refs
@@ -293,6 +299,14 @@ pub(crate) async fn dec_refs_in_tx(
     Ok(apply_locked_deltas_in_tx(scope, &locked, &deltas)
         .await?
         .unwrap_or_default())
+}
+
+/// Lets go of the references the scope held ([`Scope::hold_blob_refs`]) in one sorted
+/// pass of their rows, as [`dec_refs_in_tx`] does: none are held from now on.
+pub(crate) async fn let_go_of_held_refs(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let held = scope.take_held_blob_refs();
+    dec_refs_in_tx(scope, &held).await?;
+    Ok(())
 }
 
 /// Applies signed `ref_count` deltas (`+inc` / `-dec`) across multiple blobs in one

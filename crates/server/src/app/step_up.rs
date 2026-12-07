@@ -18,6 +18,7 @@ use fvoci_store::{ChallengeHolder, ChallengePurpose, PasskeyUse};
 use super::App;
 use super::passkeys::{ceremony_timeout, new_challenge, refused, take_challenge};
 use crate::auth::now_millis;
+use crate::auth::secret::{new_secret, token_digest};
 use crate::auth::webauthn::{self, PublicKey, Stored};
 use crate::error::{AppError, Reason};
 
@@ -126,7 +127,9 @@ impl App {
     }
 
     /// Steps the session up with the answer of one of its account's passkeys to the
-    /// challenge it was given.
+    /// challenge it was given, and returns the token it goes on under: the one it had is
+    /// let go of, as a password shown lets it go ([`App::confirm_session_password`]), so
+    /// that a copy of it taken before steps nothing up.
     ///
     /// # Errors
     ///
@@ -136,7 +139,7 @@ impl App {
         &self,
         session: &Session,
         assertion: &PasskeyAssertion,
-    ) -> Result<(), AppError> {
+    ) -> Result<String, AppError> {
         let party = self.party()?;
         let read = webauthn::read_assertion(&party, assertion).map_err(refused)?;
         let now = now_millis();
@@ -171,15 +174,17 @@ impl App {
             backed_up: asserted.backed_up,
             now,
         };
+        let rotated = new_secret();
         if !self
             .store()
-            .step_up_with_passkey(&session.id, &session.user_id, used)
+            .step_up_with_passkey(&session.id, &session.user_id, used, &token_digest(&rotated))
             .await?
         {
             return Err(refused(webauthn::Refused::Counter));
         }
         tracing::info!(user_id = %session.user_id, session_id = %session.id, "a session stepped up with a passkey");
-        Ok(())
+        self.ws().session_gave_password(&session.id, &rotated);
+        Ok(rotated)
     }
 }
 

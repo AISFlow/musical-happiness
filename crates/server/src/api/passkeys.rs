@@ -189,15 +189,20 @@ async fn handle_start_passkey_step_up(
 ///
 /// Steps the session up with a passkey's answer to `startPasskeyStepUp`: for 15
 /// minutes it does what asks a recent step-up (the operator's console, making or
-/// removing a passkey, deleting an organization). An answer that does not hold is 400
-/// with the reason `passkey_refused`.
+/// removing a passkey, deleting an organization). The session goes on under a new token,
+/// in the cookie in place of the old one, as after `confirmPassword`. An answer that
+/// does not hold is 400 with the reason `passkey_refused`.
 #[utoipa::path(
     post,
     path = "/users/me/step-up/passkey",
     operation_id = "stepUpWithPasskey",
     tag = tag::AUTH,
     request_body = PasskeyAssertion,
-    responses((status = 204, description = "The session stepped up.")),
+    responses((
+        status = 204,
+        description = "The session stepped up.",
+        headers(("Set-Cookie" = String, description = "The session cookie, with its new value.")),
+    )),
 )]
 async fn handle_step_up_with_passkey(
     State(app): State<App>,
@@ -205,8 +210,8 @@ async fn handle_step_up_with_passkey(
     body: Bytes,
 ) -> ApiResult {
     let assertion: PasskeyAssertion = decode_object(&body)?;
-    app.step_up_with_passkey(&session, &assertion).await?;
-    Ok(no_content())
+    let token = app.step_up_with_passkey(&session, &assertion).await?;
+    Ok(with_session_cookie(&app, &token, no_content()))
 }
 
 /// Start signing in with a passkey

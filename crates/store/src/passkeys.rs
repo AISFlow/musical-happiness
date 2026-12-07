@@ -310,7 +310,7 @@ impl Store {
                 return Ok(false);
             }
             sessions::insert_session(scope, session, token_digest).await?;
-            mark_stepped_up(scope, &session.id, &session.user_id, used).await?;
+            mark_stepped_up(scope, &session.id, &session.user_id, used, None).await?;
             let mut sql = scope.sql("UPDATE sessions SET login_passkey_id = ");
             sql.bind(Id(used.passkey_id))
                 .push_bind(" WHERE id = ", Id(&session.id))
@@ -322,7 +322,9 @@ impl Store {
     }
 
     /// Records that the session `session_id` of `user_id` stepped up with its account's
-    /// passkey at `used.now`, and the passkey's use. Says whether it was recorded: not
+    /// passkey at `used.now`, and the passkey's use; the session goes on under the token
+    /// of `token_digest`, as one that showed its password does. Says whether it was
+    /// recorded: not
     /// for a session or a passkey that is gone, another account's passkey, or a counter
     /// another assertion moved first.
     ///
@@ -334,6 +336,7 @@ impl Store {
         session_id: &str,
         user_id: &str,
         used: PasskeyUse<'_>,
+        token_digest: &str,
     ) -> Result<bool, StoreError> {
         self.transaction(async |scope| {
             if !hold_account(scope, user_id, RowLock::Share).await?
@@ -341,7 +344,7 @@ impl Store {
             {
                 return Ok(false);
             }
-            mark_stepped_up(scope, session_id, user_id, used).await
+            mark_stepped_up(scope, session_id, user_id, used, Some(token_digest)).await
         })
         .await
     }
@@ -403,11 +406,15 @@ async fn mark_stepped_up(
     session_id: &str,
     user_id: &str,
     used: PasskeyUse<'_>,
+    rotated_to: Option<&str>,
 ) -> Result<bool, StoreError> {
     let mut sql = scope.sql("UPDATE sessions SET stepped_up_at = ");
     sql.bind(Time(used.now))
-        .push_bind(", step_up_method = ", StepUpMethod::Passkey.as_str())
-        .push_bind(" WHERE id = ", Id(session_id))
+        .push_bind(", step_up_method = ", StepUpMethod::Passkey.as_str());
+    if let Some(token_digest) = rotated_to {
+        sql.push_bind(", token_hash = ", token_digest);
+    }
+    sql.push_bind(" WHERE id = ", Id(session_id))
         .push_bind(" AND user_id = ", Id(user_id))
         .of_account(user_id);
     Ok(scope.execute(sql).await? > 0)

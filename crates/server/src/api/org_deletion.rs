@@ -65,8 +65,9 @@ async fn handle_get_org_deletion(org: OrgAdmin) -> ApiResult {
 /// of a session that stepped up in the last 15 minutes (403, `step_up_required`),
 /// with a passkey where the organization requires passkeys (403,
 /// `passkey_step_up_required`). The server's first organization is 409 with the reason
-/// `org_deletion_refused`; an own space is 404, as nobody administers it. Recorded in
-/// the organization's audit log and the operator's.
+/// `org_deletion_refused`; an own space is 404, as nobody administers it, and so is one
+/// asked to be deleted already, which is out of use (409 for one asked meanwhile).
+/// Recorded in the organization's audit log and the operator's.
 #[utoipa::path(
     post,
     path = "/org/{orgId}/deletion",
@@ -110,8 +111,10 @@ async fn handle_get_my_org_deletions(
 /// Keep the organization
 ///
 /// Takes back the asking to delete the organization: it is in use again as it was.
-/// Asked of a session that stepped up as `scheduleOrgDeletion` is. 404 for an
-/// organization that does not wait to be deleted, or that the account does not
+/// Asked of a session that stepped up as `scheduleOrgDeletion` is, and, where the
+/// organization takes no password, one made through its provider (401, `sso_required`):
+/// its administrators sign in through it while it waits. 404 for an organization that
+/// does not wait to be deleted, whose 30 days are over, or that the account does not
 /// administer.
 #[utoipa::path(
     delete,

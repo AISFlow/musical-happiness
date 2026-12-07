@@ -77,7 +77,7 @@ pub struct OrgPasskeyPolicy {
 
 /// A request to turn the passkey policy on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OrgPasskeyPolicyChange {
     /// Whether to require it.
     pub required: bool,

@@ -4,7 +4,9 @@
 //! but a register's digest. And the passkey an organization may require of its
 //! administrators.
 
-use fvoci_model::{Container, ContainerVisibility, OrgKind, UserWorkspace, WorkspaceRole};
+use fvoci_model::{
+    Container, ContainerVisibility, OrgKind, OrgWorkspace, UserWorkspace, WorkspaceRole,
+};
 use fvoci_server::auth::webauthn::soft::SoftAuthenticator;
 use fvoci_server::config::Configuration;
 use fvoci_store::{StoredProvider, Tenant};
@@ -13,9 +15,12 @@ use serde_json::{Value, json};
 
 use crate::boards::new_board;
 use crate::common::{Client, PASSWORD, Setup, TestServer};
+use crate::fake_oidc::{FakeProvider, Person};
 use crate::files::upload_in;
+use crate::oidc::{Browser, Outcome, set_provider, with_key_and_private_addresses};
 use crate::passkeys::{ORIGIN, RP, make_passkey, step_up, with_password_step_up};
 use crate::plans::{grant, on};
+use crate::sso::{ADMIN_SUBJECT, through_provider, tie};
 
 /// The name of the organization the tests delete.
 const DOOMED: &str = "Doomed Co";
@@ -247,6 +252,51 @@ async fn a_waiting_organization_is_taken_back_only_by_a_session_it_opens() {
     ts.teardown().await;
 }
 
+/// An organization that takes no password and waits to be deleted lets its
+/// administrators sign in through its provider again, to take it back: a member who
+/// does not administer it is not let in, and nobody is made by it.
+#[tokio::test]
+async fn a_waiting_organization_lets_its_administrators_sign_in_to_take_it_back() {
+    let fake = FakeProvider::start().await;
+    let ts = Setup::native()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(with_key_and_private_addresses)
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, workspace_id) = start_org(&ts.client).await;
+    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
+    set_provider(&ts, &org_id, &fake).await;
+    tie(&ts, &ts.client, &fake, ADMIN_SUBJECT).await;
+    tie(&ts, &ts.client2, &fake, "subject-of-user2").await;
+    let admin = with_password_step_up(&ts, &ts.client).await;
+    ask(&admin, &org_id, DOOMED).await.check_ok();
+    ts.app
+        .scoped(Tenant::org(&org_id).expect("an organization"))
+        .store()
+        .execute_unchecked("UPDATE oidc_providers SET sso_required = true")
+        .await
+        .expect("it takes no password");
+
+    fake.sign_in_as(Person::new("subject-of-user2", "user2@example.com"));
+    let member = Browser::new(&ts, &fake).sign_in(&org_id).await;
+    assert_eq!(member, Outcome::Refused("oidc-unavailable".to_owned()));
+    fake.sign_in_as(Person::new("a-newcomer", "newcomer@example.com"));
+    let newcomer = Browser::new(&ts, &fake).sign_in(&org_id).await;
+    assert_eq!(newcomer, Outcome::Refused("oidc-unavailable".to_owned()));
+    let through = through_provider(&ts, &fake, &org_id, ADMIN_SUBJECT).await;
+    let cancel = format!("/users/me/organization-deletions/{org_id}");
+    let unstepped = through.delete(&cancel).await;
+    unstepped.check_status(StatusCode::FORBIDDEN);
+    assert_eq!(unstepped.error_reason(), "step_up_required");
+    let stepped = with_password_step_up(&ts, &through).await;
+    stepped.delete(&cancel).await.check_no_content();
+    assert!(workspaces_of(&ts.client2).await.contains(&workspace_id));
+    ts.teardown().await;
+}
+
 /// The server's first organization, which names its administrators, and an account's
 /// own space, which nobody administers, are not deleted so; nor is an organization of
 /// which the account is no member, which is not there for it.
@@ -321,8 +371,39 @@ async fn an_organization_goes_for_good_after_its_wait() {
     )
     .await
     .check_created();
+    // A second workspace with a file of its own: the purge goes through both, a file's
+    // object in each.
+    let second: OrgWorkspace = ts
+        .client
+        .post(
+            &format!("/org/{org_id}/workspaces"),
+            &json!({"name": "Archive"}),
+        )
+        .await
+        .created_json();
+    ts.client
+        .post(
+            &format!("/org/{org_id}/workspaces/{}/join", second.id),
+            &json!({}),
+        )
+        .await
+        .check_ok();
+    let shelf: Container = ts
+        .client
+        .create_board(&new_board(&second.id, ContainerVisibility::Open, "Shelf"))
+        .await
+        .created_json();
+    upload_in(
+        &ts.client,
+        &second.id,
+        &shelf.id,
+        "old.txt",
+        b"the old plan",
+    )
+    .await
+    .check_created();
     let blobs = format!("SELECT count(*) FROM blobs WHERE org_id = '{org_id}' AND ref_count = 1");
-    assert_eq!(count(&ts, &blobs).await, 1);
+    assert_eq!(count(&ts, &blobs).await, 2);
     let admin = with_password_step_up(&ts, &ts.client).await;
     ask(&admin, &org_id, DOOMED).await.check_ok();
 
@@ -343,8 +424,8 @@ async fn an_organization_goes_for_good_after_its_wait() {
     let doomed = format!("SELECT count(*) FROM loose_objects WHERE org_id = '{org_id}'");
     assert_eq!(
         count(&ts, &doomed).await,
-        1,
-        "the object of its file is doomed"
+        2,
+        "the objects of its files are doomed"
     );
     // What the server's housekeeping does, which reaches every organization's list.
     ts.app
@@ -474,7 +555,9 @@ async fn an_organization_that_requires_passkeys_asks_its_administrators_for_one(
     with_password.check_forbidden();
     assert_eq!(with_password.error_reason(), "passkey_step_up_required");
     let keyed = ts.login("user1", PASSWORD).await;
-    step_up(&keyed, &mut authenticator).await.check_no_content();
+    let stepped = step_up(&keyed, &mut authenticator).await;
+    stepped.check_no_content();
+    let keyed = ts.client_with_token(&stepped.session_cookie().expect("its new cookie"));
     let required: Value = keyed
         .put(&policy_path, &json!({"required": true}))
         .await

@@ -51,7 +51,8 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
     case.run("renamePasskey", at_passkey, renamed).await;
     let options = case.run("startPasskeyStepUp", &[], json!({})).await.value();
     let assertion = json!(authenticator.assert(challenge(&options)));
-    case.run("stepUpWithPasskey", &[], assertion).await;
+    let stepped = case.run("stepUpWithPasskey", &[], assertion).await;
+    case.client.token = stepped.session_cookie().expect("rotated session cookie");
     sign_in(case, &mut authenticator).await;
     deletion(case, server).await;
     case.run("removePasskey", at_passkey, json!({})).await;

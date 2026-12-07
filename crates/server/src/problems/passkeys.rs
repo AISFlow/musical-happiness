@@ -38,8 +38,8 @@ pub(super) fn describe_passkeys(reason: Reason) -> Option<&'static str> {
         }
         Reason::OrgDeletionRefused => {
             "Status 409, scheduling an organization's deletion: it is the server's first \
-             organization, or a person's own space, which go only with the server or the \
-             account. `refusal` of `getOrgDeletion` says which."
+             organization, which goes only with the server. `refusal` of `getOrgDeletion` \
+             says `server_organization`."
         }
         _ => return None,
     })

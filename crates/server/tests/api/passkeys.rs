@@ -298,7 +298,14 @@ async fn a_session_steps_up_with_a_passkey() {
     let refused = fresh.get("/operator/overview").await;
     refused.check_forbidden();
 
-    step_up(&fresh, &mut authenticator).await.check_no_content();
+    let stepped = step_up(&fresh, &mut authenticator).await;
+    stepped.check_no_content();
+    // The token the session had steps nothing up: it goes on under a new one.
+    fresh
+        .get("/users/me/step-up")
+        .await
+        .check_status(StatusCode::UNAUTHORIZED);
+    let fresh = ts.client_with_token(&stepped.session_cookie().expect("its new cookie"));
     let state: Value = fresh.get("/users/me/step-up").await.ok_json();
     assert_eq!(state["method"], json!("passkey"), "{state}");
     fresh.get("/operator/overview").await.check_ok();

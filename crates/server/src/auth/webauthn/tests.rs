@@ -219,6 +219,29 @@ fn a_key_of_an_algorithm_not_taken_is_refused() {
     assert_eq!(PublicKey::from_stored(&short), Err(cose::Unsupported));
 }
 
+#[test]
+fn a_key_longer_than_the_schema_keeps_is_refused() {
+    use sha2::Digest as _;
+    // An ES256 key with one more entry of 2100 bytes: a key still, too long to keep.
+    let key = SoftAuthenticator::new(RP, ORIGIN).cose_key();
+    assert_eq!(key[0], 0xA5, "a map of five entries");
+    let mut long = vec![0xA6];
+    long.extend_from_slice(&key[1..]);
+    long.extend(soft::int(99));
+    long.extend(soft::bytes(&[0; 2100]));
+    let made = |cose: &[u8]| {
+        let mut bytes = sha2::Sha256::digest(RP.as_bytes()).to_vec();
+        bytes.extend([0x45, 0, 0, 0, 0]);
+        bytes.extend([0; 16]);
+        bytes.extend([0, 16]);
+        bytes.extend([7; 16]);
+        bytes.extend_from_slice(cose);
+        data::authenticator_data(&bytes, data::Ceremony::Create, &party())
+    };
+    assert!(made(&key).is_ok());
+    assert!(matches!(made(&long), Err(Refused::Malformed(_))));
+}
+
 /// The modulus and the exponent of a PKCS#1 `RSAPublicKey`, as aws-lc-rs writes it.
 fn rsa_parts(der: &[u8]) -> (Vec<u8>, Vec<u8>) {
     fn item(der: &[u8]) -> (&[u8], &[u8]) {
