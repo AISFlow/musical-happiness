@@ -833,6 +833,9 @@ async fn a_member_who_leaves_takes_their_drive_and_device_tokens_along() {
             .expect("counted");
         assert_eq!(left, ["0"], "{table}");
     }
+    // A request that began before they left makes them no drive after it is gone.
+    let again = test.ensure_personal_root(&leaver).await;
+    assert!(matches!(again, Err(StoreError::NotFound(_))), "{again:?}");
     test.teardown().await;
 }
 

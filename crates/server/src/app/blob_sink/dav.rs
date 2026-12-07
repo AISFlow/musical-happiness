@@ -11,8 +11,8 @@ use sha2::Digest as _;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
 
-use super::StreamingBlobSink;
 use super::finalize::abort_reason_for;
+use super::{LocalTempStream, StreamingBlobSink};
 use crate::app::App;
 use crate::app::dav::DavPutResult;
 use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
@@ -190,6 +190,8 @@ impl StreamingBlobSink {
         self.commit_dav_written(target, digest, size, res_id).await
     }
 
+    /// Commits the body spooled to the local temporary file, which is gone afterwards
+    /// whatever the outcome: a commit that fails leaves no `.part` file behind.
     async fn finish_dav_local_long(
         &mut self,
         target: DavPutTarget<'_>,
@@ -197,11 +199,29 @@ impl StreamingBlobSink {
         size: i64,
         res_id: &str,
     ) -> Result<PutDavOutcome, AppError> {
-        let cap = self.limits.max_storage_bytes;
-        let mut temp = self
+        let temp = self
             .local_temp
             .take()
             .ok_or_else(|| AppError::internal("missing local temp"))?;
+        let path = temp.path.clone();
+        let outcome = self
+            .commit_dav_local_temp(temp, target, digest, size, res_id)
+            .await;
+        if outcome.is_err() {
+            remove_local_file(&path).await;
+        }
+        outcome
+    }
+
+    async fn commit_dav_local_temp(
+        &mut self,
+        mut temp: LocalTempStream,
+        target: DavPutTarget<'_>,
+        digest: Sha256Digest,
+        size: i64,
+        res_id: &str,
+    ) -> Result<PutDavOutcome, AppError> {
+        let cap = self.limits.max_storage_bytes;
         if !self.buffer.is_empty() {
             temp.file
                 .write_all(&self.buffer)

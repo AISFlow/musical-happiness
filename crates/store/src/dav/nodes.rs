@@ -84,13 +84,23 @@ pub(crate) fn is_unique_violation(err: &StoreError) -> bool {
 
 impl Store {
     /// Lazily materializes and returns the member's private personal root collection in
-    /// the handle's scoped organization.
+    /// the handle's scoped organization. The account's row is held as a member's leaving
+    /// holds it (`leave_organization`), and the membership read under it: a request that
+    /// began before its owner left makes no drive after that drive is gone.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    /// Returns [`StoreError::NotFound`] for an account that is no member of the
+    /// organization (any more), [`StoreError::NoOrganization`] or [`StoreError::Database`].
     pub async fn ensure_personal_root(&self, owner_id: &str) -> Result<DavNode, StoreError> {
         self.transaction(async |scope| {
+            let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
+            member
+                .bind(scope.org()?)
+                .push_bind(" AND user_id = ", Id(owner_id));
+            if !crate::users::hold_in_use(scope, owner_id).await? || !scope.exists(member).await? {
+                return Err(StoreError::not_found("organization_member"));
+            }
             let now = scope.now_millis();
             let id = new_id();
             let etag = new_id();

@@ -82,6 +82,10 @@ impl App {
         {
             return Err(fail());
         }
+        // As a personal API token of the account is (`App::caller_by_token`).
+        if found.processing_suspended {
+            return Err(AppError::processing_suspended());
+        }
         if !found.scopes.contains(required_scope) {
             return Err(
                 AppError::forbidden("the WebDAV token lacks the required scope")
@@ -302,25 +306,39 @@ impl App {
                 .await?
                 .as_deref()
                 == Some(org_id);
-            let org_kind = if is_personal {
-                OrgKind::Personal
-            } else {
-                OrgKind::Shared
-            };
+            if is_personal {
+                self.require_own_space_session(session, org_id).await?;
+                return Ok((org_id.to_owned(), OrgKind::Personal, None));
+            }
             let required = self
                 .store()
                 .required_provider_for(&session.user_id, org_id)
                 .await?;
             let takes = SessionTaken::of_organization(required);
             sso::require_session_opens(session.into(), org_id, &takes)?;
-            return Ok((org_id.to_owned(), org_kind, None));
+            return Ok((org_id.to_owned(), OrgKind::Shared, None));
         }
         let personal_org_id = self
             .store()
             .user_personal_org_id(&session.user_id)
             .await?
             .ok_or_else(|| AppError::not_found("organization"))?;
+        self.require_own_space_session(session, &personal_org_id)
+            .await?;
         Ok((personal_org_id, OrgKind::Personal, None))
+    }
+
+    /// Checks that `session` opens the account's own space, organization `org_id`: one
+    /// that has shown the account's password once it has one, as everything of that
+    /// space takes (`SessionTaken::of_space`), and so a token of it does too.
+    async fn require_own_space_session(
+        &self,
+        session: &Session,
+        org_id: &str,
+    ) -> Result<(), AppError> {
+        let user = self.store().get_user_by_id(&session.user_id).await?;
+        let takes = SessionTaken::of_space(&user.password_hash);
+        sso::require_session_opens(session.into(), org_id, &takes)
     }
 }
 

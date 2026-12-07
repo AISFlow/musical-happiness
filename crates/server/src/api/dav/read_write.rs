@@ -219,7 +219,13 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
             Err(err) => return err.into_response(),
         }
     } else {
-        match stream_put_into_sink(ctx, &parent.id, name, &content_type, declared_len, body).await {
+        // The file replaced gives its bytes back as the new ones are counted.
+        let replaced = resolved
+            .node
+            .as_ref()
+            .map_or(0, |node| u64::try_from(node.size).unwrap_or(0));
+        let sizes = (declared_len, replaced);
+        match stream_put_into_sink(ctx, &parent.id, name, &content_type, sizes, body).await {
             Ok(out) => out,
             Err(resp) => return resp.into_response(),
         }
@@ -251,11 +257,12 @@ async fn stream_put_into_sink(
     parent_id: &str,
     name: &str,
     content_type: &str,
-    declared_len: Option<u64>,
+    (declared_len, replaced): (Option<u64>, u64),
     body: Body,
 ) -> Result<DavPutResult, DavReject> {
+    let app = ctx.org_app().clone();
     let mut sink =
-        StreamingBlobSink::begin(ctx.org_app().clone(), declared_len, BlobCapture::Disabled)
+        StreamingBlobSink::begin_replacing(app, declared_len, BlobCapture::Disabled, replaced)
             .await
             .map_err(|err| reject(err.into_response()))?;
 

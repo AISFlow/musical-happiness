@@ -17,8 +17,9 @@ use fvoci_webdav::{
 };
 
 use super::{
-    DavContext, DavReject, body_error_response, dav_error_response, dav_status_to_http,
-    header_error_response, href_for_node, read_bounded_xml, reject, xml_response,
+    DAV_CLASSES, DavContext, DavReject, allowed_methods, body_error_response, dav_error_response,
+    dav_status_to_http, header_error_response, href_for_node, read_bounded_xml, reject,
+    xml_response,
 };
 use crate::app::dav::DavQuota;
 use crate::auth::now_millis;
@@ -32,13 +33,9 @@ const PROPFIND_STREAM_BUFFER: usize = 32;
 /// Answers `OPTIONS` on `/dav`, any valid root, or any existing/unmapped path beneath a
 /// valid root (Zotero `10.0.10` sends `OPTIONS` to its collection URL before `MKCOL`).
 pub(super) fn handle_options() -> Response {
-    let allow = Method::ALL
-        .into_iter()
-        .map(Method::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
+    let allow = allowed_methods();
     let mut headers = HeaderMap::new();
-    headers.insert("dav", HeaderValue::from_static("1, 2, 3, extended-mkcol"));
+    headers.insert("dav", HeaderValue::from_static(DAV_CLASSES));
     headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
     if let Ok(val) = HeaderValue::from_str(&allow) {
         headers.insert(ALLOW, val);

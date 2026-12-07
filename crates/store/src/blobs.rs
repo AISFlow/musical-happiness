@@ -212,11 +212,14 @@ pub(crate) async fn acquire_empty_blob_in_tx(scope: &mut Scope<'_>) -> Result<Bl
     })
 }
 
+/// The most blobs [`lock_blobs_in_tx`] names in one statement: a statement binds at most
+/// 65,535 parameters (a workspace purged for good may hold more blobs).
+const LOCK_BATCH: usize = 10_000;
+
 /// Locks the deduplicated sorted set of `blob_ids` under `LockRank::Blob` (`FOR UPDATE`),
-/// returning `(blob_id, org_id, ref_count, size)` for every row found.
-///
-/// Acquiring this lock before `INSERT`/`UPDATE` on tables with foreign keys to `blobs`
-/// prevents PostgreSQL `FOR KEY SHARE` -> `FOR UPDATE` upgrade deadlocks under concurrency.
+/// in batches of [`LOCK_BATCH`] in that order, returning `(blob_id, org_id, ref_count,
+/// size)` for every row found. Held before `INSERT`/`UPDATE` on tables with foreign keys
+/// to `blobs`, it keeps `FOR KEY SHARE` -> `FOR UPDATE` upgrades from deadlocking.
 pub(crate) async fn lock_blobs_in_tx(
     scope: &mut Scope<'_>,
     blob_ids: &[&str],
@@ -227,20 +230,18 @@ pub(crate) async fn lock_blobs_in_tx(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    if unique.is_empty() {
-        return Ok(Vec::new());
+    let mut locked = Vec::new();
+    for batch in unique.chunks(LOCK_BATCH) {
+        let mut lock =
+            scope.sql("SELECT blob_id, org_id, ref_count, size FROM blobs WHERE blob_id IN (");
+        lock.bind_list(batch.iter().map(|id| Id(id)))
+            .push(") ORDER BY blob_id")
+            .push_lock(scope.rows_lock(LockRank::Blob, batch.iter().copied(), RowLock::Update));
+        for row in scope.fetch_all(lock).await? {
+            locked.push((row.id(0)?, row.id(1)?, row.int(2)?, row.int(3)?));
+        }
     }
-    let mut lock =
-        scope.sql("SELECT blob_id, org_id, ref_count, size FROM blobs WHERE blob_id IN (");
-    lock.bind_list(unique.iter().map(|id| Id(id)))
-        .push(") ORDER BY blob_id")
-        .push_lock(scope.rows_lock(LockRank::Blob, unique.iter().copied(), RowLock::Update));
-    scope
-        .fetch_all(lock)
-        .await?
-        .iter()
-        .map(|row| Ok((row.id(0)?, row.id(1)?, row.int(2)?, row.int(3)?)))
-        .collect()
+    Ok(locked)
 }
 
 /// Applies signed `ref_count` deltas to rows already locked by [`lock_blobs_in_tx`].
@@ -253,9 +254,14 @@ pub(crate) async fn apply_locked_deltas_in_tx(
     locked: &[(String, String, i64, i64)],
     deltas: &[(String, Option<String>, i64)],
 ) -> Result<Option<Vec<String>>, StoreError> {
+    // Summed once by blob, and by blob and organization for those that name one.
     let mut net: BTreeMap<&str, i64> = BTreeMap::new();
-    for (blob_id, _, delta) in deltas {
+    let mut of_org: BTreeMap<(&str, Option<&str>), i64> = BTreeMap::new();
+    for (blob_id, org, delta) in deltas {
         *net.entry(blob_id.as_str()).or_default() += *delta;
+        *of_org
+            .entry((blob_id.as_str(), org.as_deref()))
+            .or_default() += *delta;
     }
     if net
         .iter()
@@ -266,13 +272,9 @@ pub(crate) async fn apply_locked_deltas_in_tx(
     let mut zeroed_paths = Vec::new();
     let mut doomed = Vec::new();
     for (blob_id, row_org, cur_ref, size) in locked {
-        let delta: i64 = deltas
-            .iter()
-            .filter(|(id, org, _)| {
-                id == blob_id && org.as_deref().is_none_or(|wanted| wanted == row_org)
-            })
-            .map(|(_, _, d)| *d)
-            .sum();
+        let any_org = of_org.get(&(blob_id.as_str(), None)).copied();
+        let this_org = of_org.get(&(blob_id.as_str(), Some(row_org.as_str())));
+        let delta = any_org.unwrap_or(0) + this_org.copied().unwrap_or(0);
         if delta == 0 {
             continue;
         }
