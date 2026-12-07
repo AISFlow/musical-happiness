@@ -1,61 +1,32 @@
-//! Single-pass HTML sanitization and cell normalization for Anki `.tsv` import/export.
+//! Linear-time single-pass HTML sanitization and cell normalization for Anki `.tsv` import.
 
-use crate::csv_cell::{guarded_csv_text, runs_as_formula};
+use super::quote::unguard_formula_cell;
 
-/// Sanitizes an exported TSV cell for `#fvoci-escape:v1`: escapes backslashes, newlines,
-/// and tabs before neutralizing spreadsheet formula prefixes via [`guarded_csv_text`].
-#[must_use]
-pub(super) fn sanitize_export_cell(raw: &str) -> String {
-    let mut single_line = String::with_capacity(raw.len());
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => single_line.push_str("\\\\"),
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    let _ = chars.next();
-                }
-                single_line.push_str("\\n");
-            }
-            '\n' => single_line.push_str("\\n"),
-            '\t' => single_line.push_str("\\t"),
-            c if c.is_control() => {}
-            c => single_line.push(c),
-        }
-    }
-    guarded_csv_text(&single_line).into_owned()
-}
+/// Maximum byte length of an HTML entity body between `&` and `;` (e.g. `#x10FFFF`).
+const MAX_ENTITY_BODY_BYTES: usize = 12;
 
-/// How imported TSV cells should be decoded and sanitized.
+/// How imported TSV cells should be decoded and sanitized after RFC unquoting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TsvFieldFormat {
-    /// Strip HTML tags, scripts, styles, and decode HTML entities in one pass.
+    /// Strip HTML tags, scripts, styles, and decode HTML entities in one linear pass.
     Html,
-    /// Treat cells as literal plain text (external `#html:false` without fvoci escaping).
+    /// Treat cells as literal plain text (external `#html:false` without fvoci markers).
     PlainText,
-    /// Decode fvoci's lossless `#fvoci-escape:v1` escaping and formula-guard prefix.
-    FvociEscaped,
+    /// Plain text from fvoci's `#fvoci-format:v1` export: reverses the lossless
+    /// apostrophe formula guard while keeping backslashes untouched.
+    FvociPlain,
 }
 
-/// Sanitizes one imported TSV field into safe plain text: strips HTML tags/scripts/styles
-/// in HTML mode, preserves literal backslashes in external plain-text mode, decodes only
-/// fvoci's own escape pairs (`\\`, `\n`, `\t`) and formula-guard apostrophe in
-/// `#fvoci-escape:v1` mode, and removes disallowed control characters.
+/// Sanitizes one RFC-unquoted TSV field into safe plain text: strips HTML tags, scripts,
+/// and styles in HTML mode, preserves literal backslashes in plain-text modes, reverses
+/// fvoci's lossless formula-guard apostrophe in `#fvoci-format:v1` mode, and removes
+/// disallowed control characters.
 #[must_use]
 pub fn sanitize_import_field(raw: &str, format: TsvFieldFormat) -> String {
     let text = match format {
-        TsvFieldFormat::Html => {
-            let unquoted = unquote_tsv_cell(raw);
-            strip_html_single_pass(&unquoted)
-        }
-        TsvFieldFormat::PlainText => unquote_tsv_cell(raw),
-        TsvFieldFormat::FvociEscaped => {
-            let unguarded = raw
-                .strip_prefix('\'')
-                .filter(|rest| runs_as_formula(rest))
-                .unwrap_or(raw);
-            decode_fvoci_escapes(unguarded)
-        }
+        TsvFieldFormat::Html => strip_html_single_pass(raw),
+        TsvFieldFormat::PlainText => raw.to_owned(),
+        TsvFieldFormat::FvociPlain => unguard_formula_cell(raw).to_owned(),
     };
     strip_control_chars(&text).trim().to_owned()
 }
@@ -66,51 +37,12 @@ pub(super) fn strip_control_chars(text: &str) -> String {
         .collect()
 }
 
-fn unquote_tsv_cell(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
-        let inner = &trimmed[1..trimmed.len() - 1];
-        let mut out = String::with_capacity(inner.len());
-        let mut chars = inner.chars().peekable();
-        while let Some(ch) = chars.next() {
-            if ch == '"' && chars.peek() == Some(&'"') {
-                let _ = chars.next();
-            }
-            out.push(ch);
-        }
-        out
-    } else {
-        raw.to_owned()
-    }
-}
-
-fn decode_fvoci_escapes(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            match chars.next() {
-                Some('\\') | None => out.push('\\'),
-                Some('n') => out.push('\n'),
-                Some('t') => out.push('\t'),
-                Some(other) => {
-                    out.push('\\');
-                    out.push(other);
-                }
-            }
-        } else {
-            out.push(ch);
-        }
-    }
-    out
-}
-
 /// Single-pass HTML tag stripper and entity decoder.
 ///
 /// Discards `<script>...</script>`, `<style>...</style>`, HTML comments, and every tag
 /// `<...>` (preserving `<` when followed by whitespace or digits such as `$a < b$` or
-/// `x < 5`), converts `<br>`, `<div>`, and `</p>` boundaries to newlines, and decodes
-/// basic entities once without double-decoding.
+/// `x < 5`), converts `<br>`, `<div>`, `<li>`, and `</p>` boundaries to newlines, and
+/// decodes basic entities once without double-decoding.
 fn strip_html_single_pass(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = String::with_capacity(input.len());
@@ -161,20 +93,45 @@ fn consume_html_construct(input: &str, start: usize) -> Option<(usize, bool)> {
         close
     };
 
-    if matches!(name.as_str(), "script" | "style") && !tag_inner.starts_with('/') {
-        let end_marker = format!("</{name}");
-        let lower_tail = input[after_tag..].to_ascii_lowercase();
-        if let Some(pos) = lower_tail.find(&end_marker) {
-            let close_start = after_tag + pos;
-            let close_end = find_tag_close(input, close_start + 1)
-                .map_or(input.len(), |gt| (gt + 1).min(input.len()));
-            return Some((close_end, false));
-        }
-        return Some((input.len(), false));
+    if (name.eq_ignore_ascii_case("script") || name.eq_ignore_ascii_case("style"))
+        && !tag_inner.starts_with('/')
+    {
+        let close_end =
+            find_rawtext_close(input, after_tag, name.as_bytes()).unwrap_or(input.len());
+        return Some((close_end, false));
     }
 
-    let is_break = matches!(name.as_str(), "br" | "p" | "div" | "li");
+    let is_break = name.eq_ignore_ascii_case("br")
+        || name.eq_ignore_ascii_case("p")
+        || name.eq_ignore_ascii_case("div")
+        || name.eq_ignore_ascii_case("li");
     Some((after_tag, is_break))
+}
+
+/// Zero-allocation case-insensitive byte scan for `</{tag}` followed by `>`, ASCII
+/// whitespace, or `/`, returning the byte offset immediately after the closing `>`.
+fn find_rawtext_close(input: &str, from: usize, tag: &[u8]) -> Option<usize> {
+    let bytes = input.as_bytes();
+    let needle_len = 2 + tag.len();
+    let mut i = from;
+    while i + needle_len < bytes.len() {
+        if bytes[i] == b'<'
+            && bytes[i + 1] == b'/'
+            && bytes[i + 2..i + needle_len].eq_ignore_ascii_case(tag)
+        {
+            let next = bytes[i + needle_len];
+            if next == b'>' {
+                return Some(i + needle_len + 1);
+            }
+            if next.is_ascii_whitespace() || next == b'/' {
+                let close_end =
+                    find_tag_close(input, i + needle_len).map_or(input.len(), |gt| gt + 1);
+                return Some(close_end);
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 fn find_tag_close(input: &str, from: usize) -> Option<usize> {
@@ -194,19 +151,23 @@ fn find_tag_close(input: &str, from: usize) -> Option<usize> {
     None
 }
 
-fn tag_name(tag_inner: &str) -> String {
+fn tag_name(tag_inner: &str) -> &str {
     let stripped = tag_inner.trim_start_matches('/').trim_start();
-    stripped
+    let len = stripped
         .bytes()
         .take_while(u8::is_ascii_alphanumeric)
-        .map(|b| char::from(b.to_ascii_lowercase()))
-        .collect()
+        .count();
+    &stripped[..len]
 }
 
 fn decode_entity(input: &str, start: usize) -> Option<(char, usize)> {
     let rest = &input[start + 1..];
-    let semi = rest.find(';')?;
-    if semi == 0 || semi > 12 {
+    let semi = rest
+        .as_bytes()
+        .iter()
+        .take(MAX_ENTITY_BODY_BYTES + 1)
+        .position(|&b| b == b';')?;
+    if semi == 0 {
         return None;
     }
     let body = &rest[..semi];

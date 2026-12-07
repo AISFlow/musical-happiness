@@ -255,8 +255,7 @@ pub(super) async fn compare_workspace_routes(
                 && answer(&hidden).1["overdueUnits"] == json!([])
                 && absent.status == StatusCode::NOT_FOUND
         } else if asker == Asker::Guest
-            && let Some(ok) =
-                guest_fsrs_empty(operation, hidden.status, &answer(&hidden).1, absent.status)
+            && let Some(ok) = guest_fsrs_empty(operation, &hidden, absent.status)
         {
             ok
         } else if *operation == "getWorkspaceUsers" && asker == Asker::Guest {

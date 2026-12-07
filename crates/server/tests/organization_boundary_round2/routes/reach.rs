@@ -2,24 +2,31 @@
 //! the workspace reaches by what they name, and what they are told there about nothing.
 
 use reqwest::StatusCode;
-use serde_json::{Value, json};
+use serde_json::json;
+
+use crate::answer;
+use crate::common::ApiResponse;
 
 /// Whether a workspace guest's empty FSRS list or TSV export matches expectations.
 pub(super) fn guest_fsrs_empty(
     operation: &str,
-    hidden_status: StatusCode,
-    hidden_body: &Value,
+    hidden: &ApiResponse,
     absent_status: StatusCode,
 ) -> Option<bool> {
     if operation == "listFsrsCards" {
         return Some(
-            hidden_status == StatusCode::OK
-                && hidden_body["cards"] == json!([])
+            hidden.status == StatusCode::OK
+                && answer(hidden).1["cards"] == json!([])
                 && absent_status == StatusCode::NOT_FOUND,
         );
     }
     if operation == "exportAnkiTsv" {
-        return Some(hidden_status == StatusCode::OK && absent_status == StatusCode::NOT_FOUND);
+        let expected = fvoci_model::fsrs::format_anki_tsv(&[], fvoci_model::fsrs::TsvBom::WithBom);
+        return Some(
+            hidden.status == StatusCode::OK
+                && hidden.body == expected.as_bytes()
+                && absent_status == StatusCode::NOT_FOUND,
+        );
     }
     None
 }

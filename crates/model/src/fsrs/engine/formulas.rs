@@ -84,7 +84,9 @@ fn forget_stability(d: f64, s: f64, r: f64) -> f64 {
     let w = &FSRS5_DEFAULT_WEIGHTS;
     let candidate =
         w[11] * d.powf(-w[12]) * ((s + 1.0).powf(w[13]) - 1.0) * (w[14] * (1.0 - r)).exp();
-    sanitize_stability(candidate.min(s))
+    // FSRS-5 upper cap on post-lapse stability derived from the short-term stability factor.
+    let max_post_lapse = s / (w[17] * w[18]).exp();
+    sanitize_stability(candidate.min(max_post_lapse))
 }
 
 pub(super) fn raw_candidate_stabilities(

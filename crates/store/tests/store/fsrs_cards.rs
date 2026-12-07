@@ -3,8 +3,8 @@
 //! portability, per-user isolation, workspace/org cleanup, account erasure, and tenancy.
 
 use fvoci_model::fsrs::{
-    FsrsCardChange, FsrsCardFilter, FsrsCardKind, FsrsRating, FsrsSourceAnchor, FsrsSourceKind,
-    FsrsState, NewFsrsCard,
+    FsrsCardChange, FsrsCardFilter, FsrsCardKind, FsrsExportCursor, FsrsRating, FsrsSourceAnchor,
+    FsrsSourceKind, FsrsState, NewFsrsCard,
 };
 use fvoci_model::{Capability, EntitlementMode};
 use fvoci_store::{OverPlan, Store, StoreError};
@@ -48,7 +48,7 @@ pub(crate) async fn seed_tenancy(
         .await
         .expect("tenancy FSRS card stored");
     store
-        .review_fsrs_card(
+        .review_fsrs_card_at(
             workspace_id,
             user_id,
             &card.id,
@@ -126,7 +126,7 @@ async fn fsrs_crud_deterministic_scheduling_and_review_logs() {
 
     // Submit Good review -> graduates to Review and persists log.
     let (reviewed, log) = test
-        .review_fsrs_card(
+        .review_fsrs_card_at(
             &test.workspace_id,
             &alice,
             &card.id,
@@ -143,14 +143,22 @@ async fn fsrs_crud_deterministic_scheduling_and_review_logs() {
     assert_eq!(log.state_before, FsrsState::New);
     assert_eq!(log.state_after, FsrsState::Review);
 
-    // Lapse with Again at due_at increments lapses and persists second log.
+    // A stale earlier review timestamp is clamped to >= last_review_at inside the lock.
+    let (clamped, clamped_log) = test
+        .review_fsrs_card_at(&test.workspace_id, &alice, &card.id, FsrsRating::Good, T0)
+        .await
+        .expect("clamped review");
+    assert_eq!(clamped_log.reviewed_at, T0 + 1_000);
+    assert_eq!(clamped.last_review_at, Some(T0 + 1_000));
+
+    // Lapse with Again at due_at increments lapses and persists third log.
     let (lapsed, log2) = test
-        .review_fsrs_card(
+        .review_fsrs_card_at(
             &test.workspace_id,
             &alice,
             &card.id,
             FsrsRating::Again,
-            reviewed.due_at,
+            clamped.due_at,
         )
         .await
         .expect("lapsed");
@@ -162,7 +170,7 @@ async fn fsrs_crud_deterministic_scheduling_and_review_logs() {
         .list_my_fsrs_review_logs(&card.id, &alice)
         .await
         .expect("logs listed");
-    assert_eq!(history.len(), 2);
+    assert_eq!(history.len(), 3);
 
     test.teardown().await;
 }
@@ -201,6 +209,19 @@ async fn can_use_fsrs_entitlement_gate_and_downgrade_portability() {
         .expect("list still readable");
     assert!(!can_use_free);
 
+    // Empty batch still enforces can_use_fsrs on Free tier.
+    let denied_empty = test
+        .create_fsrs_cards_batch(&test.workspace_id, &alice, &[], T0)
+        .await
+        .expect_err("free tier blocks empty FSRS batch import");
+    assert!(
+        matches!(
+            denied_empty,
+            StoreError::OverPlan(OverPlan::Limit(Capability::CanUseFsrs))
+        ),
+        "{denied_empty:?}"
+    );
+
     // Upgrading to `edu` enables FSRS mutations.
     set_org_plan(&test, "tier", "'edu'").await;
     let card = test
@@ -212,7 +233,7 @@ async fn can_use_fsrs_entitlement_gate_and_downgrade_portability() {
     // and deletion working for full learner data portability.
     set_org_plan(&test, "tier", "'free'").await;
     let review_denied = test
-        .review_fsrs_card(
+        .review_fsrs_card_at(
             &test.workspace_id,
             &alice,
             &card.id,
@@ -255,5 +276,47 @@ async fn can_use_fsrs_entitlement_gate_and_downgrade_portability() {
         .expect("entitlements=off permits FSRS");
     assert_eq!(unlimited.front, "Capital of Korea?");
 
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn keyset_export_pages_iterate_deterministically_without_gaps() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    for idx in 1..=5 {
+        test.create_fsrs_card(
+            &test.workspace_id,
+            &alice,
+            &NewFsrsCard {
+                deck_container_id: None,
+                card_kind: FsrsCardKind::Qa,
+                front: format!("Q{idx}"),
+                back: format!("A{idx}"),
+                cloze_index: 1,
+                tags: vec![],
+                source: None,
+            },
+            T0 + idx,
+        )
+        .await
+        .expect("seeded");
+    }
+    let mut collected = Vec::new();
+    let mut cursor: Option<FsrsExportCursor> = None;
+    loop {
+        let page = test
+            .list_exportable_fsrs_cards_page(&test.workspace_id, &alice, None, cursor.as_ref(), 2)
+            .await
+            .expect("export page");
+        if page.is_empty() {
+            break;
+        }
+        cursor = page.last().map(|c| FsrsExportCursor {
+            created_at: c.created_at,
+            id: c.id.clone(),
+        });
+        collected.extend(page.into_iter().map(|c| c.front));
+    }
+    assert_eq!(collected, vec!["Q1", "Q2", "Q3", "Q4", "Q5"]);
     test.teardown().await;
 }

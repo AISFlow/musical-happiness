@@ -142,6 +142,16 @@ async fn fsrs_can_use_fsrs_entitlement_gate_and_downgrade_portability() {
         .await;
     check_plan_limit(&refused_import, "can_use_fsrs");
 
+    // Empty TSV body must still hit 403 plan_limit before parsing (no empty-TSV bypass).
+    let refused_empty_import = th
+        .client
+        .post(
+            &format!("{TEST_WS}/learning/fsrs/import/tsv"),
+            &json!({"content": ""}),
+        )
+        .await;
+    check_plan_limit(&refused_empty_import, "can_use_fsrs");
+
     let list_free: FsrsCardList = th
         .client
         .get(&format!("{TEST_WS}/learning/fsrs/cards"))

@@ -5,14 +5,17 @@
 //! confirmation, and `ContainerKinds::LINKED` (Boards, Wikis, Courses; zero `Diary`
 //! access) are uniformly enforced.
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::IntoResponse as _;
+use futures_util::stream;
 use fvoci_model::fsrs::{
-    AnkiImportResult, CreateFsrsCard, FsrsCardFilter, FsrsCardList, FsrsCardView, FsrsSourceJump,
-    FsrsSourceKind, ImportAnkiTsvRequest, PatchFsrsCard, ReviewFsrsCard, ReviewedFsrsCard, TsvBom,
+    AnkiImportResult, CreateFsrsCard, ExportableFsrsCard, FSRS_MAX_CARDS_PER_USER_WORKSPACE,
+    FsrsCardFilter, FsrsCardList, FsrsCardView, FsrsExportCursor, FsrsSourceJump, FsrsSourceKind,
+    ImportAnkiTsvRequest, PatchFsrsCard, ReviewFsrsCard, ReviewedFsrsCard, TsvBom,
+    write_anki_tsv_header, write_anki_tsv_row,
 };
 use fvoci_model::is_id;
 use serde::Deserialize;
@@ -33,6 +36,7 @@ use crate::auth::now_millis;
 use crate::error::AppError;
 
 const TSV_CONTENT_TYPE: &str = "text/tab-separated-values; charset=utf-8";
+const FSRS_EXPORT_PAGE_SIZE: i64 = 500;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
@@ -247,7 +251,6 @@ async fn handle_review_fsrs_card(
     body: Bytes,
 ) -> ApiResult {
     let request: ReviewFsrsCard = decode_object(&body)?;
-    let now = now_millis();
     let reviewed = ws
         .app
         .review_fsrs_card(
@@ -255,7 +258,6 @@ async fn handle_review_fsrs_card(
             &ws.caller.user_id,
             &card_id,
             request.rating,
-            now,
         )
         .await?;
     Ok(json_response(&reviewed))
@@ -305,7 +307,7 @@ async fn handle_import_anki_tsv(InLinked(ws): InLinked, body: Bytes) -> ApiResul
     let now = now_millis();
     let result = ws
         .app
-        .import_anki_tsv(&ws.workspace_id, &ws.caller.user_id, &request, now)
+        .import_anki_tsv(&ws.workspace_id, &ws.caller.user_id, request, now)
         .await?;
     Ok(created(&result))
 }
@@ -338,14 +340,9 @@ async fn handle_export_anki_tsv(
         "false" => TsvBom::WithoutBom,
         _ => return Err(AppError::bad_request("bom must be true or false").with_parameter("bom")),
     };
-    let (filename, content) = ws
+    let filename = ws
         .app
-        .export_anki_tsv(
-            &ws.workspace_id,
-            &ws.caller.user_id,
-            deck_container_id.as_deref(),
-            bom,
-        )
+        .prepare_anki_tsv_export(&ws.caller.user_id, deck_container_id.as_deref())
         .await?;
     let (disposition, value) = content_disposition(Disposition::Attachment, &filename)?;
     let headers = [
@@ -354,5 +351,86 @@ async fn handle_export_anki_tsv(
         (disposition, value),
         (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
     ];
-    Ok((StatusCode::OK, headers, content).into_response())
+    let state = ExportStreamState {
+        app: ws.app,
+        workspace_id: ws.workspace_id,
+        user_id: ws.caller.user_id,
+        deck_container_id,
+        bom,
+        cursor: None,
+        remaining: i64::try_from(FSRS_MAX_CARDS_PER_USER_WORKSPACE).unwrap_or(20_000),
+        header_sent: false,
+        done: false,
+    };
+    let body_stream = stream::try_unfold(state, next_export_chunk);
+    Ok((StatusCode::OK, headers, Body::from_stream(body_stream)).into_response())
+}
+
+struct ExportStreamState {
+    app: App,
+    workspace_id: String,
+    user_id: String,
+    deck_container_id: Option<String>,
+    bom: TsvBom,
+    cursor: Option<FsrsExportCursor>,
+    remaining: i64,
+    header_sent: bool,
+    done: bool,
+}
+
+async fn next_export_chunk(
+    mut state: ExportStreamState,
+) -> Result<Option<(Bytes, ExportStreamState)>, std::io::Error> {
+    if state.done {
+        return Ok(None);
+    }
+    let page_limit = state.remaining.min(FSRS_EXPORT_PAGE_SIZE);
+    let page = if page_limit > 0 {
+        state
+            .app
+            .export_anki_tsv_page(
+                &state.workspace_id,
+                &state.user_id,
+                state.deck_container_id.as_deref(),
+                state.cursor.as_ref(),
+                page_limit,
+            )
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, "streaming Anki TSV export failed");
+                std::io::Error::other("Anki TSV export stream failed")
+            })?
+    } else {
+        Vec::new()
+    };
+
+    if page.is_empty() && state.header_sent {
+        return Ok(None);
+    }
+
+    let mut chunk = String::with_capacity(page.len().saturating_mul(160) + 128);
+    if !state.header_sent {
+        write_anki_tsv_header(&mut chunk, state.bom);
+        state.header_sent = true;
+    }
+    for card in &page {
+        let row = ExportableFsrsCard {
+            card_kind: card.card_kind,
+            front: &card.front,
+            back: &card.back,
+            cloze_index: card.cloze_index,
+            tags: &card.tags,
+        };
+        write_anki_tsv_row(&mut chunk, &row);
+    }
+    let fetched = i64::try_from(page.len()).unwrap_or(0);
+    state.remaining = state.remaining.saturating_sub(fetched);
+    state.cursor = page.last().map(|card| FsrsExportCursor {
+        created_at: card.created_at,
+        id: card.id.clone(),
+    });
+    if fetched < page_limit || state.remaining == 0 {
+        state.done = true;
+    }
+    Ok(Some((Bytes::from(chunk), state)))
 }

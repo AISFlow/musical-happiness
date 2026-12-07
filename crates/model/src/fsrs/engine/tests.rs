@@ -84,3 +84,35 @@ fn codes_round_trip_and_reject_out_of_range() {
     assert!(FsrsRating::from_code(0).is_err());
     assert!(FsrsRating::from_code(5).is_err());
 }
+
+#[test]
+fn forget_stability_applies_fsrs5_short_term_post_lapse_upper_cap() {
+    let t0 = 1_760_000_000_000_i64;
+    let graduated = schedule_review(
+        &new_card(t0),
+        FsrsRating::Good,
+        t0,
+        DEFAULT_DESIRED_RETENTION,
+    );
+    assert!((graduated.next.stability - 3.173).abs() < 1e-9);
+
+    let after_100_days = t0 + 100 * SECONDS_PER_DAY * MILLIS_PER_SECOND;
+    let lapsed = schedule_review(
+        &graduated.next,
+        FsrsRating::Again,
+        after_100_days,
+        DEFAULT_DESIRED_RETENTION,
+    );
+    let expected_cap =
+        graduated.next.stability / (FSRS5_DEFAULT_WEIGHTS[17] * FSRS5_DEFAULT_WEIGHTS[18]).exp();
+    assert!(
+        (lapsed.next.stability - expected_cap).abs() < 1e-9,
+        "got {}, expected {expected_cap}",
+        lapsed.next.stability
+    );
+    assert!(
+        (lapsed.next.stability - 2.254).abs() < 0.001,
+        "post-lapse stability at +100d should cap near 2.254, got {}",
+        lapsed.next.stability
+    );
+}

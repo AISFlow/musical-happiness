@@ -69,3 +69,44 @@ fn patch_rejects_mismatched_effective_front_and_cloze_index() {
             .is_ok()
     );
 }
+
+#[test]
+fn check_cloze_front_and_index_rejects_empty_front() {
+    for empty in ["", "   \t\n "] {
+        let refused = check_cloze_front_and_index(FsrsCardKind::Cloze, empty, 1)
+            .expect_err("empty cloze front must fail");
+        let text = format!("{refused:?}");
+        assert!(text.contains("front"), "{text}");
+    }
+    assert!(check_cloze_front_and_index(FsrsCardKind::Qa, "", 1).is_ok());
+}
+
+#[test]
+fn tags_disallow_internal_whitespace_for_lossless_anki_round_trip() {
+    let create = CreateFsrsCard {
+        deck_container_id: None,
+        card_kind: FsrsCardKind::Qa,
+        front: "Question".to_owned(),
+        back: "Answer".to_owned(),
+        cloze_index: None,
+        tags: vec!["linear algebra".to_owned()],
+        source: None,
+    };
+    let refused = create
+        .check_request()
+        .expect_err("tag with space must be refused");
+    assert!(format!("{refused:?}").contains("tags"), "{refused:?}");
+
+    let patch = PatchFsrsCard {
+        tags: Some(vec!["ok".to_owned(), "bad\ttag".to_owned()]),
+        ..PatchFsrsCard::default()
+    };
+    assert!(patch.check_request(FsrsCardKind::Qa, "Q", 1).is_err());
+
+    let trimmed_ok = CreateFsrsCard {
+        tags: vec!["  math  ".to_owned(), "linear-algebra".to_owned()],
+        ..create
+    };
+    let checked = trimmed_ok.check_request().expect("valid tags pass");
+    assert_eq!(checked.tags, vec!["math", "linear-algebra"]);
+}
