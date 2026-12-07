@@ -55,6 +55,8 @@ export class MemoryOrganizations implements Organizations {
       publicLinks: true,
       allowCopyOut: true,
       allowApiTokens: true,
+      hideFormBadge: false,
+      canHideFormBadge: true,
       defaultWorkspaceId: ws.id,
     };
     this.#workspaces = [
@@ -456,6 +458,21 @@ export class MemoryOrganizations implements Organizations {
   records(orgId: string): Promise<AuditRecord[]> {
     this.#requireOrg(orgId);
     return Promise.resolve([...this.#records]);
+  }
+
+  exportAudit(orgId: string): Promise<{ bytes: Blob; name: string }> {
+    this.#requireOrg(orgId);
+    const lines = this.#records.map((record) => JSON.stringify(record)).join('\n');
+    const body = lines === '' ? '' : `${lines}\n`;
+    return Promise.resolve({
+      bytes: new Blob([body], { type: 'application/x-ndjson' }),
+      name: `audit-log-${orgId}.jsonl`,
+    });
+  }
+
+  requestEduVerification(orgId: string, _email: string, _language: string): Promise<void> {
+    this.#requireOrg(orgId);
+    return Promise.resolve();
   }
 
   workspaceRecords(_workspaceId: string): Promise<AuditRecord[]> {
