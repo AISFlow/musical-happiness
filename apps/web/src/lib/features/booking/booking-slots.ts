@@ -36,6 +36,16 @@ export function newPageSettings(timeZone: string): BookingPageSettings {
   };
 }
 
+/**
+ * The settings of a page and nothing else of it: what a change sends, which the
+ * server refuses with any other member (its identifier, its token).
+ */
+export function settingsOf(page: BookingPageSettings): BookingPageSettings {
+  const { title, description, timeZone, windows, slotMinutes, daysAhead, enabled } = page;
+  const copied = windows.map(({ weekday, start, end }) => ({ weekday, start, end }));
+  return { title, description, timeZone, windows: copied, slotMinutes, daysAhead, enabled };
+}
+
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Whether each window is a day of the week and ends after it starts, and there are not too many. */

@@ -18,7 +18,13 @@
   import { Label } from '$lib/ui/label/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
 
-  import { BOOKING_LIMITS, WEEKDAYS, windowsHold, zoneChoices } from './booking-slots.ts';
+  import {
+    BOOKING_LIMITS,
+    settingsOf,
+    WEEKDAYS,
+    windowsHold,
+    zoneChoices,
+  } from './booking-slots.ts';
 
   interface Props {
     settings: BookingPageSettings;
@@ -34,9 +40,7 @@
     'min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm';
 
   // The draft starts from what the page holds and is the editor's own from then on.
-  let draft = $state<BookingPageSettings>(
-    untrack(() => ({ ...settings, windows: settings.windows.map((window) => ({ ...window })) })),
-  );
+  let draft = $state<BookingPageSettings>(untrack(() => settingsOf(settings)));
   let saving = $state(false);
 
   const zones = $derived(zoneChoices(draft.timeZone));

@@ -7,7 +7,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { slotsByDay, windowsHold } from '$lib/features/booking/booking-slots.ts';
+import { settingsOf, slotsByDay, windowsHold } from '$lib/features/booking/booking-slots.ts';
 import BookingApp from '$lib/features/booking/BookingApp.svelte';
 import { BackendError } from '$lib/state/backend.ts';
 import type { PublicBookingPage, PublicBookings } from '$lib/state/booking-types.ts';
@@ -70,6 +70,36 @@ describe('the slots of a booking page', () => {
     expect(days[0]?.slots.map(({ start }) => start)).toEqual([FIRST, FIRST + HOUR]);
     // 01:00 UTC is still the day before in Los Angeles.
     expect(slotsByDay(SLOTS, 'America/Los_Angeles')[0]?.day).toBe('2026-12-13');
+  });
+
+  it('are changed by the settings of a page alone, which the server refuses with anything else', () => {
+    const page = {
+      id: 'p1',
+      boardId: 'b1',
+      hostId: 'u1',
+      token: 'secret',
+      createdAt: 1,
+      updatedAt: 2,
+      title: 'Office hours',
+      description: '',
+      timeZone: 'Asia/Seoul',
+      windows: [{ weekday: 1, start: '09:00', end: '10:00' }],
+      slotMinutes: 30,
+      daysAhead: 14,
+      enabled: true,
+    };
+    const settings = settingsOf(page);
+    expect(Object.keys(settings).sort()).toEqual([
+      'daysAhead',
+      'description',
+      'enabled',
+      'slotMinutes',
+      'timeZone',
+      'title',
+      'windows',
+    ]);
+    expect(settings.windows).toEqual(page.windows);
+    expect(settings.windows[0]).not.toBe(page.windows[0]);
   });
 
   it('come of weekly hours that end after they start', () => {

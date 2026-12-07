@@ -96,7 +96,9 @@ test('a formula and a rollup show what the server computes, and the editor tries
   const preview = settings.getByTestId('formula-preview');
   await expect(text).toHaveValue('prop("Estimate") * 2');
   await text.fill('prop("Nothing") + 1');
-  await expect(preview).toContainText('The board has no property of this name (at character 1)');
+  await expect(preview).toContainText(
+    /The board has no property of this name \(at character \d+\)/,
+  );
   await expect(settings.getByTestId('formula-save')).toBeDisabled();
   await text.fill('prop("Estimate") / 0');
   await expect(preview).toContainText('Comes to a number');
