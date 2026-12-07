@@ -1,0 +1,288 @@
+<!--
+  WebDAV and library-sync device tokens in account settings: displays the WebDAV mount URL,
+  issues new device tokens (`DavTokenForm.svelte`), shows the raw secret once with copy
+  controls and close-guard (`holdClose`), lists active tokens with last-used timestamps,
+  and revokes tokens after confirmation.
+-->
+<script lang="ts">
+  import { onMount } from 'svelte';
+
+  import { holdClose } from '$lib/components/close-guard/close-guard.svelte.ts';
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+  import type { DavToken, IssuedDavToken, NewDavToken } from '$lib/state/dav-tokens.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import type { TokenWorkspace } from './api-tokens.ts';
+  import DavTokenForm from './DavTokenForm.svelte';
+  import { davRootUrl, davScopesLabel, davTokenProblemOf } from './dav-tokens.ts';
+
+  interface Props {
+    read: () => Promise<DavToken[]>;
+    issue: (token: NewDavToken) => Promise<IssuedDavToken>;
+    revoke: (tokenId: string) => Promise<void>;
+    workspaces: readonly TokenWorkspace[];
+    hasOwnSpace: boolean;
+    origin: string;
+  }
+
+  let { read, issue, revoke, workspaces, hasOwnSpace, origin }: Props = $props();
+
+  const uid = $props.id();
+  let tokens = $state.raw<DavToken[] | undefined>(undefined);
+  let unread = $state(false);
+  let open = $state(false);
+  let issued = $state.raw<IssuedDavToken | undefined>(undefined);
+  let copied = $state(false);
+  let status = $state('');
+  let problem = $state('');
+  let toggle = $state<HTMLElement | null>(null);
+  let asked = $state.raw<{ end: DavToken } | 'leave' | undefined>(undefined);
+  let asking = $state(false);
+
+  const issuedUrl = $derived(issued ? davRootUrl(origin, issued.davToken.workspaceId) : '');
+  const personalUrl = $derived(davRootUrl(origin, undefined));
+  holdClose(() => (issued && !copied ? 'secret' : undefined));
+  const dates = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }));
+
+  async function load(): Promise<void> {
+    unread = false;
+    try {
+      tokens = await read();
+    } catch {
+      tokens = undefined;
+      unread = true;
+    }
+  }
+
+  onMount(() => {
+    void load();
+  });
+
+  function made(token: IssuedDavToken): void {
+    issued = token;
+    open = false;
+    copied = false;
+    status = m.account_dav_tokens_made();
+    tokens = [token.davToken, ...(tokens ?? [])];
+  }
+
+  function focusOnShow(node: HTMLElement): void {
+    node.focus();
+  }
+
+  function copyFailed(): void {
+    problem = m.account_api_tokens_copy_failed();
+  }
+
+  function toggleForm(): void {
+    open = !open;
+    issued = undefined;
+    status = '';
+  }
+
+  function ask(what: { end: DavToken } | 'leave'): void {
+    asked = what;
+    asking = true;
+  }
+
+  function done(): void {
+    issued = undefined;
+    status = '';
+    toggle?.focus();
+  }
+
+  async function end(token: DavToken): Promise<void> {
+    problem = '';
+    try {
+      await revoke(token.id);
+      tokens = (tokens ?? []).filter((one) => one.id !== token.id);
+      if (issued?.davToken.id === token.id) issued = undefined;
+      status = m.account_dav_tokens_revoked();
+      toggle?.focus();
+    } catch (error) {
+      problem = davTokenProblemOf(error).text;
+    }
+  }
+
+  function where(token: DavToken): string {
+    return token.workspaceName ?? token.orgName;
+  }
+
+  function lastUsedLabel(token: DavToken): string {
+    if (token.lastUsedAt === undefined) return m.account_api_tokens_unused();
+    return m.account_api_tokens_used({ date: dates.format(token.lastUsedAt) });
+  }
+</script>
+
+<section class="grid gap-3 border-t pt-4" aria-labelledby="{uid}-title" data-testid="dav-tokens">
+  <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
+    <div class="grid min-w-0 flex-1 gap-0.5">
+      <h3 id="{uid}-title" class="font-medium">{m.account_dav_tokens_title()}</h3>
+      <p class="text-xs text-muted-foreground">{m.account_dav_tokens_hint()}</p>
+    </div>
+    <Button
+      bind:ref={toggle}
+      variant="outline"
+      class="roomy:min-h-touch"
+      aria-expanded={open}
+      data-testid="dav-token-new"
+      onclick={() => {
+        if (issued && !copied) ask('leave');
+        else toggleForm();
+      }}
+    >
+      {open ? m.shared_cancel() : m.account_dav_tokens_new()}
+    </Button>
+  </div>
+
+  {#if hasOwnSpace}
+    <div class="flex min-w-0 flex-wrap items-center gap-2">
+      <code
+        class="min-w-0 flex-1 overflow-x-auto rounded bg-muted px-2 py-1.5 font-mono text-xs break-all"
+        translate="no"
+        data-testid="dav-personal-url"
+      >
+        {personalUrl}
+      </code>
+      <CopyButton
+        text={personalUrl}
+        label={m.account_dav_tokens_copy_url()}
+        testId="dav-personal-url-copy"
+        onCopied={() => {
+          problem = '';
+        }}
+        onFailed={copyFailed}
+      />
+    </div>
+  {/if}
+
+  <p class="text-sm text-muted-foreground empty:hidden" role="status">{status}</p>
+  <p class="text-sm text-destructive empty:hidden" role="alert">{problem}</p>
+
+  {#if open}
+    <DavTokenForm {workspaces} {hasOwnSpace} {issue} onIssued={made} />
+  {/if}
+
+  {#if issued}
+    <div
+      {@attach focusOnShow}
+      tabindex="-1"
+      class="grid gap-2 rounded-md border p-3 outline-none"
+      data-testid="dav-token-issued"
+    >
+      <p class="text-sm font-medium">{m.account_dav_tokens_url()}</p>
+      <div class="flex min-w-0 flex-wrap items-center gap-2">
+        <code
+          class="min-w-0 flex-1 overflow-x-auto rounded bg-muted p-2 font-mono text-xs break-all"
+          translate="no"
+          data-testid="dav-token-url"
+        >
+          {issuedUrl}
+        </code>
+        <CopyButton
+          text={issuedUrl}
+          label={m.account_dav_tokens_copy_url()}
+          testId="dav-token-copy-url"
+          onCopied={() => {
+            problem = '';
+          }}
+          onFailed={copyFailed}
+        />
+      </div>
+      <p id="{uid}-secret" class="text-sm font-medium">{m.account_dav_tokens_secret()}</p>
+      <div
+        role="group"
+        aria-labelledby="{uid}-secret"
+        class="flex min-w-0 flex-wrap items-center gap-2"
+      >
+        <code
+          class="min-w-0 flex-1 overflow-x-auto rounded bg-muted p-2 font-mono text-xs break-all"
+          translate="no"
+          data-testid="dav-token-raw"
+        >
+          {issued.token}
+        </code>
+        <CopyButton
+          variant="default"
+          text={issued.token}
+          label={m.account_api_tokens_copy_token()}
+          testId="dav-token-copy-secret"
+          onCopied={() => {
+            problem = '';
+            copied = true;
+          }}
+          onFailed={copyFailed}
+        />
+      </div>
+      <p class="text-xs text-muted-foreground">{m.account_dav_tokens_basic_hint()}</p>
+      <Button variant="outline" class="justify-self-start roomy:min-h-touch" onclick={done}>
+        {m.account_api_tokens_done()}
+      </Button>
+    </div>
+  {/if}
+
+  {#if unread}
+    <div class="flex min-h-8 items-center gap-3 roomy:min-h-touch">
+      <p class="min-w-0 flex-1 text-sm" role="alert">{m.app_problem_load()}</p>
+      <Button variant="outline" class="roomy:min-h-touch" onclick={() => void load()}>
+        {m.app_retry()}
+      </Button>
+    </div>
+  {:else if tokens === undefined}
+    <p class="text-sm text-muted-foreground">{m.app_loading()}</p>
+  {:else if tokens.length === 0}
+    <p class="text-sm text-muted-foreground">{m.account_dav_tokens_none()}</p>
+  {:else}
+    <ul class="grid gap-2">
+      {#each tokens as token (token.id)}
+        <li class="flex min-h-8 items-center gap-3 roomy:min-h-touch" data-testid="dav-token">
+          <span class="grid min-w-0 flex-1">
+            <span class="truncate">{token.name}</span>
+            <span class="truncate text-xs text-muted-foreground">
+              {davScopesLabel(token.scopes)} · {where(token)}
+            </span>
+            <span class="truncate text-xs text-muted-foreground">
+              <span translate="no">{token.tokenPrefix}…</span> ·
+              {#if token.expiresAt !== undefined}
+                {m.account_api_tokens_expires({ date: dates.format(token.expiresAt) })} ·
+              {:else}
+                {m.account_dav_tokens_no_expiry()} ·
+              {/if}
+              {lastUsedLabel(token)}
+            </span>
+          </span>
+          <Button
+            variant="outline"
+            class="roomy:min-h-touch"
+            aria-label="{m.account_api_tokens_revoke()}: {token.name}"
+            onclick={() => {
+              ask({ end: token });
+            }}
+          >
+            {m.account_api_tokens_revoke()}
+          </Button>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</section>
+
+<ConfirmDialog
+  bind:open={asking}
+  title={asked === 'leave'
+    ? m.account_api_tokens_leave_title()
+    : m.account_dav_tokens_revoke_title({ name: asked?.end.name ?? '' })}
+  description={asked === 'leave'
+    ? m.account_api_tokens_leave_info()
+    : m.account_dav_tokens_revoke_info()}
+  confirmLabel={asked === 'leave' ? m.account_dav_tokens_new() : m.account_api_tokens_revoke()}
+  destructive={asked !== 'leave'}
+  focusAfter={() => toggle}
+  onConfirm={() => {
+    if (asked === 'leave') toggleForm();
+    else if (asked) void end(asked.end);
+  }}
+/>

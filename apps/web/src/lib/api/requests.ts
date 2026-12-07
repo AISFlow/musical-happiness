@@ -18,6 +18,7 @@ import {
 } from '../state/backend.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
+import type { DavTokens } from '../state/dav-tokens.ts';
 import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
@@ -147,6 +148,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
+  /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
+  readonly davTokens = (): Promise<DavTokens> =>
+    (this.#davTokens ??= import('./dav-tokens.ts').then(
+      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
+      (error: unknown) => {
+        this.#davTokens = undefined;
+        throw error;
+      },
+    ));
+  #davTokens: Promise<DavTokens> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
