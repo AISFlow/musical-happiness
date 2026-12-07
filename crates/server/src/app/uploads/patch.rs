@@ -38,6 +38,9 @@ pub struct TusPatchOutcome {
     pub expires_at: i64,
     /// Populated when `offset == size` for a `file` upload.
     pub completed_file: Option<CompletedTusFile>,
+    /// Populated with the resource's strong `ETag` opaque token when `offset == size` for a
+    /// `dav` upload.
+    pub completed_dav_etag: Option<String>,
 }
 
 /// Verified `PATCH` payload buffered in RAM (`<= 10 MiB`) or spooled to disk (`> 10 MiB`).
@@ -135,7 +138,7 @@ impl App {
         lease: &mut PatchLeaseGuard,
     ) -> Result<(), AppError> {
         let remaining = u64::try_from(upload.size.saturating_sub(upload.offset)).unwrap_or(0);
-        let refusal = if upload.purpose == UploadPurpose::File {
+        let refusal = if matches!(upload.purpose, UploadPurpose::File | UploadPurpose::Dav) {
             let limits = self.file_limits().await?;
             if u64::try_from(upload.size).unwrap_or(0) > limits.largest_file {
                 Some(limits.file_too_large())
@@ -423,7 +426,7 @@ impl<'a> TusStreamState<'a> {
             }
         }
         let part_i64 = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
-        if upload.purpose == UploadPurpose::File
+        if matches!(upload.purpose, UploadPurpose::File | UploadPurpose::Dav)
             && upload.size > part_i64
             && app.files().multipart().is_none()
         {

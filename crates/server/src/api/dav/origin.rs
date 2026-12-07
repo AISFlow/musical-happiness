@@ -93,6 +93,25 @@ impl ExternalOrigin {
         }
     }
 
+    /// Formats an absolute external URL (`scheme://authority<base_path><path_under_base>`)
+    /// so clients like `rclone` oCIS/TUS receive a valid absolute `Location` header behind
+    /// reverse proxies.
+    pub(super) fn url_for(&self, path_under_base: &str) -> String {
+        let host = if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let authority = match self.port {
+            Some(p) => format!("{host}:{p}"),
+            None => host,
+        };
+        format!(
+            "{}://{authority}{}{path_under_base}",
+            self.scheme, self.base_path
+        )
+    }
+
     /// Returns `true` when `(scheme, host, port)` matches this server's external origin
     /// (or the configured `server_url` origin, allowing reverse proxies that rewrite `Host`).
     fn matches_origin(&self, app: &App, scheme: &str, host: &str, port: Option<u16>) -> bool {

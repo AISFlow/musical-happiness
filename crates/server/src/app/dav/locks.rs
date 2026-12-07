@@ -158,4 +158,21 @@ impl App {
             .unlock_dav_lock(token, ancestor_ids, target_id, now)
             .await?)
     }
+
+    /// Lists active locks blocking a write to `(parent_id, name)` (for TUS completion).
+    ///
+    /// # Errors
+    ///
+    /// Returns database errors mapped to [`AppError`].
+    pub(crate) async fn list_locks_blocking_dav_target(
+        &self,
+        parent_id: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<Vec<DavLockRecord>, AppError> {
+        Ok(self
+            .store()
+            .list_locks_blocking_dav_target(parent_id, name, now)
+            .await?)
+    }
 }

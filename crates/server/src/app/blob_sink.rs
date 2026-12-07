@@ -15,6 +15,7 @@ mod dav;
 mod finalize;
 
 pub use self::dav::DavPutTarget;
+pub(crate) use self::dav::cleanup_dav_outcome;
 
 use std::path::PathBuf;
 

@@ -15,23 +15,23 @@ use crate::error::AppError;
 
 pub(super) const OFFSET_OCTET_STREAM: &str = "application/offset+octet-stream";
 
-pub(super) const HDR_TUS_RESUMABLE: HeaderName = HeaderName::from_static("tus-resumable");
-pub(super) const HDR_TUS_VERSION: HeaderName = HeaderName::from_static("tus-version");
-pub(super) const HDR_TUS_EXTENSION: HeaderName = HeaderName::from_static("tus-extension");
-pub(super) const HDR_TUS_MAX_SIZE: HeaderName = HeaderName::from_static("tus-max-size");
-pub(super) const HDR_TUS_CHECKSUM_ALGO: HeaderName =
+pub(crate) const HDR_TUS_RESUMABLE: HeaderName = HeaderName::from_static("tus-resumable");
+pub(crate) const HDR_TUS_VERSION: HeaderName = HeaderName::from_static("tus-version");
+pub(crate) const HDR_TUS_EXTENSION: HeaderName = HeaderName::from_static("tus-extension");
+pub(crate) const HDR_TUS_MAX_SIZE: HeaderName = HeaderName::from_static("tus-max-size");
+pub(crate) const HDR_TUS_CHECKSUM_ALGO: HeaderName =
     HeaderName::from_static("tus-checksum-algorithm");
-pub(super) const HDR_UPLOAD_LENGTH: HeaderName = HeaderName::from_static("upload-length");
-pub(super) const HDR_UPLOAD_OFFSET: HeaderName = HeaderName::from_static("upload-offset");
+pub(crate) const HDR_UPLOAD_LENGTH: HeaderName = HeaderName::from_static("upload-length");
+pub(crate) const HDR_UPLOAD_OFFSET: HeaderName = HeaderName::from_static("upload-offset");
 pub(super) const HDR_UPLOAD_METADATA: HeaderName = HeaderName::from_static("upload-metadata");
 pub(super) const HDR_UPLOAD_CHECKSUM: HeaderName = HeaderName::from_static("upload-checksum");
-pub(super) const HDR_UPLOAD_EXPIRES: HeaderName = HeaderName::from_static("upload-expires");
+pub(crate) const HDR_UPLOAD_EXPIRES: HeaderName = HeaderName::from_static("upload-expires");
 pub(super) const HDR_FVOCI_UPLOAD_ID: HeaderName = HeaderName::from_static("fvoci-upload-id");
 pub(super) const HDR_FVOCI_FILE_ID: HeaderName = HeaderName::from_static("fvoci-file-id");
 pub(super) const HDR_FVOCI_FILE_NAME_B64: HeaderName =
     HeaderName::from_static("fvoci-file-name-base64");
 
-pub(super) fn check_tus_version(headers: &HeaderMap) -> Option<axum::response::Response> {
+pub(crate) fn check_tus_version(headers: &HeaderMap) -> Option<axum::response::Response> {
     let version = headers
         .get(HDR_TUS_RESUMABLE)
         .and_then(|v| v.to_str().ok())
@@ -48,7 +48,7 @@ pub(super) fn check_tus_version(headers: &HeaderMap) -> Option<axum::response::R
     Some(response)
 }
 
-pub(super) fn is_offset_octet_stream(headers: &HeaderMap) -> bool {
+pub(crate) fn is_offset_octet_stream(headers: &HeaderMap) -> bool {
     headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
@@ -59,7 +59,7 @@ pub(super) fn is_offset_octet_stream(headers: &HeaderMap) -> bool {
         })
 }
 
-pub(super) fn parse_upload_length(headers: &HeaderMap) -> Result<u64, AppError> {
+pub(crate) fn parse_upload_length(headers: &HeaderMap) -> Result<u64, AppError> {
     headers
         .get(HDR_UPLOAD_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -70,7 +70,7 @@ pub(super) fn parse_upload_length(headers: &HeaderMap) -> Result<u64, AppError> 
         })
 }
 
-pub(super) fn parse_upload_offset(headers: &HeaderMap) -> Result<i64, AppError> {
+pub(crate) fn parse_upload_offset(headers: &HeaderMap) -> Result<i64, AppError> {
     headers
         .get(HDR_UPLOAD_OFFSET)
         .and_then(|v| v.to_str().ok())
@@ -82,7 +82,7 @@ pub(super) fn parse_upload_offset(headers: &HeaderMap) -> Result<i64, AppError> 
         })
 }
 
-pub(super) fn optional_content_length(headers: &HeaderMap) -> Option<u64> {
+pub(crate) fn optional_content_length(headers: &HeaderMap) -> Option<u64> {
     headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -90,7 +90,7 @@ pub(super) fn optional_content_length(headers: &HeaderMap) -> Option<u64> {
 }
 
 /// Parses TUS `Upload-Metadata: key base64val, key2 base64val2`.
-pub(super) fn parse_upload_metadata(
+pub(crate) fn parse_upload_metadata(
     headers: &HeaderMap,
 ) -> Result<HashMap<String, String>, AppError> {
     let mut map = HashMap::new();
@@ -126,7 +126,7 @@ pub(super) fn parse_upload_metadata(
 }
 
 /// Parses optional TUS `Upload-Checksum: sha256 <base64>`.
-pub(super) fn parse_optional_checksum(
+pub(crate) fn parse_optional_checksum(
     headers: &HeaderMap,
 ) -> Result<Option<Sha256Digest>, AppError> {
     let Some(raw) = headers.get(HDR_UPLOAD_CHECKSUM) else {
@@ -171,7 +171,7 @@ pub(super) fn tus_base_headers(
     Ok(headers)
 }
 
-pub(super) fn http_date_header(millis: i64) -> Result<HeaderValue, AppError> {
+pub(crate) fn http_date_header(millis: i64) -> Result<HeaderValue, AppError> {
     let time = u64::try_from(millis.max(0))
         .ok()
         .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(ms)))
@@ -179,7 +179,7 @@ pub(super) fn http_date_header(millis: i64) -> Result<HeaderValue, AppError> {
     header_value(&httpdate::fmt_http_date(time))
 }
 
-pub(super) fn header_value(text: &str) -> Result<HeaderValue, AppError> {
+pub(crate) fn header_value(text: &str) -> Result<HeaderValue, AppError> {
     HeaderValue::from_str(text)
         .map_err(|e| AppError::internal(format_args!("invalid header value {text:?}: {e}")))
 }

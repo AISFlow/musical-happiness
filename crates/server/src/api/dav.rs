@@ -11,6 +11,7 @@ mod origin;
 mod propfind;
 mod proppatch;
 mod read_write;
+mod tus;
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -93,17 +94,20 @@ async fn handle_dav(
     OriginalUri(orig_uri): OriginalUri,
     request: Request,
 ) -> Response {
-    let method_str = request.method().as_str().to_owned();
-    let dav_method: Method = match method_str.parse() {
-        Ok(m) => m,
-        Err(_) => return method_not_allowed_response(),
-    };
+    let raw_method = request.method().as_str().to_owned();
     let peer = Peer::of(&request);
     let client_ip = request
         .extensions()
         .get::<ClientAddress>()
         .and_then(|ClientAddress(ip)| *ip);
     let (parts, body) = request.into_parts();
+
+    let effective_method = resolve_effective_method(&raw_method, &parts.headers);
+    let dav_method: Option<Method> = effective_method.parse().ok();
+    let is_tus_method = matches!(effective_method.as_str(), "POST" | "PATCH");
+    if dav_method.is_none() && !is_tus_method {
+        return method_not_allowed_response();
+    }
 
     let verified = match authenticate_dav_basic(&app, &parts.headers, client_ip).await {
         Ok(v) => v,
@@ -112,7 +116,7 @@ async fn handle_dav(
 
     let base_path = base_path_of(&app.config().server_url);
     let path_mode = match dav_method {
-        Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock => PathMode::Write,
+        Some(Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock) => PathMode::Write,
         _ => PathMode::Lookup,
     };
     let route = match parse_dav_route(orig_uri.path(), &base_path, path_mode) {
@@ -125,11 +129,25 @@ async fn handle_dav(
 
     let (root_access, namespace_prefix, segments) = match route {
         DavRoute::ServiceRoot => {
-            if dav_method == Method::Options {
+            if dav_method == Some(Method::Options) {
                 verified.app.note_dav_activity(verified.org_kind).await;
-                return propfind::handle_options();
+                return propfind::handle_options(&verified.app).await;
             }
             return StatusCode::NOT_FOUND.into_response();
+        }
+        DavRoute::Tus(upload_id) => {
+            verified.app.note_dav_activity(verified.org_kind).await;
+            if dav_method == Some(Method::Options) {
+                return propfind::handle_options(&verified.app).await;
+            }
+            return tus::handle_tus_endpoint(
+                &verified,
+                &upload_id,
+                &effective_method,
+                &parts.headers,
+                body,
+            )
+            .await;
         }
         DavRoute::Personal(segs) => match app.resolve_personal_dav_root(&verified).await {
             Ok(access) => (access, vec!["dav".to_owned(), "personal".to_owned()], segs),
@@ -149,7 +167,6 @@ async fn handle_dav(
             ),
             Err(err) => return err.into_response(),
         },
-        DavRoute::Tus(_) => return StatusCode::NOT_FOUND.into_response(),
     };
 
     let ctx = DavContext {
@@ -163,28 +180,52 @@ async fn handle_dav(
     };
     ctx.org_app().note_dav_activity(ctx.verified.org_kind).await;
 
+    dispatch_dav_method(&ctx, dav_method, &effective_method, &parts.headers, body).await
+}
+
+async fn dispatch_dav_method(
+    ctx: &DavContext,
+    dav_method: Option<Method>,
+    effective_method: &str,
+    headers: &HeaderMap,
+    body: Body,
+) -> Response {
     match dav_method {
-        Method::Options => propfind::handle_options(),
-        Method::Propfind => propfind::handle_propfind(&ctx, &parts.headers, body).await,
-        Method::Proppatch => proppatch::handle_proppatch(&ctx, &parts.headers, body).await,
-        Method::Get => {
-            read_write::handle_get_or_head(&ctx, read_write::ReadKind::Get, &parts.headers).await
+        Some(Method::Options) => propfind::handle_options(ctx.org_app()).await,
+        Some(Method::Propfind) => propfind::handle_propfind(ctx, headers, body).await,
+        Some(Method::Proppatch) => proppatch::handle_proppatch(ctx, headers, body).await,
+        Some(Method::Get) => {
+            read_write::handle_get_or_head(ctx, read_write::ReadKind::Get, headers).await
         }
-        Method::Head => {
-            read_write::handle_get_or_head(&ctx, read_write::ReadKind::Head, &parts.headers).await
+        Some(Method::Head) => {
+            read_write::handle_get_or_head(ctx, read_write::ReadKind::Head, headers).await
         }
-        Method::Put => read_write::handle_put(&ctx, &parts.headers, body).await,
-        Method::Mkcol => mutate::handle_mkcol(&ctx, &parts.headers, body).await,
-        Method::Delete => mutate::handle_delete(&ctx, &parts.headers).await,
-        Method::Copy => {
-            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Copy, &parts.headers).await
+        Some(Method::Put) => read_write::handle_put(ctx, headers, body).await,
+        Some(Method::Mkcol) => mutate::handle_mkcol(ctx, headers, body).await,
+        Some(Method::Delete) => mutate::handle_delete(ctx, headers).await,
+        Some(Method::Copy) => {
+            mutate::handle_copy_or_move(ctx, mutate::TransferKind::Copy, headers).await
         }
-        Method::Move => {
-            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Move, &parts.headers).await
+        Some(Method::Move) => {
+            mutate::handle_copy_or_move(ctx, mutate::TransferKind::Move, headers).await
         }
-        Method::Lock => locks::handle_lock(&ctx, &parts.headers, body).await,
-        Method::Unlock => locks::handle_unlock(&ctx, &parts.headers).await,
+        Some(Method::Lock) => locks::handle_lock(ctx, headers, body).await,
+        Some(Method::Unlock) => locks::handle_unlock(ctx, headers).await,
+        None if effective_method == "POST" => tus::handle_tus_create(ctx, headers, body).await,
+        None => method_not_allowed_response(),
     }
+}
+
+fn resolve_effective_method(raw_method: &str, headers: &HeaderMap) -> String {
+    if raw_method == "POST"
+        && let Some(override_hdr) = headers
+            .get("x-http-method-override")
+            .and_then(|v| v.to_str().ok())
+        && override_hdr.trim().eq_ignore_ascii_case("PATCH")
+    {
+        return "PATCH".to_owned();
+    }
+    raw_method.to_owned()
 }
 
 /// Authenticates `/dav/**` strictly via HTTP Basic (never reads cookies or Bearer tokens).

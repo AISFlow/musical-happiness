@@ -409,4 +409,49 @@ impl Store {
         })
         .await
     }
+
+    /// Lists all active locks that would block writing `(parent_id, name)` (used by TUS
+    /// completion when only `(parent_id, name)` is stored on the upload row): if the child
+    /// exists, returns its covering locks (direct + `Depth: infinity` on `parent_id` and
+    /// ancestors); if unmapped, returns locks covering `parent_id` (including `Depth: 0` on
+    /// `parent_id`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on failure.
+    pub async fn list_locks_blocking_dav_target(
+        &self,
+        parent_id: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<Vec<DavLockRecord>, StoreError> {
+        self.with_conn(async |scope| {
+            let child = crate::dav::nodes::find_child_in_tx(scope, parent_id, name).await?;
+            let mut sql = scope.sql(["WITH RECURSIVE anc(id, parent_id) AS (\
+                     SELECT id, parent_id FROM dav_nodes WHERE id = "]);
+            sql.bind(Id(parent_id))
+                .push(
+                    " UNION ALL \
+                      SELECT n.id, n.parent_id FROM dav_nodes AS n \
+                      JOIN anc AS a ON n.id = a.parent_id\
+                 ) SELECT ",
+                )
+                .push(LOCK_COLUMNS)
+                .push(" FROM dav_locks WHERE expires_at > ")
+                .bind(Time(now))
+                .push(" AND (");
+            if let Some(node) = child {
+                sql.push("node_id = ")
+                    .bind(Id(&node.id))
+                    .push(" OR (depth = 'infinity' AND node_id IN (SELECT id FROM anc))");
+            } else {
+                sql.push("node_id = ")
+                    .bind(Id(parent_id))
+                    .push(" OR (depth = 'infinity' AND node_id IN (SELECT id FROM anc))");
+            }
+            sql.push(") ORDER BY created_at ASC, token ASC");
+            scope.all(sql).await
+        })
+        .await
+    }
 }

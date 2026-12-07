@@ -6,6 +6,7 @@
 //! and Wave 25C.
 
 mod commit;
+mod dav_commit;
 mod patch;
 mod reap;
 
@@ -86,6 +87,31 @@ impl App {
         user_id: &str,
         req: TusCreateRequest,
     ) -> Result<Upload, AppError> {
+        self.create_tus_upload_with_mtime(user_id, req, None).await
+    }
+
+    /// Opens a TUS v1.0.0 session for WebDAV (`purpose == Dav`), preserving optional client
+    /// `mtime` metadata from `Upload-Metadata`.
+    ///
+    /// # Errors
+    ///
+    /// Same as [`Self::create_tus_upload`].
+    pub(crate) async fn create_dav_tus_upload(
+        &self,
+        user_id: &str,
+        req: TusCreateRequest,
+        client_mtime: Option<i64>,
+    ) -> Result<Upload, AppError> {
+        self.create_tus_upload_with_mtime(user_id, req, client_mtime)
+            .await
+    }
+
+    async fn create_tus_upload_with_mtime(
+        &self,
+        user_id: &str,
+        req: TusCreateRequest,
+        client_mtime: Option<i64>,
+    ) -> Result<Upload, AppError> {
         let storage_cap = match req.purpose {
             UploadPurpose::File | UploadPurpose::Dav => {
                 let limits = self.file_limits().await?;
@@ -148,7 +174,7 @@ impl App {
             tail_lease: None,
             tail_sha256: None,
             completed_file_id: String::new(),
-            client_mtime: None,
+            client_mtime,
         };
         let created = self.store().create_tus_upload(&upload, storage_cap).await?;
         Ok(created)

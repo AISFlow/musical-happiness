@@ -21,7 +21,11 @@ use super::{
     dav_status_to_http, header_error_response, href_for_node, read_bounded_xml, reject,
     xml_response,
 };
+use crate::api::uploads::headers::{
+    HDR_TUS_CHECKSUM_ALGO, HDR_TUS_EXTENSION, HDR_TUS_MAX_SIZE, HDR_TUS_RESUMABLE, HDR_TUS_VERSION,
+};
 use crate::app::dav::DavQuota;
+use crate::app::{App, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE};
 use crate::auth::now_millis;
 
 /// Batch size for keyset-paginated `PROPFIND Depth: 1` streaming.
@@ -31,16 +35,26 @@ const PROPFIND_PAGE_SIZE: i64 = 256;
 const PROPFIND_STREAM_BUFFER: usize = 32;
 
 /// Answers `OPTIONS` on `/dav`, any valid root, or any existing/unmapped path beneath a
-/// valid root (Zotero `10.0.10` sends `OPTIONS` to its collection URL before `MKCOL`).
-pub(super) fn handle_options() -> Response {
-    let allow = Method::ALL
-        .into_iter()
-        .map(Method::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
+/// valid root (Zotero `10.0.10` sends `OPTIONS` before `MKCOL`; `rclone` inspects `Tus-*`
+/// headers on `OPTIONS` for oCIS resumable upload discovery).
+pub(super) async fn handle_options(org_app: &App) -> Response {
+    let mut methods: Vec<&str> = Method::ALL.into_iter().map(Method::as_str).collect();
+    methods.push("POST");
+    methods.push("PATCH");
+    let allow = methods.join(", ");
     let mut headers = HeaderMap::new();
     headers.insert("dav", HeaderValue::from_static("1, 2, 3, extended-mkcol"));
     headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
+    headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
+    headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
+    headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
+    headers.insert(
+        HDR_TUS_CHECKSUM_ALGO,
+        HeaderValue::from_static(TUS_CHECKSUM_ALGORITHM),
+    );
+    if let Ok(limits) = org_app.file_limits().await {
+        headers.insert(HDR_TUS_MAX_SIZE, HeaderValue::from(limits.largest_file));
+    }
     if let Ok(val) = HeaderValue::from_str(&allow) {
         headers.insert(ALLOW, val);
     }
