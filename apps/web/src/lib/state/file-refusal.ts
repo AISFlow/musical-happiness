@@ -3,7 +3,7 @@
  * wherever versions are written, from a card's attachment or from the
  * document studio.
  */
-import type { WriteRefusal } from '../file-viewer/versions.svelte.ts';
+import type { WriteRefusal } from '../file-viewer/lease.svelte.ts';
 
 import { FILE_VERSION_STALE } from './file-versions.ts';
 import { isBackendError } from './problems.ts';
@@ -16,7 +16,9 @@ import { isBackendError } from './problems.ts';
 export function versionRefusal(error: unknown): WriteRefusal {
   if (!isBackendError(error)) return 'failed';
   if (error.reason === FILE_VERSION_STALE) return 'stale';
-  if (error.reason === 'plan_limit') return 'plan';
+  if (error.reason === 'plan_limit' || error.status === 507 || error.reason === 'storage_full') {
+    return 'plan';
+  }
   if (error.status === 404) return 'gone';
   return error.status === 400 ? 'unusable' : 'failed';
 }

@@ -18,6 +18,9 @@ use tokio::net::TcpListener;
 
 const BUCKET: &str = "fvoci-fake-bucket";
 
+/// Minimum non-trailing part size enforced by Cloudflare R2 (5 MiB).
+const R2_MIN_PART_BYTES: usize = 5 * 1024 * 1024;
+
 /// Snapshot of HTTP request counters observed by [`FakeS3`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct S3Counts {
@@ -30,14 +33,20 @@ pub(crate) struct S3Counts {
     pub(crate) ready_puts: usize,
     pub(crate) ready_gets: usize,
     pub(crate) ready_deletes: usize,
+    pub(crate) multipart_creates: usize,
+    pub(crate) multipart_parts: usize,
+    pub(crate) multipart_completes: usize,
+    pub(crate) multipart_aborts: usize,
+    pub(crate) list_multiparts: usize,
 }
 
-type PendingUpload = (String, BTreeMap<usize, Vec<u8>>);
+type PendingUpload = (String, BTreeMap<usize, Vec<u8>>, i64);
 
 #[derive(Default)]
 struct Inner {
     objects: Mutex<HashMap<String, Vec<u8>>>,
     uploads: Mutex<HashMap<String, PendingUpload>>,
+    completed_part_sizes: Mutex<HashMap<String, Vec<usize>>>,
     next_upload: AtomicUsize,
     failing: AtomicBool,
     stalled: AtomicBool,
@@ -50,6 +59,11 @@ struct Inner {
     ready_puts: AtomicUsize,
     ready_gets: AtomicUsize,
     ready_deletes: AtomicUsize,
+    multipart_creates: AtomicUsize,
+    multipart_parts: AtomicUsize,
+    multipart_completes: AtomicUsize,
+    multipart_aborts: AtomicUsize,
+    list_multiparts: AtomicUsize,
 }
 
 /// Running in-process path-style S3 server on `127.0.0.1:<ephemeral>`.
@@ -106,7 +120,46 @@ impl FakeS3 {
             ready_puts: self.inner.ready_puts.load(Ordering::SeqCst),
             ready_gets: self.inner.ready_gets.load(Ordering::SeqCst),
             ready_deletes: self.inner.ready_deletes.load(Ordering::SeqCst),
+            multipart_creates: self.inner.multipart_creates.load(Ordering::SeqCst),
+            multipart_parts: self.inner.multipart_parts.load(Ordering::SeqCst),
+            multipart_completes: self.inner.multipart_completes.load(Ordering::SeqCst),
+            multipart_aborts: self.inner.multipart_aborts.load(Ordering::SeqCst),
+            list_multiparts: self.inner.list_multiparts.load(Ordering::SeqCst),
         }
+    }
+
+    /// Endpoint (`host:port`) for direct HTTP tests against the fake S3 server.
+    pub(crate) fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// Plants a stale open multipart upload (48 h old) directly in the bucket for orphan-sweep tests.
+    pub(crate) fn plant_multipart(&self, key: &str, upload_id: &str) {
+        let stale = fvoci_server::auth::now_millis() - 48 * 60 * 60 * 1000;
+        self.plant_multipart_at(key, upload_id, stale);
+    }
+
+    /// Plants an open multipart upload with a specific `initiated_at` timestamp (ms since epoch).
+    pub(crate) fn plant_multipart_at(&self, key: &str, upload_id: &str, initiated_at: i64) {
+        self.inner.uploads.lock().expect("uploads lock").insert(
+            upload_id.to_owned(),
+            (key.to_owned(), BTreeMap::new(), initiated_at),
+        );
+    }
+
+    /// Number of currently open (uncompleted, unaborted) multipart uploads.
+    pub(crate) fn open_multipart_count(&self) -> usize {
+        self.inner.uploads.lock().expect("uploads lock").len()
+    }
+
+    /// Exact part byte lengths recorded when multipart upload for `key` completed.
+    pub(crate) fn recorded_part_sizes(&self, key: &str) -> Option<Vec<usize>> {
+        self.inner
+            .completed_part_sizes
+            .lock()
+            .expect("part sizes lock")
+            .get(key)
+            .cloned()
     }
 
     /// Forces every S3 request to return `403 AccessDenied` immediately (non-retryable by
@@ -254,6 +307,37 @@ async fn handle_bucket(
     if inner.failing.load(Ordering::SeqCst) {
         return access_denied();
     }
+    if method == axum::http::Method::GET && query.contains_key("uploads") {
+        inner.list_multiparts.fetch_add(1, Ordering::SeqCst);
+        let prefix = query.get("prefix").map_or("", String::as_str);
+        let uploads = inner.uploads.lock().expect("uploads lock");
+        let mut items_xml = String::new();
+        for (upload_id, (key, _, initiated_at)) in uploads.iter() {
+            if !prefix.is_empty() && !key.starts_with(prefix) {
+                continue;
+            }
+            let ts = jiff::Timestamp::from_millisecond(*initiated_at)
+                .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+            let _ = std::fmt::Write::write_fmt(
+                &mut items_xml,
+                format_args!(
+                    "<Upload><Key>{key}</Key><UploadId>{upload_id}</UploadId>\
+                     <Initiated>{ts}</Initiated></Upload>"
+                ),
+            );
+        }
+        let xml = format!(
+            "<ListMultipartUploadsResult xmlns=\"http://s3.amazonaws.com/doc/2006-03-01/\">\
+             <Bucket>{bucket}</Bucket><Prefix>{prefix}</Prefix><IsTruncated>false</IsTruncated>\
+             {items_xml}</ListMultipartUploadsResult>"
+        );
+        return (
+            StatusCode::OK,
+            [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
+            xml,
+        )
+            .into_response();
+    }
     if method == axum::http::Method::POST && query.contains_key("delete") {
         let xml = String::from_utf8_lossy(&body);
         let mut objects = inner.objects.lock().expect("objects lock");
@@ -325,15 +409,19 @@ fn handle_post(
     query: &HashMap<String, String>,
 ) -> Response {
     if query.contains_key("uploads") {
+        inner.multipart_creates.fetch_add(1, Ordering::SeqCst);
         let id = format!(
             "up-{}",
             inner.next_upload.fetch_add(1, Ordering::SeqCst) + 1
         );
-        inner
-            .uploads
-            .lock()
-            .expect("uploads lock")
-            .insert(id.clone(), (key.to_owned(), BTreeMap::new()));
+        inner.uploads.lock().expect("uploads lock").insert(
+            id.clone(),
+            (
+                key.to_owned(),
+                BTreeMap::new(),
+                fvoci_server::auth::now_millis(),
+            ),
+        );
         let xml = format!(
             "<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket><Key>{key}</Key><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"
         );
@@ -345,14 +433,37 @@ fn handle_post(
             .into_response();
     }
     if let Some(upload_id) = query.get("uploadId") {
-        let Some((stored_key, parts)) = inner
-            .uploads
-            .lock()
-            .expect("uploads lock")
-            .remove(upload_id)
-        else {
+        let mut uploads = inner.uploads.lock().expect("uploads lock");
+        let Some((stored_key, parts, _)) = uploads.get(upload_id) else {
             return not_found();
         };
+        let sizes: Vec<usize> = parts.values().map(Vec::len).collect();
+        if sizes.len() >= 2 {
+            let expected = sizes[0];
+            if expected < R2_MIN_PART_BYTES
+                || sizes[..sizes.len() - 1].iter().any(|&len| len != expected)
+            {
+                let xml = format!(
+                    "<Error><Code>InvalidPart</Code><Message>Cloudflare R2 requires equal \
+                     non-trailing part lengths >= 5 MiB; got {sizes:?}</Message></Error>"
+                );
+                return (
+                    StatusCode::BAD_REQUEST,
+                    [(CONTENT_TYPE, HeaderValue::from_static("application/xml"))],
+                    xml,
+                )
+                    .into_response();
+            }
+        }
+        let stored_key = stored_key.clone();
+        let (_, parts, _) = uploads.remove(upload_id).expect("checked above");
+        drop(uploads);
+        inner.multipart_completes.fetch_add(1, Ordering::SeqCst);
+        inner
+            .completed_part_sizes
+            .lock()
+            .expect("part sizes lock")
+            .insert(stored_key.clone(), sizes);
         let mut joined = Vec::new();
         for chunk in parts.into_values() {
             joined.extend_from_slice(&chunk);
@@ -382,9 +493,10 @@ fn handle_put(
     body: &Bytes,
 ) -> Response {
     if let (Some(upload_id), Some(part_str)) = (query.get("uploadId"), query.get("partNumber")) {
+        inner.multipart_parts.fetch_add(1, Ordering::SeqCst);
         let part_num: usize = part_str.parse().unwrap_or(0);
         let mut uploads = inner.uploads.lock().expect("uploads lock");
-        let Some((_, parts)) = uploads.get_mut(upload_id) else {
+        let Some((_, parts, _)) = uploads.get_mut(upload_id) else {
             return not_found();
         };
         parts.insert(part_num, body.to_vec());
@@ -519,6 +631,7 @@ fn handle_get(inner: &Arc<Inner>, key: &str, headers: &HeaderMap) -> Response {
 
 fn handle_delete(inner: &Inner, key: &str, query: &HashMap<String, String>) -> Response {
     if let Some(upload_id) = query.get("uploadId") {
+        inner.multipart_aborts.fetch_add(1, Ordering::SeqCst);
         inner
             .uploads
             .lock()

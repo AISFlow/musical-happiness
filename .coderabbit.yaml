@@ -1,12 +1,71 @@
-# CodeRabbit reviews a pull request when it is asked to (`@coderabbitai review`): once the
-# PR's CI is green and its first review round is in, not at every push. Its reviews per hour
-# are shared by every PR of the one author, and an automatic review of each push spends them
-# on work still changing. Everything not set here comes from the organization's settings.
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# CodeRabbit reviews a pull request when explicitly asked (`@coderabbitai review`): once the
+# PR's CI is green, not at every push. Its rolling hourly review budget is shared across all
+# PRs of the author, so automatic push reviews stay off. Everything not set here inherits
+# from organization settings.
 inheritance: true
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"
+      - files: ".agents/skills/rust-best-practices/SKILL.md, .agents/skills/rust-review/SKILL.md"
+        applyTo: "**/*.rs"
+      - files: ".agents/skills/supabase-postgres-best-practices/SKILL.md, .agents/skills/postgres-database-migration/SKILL.md"
+        applyTo: "crates/store/**"
+      - files: ".agents/skills/svelte-core-bestpractices/SKILL.md, .agents/skills/svelte-code-writer/SKILL.md"
+        applyTo: "apps/web/**"
+
 reviews:
+  profile: "chill"
   auto_review:
     enabled: false
     auto_incremental_review: false
+  # Keep PR threads concise and spend review budget on actionable code findings.
+  high_level_summary: false
+  poem: false
+  in_progress_fortune: false
+  sequence_diagrams: false
+  collapse_walkthrough: true
+  suggested_reviewers: false
+  suggested_labels: false
+  related_issues: false
+  related_prs: false
+  assess_linked_issues: false
+  enable_prompt_for_ai_agents: true
+  finishing_touches:
+    unit_tests:
+      enabled: false
+  tools:
+    # Pre-launch schema lives in a single declarative 0001_baseline.sql, so live-migration
+    # lock linters (CREATE INDEX CONCURRENTLY, NOT VALID) produce false positives.
+    squawk:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    clippy:
+      enabled: true
+    ast-grep:
+      enabled: true
+    opengrep:
+      enabled: true
+    semgrep:
+      enabled: true
+    gitleaks:
+      enabled: true
+    osvScanner:
+      enabled: true
+    zizmor:
+      enabled: true
+    actionlint:
+      enabled: true
+    shellcheck:
+      enabled: true
+    eslint:
+      enabled: true
   # Generated, and checked by CI against their sources: kept out of the review and of its
   # file count. rhwp-studio's hash manifest is written by import.mjs; its tree stays in,
   # since our patches to it (`rhwp.patched`) are changes of ours.
@@ -16,3 +75,30 @@ reviews:
     - "!apps/web/src/lib/api/contract.ts"
     - "!crates/server/src/api/mcp/tools.json"
     - "!vendor/rhwp-studio/upstream.json"
+  path_instructions:
+    - path: "crates/store/schema/postgres/0001_baseline.sql"
+      instructions: >-
+        This repository is pre-launch and squashes all schema changes into a single declarative
+        0001_baseline.sql (no 0002+ migrations). Do not flag missing CONCURRENTLY/NOT VALID or
+        forward-declared 6-tier capability columns on entitlement_tiers/org_entitlements. Instead,
+        strictly verify: every tenant table has org_id, composite (org_id, ...) foreign keys with
+        covering indexes, ENABLE + FORCE ROW LEVEL SECURITY with the org_wall InitPlan policy,
+        registration in ORG_TABLES, and hardened triggers/functions (SET search_path, REVOKE ALL
+        FROM PUBLIC).
+    - path: "crates/{model,store,server}/**/*.rs"
+      instructions: >-
+        Focus on real correctness, security, and scalability bugs: LockRank lock acquisition
+        ordering across multi-table transactions, cancellation safety on storage reservations and
+        leases, O(1) bounded memory on streaming uploads/exports (Cloudflare R2 non-trailing
+        multipart UploadPart must be strictly 10 MiB = 10,485,760 bytes), linear-time parsing of
+        untrusted inputs (offloading heavy CPU parsing via spawn_blocking), 0% external egress/AI/
+        map/admin/.ics exposure of personal Diary data, and zero raw Tier matches outside
+        entitlements modules.
+    - path: "apps/web/**"
+      instructions: >-
+        Verify Svelte 5 runes ($state, $state.raw for large immutable payloads, $derived,
+        cancellable mount lifecycle), strict +0 B growth on pre-auth boot index-*.css and
+        index-*.js (do not introduce new Tailwind utility classes in lazy-loaded components that
+        bloat root index-*.css; reuse existing boot classes or component-scoped <style>),
+        Safari 16.4+ / iOS WebKit compatibility (avoid unguarded Safari 17.4+-only APIs such as
+        AbortSignal.any), and en/ko message catalog parity.

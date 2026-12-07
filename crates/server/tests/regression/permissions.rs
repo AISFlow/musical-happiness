@@ -16,7 +16,7 @@ use crate::common::ROOT_WORKSPACE_ID;
 use crate::fixtures::{PNG, id_of, merged, role_flags};
 use crate::golden;
 use crate::harness::ROOT_API;
-use crate::harness::{Caller, Http, Payload, multipart, start_server};
+use crate::harness::{Caller, Csrf, Http, Payload, multipart, start_server};
 
 /// The kinds of caller, in the order of the table's columns.
 const ROLES: [&str; 6] = [
@@ -242,6 +242,7 @@ struct Request {
     method: Method,
     path: String,
     payload: Payload,
+    headers: Vec<(&'static str, String)>,
 }
 
 impl Request {
@@ -250,6 +251,7 @@ impl Request {
             method,
             path,
             payload: Payload::None,
+            headers: Vec::new(),
         }
     }
 
@@ -258,7 +260,13 @@ impl Request {
             method,
             path,
             payload: Payload::Json(body),
+            headers: Vec::new(),
         }
+    }
+
+    fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
+        self.headers.push((name, value.into()));
+        self
     }
 }
 
@@ -440,6 +448,7 @@ async fn workspace_request(route: &str, fx: &Fixture<'_>, me: &str) -> Request {
             method: Method::POST,
             path: format!("{board_path}/files"),
             payload: multipart("file", "pixel.png", &PNG, "image/png"),
+            headers: Vec::new(),
         },
         "files: download" => {
             let file = fx.upload_file().await;
@@ -449,19 +458,36 @@ async fn workspace_request(route: &str, fx: &Fixture<'_>, me: &str) -> Request {
             let file = fx.upload_file().await;
             Request::new(Method::GET, format!("{board_path}/files/{file}/info"))
         }
-        "uploads: open" => Request::json(
-            Method::POST,
-            format!("{board_path}/uploads"),
-            json!({"name": "pixel.png", "size": PNG.len()}),
-        ),
+        "uploads: open" => {
+            use base64::Engine as _;
+            use base64::engine::general_purpose::STANDARD;
+            let meta = format!(
+                "purpose {},containerId {},filename {}",
+                STANDARD.encode("file"),
+                STANDARD.encode(&fx.board),
+                STANDARD.encode("pixel.png")
+            );
+            Request::new(Method::POST, format!("{workspace}/uploads"))
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Length", PNG.len().to_string())
+                .header("Upload-Metadata", meta)
+        }
         "archive: export board" => {
             Request::new(Method::GET, format!("{board_path}/archive/export"))
         }
-        "archive: open an upload" => Request::json(
-            Method::POST,
-            format!("{workspace}/archive/uploads"),
-            json!({"name": "a.fvoci", "size": 100}),
-        ),
+        "archive: open an upload" => {
+            use base64::Engine as _;
+            use base64::engine::general_purpose::STANDARD;
+            let meta = format!(
+                "purpose {},filename {}",
+                STANDARD.encode("import"),
+                STANDARD.encode("a.fvoci")
+            );
+            Request::new(Method::POST, format!("{workspace}/uploads"))
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Length", "100")
+                .header("Upload-Metadata", meta)
+        }
         "archive: export workspace" => {
             Request::new(Method::GET, format!("{workspace}/archive/export"))
         }
@@ -538,7 +564,14 @@ pub(crate) async fn record(name: &str, visibility: &str) {
             };
             let request = request(route, &fx, me).await;
             *cell = http
-                .api(request.method, &request.path, request.payload, &caller)
+                .send(
+                    request.method,
+                    &request.path,
+                    request.payload,
+                    &caller,
+                    Csrf::Header,
+                    &request.headers,
+                )
                 .await
                 .status;
         }

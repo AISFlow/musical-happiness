@@ -1,6 +1,4 @@
-//! End-to-end integration, adversarial security, SSRF, and atomicity tests for external
-//! imports (Trello JSON and Notion Markdown/CSV ZIP).
-
+//! External import (Trello JSON & Notion Markdown/CSV ZIP) integration & security tests.
 use std::collections::HashSet;
 use std::io::{Cursor, Write as _};
 use std::net::{Ipv4Addr, SocketAddr};
@@ -11,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, PAGE_ORDER_FIELD, PageNode, WorkspaceRole, new_id,
 };
-use fvoci_server::app::{BundleLimits, FileToUpload, ImportFormat, ImportWarningCode};
+use fvoci_server::app::{BundleLimits, ImportFormat, ImportWarningCode, TusCreateRequest};
 use fvoci_server::error::ErrorKind;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
@@ -1084,12 +1082,14 @@ async fn import_upload_with_format_imports_trello_and_cleans_up_temp_files() {
 
     let upload = ts
         .app
-        .create_import_upload(
+        .create_tus_upload(
             &importer_id,
-            TEST_WORKSPACE_ID,
-            FileToUpload {
-                name: "board.json".to_owned(),
-                size: i64::try_from(trello_bytes.len()).expect("small size"),
+            TusCreateRequest {
+                purpose: fvoci_model::UploadPurpose::Import,
+                container_id: String::new(),
+                workspace_id: TEST_WORKSPACE_ID.to_owned(),
+                filename: fvoci_model::CleanFilename::parse("board.json").expect("name"),
+                size: u64::try_from(trello_bytes.len()).expect("small size"),
                 content_type: "application/json".to_owned(),
             },
         )
@@ -1098,17 +1098,17 @@ async fn import_upload_with_format_imports_trello_and_cleans_up_temp_files() {
     put_part(&ts.client, TEST_WORKSPACE_ID, &upload.id, 1, trello_bytes)
         .await
         .check_no_content();
+    let imports_dir = ts.app.config().tmp_dir().join("tus-imports");
+    let archive_path = imports_dir.join(format!("{}.archive", upload.id));
     let summary = ts
         .app
-        .import_upload_with_format(&upload, ImportFormat::Trello)
+        .import_upload_with_format(&upload, &archive_path, ImportFormat::Trello)
         .await
         .expect("import_upload_with_format succeeds");
-    assert_eq!(summary.imported.boards, 1, "upload bridge imported 1 board");
-    assert_eq!(summary.imported.cards, 1, "upload bridge imported 1 card");
-
-    let uploads_dir = ts.app.config().tmp_dir().join("uploads");
-    let leftover = std::fs::read_dir(&uploads_dir).map_or(0, Iterator::count);
-    assert_eq!(leftover, 0, "upload temporary directory cleaned up");
-
+    assert_eq!((summary.imported.boards, summary.imported.cards), (1, 1));
+    assert_eq!(
+        std::fs::read_dir(&imports_dir).map_or(0, Iterator::count),
+        0
+    );
     ts.teardown().await;
 }

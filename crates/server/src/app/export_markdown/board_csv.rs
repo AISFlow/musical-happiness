@@ -14,7 +14,8 @@
 use std::collections::HashMap;
 
 use fvoci_model::{
-    Card, CardPropertyDefinition, PropertyType, guarded_csv_text, is_id, relation_link_card,
+    CSV_UTF8_BOM, Card, CardPropertyDefinition, PropertyType, guarded_csv_text, is_id,
+    relation_link_card,
 };
 use serde_json::Value;
 
@@ -45,7 +46,7 @@ pub(super) fn board_csv(
 ) -> Result<Vec<u8>, AppError> {
     let mut writer = ::csv::WriterBuilder::new()
         .terminator(::csv::Terminator::CRLF)
-        .from_writer("\u{feff}".as_bytes().to_vec());
+        .from_writer(CSV_UTF8_BOM.to_vec());
     let mut head = vec!["Number".to_owned(), "Title".to_owned()];
     head.extend(properties.iter().map(|property| property.name.clone()));
     let failed =
@@ -215,6 +216,10 @@ mod tests {
             checked(7, json!(false)),
         ];
         let written = board_csv(&properties, &cards, &names).expect("written");
+        assert!(
+            written.starts_with(&[0xEF, 0xBB, 0xBF]),
+            "board.csv must begin with UTF-8 BOM EF BB BF"
+        );
         let text = String::from_utf8(written).expect("UTF-8");
         assert_eq!(
             text,

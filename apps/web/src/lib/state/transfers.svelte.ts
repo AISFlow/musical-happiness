@@ -35,6 +35,8 @@ export type UploadFailure =
   | 'busy'
   /** The uploads open hold all the room the server keeps for them (429). */
   | 'room'
+  /** The organization's logical storage quota is full (507 `storage_full`). */
+  | 'storage-full'
   /** More than the organization's plan stores: of one file, or of them all (403 `plan_limit`). */
   | 'plan'
   /** What it was going up for closed before it was in (a body's image or file). */
@@ -141,9 +143,18 @@ export function failureOf(error: unknown): { failure: UploadFailure; limit?: num
     case 404:
       return { failure: 'forbidden' };
     case 413:
-      return error.limit ? { failure: 'too-large', limit: error.limit } : { failure: 'too-large' };
+      return error.reason === 'storage_full'
+        ? { failure: 'storage-full' }
+        : error.limit
+          ? { failure: 'too-large', limit: error.limit }
+          : { failure: 'too-large' };
     case 429:
-      return { failure: error.reason === 'too_many_uploads' ? 'busy' : 'room' };
+      return {
+        failure:
+          error.reason === 'too_many_uploads' || error.reason === 'uploads_busy' ? 'busy' : 'room',
+      };
+    case 507:
+      return { failure: 'storage-full' };
     default:
       return { failure: 'failed' };
   }

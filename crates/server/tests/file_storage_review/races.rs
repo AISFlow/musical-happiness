@@ -60,6 +60,7 @@ async fn an_overlapping_worker_without_the_lock_of_the_server_does_not_run() {
         id: new_id(),
         created_at: now_millis(),
         size: i64::try_from(size).expect("a small file"),
+        blob_id: None,
         ..file
     };
     assert!(

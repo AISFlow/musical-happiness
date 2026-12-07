@@ -146,6 +146,57 @@ impl App {
             .len())
     }
 
+    /// Recomputes `org_storage` (`used_bytes`, `reserved_bytes`) from the authoritative
+    /// source tables across all organizations, fixes any drift, and exports the drift
+    /// gauge and fix counter metrics.
+    ///
+    /// # Errors
+    ///
+    /// Returns `503` if this process does not hold the server lock, or store errors.
+    pub async fn reconcile_org_storage(&self) -> Result<usize, AppError> {
+        self.require_server_lock()?;
+        let report = self.store().recompute_all_org_storage().await?;
+        self.metrics()
+            .record_storage_drift(report.total_abs_drift_bytes, report.orgs_fixed);
+        if report.orgs_fixed > 0 {
+            tracing::warn!(
+                orgs_fixed = report.orgs_fixed,
+                used_drift_bytes = report.used_drift_bytes,
+                reserved_drift_bytes = report.reserved_drift_bytes,
+                "fixed org_storage counter drift"
+            );
+        }
+        Ok(usize::try_from(report.orgs_fixed).unwrap_or(usize::MAX))
+    }
+
+    /// Cleans up expired upload sessions and reaps expired storage reservations
+    /// (`storage_reservations`), so reservations leaked by crashes or cancelled requests
+    /// are reclaimed both at startup and on every periodic upload cleanup sweep.
+    ///
+    /// # Errors
+    ///
+    /// Returns `503` if this process does not hold the server lock, or the store's error
+    /// if expired upload sessions cannot be read.
+    pub async fn sweep_uploads(&self, now: i64) -> Result<super::uploads::CleanedUp, AppError> {
+        let mut cleaned = self.clean_up_uploads(now).await?;
+        match self.store().reap_expired_reservations(now).await {
+            Ok(reaped) => {
+                if reaped.count > 0 {
+                    tracing::info!(
+                        count = reaped.count,
+                        bytes = reaped.bytes,
+                        "reaped expired storage reservations"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "failed to reap expired storage reservations");
+                cleaned.left += 1;
+            }
+        }
+        Ok(cleaned)
+    }
+
     /// Closes the connections of the database, waiting for those in use to be given back.
     pub async fn close(&self) {
         self.store().close().await;
@@ -169,19 +220,28 @@ impl App {
         let mut removed = 0;
         let uploads = self.config().tmp_dir().join("uploads");
         for (name, path) in entries(&uploads).await {
-            // A session's directory is named by its identifier; anything else, such as a
-            // directory a completion moved aside, is left over.
             self.require_server_lock()?;
             if !sessions.contains(&name) && remove_entry(&path).await {
                 removed += 1;
             }
         }
-        // Archives being written or sent when the server stopped.
-        let exports = self.config().tmp_dir().join(super::export::EXPORTS_DIR);
-        for (_, path) in entries(&exports).await {
-            self.require_server_lock()?;
-            if remove_entry(&path).await {
-                removed += 1;
+        for dir in ["tus-tails", "tus-local", "tus-imports"] {
+            let root = self.config().tmp_dir().join(dir);
+            for (name, path) in entries(&root).await {
+                self.require_server_lock()?;
+                let stem = name.split('.').next().unwrap_or(&name);
+                if !sessions.contains(stem) && remove_entry(&path).await {
+                    removed += 1;
+                }
+            }
+        }
+        for dir in ["tus-verify", "blob-streams", super::export::EXPORTS_DIR] {
+            let root = self.config().tmp_dir().join(dir);
+            for (_, path) in entries(&root).await {
+                self.require_server_lock()?;
+                if remove_entry(&path).await {
+                    removed += 1;
+                }
             }
         }
         if self.config().file_storage == "local" {

@@ -428,7 +428,6 @@ async fn an_upload_names_a_board_or_a_workspace_of_its_own_organization() {
         workspace_id: target.to_owned(),
         name: "upload.bin".to_owned(),
         size: 1,
-        part_size: 1,
         created_at: 1,
         expires_at: i64::MAX,
         ..Upload::default()
@@ -442,10 +441,12 @@ async fn an_upload_names_a_board_or_a_workspace_of_its_own_organization() {
         (UploadPurpose::File, ours[0].id.as_str()),
         (UploadPurpose::Import, test.workspace_id.as_str()),
     ] {
-        let answer = test.create_upload(&upload(purpose, target)).await;
+        let answer = test.create_tus_upload(&upload(purpose, target), None).await;
         answers.push((
             purpose,
-            answer.map_err(|error| common::refused_over_a_foreign_key(&error)),
+            answer
+                .map(|_| ())
+                .map_err(|error| common::refused_over_a_foreign_key(&error)),
         ));
     }
     test.teardown().await;
@@ -706,7 +707,6 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("time_entries", "(id)"),
             // At most one active timer per account across every organization.
             ("time_entries", "(user_id) WHERE (ended_at IS NULL)"),
-            ("upload_parts", "(upload_id, number)"),
             ("uploads", "(id)"),
             ("workspace_members", "(workspace_id, user_id)"),
             ("workspaces", "(id)"),

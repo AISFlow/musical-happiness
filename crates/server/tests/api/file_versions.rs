@@ -1,6 +1,4 @@
-//! The versions kept of a file: listed and read by who reads its board, written from
-//! an uploaded file and gone back to by who edits it, each write made from the version
-//! it names; kept as many as the server is set to; and gone with the file.
+//! File versions API tests: list/read/add/restore, retention pruning, trash/GC cleanup.
 
 use fvoci_model::{Block, BlockType, Container, ContainerVisibility, FileRecord, JsonMap, new_id};
 use fvoci_server::app::ChangeNotification;
@@ -291,7 +289,10 @@ async fn going_back_to_a_version_writes_a_new_one() {
         [(3, true, Some(1)), (2, false, None), (1, false, None)]
     );
     let kept = places(&ts, &board.id, &file_id).await;
-    assert_ne!(kept[0], kept[2], "the bytes gone back to are a copy");
+    assert_eq!(
+        kept[0], kept[2],
+        "restoring a blob-backed version shares its deduplicated blob"
+    );
 
     let same: Value = restore(&ts.client, &board.id, &file_id, 3, 3)
         .await
@@ -483,7 +484,7 @@ async fn versions_go_for_good_with_the_card_that_attached_their_file() {
         .await
         .expect("the trash is purged");
     assert_eq!(collect().await, 1, "the file nothing shows any more");
-    assert_eq!(remove_doomed(&ts, now_millis()).await.removed, 3);
+    assert_eq!(remove_doomed(&ts, now_millis()).await.removed, 2);
     for path in &kept {
         assert!(!exists(&ts, path).await, "{path} went with the card");
     }
@@ -704,8 +705,7 @@ async fn the_fifty_first_version_drops_the_first() {
     ts.teardown().await;
 }
 
-/// The versions of a file stay with its board in the trash and come back with it; when
-/// the board goes for good the objects of every version go, and no other file's.
+/// Versions stay across trash/restore and go for good when the board is purged.
 #[tokio::test]
 async fn versions_go_to_the_trash_and_for_good_with_their_board() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -720,7 +720,11 @@ async fn versions_go_to_the_trash_and_for_good_with_their_board() {
         .check_ok();
     let kept = places(&ts, &board.id, &file_id).await;
     assert_eq!(kept.len(), 3);
-    let (other_board, other_file) = board_with_file(&ts).await;
+    let other_board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let other_file =
+        uploaded_id(&upload(&ts.client, &other_board.id, "other.txt", b"other first").await);
     add_version(&ts.client, &other_board.id, &other_file, 1, b"another")
         .await
         .0
@@ -733,7 +737,6 @@ async fn versions_go_to_the_trash_and_for_good_with_their_board() {
         .get(&versions_path(&board.id, &file_id))
         .await
         .check_not_found();
-    // Nothing of a board in the trash is collected or removed.
     ts.app
         .store()
         .collect_unreferenced_files(0)
@@ -746,14 +749,12 @@ async fn versions_go_to_the_trash_and_for_good_with_their_board() {
         .check_ok();
     assert_eq!(
         said(&versions(&ts.client, &board.id, &file_id).await),
-        [(3, true, Some(1)), (2, false, None), (1, false, None)],
-        "back as they were"
+        [(3, true, Some(1)), (2, false, None), (1, false, None)]
     );
     assert_eq!(
         version_bytes(&ts.client, &board.id, &file_id, 2).await,
         b"the second"
     );
-    // A version written after the board came back counts on from where it was.
     add_version(&ts.client, &board.id, &file_id, 3, b"the fourth")
         .await
         .0
@@ -761,11 +762,7 @@ async fn versions_go_to_the_trash_and_for_good_with_their_board() {
     let kept = [kept, places(&ts, &board.id, &file_id).await].concat();
 
     ts.client.delete(&board_path).await.check_no_content();
-    ts.app
-        .store()
-        .purge_trash(i64::MAX)
-        .await
-        .expect("the trash is purged");
+    ts.app.store().purge_trash(i64::MAX).await.expect("purged");
     remove_doomed(&ts, now_millis()).await;
     for path in &kept {
         assert!(!exists(&ts, path).await, "{path} went with the board");
@@ -786,14 +783,16 @@ async fn versions_go_to_the_trash_and_for_good_with_their_board() {
 async fn a_file_no_block_shows_is_collected_with_its_versions() {
     let ts = Setup::native().start().await.init_basic().await;
     let (board, unshown) = board_with_file(&ts).await;
-    let shown = uploaded_id(&upload(&ts.client, &board.id, "shown.txt", b"first").await);
+    let shown = uploaded_id(&upload(&ts.client, &board.id, "shown.txt", b"shown first").await);
     attach(&ts, &board.id, &shown).await;
-    for file_id in [&unshown, &shown] {
-        add_version(&ts.client, &board.id, file_id, 1, b"the second")
-            .await
-            .0
-            .check_created();
-    }
+    add_version(&ts.client, &board.id, &unshown, 1, b"unshown second")
+        .await
+        .0
+        .check_created();
+    add_version(&ts.client, &board.id, &shown, 1, b"shown second")
+        .await
+        .0
+        .check_created();
     let gone = places(&ts, &board.id, &unshown).await;
     let kept = places(&ts, &board.id, &shown).await;
     assert_eq!((gone.len(), kept.len()), (2, 2));

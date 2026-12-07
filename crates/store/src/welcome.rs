@@ -163,6 +163,7 @@ impl Store {
         files: &[FileRecord],
         user_id: &str,
         now: i64,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<Option<Vec<ContainerMember>>, StoreError> {
         for file in files {
             files::check_new_path(&file.path)?;
@@ -177,9 +178,12 @@ impl Store {
                 .push_bind(" AND org_id = ", scope.org()?)
                 .push(" AND deleted_at IS NULL AND welcomed_at IS NULL");
             if scope.execute(claim_ws).await? == 0 {
-                if !files.is_empty() {
-                    let doomed: Vec<_> =
-                        files.iter().map(|file| (file.path.clone(), None)).collect();
+                let doomed: Vec<_> = files
+                    .iter()
+                    .filter(|file| file.blob_id.is_none())
+                    .map(|file| (file.path.clone(), None))
+                    .collect();
+                if !doomed.is_empty() {
                     loose_objects::doom(scope, &doomed).await?;
                 }
                 return Ok(None);
@@ -189,14 +193,7 @@ impl Store {
             for container in &mut copies.containers {
                 containers::insert_container(scope, container, user_id).await?;
             }
-            for file in files {
-                if !loose_objects::record_written(scope, file).await? {
-                    return Err(StoreError::NotFound(format!(
-                        "mark of the welcome file {}",
-                        file.path
-                    )));
-                }
-            }
+            loose_objects::stage_written_files(scope, files, "welcome").await?;
             insert_blocks(
                 scope,
                 &mut copies.blocks,
@@ -217,6 +214,7 @@ impl Store {
                 containers::save_member(scope, &member).await?;
                 created_members.push(member);
             }
+            loose_objects::commit_written_files(scope, files, settlement).await?;
             Ok(Some(created_members))
         })
         .await

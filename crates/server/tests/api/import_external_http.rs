@@ -4,12 +4,10 @@
 use std::io::{Cursor, Write as _};
 
 use fvoci_model::{Container, WorkspaceRole};
-use reqwest::StatusCode;
 use serde_json::{Value, json};
 use zip::write::SimpleFileOptions;
 
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID};
-use crate::export::put_part;
 
 /// Opens an import upload named `name`, uploads all parts of `bytes`, and posts to
 /// `POST /w/{workspace_id}/archive/import` with optional `format`.
@@ -20,29 +18,11 @@ async fn http_import(
     bytes: &[u8],
     format: Option<&str>,
 ) -> ApiResponse {
-    let opened = client
-        .post(
-            &format!("/w/{workspace_id}/archive/uploads"),
-            &json!({"name": name, "size": bytes.len()}),
-        )
-        .await;
-    if opened.status != StatusCode::CREATED {
-        return opened;
-    }
-    let upload_id = opened.value()["uploadId"]
-        .as_str()
-        .expect("uploadId")
-        .to_owned();
-    let part_size = opened.value()["partSize"]
-        .as_u64()
-        .and_then(|size| usize::try_from(size).ok())
-        .expect("partSize");
-    for (index, part) in bytes.chunks(part_size).enumerate() {
-        let sent = put_part(client, workspace_id, &upload_id, index + 1, part).await;
-        if sent.status != StatusCode::NO_CONTENT {
-            return sent;
-        }
-    }
+    let upload_id = match crate::uploads::tus_upload_import(client, workspace_id, name, bytes).await
+    {
+        Ok(id) => id,
+        Err(resp) => return *resp,
+    };
     let body = match format {
         Some(fmt) => json!({"uploadId": upload_id, "format": fmt}),
         None => json!({"uploadId": upload_id}),
@@ -264,21 +244,10 @@ async fn http_import_rejects_mismatched_extension_empty_upload_and_invalid_forma
     }
 
     // Invalid / null format in JSON request body (400)
-    let opened = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/archive/uploads"),
-            &json!({"name": "board.json", "size": 2}),
-        )
-        .await;
-    opened.check_created();
-    let upload_id = opened.value()["uploadId"]
-        .as_str()
-        .expect("uploadId")
-        .to_owned();
-    put_part(&ts.client, TEST_WORKSPACE_ID, &upload_id, 1, b"{}")
-        .await
-        .check_no_content();
+    let upload_id =
+        crate::uploads::tus_upload_import(&ts.client, TEST_WORKSPACE_ID, "board.json", b"{}")
+            .await
+            .expect("upload board.json");
     for bad_body in [
         json!({"uploadId": upload_id, "format": "jira"}),
         json!({"uploadId": upload_id, "format": null}),

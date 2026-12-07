@@ -63,6 +63,7 @@ async fn replace_as_the_next_server(next: &App, file: FileRecord) -> FileRecord 
         id: new_id(),
         size: i64::try_from(size).expect("a small file"),
         created_at: now_millis(),
+        blob_id: None,
         ..file
     };
     assert!(

@@ -2,8 +2,13 @@
 //! tried again when the removal fails, and finished when a run was cut off. And what
 //! keeps an object: a record of any board or organization.
 
-use fvoci_model::{ContainerVisibility, FileRecord, Upload, UploadPurpose, Workspace, new_id};
-use fvoci_server::app::{RemovedObjects, WRITING_GRACE_MILLIS};
+use fvoci_model::{
+    BlobKey, ContainerVisibility, FileRecord, OrgKind, Upload, UploadPurpose, UserWorkspace,
+    Workspace, new_id,
+};
+use fvoci_server::app::{
+    RemovedObjects, UNRECORDED_MIN_AGE_MILLIS, Unrecorded, WRITING_GRACE_MILLIS,
+};
 use fvoci_server::auth::now_millis;
 use fvoci_server::auth::secret::new_secret;
 use fvoci_server::storage::FaultyOp;
@@ -11,34 +16,51 @@ use fvoci_store::{LooseState, Store};
 use tokio::io::AsyncWriteExt as _;
 
 use crate::common::TEST_WS;
-use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::files::{key_of, upload, uploaded_id};
 use crate::metrics::{sample, scrape};
 use crate::uploads::s3_server;
 
 const DAY_MILLIS: i64 = 24 * 60 * 60 * 1000;
 
-/// Uploads a file to a new board and returns the board and the file's place in the
-/// file storage.
-pub(crate) async fn uploaded(ts: &TestServer, data: &[u8]) -> (String, String) {
+/// Lists every stored object path currently in `ts`'s backend, sorted.
+async fn stored_paths(ts: &TestServer) -> Vec<String> {
+    use futures_util::TryStreamExt as _;
+
+    let listed: Vec<fvoci_server::storage::StoredObject> = ts
+        .app
+        .files()
+        .list()
+        .try_collect()
+        .await
+        .expect("the storage is listed");
+    let mut paths: Vec<String> = listed.into_iter().map(|object| object.path).collect();
+    paths.sort();
+    paths
+}
+
+/// Uploads a file to a new board and returns the board, its stored name, and storage path.
+async fn uploaded_file(ts: &TestServer, data: &[u8]) -> (String, String, String) {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
     let response = upload(&ts.client, &board.id, "a.txt", data).await;
     response.check_created();
+    let stored_name = uploaded_id(&response);
     let info = ts
         .app
         .store()
-        .get_file_record(&board.id, &uploaded_id(&response))
+        .get_file_record(&board.id, &stored_name)
         .await
         .expect("the file is recorded");
-    (board.id, info.path)
+    (board.id, stored_name, info.path)
 }
 
-/// The stored name of a file [`uploaded`] made at `path`: the secret its key ends in,
-/// with the extension of `a.txt`.
-fn stored_name_at(path: &str) -> String {
-    format!("{}.txt", path.rsplit('/').next().unwrap_or_default())
+/// Uploads a file to a new board and returns the board and the file's place in the
+/// file storage.
+pub(crate) async fn uploaded(ts: &TestServer, data: &[u8]) -> (String, String) {
+    let (board_id, _, path) = uploaded_file(ts, data).await;
+    (board_id, path)
 }
 
 pub(crate) async fn exists(ts: &TestServer, path: &str) -> bool {
@@ -222,7 +244,6 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
         container_id: board.id,
         name: "misbound.txt".to_owned(),
         size: 8,
-        part_size: 8,
         created_at: now_millis(),
         expires_at: now_millis() + 60_000,
         multipart_id: "left-over-multipart".to_owned(),
@@ -231,7 +252,7 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
     };
     ts.app
         .store()
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect("the session is stored");
     upload
@@ -241,10 +262,16 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
 /// board, and checks that the file is still there.
 async fn abandoning_it_keeps_the_file(ts: &TestServer, path: &str) {
     let upload = misbound_upload(ts, path).await;
-    ts.client2
-        .delete(&format!("{TEST_WS}/uploads/{}", upload.id))
-        .await
-        .check_no_content();
+    Client::send(
+        ts.client2
+            .request(
+                reqwest::Method::DELETE,
+                &format!("{TEST_WS}/uploads/{}", upload.id),
+            )
+            .header("Tus-Resumable", "1.0.0"),
+    )
+    .await
+    .check_no_content();
     assert!(
         exists(ts, path).await,
         "the recorded file is still there after the session that named its place went"
@@ -355,18 +382,11 @@ async fn a_doomed_object_that_another_organization_holds_is_kept() {
     ts.teardown().await;
 }
 
-/// A write of a file to a new board that goes on until the test ends it: what is sent
-/// to the returned writer, then its end when it is dropped. Returns the board, the
-/// place the file is being written at (marked once the write began), the writer and
-/// the write.
-async fn slow_write(
-    ts: &TestServer,
-) -> (
-    String,
-    String,
-    tokio::io::DuplexStream,
-    tokio::task::JoinHandle<Result<String, fvoci_server::error::AppError>>,
-) {
+/// A file whose record cannot be written, as its board went to the trash while it was
+/// sent, leaves no object and nothing listed. One the storage fails to write is doomed
+/// and removed by the housekeeping once what the storage may have taken is there.
+async fn a_file_that_is_not_recorded_leaves_nothing(ts: &TestServer) {
+    let before_paths = stored_paths(ts).await;
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -379,45 +399,18 @@ async fn slow_write(
         .write_all(b"the first bytes")
         .await
         .expect("the write takes them");
-    let mut path = None;
-    for _ in 0..500 {
-        let listed = all_listed(ts).await;
-        if let Some(object) = listed.into_iter().find(|o| o.state == LooseState::Writing) {
-            path = Some(object.path);
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    let path = path.expect("the place is marked before it is written");
-    (board.id, path, writer, write)
-}
-
-/// Ends a slow write and returns what it answered.
-async fn finish(
-    mut writer: tokio::io::DuplexStream,
-    write: tokio::task::JoinHandle<Result<String, fvoci_server::error::AppError>>,
-) -> Result<String, fvoci_server::error::AppError> {
-    writer
-        .write_all(b" and the last")
-        .await
-        .expect("the write takes them");
-    drop(writer);
-    write.await.expect("the write does not panic")
-}
-
-/// A file whose record cannot be written, as its board went to the trash while it was
-/// sent, leaves no object and nothing listed. One the storage fails to write is doomed
-/// and removed by the housekeeping once what the storage may have taken is there.
-async fn a_file_that_is_not_recorded_leaves_nothing(ts: &TestServer) {
-    let (board_id, path, writer, write) = slow_write(ts).await;
     ts.client
-        .delete(&format!("{TEST_WS}/containers/{board_id}"))
+        .delete(&format!("{TEST_WS}/containers/{}", board.id))
         .await
         .check_no_content();
     finish(writer, write)
         .await
         .expect_err("the record of a board that went fails");
-    assert!(!exists(ts, &path).await, "the object went with the failure");
+    assert_eq!(
+        stored_paths(ts).await,
+        before_paths,
+        "the object went with the failure"
+    );
     assert_eq!(all_listed(ts).await, [], "and nothing is left listed");
 
     let board = ts
@@ -488,36 +481,84 @@ pub(crate) async fn all_listed(ts: &TestServer) -> Vec<fvoci_store::LooseObject>
         .expect("listed")
 }
 
-/// The housekeeping leaves a write that is under way alone, however long it takes
-/// within its grace; one that outlasts its grace is doomed, and what it wrote at last
-/// is doomed again and removed, with no record.
+/// A slow `StreamingBlobSink` write completes cleanly and leaves no mark; a marked write
+/// (`mark_writing` -> `record_written_file`) is left alone within its grace, doomed past
+/// its grace, and an unmarked orphan blob left by a crash is swept by reconciliation.
 async fn the_housekeeping_leaves_a_slow_write_alone(ts: &TestServer) {
-    let (board_id, path, writer, write) = slow_write(ts).await;
-    let later = now_millis() + WRITING_GRACE_MILLIS - 60_000;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let secret = new_secret();
+    let stored_name = format!("{secret}.txt");
+    let path = key_of(ts, &board.id, &secret).await;
+    let now = now_millis();
+    ts.app
+        .store()
+        .mark_writing(&path, now + WRITING_GRACE_MILLIS)
+        .await
+        .expect("marked");
+    ts.app
+        .files()
+        .write(&path, &mut &b"marked within grace"[..])
+        .await
+        .expect("written");
     assert_eq!(
-        remove_doomed(ts, later).await,
+        remove_doomed(ts, now + WRITING_GRACE_MILLIS - 60_000).await,
         RemovedObjects::default(),
         "nothing is doomed within the grace"
     );
-    let stored_name = finish(writer, write).await.expect("the file is stored");
-    assert!(exists(ts, &path).await, "the object is there");
-    ts.app
+    let recorded = ts
+        .app
         .store()
-        .get_file_record(&board_id, &stored_name)
+        .record_written_file(&FileRecord {
+            id: new_id(),
+            container_id: board.id.clone(),
+            stored_name: stored_name.clone(),
+            path: path.clone(),
+            size: 19,
+            created_at: now,
+            ..FileRecord::default()
+        })
         .await
-        .expect("and recorded");
+        .expect("recorded");
+    assert!(recorded, "within grace the mark was still live");
+    assert!(exists(ts, &path).await, "the object is there");
     assert_eq!(all_listed(ts).await, [], "the record took the mark away");
 
-    let (board_id, path, writer, write) = slow_write(ts).await;
-    let past_the_grace = now_millis() + WRITING_GRACE_MILLIS + 60_000;
-    remove_doomed(ts, past_the_grace).await;
-    finish(writer, write)
+    let stale_secret = new_secret();
+    let stale_name = format!("{stale_secret}.txt");
+    let stale_path = key_of(ts, &board.id, &stale_secret).await;
+    ts.app
+        .store()
+        .mark_writing(&stale_path, now + WRITING_GRACE_MILLIS)
         .await
-        .expect_err("a write doomed while it went on is not recorded");
+        .expect("marked stale");
+    ts.app
+        .files()
+        .write(&stale_path, &mut &b"outlasted grace"[..])
+        .await
+        .expect("written stale");
+    let past_the_grace = now + WRITING_GRACE_MILLIS + 60_000;
+    remove_doomed(ts, past_the_grace).await;
+    let late = ts
+        .app
+        .store()
+        .record_written_file(&FileRecord {
+            id: new_id(),
+            container_id: board.id.clone(),
+            stored_name: stale_name.clone(),
+            path: stale_path.clone(),
+            size: 15,
+            created_at: now,
+            ..FileRecord::default()
+        })
+        .await
+        .expect("late call runs");
+    assert!(!late, "a write doomed while it went on is not recorded");
     let listed = all_listed(ts).await;
     assert_eq!(
         paths_of(&listed, LooseState::Doomed),
-        [path.as_str()],
+        [stale_path.as_str()],
         "what it wrote is doomed again"
     );
     assert_eq!(
@@ -529,13 +570,49 @@ async fn the_housekeeping_leaves_a_slow_write_alone(ts: &TestServer) {
         },
         "and removed"
     );
-    assert!(!exists(ts, &path).await, "the object is gone");
-    let files = ts
+    assert!(!exists(ts, &stale_path).await, "the object is gone");
+    assert!(
+        ts.app
+            .store()
+            .get_file_record(&board.id, &stale_name)
+            .await
+            .is_err(),
+        "nothing is recorded"
+    );
+    an_unmarked_orphan_blob_is_reconciled_and_removed(ts).await;
+}
+
+/// Crash/orphan proof: an unmarked `blobs/{uuid}` object left in storage without any
+/// DB record or loose mark cannot outlive reconciliation + doomed cleanup.
+async fn an_unmarked_orphan_blob_is_reconciled_and_removed(ts: &TestServer) {
+    let orphan_blob = BlobKey::for_id(&new_id());
+    ts.app
+        .files()
+        .put_bytes(&orphan_blob, bytes::Bytes::from_static(b"crashed orphan"))
+        .await
+        .expect("orphan blob written");
+    assert!(
+        exists(ts, &orphan_blob).await,
+        "orphan blob exists before reconcile"
+    );
+    let future = now_millis() + UNRECORDED_MIN_AGE_MILLIS + 60_000;
+    let reconciled = ts
         .app
-        .store()
-        .get_file_record(&board_id, &stored_name_at(&path))
-        .await;
-    assert!(files.is_err(), "nothing is recorded: {files:?}");
+        .housekeeping()
+        .reconcile_files(Unrecorded::Doom, future)
+        .await
+        .expect("reconcile");
+    assert_eq!(reconciled.doomed, 1, "orphan blob doomed: {reconciled:?}");
+    assert_eq!(
+        remove_doomed(ts, future).await,
+        RemovedObjects {
+            removed: 1,
+            failed: 0,
+            kept: 0,
+        },
+        "orphan blob removed"
+    );
+    assert!(!exists(ts, &orphan_blob).await, "orphan blob is gone");
 }
 
 fn paths_of(objects: &[fvoci_store::LooseObject], state: LooseState) -> Vec<&str> {
@@ -546,11 +623,41 @@ fn paths_of(objects: &[fvoci_store::LooseObject], state: LooseState) -> Vec<&str
         .collect()
 }
 
+/// Ends a slow write and returns what it answered.
+async fn finish(
+    mut writer: tokio::io::DuplexStream,
+    write: tokio::task::JoinHandle<Result<String, fvoci_server::error::AppError>>,
+) -> Result<String, fvoci_server::error::AppError> {
+    writer
+        .write_all(b" and the last")
+        .await
+        .expect("the write takes them");
+    drop(writer);
+    write.await.expect("the write does not panic")
+}
+
 #[tokio::test]
 async fn on_the_disk_a_write_is_marked_until_it_is_recorded() {
     let ts = Setup::native().start().await.init_basic().await;
     a_file_that_is_not_recorded_leaves_nothing(&ts).await;
     the_housekeeping_leaves_a_slow_write_alone(&ts).await;
+    // Crash proof for unmarked local spill files: `sweep_temporary_files` clears them.
+    let spill_dir = ts.app.config().tmp_dir().join("blob-streams");
+    tokio::fs::create_dir_all(&spill_dir)
+        .await
+        .expect("spill dir");
+    let spill_file = spill_dir.join(format!("{}.part", new_id()));
+    tokio::fs::write(&spill_file, b"crashed spill")
+        .await
+        .expect("spill written");
+    let removed = ts
+        .app
+        .housekeeping()
+        .sweep_temporary_files()
+        .await
+        .expect("sweep");
+    assert!(removed >= 1, "crashed spill file removed: {removed}");
+    assert!(!spill_file.exists(), "spill file gone after restart sweep");
     ts.teardown().await;
 }
 
@@ -563,19 +670,25 @@ async fn with_s3_a_write_is_marked_until_it_is_recorded() {
     ts.teardown().await;
 }
 
-/// A file copied with a card is marked while it is copied and recorded with the mark
-/// taken away; a copy the storage fails is doomed and removed once it has settled, and
-/// the attachment is left out of the copies: none is an attachment of nothing.
+/// A blob-backed file copied with a card shares its blob ref cleanly without copying the
+/// object; a non-blob file copied with a card is marked while copied, and a copy the
+/// storage fails is doomed and removed once settled, leaving the attachment out.
 #[tokio::test]
 async fn a_copied_file_is_marked_until_it_is_recorded() {
     let ts = Setup::native().start().await.init_basic().await;
-    let (board_id, path) = uploaded(&ts, b"copied with its card").await;
-    let stored_name = stored_name_at(&path);
-    let attachment = || fvoci_model::Block {
+    let (board_id, stored_name, blob_path) = uploaded_file(&ts, b"copied with its card").await;
+    let orig = ts
+        .app
+        .store()
+        .get_file_record(&board_id, &stored_name)
+        .await
+        .expect("orig");
+    let blob_id = orig.blob_id.expect("blob-backed upload");
+    let attachment = |file_id: &str| fvoci_model::Block {
         id: new_id(),
         container_id: board_id.clone(),
         block_type: fvoci_model::BlockType::Attachment,
-        fields: serde_json::json!({ "fileId": stored_name })
+        fields: serde_json::json!({ "fileId": file_id })
             .as_object()
             .expect("an object")
             .clone(),
@@ -588,7 +701,7 @@ async fn a_copied_file_is_marked_until_it_is_recorded() {
             .to_owned()
     };
 
-    let mut copied = vec![attachment()];
+    let mut copied = vec![attachment(&stored_name)];
     ts.app.copy_card_files_into(&board_id, &mut copied).await;
     let copy = file_of(&copied[0]);
     assert!(!copy.is_empty() && copy != stored_name, "a copy: {copy:?}");
@@ -598,16 +711,25 @@ async fn a_copied_file_is_marked_until_it_is_recorded() {
         .get_file_record(&board_id, &copy)
         .await
         .expect("the copy is recorded");
+    assert_eq!(record.path, blob_path, "same-org blob copy shares path");
+    assert_eq!(
+        ts.app.store().blob_ref_count(&blob_id).await.expect("refs"),
+        Some(2),
+        "blob ref_count incremented"
+    );
     assert!(exists(&ts, &record.path).await, "and there");
-    assert_eq!(all_listed(&ts).await, [], "the record took the mark away");
+    assert_eq!(all_listed(&ts).await, [], "no loose mark left");
 
+    // Non-blob legacy file copy goes through MarkedPlace::copy_from + FaultyOp::Copy.
+    let legacy_path = recorded_file(&ts, ts.app.store(), &board_id).await;
+    let legacy_name = format!("{}.txt", legacy_path.rsplit('/').next().unwrap_or_default());
     let faults = ts
         .app
         .files()
         .faults()
         .expect("a test's storage takes faults");
     faults.fail(FaultyOp::Copy, 1);
-    let mut failed = vec![attachment()];
+    let mut failed = vec![attachment(&legacy_name)];
     ts.app.copy_card_files_into(&board_id, &mut failed).await;
     assert_eq!(failed, [], "the attachment of no copy is left out");
     let listed = all_listed(&ts).await;
@@ -684,15 +806,20 @@ async fn the_metrics_count_the_list_and_the_failing_removals() {
     ts.teardown().await;
 }
 
-/// A copy of a board to a workspace (`copy-to-workspace`) copies its files before it
-/// makes anything; one that fails at its second file makes nothing and leaves none of
-/// what it wrote: the first copy is removed at once, and the mark of the one that
-/// failed goes with the doomed objects.
+/// A cross-organization `copy-to-workspace` copies its files before it makes anything;
+/// one that fails at its second file makes nothing and leaves none of what it wrote: the
+/// first copy is removed at once, and the mark of the one that failed goes with the
+/// doomed objects. Same-organization `copy-to-workspace` succeeds without lock inversion.
 #[tokio::test]
 async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
-    use futures_util::TryStreamExt as _;
-
-    let ts = Setup::native().start().await.init_basic().await;
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let workspaces: Vec<UserWorkspace> = ts.client.get("/users/me/workspaces").await.ok_json();
+    let personal_ws = workspaces
+        .iter()
+        .find(|w| w.kind == OrgKind::Personal)
+        .expect("personal workspace")
+        .id
+        .clone();
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
         .await;
@@ -715,26 +842,23 @@ async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
             .await
             .check_created();
     }
-    let boards = async || {
+    // Same-org copy with multiple blob-backed files succeeds cleanly (no Blob rank inversion).
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{}/copy-to-workspace", board.id),
+            &serde_json::json!({"targetWorkspaceId": TEST_WORKSPACE_ID}),
+        )
+        .await
+        .check_created();
+
+    let personal_boards = async || {
         ts.client
-            .get(&format!("{TEST_WS}/boards"))
+            .get(&format!("/w/{personal_ws}/boards"))
             .await
             .ok_json::<Vec<serde_json::Value>>()
             .len()
     };
-    let stored = async || {
-        let listed: Vec<fvoci_server::storage::StoredObject> = ts
-            .app
-            .files()
-            .list()
-            .try_collect()
-            .await
-            .expect("the storage is listed");
-        let mut paths: Vec<String> = listed.into_iter().map(|object| object.path).collect();
-        paths.sort();
-        paths
-    };
-    let (boards_before, stored_before) = (boards().await, stored().await);
+    let (boards_before, stored_before) = (personal_boards().await, stored_paths(&ts).await);
     assert_eq!(stored_before.len(), 2, "{stored_before:?}");
     assert_eq!(all_listed(&ts).await, [], "nothing is listed before");
 
@@ -747,13 +871,13 @@ async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
         .client
         .post(
             &format!("{TEST_WS}/containers/{}/copy-to-workspace", board.id),
-            &serde_json::json!({"targetWorkspaceId": TEST_WORKSPACE_ID}),
+            &serde_json::json!({"targetWorkspaceId": personal_ws}),
         )
         .await;
     failed.check_status(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
-    assert_eq!(boards().await, boards_before, "no copy is made");
+    assert_eq!(personal_boards().await, boards_before, "no copy is made");
     assert_eq!(
-        stored().await,
+        stored_paths(&ts).await,
         stored_before,
         "the first copy is removed at once"
     );
@@ -765,6 +889,78 @@ async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
     );
     remove_doomed(&ts, now_millis() + 2 * 60 * 60 * 1000).await;
     assert_eq!(all_listed(&ts).await, [], "nothing is left listed");
-    assert_eq!(stored().await, stored_before, "nor stored");
+    assert_eq!(stored_paths(&ts).await, stored_before, "nor stored");
+    ts.teardown().await;
+}
+
+/// Purging a board or collecting unreferenced files that contain both an older
+/// unversioned blob-backed file and a newer versioned file (whose version `blob_id`
+/// sorts after the older file's `blob_id`) acquires `LockRank::Blob` in one sorted pass.
+#[tokio::test]
+async fn purge_board_with_versioned_and_older_unversioned_file() {
+    let ts = Setup::native().start().await.init_basic().await;
+    for mode in ["purge", "collect"] {
+        let board = ts
+            .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+            .await;
+        // Oldest blob: an unversioned file.
+        upload(
+            &ts.client,
+            &board.id,
+            "plain.txt",
+            format!("{mode}-plain").as_bytes(),
+        )
+        .await
+        .check_created();
+        // Newer file with an even newer version (v2 blob_id > plain blob_id).
+        let v1 = upload(
+            &ts.client,
+            &board.id,
+            "v.txt",
+            format!("{mode}-v1").as_bytes(),
+        )
+        .await;
+        v1.check_created();
+        let file_id = uploaded_id(&v1);
+        let v2 = upload(
+            &ts.client,
+            &board.id,
+            "next.txt",
+            format!("{mode}-v2").as_bytes(),
+        )
+        .await;
+        v2.check_created();
+        let next_id = uploaded_id(&v2);
+        ts.client
+            .post(
+                &format!("{TEST_WS}/containers/{}/files/{file_id}/versions", board.id),
+                &serde_json::json!({"baseVersion": 1, "fileId": next_id}),
+            )
+            .await
+            .check_created();
+
+        if mode == "purge" {
+            ts.client
+                .delete(&format!("{TEST_WS}/containers/{}", board.id))
+                .await
+                .check_no_content();
+            ts.app
+                .housekeeping()
+                .store()
+                .purge_trash(i64::MAX)
+                .await
+                .expect("purge trash without Blob lock inversion");
+        } else {
+            let collected = ts
+                .app
+                .housekeeping()
+                .store()
+                .collect_unreferenced_files(i64::MAX)
+                .await
+                .expect("collect unreferenced without Blob lock inversion")
+                .len();
+            assert_eq!(collected, 2, "both files collected");
+        }
+    }
     ts.teardown().await;
 }

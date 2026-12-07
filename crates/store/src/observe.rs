@@ -93,6 +93,8 @@ impl Outcome {
             | StoreError::SchemaNotOwned { .. }
             | StoreError::Config(_)
             | StoreError::InvalidPath(_)
+            | StoreError::UploadGivenUp(_)
+            | StoreError::InvalidInput(_)
             | StoreError::NoOrganization => Self::Failed,
             StoreError::TeamSelfJoining
             | StoreError::GuestCannotJoinTeam
@@ -121,6 +123,9 @@ impl Outcome {
             | StoreError::Conflict(_)
             | StoreError::NoLongerWorksIn(_)
             | StoreError::OverPlan(_)
+            | StoreError::StorageFull { .. }
+            | StoreError::UploadOffsetConflict { .. }
+            | StoreError::UploadBusy
             | StoreError::NotRestorable { .. }
             | StoreError::Stale { .. }
             | StoreError::DocumentWritten { .. } => Self::Refused,

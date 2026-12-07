@@ -33,10 +33,11 @@ pub(super) fn guest_fsrs_empty(
 
 /// What a guest of the workspace is told by an operation of `REACHED_BY_ITEM` about
 /// nothing: the body is refused, the operation, or what the path names.
-pub(super) const REFUSED_IN_REACH: [StatusCode; 3] = [
+pub(super) const REFUSED_IN_REACH: [StatusCode; 4] = [
     StatusCode::BAD_REQUEST,
     StatusCode::FORBIDDEN,
     StatusCode::NOT_FOUND,
+    StatusCode::PRECONDITION_FAILED,
 ];
 
 /// The operations of `WORKSPACE_ROUTES` that a guest of the workspace reaches by what
@@ -172,7 +173,8 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "listBoardAutomationRuns",
     "getDeletedCards",
     "restoreContainer",
-    "createUpload",
+    "tusOptions",
+    "tusCreate",
     "getCard",
     "patchCard",
     "getCardActivity",
@@ -183,10 +185,9 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "createSubscription",
     "deleteSubscription",
     "getSubscriptions",
-    "deleteUpload",
-    "getUpload",
-    "completeUpload",
-    "putUploadPart",
+    "tusTerminate",
+    "tusHead",
+    "tusPatch",
     "getWorkspaceUser",
     "getMyContainerPermissions",
     "copyContainerToWorkspace",

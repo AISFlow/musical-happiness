@@ -1,398 +1,436 @@
-//! Uploads in parts.
+//! Unified TUS v1.0.0 resumable upload engine backed by [`super::blob_sink`] and
+//! per-organization atomic storage reservations.
 //!
-//! A user opens a session for a file of a board, sends the file in numbered parts of a
-//! size the server sets, and completes the session, which makes the file. Nothing of the
-//! parts is a file before.
-//!
-//! With the local file storage, the parts are kept on the local disk under the temporary
-//! directory, `uploads/<session>/`, each in a file of its own that the record of the
-//! part names (`<number>.<random>`), until the session is completed or thrown away. With
-//! S3, a session that has bytes to send is a multipart upload of the object store, made
-//! at the file's final place when the session is opened: each part is received into a
-//! file of that directory and checked as on the local disk, then sent to the bucket and
-//! the file removed, and the record of the part names the object store's identifier of
-//! it.
+//! Replaces the legacy bespoke chunked upload dialect across the server and web app,
+//! and serves as the shared resumable upload engine for Wave 25A (oCIS/WebDAV TUS)
+//! and Wave 25C.
 
-use std::collections::{HashMap, HashSet};
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+mod commit;
+mod patch;
+mod reap;
 
-use bytes::Bytes;
-use fvoci_model::{CleanFilename, Upload, UploadPart};
-use tokio::fs;
-use tokio::sync::{OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use fvoci_model::{BlobKey, CleanFilename, Upload, UploadPurpose, new_id};
+use fvoci_store::ClaimedImportUpload;
 
 use super::App;
+use super::upload_limits::{remove_files_with_prefix, remove_local_file};
 use crate::auth::now_millis;
-use crate::error::{AppError, OrMissing};
+use crate::error::{AppError, OrMissing, Reason};
+use crate::metrics::UploadAbortReason;
 
-/// How long a session lasts after it is opened.
-pub const UPLOAD_LIFETIME_MILLIS: i64 = 24 * 60 * 60 * 1000;
+pub use patch::{CompletedTusFile, TusPatchOutcome};
+pub use reap::CleanedUp;
 
-/// How many sessions one user may have open at once.
+/// TUS protocol version implemented by this server.
+pub const TUS_RESUMABLE: &str = "1.0.0";
+
+/// Supported TUS extensions advertised via `Tus-Extension`.
+pub const TUS_EXTENSIONS: &str = "creation,creation-with-upload,checksum,expiration,termination";
+
+/// Supported `Upload-Checksum` digest algorithm advertised via `Tus-Checksum-Algorithm`.
+pub const TUS_CHECKSUM_ALGORITHM: &str = "sha256";
+
+/// Maximum open TUS sessions per user at any time.
 pub const MAX_OPEN_UPLOADS: i64 = 8;
 
-/// How long a closed session that is still there is left to whoever closed it before
-/// the clean-up throws it away: a completion takes far less, and one that takes this
-/// long has failed with the server.
-pub const CLOSED_UPLOAD_GRACE_MILLIS: i64 = 60 * 60 * 1000;
+/// Default lifetime constant used by file reconciliation (`reconcile.rs`) for unrecorded
+/// object age checks (2 hours, matching default `upload_expiration_seconds`).
+pub const UPLOAD_LIFETIME_MILLIS: i64 = 2 * 60 * 60 * 1000;
 
-/// The longest content type a session takes, in characters.
-pub(super) const MAX_UPLOAD_CONTENT_TYPE_CHARS: usize = 255;
+/// Grace window before cleaning up a closed upload row (10 minutes).
+pub const CLOSED_UPLOAD_GRACE_MILLIS: i64 = 10 * 60 * 1000;
 
-/// How many parts of the configured size the uploads to the object store hold in memory
-/// at once, while each is read from its file and sent to the bucket. A part that would
-/// take more waits on the disk until the memory is there.
-pub const PARTS_IN_MEMORY: u64 = 8;
+/// Idle read timeout per upload stream chunk before failing the request.
+pub(crate) const PART_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Maximum concurrent part streams received on local disk for one user at a time.
-pub(super) const MAX_RECEIVING_PARTS_PER_USER: usize = 8;
+/// Stale `PATCH` lease age after which a crashed `PATCH` is treated as abandoned (5 min).
+pub(super) const STALE_PATCH_LEASE_MILLIS: i64 = 5 * 60 * 1000;
 
-/// Maximum idle gap between incoming body chunks while receiving an upload.
-pub(crate) const PART_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+/// Heartbeat interval for refreshing `uploads.patching_since` while a slow `PATCH` streams
+/// chunks, keeping healthy leases well below [`STALE_PATCH_LEASE_MILLIS`].
+pub(super) const PATCH_LEASE_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
-/// What a refusal says a session is that is not there: none of that identifier, another
-/// user's, or one that has ended.
-const UPLOAD: &str = "upload";
-
-/// The SHA-256 digest of a part, as the client sent it.
-pub type PartDigest = [u8; 32];
-
-/// What a clean-up of the upload sessions did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct CleanedUp {
-    /// The sessions thrown away.
-    pub removed: usize,
-    /// The sessions that could not wholly be thrown away.
-    pub left: usize,
-}
-
-/// The name of the file of `upload`, which was read as the name of a file when the
-/// upload was opened.
-///
-/// # Errors
-///
-/// Returns an internal error for a stored name that is none of a file.
-pub(crate) fn upload_name(upload: &Upload) -> Result<CleanFilename, AppError> {
-    CleanFilename::parse(&upload.name).map_err(|unfit| {
-        AppError::internal(format_args!(
-            "the name {:?} of the upload {} {unfit}",
-            upload.name, upload.id
-        ))
-    })
-}
-
-/// The memory of [`PARTS_IN_MEMORY`] parts of `part_bytes`, in KiB.
-pub(crate) fn part_memory_kib(part_bytes: u64) -> usize {
-    let kib = part_bytes.div_ceil(1024).saturating_mul(PARTS_IN_MEMORY);
-    usize::try_from(kib)
-        .unwrap_or(usize::MAX)
-        .min(Semaphore::MAX_PERMITS)
-}
-
-/// A turn for each session. A part of an upload to the object store is checked against
-/// its session, sent to the bucket and recorded in the session's turn, and the session is
-/// closed and completed, abandoned or thrown away in it: what the bucket holds under a
-/// number is the part recorded under it, and nothing reaches the bucket once the session
-/// is closed. The object store keeps one part to a number, where the local disk keeps a
-/// file to each part that comes in. Kept in the server's memory: one server serves a
-/// database (`docs/configuration.md`). A turn is there while someone holds or waits for
-/// it, and no longer.
-#[derive(Debug, Default)]
-pub(crate) struct UploadTurns(Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>);
-
-impl UploadTurns {
-    /// Waits for the turn of a session.
-    async fn take(&self, upload_id: &str) -> Turn<'_> {
-        let turn = {
-            let mut turns = self.0.lock().expect("the upload turns are not poisoned");
-            Arc::clone(turns.entry(upload_id.to_owned()).or_default())
-        };
-        Turn {
-            turns: self,
-            upload_id: upload_id.to_owned(),
-            guard: Some(turn.lock_owned().await),
-        }
-    }
-}
-
-/// The turn of a session, which is given up when this is dropped. The guard is an
-/// `Option` only so that the drop can look at the count while it still holds it.
-#[derive(Debug)]
-struct Turn<'turns> {
-    turns: &'turns UploadTurns,
-    upload_id: String,
-    guard: Option<OwnedMutexGuard<()>>,
-}
-
-impl Drop for Turn<'_> {
-    fn drop(&mut self) {
-        let Some(guard) = self.guard.take() else {
-            return;
-        };
-        let mut turns = self
-            .turns
-            .0
-            .lock()
-            .expect("the upload turns are not poisoned");
-        // The map's and this one: nobody else holds or waits for the turn, and nobody
-        // can start to while the map is locked.
-        if Arc::strong_count(OwnedMutexGuard::mutex(&guard)) == 2 {
-            turns.remove(&self.upload_id);
-        }
-        drop(guard);
-    }
-}
-
-/// Guards in-flight `putUploadPart` streams so two requests never stream the same
-/// `(upload_id, part_number)` concurrently (`409 Conflict`) and one user holds at most
-/// [`MAX_RECEIVING_PARTS_PER_USER`] active part receivers at once.
-#[derive(Debug, Default)]
-pub(crate) struct ReceivingParts {
-    active: Mutex<HashSet<(String, i64)>>,
-    per_user: Mutex<HashMap<String, Arc<Semaphore>>>,
-}
-
-impl ReceivingParts {
-    async fn enter(
-        &self,
-        user_id: &str,
-        upload_id: &str,
-        number: i64,
-    ) -> Result<Receiving<'_>, AppError> {
-        let key = (upload_id.to_owned(), number);
-        {
-            let mut active = self.active.lock().expect("receiving parts lock poisoned");
-            if !active.insert(key.clone()) {
-                return Err(AppError::conflict(format_args!(
-                    "part {number} of the upload is already being received"
-                )));
-            }
-        }
-        let part_guard = ActivePart {
-            parts: self,
-            key: Some(key),
-        };
-        let semaphore = {
-            let mut per_user = self.per_user.lock().expect("receiving users lock poisoned");
-            Arc::clone(
-                per_user
-                    .entry(user_id.to_owned())
-                    .or_insert_with(|| Arc::new(Semaphore::new(MAX_RECEIVING_PARTS_PER_USER))),
-            )
-        };
-        let permit = Arc::clone(&semaphore)
-            .acquire_owned()
-            .await
-            .map_err(|_| AppError::internal("receiving part semaphore closed"))?;
-        Ok(Receiving {
-            _part: part_guard,
-            parts: self,
-            user_id: user_id.to_owned(),
-            semaphore,
-            permit: Some(permit),
-        })
-    }
-}
-
-struct ActivePart<'a> {
-    parts: &'a ReceivingParts,
-    key: Option<(String, i64)>,
-}
-
-impl Drop for ActivePart<'_> {
-    fn drop(&mut self) {
-        if let Some(key) = self.key.take() {
-            self.parts
-                .active
-                .lock()
-                .expect("receiving parts lock poisoned")
-                .remove(&key);
-        }
-    }
-}
-
-struct Receiving<'a> {
-    _part: ActivePart<'a>,
-    parts: &'a ReceivingParts,
-    user_id: String,
-    semaphore: Arc<Semaphore>,
-    permit: Option<OwnedSemaphorePermit>,
-}
-
-impl Drop for Receiving<'_> {
-    fn drop(&mut self) {
-        let Some(permit) = self.permit.take() else {
-            return;
-        };
-        drop(permit);
-        let mut per_user = self
-            .parts
-            .per_user
-            .lock()
-            .expect("receiving users lock poisoned");
-        // Map entry + `self.semaphore` = 2 strong refs when nobody else holds or waits.
-        if Arc::strong_count(&self.semaphore) == 2
-            && self.semaphore.available_permits() == MAX_RECEIVING_PARTS_PER_USER
-        {
-            per_user.remove(&self.user_id);
-        }
-    }
+/// Validated metadata for opening a TUS v1.0.0 upload session (`POST`).
+#[derive(Debug, Clone)]
+pub struct TusCreateRequest {
+    /// Whether the upload targets a container file or a workspace archive import.
+    pub purpose: UploadPurpose,
+    /// Target container identifier for [`UploadPurpose::File`]; empty for imports.
+    pub container_id: String,
+    /// Target workspace identifier for [`UploadPurpose::Import`]; empty for files.
+    pub workspace_id: String,
+    /// Validated filename (`CleanFilename`).
+    pub filename: CleanFilename,
+    /// Declared total length in bytes (`Upload-Length`).
+    pub size: u64,
+    /// Optional MIME type from `Upload-Metadata`.
+    pub content_type: String,
 }
 
 impl App {
-    /// Returns the user's session and the parts it has received.
+    /// Opens a TUS v1.0.0 upload session, checking effective per-file / archive ceilings
+    /// (`413`), pending-session limits (`429`) serialized under the upload-opening turn,
+    /// and reserving logical storage quota up front (`507 storage_full`) in the same
+    /// transaction that stores the session row.
     ///
     /// # Errors
     ///
-    /// Returns a not-found error if the user has no such session that is still going:
-    /// none of that identifier, another user's, or one that has ended. And the store's
-    /// error.
-    pub async fn upload(
+    /// Returns `413` if `req.size` exceeds effective `max_file_bytes` / `max_import_bytes`,
+    /// `507 storage_full` if the organization lacks quota room, `429` if open-session
+    /// limits are exceeded, or store errors.
+    pub async fn create_tus_upload(
+        &self,
+        user_id: &str,
+        req: TusCreateRequest,
+    ) -> Result<Upload, AppError> {
+        let storage_cap = match req.purpose {
+            UploadPurpose::File => {
+                let limits = self.file_limits().await?;
+                if req.size > limits.largest_file {
+                    return Err(limits.file_too_large());
+                }
+                Some(limits.max_storage_bytes)
+            }
+            UploadPurpose::Import => {
+                let max_import = self.settings().largest_import().get();
+                if req.size > max_import {
+                    return Err(AppError::too_large(
+                        format_args!("the archive is larger than {max_import} bytes"),
+                        max_import,
+                    )
+                    .with_reason(Reason::ArchiveTooLarge));
+                }
+                None
+            }
+        };
+        let (blob_id, path) = match req.purpose {
+            UploadPurpose::File => {
+                let id = new_id();
+                let key = BlobKey::for_id(&id);
+                (Some(id), key)
+            }
+            UploadPurpose::Import => (None, String::new()),
+        };
+        // Serialize open-upload count/pending-byte checks with row insertion.
+        let _turn = self.opening_upload_turn().await;
+        let now = now_millis();
+        self.check_pending_upload_limits(user_id, req.size, now)
+            .await?;
+
+        let expires_at = now.saturating_add(self.config().uploads.expiration_millis());
+        let upload = Upload {
+            id: new_id(),
+            user_id: user_id.to_owned(),
+            purpose: req.purpose,
+            container_id: req.container_id,
+            workspace_id: req.workspace_id,
+            name: req.filename.as_str().to_owned(),
+            size: i64::try_from(req.size)
+                .map_err(|_| AppError::internal("upload length exceeds i64"))?,
+            offset: 0,
+            content_type: req.content_type,
+            created_at: now,
+            expires_at,
+            closed_at: None,
+            multipart_id: String::new(),
+            path,
+            blob_id,
+            reservation_id: None,
+            sha256_state: None,
+            part_etags: Vec::new(),
+            staged_tail_bytes: 0,
+            patching: false,
+            patching_since: None,
+            patch_lease: None,
+            tail_lease: None,
+            tail_sha256: None,
+            completed_file_id: String::new(),
+        };
+        let created = self.store().create_tus_upload(&upload, storage_cap).await?;
+        Ok(created)
+    }
+
+    /// Returns the user's live TUS upload session (`HEAD`), or a completed file upload
+    /// within [`CLOSED_UPLOAD_GRACE_MILLIS`] so a lost final `PATCH` response can recover.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if missing, expired, or owned by another user.
+    pub async fn get_tus_upload(&self, upload_id: &str, user_id: &str) -> Result<Upload, AppError> {
+        let now = now_millis();
+        let closed_before = now.saturating_sub(CLOSED_UPLOAD_GRACE_MILLIS);
+        self.store()
+            .get_upload(upload_id, user_id, now, closed_before)
+            .await
+            .or_missing("upload")
+    }
+
+    /// Terminates an open TUS upload session (`DELETE`): atomically removes the row and
+    /// releases its quota reservation, immediately aborts any S3 multipart upload, deletes
+    /// any residual `< 10 MiB` staged tail / import file, and counts the abort metric.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if no matching open session exists for `user_id`, or store errors.
+    pub async fn terminate_tus_upload(
         &self,
         upload_id: &str,
         user_id: &str,
-    ) -> Result<(Upload, Vec<UploadPart>), AppError> {
-        let upload = self
-            .store()
-            .get_upload(upload_id, user_id, now_millis())
+    ) -> Result<(), AppError> {
+        self.abort_tus_upload(upload_id, user_id, UploadAbortReason::Terminated)
             .await
-            .or_missing(UPLOAD)?;
-        let parts = self.store().get_upload_parts(&upload.id).await?;
-        Ok((upload, parts))
     }
 
-    /// Abandons a session at the request of its user, and throws it away.
-    ///
-    /// # Errors
-    ///
-    /// Returns a conflict if the session is being completed or thrown away already, and
-    /// the store's error.
-    pub async fn abandon_upload(&self, upload: &Upload) -> Result<(), AppError> {
-        let _turn = self.upload_turns().take(&upload.id).await;
-        if !self.store().close_upload(&upload.id, now_millis()).await? {
-            return Err(closed());
-        }
-        self.discard_in_turn(upload).await;
+    pub(crate) async fn abort_tus_upload(
+        &self,
+        upload_id: &str,
+        user_id: &str,
+        reason: UploadAbortReason,
+    ) -> Result<(), AppError> {
+        let Some(upload) = self
+            .store()
+            .terminate_tus_upload(upload_id, user_id)
+            .await?
+        else {
+            return Err(AppError::not_found("upload"));
+        };
+        self.cleanup_upload_artifacts(&upload, reason).await;
         Ok(())
     }
 
-    /// Throws a session away: its record, and the parts on the disk or in the object
-    /// store. What is gone already is left gone; what cannot be removed is logged, and
-    /// found again by the clean-up of the temporary directory, or by the bucket's rule
-    /// for incomplete multipart uploads (`docs/fvoci-cdn.md`). Returns whether all of it
-    /// went: false if something was logged.
-    pub async fn discard_upload(&self, upload: &Upload) -> bool {
-        let _turn = self.upload_turns().take(&upload.id).await;
-        self.discard_in_turn(upload).await
-    }
-
-    /// [`App::discard_upload`] in the session's turn, which the caller holds.
-    async fn discard_in_turn(&self, upload: &Upload) -> bool {
-        let mut settled = true;
-        // Closed first: a part still coming in is refused rather than recorded.
-        if let Err(error) = self.store().close_upload(&upload.id, now_millis()).await {
-            tracing::warn!(%error, "an upload could not be closed before it was thrown away");
-            settled = false;
-        }
-        if !upload.multipart_id.is_empty()
-            && let Some(files) = self.files().multipart()
-            && let Err(error) = files
-                .abort_multipart(&upload.path, &upload.multipart_id)
-                .await
-        {
-            tracing::warn!(%error, "the parts of an upload could not be thrown away in the files storage");
-            settled = false;
-        }
-        if !upload.multipart_id.is_empty() {
-            match self.remove_if_unrecorded(upload).await {
-                // Left closed for the clean-up to look at again, once its grace is over.
-                None => return false,
-                Some(removed) => settled &= removed,
-            }
-        }
-        self.forget_upload(upload).await && settled
-    }
-
-    /// Removes the object at the place of a multipart upload unless something of any
-    /// organization holds it (`Store::held_objects`): a completion that took effect
-    /// without its record, as when the answer was lost, leaves an object nothing gives
-    /// out. Doomed first, it is removed by the housekeeping if not now. Returns `None`
-    /// if that is not settled (the holds or the doom failed); else whether it went now.
-    async fn remove_if_unrecorded(&self, upload: &Upload) -> Option<bool> {
-        let paths = [upload.path.as_str()];
-        match self.store().held_objects(&paths, Some(&upload.id)).await {
-            Ok(held) if !held.is_empty() => Some(true),
-            Ok(_) => match self.store().doom_unrecorded(&paths).await {
-                Ok(_) => Some(self.remove_doomed_now(&upload.path).await),
-                Err(error) => {
-                    tracing::warn!(%error, "an uploaded file without a record could not be doomed");
-                    None
-                }
-            },
-            Err(error) => {
-                tracing::warn!(%error, "whether an uploaded file has a record could not be read");
-                None
-            }
-        }
-    }
-
-    /// Removes the record of a closed session and its directory of parts. Returns
-    /// whether both went.
-    async fn forget_upload(&self, upload: &Upload) -> bool {
-        let forgotten = match self.store().delete_upload(&upload.id).await {
-            Ok(()) => true,
-            Err(error) => {
-                tracing::error!(%error, "the record of an upload could not be removed");
-                false
-            }
-        };
-        let removed = remove_dir_quietly(&self.upload_dir(&upload.id)).await;
-        forgotten && removed
-    }
-
-    /// Throws away the sessions that have ended at `now`, and those closed for longer
-    /// than [`CLOSED_UPLOAD_GRACE_MILLIS`] that are still there. Returns how many went,
-    /// and how many could not wholly go (logged; the next clean-up finds them again).
+    /// Claims a finished archive upload (`purpose == Import`, `offset == size`) for
+    /// `POST /w/{workspaceId}/archive/import`, returning the upload and its staged file path.
     ///
     /// # Errors
     ///
-    /// Returns a 503 error if this process does not hold the lock of the server, and
-    /// the store's error if the sessions cannot be read.
-    pub async fn clean_up_uploads(&self, now: i64) -> Result<CleanedUp, AppError> {
-        self.require_server_lock()?;
-        let uploads = self
+    /// Returns `404` if missing/expired/wrong workspace, or `400` if wrong purpose or incomplete.
+    pub(crate) async fn claim_import_upload(
+        &self,
+        upload_id: &str,
+        user_id: &str,
+        workspace_id: &str,
+    ) -> Result<(Upload, PathBuf), AppError> {
+        let claimed = self
             .store()
-            .uploads_to_clean_up(now, now.saturating_sub(CLOSED_UPLOAD_GRACE_MILLIS))
-            .await?;
-        let mut cleaned = CleanedUp::default();
-        for upload in &uploads {
-            // A server that lost its lock leaves the rest to the next.
-            self.require_server_lock()?;
-            if self.discard_upload(upload).await {
-                cleaned.removed += 1;
-            } else {
-                cleaned.left += 1;
+            .claim_import_upload(upload_id, user_id, workspace_id, now_millis())
+            .await
+            .or_missing("upload")?;
+        match claimed {
+            ClaimedImportUpload::Ready(upload) => {
+                let path = self.tus_import_path(&upload.id);
+                Ok((*upload, path))
+            }
+            ClaimedImportUpload::WrongPurpose => Err(AppError::bad_request(
+                "the upload is for a file, not an archive import",
+            )
+            .with_field("uploadId")),
+            ClaimedImportUpload::Incomplete { offset, size } => {
+                Err(AppError::bad_request(format_args!(
+                    "the archive upload is incomplete ({offset} of {size} bytes received)"
+                ))
+                .with_field("uploadId"))
             }
         }
-        Ok(cleaned)
     }
 
-    /// The directory that holds the parts of an upload.
-    pub(crate) fn upload_dir(&self, upload_id: &str) -> PathBuf {
-        self.config().tmp_dir().join("uploads").join(upload_id)
+    /// Removes the upload row and staged archive file after `importArchive` completes or fails.
+    pub(crate) async fn finish_import_upload(&self, upload: &Upload) {
+        remove_local_file(&self.tus_import_path(&upload.id)).await;
+        if let Err(error) = self.store().delete_upload(&upload.id).await {
+            tracing::warn!(%error, upload_id = upload.id, "failed to delete completed import upload");
+        }
+    }
+
+    /// Path to a lease-scoped TUS residual `< 10 MiB` staged tail file (under `tmp_dir`).
+    pub(crate) fn tus_tail_path(&self, upload_id: &str, lease: &str) -> PathBuf {
+        self.config()
+            .tmp_dir()
+            .join("tus-tails")
+            .join(format!("{upload_id}.{lease}.tail"))
+    }
+
+    /// Path to a TUS local-backend streaming staging file (`> 10 MiB` on local disk).
+    pub(crate) fn tus_local_path(&self, upload_id: &str) -> PathBuf {
+        self.config()
+            .tmp_dir()
+            .join("tus-local")
+            .join(format!("{upload_id}.blob"))
+    }
+
+    /// Path to a TUS archive import staging file (`purpose == Import`).
+    pub(crate) fn tus_import_path(&self, upload_id: &str) -> PathBuf {
+        self.config()
+            .tmp_dir()
+            .join("tus-imports")
+            .join(format!("{upload_id}.archive"))
+    }
+
+    /// Path to a lease-scoped checksum-verification spool file for `> 10 MiB` `PATCH` slices.
+    pub(crate) fn tus_verify_path(&self, upload_id: &str, lease: &str) -> PathBuf {
+        self.config()
+            .tmp_dir()
+            .join("tus-verify")
+            .join(format!("{upload_id}.{lease}.verify"))
+    }
+
+    async fn check_pending_upload_limits(
+        &self,
+        user_id: &str,
+        added_bytes: u64,
+        now: i64,
+    ) -> Result<(), AppError> {
+        let usage = self.store().upload_usage(user_id, now).await?;
+        if usage.user_sessions >= MAX_OPEN_UPLOADS {
+            return Err(AppError::limited(
+                format_args!("you already have {MAX_OPEN_UPLOADS} uploads open"),
+                Reason::TooManyUploads,
+            )
+            .with_limit(u64::try_from(MAX_OPEN_UPLOADS).unwrap_or(8)));
+        }
+        let user_cap = u64::try_from(self.limits().open_upload_bytes_of_a_user.max(0)).unwrap_or(0);
+        let user_held = u64::try_from(usage.user_bytes.max(0)).unwrap_or(u64::MAX);
+        if user_held.saturating_add(added_bytes) > user_cap {
+            return Err(AppError::limited(
+                "your open uploads exceed the pending byte limit",
+                Reason::UploadsPending,
+            )
+            .with_limit(user_cap));
+        }
+        let server_cap = self.config().max_pending_upload_bytes;
+        let server_held = u64::try_from(usage.server_bytes.max(0)).unwrap_or(u64::MAX);
+        if server_held.saturating_add(added_bytes) > server_cap {
+            return Err(AppError::limited(
+                "the server's open uploads are at capacity",
+                Reason::ServerUploadsPending,
+            )
+            .with_limit(server_cap));
+        }
+        Ok(())
+    }
+
+    /// Aborts any S3 multipart upload and removes all local scratch/tail files for `upload`.
+    pub(super) async fn cleanup_upload_artifacts(
+        &self,
+        upload: &Upload,
+        reason: UploadAbortReason,
+    ) {
+        if !upload.multipart_id.is_empty()
+            && !upload.path.is_empty()
+            && let Some(s3) = self.files().multipart()
+            && let Err(error) = s3.abort_multipart(&upload.path, &upload.multipart_id).await
+        {
+            tracing::warn!(
+                %error,
+                upload_id = upload.id,
+                multipart_id = upload.multipart_id,
+                "failed to abort S3 multipart upload during cleanup"
+            );
+        }
+        let prefix = format!("{}.", upload.id);
+        remove_files_with_prefix(&self.config().tmp_dir().join("tus-tails"), &prefix).await;
+        remove_files_with_prefix(&self.config().tmp_dir().join("tus-verify"), &prefix).await;
+        remove_local_file(&self.tus_local_path(&upload.id)).await;
+        remove_local_file(&self.tus_import_path(&upload.id)).await;
+        self.metrics().upload_aborted(reason);
+        tracing::info!(
+            ?reason,
+            upload_id = upload.id,
+            "cleaned up aborted TUS upload"
+        );
+    }
+    /// Refreshes `patching_since` for `lease`, or fails with `409 Conflict` if fenced.
+    pub(super) async fn assert_tus_lease_held(
+        &self,
+        upload_id: &str,
+        lease: &str,
+    ) -> Result<(), AppError> {
+        let held = self
+            .store()
+            .refresh_tus_patch_lease(upload_id, lease, now_millis())
+            .await?;
+        if !held {
+            return Err(AppError::conflict(
+                "TUS upload lease was taken over by another PATCH",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn refresh_lease_if_due(
+        &self,
+        upload_id: &str,
+        lease: &str,
+        last_refresh: &mut Instant,
+    ) -> Result<(), AppError> {
+        if last_refresh.elapsed() < PATCH_LEASE_REFRESH_INTERVAL {
+            return Ok(());
+        }
+        self.assert_tus_lease_held(upload_id, lease).await?;
+        *last_refresh = Instant::now();
+        Ok(())
     }
 }
 
-mod completing;
-mod file_to_upload;
-mod opening;
-mod parts_io;
-mod receiving;
+/// Ensures `uploads.patching` is released for this `patch_lease` alone if a `PATCH` aborts,
+/// fails checksum, or disconnects.
+pub(super) struct PatchLeaseGuard {
+    app: App,
+    upload_id: String,
+    patch_lease: String,
+    active: bool,
+}
 
-pub use file_to_upload::FileToUpload;
-use parts_io::{
-    closed, join_parts, part_error, parts_reader, receive_part, remove_dir_quietly, remove_quietly,
-};
+impl PatchLeaseGuard {
+    pub(super) fn new(app: App, upload_id: String, patch_lease: String) -> Self {
+        Self {
+            app,
+            upload_id,
+            patch_lease,
+            active: true,
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.active = false;
+    }
+
+    pub(super) async fn release_now(&mut self) {
+        if self.active {
+            self.active = false;
+            if let Err(error) = self
+                .app
+                .store()
+                .release_tus_patch(&self.upload_id, &self.patch_lease)
+                .await
+            {
+                tracing::warn!(%error, upload_id = self.upload_id, "failed to release TUS patch lease");
+            }
+        }
+    }
+}
+
+impl Drop for PatchLeaseGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let app = self.app.clone();
+        let upload_id = std::mem::take(&mut self.upload_id);
+        let patch_lease = std::mem::take(&mut self.patch_lease);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Err(error) = app
+                    .store()
+                    .release_tus_patch(&upload_id, &patch_lease)
+                    .await
+                {
+                    tracing::warn!(%error, upload_id, "failed to release TUS patch lease on drop");
+                }
+            });
+        }
+    }
+}

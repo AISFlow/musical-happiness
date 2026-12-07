@@ -107,6 +107,7 @@ async fn board_of_odd_names(ts: &TestServer) -> (Container, BTreeMap<String, &'s
         let record = FileRecord {
             id: new_id(),
             stored_name: odd.clone(),
+            blob_id: None,
             ..record
         };
         store.save_file_record(&record).await.expect("the odd name");

@@ -47,7 +47,7 @@ describe('CopyToWorkspaceDialog', () => {
     const container = workspace.containers[0];
     if (!container) throw new Error('expected a seeded container');
     vi.spyOn(workspace, 'copyContainerToWorkspace')
-      .mockRejectedValueOnce(new BackendError(413, { reason: 'storage_full' }))
+      .mockRejectedValueOnce(new BackendError(507, { reason: 'storage_full' }))
       .mockRejectedValueOnce(new BackendError(500));
 
     render(CopyToWorkspaceDialog, {

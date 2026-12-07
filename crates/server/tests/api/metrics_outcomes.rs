@@ -1,10 +1,8 @@
 //! The metrics of what the server's work came to: the problems the API refused with, the
 //! calls of the database, and the operations on the file storage.
 
-use base64::Engine as _;
 use fvoci_model::ContainerVisibility;
 use reqwest::{Method, StatusCode};
-use sha2::Digest as _;
 
 use crate::common::TEST_WS;
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
@@ -297,52 +295,62 @@ async fn with_s3_the_steps_of_an_upload_in_parts_are_measured() {
     let board = server
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let open = |name: &'static str| {
-        let client = &server.client;
-        let board_id = board.id.clone();
-        async move {
-            let response = client
-                .post(
-                    &format!("{TEST_WS}/containers/{board_id}/uploads"),
-                    &serde_json::json!({"name": name, "size": 3}),
-                )
-                .await;
-            response.check_created();
-            response.value()["uploadId"]
-                .as_str()
-                .expect("an upload has an identifier")
-                .to_owned()
-        }
-    };
-    let send_part = async |upload_id: &str| {
-        let bytes = b"abc";
-        let digest = format!(
-            "sha-256=:{}:",
-            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(bytes))
-        );
-        let request = server
-            .client
-            .request(
-                Method::PUT,
-                &format!("{TEST_WS}/uploads/{upload_id}/parts/1"),
-            )
-            .header("Content-Type", "application/octet-stream")
-            .header("Content-Digest", digest)
-            .body(bytes.to_vec());
-        Client::send(request).await.check_no_content();
-    };
-    let completed = open("a.txt").await;
-    send_part(&completed).await;
-    server
-        .client
-        .post_empty(&format!("{TEST_WS}/uploads/{completed}/complete"))
-        .await
-        .check_created();
-    let abandoned = open("b.txt").await;
-    send_part(&abandoned).await;
-    server
-        .client
-        .delete(&format!("{TEST_WS}/uploads/{abandoned}"))
+    let total = fvoci_model::BLOB_PART_BYTES + 1024;
+    let first_part = vec![b'a'; fvoci_model::BLOB_PART_BYTES];
+    let tail = vec![b'b'; 1024];
+
+    let completed = crate::uploads::tus_create_file(
+        &server.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        "a.bin",
+        total,
+    )
+    .await;
+    completed.check_created();
+    let cid = completed.header("fvoci-upload-id");
+    crate::uploads::tus_patch(
+        &server.client,
+        TEST_WORKSPACE_ID,
+        &cid,
+        0,
+        &first_part,
+        Some(&crate::uploads::tus_checksum(&first_part)),
+    )
+    .await
+    .check_no_content();
+    crate::uploads::tus_patch(
+        &server.client,
+        TEST_WORKSPACE_ID,
+        &cid,
+        first_part.len(),
+        &tail,
+        Some(&crate::uploads::tus_checksum(&tail)),
+    )
+    .await
+    .check_no_content();
+
+    let abandoned = crate::uploads::tus_create_file(
+        &server.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        "b.bin",
+        total,
+    )
+    .await;
+    abandoned.check_created();
+    let aid = abandoned.header("fvoci-upload-id");
+    crate::uploads::tus_patch(
+        &server.client,
+        TEST_WORKSPACE_ID,
+        &aid,
+        0,
+        &first_part,
+        Some(&crate::uploads::tus_checksum(&first_part)),
+    )
+    .await
+    .check_no_content();
+    crate::uploads::tus_terminate(&server.client, TEST_WORKSPACE_ID, &aid)
         .await
         .check_no_content();
     let body = scrape(&server).await;

@@ -148,7 +148,7 @@ async fn handle_get_file_version_diff(
 /// Write a new version of a file
 ///
 /// Makes a file that was uploaded to the same board or wiki (`uploadFile`,
-/// `completeUpload`) the new version of the file of the path: its bytes are what
+/// `tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what
 /// `getFile` gives from now on, wherever the file is shown, and the version before
 /// stays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The
 /// uploaded file is no file of its own after: its `fileId` names nothing. The file of
@@ -161,7 +161,9 @@ async fn handle_get_file_version_diff(
 ///
 /// The uploaded file is one that no block shows and that has no versions of its own,
 /// and its `fileId` ends in the same extension as the file's; any other, and one the
-/// board does not have, is 400 at `/fileId`. For editors.
+/// board does not have, is 400 at `/fileId`. For Hangul documents (`.hwp`/`.hwpx` by
+/// extension or sniffed bytes) under `entitlements = on`, requires `can_edit_hwp_studio`
+/// (403 `plan_limit` otherwise). For editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions",
@@ -171,7 +173,9 @@ async fn handle_get_file_version_diff(
     request_body = NewFileVersion,
     responses(
         (status = 201, description = "The new version, the file's newest.", body = FileVersion),
+        (status = 403, description = "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`).", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The file has a newer version than `baseVersion`: `reason` is `file_version_stale`.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_add_file_version(
@@ -209,7 +213,9 @@ async fn handle_add_file_version(
 /// version is the answer. `baseVersion` is the file's newest version as the caller
 /// read it; if the file has a newer one by now, nothing changes: 409 with the reason
 /// `file_version_stale`. A number the file has no version of, or has none of any more,
-/// is 404. For editors.
+/// is 404. For Hangul documents (`.hwp`/`.hwpx` by extension or sniffed bytes) under
+/// `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise). For
+/// editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}/restore",
@@ -219,7 +225,9 @@ async fn handle_add_file_version(
     request_body = FileVersionBase,
     responses(
         (status = 200, description = "The file's newest version as it is now.", body = FileVersion),
+        (status = 403, description = "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`).", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The file has a newer version than `baseVersion`: `reason` is `file_version_stale`.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_restore_file_version(

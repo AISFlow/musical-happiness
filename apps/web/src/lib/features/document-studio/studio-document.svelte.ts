@@ -1,20 +1,12 @@
 /**
- * One file open in the studio: read as its newest version, edited (as text,
- * or paragraph by paragraph: studio-package.ts), kept as a draft as it is
- * edited (studio-drafts.ts), and saved as the file's new version, written
- * from the version it was read as.
+ * One file open in the studio: read as its newest version, edited (as text or paragraph by
+ * paragraph: `studio-package.ts`), kept as a local draft (`studio-drafts.ts`), and saved as
+ * a new version from the version it was read as.
  *
- * When the file got a newer version meanwhile, a save changes nothing of it
- * (`stale`): what was written stays here and in its draft, to be copied out
- * before the newest is opened. Nothing goes up to be refused: the list is
- * read first, and a save pressed again over the same version waits for the
- * newest to be opened. An older version can be shown in the edited one's
- * place, to be read (`older`).
- *
- * A Hangul document is not opened where the server opens none (`hangul.ts`),
- * as the viewer does not: told by its name before anything is fetched, and by
- * what its bytes are once read (one named `.docx` is still one). A document
- * the studio cannot read, however it fails, says so rather than loading for ever.
+ * When a newer version exists, saves stay blocked (`stale`) without uploading while edits and
+ * drafts stay copyable; older versions open read-only (`older`). Hangul documents respect
+ * `hangul.ts` and `can_edit_hwp_studio` by both name and sniffed bytes (including `.docx`-named
+ * HWPX), failing closed to read-only if the plan check cannot be verified.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -46,20 +38,14 @@ import { studioVersions, writesOnJoin, type StudioFile } from './studio-source.t
 /** The largest text file edited here, in bytes. */
 export const TEXT_LIMIT_BYTES = 5 * 1024 * 1024;
 
+/** Why a document could not be opened (`hangul-off`: server disables Hangul preview). */
+export type OpenFailure =
+  'missing' | 'unreadable' | 'unsupported' | 'encoding' | 'too-large' | 'hangul-off';
+
 export type OpenStatus =
   | { readonly name: 'loading' }
   | { readonly name: 'ready' }
-  | {
-      readonly name: 'failed';
-      readonly reason:
-        | 'missing'
-        | 'unreadable'
-        | 'unsupported'
-        | 'encoding'
-        | 'too-large'
-        /** A Hangul document, where the server opens none: offered as a download. */
-        | 'hangul-off';
-    };
+  | { readonly name: 'failed'; readonly reason: OpenFailure };
 
 export type SaveStatus =
   | { readonly name: 'idle' }
@@ -67,7 +53,10 @@ export type SaveStatus =
   | { readonly name: 'saved'; readonly version: number }
   /** A newer version than `base` is there: saving over `base` again is refused before it goes. */
   | { readonly name: 'stale'; readonly base: number }
-  | { readonly name: 'failed'; readonly reason: 'export' | 'too-large' | 'upload' | 'refused' };
+  | {
+      readonly name: 'failed';
+      readonly reason: 'export' | 'too-large' | 'upload' | 'plan' | 'refused';
+    };
 
 /** What a version holds, read: its text, or its paragraphs. */
 export interface ReadVersion {
@@ -87,6 +76,10 @@ export class StudioDocument {
   saving = $state.raw<SaveStatus>({ name: 'idle' });
   name = $state('');
   canWrite = $state(false);
+  /** Hangul editing is gated off by the organization's plan (`can_edit_hwp_studio = false`). */
+  hwpPlanLimited = $state(false);
+  /** Hangul plan eligibility could not be verified (`lease()` failed), so editing stays locked. */
+  hwpPlanCheckFailed = $state(false);
   /** The version edited: read, then each one saved here. */
   base = $state(0);
   /** A text file's text, as read or saved, and as edited. */
@@ -201,17 +194,19 @@ export class StudioDocument {
   /** Reads the file as its newest version, and what drafts there are of it; never throws. */
   async open(): Promise<void> {
     try {
-      await this.#open();
+      const failed = await this.#open();
+      if (failed && !this.#closed) this.status = { name: 'failed', reason: failed };
     } catch {
       // Whatever it was (a document made to be too deep to read), it is said, with "Try again".
       if (!this.#closed) this.status = { name: 'failed', reason: 'unreadable' };
     }
   }
 
-  async #open(): Promise<void> {
+  async #open(): Promise<OpenFailure | undefined> {
     this.status = { name: 'loading' };
-    // The list's own first read serves the first open only; any later one (a retry after
-    // a failure, a reload) reads the list again.
+    this.hwpPlanLimited = false;
+    this.hwpPlanCheckFailed = false;
+    // The list's own first read serves the first open only; any later one (retry, reload) re-reads.
     const listed = this.#listed;
     this.#listed = true;
     const { backend } = this.#workspace;
@@ -225,71 +220,73 @@ export class StudioDocument {
       this.canWrite = permissions.canEdit || this.#joins;
       this.name = details.name;
     } catch (error) {
-      this.status = {
-        name: 'failed',
-        reason: isBackendError(error) && error.status >= 500 ? 'unreadable' : 'missing',
-      };
-      return;
+      return isBackendError(error) && error.status >= 500 ? 'unreadable' : 'missing';
     }
-    if (!this.kind) {
-      this.status = { name: 'failed', reason: 'unsupported' };
-      return;
-    }
+    if (!this.kind) return 'unsupported';
     await (listed ? this.list?.read() : this.list?.first);
     const current = this.list?.current;
-    if (!current) {
-      this.status = { name: 'failed', reason: 'unreadable' };
-      return;
-    }
+    if (!current) return 'unreadable';
     // Asked each time, as the viewer asks: the server's answer may have changed.
-    if (isHangulName(this.name) && !(await hangulAllowed())) {
-      if (!this.#closed) this.status = { name: 'failed', reason: 'hangul-off' };
-      return;
-    }
+    if (isHangulName(this.name) && !(await hangulAllowed())) return 'hangul-off';
     const read = await this.#read(current);
-    if (this.#closed) return;
-    if (typeof read === 'string') {
-      this.status = { name: 'failed', reason: read };
-      return;
+    if (this.#closed) return undefined;
+    if (typeof read === 'string') return read;
+    if ((isHangulName(this.name) || read.document?.format === 'hwpx') && this.source) {
+      if (!(await this.#checkHangulPlan(this.source))) return undefined;
     }
     this.#take(read);
     this.status = { name: 'ready' };
     this.#lookForDrafts();
+    return undefined;
+  }
+
+  /**
+   * Checks `can_edit_hwp_studio` before unlocking Hangul editing (by name or sniffed bytes),
+   * failing closed to read-only if the plan check fails. Returns `false` if closed mid-flight.
+   */
+  async #checkHangulPlan(source: VersionsSource): Promise<boolean> {
+    try {
+      const lease = await source.lease();
+      if (this.#closed) return false;
+      if (lease.canEditHwpStudio === false) {
+        this.hwpPlanLimited = true;
+        this.canWrite = false;
+      }
+      return true;
+    } catch (error) {
+      if (this.#closed) return false;
+      this.canWrite = false;
+      if (source.refusalOf(error) === 'plan') this.hwpPlanLimited = true;
+      else this.hwpPlanCheckFailed = true;
+      return true;
+    }
   }
 
   /** What a version holds; why it cannot be edited here, where it cannot. */
-  async #read(
-    version: FileVersion,
-  ): Promise<ReadVersion | Extract<OpenStatus, { name: 'failed' }>['reason']> {
+  async #read(version: FileVersion): Promise<ReadVersion | OpenFailure> {
     try {
-      return await this.#readVersion(version);
+      const limit = this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES;
+      if (version.size > limit) return 'too-large';
+      const blob = await this.source?.bytes(version.version).catch(() => undefined);
+      if (!blob) return 'unreadable';
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (this.kind === 'text') {
+        try {
+          const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+          return { version: version.version, text, document: undefined };
+        } catch {
+          return 'encoding';
+        }
+      }
+      const document = await openPackage(bytes);
+      if (!document) return 'unsupported';
+      // Asked by what the bytes are, not by the name, as the viewer asks.
+      if (document.format === 'hwpx' && !(await hangulAllowed())) return 'hangul-off';
+      return { version: version.version, text: '', document };
     } catch {
       // Not to be read here, whatever the reason (a document nested too deep to walk).
       return 'unreadable';
     }
-  }
-
-  async #readVersion(
-    version: FileVersion,
-  ): Promise<ReadVersion | Extract<OpenStatus, { name: 'failed' }>['reason']> {
-    const limit = this.kind === 'text' ? TEXT_LIMIT_BYTES : VIEW_LIMIT_BYTES;
-    if (version.size > limit) return 'too-large';
-    const blob = await this.source?.bytes(version.version).catch(() => undefined);
-    if (!blob) return 'unreadable';
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    if (this.kind === 'text') {
-      try {
-        const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
-        return { version: version.version, text, document: undefined };
-      } catch {
-        return 'encoding';
-      }
-    }
-    const document = await openPackage(bytes);
-    if (!document) return 'unsupported';
-    // Asked by what the bytes are, not by the name, as the viewer asks.
-    if (document.format === 'hwpx' && !(await hangulAllowed())) return 'hangul-off';
-    return { version: version.version, text: '', document };
   }
 
   #take(read: ReadVersion): void {
@@ -369,16 +366,15 @@ export class StudioDocument {
       return;
     // Nothing to save, or an older version shown in its place (the header's button is off too).
     if (!this.dirty || this.older) return;
-    // A newer version is there already: saving over this one again would be refused as well,
-    // and leave one more file in the container. The banner says what to do.
+    // A newer version is there already: saving over this one again would be refused too
+    // and leave an orphan upload in the container. The banner says what to do.
     if (this.saving.name === 'stale' && this.saving.base === this.base) return;
     this.saving = { name: 'saving' };
     this.#keeper.flush();
-    // The version saved from, kept: reopened meanwhile (from the stale banner), `base` moves on,
-    // and the server must still refuse a version over one this text was not written from.
+    // Keep the version saved from: reopening meanwhile moves `base`, while the server must
+    // still refuse a write over a version this text was not written from.
     const base = this.base;
-    // A newer version found before anything goes up: refused here, and nothing is left behind.
-    // (One saved between this read and the save is refused by the server, its file left.)
+    // Refuse here when a newer version already exists so nothing is uploaded and left behind.
     await this.list?.read();
     const newest = this.list?.current?.version;
     if (newest !== undefined && newest > base) {
@@ -404,20 +400,23 @@ export class StudioDocument {
     try {
       version = await source.add(base, upload);
     } catch (error) {
+      const refusal = source.refusalOf(error);
+      if (refusal === 'plan') {
+        this.hwpPlanLimited = true;
+        this.canWrite = false;
+      }
       this.saving =
-        source.refusalOf(error) === 'stale'
+        refusal === 'stale'
           ? { name: 'stale', base }
-          : { name: 'failed', reason: 'refused' };
+          : { name: 'failed', reason: refusal === 'plan' ? 'plan' : 'refused' };
       return;
     }
     await this.#saved(version, base, bytes, text, edits);
   }
 
   /**
-   * The save went through: what was saved is what is read now, and what was
-   * typed meanwhile stays. The draft of the version saved over goes where this
-   * document kept it last (another tab's stays); one written from an older
-   * version (a conflict) stays until it is thrown away.
+   * The save went through: replace the baseline while keeping edits typed during upload,
+   * dropping only this writer's draft of `base` and preserving any older conflict draft.
    */
   async #saved(
     version: FileVersion,

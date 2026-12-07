@@ -1,9 +1,10 @@
 //! Failures to make a file backend have, for the tests of what the server does when the
 //! file storage fails (the feature `test-util`).
 
+use std::ops::Range;
 use std::sync::Mutex;
 
-use super::StorageError;
+use super::{FileBackend, OpenedFile, StorageError};
 
 /// An operation of a file backend that can be made to fail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,11 +20,22 @@ pub enum FaultyOp {
     Delete,
 }
 
+/// One [`FileBackend::open`] call recorded by [`Faults`] during tests.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedOpen {
+    /// Storage object path opened.
+    pub path: String,
+    /// Byte range requested, or `None` when the whole object was opened.
+    pub range: Option<Range<u64>>,
+}
+
 /// The failures a test asks for: how many calls to skip, then how many of the next calls
-/// of each operation fail. None at first.
+/// of each operation fail. None at first. Also optionally records `FileBackend::open`
+/// byte ranges when requested by tests.
 #[derive(Debug, Default)]
 pub struct Faults {
     left: Mutex<Vec<(FaultyOp, u32, u32)>>,
+    recorded_opens: Mutex<Option<Vec<RecordedOpen>>>,
 }
 
 impl Faults {
@@ -67,5 +79,54 @@ impl Faults {
             }
             None => Ok(()),
         }
+    }
+
+    /// Begins recording `(path, range)` for every subsequent [`FileBackend::open`] call,
+    /// discarding any previously recorded entries.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a test panicked while holding the recorder lock.
+    pub fn record_opens(&self) {
+        *self
+            .recorded_opens
+            .lock()
+            .expect("the open recorder is not poisoned") = Some(Vec::new());
+    }
+
+    /// Returns all [`RecordedOpen`] entries recorded since [`Self::record_opens`] (or the
+    /// last [`Self::take_opens`]), keeping recording enabled.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a test panicked while holding the recorder lock.
+    pub fn take_opens(&self) -> Vec<RecordedOpen> {
+        let mut recorded = self
+            .recorded_opens
+            .lock()
+            .expect("the open recorder is not poisoned");
+        recorded.as_mut().map_or_default(std::mem::take)
+    }
+
+    /// Delegates [`FileBackend::open`] while recording `(path, range)` when enabled.
+    pub(super) async fn open(
+        &self,
+        inner: &FileBackend,
+        path: &str,
+        range: Option<Range<u64>>,
+    ) -> Result<OpenedFile, StorageError> {
+        {
+            let mut recorded = self
+                .recorded_opens
+                .lock()
+                .expect("the open recorder is not poisoned");
+            if let Some(log) = recorded.as_mut() {
+                log.push(RecordedOpen {
+                    path: path.to_owned(),
+                    range: range.clone(),
+                });
+            }
+        }
+        Box::pin(inner.open(path, range)).await
     }
 }

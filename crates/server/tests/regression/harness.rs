@@ -206,9 +206,6 @@ pub(crate) fn multipart(
     }
 }
 
-/// The media type [`multipart`] gives a file part unless told otherwise.
-pub(crate) const OCTET_STREAM: &str = "application/octet-stream";
-
 /// An HTTP client for one test server. Sends requests; records nothing.
 #[derive(Debug, Clone)]
 pub(crate) struct Http {

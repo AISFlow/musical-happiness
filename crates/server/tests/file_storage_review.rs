@@ -59,7 +59,6 @@ async fn abandoning_an_upload_with_a_path_alias_preserves_the_recorded_object() 
         container_id: file.container_id.clone(),
         name: "misbound.txt".to_owned(),
         size: 16,
-        part_size: 16,
         created_at: now_millis(),
         expires_at: now_millis() + 60_000,
         multipart_id: "left-over-multipart".to_owned(),
@@ -72,23 +71,27 @@ async fn abandoning_an_upload_with_a_path_alias_preserves_the_recorded_object() 
     let refused = ts
         .app
         .store()
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect_err("another spelling of a place");
     assert!(matches!(refused, StoreError::InvalidPath(_)), "{refused:?}");
-    ts.app
+    let created = ts
+        .app
         .store()
-        .create_upload(&Upload {
-            path: file.path.clone(),
-            ..upload.clone()
-        })
+        .create_tus_upload(
+            &Upload {
+                path: file.path.clone(),
+                ..upload.clone()
+            },
+            None,
+        )
         .await
         .expect("the misbound session is stored");
     ts.app
         .store()
         .execute_unchecked(&format!(
             "UPDATE uploads SET path = '{}' WHERE id = '{}'",
-            upload.path, upload.id
+            upload.path, created.id
         ))
         .await
         .expect("the session names the place the other way");
@@ -99,7 +102,10 @@ async fn abandoning_an_upload_with_a_path_alias_preserves_the_recorded_object() 
         ),
         "the storage takes no other spelling of a place"
     );
-    ts.app.abandon_upload(&upload).await.expect("abandoned");
+    ts.app
+        .terminate_tus_upload(&created.id, &created.user_id)
+        .await
+        .expect("terminated");
     let still_recorded = ts
         .app
         .store()

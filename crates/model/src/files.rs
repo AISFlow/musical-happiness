@@ -53,6 +53,10 @@ pub struct FileRecord {
     /// Never sent to clients in this record.
     #[serde(skip)]
     pub search_text_truncated: bool,
+    /// Content-addressed blob identifier (`blobs.blob_id`), when backed by a deduplicated
+    /// blob (`blobs/{blob_id}`). Never sent to clients in this record.
+    #[serde(skip)]
+    pub blob_id: Option<String>,
 }
 
 /// A file of a board or a wiki as a list of them gives it.
@@ -102,7 +106,148 @@ impl Default for FileRecord {
             search_text: String::new(),
             search_text_extracted: false,
             search_text_truncated: false,
+            blob_id: None,
         }
+    }
+}
+
+/// Fixed non-trailing multipart part size (10 MiB = 10,485,760 bytes), shared by
+/// single-request uploads, TUS v1.0.0, and WebDAV `PUT` to satisfy Cloudflare R2's
+/// strict equal non-trailing part-length invariant and match `rclone`'s `10Mi` default.
+pub const BLOB_PART_BYTES: usize = 10 * 1024 * 1024;
+
+/// A validated 32-byte SHA-256 digest.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Sha256Digest([u8; 32]);
+
+/// Error returned when a byte slice or hex string is not a 32-byte SHA-256 digest.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("invalid sha-256 digest")]
+pub struct ParseSha256Error;
+
+impl Sha256Digest {
+    /// Returns the raw 32-byte digest.
+    #[must_use]
+    pub const fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Returns the raw 32-byte digest as a slice.
+    #[must_use]
+    pub const fn as_slice(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// Encodes the digest as 64 lowercase hexadecimal ASCII characters.
+    #[must_use]
+    pub fn to_hex(&self) -> String {
+        crate::lower_hex(&self.0)
+    }
+}
+
+impl From<[u8; 32]> for Sha256Digest {
+    fn from(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+}
+
+impl TryFrom<&[u8]> for Sha256Digest {
+    type Error = ParseSha256Error;
+
+    fn try_from(bytes: &[u8]) -> Result<Self, Self::Error> {
+        <[u8; 32]>::try_from(bytes)
+            .map(Self)
+            .map_err(|_| ParseSha256Error)
+    }
+}
+
+impl std::str::FromStr for Sha256Digest {
+    type Err = ParseSha256Error;
+
+    fn from_str(hex: &str) -> Result<Self, Self::Err> {
+        let raw = hex.as_bytes();
+        if raw.len() != 64 {
+            return Err(ParseSha256Error);
+        }
+        let mut out = [0_u8; 32];
+        let (pairs, _) = raw.as_chunks::<2>();
+        for (slot, pair) in out.iter_mut().zip(pairs) {
+            let hi = hex_nibble(pair[0]).ok_or(ParseSha256Error)?;
+            let lo = hex_nibble(pair[1]).ok_or(ParseSha256Error)?;
+            *slot = (hi << 4) | lo;
+        }
+        Ok(Self(out))
+    }
+}
+
+const fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+impl std::fmt::Display for Sha256Digest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.to_hex())
+    }
+}
+
+impl std::fmt::Debug for Sha256Digest {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_tuple("Sha256Digest")
+            .field(&self.to_hex())
+            .finish()
+    }
+}
+
+/// The storage key of a deduplicated blob: `blobs/<uuid>`, never keyed by digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BlobKey<'a> {
+    /// The blob's UUID identifier.
+    pub blob_id: &'a str,
+}
+
+impl<'a> BlobKey<'a> {
+    /// Parses a `blobs/<uuid>` key, returning `None` for any other path.
+    #[must_use]
+    pub fn parse(path: &'a str) -> Option<Self> {
+        let blob_id = path.strip_prefix("blobs/")?;
+        crate::is_id(blob_id).then_some(Self { blob_id })
+    }
+
+    /// Formats the storage key `blobs/{blob_id}`.
+    #[must_use]
+    pub fn for_id(blob_id: &str) -> String {
+        format!("blobs/{blob_id}")
+    }
+}
+
+impl std::fmt::Display for BlobKey<'_> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "blobs/{}", self.blob_id)
+    }
+}
+
+/// Reference to a committed, deduplicated organization blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobRef {
+    /// The UUID key in `blobs.blob_id` and `blobs/{blob_id}`.
+    pub blob_id: String,
+    /// Verified SHA-256 digest of the blob's bytes.
+    pub sha256: Sha256Digest,
+    /// Exact byte length of the blob.
+    pub size: i64,
+}
+
+impl BlobRef {
+    /// Returns the object storage path `blobs/{blob_id}`.
+    #[must_use]
+    pub fn path(&self) -> String {
+        BlobKey::for_id(&self.blob_id)
     }
 }
 
@@ -212,6 +357,7 @@ mod tests {
             search_text: "secret extracted text".to_owned(),
             search_text_extracted: true,
             search_text_truncated: true,
+            blob_id: Some("01900000-0000-7000-8000-000000000001".to_owned()),
         };
         let encoded = serde_json::to_value(&record).expect("a file record serializes");
         assert_eq!(
