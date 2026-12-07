@@ -24,10 +24,7 @@ async function status(promise: Promise<unknown>): Promise<number> {
 
 async function apis() {
   const made = setup();
-  const mine = made.backend.routines;
-  const theirs = made.other.routines;
-  if (!mine || !theirs) throw new Error('routines are offered in memory');
-  return { ...made, mine: await mine(), theirs: await theirs() };
+  return { ...made, mine: await made.backend.routines(), theirs: await made.other.routines() };
 }
 
 describe('memory routines', () => {

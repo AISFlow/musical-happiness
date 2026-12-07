@@ -79,7 +79,7 @@
       <IconButton
         label={m.routine_edit_named({ title: routine.title })}
         data-testid="routine-edit"
-        onclick={(event) => {
+        onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
           onEdit(routine, event.currentTarget);
         }}
       >

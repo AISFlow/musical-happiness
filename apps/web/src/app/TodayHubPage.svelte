@@ -380,7 +380,9 @@
                 {workspace}
                 workspaceId={at}
                 href={router.href({ kind: 'routines', workspaceId: at })}
-                onOpenAll={() => router.go({ kind: 'routines', workspaceId: at })}
+                onOpenAll={() => {
+                  router.go({ kind: 'routines', workspaceId: at });
+                }}
               />
             {/snippet}
           </LazyView>

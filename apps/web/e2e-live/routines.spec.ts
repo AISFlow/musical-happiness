@@ -6,7 +6,13 @@
  * under them otherwise, two columns of cards where there is room, 44-pixel
  * targets and no sideways scroll at 390 pixels, and Today's strip checking in.
  */
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import {
+  expect,
+  test,
+  type APIRequestContext,
+  type APIResponse,
+  type Page,
+} from '@playwright/test';
 
 import {
   addWorkspace,
@@ -28,7 +34,7 @@ const VIEWPORTS = [
   { width: 2560, height: 1440 },
 ] as const;
 
-async function made<T>(answer: Promise<import('@playwright/test').APIResponse>): Promise<T> {
+async function made<T>(answer: Promise<APIResponse>): Promise<T> {
   const response = await answer;
   expect(response.ok(), await response.text()).toBe(true);
   return (await response.json()) as T;
