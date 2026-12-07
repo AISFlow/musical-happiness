@@ -186,26 +186,31 @@ impl App {
             for place in written_places {
                 place.give_up().await;
             }
-            if let Some(res) = reservation {
-                res.release().await;
-            }
+            super::plans::StorageReservationGuard::release_optional(reservation).await;
             return Err(error);
         }
+        let settlement = super::plans::StorageReservationGuard::settlement_of(reservation.as_ref());
         let committed = self
             .store()
-            .commit_workspace_welcome_board(workspace_id, &mut copies, &staged_files, user_id, now)
+            .commit_workspace_welcome_board(
+                workspace_id,
+                &mut copies,
+                &staged_files,
+                user_id,
+                now,
+                settlement,
+            )
             .await;
-        if let Some(res) = reservation {
-            res.release().await;
-        }
         let members = match committed {
             Ok(Some(members)) => {
+                super::plans::StorageReservationGuard::disarm_optional(reservation);
                 for place in written_places {
                     place.settled_in_transaction();
                 }
                 members
             }
             Ok(None) => {
+                super::plans::StorageReservationGuard::release_optional(reservation).await;
                 for place in written_places {
                     let _ = self.remove_doomed_now(place.path()).await;
                     place.settled_in_transaction();
@@ -213,6 +218,7 @@ impl App {
                 return Ok(None);
             }
             Err(error) => {
+                super::plans::StorageReservationGuard::release_optional(reservation).await;
                 for place in written_places {
                     place.give_up().await;
                 }

@@ -620,23 +620,22 @@ async fn commit_copied_stream(
         .create_containers(
             NewContainers::streamed(containers, rx)
                 .recording(staged_files)
+                .settling(StorageReservationGuard::settlement_of(reservation.as_ref()))
                 .with_schedules(schedules),
             user_id,
         )
         .await;
     let _ = producer.await;
-    if let Some(res) = reservation {
-        res.release().await;
-    }
     match write_res {
         Ok(members) => {
+            StorageReservationGuard::disarm_optional(reservation);
             for place in written_places {
                 place.settled_in_transaction();
             }
             Ok(members)
         }
         Err(error) => {
-            release_written_places(written_places, None).await;
+            release_written_places(written_places, reservation).await;
             Err(match error {
                 StreamCreateError::Producer(err) => err,
                 StreamCreateError::Incomplete => AppError::internal("copy stream incomplete"),
@@ -653,7 +652,5 @@ async fn release_written_places(
     for place in places {
         place.give_up().await;
     }
-    if let Some(res) = reservation {
-        res.release().await;
-    }
+    StorageReservationGuard::release_optional(reservation).await;
 }

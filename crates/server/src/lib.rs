@@ -735,7 +735,7 @@ fn start_trash_purge(app: &App) -> RecurringTask {
 async fn clean_up_uploads(app: &App) {
     #[expect(clippy::disallowed_methods, reason = "scheduled upload cleanup")]
     let app = &app.housekeeping();
-    let outcome = match app.clean_up_uploads(auth::now_millis()).await {
+    let outcome = match app.sweep_uploads(auth::now_millis()).await {
         Ok(cleaned) => {
             if cleaned.removed > 0 {
                 tracing::info!(

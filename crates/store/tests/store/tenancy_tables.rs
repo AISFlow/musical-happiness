@@ -284,13 +284,13 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
         .reserve_storage(16, 1024, i64::MAX)
         .await
         .expect("reserve");
-    let mut digest_bytes = [0_u8; 32];
-    let seed = new_id();
-    let sb = seed.as_bytes();
-    digest_bytes[..sb.len().min(32)].copy_from_slice(&sb[..sb.len().min(32)]);
-    let digest = fvoci_model::Sha256Digest::from(digest_bytes);
+    let id_b = new_id();
+    let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
+    let blob_id = new_id();
+    let p = fvoci_model::BlobKey::for_id(&blob_id);
+    store.mark_writing(&p, i64::MAX).await.expect("mark");
     store
-        .commit_uploaded_blob(&new_id(), digest, 16, &res.id, 1024, None)
+        .commit_uploaded_blob(&blob_id, d, 16, &res.id, 1024, None)
         .await
         .expect("blob");
     store

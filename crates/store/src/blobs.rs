@@ -17,6 +17,7 @@ use crate::error::StoreError;
 use crate::files;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
+pub use crate::storage_quota::SettleReservation;
 
 /// Optional `files` row (and completed upload session) committed atomically inside the
 /// same transaction as blob deduplication/insertion and storage-reservation settlement.
@@ -144,28 +145,11 @@ pub(crate) async fn inc_refs_in_tx(
     scope: &mut Scope<'_>,
     blob_ids: &[&str],
 ) -> Result<bool, StoreError> {
-    if blob_ids.is_empty() {
-        return Ok(true);
-    }
-    let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
-    for &id in blob_ids {
-        *counts.entry(id).or_default() += 1;
-    }
-    let keys: Vec<&str> = counts.keys().copied().collect();
-    let mut lock = scope.sql("SELECT blob_id FROM blobs WHERE blob_id IN (");
-    lock.bind_list(keys.iter().map(|id| Id(id)))
-        .push(") ORDER BY blob_id")
-        .push_lock(scope.rows_lock(LockRank::Blob, keys.iter().copied(), RowLock::Update));
-    let found = scope.fetch_all(lock).await?;
-    if found.len() != keys.len() {
-        return Ok(false);
-    }
-    for (blob_id, delta) in counts {
-        let mut upd = scope.sql("UPDATE blobs SET ref_count = ref_count + ");
-        upd.bind(delta).push_bind(" WHERE blob_id = ", Id(blob_id));
-        scope.execute(upd).await?;
-    }
-    Ok(true)
+    let deltas: Vec<_> = blob_ids
+        .iter()
+        .map(|&id| (id.to_owned(), None, 1))
+        .collect();
+    adjust_refs_in_tx(scope, &deltas).await
 }
 
 /// Returns the subset of `paths` that refer to live `blobs` rows (`ref_count > 0`).
@@ -188,6 +172,91 @@ pub(crate) async fn held_blob_paths(
         .collect()
 }
 
+/// Locks the deduplicated sorted set of `blob_ids` under `LockRank::Blob` (`FOR UPDATE`),
+/// returning `(blob_id, org_id, ref_count)` for every row found.
+///
+/// Acquiring this lock before `INSERT`/`UPDATE` on tables with foreign keys to `blobs`
+/// prevents PostgreSQL `FOR KEY SHARE` -> `FOR UPDATE` upgrade deadlocks under concurrency.
+pub(crate) async fn lock_blobs_in_tx(
+    scope: &mut Scope<'_>,
+    blob_ids: &[&str],
+) -> Result<Vec<(String, String, i64)>, StoreError> {
+    let unique: Vec<&str> = blob_ids
+        .iter()
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if unique.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut lock = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id IN (");
+    lock.bind_list(unique.iter().map(|id| Id(id)))
+        .push(") ORDER BY blob_id")
+        .push_lock(scope.rows_lock(LockRank::Blob, unique.iter().copied(), RowLock::Update));
+    scope
+        .fetch_all(lock)
+        .await?
+        .iter()
+        .map(|row| Ok((row.id(0)?, row.id(1)?, row.int(2)?)))
+        .collect()
+}
+
+/// Applies signed `ref_count` deltas to rows already locked by [`lock_blobs_in_tx`].
+///
+/// Deletes and dooms any blob whose `ref_count` reaches `0`, returning the zeroed
+/// `blobs/{blob_id}` paths, or `Ok(None)` if any blob with a positive net delta was not
+/// present in `locked`.
+pub(crate) async fn apply_locked_deltas_in_tx(
+    scope: &mut Scope<'_>,
+    locked: &[(String, String, i64)],
+    deltas: &[(String, Option<String>, i64)],
+) -> Result<Option<Vec<String>>, StoreError> {
+    let mut net: BTreeMap<&str, i64> = BTreeMap::new();
+    for (blob_id, _, delta) in deltas {
+        *net.entry(blob_id.as_str()).or_default() += *delta;
+    }
+    if net
+        .iter()
+        .any(|(&id, &d)| d > 0 && !locked.iter().any(|(b, _, _)| b == id))
+    {
+        return Ok(None);
+    }
+    let mut zeroed_paths = Vec::new();
+    let mut doomed = Vec::new();
+    for (blob_id, row_org, cur_ref) in locked {
+        let delta: i64 = deltas
+            .iter()
+            .filter(|(id, org, _)| {
+                id == blob_id && org.as_deref().is_none_or(|wanted| wanted == row_org)
+            })
+            .map(|(_, _, d)| *d)
+            .sum();
+        if delta == 0 {
+            continue;
+        }
+        let next_ref = cur_ref.saturating_add(delta).max(0);
+        if next_ref == 0 {
+            let mut del = scope.sql("DELETE FROM blobs WHERE blob_id = ");
+            del.bind(Id(blob_id))
+                .push_bind(" AND org_id = ", Id(row_org));
+            scope.execute(del).await?;
+            let path = BlobKey::for_id(blob_id);
+            let org_for_doom = loose_objects::org_column(scope).map(|_| row_org.clone());
+            doomed.push((path.clone(), org_for_doom));
+            zeroed_paths.push(path);
+        } else {
+            let mut upd = scope.sql("UPDATE blobs SET ref_count = ");
+            upd.bind(next_ref)
+                .push_bind(" WHERE blob_id = ", Id(blob_id))
+                .push_bind(" AND org_id = ", Id(row_org));
+            scope.execute(upd).await?;
+        }
+    }
+    loose_objects::doom(scope, &doomed).await?;
+    Ok(Some(zeroed_paths))
+}
+
 /// Decrements `ref_count` for each `(blob_id, optional_org_id)` under deterministic
 /// `ORDER BY blob_id FOR UPDATE` locking.
 ///
@@ -201,57 +270,15 @@ pub(crate) async fn dec_refs_in_tx(
     if refs.is_empty() {
         return Ok(Vec::new());
     }
-    let mut counts: BTreeMap<(&str, Option<&str>), i64> = BTreeMap::new();
-    for (blob_id, org_id) in refs {
-        *counts
-            .entry((blob_id.as_str(), org_id.as_deref()))
-            .or_default() += 1;
-    }
-    let unique_ids: Vec<&str> = counts
-        .keys()
-        .map(|(id, _)| *id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
+    let deltas: Vec<(String, Option<String>, i64)> = refs
+        .iter()
+        .map(|(id, org)| (id.clone(), org.clone(), -1))
         .collect();
-    let mut lock = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id IN (");
-    lock.bind_list(unique_ids.iter().map(|id| Id(id)))
-        .push(") ORDER BY blob_id")
-        .push_lock(scope.rows_lock(LockRank::Blob, unique_ids.iter().copied(), RowLock::Update));
-    let rows = scope.fetch_all(lock).await?;
-    let mut zeroed_paths = Vec::new();
-    let mut doomed = Vec::new();
-    for row in &rows {
-        let blob_id = row.id(0)?;
-        let row_org = row.id(1)?;
-        let cur_ref = row.int(2)?;
-        let dec = counts
-            .iter()
-            .filter(|((id, org), _)| *id == blob_id && org.is_none_or(|wanted| wanted == row_org))
-            .map(|(_, count)| *count)
-            .sum::<i64>();
-        if dec == 0 {
-            continue;
-        }
-        let next_ref = cur_ref.saturating_sub(dec);
-        if next_ref == 0 {
-            let mut del = scope.sql("DELETE FROM blobs WHERE blob_id = ");
-            del.bind(Id(&blob_id))
-                .push_bind(" AND org_id = ", Id(&row_org));
-            scope.execute(del).await?;
-            let path = BlobKey::for_id(&blob_id);
-            let org_for_doom = loose_objects::org_column(scope).map(|_| row_org);
-            doomed.push((path.clone(), org_for_doom));
-            zeroed_paths.push(path);
-        } else {
-            let mut upd = scope.sql("UPDATE blobs SET ref_count = ");
-            upd.bind(next_ref)
-                .push_bind(" WHERE blob_id = ", Id(&blob_id))
-                .push_bind(" AND org_id = ", Id(&row_org));
-            scope.execute(upd).await?;
-        }
-    }
-    loose_objects::doom(scope, &doomed).await?;
-    Ok(zeroed_paths)
+    let ids: Vec<&str> = refs.iter().map(|(id, _)| id.as_str()).collect();
+    let locked = lock_blobs_in_tx(scope, &ids).await?;
+    Ok(apply_locked_deltas_in_tx(scope, &locked, &deltas)
+        .await?
+        .unwrap_or_default())
 }
 
 /// Applies signed `ref_count` deltas (`+inc` / `-dec`) across multiple blobs in one
@@ -263,66 +290,24 @@ pub(crate) async fn adjust_refs_in_tx(
     scope: &mut Scope<'_>,
     deltas: &[(String, Option<String>, i64)],
 ) -> Result<bool, StoreError> {
-    let mut net: BTreeMap<&str, i64> = BTreeMap::new();
-    for (blob_id, _, delta) in deltas {
-        *net.entry(blob_id.as_str()).or_default() += *delta;
-    }
-    net.retain(|_, delta| *delta != 0);
-    if net.is_empty() {
+    if deltas.is_empty() {
         return Ok(true);
     }
-    let keys: Vec<&str> = net.keys().copied().collect();
-    let mut lock = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id IN (");
-    lock.bind_list(keys.iter().map(|id| Id(id)))
-        .push(") ORDER BY blob_id")
-        .push_lock(scope.rows_lock(LockRank::Blob, keys.iter().copied(), RowLock::Update));
-    let rows = scope.fetch_all(lock).await?;
-    let positive_needed = net.values().filter(|&&d| d > 0).count();
-    let mut positive_found = 0_usize;
-    let mut doomed = Vec::new();
-    for row in &rows {
-        let blob_id = row.id(0)?;
-        let row_org = row.id(1)?;
-        let cur_ref = row.int(2)?;
-        let Some(&delta) = net.get(blob_id.as_str()) else {
-            continue;
-        };
-        if delta > 0 {
-            positive_found += 1;
-        }
-        let next_ref = cur_ref.saturating_add(delta).max(0);
-        if next_ref == 0 {
-            let mut del = scope.sql("DELETE FROM blobs WHERE blob_id = ");
-            del.bind(Id(&blob_id))
-                .push_bind(" AND org_id = ", Id(&row_org));
-            scope.execute(del).await?;
-            let path = BlobKey::for_id(&blob_id);
-            let org_for_doom = loose_objects::org_column(scope).map(|_| row_org);
-            doomed.push((path, org_for_doom));
-        } else {
-            let mut upd = scope.sql("UPDATE blobs SET ref_count = ");
-            upd.bind(next_ref)
-                .push_bind(" WHERE blob_id = ", Id(&blob_id))
-                .push_bind(" AND org_id = ", Id(&row_org));
-            scope.execute(upd).await?;
-        }
-    }
-    if positive_found != positive_needed {
-        return Ok(false);
-    }
-    loose_objects::doom(scope, &doomed).await?;
-    Ok(true)
+    let ids: Vec<&str> = deltas.iter().map(|(id, _, _)| id.as_str()).collect();
+    let locked = lock_blobs_in_tx(scope, &ids).await?;
+    Ok(apply_locked_deltas_in_tx(scope, &locked, deltas)
+        .await?
+        .is_some())
 }
 
 /// Completes a staged file batch at the end of a transaction: takes one sorted
-/// `LockRank::Blob` pass, attaches `files.blob_id`, and updates `org_storage.used_bytes`.
+/// `LockRank::Blob` pass, attaches `files.blob_id`, and settles `settlement` (or adjusts
+/// `org_storage.used_bytes` when no reservation was held).
 pub(crate) async fn attach_staged_files_in_tx(
     scope: &mut Scope<'_>,
     staged: &[FileRecord],
+    settlement: Option<storage_quota::SettleReservation<'_>>,
 ) -> Result<(), StoreError> {
-    if staged.is_empty() {
-        return Ok(());
-    }
     let blob_links: Vec<(&str, &str)> = staged
         .iter()
         .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
@@ -347,7 +332,11 @@ pub(crate) async fn attach_staged_files_in_tx(
         .iter()
         .map(|file| file.size)
         .fold(0_i64, i64::saturating_add);
-    storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
+    if let Some(res) = settlement {
+        storage_quota::settle_in_tx(scope, res.id, total_bytes, res.cap).await
+    } else {
+        storage_quota::adjust_used_bytes_in_tx(scope, None, total_bytes).await
+    }
 }
 
 /// Inserts the attached `files` row (bound to `blob`) and deletes any completed upload row
@@ -433,7 +422,9 @@ impl Store {
             clear_mark
                 .bind(&path)
                 .push_bind(" AND state = ", LooseState::Writing.as_str());
-            scope.execute(clear_mark).await?;
+            if scope.execute(clear_mark).await? == 0 {
+                return Err(StoreError::UploadGivenUp(path));
+            }
             let outcome = dedup_or_insert_in_tx(scope, new_blob_id, sha256, size).await?;
             commit_attached_file_in_tx(scope, outcome.blob_ref(), attach).await?;
             storage_quota::settle_in_tx(scope, reservation_id, size, cap).await?;

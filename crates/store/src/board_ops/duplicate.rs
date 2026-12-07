@@ -140,6 +140,7 @@ impl Store {
         mut blocks: Vec<Block>,
         staged_files: &[FileRecord],
         user_id: &str,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<Vec<Block>, StoreError> {
         for file in staged_files {
             files::check_new_path(&file.path)?;
@@ -179,7 +180,7 @@ impl Store {
                     .push(OLDEST_FIRST);
                 blocks.extend(fetch_blocks(scope, sql).await?);
             }
-            loose_objects::commit_written_files(scope, staged_files).await?;
+            loose_objects::commit_written_files(scope, staged_files, settlement).await?;
             Ok(blocks)
         })
         .await

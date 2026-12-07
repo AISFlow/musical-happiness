@@ -4,13 +4,12 @@
 
 use std::collections::HashMap;
 
-use fvoci_model::DuplicateAs;
 use fvoci_model::{
     BlankBoardScaffolding, Block, BlockPatchBatch, BlockType, BoardLocale, BoardViewDuplicate,
     BoardViewMove, BoardViewWrite, Card, CardBatchPatch, CardMovesRequest, CardMovesResult,
-    Container, ContainerKind, ContainersAndBlocks, JsonMap, MAX_CARD_BATCH, NewBoardView,
-    NewCardAttachment, PAGE_ORDER_FIELD, RestoredCards, ViewType, default_blank_board_scaffolding,
-    drop_attachments, is_id, new_id, place_view_at,
+    Container, ContainerKind, ContainersAndBlocks, DuplicateAs, JsonMap, MAX_CARD_BATCH,
+    NewBoardView, NewCardAttachment, PAGE_ORDER_FIELD, RestoredCards, ViewType,
+    default_blank_board_scaffolding, drop_attachments, is_id, new_id, place_view_at,
 };
 use fvoci_store::MovedCards;
 use serde_json::{Value, json};
@@ -93,27 +92,27 @@ impl App {
 
         let mut blocks = prepared.blocks;
         let remapped = remap_copied_block_files(&mut blocks, &file_map);
+        let res = super::plans::StorageReservationGuard::settlement_of(reservation.as_ref());
         let committed = match remapped {
             Ok(()) => {
                 let _structure = self.collab().changing_structure(self, board_id).await;
                 self.store()
-                    .commit_card_duplicate(board_id, card_id, blocks, &staged_files, user_id)
+                    .commit_card_duplicate(board_id, card_id, blocks, &staged_files, user_id, res)
                     .await
                     .map_err(AppError::from)
             }
             Err(error) => Err(error),
         };
-        if let Some(res) = reservation {
-            res.release().await;
-        }
         let stored = match committed {
             Ok(stored) => {
+                super::plans::StorageReservationGuard::disarm_optional(reservation);
                 for place in written_places {
                     place.settled_in_transaction();
                 }
                 stored
             }
             Err(error) => {
+                super::plans::StorageReservationGuard::release_optional(reservation).await;
                 for place in written_places {
                     place.give_up().await;
                 }

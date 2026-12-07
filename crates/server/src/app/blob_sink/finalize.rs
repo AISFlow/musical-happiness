@@ -231,18 +231,27 @@ impl StreamingBlobSink {
         self.finished = true;
         self.capture = None;
         self.buffer.clear();
+        let app = self.app.clone();
+        let blob_path = self.blob_path.clone();
         let multipart_id = self.multipart_id.take();
         let reservation_id = self.reservation_id.take();
         let local_path = self.local_temp.take().map(|t| t.path);
-        cleanup_aborted_sink(
-            &self.app,
-            &self.blob_path,
-            multipart_id.as_deref(),
-            reservation_id.as_deref(),
-            local_path.as_deref(),
-            reason,
-        )
-        .await;
+        // Run cleanup in a detached task so cancelling the caller's future mid-await
+        // cannot drop S3 multipart abort, temp-file removal, or reservation release.
+        let task = tokio::spawn(async move {
+            cleanup_aborted_sink(
+                &app,
+                &blob_path,
+                multipart_id.as_deref(),
+                reservation_id.as_deref(),
+                local_path.as_deref(),
+                reason,
+            )
+            .await;
+        });
+        if let Err(error) = task.await {
+            tracing::warn!(%error, "aborted streaming upload cleanup task failed");
+        }
     }
 }
 

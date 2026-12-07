@@ -93,6 +93,8 @@ impl Outcome {
             | StoreError::SchemaNotOwned { .. }
             | StoreError::Config(_)
             | StoreError::InvalidPath(_)
+            | StoreError::UploadGivenUp(_)
+            | StoreError::InvalidInput(_)
             | StoreError::NoOrganization => Self::Failed,
             StoreError::TeamSelfJoining
             | StoreError::GuestCannotJoinTeam

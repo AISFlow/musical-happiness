@@ -18,6 +18,39 @@ pub(super) struct HeadUpdate<'a> {
     pub(super) blob_id: Option<&'a str>,
 }
 
+/// Locks every `blobs` row touched by a version write (old head, new version, and any
+/// versions `<= cutoff` about to be pruned) in one sorted `LockRank::Blob` `FOR UPDATE`
+/// pass before `INSERT`/`UPDATE` on `file_versions` or `files`, preventing PostgreSQL
+/// `FOR KEY SHARE` -> `FOR UPDATE` upgrade deadlocks on shared blobs.
+pub(super) async fn lock_version_blobs(
+    scope: &mut Scope<'_>,
+    file_id: &str,
+    old_blob: Option<&str>,
+    new_blob: Option<&str>,
+    cutoff: i64,
+) -> Result<Vec<(String, String, i64)>, StoreError> {
+    let mut sql = scope.sql("SELECT blob_id FROM file_versions WHERE file_id = ");
+    sql.bind(Id(file_id))
+        .push_bind(" AND version <= ", cutoff)
+        .push(" AND blob_id IS NOT NULL");
+    let pruned: Vec<String> = scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(|row| row.id(0))
+        .collect::<Result<_, _>>()?;
+    let mut lock_ids: Vec<&str> = pruned.iter().map(String::as_str).collect();
+    lock_ids.extend(old_blob);
+    lock_ids.extend(new_blob);
+    let locked = crate::blobs::lock_blobs_in_tx(scope, &lock_ids).await?;
+    if let Some(id) = new_blob
+        && !locked.iter().any(|(blob_id, _, _)| blob_id == id)
+    {
+        return Err(StoreError::not_found("blob"));
+    }
+    Ok(locked)
+}
+
 /// Deletes versions `<= cutoff` of `file_id`, dooming legacy objects and recording `-1`
 /// blob reference deltas into `blob_deltas`, returning the pruned byte total.
 pub(super) async fn prune_old_versions(
