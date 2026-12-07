@@ -205,10 +205,9 @@ describe('groups of a board view', () => {
 });
 
 describe('property behaviour', () => {
-  it('knows every kind a person can choose, and the ones that are not offered', () => {
-    // Formulas and rollups are computed by the server; their editor is not offered yet.
+  it('knows every kind a person can choose, and the one that is not offered', () => {
     expect(Object.keys(PROPERTY_BEHAVIORS).sort()).toEqual(
-      [...SELECTABLE_PROPERTY_TYPES, 'file', 'formula', 'rollup'].sort(),
+      [...SELECTABLE_PROPERTY_TYPES, 'file'].sort(),
     );
     // A kind this app does not know behaves as a file does, but names no file in a CSV file.
     const { exportValue: _unknown, ...unknown } = propertyBehavior('something-new');
@@ -231,9 +230,12 @@ describe('property behaviour', () => {
       'number',
       'rollup',
     ]);
+    // A formula and a rollup are computed by the server, and filter nothing yet.
     expect(where((name) => propertyBehavior(name).isReadOnly)).toEqual([
       'createdBy',
       'createdTime',
+      'formula',
+      'rollup',
       'updatedBy',
       'updatedTime',
     ]);
