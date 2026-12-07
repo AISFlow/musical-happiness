@@ -121,6 +121,7 @@ mod files;
 mod first_password;
 mod fsrs;
 mod geo_tiles;
+mod goals;
 mod guests;
 mod handle_limits;
 mod handles;

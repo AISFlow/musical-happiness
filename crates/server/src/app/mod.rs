@@ -56,6 +56,7 @@ mod file_versions;
 mod files;
 mod fsrs;
 mod geo;
+mod goals;
 mod housekeeping;
 mod import;
 mod invitations;

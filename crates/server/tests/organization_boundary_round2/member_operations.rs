@@ -69,6 +69,8 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    /// The founder's goal, its key result counting the board's cards, and its check-in.
+    goal: [String; 3],
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -127,6 +129,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteGoal"
+        | "deleteGoalKeyResult"
+        | "deleteGoalCheckin"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -186,6 +191,9 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{goalId}", &self.goal[0])
+            .replace("{keyResultId}", &self.goal[1])
+            .replace("{checkinId}", &self.goal[2])
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -268,6 +276,8 @@ impl Named {
             "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
             "reviewFsrsCard" => json!({ "rating": "good" }),
             "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
+            "createGoal" | "createGoalKeyResult" => json!({ "title": "Member's" }),
+            "createGoalCheckin" => json!({ "status": "at_risk", "progressNote": "Half" }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -452,6 +462,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
     let (upload, time_entry) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
+    let goal = goal_on_the_board(&founder, &at, &board).await;
     plain_member(server, &member_id, &workspace).await;
     Named {
         member,
@@ -489,7 +500,31 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         team,
         notification,
         time_entry,
+        goal,
     }
+}
+
+/// A goal of the founder's with a key result counting the cards of `board` done, and a
+/// check-in: the member works on them as on any goal of the workspace.
+async fn goal_on_the_board(founder: &Client, at: &str, board: &str) -> [String; 3] {
+    let goal = founder
+        .post(&format!("{at}/goals"), &json!({"title": "Launch"}))
+        .await;
+    let goal = text(&goal.value()["goal"], "id");
+    let kr = founder
+        .post(
+            &format!("{at}/goals/{goal}/key-results"),
+            &json!({"title": "Cards", "sourceKind": "board_cards_done", "sourceContainerId": board}),
+        )
+        .await;
+    let checkin = founder
+        .post(
+            &format!("{at}/goals/{goal}/checkins"),
+            &json!({"status": "on_track"}),
+        )
+        .await;
+    let checkin = text(&checkin.value()["checkin"], "id");
+    [goal, text(&kr.value(), "id"), checkin]
 }
 
 async fn member_card_activity(

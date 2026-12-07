@@ -48,6 +48,7 @@ mod file_versions;
 mod files;
 mod fsrs;
 pub(crate) mod geo_tiles;
+mod goals;
 mod graph;
 mod invitation_mail;
 mod invitations;
@@ -192,6 +193,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(goals::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())

@@ -3,6 +3,7 @@
 //! The handlers read their parameters themselves; these types only say, in a handler's
 //! `params(...)`, which ones it reads.
 
+use fvoci_model::goal::GoalStatus;
 use fvoci_model::{NotificationKind, TimeEntryKind};
 use utoipa::openapi::path::{Parameter, ParameterBuilder, ParameterIn};
 use utoipa::openapi::schema::{KnownFormat, ObjectBuilder, Schema, SchemaFormat, Type};
@@ -230,3 +231,12 @@ parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashca
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
 parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(GoalId: Path "goalId", String, True, "The identifier of a goal of the workspace.");
+parameter!(GoalKeyResultId: Path "keyResultId", String, True, "The identifier of a key result of the goal.");
+parameter!(GoalCheckinId: Path "checkinId", String, True, "The identifier of a check-in of the goal.");
+parameter!(GoalPeriod: Query "period", String, False, "Only the goals of this period label (`2026 Q4`).");
+parameter!(GoalStatusFilter: Query "status", GoalStatus, False, "Only the goals in this status.");
+parameter!(GoalIncludeArchived: Query "includeArchived", bool, False, "`true` lists the archived goals too, after the others; `false` or omitted leaves them out.");
+parameter!(GoalSearch: Query "q", String, False, "Words each of which the title, the description or the period label holds, in any case (at most 200 characters).");
+parameter!(GoalCheckinCursor: Query "cursor", String, False, "The `nextCursor` of the page before; omitted for the newest check-ins.");
+parameter!(GoalCheckinLimit: Query "limit", u32, False, "The most check-ins of the page (1-50, default 20).");

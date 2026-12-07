@@ -51,6 +51,7 @@ mod filename;
 mod files;
 pub mod fsrs;
 mod geo;
+pub mod goal;
 mod graph;
 mod handle;
 mod hidden;

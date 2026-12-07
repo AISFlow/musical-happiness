@@ -174,4 +174,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "exportTripGeoJson",
     "exportTripIcs",
     "getSharedTrip",
+    "listGoals",
+    "getGoal",
+    "listGoalCheckins",
 ];

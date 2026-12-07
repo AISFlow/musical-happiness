@@ -135,9 +135,11 @@ impl App {
                 is_personal,
             };
             let kinds = entered.app.allowed_kinds();
-            let part = entered
-                .app
-                .store()
+            let store = entered.app.store();
+            let (goals, more_goals) = store.due_goal_checkins(&ws.id, &meta, user_id, now).await?;
+            acc.due_goal_checkins.extend(goals);
+            acc.has_more_due_goal_checkins |= more_goals;
+            let part = store
                 .workspace_today(&ws.id, meta, user_id, &window, kinds)
                 .await?;
             extend_account_today(&mut acc, part);
@@ -198,6 +200,16 @@ fn finish_account_today(mut acc: AccountToday, today: String) -> AccountToday {
             a.free_cancel_until
                 .cmp(&b.free_cancel_until)
                 .then_with(|| a.booking_id.cmp(&b.booking_id))
+        },
+    );
+    // Never checked in first, then the longest ago.
+    sort_and_cap(
+        &mut acc.due_goal_checkins,
+        &mut acc.has_more_due_goal_checkins,
+        |a, b| {
+            a.last_checkin_at
+                .cmp(&b.last_checkin_at)
+                .then_with(|| a.goal_id.cmp(&b.goal_id))
         },
     );
     acc

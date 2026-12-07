@@ -703,7 +703,7 @@ impl Items<'_> {
             &self.comment.id
         };
         let number = self.card.number.expect("the card has a number").to_string();
-        template
+        let filled = template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", workspace)
             .replace("{containerId}", &pick(&self.board.id, UNKNOWN_ID))
@@ -712,7 +712,6 @@ impl Items<'_> {
             .replace("{formId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
-            .replace("{fsrsCardId}", UNKNOWN_ID)
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
@@ -734,17 +733,8 @@ impl Items<'_> {
             .replace("{unitId}", &pick(&self.unit.id, UNKNOWN_ID))
             .replace("{meetingId}", &pick(&self.unit.id, UNKNOWN_ID))
             .replace("{examId}", &pick(&self.unit.id, UNKNOWN_ID))
-            .replace("{reviewId}", UNKNOWN_ID)
-            .replace("{noteId}", UNKNOWN_ID)
             .replace("{tripId}", &pick(&self.board.id, UNKNOWN_ID))
-            .replace("{travelerId}", UNKNOWN_ID)
-            .replace("{stopId}", UNKNOWN_ID)
             .replace("{dayDate}", "2026-07-10")
-            .replace("{itemId}", UNKNOWN_ID)
-            .replace("{bookingId}", UNKNOWN_ID)
-            .replace("{expenseId}", UNKNOWN_ID)
-            .replace("{taskId}", UNKNOWN_ID)
-            .replace("{contactId}", UNKNOWN_ID)
             .replace("{monthDay}", "02-29")
             .replace("{fileId}", &pick(self.file, "missing-file"))
             .replace("{uploadId}", &pick(self.upload_id, "missing-upload"))
@@ -764,10 +754,10 @@ impl Items<'_> {
             .replace("{toVersion}", "1")
             // The card's number on its board; of nothing, one that no card has.
             .replace("{number}", &pick(&number, "999999"))
-            .replace("{leaseId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
-            .replace("{emoji}", THUMBS_UP)
+            .replace("{emoji}", THUMBS_UP);
+        extra::of_nothing(filled)
     }
 }
 

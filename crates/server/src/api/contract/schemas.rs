@@ -1,11 +1,14 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod goals;
 mod learning;
+mod today;
 mod words;
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
+    let modules = [words::WORDS, learning::LEARNING, today::TODAY, goals::GOALS];
+    SCHEMAS.iter().chain(modules.into_iter().flatten())
 }
 
 /// Which members of a schema are always there.
@@ -65,25 +68,8 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CardPreviewEntry", Members::All),
     ("RestoredCards", Members::All),
     ("CopiedContainerResult", Members::All),
-    ("AccountToday", Members::All),
-    ("WorkspaceToday", Members::All),
     ("WorkspaceEntry", Members::All),
     ("BoardSnapshot", Members::All),
-    ("TodayWorkspaceMeta", Members::All),
-    (
-        "TodayCardItem",
-        Members::AllBut(&["cardNumber", "dueAtMillis", "recurrence"]),
-    ),
-    ("TodayUnitEntry", Members::All),
-    ("TodayReviewEntry", Members::All),
-    ("TodayMeetingItem", Members::AllBut(&["endsAt"])),
-    (
-        "TodayTripStopSummary",
-        Members::AllBut(&["arriveTime", "departTime"]),
-    ),
-    ("TodayTripCheckinSummary", Members::All),
-    ("TodayTripItem", Members::All),
-    ("TodayTripCancelWarning", Members::All),
     (
         "ContainerMember",
         Members::AllBut(&["synthetic", "inheritedRole"]),

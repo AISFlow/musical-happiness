@@ -7589,6 +7589,158 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the goals of a workspace
+         * @description Returns the goals not archived (and with `includeArchived` the archived ones after
+         *     them), each with its key results, weighted progress, latest check-in and whether it
+         *     asks for this week's; the period labels in use; and how many goals are under way of
+         *     the 200 a workspace keeps. A key result read from a board or time the caller does not
+         *     read shows the value last synced, without the source (`sourceReadable: false`).
+         */
+        get: operations["listGoals"];
+        put?: never;
+        /**
+         * Make a goal
+         * @description Makes a goal of the workspace, owned by the caller unless `ownerUserId` names another
+         *     member who is no guest, aligned under `parentGoalId` if given (a goal at the top: two
+         *     levels at most). A workspace keeps 200 goals under way.
+         */
+        post: operations["createGoal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/goals/{goalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a goal
+         * @description Returns one goal as the list shows it, with the goals aligned under it and the
+         *     progress and light of its latest check-ins, oldest first, for a sparkline.
+         */
+        get: operations["getGoal"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a goal
+         * @description Removes the goal with its key results and check-ins; the goals aligned under it stay,
+         *     at the top. Its owner, its maker or an administrator of the workspace removes it.
+         */
+        delete: operations["deleteGoal"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a goal
+         * @description Changes what is sent; `null` clears a day or the parent. `archived: true` archives
+         *     the goal and `false` brings it back, if the workspace has room.
+         */
+        patch: operations["patchGoal"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/goals/{goalId}/checkins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the check-ins of a goal
+         * @description Returns a page of the goal's check-ins, newest first, and the cursor of the next.
+         */
+        get: operations["listGoalCheckins"];
+        put?: never;
+        /**
+         * Check in on a goal
+         * @description Posts the week's check-in: its light (`on_track`, `at_risk`, `off_track`,
+         *     `achieved`), which becomes the goal's status, and three lines. Its progress is the
+         *     goal's from its key results as the caller reads them, synced as they post; without
+         *     key results, `progressPercent` or the last check-in's.
+         */
+        post: operations["createGoalCheckin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/goals/{goalId}/checkins/{checkinId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a check-in
+         * @description Its author or an administrator of the workspace removes it; the goal keeps its status.
+         */
+        delete: operations["deleteGoalCheckin"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/goals/{goalId}/key-results": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a key result to a goal
+         * @description Adds a key result counted by hand (`manual`), or read live from a board's cards done
+         *     (`board_cards_done`) or their share done (`board_cards_percent`), or from the goal
+         *     owner's hours (`time_hours`). A board is one of the workspace that the caller reads.
+         *     A goal has 20 key results at most.
+         */
+        post: operations["createGoalKeyResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/goals/{goalId}/key-results/{keyResultId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a key result */
+        delete: operations["deleteGoalKeyResult"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a key result
+         * @description Changes what is sent; a board it comes to read is one the caller reads.
+         */
+        patch: operations["patchGoalKeyResult"];
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/graph": {
         parameters: {
             query?: never;
@@ -10054,8 +10206,15 @@ export interface components {
         AccountToday: {
             /** @description Incomplete assigned cards overdue, due today, or due soon across open workspaces. */
             cards: components["schemas"]["TodayCardItem"][];
+            /**
+             * @description The caller's goals under way that ask for this week's check-in, across open
+             *     workspaces (up to 100).
+             */
+            dueGoalCheckins: components["schemas"]["TodayGoalCheckin"][];
             /** @description Whether more than 100 due/overdue cards matched across open workspaces. */
             hasMoreCards: boolean;
+            /** @description Whether more than 100 goals asked for a check-in across open workspaces. */
+            hasMoreDueGoalCheckins: boolean;
             /** @description Whether more than 100 meetings matched across open workspaces. */
             hasMoreMeetings: boolean;
             /** @description Whether more than 100 reviews matched across open workspaces. */
@@ -11561,6 +11720,11 @@ export interface components {
             /** @description The current password. */
             oldPassword: string;
         };
+        /**
+         * @description The light a check-in gives its goal.
+         * @enum {string}
+         */
+        CheckinStatus: "on_track" | "at_risk" | "off_track" | "achieved";
         /** @description The part of the server configuration that the web client needs. */
         ClientConfig: {
             /**
@@ -12281,6 +12445,77 @@ export interface components {
             source?: components["schemas"]["FsrsSourceAnchor"] | null;
             /** @description Optional personal tags (at most 20 tags, each <= 64 characters). */
             tags?: string[];
+        };
+        /** @description A goal to make (`createGoal`). */
+        CreateGoal: {
+            /** @description What it is about (at most 4,000 characters). */
+            description?: string;
+            /** @description The day it is due (`YYYY-MM-DD`, not before `startDate`). */
+            dueDate?: string | null;
+            /**
+             * @description Who answers for it, a member of the workspace who is no guest; the caller if
+             *     left out.
+             */
+            ownerUserId?: string | null;
+            /** @description The goal of the workspace it is aligned under: one that is under no other. */
+            parentGoalId?: string | null;
+            /** @description The period it is of (`2026 Q4`; at most 40 characters). */
+            periodLabel?: string;
+            /** @description The first day it counts from (`YYYY-MM-DD`). */
+            startDate?: string | null;
+            status?: components["schemas"]["GoalStatus"] | null;
+            /** @description Its title (1..=200 characters, one line). */
+            title: string;
+        };
+        /** @description A weekly check-in to post (`createGoalCheckin`). */
+        CreateGoalCheckin: {
+            /** @description What is in the way (at most 2,000 characters). */
+            blockersNote?: string;
+            /** @description What next week is about (at most 2,000 characters). */
+            nextFocusNote?: string;
+            /** @description What moved this week (at most 2,000 characters). */
+            progressNote?: string;
+            /**
+             * Format: int32
+             * @description The progress to record for a goal without key results (`0..=100`); a goal with
+             *     them records theirs, and this is ignored.
+             */
+            progressPercent?: number | null;
+            /** @description The light it gives the goal, which becomes the goal's status. */
+            status: components["schemas"]["CheckinStatus"];
+        };
+        /** @description A key result to add to a goal (`createGoalKeyResult`). */
+        CreateKeyResult: {
+            /**
+             * Format: double
+             * @description Its value now, for a manual one; the start if left out.
+             */
+            currentValue?: number | null;
+            /**
+             * @description The board it reads: required for the board sources, optional for `time_hours`
+             *     (the whole workspace without one), refused for `manual`.
+             */
+            sourceContainerId?: string | null;
+            sourceKind?: components["schemas"]["KeyResultSource"] | null;
+            /**
+             * Format: double
+             * @description Where it starts; 0 if left out.
+             */
+            startValue?: number | null;
+            /**
+             * Format: double
+             * @description Where it is to get to (not the start); 100 if left out.
+             */
+            targetValue?: number | null;
+            /** @description Its title (1..=200 characters, one line). */
+            title: string;
+            /** @description The unit of its values (at most 24 characters). */
+            unit?: string;
+            /**
+             * Format: double
+             * @description Its weight in the goal's progress (`0 < weight <= 100`); 1 if left out.
+             */
+            weight?: number | null;
         };
         /** @description Request body for creating an immutable SHA-256 seal on a kept wiki revision. */
         CreateRevisionSealRequest: {
@@ -13368,6 +13603,153 @@ export interface components {
              */
             lng: number;
         };
+        /** @description A goal as it is stored. */
+        Goal: {
+            /**
+             * Format: int64
+             * @description When it was archived, in ms; `null` while it is not.
+             */
+            archivedAt: number | null;
+            /**
+             * Format: int64
+             * @description When it was made, in ms.
+             */
+            createdAt: number;
+            /** @description Who made it. */
+            createdBy: string;
+            /** @description What it is about. */
+            description: string;
+            /** @description The day it is due (`YYYY-MM-DD`). */
+            dueDate: string | null;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Who answers for it. */
+            ownerUserId: string;
+            /** @description The goal it is aligned under (a year's under which a quarter's sits). */
+            parentGoalId: string | null;
+            /** @description The period it is of, as its writers name it (`2026 Q4`, `2026-2학기`). */
+            periodLabel: string;
+            /**
+             * Format: int64
+             * @description Its place among the goals of the workspace, smallest first.
+             */
+            sortOrder: number;
+            /** @description The first day it counts from (`YYYY-MM-DD`). */
+            startDate: string | null;
+            /** @description Where it stands. */
+            status: components["schemas"]["GoalStatus"];
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it last changed, in ms.
+             */
+            updatedAt: number;
+            /** @description The workspace it is of. */
+            workspaceId: string;
+        };
+        /** @description A weekly check-in of a goal. */
+        GoalCheckin: {
+            /** @description Who posted it. */
+            authorId: string;
+            /** @description What is in the way (`막힌 점`). */
+            blockersNote: string;
+            /**
+             * Format: int64
+             * @description When it was posted, in ms.
+             */
+            createdAt: number;
+            /** @description The goal it is of. */
+            goalId: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description What next week is about (`다음 주 집중`). */
+            nextFocusNote: string;
+            /** @description What moved this week (`이번 주 진척`). */
+            progressNote: string;
+            /**
+             * Format: int32
+             * @description The goal's progress when it was posted, as its poster could read it, `0..=100`.
+             */
+            progressPercent: number;
+            /** @description The light it gave the goal. */
+            status: components["schemas"]["CheckinStatus"];
+        };
+        /** @description A page of a goal's check-ins, newest first. */
+        GoalCheckinPage: {
+            /** @description The check-ins of the page, newest first (`createdAt` then identifier, descending). */
+            checkins: components["schemas"]["GoalCheckin"][];
+            /** @description The cursor of the next page; `null` after the last. */
+            nextCursor: string | null;
+        };
+        /** @description One goal with the history of its progress, as `getGoal` answers. */
+        GoalDetail: {
+            /** @description The goals aligned under it, by `sortOrder` then creation. */
+            childGoalIds: string[];
+            /** @description Its latest check-ins' progress, oldest first (at most `GOAL_HISTORY_POINTS`). */
+            history: components["schemas"]["GoalProgressPoint"][];
+            /** @description The goal as the reader is shown it. */
+            view: components["schemas"]["GoalView"];
+        };
+        /** @description The goals of a workspace, as `listGoals` answers. */
+        GoalList: {
+            /**
+             * Format: int32
+             * @description The goals of the workspace that are not archived, against `GOALS_PER_WORKSPACE`.
+             */
+            activeCount: number;
+            /**
+             * Format: int32
+             * @description `GOALS_PER_WORKSPACE`.
+             */
+            activeLimit: number;
+            /** @description The goals asked for, by `sortOrder` then creation. */
+            goals: components["schemas"]["GoalView"][];
+            /** @description The period labels of the workspace's goals that are not archived, in order. */
+            periods: string[];
+        };
+        /** @description One point of a goal's progress over time: a check-in's. */
+        GoalProgressPoint: {
+            /**
+             * Format: int64
+             * @description When it was posted, in ms.
+             */
+            postedAt: number;
+            /**
+             * Format: int32
+             * @description The progress it recorded, `0..=100`.
+             */
+            progressPercent: number;
+            /** @description The light it gave. */
+            status: components["schemas"]["CheckinStatus"];
+        };
+        /**
+         * @description Where a goal stands: three lights for a goal under way, and two ends.
+         * @enum {string}
+         */
+        GoalStatus: "on_track" | "at_risk" | "off_track" | "achieved" | "dropped";
+        /**
+         * @description A goal with its key results, its progress and its latest check-in, as one reader is
+         *     shown it.
+         */
+        GoalView: {
+            /** @description The goal. */
+            goal: components["schemas"]["Goal"];
+            /** @description Its key results, in their order. */
+            keyResults: components["schemas"]["KeyResultView"][];
+            latestCheckin: components["schemas"]["GoalCheckin"] | null;
+            /**
+             * @description Whether it is under way, not archived, and has had no check-in in the last
+             *     seven days.
+             */
+            needsCheckin: boolean;
+            /**
+             * Format: int32
+             * @description The weighted progress of its key results, `0..=100`, from live values where this
+             *     reader reads the source; without key results, that of its latest check-in.
+             */
+            progressPercent: number;
+        };
         /**
          * @description The kind of a container a graph shows: a `ContainerKind` other than a diary or a
          *     trip, which no graph names, so that no node can say it is of one.
@@ -13749,6 +14131,80 @@ export interface components {
          * @enum {string}
          */
         KeptOutcome: "kept" | "unchanged" | "recent";
+        /**
+         * @description Where a key result's current value comes from.
+         * @enum {string}
+         */
+        KeyResultSource: "manual" | "board_cards_done" | "board_cards_percent" | "time_hours";
+        /** @description A key result as one reader is shown it. */
+        KeyResultView: {
+            /**
+             * Format: int64
+             * @description When it was made, in ms.
+             */
+            createdAt: number;
+            /**
+             * Format: double
+             * @description Its value: read live from its source when `live`, else the last set or synced.
+             */
+            currentValue: number;
+            /** @description The goal it measures. */
+            goalId: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Whether `currentValue` was read from the source for this answer. */
+            live: boolean;
+            /**
+             * Format: double
+             * @description How far it has come from its start to its target, `0..=100`.
+             */
+            progressPercent: number;
+            /**
+             * Format: int64
+             * @description Its place among the key results of its goal.
+             */
+            sortOrder: number;
+            /** @description The board it reads, for a reader who reads that board; else `null`. */
+            sourceContainerId: string | null;
+            /** @description Where its value comes from. */
+            sourceKind: components["schemas"]["KeyResultSource"];
+            /**
+             * @description Whether this reader may read the source: `false` hides a board that is private
+             *     to them, or gone, and another member's time; a manual key result is readable.
+             */
+            sourceReadable: boolean;
+            /** @description The title of that board, for a reader who reads it; else `null`. */
+            sourceTitle: string | null;
+            /**
+             * Format: double
+             * @description Where it started.
+             */
+            startValue: number;
+            /**
+             * Format: int64
+             * @description When the stored value was last read from the source, in ms.
+             */
+            syncedAt: number | null;
+            /**
+             * Format: double
+             * @description Where it is to get to.
+             */
+            targetValue: number;
+            /** @description Its title. */
+            title: string;
+            /** @description The unit of its values. */
+            unit: string;
+            /**
+             * Format: int64
+             * @description When it last changed, in ms.
+             */
+            updatedAt: number;
+            /**
+             * Format: double
+             * @description Its weight in the goal's progress.
+             */
+            weight: number;
+        };
         /** @description One incomplete unit scheduled for today or overdue across enrolled courses in a workspace. */
         LearningTodayItem: {
             /**
@@ -16001,6 +16457,66 @@ export interface components {
             /** @description Replacement tag list. */
             tags?: string[] | null;
         };
+        /** @description A change of a goal (`patchGoal`): what is sent replaces what it had. */
+        PatchGoal: {
+            /** @description `true` archives it, `false` brings it back (if the workspace has room). */
+            archived?: boolean | null;
+            /** @description A new description. */
+            description?: string | null;
+            /** @description A new due day; `null` clears it. */
+            dueDate?: string | null;
+            /** @description A new owner, a member of the workspace who is no guest. */
+            ownerUserId?: string | null;
+            /** @description A new goal to be aligned under; `null` makes it a goal of its own. */
+            parentGoalId?: string | null;
+            /** @description A new period label. */
+            periodLabel?: string | null;
+            /**
+             * Format: int64
+             * @description A new place among the goals.
+             */
+            sortOrder?: number | null;
+            /** @description A new first day; `null` clears it. */
+            startDate?: string | null;
+            status?: components["schemas"]["GoalStatus"] | null;
+            /** @description A new title. */
+            title?: string | null;
+        };
+        /** @description A change of a key result (`patchGoalKeyResult`): what is sent replaces what it had. */
+        PatchKeyResult: {
+            /**
+             * Format: double
+             * @description A new value, for a manual key result.
+             */
+            currentValue?: number | null;
+            /**
+             * Format: int64
+             * @description A new place among the key results of the goal.
+             */
+            sortOrder?: number | null;
+            /** @description A new board to read; `null` reads none. */
+            sourceContainerId?: string | null;
+            sourceKind?: components["schemas"]["KeyResultSource"] | null;
+            /**
+             * Format: double
+             * @description A new start.
+             */
+            startValue?: number | null;
+            /**
+             * Format: double
+             * @description A new target.
+             */
+            targetValue?: number | null;
+            /** @description A new title. */
+            title?: string | null;
+            /** @description A new unit. */
+            unit?: string | null;
+            /**
+             * Format: double
+             * @description A new weight.
+             */
+            weight?: number | null;
+        };
         /**
          * @description Request body for updating a personal note on a course unit.
          *
@@ -16236,6 +16752,16 @@ export interface components {
             orgId: string;
             /** @description Role in the workspace. */
             role: components["schemas"]["WorkspaceRole"];
+        };
+        /** @description What posting a check-in made: the check-in and the goal after it. */
+        PostedGoalCheckin: {
+            /** @description The check-in. */
+            checkin: components["schemas"]["GoalCheckin"];
+            /**
+             * @description The goal, with its new status and its key results synced where the poster reads
+             *     their source.
+             */
+            goal: components["schemas"]["GoalView"];
         };
         /**
          * @description Channel through which a personal data destruction event occurred.
@@ -17513,6 +18039,24 @@ export interface components {
              */
             updatedAt: number;
             /** @description Workspace metadata for cross-workspace navigation. */
+            workspace: components["schemas"]["TodayWorkspaceMeta"];
+        };
+        /** @description An active goal of the caller's that asks for this week's check-in, on Today. */
+        TodayGoalCheckin: {
+            /** @description The goal's identifier. */
+            goalId: string;
+            /**
+             * Format: int64
+             * @description When it was last checked in, in ms; `null` if never.
+             */
+            lastCheckinAt: number | null;
+            /** @description Its period label. */
+            periodLabel: string;
+            /** @description Where it stands. */
+            status: components["schemas"]["GoalStatus"];
+            /** @description Its title. */
+            title: string;
+            /** @description The workspace it is of. */
             workspace: components["schemas"]["TodayWorkspaceMeta"];
         };
         /** @description An upcoming study meeting in an enrolled course. */
@@ -32059,6 +32603,410 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listGoals: {
+        parameters: {
+            query?: {
+                /** @description Only the goals of this period label (`2026 Q4`). */
+                period?: string;
+                /** @description Only the goals in this status. */
+                status?: "on_track" | "at_risk" | "off_track" | "achieved" | "dropped";
+                /** @description `true` lists the archived goals too, after the others; `false` or omitted leaves them out. */
+                includeArchived?: boolean;
+                /** @description Words each of which the title, the description or the period label holds, in any case (at most 200 characters). */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goals of the workspace. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalList"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGoal"];
+            };
+        };
+        responses: {
+            /** @description The goal made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalDetail"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The goal is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchGoal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchGoal"];
+            };
+        };
+        responses: {
+            /** @description The goal as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listGoalCheckins: {
+        parameters: {
+            query?: {
+                /** @description The `nextCursor` of the page before; omitted for the newest check-ins. */
+                cursor?: string;
+                /** @description The most check-ins of the page (1-50, default 20). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of check-ins. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoalCheckinPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createGoalCheckin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGoalCheckin"];
+            };
+        };
+        responses: {
+            /** @description The check-in and the goal after it. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PostedGoalCheckin"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteGoalCheckin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+                /** @description The identifier of a check-in of the goal. */
+                checkinId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The check-in is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createGoalKeyResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKeyResult"];
+            };
+        };
+        responses: {
+            /** @description The key result added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyResultView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteGoalKeyResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+                /** @description The identifier of a key result of the goal. */
+                keyResultId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The key result is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchGoalKeyResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a goal of the workspace. */
+                goalId: string;
+                /** @description The identifier of a key result of the goal. */
+                keyResultId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchKeyResult"];
+            };
+        };
+        responses: {
+            /** @description The key result as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyResultView"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {

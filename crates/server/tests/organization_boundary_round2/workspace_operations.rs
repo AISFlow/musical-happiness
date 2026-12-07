@@ -6,6 +6,8 @@ mod actions;
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
 mod fsrs;
+#[path = "workspace_operations/goals.rs"]
+mod goals;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
 #[path = "workspace_operations/mail_events.rs"]
@@ -323,6 +325,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
+    goals::exercise(&mut first).await;
     seals::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -337,6 +340,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
+    goals::exercise(&mut second).await;
     seals::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
