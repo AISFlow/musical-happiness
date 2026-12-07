@@ -77,6 +77,7 @@ describe('the workspaces as the server lists them', () => {
         role: 'member',
         ssoRequired: true,
         passwordRequired: false,
+        trashRetentionDays: 30,
       },
       {
         id: 'b',
@@ -86,6 +87,7 @@ describe('the workspaces as the server lists them', () => {
         role: 'admin',
         ssoRequired: false,
         passwordRequired: false,
+        trashRetentionDays: null,
       },
       {
         id: 'c',
@@ -95,12 +97,18 @@ describe('the workspaces as the server lists them', () => {
         role: 'admin',
         ssoRequired: false,
         passwordRequired: false,
+        trashRetentionDays: 7,
       },
     ]);
     expect(workspaces).toEqual([
-      { ...shared('a', 'A', 'member', ORG), ssoRequired: true },
-      { ...shared('b', 'B', 'admin', 'another'), ssoRequired: false },
-      { ...shared('c', '', 'admin', 'own'), kind: 'personal', ssoRequired: false },
+      { ...shared('a', 'A', 'member', ORG), ssoRequired: true, trashRetentionDays: 30 },
+      { ...shared('b', 'B', 'admin', 'another'), ssoRequired: false, trashRetentionDays: null },
+      {
+        ...shared('c', '', 'admin', 'own'),
+        kind: 'personal',
+        ssoRequired: false,
+        trashRetentionDays: 7,
+      },
     ]);
   });
 });

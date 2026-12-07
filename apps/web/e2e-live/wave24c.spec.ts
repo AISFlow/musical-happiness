@@ -186,7 +186,14 @@ test('Wave 24C: usage, EDU self-service, form badge, audit export, and operator 
     expect('tier' in publicJson).toBe(false);
 
     // Toggle hideFormBadge ON in OrgPolicy -> badge disappears on `/forms/{token}`.
-    await page.getByTestId('org-hide-form-badge').click();
+    const [hideBadgeResp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.url().endsWith(`/api/v1/org/${org.id}`) && resp.request().method() === 'PATCH',
+      ),
+      page.getByTestId('org-hide-form-badge').click(),
+    ]);
+    expect(hideBadgeResp.ok()).toBe(true);
     await expect(page.getByTestId('org-hide-form-badge')).toHaveAttribute('aria-checked', 'true');
     await formPage.reload();
     await expect(formPage.getByRole('heading', { name: 'Badge Check Form' })).toBeVisible();

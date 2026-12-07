@@ -449,6 +449,7 @@
       m.shell_delete_diary_info_one,
       m.shell_delete_diary_info,
       { title },
+      m.shell_delete_diary_info_indefinite,
     )}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive

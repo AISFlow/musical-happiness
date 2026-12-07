@@ -114,6 +114,7 @@ impl Store {
         let result = self
             .transaction(async |scope| {
                 org_admin::held_by_admin(scope, actor_id).await?;
+                crate::entitlements::require_sso_entitlement(scope).await?;
                 let mut count_sql =
                     scope.sql("SELECT COUNT(*) FROM org_verified_domains WHERE org_id = ");
                 count_sql.bind(scope.org()?);
@@ -177,6 +178,7 @@ impl Store {
         let result = self
             .transaction(async |scope| {
                 org_admin::held_by_admin(scope, actor_id).await?;
+                crate::entitlements::require_sso_entitlement(scope).await?;
                 let now = scope.now_millis();
                 let mut sql = scope.sql(
                     "UPDATE org_verified_domains \

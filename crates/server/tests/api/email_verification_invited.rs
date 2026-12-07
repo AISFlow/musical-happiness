@@ -530,14 +530,14 @@ async fn a_confirmed_guest_is_told_whether_a_board_or_a_wiki_let_them_in() {
 #[tokio::test]
 async fn a_full_organization_refuses_a_newcomer_before_the_mail_that_confirms_them() {
     let scene = Scene::start_from(Setup::native().configure(crate::plans::on), None).await;
-    // Ada alone fills it.
+    // Issue the link while room exists, then lower max_members so Ada alone fills it.
+    let link = scene.link(Role::Member).await;
     let full = "UPDATE org_entitlements SET max_members = 1";
     let store = scene.th.app.store().system();
     store
         .execute_unchecked(full)
         .await
         .expect("the plan is set");
-    let link = scene.link(Role::Member).await;
 
     let answer = scene
         .accept(

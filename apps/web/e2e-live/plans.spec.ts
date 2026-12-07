@@ -35,12 +35,28 @@ test('the operator sets the plan and the administrators read it', async ({ page,
     await expect(plan).toContainText(org.name);
 
     await plan.getByTestId('operator-plan-alpha').click();
-    await expect(plan.getByTestId('operator-plan-tier')).toBeDisabled();
+    await expect(plan.getByTestId('operator-plan-tier')).toHaveValue('team');
+    await expect(
+      plan.locator('[data-testid="operator-plan-tier"] option[value="free"]'),
+    ).toBeDisabled();
     await plan.getByTestId('operator-plan-reason').fill('Alpha early adopter');
     await plan.getByTestId('operator-plan-save').click();
     await expect(plan.getByTestId('operator-plan-saved')).toBeVisible();
     await expect(plan.getByTestId('operator-plan-tier-shown')).toHaveText('Team');
     await expect(plan.getByTestId('operator-plan-last-set')).toContainText('Alpha early adopter');
+
+    // Switch to per_seat (3 seats) and verify Auto-Snap at break-even (5 seats) before saving per_seat(3).
+    await plan.getByTestId('operator-plan-billing-mode').selectOption('per_seat');
+    await plan.getByTestId('operator-plan-licensed-seats').fill('5');
+    await expect(plan.getByTestId('operator-plan-billing-mode')).toHaveValue('flat');
+    await expect(plan.getByTestId('operator-plan-auto-snap')).toBeVisible();
+
+    await plan.getByTestId('operator-plan-billing-mode').selectOption('per_seat');
+    await plan.getByTestId('operator-plan-licensed-seats').fill('3');
+    await plan.getByTestId('operator-plan-reason').fill('Per-seat pilot');
+    await plan.getByTestId('operator-plan-save').click();
+    await expect(plan.getByTestId('operator-plan-saved')).toBeVisible();
+    await expect(plan.getByTestId('operator-plan-billing-shown')).toContainText('3 seats');
 
     const audit = (await (
       await page.request.get('/api/v1/operator/registers/audit')
@@ -55,12 +71,18 @@ test('the operator sets the plan and the administrators read it', async ({ page,
     await page.goto(`/org/${org.id}`);
     const usage = page.getByTestId('org-usage');
     await expect(usage.getByTestId('org-usage-tier')).toHaveText('Plan: Team');
+    await expect(usage.getByTestId('org-usage-billing')).toContainText('3 seats');
     await expect(usage.getByTestId('org-usage-not-enforced')).toBeVisible();
     await expect(usage.getByTestId('org-usage-resets')).toContainText('start anew');
+    await expect(usage.getByTestId('org-plan-calculator')).toBeVisible();
+    await expect(usage.getByTestId('org-usage-tiers')).toContainText('Education Pro');
+    await expect(usage.getByTestId('org-usage-tiers')).toContainText('Team Pro');
   } finally {
     // Back to FREE whatever came of it; checked after, so as not to hide what failed.
     const free: Schemas['EntitlementGrantRequest'] = {
       tier: 'free',
+      billingMode: 'flat',
+      licensedSeats: null,
       alphaEarlyAdopter: false,
       reason: 'the end of the test of the plans',
     };

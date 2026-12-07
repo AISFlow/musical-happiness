@@ -3,14 +3,12 @@
 //! member who asks to leave it, and for a sign-in through its provider.
 
 use std::collections::HashSet;
-
-use fvoci_model::{
-    Container, ContainerKind, ContainerKinds, OrgKind, OrgRole, Session, UserWorkspace, Workspace,
-    WorkspaceRole,
-};
 use std::time::Instant;
 
-use fvoci_model::PublicContainers;
+use fvoci_model::{
+    Container, ContainerKind, ContainerKinds, EntitlementMode, OrgKind, OrgRole, PublicContainers,
+    Session, UserWorkspace, Workspace, WorkspaceRole,
+};
 use fvoci_store::{Making, SessionTaken, Tenant, WorkspaceAccess};
 
 use super::api_tokens::SSO_TOKEN_MAX_DAYS;
@@ -235,24 +233,17 @@ impl App {
         &self,
         asker: Asker<'_>,
     ) -> Result<Vec<UserWorkspace>, AppError> {
-        let workspaces = self
-            .store()
-            .workspaces_of_user(asker.user_id, asker.making)
-            .await?;
+        let workspaces = self.apply_workspace_retention(
+            self.store()
+                .workspaces_of_user(asker.user_id, asker.making)
+                .await?,
+        );
         let mut let_in = Vec::with_capacity(workspaces.len());
         for workspace in workspaces {
             match self.admit_to_workspace(asker, &workspace.id).await {
                 Ok(Some(_)) => let_in.push(workspace),
                 Ok(None) => {}
-                Err(error)
-                    if matches!(
-                        error.reason(),
-                        Some(
-                            Reason::SsoRequired
-                                | Reason::PasswordSignInRequired
-                                | Reason::ApiTokensDisallowed
-                        )
-                    ) => {}
+                Err(e) if is_session_refusal(&e) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -344,7 +335,6 @@ impl App {
         workspace_id: &str,
     ) -> Result<Option<Entered>, AppError> {
         match self.enter_workspace_as(asker, workspace_id).await {
-            Ok(entered) => Ok(entered),
             Err(error)
                 if matches!(
                     error.reason(),
@@ -353,7 +343,7 @@ impl App {
             {
                 Ok(None)
             }
-            Err(error) => Err(error),
+            other => other,
         }
     }
 
@@ -435,12 +425,7 @@ impl App {
             };
             for workspace in workspaces {
                 match app.in_organization(&workspace.org_id) {
-                    Ok(scoped) => {
-                        scoped
-                            .ws()
-                            .broadcast_person_change(&workspace.id, &user_id)
-                            .await;
-                    }
+                    Ok(s) => s.ws().broadcast_person_change(&workspace.id, &user_id).await,
                     Err(error) => tracing::error!(
                         %error,
                         user_id = %user_id,
@@ -474,8 +459,10 @@ impl App {
         org_id: &str,
         container_id: Option<&str>,
     ) -> Result<Option<ContainerKind>, AppError> {
-        let within = self.in_organization(org_id)?;
-        Ok(within.kind_of_admitted(container_id).await)
+        Ok(self
+            .in_organization(org_id)?
+            .kind_of_admitted(container_id)
+            .await)
     }
 
     /// [`App::welcome_member`] behind the wall of `org_id`, the organization the store
@@ -488,9 +475,7 @@ impl App {
         device: &Device,
     ) {
         match self.in_organization(org_id) {
-            Ok(within) => {
-                within.welcome_member(user_id, workspace_id, device).await;
-            }
+            Ok(within) => within.welcome_member(user_id, workspace_id, device).await,
             Err(error) => {
                 tracing::warn!(user_id, %error, "a new member was not given their welcome board");
             }
@@ -508,20 +493,29 @@ impl App {
         device: &Device,
     ) {
         match self.in_organization(org_id) {
-            Ok(within) => {
-                within
-                    .welcome_workspace(org_id, user_id, workspace_id, org_kind, device)
+            Ok(w) => {
+                w.welcome_workspace(org_id, user_id, workspace_id, org_kind, device)
                     .await;
             }
-            Err(error) => {
-                tracing::warn!(
-                    user_id,
-                    workspace_id,
-                    %error,
-                    "a workspace was not given its welcome board"
-                );
-            }
+            Err(error) => tracing::warn!(
+                user_id,
+                workspace_id,
+                %error,
+                "a workspace was not given its welcome board"
+            ),
         }
+    }
+
+    /// Resolved trash retention days for `org_id` (server default when plans are off).
+    pub(super) async fn trash_retention_in(&self, org_id: &str) -> Result<Option<u32>, AppError> {
+        if self.store().entitlement_mode() == EntitlementMode::Off {
+            return Ok(Some(self.config().trash_retention_days));
+        }
+        Ok(self
+            .in_organization(org_id)?
+            .entitlements()
+            .await?
+            .trash_retention_days)
     }
 
     /// Whether the user works in the workspace: a member of the workspace who is no guest.
@@ -545,10 +539,8 @@ impl App {
         Ok(self.actor(user_id, workspace_id).await?.works_there())
     }
 
-    /// The workspaces the session's user is a member of, in every organization: by
-    /// organization, the oldest first, and in each the oldest workspace first. One the
-    /// session does not open says so (`UserWorkspace::sso_required`) and is listed all
-    /// the same: the user is told where to sign in through a provider.
+    /// The workspaces the session's user is a member of, in every organization: oldest
+    /// first. Closed workspaces list `sso_required` or `password_required`.
     ///
     /// # Errors
     ///
@@ -557,10 +549,11 @@ impl App {
         &self,
         session: &Session,
     ) -> Result<Vec<UserWorkspace>, AppError> {
-        Ok(self
+        let workspaces = self
             .store()
             .workspaces_of_user(&session.user_id, session.into())
-            .await?)
+            .await?;
+        Ok(self.apply_workspace_retention(workspaces))
     }
 
     /// The boards of a workspace as the user lists them, of the kinds the handle reaches
@@ -595,11 +588,11 @@ impl App {
             .await?;
         Ok(every
             .into_iter()
-            .map(|container| {
-                if read.contains(&container.id) {
-                    container
+            .map(|c| {
+                if read.contains(&c.id) {
+                    c
                 } else {
-                    as_managed(container)
+                    as_managed(c)
                 }
             })
             .collect())
@@ -676,6 +669,14 @@ impl App {
     }
 }
 
+/// Whether `error` is a per-workspace session/token admission refusal.
+fn is_session_refusal(error: &AppError) -> bool {
+    matches!(
+        error.reason(),
+        Some(Reason::SsoRequired | Reason::PasswordSignInRequired | Reason::ApiTokensDisallowed)
+    )
+}
+
 /// Whether one of `role` in a workspace reads its open containers besides those they
 /// are on: who works there does, a guest does not.
 pub(super) const fn public_containers_of(role: WorkspaceRole) -> PublicContainers {
@@ -697,11 +698,9 @@ mod tests {
     fn an_agent_reaches_every_kind_of_container_but_a_diary() {
         assert!(AGENT_KINDS.intersection(ContainerKinds::DIARIES).is_empty());
         assert!(AGENT_KINDS.intersection(ContainerKinds::TRIPS).is_empty());
-        assert_eq!(
-            AGENT_KINDS
-                .union(ContainerKinds::DIARIES)
-                .union(ContainerKinds::TRIPS),
-            ContainerKinds::EVERY
-        );
+        let all = AGENT_KINDS
+            .union(ContainerKinds::DIARIES)
+            .union(ContainerKinds::TRIPS);
+        assert_eq!(all, ContainerKinds::EVERY);
     }
 }

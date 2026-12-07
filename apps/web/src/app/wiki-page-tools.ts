@@ -10,6 +10,7 @@ import {
   registerContainerBarTools,
   wikiBarTools,
 } from '$lib/features/shell/container-bar-tools.svelte.ts';
+import { forTrashDays } from '$lib/logic/trash-days.ts';
 import { whileHere } from '$lib/state/here.ts';
 import type { WikiStore } from '$lib/state/wiki.svelte.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -63,4 +64,39 @@ export async function deleteWiki(
   if (router.route.kind !== 'wiki' || router.route.wikiId !== store.wikiId) return;
   const next = workspace.sidebar.flatMap((entry) => entry.containers)[0];
   if (next) router.openContainer(next);
+}
+
+/** Confirmation text when deleting a wiki page (and any sub-pages below it). */
+export function wikiDeletePageCopy(days: number | null, title: string, below: number): string {
+  return below > 0
+    ? forTrashDays(
+        days,
+        m.wiki_delete_page_below_one,
+        m.wiki_delete_page_below,
+        { title, count: below },
+        m.wiki_delete_page_below_indefinite,
+      )
+    : forTrashDays(
+        days,
+        m.wiki_delete_page_alone_one,
+        m.wiki_delete_page_alone,
+        { title },
+        m.wiki_delete_page_alone_indefinite,
+      );
+}
+
+/** Confirmation text when deleting the wiki itself. */
+export function wikiDeleteCopy(days: number | null, title: string): string {
+  return forTrashDays(
+    days,
+    m.shell_delete_wiki_info_one,
+    m.shell_delete_wiki_info,
+    { title },
+    m.shell_delete_wiki_info_indefinite,
+  );
+}
+
+/** Retention description shown in the wiki page trash dialog. */
+export function wikiTrashCopy(days: number | null): string {
+  return days === null ? m.wiki_trash_retention_indefinite() : m.wiki_trash_retention({ days });
 }

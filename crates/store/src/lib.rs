@@ -200,7 +200,7 @@ pub use email_change::{
     EMAIL_CHANGE_LIFETIME_MILLIS, EMAIL_CHANGE_LINK_LIFETIME_MILLIS, EmailChanged,
 };
 pub use email_revert::{EMAIL_REVERT_LIFETIME_MILLIS, EmailRevert, EmailReverted};
-pub use entitlements::{CountedUsage, OrgPlan, OverPlan, PlanGrant};
+pub use entitlements::{CountedUsage, OrgPlan, OverPlan, PlanGrant, PlanGrantOutcome, TierRow};
 pub use error::{StoreError, Taken};
 pub use favorites::{FavoriteAdded, StoredFavorite};
 pub use file_refs::NewBodyFiles;

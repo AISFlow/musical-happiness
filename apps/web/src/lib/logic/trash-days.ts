@@ -15,14 +15,16 @@ export function trashDaysLeft(deletedAt: number, retentionDays: number, now: num
 
 /**
  * A message that says how many days a trash keeps what goes into it, in the
- * form for that many: `one` for a single day ("1 day", where English counts),
- * `other` with `days` for the rest.
+ * form for that many: `indefinite` when retention is `null`, `one` for a single
+ * day ("1 day", where English counts), `other` with `days` for the rest.
  */
 export function forTrashDays<Inputs extends object>(
-  days: number,
+  days: number | null,
   one: (inputs: Inputs) => string,
   other: (inputs: Inputs & { days: number }) => string,
   inputs: Inputs,
+  indefinite: (inputs: Inputs) => string,
 ): string {
+  if (days === null) return indefinite(inputs);
   return days === 1 ? one(inputs) : other({ ...inputs, days });
 }

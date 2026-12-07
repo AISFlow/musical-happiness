@@ -53,7 +53,6 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
-  import { forTrashDays } from '$lib/logic/trash-days.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
@@ -72,7 +71,13 @@
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
-  import { deleteWiki, offerWikiTools } from './wiki-page-tools.ts';
+  import {
+    deleteWiki,
+    offerWikiTools,
+    wikiDeleteCopy,
+    wikiDeletePageCopy,
+    wikiTrashCopy,
+  } from './wiki-page-tools.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
 
@@ -413,22 +418,11 @@
     />
   {/if}
   {@const title = deleting?.title || m.wiki_page_untitled()}
+  {@const days = workspace.trashRetentionDays}
   <ConfirmDialog
     bind:open={deleteOpen}
     title={m.wiki_delete_page_title()}
-    description={below > 0
-      ? forTrashDays(
-          workspace.trashRetentionDays,
-          m.wiki_delete_page_below_one,
-          m.wiki_delete_page_below,
-          { title, count: below },
-        )
-      : forTrashDays(
-          workspace.trashRetentionDays,
-          m.wiki_delete_page_alone_one,
-          m.wiki_delete_page_alone,
-          { title },
-        )}
+    description={wikiDeletePageCopy(days, title, below)}
     confirmLabel={m.shared_delete()}
     destructive
     onConfirm={() => {
@@ -448,7 +442,7 @@
           {trash}
           {workspace}
           title={m.wiki_trash()}
-          description={m.wiki_trash_retention({ days: workspace.trashRetentionDays })}
+          description={wikiTrashCopy(days)}
           untitled={m.wiki_page_untitled()}
           testId="page-trash"
         />
@@ -480,12 +474,7 @@
   <ConfirmDialog
     bind:open={deleteWikiOpen}
     title={m.shell_delete_wiki_title()}
-    description={forTrashDays(
-      workspace.trashRetentionDays,
-      m.shell_delete_wiki_info_one,
-      m.shell_delete_wiki_info,
-      { title: store.wiki?.title || m.wiki_untitled() },
-    )}
+    description={wikiDeleteCopy(days, store.wiki?.title || m.wiki_untitled())}
     confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
     destructive
     onConfirm={() => void deleteWiki(workspace, router, store)}

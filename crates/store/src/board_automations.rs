@@ -108,6 +108,7 @@ impl Store {
     ) -> Result<Automation, StoreError> {
         self.transaction(async |scope| {
             let board = hold_board(scope, board_id).await?;
+            crate::entitlements::require_board_automations(scope).await?;
             settings.check(&board)?;
             let mut sql = scope.sql("SELECT count(*) FROM board_automations WHERE container_id = ");
             sql.bind(Id(board_id));
@@ -162,6 +163,9 @@ impl Store {
             } else {
                 let missing_valid_zone = stored.unknown_time_zone && patch.time_zone.is_none();
                 let settings = stored.rule.settings.patched(patch);
+                if settings.enabled {
+                    crate::entitlements::require_board_automations(scope).await?;
+                }
                 let mut refused = match settings.check(&board) {
                     Ok(()) => Refusals::new(),
                     Err(refused) => refused,

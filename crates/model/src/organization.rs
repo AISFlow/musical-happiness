@@ -126,6 +126,12 @@ pub struct UserWorkspace {
     /// with it (`login`). Always false for a workspace of an organization that people
     /// work in.
     pub password_required: bool,
+    /// Days deleted items in this workspace's organization stay in the trash before
+    /// permanent deletion, or `None` when retention is indefinite (never purged).
+    /// Reflects the server's `trash_retention_days` when entitlements are off, and
+    /// the organization's resolved plan retention when entitlements are on.
+    #[serde(default)]
+    pub trash_retention_days: Option<u32>,
 }
 
 /// A member of a workspace, as its administrators list them.

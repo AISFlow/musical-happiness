@@ -6,16 +6,19 @@ use fvoci_model::FileRecord;
 use super::from_json;
 use super::stored::StoredFiles;
 use super::told::{self, Gone};
+use crate::Store;
 use crate::block_derived;
-use crate::db::{Id, Scope, Sql, SqlFragment, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Sql, SqlFragment};
+use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
 use crate::loose_objects;
+use crate::org_admin;
 
 /// Which boards of the trash [`remove_containers`] removes for good.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Trashed<'a> {
-    /// Those deleted before the time, in milliseconds since the Unix epoch.
-    Before(i64),
+    /// Those past the retention cutoff (fixed or per-organization plan).
+    Due(TrashCutoff),
     /// Those of the workspace, which goes for good.
     OfWorkspace(&'a str),
 }
@@ -32,9 +35,17 @@ pub(crate) async fn remove_containers(
     let org = loose_objects::org_column(scope);
     let mut sql = scope.sql("DELETE FROM deleted_containers WHERE ");
     match which {
-        Trashed::Before(deleted_before) => sql.push_bind("deleted_at < ", Time(deleted_before)),
-        Trashed::OfWorkspace(workspace_id) => sql.push_bind("workspace_id = ", Id(workspace_id)),
-    };
+        Trashed::Due(cutoff) => {
+            cutoff.push_expired(
+                &mut sql,
+                "deleted_containers.org_id",
+                "deleted_containers.deleted_at",
+            );
+        }
+        Trashed::OfWorkspace(workspace_id) => {
+            sql.push_bind("workspace_id = ", Id(workspace_id));
+        }
+    }
     sql.push(" RETURNING id, files");
     if let Some(column) = org {
         sql.push([", ", column]);
@@ -105,4 +116,82 @@ pub struct Purged {
     pub records: u64,
     /// The file records of the boards that went. Their objects are doomed.
     pub files: Vec<FileRecord>,
+}
+
+impl Store {
+    /// Removes for good trashed boards and blocks whose retention has elapsed at `now`
+    /// (milliseconds since the Unix epoch). Uses `default_retention_millis` when
+    /// entitlements are off, and each organization's resolved `trash_retention_days`
+    /// when entitlements are on (`NULL` = indefinite, never purged).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is removed then.
+    pub async fn purge_trash_due(
+        &self,
+        now: i64,
+        default_retention_millis: i64,
+    ) -> Result<Purged, StoreError> {
+        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
+        self.purge_trash_with(cutoff).await
+    }
+
+    /// Removes for good one trashed workspace of the handle's organization if its
+    /// retention has elapsed at `now` (using `default_retention_millis` when plans are
+    /// off, or the organization's resolved `trash_retention_days` when plans are on).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is removed then.
+    pub async fn purge_workspace_due(
+        &self,
+        workspace_id: &str,
+        now: i64,
+        default_retention_millis: i64,
+    ) -> Result<Purged, StoreError> {
+        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
+        self.purge_workspace_with(workspace_id, cutoff).await
+    }
+
+    pub(crate) async fn purge_workspace_with(
+        &self,
+        workspace_id: &str,
+        cutoff: TrashCutoff,
+    ) -> Result<Purged, StoreError> {
+        self.transaction(async |scope| {
+            // The organization's first, as deleting a board takes it before the board's:
+            // with a joining of the workspace that ends meanwhile (`joinings`). Its row
+            // alone: an organization no longer in use still has its trash emptied.
+            let held_org = org_admin::hold_organization_row(scope).await?;
+            // Held against a restoration under way, which then finds nothing to restore.
+            let mut sql = scope.sql("SELECT id FROM workspaces WHERE id = ");
+            sql.bind(Id(workspace_id))
+                .push_bind(" AND org_id = ", scope.org()?)
+                .push(" AND deleted_at IS NOT NULL AND ");
+            cutoff.push_expired(&mut sql, "workspaces.org_id", "workspaces.deleted_at");
+            sql.push_lock(scope.row_lock(LockRank::Workspace, workspace_id, RowLock::Update));
+            if !scope.exists(sql).await? {
+                return Ok(Purged::default());
+            }
+            org_admin::remove_workspace(scope, held_org, workspace_id).await
+        })
+        .await
+    }
+
+    pub(super) async fn purge_trash_with(&self, cutoff: TrashCutoff) -> Result<Purged, StoreError> {
+        self.transaction(async |scope| {
+            let mut purged = remove_containers(scope, Trashed::Due(cutoff)).await?;
+            let mut sql = scope.sql("DELETE FROM deleted_blocks WHERE ");
+            cutoff.push_expired(
+                &mut sql,
+                "deleted_blocks.org_id",
+                "deleted_blocks.deleted_at",
+            );
+            sql.push(" RETURNING id");
+            purged.records += remove_blocks(scope, sql).await?;
+            purged.records += remove_what_they_left(scope).await?;
+            Ok(purged)
+        })
+        .await
+    }
 }
