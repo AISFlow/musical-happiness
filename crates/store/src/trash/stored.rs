@@ -65,6 +65,8 @@ struct StoredFile {
     search_text_extracted: bool,
     #[serde(default)]
     search_text_truncated: bool,
+    #[serde(default)]
+    blob_id: Option<String>,
 }
 
 const fn first_version() -> i64 {
@@ -91,6 +93,7 @@ impl From<Vec<FileRecord>> for StoredFiles {
                     search_text: file.search_text,
                     search_text_extracted: file.search_text_extracted,
                     search_text_truncated: file.search_text_truncated,
+                    blob_id: file.blob_id,
                 })
                 .collect(),
         )
@@ -117,6 +120,7 @@ impl From<StoredFiles> for Vec<FileRecord> {
                 search_text: file.search_text,
                 search_text_extracted: file.search_text_extracted,
                 search_text_truncated: file.search_text_truncated,
+                blob_id: file.blob_id,
             })
             .collect()
     }

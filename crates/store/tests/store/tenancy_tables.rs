@@ -8,8 +8,8 @@ use fvoci_model::{
     AttendanceStatus, AuditAction, BlockType, Category, CompletionChange, Container, ContainerKind,
     ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseExam,
     NewCourseMeeting, NewUnit, NewUnitNote, NewUnitReview, PublicLinkChange, STUDY_DAYS_WEEKDAYS,
-    StudyDays, Subscription, UnitNoteKind, UnitProgressChange, Upload, UploadPart,
-    ValidatedCourseSchedule, ValidatedMyExamScore, WorkspaceRole, new_id,
+    StudyDays, Subscription, UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule,
+    ValidatedMyExamScore, WorkspaceRole, new_id,
 };
 use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES};
 use fvoci_store::{
@@ -21,11 +21,7 @@ use crate::common;
 use crate::tenancy::board;
 use fvoci_store::testing::time_sql;
 
-/// The role the tests connect as is the role the server runs as: it logs in, is no
-/// superuser, has no `BYPASSRLS`, owns no table and may make none, and the wall holds
-/// it. Every table of an organization has its row-level security enabled and forced.
-/// As a superuser, a role with `BYPASSRLS`, or the owner of a table whose row-level
-/// security is not forced, every test of the wall would pass with the wall gone.
+/// Verifies the test role has no superuser/BYPASSRLS/table ownership and every org table has forced RLS.
 #[tokio::test]
 async fn the_role_of_the_tests_owns_nothing_and_is_held_by_the_wall() {
     let database = fvoci_store::testing::TestDatabase::create().await;
@@ -33,25 +29,14 @@ async fn the_role_of_the_tests_owns_nothing_and_is_held_by_the_wall() {
         .await
         .expect("the role of the tests connects");
     let (login, superuser, bypass, create_db, create_role): (bool, bool, bool, bool, bool) =
-        sqlx::query_as(
-            "SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole \
-             FROM pg_roles WHERE rolname = current_user",
-        )
-        .fetch_one(&mut conn)
-        .await
-        .expect("the role is in the catalog");
-    assert!(login, "the role logs in");
-    assert!(!superuser, "the role is no superuser");
-    assert!(!bypass, "the role has no BYPASSRLS");
-    assert!(
-        !create_db && !create_role,
-        "the role makes no database or role"
-    );
+        sqlx::query_as("SELECT rolcanlogin, rolsuper, rolbypassrls, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user")
+            .fetch_one(&mut conn)
+            .await
+            .expect("the role is in the catalog");
+    assert!(login && !superuser && !bypass && !create_db && !create_role);
     let owned: Vec<String> = sqlx::query_scalar(
-        "SELECT c.relname::text FROM pg_class AS c \
-         JOIN pg_namespace AS n ON n.oid = c.relnamespace \
-         WHERE n.nspname = current_schema() AND pg_has_role(c.relowner, 'USAGE') \
-         ORDER BY 1",
+        "SELECT c.relname::text FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace \
+         WHERE n.nspname = current_schema() AND pg_has_role(c.relowner, 'USAGE') ORDER BY 1",
     )
     .fetch_all(&mut conn)
     .await
@@ -271,7 +256,8 @@ async fn every_table_is_no_organizations_or_behind_the_wall() {
     test.teardown().await;
 }
 
-/// Stores, through `store`, an upload with a part, an object being written and a file's version.
+/// Stores, through `store`, an upload (with reservation), a blob, an object being written
+/// and a file's version.
 async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &str) {
     let upload = Upload {
         id: new_id(),
@@ -284,25 +270,39 @@ async fn in_the_files(store: &Store, user_id: &str, board_id: &str, username: &s
         expires_at: i64::MAX,
         ..Upload::default()
     };
-    let opened = store.create_upload(&upload).await;
-    opened.expect("an upload is opened");
+    store.create_upload(&upload).await.expect("upload");
+    let part = fvoci_model::UploadPart {
+        number: 1,
+        size: 1,
+        part_id: String::new(),
+    };
     store
-        .put_upload_part(
-            &upload.id,
-            &UploadPart {
-                number: 1,
-                size: 1,
-                part_id: String::new(),
-            },
-        )
+        .put_upload_part(&upload.id, &part)
         .await
-        .expect("a part is recorded");
+        .expect("part");
+    let res = store
+        .reserve_storage(16, 1024, i64::MAX)
+        .await
+        .expect("reserve");
+    let id_b = new_id();
+    let d = fvoci_model::Sha256Digest::from(*id_b.as_bytes().first_chunk::<32>().expect("uuid"));
+    let blob_id = new_id();
+    let p = fvoci_model::BlobKey::for_id(&blob_id);
+    store.mark_writing(&p, i64::MAX).await.expect("mark");
     store
-        .mark_writing(&format!("boards/{username}/being-written"), i64::MAX)
+        .commit_uploaded_blob(&blob_id, d, 16, &res.id, 1024, None)
         .await
-        .expect("an object is being written");
-    let added = store.add_file_version(board_id, "7first.png", 1, "7second.png", user_id);
-    added.await.expect("a second version of a file");
+        .expect("blob");
+    store
+        .reserve_storage(16, 1024, i64::MAX)
+        .await
+        .expect("open reserve");
+    let writing = format!("boards/{username}/being-written");
+    store.mark_writing(&writing, i64::MAX).await.expect("mark");
+    store
+        .add_file_version(board_id, "7first.png", 1, "7second.png", user_id)
+        .await
+        .expect("ver");
 }
 
 /// Makes the user an administrator of the workspace: a role is recorded as given by a

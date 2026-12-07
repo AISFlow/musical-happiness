@@ -163,9 +163,10 @@ pub(crate) async fn own_space_shape(system: &Store, user_id: &str) -> [Vec<Strin
 }
 
 /// The tables an account's own space has a row in when it is made, one in each.
-pub(crate) const OWN_SPACE_TABLES: [&str; 5] = [
+pub(crate) const OWN_SPACE_TABLES: [&str; 6] = [
     "organizations",
     "org_entitlements",
+    "org_storage",
     "workspaces",
     "organization_members",
     "workspace_members",
@@ -324,7 +325,7 @@ pub(crate) async fn duplicate_card(
         .prepare_card_duplicate(board_id, card_id, duplicate_as)
         .await?;
     store
-        .commit_card_duplicate(board_id, card_id, prepared.blocks, &[], user_id)
+        .commit_card_duplicate(board_id, card_id, prepared.blocks, &[], user_id, None)
         .await
 }
 

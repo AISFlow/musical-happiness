@@ -122,11 +122,22 @@ impl Store {
     pub async fn record_written_file(&self, file: &FileRecord) -> Result<bool, StoreError> {
         files::check_new_path(&file.path)?;
         self.transaction(async |scope| {
-            if record_written(scope, file).await? {
-                return Ok(true);
+            if let Some(blob_id) = file.blob_id.as_deref() {
+                if !crate::blobs::inc_refs_in_tx(scope, &[blob_id]).await? {
+                    return Ok(false);
+                }
+            } else {
+                let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
+                sql.bind(&file.path)
+                    .push_bind(" AND state = ", LooseState::Writing.as_str());
+                if scope.execute(sql).await? == 0 {
+                    doom(scope, &[(file.path.clone(), None)]).await?;
+                    return Ok(false);
+                }
             }
-            doom(scope, &[(file.path.clone(), None)]).await?;
-            Ok(false)
+            files::save_file_record(scope, file).await?;
+            crate::storage_quota::adjust_used_bytes_in_tx(scope, None, file.size).await?;
+            Ok(true)
         })
         .await
     }
@@ -369,21 +380,40 @@ fn unrecorded_doomed(scope: &Scope<'_>, paths: &[&str]) -> Sql {
     sql
 }
 
-/// Records a file whose object was written at the place it names and takes the mark of
-/// [`Store::mark_writing`] away, in the caller's transaction. Returns whether the place
-/// was still marked; if it was not, nothing is recorded.
-pub(crate) async fn record_written(
+/// Stages `files` rows without acquiring `LockRank::Blob` locks yet: clears `writing`
+/// marks for non-blob objects and inserts `files` rows with `blob_id = NULL` so block
+/// reference checks (`NewBodyFiles::Recorded`) see them before [`commit_written_files`]
+/// runs its single sorted `LockRank::Blob` pass at the end of the transaction.
+pub(crate) async fn stage_written_files(
     scope: &mut Scope<'_>,
-    file: &FileRecord,
-) -> Result<bool, StoreError> {
-    let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
-    sql.bind(&file.path)
-        .push_bind(" AND state = ", LooseState::Writing.as_str());
-    if scope.execute(sql).await? == 0 {
-        return Ok(false);
+    files: &[FileRecord],
+    label: &str,
+) -> Result<(), StoreError> {
+    for file in files {
+        if file.blob_id.is_none() {
+            let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
+            sql.bind(&file.path)
+                .push_bind(" AND state = ", LooseState::Writing.as_str());
+            if scope.execute(sql).await? == 0 {
+                return Err(StoreError::NotFound(format!(
+                    "mark of the {label} file {}",
+                    file.path
+                )));
+            }
+        }
+        files::save_file_record_with_blob(scope, file, None).await?;
     }
-    files::save_file_record(scope, file).await?;
-    Ok(true)
+    Ok(())
+}
+
+/// Completes a batch staged with [`stage_written_files`] at the end of the transaction:
+/// takes one sorted `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota.
+pub(crate) async fn commit_written_files(
+    scope: &mut Scope<'_>,
+    files: &[FileRecord],
+    settlement: Option<crate::storage_quota::SettleReservation<'_>>,
+) -> Result<(), StoreError> {
+    crate::blobs::attach_staged_files_in_tx(scope, files, settlement).await
 }
 
 /// Dooms the objects of records that are being removed, in the caller's transaction,

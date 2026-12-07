@@ -179,27 +179,38 @@ impl App {
             .iter()
             .flat_map(fvoci_model::Block::shown_files)
             .collect();
-        let (file_map, staged_files, written_places) = self
+        let (file_map, staged_files, written_places, reservation) = self
             .pre_copy_files_to_container(self, &template_id, org_id, &board_id, &file_ids, user_id)
             .await?;
         if let Err(error) = remap_copied_block_files(&mut copies.blocks, &file_map) {
             for place in written_places {
                 place.give_up().await;
             }
+            super::plans::StorageReservationGuard::release_optional(reservation).await;
             return Err(error);
         }
+        let settlement = super::plans::StorageReservationGuard::settlement_of(reservation.as_ref());
         let committed = self
             .store()
-            .commit_workspace_welcome_board(workspace_id, &mut copies, &staged_files, user_id, now)
+            .commit_workspace_welcome_board(
+                workspace_id,
+                &mut copies,
+                &staged_files,
+                user_id,
+                now,
+                settlement,
+            )
             .await;
         let members = match committed {
             Ok(Some(members)) => {
+                super::plans::StorageReservationGuard::disarm_optional(reservation);
                 for place in written_places {
                     place.settled_in_transaction();
                 }
                 members
             }
             Ok(None) => {
+                super::plans::StorageReservationGuard::release_optional(reservation).await;
                 for place in written_places {
                     let _ = self.remove_doomed_now(place.path()).await;
                     place.settled_in_transaction();
@@ -207,6 +218,7 @@ impl App {
                 return Ok(None);
             }
             Err(error) => {
+                super::plans::StorageReservationGuard::release_optional(reservation).await;
                 for place in written_places {
                     place.give_up().await;
                 }

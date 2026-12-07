@@ -6,7 +6,7 @@ use fvoci_model::{
     Refusals, RelationError, RelationProblem, SubscriptionError,
 };
 
-use super::{AppError, Reason, Subject};
+use super::{AppError, MAX_ENTRIES, Place, Reason, Refused, Subject};
 
 impl From<BlockError> for AppError {
     fn from(error: BlockError) -> Self {
@@ -171,5 +171,29 @@ impl From<CategoryError> for AppError {
 impl From<SubscriptionError> for AppError {
     fn from(error: SubscriptionError) -> Self {
         Self::from(error.into_refusals())
+    }
+}
+
+impl From<Refusals> for AppError {
+    /// A bad request that lists every member the check refused, each with its own
+    /// words and cause.
+    fn from(refusals: Refusals) -> Self {
+        let mut error = if refusals.len() > MAX_ENTRIES {
+            Self::bad_request(format_args!(
+                "{refusals}; the first {MAX_ENTRIES} are listed"
+            ))
+        } else {
+            Self::bad_request(&refusals)
+        };
+        error.refused = refusals
+            .into_iter()
+            .take(MAX_ENTRIES)
+            .map(|refusal| Refused {
+                place: Place::Body(refusal.pointer),
+                detail: Some(refusal.detail),
+                reason: Some(refusal.reason.as_str()),
+            })
+            .collect();
+        error
     }
 }

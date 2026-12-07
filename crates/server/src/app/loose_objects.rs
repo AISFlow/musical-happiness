@@ -18,7 +18,6 @@ use fvoci_model::FileRecord;
 use tokio::io::AsyncRead;
 
 use super::App;
-use super::plans::StorageTurn;
 use super::uploads::UPLOAD_LIFETIME_MILLIS;
 use crate::auth::now_millis;
 use crate::error::AppError;
@@ -60,7 +59,7 @@ pub struct RemovedObjects {
 
 /// How far a write that is given up got: whether its object may yet appear.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Written {
+pub(super) enum Written {
     /// The write is over, and what is there is all there will be: the record failed.
     Settled,
     /// The write failed, and the storage may have taken it all the same, its answer
@@ -92,7 +91,6 @@ pub(crate) struct WrittenPlace {
     app: App,
     path: String,
     size: u64,
-    turn: Option<StorageTurn>,
 }
 
 impl MarkedPlace {
@@ -168,18 +166,7 @@ impl MarkedPlace {
 
 impl WrittenPlace {
     fn unheld(app: App, path: String, size: u64) -> Self {
-        Self {
-            app,
-            path,
-            size,
-            turn: None,
-        }
-    }
-
-    /// Attaches an organization storage turn held until this place settles or is given up.
-    pub(crate) fn holding(mut self, turn: StorageTurn) -> Self {
-        self.turn = Some(turn);
-        self
+        Self { app, path, size }
     }
 
     /// Number of bytes written to storage.
@@ -197,9 +184,7 @@ impl WrittenPlace {
     /// Commits `record` via `Store::record_written_file`; if the DB write fails, dooms
     /// and cleans up the written object immediately.
     pub(crate) async fn record(self, record: &FileRecord) -> Result<(), AppError> {
-        let outcome = self.app.store().record_written_file(record).await;
-        drop(self.turn);
-        match outcome {
+        match self.app.store().record_written_file(record).await {
             Ok(true) => Ok(()),
             Ok(false) => Err(AppError::internal(
                 "the file was given up while it was written",
@@ -214,7 +199,6 @@ impl WrittenPlace {
     /// Dooms and cleans up the written object when validation or a batch transaction
     /// rolls back.
     pub(crate) async fn give_up(self) {
-        drop(self.turn);
         self.app.give_up_writing(&self.path, Written::Settled).await;
     }
 
@@ -419,7 +403,7 @@ impl App {
 
     /// Gives up the object being written at `path`, which will not be recorded, and
     /// dooms it.
-    async fn give_up_writing(&self, path: &str, written: Written) {
+    pub(super) async fn give_up_writing(&self, path: &str, written: Written) {
         let now = now_millis();
         let remove_at = match written {
             Written::Settled => now,
@@ -471,7 +455,7 @@ pub(crate) fn error_kind(error: &StorageError) -> &'static str {
         StorageError::InvalidPath(_) => "invalid_path",
         StorageError::Config(_) => "config",
         StorageError::Io(_) => "io",
-        StorageError::ObjectStore(_) => "object_store",
+        StorageError::ObjectStore(_) | StorageError::InvalidPart(_) => "object_store",
     }
 }
 

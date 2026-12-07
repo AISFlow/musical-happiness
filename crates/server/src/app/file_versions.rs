@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::App;
 use super::blocks::ChangeNotification;
 use super::files::{FILE, StoredTextExtraction, stored_extension};
+use super::plans::StorageReservationGuard;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
 
@@ -308,31 +309,10 @@ impl App {
         if head.version != base {
             return Err(stale(base, head.version));
         }
-        let added_bytes = if upload != file_id
-            && let Some(source) = self.file_record(container_id, upload).await?
-        {
-            // `organization_storage_bytes` sums `files.size` and `file_versions.size`:
-            // the first version also records the v1 head in `file_versions` when kept > 1,
-            // while later versions grow the total at most by the head size increase.
-            let growth = if head.version == 1 && self.config().max_file_versions > 1 {
-                source.size
-            } else {
-                source.size.saturating_sub(head.size)
-            };
-            u64::try_from(growth).unwrap_or(0)
-        } else {
-            0
-        };
-        let storage_turn = if added_bytes > 0 {
-            Some(self.lock_org_storage_room(added_bytes).await?)
-        } else {
-            None
-        };
         let added = self
             .store()
             .add_file_version(container_id, file_id, base, upload, user_id)
             .await;
-        drop(storage_turn);
         match added.or_missing(FILE)? {
             VersionAdded::Written(kept) => {
                 self.resize_attachments(container_id, file_id, user_id)
@@ -380,20 +360,20 @@ impl App {
             return Ok(described(source.clone()));
         }
         let size = u64::try_from(source.size).unwrap_or(0);
-        // `organization_storage_bytes` sums both `files.size` and `file_versions.size`, so
-        // restoring a larger older version grows the total by its size plus the head delta.
-        let added = size
-            .saturating_add(u64::try_from(source.size.saturating_sub(current.size)).unwrap_or(0));
-        let storage_turn = self.lock_org_storage_room(added).await?;
-        let path = self.new_version_place(container_id).await?;
-        let written = self
-            .mark_place(&path)
-            .await?
-            .copy_from(&source.path, size)
-            .await?;
+        let reservation = self.reserve_org_storage(size).await?;
         let extension = stored_extension(file_id);
+        let (written, copy_path) = match self
+            .prepare_restored_bytes(container_id, source, size)
+            .await
+        {
+            Ok(pair) => pair,
+            Err(error) => {
+                reservation.release().await;
+                return Err(error);
+            }
+        };
         let extracted = self
-            .extract_stored_file_text(written.path(), &extension, size)
+            .extract_stored_file_text(&copy_path, &extension, size)
             .await;
         let search_text = match &extracted {
             StoredTextExtraction::Completed(found) => Some(VersionSearchText {
@@ -404,41 +384,77 @@ impl App {
         };
         let copy = RestoredCopy {
             from: version,
-            path: written.path(),
+            path: &copy_path,
             by: user_id,
             search_text,
+            blob_id: source.blob_id.as_deref(),
         };
+        let settlement = StorageReservationGuard::settlement_of(Some(&reservation));
         let restored = self
             .store()
-            .restore_file_version(container_id, file_id, base, copy)
+            .restore_file_version(container_id, file_id, base, copy, settlement)
             .await;
-        drop(storage_turn);
         match restored {
             Ok(VersionRestored::Written(kept)) => {
-                written.settled_in_transaction();
+                StorageReservationGuard::disarm_optional(Some(reservation));
+                if let Some(w) = written {
+                    w.settled_in_transaction();
+                }
                 self.resize_attachments(container_id, file_id, user_id)
                     .await;
                 Ok(described(kept))
             }
             Ok(VersionRestored::GivenUp) => {
-                written.settled_in_transaction();
+                reservation.release().await;
+                if let Some(w) = written {
+                    w.settled_in_transaction();
+                }
                 Err(AppError::internal(
                     "the copy of the version was given up while it was written",
                 ))
             }
             Ok(VersionRestored::Stale { current }) => {
-                written.give_up().await;
+                reservation.release().await;
+                if let Some(w) = written {
+                    w.give_up().await;
+                }
                 Err(stale(base, current))
             }
             Err(error) => {
-                written.give_up().await;
-                if error.is_not_found() {
-                    Err(AppError::not_found(VERSION))
-                } else {
-                    Err(error.into())
+                reservation.release().await;
+                if let Some(w) = written {
+                    w.give_up().await;
+                }
+                match &error {
+                    fvoci_store::StoreError::NotFound(what) if what == "storage_reservation" => {
+                        Err(AppError::internal(
+                            "storage reservation expired before version restore committed",
+                        ))
+                    }
+                    _ if error.is_not_found() => Err(AppError::not_found(VERSION)),
+                    _ => Err(error.into()),
                 }
             }
         }
+    }
+
+    async fn prepare_restored_bytes(
+        &self,
+        container_id: &str,
+        source: &KeptFileVersion,
+        size: u64,
+    ) -> Result<(Option<crate::app::loose_objects::WrittenPlace>, String), AppError> {
+        if source.blob_id.is_some() {
+            return Ok((None, source.path.clone()));
+        }
+        let path = self.new_version_place(container_id).await?;
+        let place = self
+            .mark_place(&path)
+            .await?
+            .copy_from(&source.path, size)
+            .await?;
+        let copy_path = place.path().to_owned();
+        Ok((Some(place), copy_path))
     }
 }
 

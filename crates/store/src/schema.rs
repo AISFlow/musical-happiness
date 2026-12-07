@@ -78,6 +78,7 @@ pub(crate) const GLOBAL_TABLES: &[&str] = &[
 pub(crate) const ORG_TABLES: &[&str] = &[
     "api_token_workspaces",
     "audit_log",
+    "blobs",
     "blocks",
     "board_automation_due_fired",
     "board_automation_runs",
@@ -125,6 +126,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "org_daily_activity",
     "org_entitlements",
     "org_geo_settings",
+    "org_storage",
     "org_usage",
     "org_verified_domains",
     "organization_members",
@@ -132,6 +134,7 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "public_links",
     "reactions",
     "search_outbox",
+    "storage_reservations",
     "subscriptions",
     "team_members",
     "teams",

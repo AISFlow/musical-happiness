@@ -128,10 +128,15 @@ impl App {
         let total_new_bytes = prepared_files.iter().fold(0_u64, |acc, file| {
             acc.saturating_add(u64::try_from(file.record.size).unwrap_or(0))
         });
-        self.check_org_storage_room(total_new_bytes).await?;
+        let reservation = self.reserve_org_storage(total_new_bytes).await?;
 
         let staged_files = self
-            .write_staged_files(bundle, &mut prepared_files, limits.max_file_bytes)
+            .write_staged_files(
+                bundle,
+                &mut prepared_files,
+                limits.max_file_bytes,
+                reservation,
+            )
             .await?;
 
         let records: Vec<FileRecord> = prepared_files.into_iter().map(|file| file.record).collect();
@@ -177,12 +182,14 @@ impl App {
         bundle: Option<&SafeBundle>,
         files: &mut [PreparedFile],
         max_file_bytes: u64,
+        reservation: crate::app::plans::StorageReservationGuard,
     ) -> Result<StagedFiles, AppError> {
-        let mut staged = StagedFiles::begin(self);
+        let mut staged = StagedFiles::with_reservation(self, reservation);
         if files.is_empty() {
             return Ok(staged);
         }
         let Some(bundle) = bundle else {
+            staged.give_up().await;
             return Err(AppError::internal(
                 "staged import declared files without a source bundle",
             ));

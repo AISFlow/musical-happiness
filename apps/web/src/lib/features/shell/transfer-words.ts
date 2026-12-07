@@ -42,6 +42,7 @@ const FAILURE: Record<Exclude<UploadFailure, 'too-large'>, () => string> = {
   forbidden: m.shell_upload_failure_forbidden,
   busy: m.shell_upload_failure_busy,
   room: m.shell_upload_failure_room,
+  'storage-full': m.shell_upload_failure_storage_full,
   plan: m.app_problem_plan_limit,
   left: m.shell_upload_failure_left,
   kept: m.shell_upload_failure_kept,

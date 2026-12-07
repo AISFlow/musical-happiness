@@ -1,0 +1,174 @@
+//! Bounded concurrency controls for streaming uploads and in-flight S3 multipart parts.
+//!
+//! Enforces three independent memory ceilings:
+//! 1. `max_concurrent_large_uploads` — server-wide cap on concurrent large (`> 10 MiB`)
+//!    uploads; excess returns HTTP `429` with `Retry-After`.
+//! 2. `max_concurrent_large_uploads_per_org` — per-organization cap on concurrent large
+//!    uploads; excess returns HTTP `429` with `Retry-After`.
+//! 3. `max_in_flight_s3_parts` — server-wide semaphore limiting concurrent S3 `UploadPart`
+//!    payloads held in memory.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+use crate::config::UploadSettings;
+use crate::error::AppError;
+
+/// Default `Retry-After` hint (in seconds) returned on 429 when large-upload slots are full.
+pub(crate) const UPLOAD_BUSY_RETRY_AFTER_SECONDS: u64 = 5;
+
+/// Shared concurrency limiter held on `AppInner`.
+#[derive(Debug)]
+pub(crate) struct UploadConcurrency {
+    server_large: Arc<Semaphore>,
+    per_org_cap: usize,
+    org_large: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    s3_parts: Arc<Semaphore>,
+    active_sink_multiparts: Arc<Mutex<HashSet<String>>>,
+}
+
+impl UploadConcurrency {
+    /// Creates a new limiter from validated [`UploadSettings`].
+    pub(crate) fn new(settings: UploadSettings) -> Self {
+        let server_cap = usize::try_from(settings.max_concurrent_large_uploads)
+            .unwrap_or(8)
+            .max(1);
+        let org_cap = usize::try_from(settings.max_concurrent_large_uploads_per_org)
+            .unwrap_or(4)
+            .max(1);
+        let part_cap = usize::try_from(settings.max_in_flight_s3_parts)
+            .unwrap_or(4)
+            .max(1);
+        Self {
+            server_large: Arc::new(Semaphore::new(server_cap)),
+            per_org_cap: org_cap,
+            org_large: Arc::new(Mutex::new(HashMap::new())),
+            s3_parts: Arc::new(Semaphore::new(part_cap)),
+            active_sink_multiparts: Arc::new(Mutex::new(HashSet::new())),
+        }
+    }
+
+    /// Registers an in-flight single-request S3 multipart ID so the orphan sweep skips it.
+    pub(crate) fn register_sink_multipart(&self, upload_id: &str) {
+        self.active_sink_multiparts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(upload_id.to_owned());
+    }
+
+    /// Unregisters a completed or aborted in-flight single-request S3 multipart ID.
+    pub(crate) fn unregister_sink_multipart(&self, upload_id: &str) {
+        self.active_sink_multiparts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(upload_id);
+    }
+
+    /// Tries to acquire both a server-wide and a per-organization large-upload slot without
+    /// blocking. Returns `429 Too Many Requests` with `Retry-After` if either cap is full.
+    pub(crate) fn try_acquire_large(
+        &self,
+        org_id: Option<&str>,
+    ) -> Result<LargeUploadSlot, AppError> {
+        let server_permit = Arc::clone(&self.server_large)
+            .try_acquire_owned()
+            .map_err(|_| AppError::uploads_busy(UPLOAD_BUSY_RETRY_AFTER_SECONDS))?;
+        let org_permit = match org_id {
+            Some(org) => {
+                let sem = {
+                    let mut map = self
+                        .org_large
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    Arc::clone(
+                        map.entry(org.to_owned())
+                            .or_insert_with(|| Arc::new(Semaphore::new(self.per_org_cap))),
+                    )
+                };
+                if let Ok(permit) = sem.try_acquire_owned() {
+                    Some(OrgPermit {
+                        map: Arc::clone(&self.org_large),
+                        org_id: org.to_owned(),
+                        permit: Some(permit),
+                    })
+                } else {
+                    drop(server_permit);
+                    // Clean up the map entry if nobody else holds it.
+                    let mut map = self
+                        .org_large
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if map.get(org).is_some_and(|s| Arc::strong_count(s) == 1) {
+                        map.remove(org);
+                    }
+                    return Err(AppError::uploads_busy(UPLOAD_BUSY_RETRY_AFTER_SECONDS));
+                }
+            }
+            None => None,
+        };
+        Ok(LargeUploadSlot {
+            _server: server_permit,
+            _org: org_permit,
+        })
+    }
+
+    /// Acquires one in-flight S3 `UploadPart` permit, waiting asynchronously when at capacity.
+    pub(crate) async fn acquire_s3_part(&self) -> Result<OwnedSemaphorePermit, AppError> {
+        Arc::clone(&self.s3_parts)
+            .acquire_owned()
+            .await
+            .map_err(|_| AppError::service_unavailable("s3 upload part limiter closed"))
+    }
+}
+
+/// RAII guard holding both the server-wide and per-organization large-upload slots.
+#[derive(Debug)]
+#[must_use = "hold the large upload slot until the upload finishes or aborts"]
+pub(crate) struct LargeUploadSlot {
+    _server: OwnedSemaphorePermit,
+    _org: Option<OrgPermit>,
+}
+
+#[derive(Debug)]
+struct OrgPermit {
+    map: Arc<Mutex<HashMap<String, Arc<Semaphore>>>>,
+    org_id: String,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
+impl Drop for OrgPermit {
+    fn drop(&mut self) {
+        let Some(permit) = self.permit.take() else {
+            return;
+        };
+        let sem = Arc::clone(permit.semaphore());
+        drop(permit);
+        let mut map = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // One reference in `map` + one in local `sem` means no other slot or waiter exists.
+        if Arc::strong_count(&sem) == 2 {
+            map.remove(&self.org_id);
+        }
+    }
+}
+
+/// Removes a local scratch/tail file, logging any unexpected error without panicking.
+pub(crate) async fn remove_local_file(path: &std::path::Path) {
+    if let Err(error) = tokio::fs::remove_file(path).await
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
+    }
+}
+
+impl super::App {
+    /// Acquires a large-upload concurrency slot (server + organization), or returns `429`.
+    pub(crate) fn try_acquire_large_upload_slot(&self) -> Result<LargeUploadSlot, AppError> {
+        self.upload_concurrency()
+            .try_acquire_large(self.store().tenant().org_id().as_deref())
+    }
+}
