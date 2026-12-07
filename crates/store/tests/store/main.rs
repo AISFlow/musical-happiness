@@ -137,6 +137,7 @@ mod users_at_once;
 mod webhook_batches;
 mod webhooks;
 mod welcome;
+mod wiki_seals;
 mod workspace_graph;
 mod workspace_membership;
 mod workspace_names;

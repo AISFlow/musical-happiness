@@ -77,6 +77,7 @@ import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
 import type { Trips } from '../trip-types.ts';
+import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
 import type { RoutinesApi } from '../routine-types.ts';
 
@@ -100,6 +101,16 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly trips = (): Promise<Trips> =>
     (this.#trips ??= import('./trips.ts').then(
       ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
+    ));
+  #wikiRevisions: Promise<WikiRevisions> | undefined;
+  readonly wikiRevisions = (): Promise<WikiRevisions> =>
+    (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
+      ({ MemoryWikiRevisions }) => new MemoryWikiRevisions(this.world, this.userId),
+    ));
+  #starterTemplates: Promise<StarterTemplates> | undefined;
+  readonly starterTemplates = (): Promise<StarterTemplates> =>
+    (this.#starterTemplates ??= import('./wiki-revisions.ts').then(
+      ({ MemoryStarterTemplates }) => new MemoryStarterTemplates(this.world, this.userId),
     ));
   #fsrs: Promise<FsrsApi> | undefined;
   /** Built on demand (`fsrs.ts`), with the personal FSRS flashcards UI. */

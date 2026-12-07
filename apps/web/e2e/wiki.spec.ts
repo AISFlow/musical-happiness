@@ -99,7 +99,8 @@ test.describe('a new wiki', () => {
     await sidebar(page).getByTestId('add-board').click();
     const picker = page.getByTestId('template-picker');
     await expect(picker.getByTestId('templates')).toBeAttached();
-    await expect(picker.getByText('Handbook')).toHaveCount(0);
+    // The wiki is named so; a template's description may say "handbook" in passing.
+    await expect(picker.getByText('Handbook', { exact: true })).toHaveCount(0);
   });
 
   test('a wiki’s address naming no wiki is not found, and the root goes to the last place', async ({

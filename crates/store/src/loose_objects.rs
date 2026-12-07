@@ -406,14 +406,24 @@ pub(crate) async fn stage_written_files(
     Ok(())
 }
 
+/// Whether staged file blobs need fresh ref-count and storage quota accounting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BlobAccounting {
+    /// Blobs have not been accounted for yet; increment `ref_count` and settle quota.
+    IncrementNew,
+    /// Blobs were already ref-counted and quota-settled by `StreamingBlobSink`.
+    AlreadyCommitted,
+}
+
 /// Completes a batch staged with [`stage_written_files`] at the end of the transaction:
 /// takes one sorted `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota.
 pub(crate) async fn commit_written_files(
     scope: &mut Scope<'_>,
     files: &[FileRecord],
     settlement: Option<crate::storage_quota::SettleReservation<'_>>,
+    accounting: BlobAccounting,
 ) -> Result<(), StoreError> {
-    crate::blobs::attach_staged_files_in_tx(scope, files, settlement).await
+    crate::blobs::attach_staged_files_in_tx(scope, files, settlement, accounting).await
 }
 
 /// Dooms the objects of records that are being removed, in the caller's transaction,

@@ -6,6 +6,7 @@
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
+  import FolderUpIcon from '@lucide/svelte/icons/folder-up';
   import UploadIcon from '@lucide/svelte/icons/upload';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -21,6 +22,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import type { PackFolderError } from './folder-zip.ts';
   import SettingChoice from './SettingChoice.svelte';
 
   interface Props {
@@ -46,11 +48,20 @@
 
   const uid = $props.id();
   let format = $state<ImportFormat>('fvoci');
+  let packingFolder = $state(false);
+  let folderError = $state<string | undefined>(undefined);
   let importField: HTMLInputElement | null = null;
+  let folderField: HTMLInputElement | null = null;
   function attachImportField(node: HTMLInputElement): () => void {
     importField = node;
     return () => {
       if (importField === node) importField = null;
+    };
+  }
+  function attachFolderField(node: HTMLInputElement): () => void {
+    folderField = node;
+    return () => {
+      if (folderField === node) folderField = null;
     };
   }
 
@@ -150,6 +161,7 @@
     const file = field.files?.[0];
     // Clear value so the same file can be chosen again.
     field.value = '';
+    folderError = undefined;
     const workspaceId = workspace.info?.id;
     if (!file || workspaceId === undefined) return;
     const chosenFormat = format;
@@ -157,6 +169,41 @@
     void workspace.importArchive(file, chosenFormat).then((result) => {
       if (result) onImported(workspaceId, result, session);
     });
+  }
+
+  async function handleFolderChange(
+    event: Event & { currentTarget: HTMLInputElement },
+  ): Promise<void> {
+    const field = event.currentTarget;
+    const files = field.files;
+    const workspaceId = workspace.info?.id;
+    if (!files || files.length === 0 || workspaceId === undefined) return;
+    packingFolder = true;
+    folderError = undefined;
+    let packed: File | PackFolderError;
+    try {
+      const { packFolderAsZip } = await import('./folder-zip.ts');
+      packed = await packFolderAsZip(files);
+    } catch {
+      // The packer did not load, or a file of the folder could not be read.
+      folderError = m.shell_import_folder_failed();
+      return;
+    } finally {
+      // Clear value so the same folder can be chosen again.
+      field.value = '';
+      packingFolder = false;
+    }
+    if (packed === 'empty') {
+      folderError = m.shell_import_folder_empty();
+      return;
+    }
+    if (packed === 'too_large') {
+      folderError = m.shell_import_folder_too_large();
+      return;
+    }
+    const session = onStartImport();
+    const result = await workspace.importArchive(packed, 'notion');
+    if (result) onImported(workspaceId, result, session);
   }
 
   function openCreated(event: MouseEvent, container: Container): void {
@@ -211,7 +258,7 @@
         class="roomy:min-h-touch"
         aria-describedby="{uid}-import-hint"
         data-testid="import-archive-trigger"
-        disabled={activeImport !== undefined}
+        disabled={activeImport !== undefined || packingFolder}
         onclick={() => importField?.click()}
       >
         <UploadIcon aria-hidden="true" />
@@ -225,6 +272,28 @@
         data-testid="import-archive"
         onchange={handleFileChange}
       />
+      {#if format === 'notion'}
+        <Button
+          variant="outline"
+          class="roomy:min-h-touch"
+          aria-describedby="{uid}-import-hint"
+          data-testid="import-folder-trigger"
+          disabled={activeImport !== undefined || packingFolder}
+          onclick={() => folderField?.click()}
+        >
+          <FolderUpIcon aria-hidden="true" />
+          {packingFolder ? m.shell_import_folder_packing() : m.shell_import_folder_button()}
+        </Button>
+        <input
+          {@attach attachFolderField}
+          type="file"
+          webkitdirectory
+          multiple
+          hidden
+          data-testid="import-folder"
+          onchange={(event) => void handleFolderChange(event)}
+        />
+      {/if}
     {/if}
   </div>
 
@@ -232,6 +301,11 @@
     <p id="{uid}-import-hint" class="text-xs text-muted-foreground" data-testid="import-hint">
       {hintText}
     </p>
+    {#if folderError}
+      <p class="text-xs text-destructive" role="alert" data-testid="import-folder-error">
+        {folderError}
+      </p>
+    {/if}
   {/if}
 
   {#if activeImport}

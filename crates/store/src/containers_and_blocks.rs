@@ -21,7 +21,7 @@ use crate::db::Scope;
 use crate::error::StoreError;
 use crate::file_refs::NewBodyFiles;
 use crate::files;
-use crate::loose_objects;
+use crate::loose_objects::{self, BlobAccounting};
 use crate::members;
 use crate::notification_noting::Telling;
 use crate::org_admin;
@@ -54,8 +54,7 @@ pub enum StreamCreateError<E> {
     /// The caller's batch producer returned an error; the transaction was rolled back.
     #[error("{0}")]
     Producer(E),
-    /// The producer channel closed before sending [`StreamBatch::Done`]; the transaction
-    /// was rolled back.
+    /// The producer channel closed before sending [`StreamBatch::Done`].
     #[error("block stream ended before signaling completion")]
     Incomplete,
 }
@@ -65,14 +64,7 @@ pub(crate) enum StreamAbort<E> {
     Incomplete,
 }
 
-/// Boards and what is made with them in one transaction, all or none
-/// ([`Store::create_containers`]): the boards, then the files their blocks show, then
-/// their blocks, then the schedules of the courses among them, then their members.
-///
-/// Made by [`NewContainers::whole`] or [`NewContainers::streamed`], for a write whose
-/// blocks are checked as a client's are ([`NewBodyFiles::Recorded`]), that records no
-/// file and makes the creator of each board its administrator ([`Creator::Admin`]);
-/// what else goes with the boards is said by the methods that take it.
+/// Boards and what is made with them in one transaction, all or none ([`Store::create_containers`]).
 #[derive(Debug)]
 #[must_use = "nothing is made until it is given to `Store::create_containers`"]
 pub struct NewContainers<'a, E = Infallible> {
@@ -80,6 +72,7 @@ pub struct NewContainers<'a, E = Infallible> {
     blocks: NewBlocks<'a, E>,
     body_files: NewBodyFiles,
     files: &'a [FileRecord],
+    blobs: BlobAccounting,
     settlement: Option<crate::SettleReservation<'a>>,
     creator: Creator,
     members: &'a [ContainerMember],
@@ -130,6 +123,7 @@ impl<'a, E> NewContainers<'a, E> {
             blocks,
             body_files: NewBodyFiles::Recorded,
             files: &[],
+            blobs: BlobAccounting::IncrementNew,
             settlement: None,
             creator: Creator::Admin,
             members: &[],
@@ -144,11 +138,15 @@ impl<'a, E> NewContainers<'a, E> {
         self
     }
 
-    /// Records `files`, whose objects were written at places marked with
-    /// [`Store::mark_writing`], before the blocks that show them: the records take the
-    /// marks away.
+    /// Records `files`, whose objects were written at places marked with [`Store::mark_writing`].
     pub fn recording(mut self, files: &'a [FileRecord]) -> Self {
         self.files = files;
+        self
+    }
+
+    /// Records `files` whose blobs were already committed by `StreamingBlobSink`.
+    pub fn recording_committed_blobs(mut self, files: &'a [FileRecord]) -> Self {
+        (self.files, self.blobs) = (files, BlobAccounting::AlreadyCommitted);
         self
     }
 
@@ -259,7 +257,8 @@ impl Store {
                 .creator(Creator::Nobody);
             create_whole(scope, made, "").await?;
             loose_objects::stage_written_files(scope, files, "template").await?;
-            loose_objects::commit_written_files(scope, files, None).await?;
+            loose_objects::commit_written_files(scope, files, None, BlobAccounting::IncrementNew)
+                .await?;
             Ok(Some(removed))
         })
         .await
@@ -370,6 +369,7 @@ pub(crate) async fn create_containers<E>(
         blocks,
         body_files,
         files,
+        blobs,
         settlement,
         creator,
         members,
@@ -415,7 +415,7 @@ pub(crate) async fn create_containers<E>(
     }
     insert_schedules(scope, containers, schedules).await?;
     let made_members = add_members(scope, containers, creator, members).await?;
-    loose_objects::commit_written_files(scope, files, settlement).await?;
+    loose_objects::commit_written_files(scope, files, settlement, blobs).await?;
     Ok(made_members)
 }
 
