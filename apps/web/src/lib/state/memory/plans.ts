@@ -12,8 +12,10 @@ import {
   type EntitlementOverrides,
   type EntitlementsView,
   type OperatorOrgEntitlements,
+  type OperatorProductStats,
   type OrgUsage,
   type Tier,
+  type TierEntitlements,
 } from '../plan-types.ts';
 
 import { sharedOrgsOf } from './privacy.ts';
@@ -35,6 +37,8 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: 1,
     maxOrgWebhooks: 1,
+    canHideFormBadge: false,
+    canExportAuditLog: false,
     canEditHwpStudio: false,
   },
   edu: {
@@ -46,6 +50,8 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: 2,
     maxOrgWebhooks: 2,
+    canHideFormBadge: false,
+    canExportAuditLog: false,
     canEditHwpStudio: false,
   },
   team: {
@@ -57,6 +63,8 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: null,
     maxOrgWebhooks: null,
+    canHideFormBadge: true,
+    canExportAuditLog: true,
     canEditHwpStudio: true,
   },
   enterprise: {
@@ -68,6 +76,8 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: true,
     maxApiTokensPerMember: null,
     maxOrgWebhooks: null,
+    canHideFormBadge: true,
+    canExportAuditLog: true,
     canEditHwpStudio: true,
   },
 };
@@ -117,6 +127,8 @@ function resolved(plan: MemoryPlan): EntitlementsView {
     canRequireSso: overrides.canRequireSso ?? tier.canRequireSso,
     maxApiTokensPerMember: overrides.maxApiTokensPerMember ?? tier.maxApiTokensPerMember,
     maxOrgWebhooks: overrides.maxOrgWebhooks ?? tier.maxOrgWebhooks,
+    canHideFormBadge: overrides.canHideFormBadge ?? tier.canHideFormBadge,
+    canExportAuditLog: overrides.canExportAuditLog ?? tier.canExportAuditLog,
     canEditHwpStudio: overrides.canEditHwpStudio ?? tier.canEditHwpStudio,
   };
 }
@@ -152,6 +164,8 @@ const UNBOUNDED: EntitlementsView = {
   canRequireSso: true,
   maxApiTokensPerMember: null,
   maxOrgWebhooks: null,
+  canHideFormBadge: true,
+  canExportAuditLog: true,
   canEditHwpStudio: true,
 };
 
@@ -224,6 +238,10 @@ export function usageOf(world: World, orgId: string, members: number): OrgUsage 
   const year = now.getUTCFullYear();
   const month = now.getUTCMonth();
   const plan = planOf(world, orgId);
+  const tiers: TierEntitlements[] = TIERS.map((tier) => ({
+    tier,
+    entitlements: { ...TIER_VALUES[tier] },
+  }));
   return {
     enforced: false,
     tier: plan.tier,
@@ -231,5 +249,24 @@ export function usageOf(world: World, orgId: string, members: number): OrgUsage 
     usage: { members, storageBytes: 0, formSubmissions: 0, workspaceMail: 0 },
     period: `${String(year)}-${String(month + 1).padStart(2, '0')}`,
     resetsAt: Date.UTC(year, month + 1, 1),
+    tiers,
+    canRequestEdu: plan.tier === 'free',
+    eduVerifiedAt: null,
+  };
+}
+
+/** De-identified daily product stats for the memory operator console (suppressed below k = 5). */
+export function productStatsOf(world: World, days = 30): OperatorProductStats {
+  const clamped = Math.min(90, Math.max(1, Math.trunc(days)));
+  const day = new Date(world.now()).toISOString().slice(0, 10);
+  return {
+    days: clamped,
+    suppressionThreshold: 5,
+    rows: [
+      { day, metric: 'orgs_by_tier', bucket: 'free', count: null },
+      { day, metric: 'storage_utilization', bucket: '0_25', count: null },
+      { day, metric: 'forms_utilization', bucket: '0_25', count: null },
+      { day, metric: 'mail_utilization', bucket: '0_25', count: null },
+    ],
   };
 }

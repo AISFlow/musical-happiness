@@ -21,6 +21,7 @@
   import OperatorStepUpGate from './OperatorStepUpGate.svelte';
   import OverviewTab from './OverviewTab.svelte';
   import PlansTab from './PlansTab.svelte';
+  import ProductStatsTab from './ProductStatsTab.svelte';
   import RegistersTab from './RegistersTab.svelte';
   import SubjectRightsTab from './SubjectRightsTab.svelte';
 
@@ -48,7 +49,7 @@
 
   nameWindow(() => [m.operator_title()]);
 
-  type TabId = 'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans';
+  type TabId = 'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans' | 'stats';
   let activeTab = $state<TabId>('overview');
 
   $effect(() => {
@@ -70,6 +71,10 @@
       } else if (tab === 'mail') {
         if (!store.mail.loaded && !store.mail.loading) {
           void store.mail.load({ reset: true });
+        }
+      } else if (tab === 'stats') {
+        if (!store.plans.statsLoaded && !store.plans.statsLoading) {
+          void store.plans.loadStats();
         }
       }
     });
@@ -190,6 +195,13 @@
         >
           {m.operator_tab_plans()}
         </Tabs.Trigger>
+        <Tabs.Trigger
+          value="stats"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
+          data-testid="operator-tab-stats"
+        >
+          {m.operator_tab_stats()}
+        </Tabs.Trigger>
       </Tabs.List>
 
       <Tabs.Content value="overview">
@@ -209,6 +221,9 @@
       </Tabs.Content>
       <Tabs.Content value="plans">
         <PlansTab {store} {locale} {timeZone} />
+      </Tabs.Content>
+      <Tabs.Content value="stats">
+        <ProductStatsTab {store} {locale} />
       </Tabs.Content>
     </Tabs.Root>
   {/if}

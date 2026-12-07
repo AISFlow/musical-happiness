@@ -58,9 +58,18 @@
       [names.formSubmissionsPerMonth(), limitText(view.formSubmissionsPerMonth, count)],
       [names.workspaceMailPerMonth(), limitText(view.workspaceMailPerMonth, count)],
       [names.maxApiTokensPerMember(), limitText(view.maxApiTokensPerMember, count)],
+      [names.maxOrgWebhooks(), limitText(view.maxOrgWebhooks, count)],
       [
         names.canRequireSso(),
         view.canRequireSso ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
+      ],
+      [
+        names.canHideFormBadge(),
+        view.canHideFormBadge ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
+      ],
+      [
+        names.canExportAuditLog(),
+        view.canExportAuditLog ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
       ],
       [
         names.canEditHwpStudio(),

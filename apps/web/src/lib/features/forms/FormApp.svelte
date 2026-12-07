@@ -101,6 +101,20 @@
     {:else}
       <p class="text-muted-foreground" role="status">{m.intake_loading()}</p>
     {/if}
-    <p class="text-center text-xs text-muted-foreground" translate="no">{m.app_name()}</p>
+    {#if form?.showBadge !== false && form?.badgeUrl}
+      <p class="text-center text-xs text-muted-foreground">
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- external site link -->
+        <a
+          href={form.badgeUrl}
+          target="_blank"
+          rel="noopener"
+          referrerpolicy="no-referrer"
+          class="hover:underline"
+          data-testid="form-powered-by"
+        >
+          {m.intake_powered_by()}
+        </a>
+      </p>
+    {/if}
   </div>
 </main>
