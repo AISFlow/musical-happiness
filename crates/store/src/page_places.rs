@@ -2,10 +2,11 @@
 //! it, and a wiki has no block but its pages and the comments on them; an entry on a
 //! diary, below nothing, and a diary has no block but its entries; a chapter at the top
 //! of a course and a unit at the top of a course or below a chapter, and a course has no
-//! block but its chapters, its units and the comments on its units. Every block that is
-//! written is checked here by [`check`].
+//! block but its chapters, its units and the comments on its units; a note at the top of
+//! a trip, with the fields a note has, and a trip has no block but its notes and the
+//! comments on them. Every block that is written is checked here by [`check`].
 
-use fvoci_model::{Block, BlockError, BlockType, ContainerKind};
+use fvoci_model::{Block, BlockError, BlockType, ContainerKind, check_note_fields};
 
 use crate::error::StoreError;
 
@@ -49,7 +50,16 @@ pub(crate) fn check(
         (ContainerKind::Wiki, BlockType::Page) if below_page => return Ok(()),
         (ContainerKind::Wiki, BlockType::Page) => BlockError::PageNotBelowPage,
         (ContainerKind::Wiki, _) => BlockError::NotPageOnWiki,
-        (ContainerKind::Trip, _) => BlockError::BlockOnTrip,
+        (ContainerKind::Trip, BlockType::Page) if parent_type.is_none() => {
+            match check_note_fields(&block.fields) {
+                Ok(()) => return Ok(()),
+                Err(refused) => refused,
+            }
+        }
+        (ContainerKind::Trip, BlockType::Page) => BlockError::NoteBelowBlock,
+        // A comment goes on a note, as on a page of a wiki (`comment_places`).
+        (ContainerKind::Trip, BlockType::Comment) => return Ok(()),
+        (ContainerKind::Trip, _) => BlockError::NotNoteOnTrip,
     };
     Err(StoreError::InvalidBlock {
         id: block.id.clone(),

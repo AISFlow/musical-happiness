@@ -553,10 +553,21 @@ async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) 
         .insert_container_with_admin(&mut trip, user_id)
         .await
         .expect("a trip is stored");
+    let seeds = fvoci_model::seed_trip_notes(
+        Some("2026-10-01"),
+        Some("2026-10-02"),
+        fvoci_model::TripSeedLanguage::English,
+    );
     store
-        .init_trip_settings(&trip.id, fvoci_store::ExternalGeoDefault::Allowed)
+        .init_trip(
+            &trip.id,
+            fvoci_store::ExternalGeoDefault::Allowed,
+            (Some("2026-10-01"), Some("2026-10-02")),
+            &seeds,
+            user_id,
+        )
         .await
-        .expect("trip settings stored");
+        .expect("trip settings and notes stored");
     let traveler = store
         .create_trip_traveler(
             &trip.id,
@@ -569,52 +580,17 @@ async fn a_trip_with_all_tabs(store: &Store, workspace_id: &str, user_id: &str) 
         .await
         .expect("traveler stored");
     store
-        .create_trip_stop(
-            &trip.id,
-            &fvoci_model::NewTripStop {
-                day_date: "2026-10-01".to_owned(),
-                title: "Station".to_owned(),
-                ..fvoci_model::NewTripStop::default()
-            },
-        )
-        .await
-        .expect("stop stored");
-    store
-        .create_trip_wishlist_item(
-            &trip.id,
-            &fvoci_model::NewTripWishlistItem {
-                title: "Backup Cafe".to_owned(),
-                ..fvoci_model::NewTripWishlistItem::default()
-            },
-        )
-        .await
-        .expect("wishlist stored");
-    store
-        .create_trip_booking(
-            &trip.id,
-            &fvoci_model::NewTripBooking {
-                provider: "Airline".to_owned(),
-                ..fvoci_model::NewTripBooking::default()
-            },
-        )
-        .await
-        .expect("booking stored");
-    seed_trip_tabs_3_and_4(store, &trip.id, &traveler.id).await;
-}
-
-async fn seed_trip_tabs_3_and_4(store: &Store, trip_id: &str, traveler_id: &str) {
-    store
         .create_trip_expense(
-            trip_id,
+            &trip.id,
             &fvoci_model::NewTripExpense {
                 expense_date: "2026-10-01".to_owned(),
                 title: "Lunch".to_owned(),
-                paid_by_traveler_id: Some(traveler_id.to_owned()),
+                paid_by_traveler_id: Some(traveler.id.clone()),
                 amount_minor: 1000,
                 currency: "USD".to_owned(),
                 split_mode: fvoci_model::TripExpenseSplitMode::EqualSelected,
                 splits: vec![fvoci_model::TripExpenseSplitInput {
-                    traveler_id: traveler_id.to_owned(),
+                    traveler_id: traveler.id.clone(),
                     share_minor: 0,
                     weight: 1,
                 }],
@@ -623,39 +599,6 @@ async fn seed_trip_tabs_3_and_4(store: &Store, trip_id: &str, traveler_id: &str)
         )
         .await
         .expect("expense stored");
-    store
-        .create_trip_task(
-            trip_id,
-            &fvoci_model::NewTripTask {
-                title: "Check passport".to_owned(),
-                assignee_traveler_id: Some(traveler_id.to_owned()),
-                ..fvoci_model::NewTripTask::default()
-            },
-        )
-        .await
-        .expect("task stored");
-    store
-        .create_trip_packing_item(
-            trip_id,
-            &fvoci_model::NewTripPackingItem {
-                title: "Adapter".to_owned(),
-                assignee_traveler_id: Some(traveler_id.to_owned()),
-                quantity: 1,
-                ..fvoci_model::NewTripPackingItem::default()
-            },
-        )
-        .await
-        .expect("packing item stored");
-    store
-        .create_trip_contact(
-            trip_id,
-            &fvoci_model::NewTripContact {
-                name: "Embassy".to_owned(),
-                ..fvoci_model::NewTripContact::default()
-            },
-        )
-        .await
-        .expect("contact stored");
 }
 
 /// The user watches the comment's card, and reacts to the comment.

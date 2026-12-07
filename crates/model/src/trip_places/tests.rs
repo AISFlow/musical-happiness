@@ -18,8 +18,16 @@ fn every_vector_reads_as_the_web_app_reads_it() {
         let expected = case["places"].as_array().expect("places");
         assert_eq!(found.len(), expected.len(), "{name}: {found:?}");
         for (place, want) in found.iter().zip(expected) {
-            assert_eq!(u64::from(place.ordinal), want["ordinal"].as_u64().unwrap_or(0), "{name}");
-            assert_eq!(u64::from(place.line), want["line"].as_u64().unwrap_or(0), "{name}");
+            assert_eq!(
+                u64::from(place.ordinal),
+                want["ordinal"].as_u64().unwrap_or(0),
+                "{name}"
+            );
+            assert_eq!(
+                u64::from(place.line),
+                want["line"].as_u64().unwrap_or(0),
+                "{name}"
+            );
             assert_eq!(place.label, want["label"].as_str().unwrap_or(""), "{name}");
             assert_eq!(place.time.as_deref(), want["time"].as_str(), "{name}");
             assert_eq!(place.url.as_deref(), want["url"].as_str(), "{name}");
@@ -30,7 +38,10 @@ fn every_vector_reads_as_the_web_app_reads_it() {
             );
             for (got, key) in [(place.lat, "lat"), (place.lng, "lng")] {
                 let wanted = want[key].as_f64().unwrap_or(f64::NAN);
-                assert!((got - wanted).abs() < 1e-6, "{name}: {key} {got} != {wanted}");
+                assert!(
+                    (got - wanted).abs() < 1e-6,
+                    "{name}: {key} {got} != {wanted}"
+                );
             }
         }
     }

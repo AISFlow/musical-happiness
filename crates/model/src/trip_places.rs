@@ -154,12 +154,13 @@ pub fn extract_trip_note_places(notes: &[TripNote]) -> TripPlan {
         if note.section_kind == TripSectionKind::Day {
             plan.days.push(day_summary(note, &found));
         }
-        plan.places.extend(found.into_iter().map(|place| TripNotePlace {
-            note_id: note.id.clone(),
-            section_kind: note.section_kind,
-            day_date: note.day_date.clone(),
-            place,
-        }));
+        plan.places
+            .extend(found.into_iter().map(|place| TripNotePlace {
+                note_id: note.id.clone(),
+                section_kind: note.section_kind,
+                day_date: note.day_date.clone(),
+                place,
+            }));
     }
     plan
 }

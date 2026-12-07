@@ -29,8 +29,9 @@ pub(super) fn places_of_line(segments: &[Segment]) -> Vec<NotePlace> {
             && let Some(parsed) = parse_location_text(href)
         {
             let shown = segment.text.trim();
-            let link_text = (!shown.is_empty() && !is_url(shown) && parse_location_text(shown).is_none())
-                .then(|| shown.to_owned());
+            let link_text =
+                (!shown.is_empty() && !is_url(shown) && parse_location_text(shown).is_none())
+                    .then(|| shown.to_owned());
             found.push(Found {
                 at,
                 span: Some((at, at + segment.text.len())),
@@ -211,7 +212,8 @@ fn decimal_numbers(text: &str) -> Vec<(usize, usize)> {
 /// A byte a number standing alone is not next to: a letter, a digit, a point, or a
 /// character of a URL's path or query.
 fn is_word_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'/' | b'_' | b'@' | b'=' | b'!' | b'-' | b'+')
+    byte.is_ascii_alphanumeric()
+        || matches!(byte, b'.' | b'/' | b'_' | b'@' | b'=' | b'!' | b'-' | b'+')
 }
 
 /// Where the pairs of DMS coordinates of `text` are: each a number of degrees, `°`,
@@ -245,7 +247,13 @@ fn dms_pairs(text: &str) -> Vec<(usize, usize)> {
     }
     parts
         .windows(2)
-        .filter(|pair| text[pair[0].1..pair[1].0].trim().trim_matches(',').trim().is_empty())
+        .filter(|pair| {
+            text[pair[0].1..pair[1].0]
+                .trim()
+                .trim_matches(',')
+                .trim()
+                .is_empty()
+        })
         .map(|pair| (pair[0].0, pair[1].1))
         .collect()
 }
@@ -256,11 +264,16 @@ fn leading_time(line: &str) -> (Option<String>, usize) {
     let trimmed = line.trim_start();
     let skipped = line.len() - trimmed.len();
     let bytes = trimmed.as_bytes();
-    let hour_digits = bytes.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    let hour_digits = bytes
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
     if !(1..=2).contains(&hour_digits)
         || bytes.get(hour_digits) != Some(&b':')
         || bytes.len() < hour_digits + 3
-        || !bytes[hour_digits + 1..hour_digits + 3].iter().all(u8::is_ascii_digit)
+        || !bytes[hour_digits + 1..hour_digits + 3]
+            .iter()
+            .all(u8::is_ascii_digit)
     {
         return (None, 0);
     }

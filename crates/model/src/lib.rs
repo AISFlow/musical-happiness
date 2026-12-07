@@ -364,7 +364,9 @@ pub use page::{
     DeletedPage, NewPage, OrderError, PAGE_ICON_FIELD, PAGE_ORDER_FIELD, Page, PageDuplicate,
     PageMove, PageNode, PagePatch, is_order, order_between, sort_pages,
 };
-pub use page_tree::{DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place};
+pub use page_tree::{
+    DEFAULT_PAGE_DEPTH, DEFAULT_WIKI_PAGES, PageLimits, PageTree, Place, spread_orders,
+};
 pub use person_name::{
     Credential, MAX_CREDENTIALS, NAME_PART_MAX_LENGTH, NameShown, PersonName, PersonNameChange,
     Title, UnknownCode,
@@ -426,8 +428,7 @@ pub use time_entry::{
 };
 pub use today::{
     AccountToday, TODAY_SECTION_LIMIT, TodayCardItem, TodayMeetingItem, TodayReviewEntry,
-    TodayTripItem, TodayTripNote,
-    TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
+    TodayTripItem, TodayTripNote, TodayUnitEntry, TodayWorkspaceMeta, WorkspaceToday,
 };
 pub use trip::{
     NewTripExpense, NewTripNote, NewTripTraveler, ParseTripEnumError, SharedTripSnapshot,
@@ -437,8 +438,8 @@ pub use trip::{
     TripExpenseCategory, TripExpensePatch, TripExpenseSplit, TripExpenseSplitInput,
     TripExpenseSplitMode, TripImportCounts, TripImportResult, TripList, TripNote, TripNotePatch,
     TripNoteSeed, TripSectionKind, TripSeedLanguage, TripSettings, TripSettingsUpdate,
-    TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields,
-    is_web_url, note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
+    TripSnapshot, TripTransitMode, TripTraveler, TripTravelerPatch, check_note_fields, is_web_url,
+    note_field_map, note_fields, seed_trip_notes, validate_expense_splits,
 };
 pub use trip_geo::{
     decode_polyline, estimate_route_haversine, format_hhmm, haversine_km, parse_hhmm,

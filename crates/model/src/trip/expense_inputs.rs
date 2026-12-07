@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use super::records::{TripExpenseCategory, TripExpenseSplitMode};
 use super::validation::{
     TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_NOTE_CHARS, TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS,
-    check_amount, check_currency, check_file_ids, check_opt_date, check_required_text,
-    check_text, default_weight,
+    check_amount, check_currency, check_file_ids, check_opt_date, check_required_text, check_text,
+    default_weight,
 };
 use crate::date_value::is_calendar_date;
 use crate::refusal::{RefusalReason, Refusals};

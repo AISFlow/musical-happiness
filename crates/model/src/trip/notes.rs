@@ -136,10 +136,7 @@ pub fn check_note_fields(fields: &JsonMap) -> Result<(), BlockError> {
 #[must_use]
 pub fn note_field_map(section: TripSectionKind, day: Option<&str>) -> JsonMap {
     let mut fields = JsonMap::new();
-    fields.insert(
-        TRIP_SECTION_FIELD.to_owned(),
-        Value::from(section.as_str()),
-    );
+    fields.insert(TRIP_SECTION_FIELD.to_owned(), Value::from(section.as_str()));
     if let (TripSectionKind::Day, Some(day)) = (section, day) {
         fields.insert(TRIP_DAY_DATE_FIELD.to_owned(), Value::from(day));
     }
@@ -319,7 +316,12 @@ pub fn seed_trip_notes(
 ) -> Vec<TripNoteSeed> {
     let korean = language == TripSeedLanguage::Korean;
     let mut seeds = vec![TripNoteSeed {
-        title: if korean { "개요 · 예약 · 준비" } else { "Overview · bookings · prep" }.to_owned(),
+        title: if korean {
+            "개요 · 예약 · 준비"
+        } else {
+            "Overview · bookings · prep"
+        }
+        .to_owned(),
         section_kind: TripSectionKind::Overview,
         day_date: None,
         body: Some(starter_checklist(korean)),
@@ -352,7 +354,12 @@ pub fn seed_trip_notes(
         }),
     }
     seeds.push(TripNoteSeed {
-        title: if korean { "후보 (Plan B)" } else { "Candidates (Plan B)" }.to_owned(),
+        title: if korean {
+            "후보 (Plan B)"
+        } else {
+            "Candidates (Plan B)"
+        }
+        .to_owned(),
         section_kind: TripSectionKind::PlanB,
         day_date: None,
         body: None,
@@ -365,7 +372,12 @@ fn starter_checklist(korean: bool) -> Body {
     let items: [&str; 4] = if korean {
         ["항공권 예약", "숙소 예약", "여권·비자 확인", "여행자 보험"]
     } else {
-        ["Book flights", "Book lodging", "Check passport and visa", "Travel insurance"]
+        [
+            "Book flights",
+            "Book lodging",
+            "Check passport and visa",
+            "Travel insurance",
+        ]
     };
     let content: Vec<Value> = items
         .iter()
@@ -413,23 +425,38 @@ mod tests {
 
     #[test]
     fn a_long_trip_is_seeded_with_its_first_days_and_one_without_dates_with_one() {
-        let long = seed_trip_notes(Some("2026-01-01"), Some("2026-12-31"), TripSeedLanguage::Korean);
+        let long = seed_trip_notes(
+            Some("2026-01-01"),
+            Some("2026-12-31"),
+            TripSeedLanguage::Korean,
+        );
         assert_eq!(long.len(), TRIP_MAX_SEEDED_DAYS + 2);
         let undated = seed_trip_notes(None, None, TripSeedLanguage::Korean);
         assert_eq!(undated.len(), 3);
         assert_eq!(undated[1].day_date, None);
-        let inverted = seed_trip_notes(Some("2026-01-05"), Some("2026-01-01"), TripSeedLanguage::Korean);
+        let inverted = seed_trip_notes(
+            Some("2026-01-05"),
+            Some("2026-01-01"),
+            TripSeedLanguage::Korean,
+        );
         assert_eq!(inverted.len(), 3, "an end before the start is no range");
     }
 
     #[test]
     fn the_fields_of_a_note_are_a_section_and_a_day_of_a_day_alone() {
-        assert!(check_note_fields(&note_field_map(TripSectionKind::Day, Some("2026-05-01"))).is_ok());
-        assert!(check_note_fields(&note_field_map(TripSectionKind::PlanB, Some("2026-05-01"))).is_ok());
+        assert!(
+            check_note_fields(&note_field_map(TripSectionKind::Day, Some("2026-05-01"))).is_ok()
+        );
+        assert!(
+            check_note_fields(&note_field_map(TripSectionKind::PlanB, Some("2026-05-01"))).is_ok()
+        );
         let mut plan_b_with_day = note_field_map(TripSectionKind::PlanB, None);
         plan_b_with_day.insert(TRIP_DAY_DATE_FIELD.to_owned(), Value::from("2026-05-01"));
         assert!(check_note_fields(&plan_b_with_day).is_err());
-        assert!(check_note_fields(&JsonMap::new()).is_err(), "a note says its section");
+        assert!(
+            check_note_fields(&JsonMap::new()).is_err(),
+            "a note says its section"
+        );
         let mut bad_day = note_field_map(TripSectionKind::Day, None);
         bad_day.insert(TRIP_DAY_DATE_FIELD.to_owned(), Value::from("2026-02-30"));
         assert!(check_note_fields(&bad_day).is_err());
