@@ -30,7 +30,10 @@
 
   import AuditList from '$lib/components/audit/AuditList.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { saveBlob } from '$lib/save.ts';
+  import { isBackendError } from '$lib/state/backend.ts';
   import type { OrgAdmin, OrgRefusal } from '$lib/state/org-admin.svelte.ts';
   import type { OrgAiChange } from '$lib/state/assistant.ts';
   import type { OrgGeoChange } from '$lib/state/trip-types.ts';
@@ -113,6 +116,18 @@
   /** Sends the browser to sign in through the pending settings; it comes back to this page. */
   async function tryPending(): Promise<void> {
     location.assign(safeOidcAuthorizationUrl(await admin.startOidcTrial()));
+  }
+
+  /** Downloads the audit log, saves it immediately, then refreshes the audit list. */
+  async function exportAudit(): Promise<'ok' | 'plan_limit' | 'failed'> {
+    try {
+      const { bytes, name } = await admin.exportAudit();
+      saveBlob(bytes, name);
+      await admin.reloadRecords();
+      return 'ok';
+    } catch (error) {
+      return isBackendError(error) && error.reason === 'plan_limit' ? 'plan_limit' : 'failed';
+    }
   }
 
   // Each API token names its owner: looked up, not searched, among the organization's members.
@@ -267,7 +282,10 @@
 
     <!-- Read again as a member comes or goes: the plan counts them. -->
     {#key `${admin.orgId}:${String(admin.members.length)}`}
-      <OrgUsage read={() => admin.usage()} />
+      <OrgUsage
+        read={() => admin.usage()}
+        requestEdu={(email: string) => admin.requestEduVerification(email, getLocale())}
+      />
     {/key}
 
     {#key admin.orgId}
@@ -347,7 +365,12 @@
 
     <section class="flex flex-col gap-3" aria-labelledby="org-records">
       <h2 id="org-records" class="text-base font-semibold">{m.org_records()}</h2>
-      <AuditList records={admin.records} {locale} testId="org-records" />
+      <AuditList
+        records={admin.records}
+        {locale}
+        testId="org-records"
+        onExport={admin.canExportAuditLog ? exportAudit : undefined}
+      />
     </section>
   {/if}
 </main>

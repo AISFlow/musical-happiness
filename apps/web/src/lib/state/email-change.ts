@@ -37,4 +37,9 @@ export interface EmailChange {
    * than another that was used) is 400 at `/token`, which says no more.
    */
   revert(token: string): Promise<string | undefined>;
+  /**
+   * Completes EDU self-service verification for a FREE organization by the one-time
+   * token mailed to the academic address, signed in or not.
+   */
+  completeEdu(token: string): Promise<void>;
 }

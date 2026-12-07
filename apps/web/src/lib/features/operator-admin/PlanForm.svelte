@@ -46,9 +46,20 @@
     ['formSubmissionsPerMonth', m.operator_plans_cap_forms],
     ['workspaceMailPerMonth', m.operator_plans_cap_mail],
     ['maxApiTokensPerMember', CAPABILITY_NAMES.maxApiTokensPerMember],
+    ['maxOrgWebhooks', CAPABILITY_NAMES.maxOrgWebhooks],
   ] as const;
   type NumberKey = (typeof NUMBERS)[number][0];
-  type SsoChoice = 'tier' | 'yes' | 'no';
+  type FlagChoice = 'tier' | 'yes' | 'no';
+
+  const FLAGS = [
+    ['canRequireSso', 'sso', CAPABILITY_NAMES.canRequireSso],
+    ['canHideFormBadge', 'hideFormBadge', CAPABILITY_NAMES.canHideFormBadge],
+    ['canExportAuditLog', 'exportAuditLog', CAPABILITY_NAMES.canExportAuditLog],
+  ] as const;
+  type FlagKey = (typeof FLAGS)[number][0];
+
+  const choiceOf = (value: boolean | null): FlagChoice =>
+    value === null ? 'tier' : value ? 'yes' : 'no';
 
   // The form starts from the plan it was made with, and is the operator's from then on.
   const initial = untrack(() => plan);
@@ -59,10 +70,12 @@
       NUMBERS.map(([key]) => [key, initial.overrides[key]?.toString() ?? '']),
     ) as Record<NumberKey, string>,
   );
-  const ssoOverride = initial.overrides.canRequireSso;
-  let sso = $state<SsoChoice>(ssoOverride === null ? 'tier' : ssoOverride ? 'yes' : 'no');
-  // No endpoint is bounded by the webhooks of a plan yet: the form keeps what is set.
-  let webhooks = initial.overrides.maxOrgWebhooks;
+  const flags = $state(
+    Object.fromEntries(FLAGS.map(([key]) => [key, choiceOf(initial.overrides[key])])) as Record<
+      FlagKey,
+      FlagChoice
+    >,
+  );
   let reason = $state('');
   let working = $state(false);
   let problem = $state('');
@@ -70,7 +83,7 @@
 
   /** The overrides the form holds; undefined if one is no whole number it may be. */
   function overridesOf(): EntitlementOverrides | undefined {
-    const overrides: EntitlementOverrides = { ...NO_OVERRIDES, maxOrgWebhooks: webhooks };
+    const overrides: EntitlementOverrides = { ...NO_OVERRIDES };
     for (const [key] of NUMBERS) {
       const text = numbers[key].trim();
       if (text === '') continue;
@@ -79,7 +92,10 @@
       if (key === 'maxMembers' && value < 1) return undefined;
       overrides[key] = value;
     }
-    overrides.canRequireSso = sso === 'tier' ? null : sso === 'yes';
+    for (const [key] of FLAGS) {
+      const choice = flags[key];
+      overrides[key] = choice === 'tier' ? null : choice === 'yes';
+    }
     return overrides;
   }
 
@@ -121,7 +137,6 @@
         // alpha is turned off.
         tier = set.tier;
         alpha = set.alphaEarlyAdopter;
-        webhooks = set.overrides.maxOrgWebhooks;
         saved = true;
         reason = '';
       }
@@ -176,23 +191,25 @@
           />
         </div>
       {/each}
-      <div class="grid gap-1.5">
-        <Label for="{uid}-sso">{CAPABILITY_NAMES.canRequireSso()}</Label>
-        <select
-          id="{uid}-sso"
-          class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
-          value={sso}
-          disabled={working}
-          data-testid="operator-plan-sso"
-          onchange={(event) => {
-            sso = event.currentTarget.value as SsoChoice;
-          }}
-        >
-          <option value="tier">{m.operator_plans_sso_tier()}</option>
-          <option value="yes">{m.operator_plans_sso_yes()}</option>
-          <option value="no">{m.operator_plans_sso_no()}</option>
-        </select>
-      </div>
+      {#each FLAGS as [key, testSuffix, label] (key)}
+        <div class="grid gap-1.5">
+          <Label for="{uid}-{key}">{label()}</Label>
+          <select
+            id="{uid}-{key}"
+            class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
+            value={flags[key]}
+            disabled={working}
+            data-testid="operator-plan-{testSuffix}"
+            onchange={(event) => {
+              flags[key] = event.currentTarget.value as FlagChoice;
+            }}
+          >
+            <option value="tier">{m.operator_plans_sso_tier()}</option>
+            <option value="yes">{m.operator_plans_sso_yes()}</option>
+            <option value="no">{m.operator_plans_sso_no()}</option>
+          </select>
+        </div>
+      {/each}
     </div>
   </fieldset>
 

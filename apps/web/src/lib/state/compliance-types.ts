@@ -6,7 +6,11 @@ import type { LegalPolicy } from '../logic/legal-links.ts';
 import type { PersonName } from '../logic/person-names.ts';
 
 import type { ApiTokenScope } from './api-tokens.ts';
-import type { EntitlementGrantRequest, OperatorOrgEntitlements } from './plan-types.ts';
+import type {
+  EntitlementGrantRequest,
+  OperatorOrgEntitlements,
+  OperatorProductStats,
+} from './plan-types.ts';
 import type { User } from './backend-model.ts';
 import type { WorkspaceRole } from './people-types.ts';
 import type { OrgRole } from './workspace-types.ts';
@@ -345,4 +349,6 @@ export interface OperatorAdminApi {
     orgId: string,
     request: EntitlementGrantRequest,
   ): Promise<OperatorOrgEntitlements>;
+  /** De-identified daily aggregate statistics for the last `days` UTC days (default 30). */
+  productStats(days?: number): Promise<OperatorProductStats>;
 }
