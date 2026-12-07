@@ -161,7 +161,7 @@
 
   {#if !current}
     <div
-      class="flex flex-col items-center gap-3 rounded-xl border bg-background p-8 text-center"
+      class="fsrs-review-done flex flex-col items-center gap-3 rounded-xl border bg-background text-center"
       data-testid="fsrs-review-complete"
     >
       <CheckCircle2Icon class="size-9 text-primary" aria-hidden="true" />
@@ -175,7 +175,7 @@
     </div>
   {:else}
     <article
-      class="flex flex-col gap-4 rounded-xl border bg-background p-4 shadow-xs sm:p-6"
+      class="fsrs-review-card flex flex-col gap-4 rounded-xl border bg-background p-4 shadow-xs"
       data-testid="fsrs-review-card"
       data-card-id={current.id}
     >
@@ -229,7 +229,7 @@
         </p>
       {/if}
 
-      <div class="min-h-24 py-2 text-base text-foreground sm:text-lg">
+      <div class="fsrs-review-front min-h-24 py-2 text-base text-foreground">
         <FsrsClozeText
           cardKind={current.cardKind}
           front={current.front}
@@ -241,7 +241,7 @@
 
       {#if revealed && current.back.trim() !== ''}
         <div
-          class="border-t pt-4 text-sm leading-relaxed text-foreground sm:text-base"
+          class="fsrs-review-back border-t pt-4 text-sm leading-relaxed text-foreground"
           data-testid="fsrs-review-back-content"
         >
           <MathText text={current.back} />
@@ -269,3 +269,25 @@
     />
   {/if}
 </div>
+
+<style>
+  .fsrs-review-done {
+    padding: 2rem;
+  }
+
+  @media (min-width: 640px) {
+    .fsrs-review-card {
+      padding: 1.5rem;
+    }
+
+    .fsrs-review-front {
+      font-size: 1.125rem;
+      line-height: 1.75rem;
+    }
+
+    .fsrs-review-back {
+      font-size: 1rem;
+      line-height: 1.5rem;
+    }
+  }
+</style>

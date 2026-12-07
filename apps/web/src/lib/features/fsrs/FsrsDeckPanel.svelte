@@ -89,7 +89,7 @@
 </script>
 
 <section
-  class="mt-6 flex flex-col gap-4 border-t pt-6"
+  class="fsrs-deck-panel flex flex-col gap-4 border-t pt-6"
   aria-label={m.fsrs_deck_title()}
   data-testid="fsrs-deck-panel"
 >
@@ -318,3 +318,9 @@
     onChanged?.();
   }}
 />
+
+<style>
+  .fsrs-deck-panel {
+    margin-top: 1.5rem;
+  }
+</style>

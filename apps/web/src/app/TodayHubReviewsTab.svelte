@@ -19,7 +19,6 @@
   import { todayReviews } from '$lib/state/unit-reviews.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-  import { jumpToFsrsSource } from './fsrs-jump.ts';
   import LazyView from './LazyView.svelte';
   import type { Router } from './router.svelte.ts';
 
@@ -48,6 +47,15 @@
   function unitRoute(item: TodayReviewItem) {
     return { workspaceId, courseId: item.containerId, unitId: item.unitId };
   }
+
+  async function handleFsrsJump(jump: FsrsSourceJump): Promise<void> {
+    try {
+      const { jumpToFsrsSource } = await import('./fsrs-jump.ts');
+      jumpToFsrsSource(workspace, workspaceId, router, jump);
+    } catch (error) {
+      workspace.report('load', error);
+    }
+  }
 </script>
 
 <TodayReviewsView
@@ -69,7 +77,7 @@
         {workspace}
         {workspaceId}
         onJumpSource={(jump: FsrsSourceJump) => {
-          jumpToFsrsSource(workspace, workspaceId, router, jump);
+          void handleFsrsJump(jump);
         }}
         {onChanged}
       />

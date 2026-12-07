@@ -79,7 +79,7 @@
           {token.text}
         {:else if token.kind === 'display'}
           <span
-            class="my-1.5 block overflow-x-auto text-center"
+            class="math-display-slot block overflow-x-auto text-center"
             data-math-slot=""
             data-math-kind="display"
             data-math-index={index}
@@ -88,7 +88,7 @@
           </span>
         {:else}
           <span
-            class="inline-block max-w-full overflow-x-auto align-baseline"
+            class="math-inline-slot inline-block max-w-full overflow-x-auto"
             data-math-slot=""
             data-math-kind="inline"
             data-math-index={index}
@@ -100,3 +100,13 @@
     </span>
   {/key}
 {/if}
+
+<style>
+  .math-display-slot {
+    margin-block: 0.375rem;
+  }
+
+  .math-inline-slot {
+    vertical-align: baseline;
+  }
+</style>

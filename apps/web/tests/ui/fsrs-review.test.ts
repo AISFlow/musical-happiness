@@ -140,12 +140,107 @@ describe('FsrsReviewSession keyboard ergonomics, interval previews, and source j
     expect(created).toBeDefined();
     expect(store.cards.map((c) => c.id)).toEqual([created?.id]);
 
-    // Older in-flight load resolves with empty cards: must be dropped.
+    // Older in-flight load resolves with empty cards: must be dropped while reload settles.
     resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
     await pendingLoad;
+    await waitFor(() => {
+      expect(store.status).toBe('ready');
+    });
     expect(store.cards.map((c) => c.id)).toEqual([created?.id]);
     expect(store.totalCount).toBe(1);
-    expect(store.status).toBe('ready');
+  });
+
+  it('reloads all server cards when a mutation supersedes an in-flight initial load', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const fsrsApi = await backend.fsrs();
+
+    // Seed 3 cards on the server while local store starts empty.
+    for (let i = 1; i <= 3; i += 1) {
+      await fsrsApi.createCard(wsId, {
+        cardKind: 'qa',
+        front: `Existing Q${String(i)}`,
+        back: `Existing A${String(i)}`,
+      });
+    }
+
+    let resolveSlowLoad: ((list: FsrsCardList) => void) | undefined;
+    const origList = fsrsApi.listCards.bind(fsrsApi);
+    let callCount = 0;
+    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<FsrsCardList>((resolve) => {
+          resolveSlowLoad = resolve;
+        });
+      }
+      return origList(id, query, signal);
+    });
+
+    const store = new FsrsStore(workspace);
+    const pendingLoad = store.load(wsId);
+    await waitFor(() => {
+      expect(resolveSlowLoad).toBeDefined();
+    });
+
+    const created = await store.create(wsId, {
+      cardKind: 'qa',
+      front: 'Card 4',
+      back: 'Answer 4',
+    });
+    expect(created).toBeDefined();
+
+    // Stale first load resolves after supersede, while finally-triggered reload brings all 4 cards.
+    resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+    await pendingLoad;
+    await waitFor(() => {
+      expect(store.status).toBe('ready');
+      expect(store.cards).toHaveLength(4);
+    });
+    expect(store.totalCount).toBe(4);
+    expect(callCount).toBe(2);
+  });
+
+  it('recovers status cleanly when a mutation rejects during an in-flight load', async () => {
+    const { world, readerId } = seedWorld([]);
+    const backend = new MemoryBackend(world, readerId);
+    const workspace = new Workspace({ backend, locale: () => 'en-US' });
+    const wsId = (await backend.workspaces())[0]?.id ?? '';
+    const fsrsApi = await backend.fsrs();
+    await fsrsApi.createCard(wsId, { cardKind: 'qa', front: 'Seed Q', back: 'Seed A' });
+
+    let resolveSlowLoad: ((list: FsrsCardList) => void) | undefined;
+    const origList = fsrsApi.listCards.bind(fsrsApi);
+    let callCount = 0;
+    vi.spyOn(fsrsApi, 'listCards').mockImplementation((id, query, signal) => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise<FsrsCardList>((resolve) => {
+          resolveSlowLoad = resolve;
+        });
+      }
+      return origList(id, query, signal);
+    });
+    vi.spyOn(fsrsApi, 'createCard').mockRejectedValueOnce(new Error('network down'));
+
+    const store = new FsrsStore(workspace);
+    const pendingLoad = store.load(wsId);
+    await waitFor(() => {
+      expect(resolveSlowLoad).toBeDefined();
+    });
+
+    const failed = await store.create(wsId, { cardKind: 'qa', front: 'Boom', back: 'Fail' });
+    expect(failed).toBeUndefined();
+
+    resolveSlowLoad?.({ cards: [], dueCount: 0, totalCount: 0, canUseFsrs: true });
+    await pendingLoad;
+    await waitFor(() => {
+      expect(store.status).toBe('ready');
+    });
+    expect(store.cards).toHaveLength(1);
+    expect(store.cards[0]?.front).toBe('Seed Q');
   });
 
   it('does not re-fetch target items in FsrsSourcePicker when typing quote/section/page', async () => {

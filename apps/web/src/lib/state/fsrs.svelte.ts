@@ -71,7 +71,11 @@ export class FsrsStore {
     this.status = 'loading';
     try {
       const api = await this.#api();
-      if (!api || gen !== this.#generation) return;
+      if (!api) {
+        if (gen === this.#generation) this.status = 'idle';
+        return;
+      }
+      if (gen !== this.#generation) return;
       const listed = await api.listCards(workspaceId, query, controller.signal);
       if (gen !== this.#generation) return;
       this.cards = listed.cards;
@@ -84,6 +88,8 @@ export class FsrsStore {
       if (controller.signal.aborted || gen !== this.#generation) return;
       this.status = 'failed';
       this.#workspace.report('load', error);
+    } finally {
+      if (this.#abort === controller) this.#abort = undefined;
     }
   }
 
@@ -92,17 +98,27 @@ export class FsrsStore {
     await this.load(this.#lastQuery.workspaceId, this.#lastQuery.query);
   }
 
-  #supersedeInFlightLoad(): void {
+  #supersedeInFlightLoad(): boolean {
+    const active = this.#abort !== undefined;
     this.#generation += 1;
     this.#abort?.abort();
     this.#abort = undefined;
+    return active;
+  }
+
+  #finishMutation(superseded: boolean): void {
+    if (superseded && this.#lastQuery) {
+      void this.reload();
+    } else if (this.status === 'loading') {
+      this.status = this.cards.length > 0 ? 'ready' : 'idle';
+    }
   }
 
   async create(
     workspaceId: string,
     request: CreateFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
-    this.#supersedeInFlightLoad();
+    const superseded = this.#supersedeInFlightLoad();
     this.mutating = true;
     try {
       const api = await this.#api();
@@ -118,6 +134,7 @@ export class FsrsStore {
       return undefined;
     } finally {
       this.mutating = false;
+      this.#finishMutation(superseded);
     }
   }
 
@@ -126,7 +143,7 @@ export class FsrsStore {
     cardId: string,
     request: PatchFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
-    this.#supersedeInFlightLoad();
+    const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
@@ -140,11 +157,12 @@ export class FsrsStore {
       return undefined;
     } finally {
       this.#setBusy(cardId, false);
+      this.#finishMutation(superseded);
     }
   }
 
   async remove(workspaceId: string, cardId: string): Promise<boolean> {
-    this.#supersedeInFlightLoad();
+    const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
@@ -163,6 +181,7 @@ export class FsrsStore {
       return false;
     } finally {
       this.#setBusy(cardId, false);
+      this.#finishMutation(superseded);
     }
   }
 
@@ -171,7 +190,7 @@ export class FsrsStore {
     cardId: string,
     rating: FsrsRating,
   ): Promise<ReviewedFsrsCard | undefined> {
-    this.#supersedeInFlightLoad();
+    const superseded = this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
@@ -194,6 +213,7 @@ export class FsrsStore {
       return undefined;
     } finally {
       this.#setBusy(cardId, false);
+      this.#finishMutation(superseded);
     }
   }
 
@@ -248,5 +268,6 @@ export class FsrsStore {
     this.#generation += 1;
     this.#abort?.abort();
     this.#abort = undefined;
+    this.#lastQuery = undefined;
   }
 }

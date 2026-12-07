@@ -154,12 +154,15 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] max-w-xl overflow-y-auto" data-testid="fsrs-create-dialog">
+  <Dialog.Content
+    class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] max-w-xl overflow-y-auto"
+    data-testid="fsrs-create-dialog"
+  >
     <Dialog.Header>
       <Dialog.Title>{m.fsrs_create_title()}</Dialog.Title>
     </Dialog.Header>
 
-    <form class="flex flex-col gap-3.5" onsubmit={(event) => void submit(event)}>
+    <form class="flex flex-col gap-3" onsubmit={(event) => void submit(event)}>
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5" role="group" aria-label={m.fsrs_create_title()}>
           {#each ['cloze', 'qa'] as const as kind (kind)}

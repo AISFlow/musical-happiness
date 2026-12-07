@@ -49,7 +49,7 @@
         </span>
       {:else}
         <span
-          class="inline-block rounded-md border border-dashed border-primary/50 bg-muted px-2 py-0.5 font-medium text-primary"
+          class="inline-block rounded-md border border-dashed border-primary/40 bg-muted px-2 py-0.5 font-medium text-primary"
           data-testid="fsrs-cloze-blank"
         >
           [{segment.hint ?? '…'}]

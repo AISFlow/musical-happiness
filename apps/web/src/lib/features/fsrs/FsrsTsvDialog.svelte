@@ -88,7 +88,10 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content class="max-h-[90dvh] max-w-xl overflow-y-auto" data-testid="fsrs-tsv-dialog">
+  <Dialog.Content
+    class="max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] max-w-xl overflow-y-auto"
+    data-testid="fsrs-tsv-dialog"
+  >
     <Dialog.Header>
       <Dialog.Title>{m.fsrs_tsv_title()}</Dialog.Title>
     </Dialog.Header>
