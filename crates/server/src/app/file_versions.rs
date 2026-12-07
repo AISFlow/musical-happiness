@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::App;
 use super::blocks::ChangeNotification;
 use super::files::{FILE, StoredTextExtraction, stored_extension};
+use super::loose_objects::WrittenPlace;
 use super::plans::StorageReservationGuard;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
@@ -98,33 +99,16 @@ impl App {
             .file_version_pair(container_id, file_id, from_version, to_version)
             .await
             .or_missing(VERSION)?;
+        let has_text =
+            |entry: &FileVersionText| entry.search_text.as_deref().is_some_and(|t| !t.is_empty());
         let supported = is_text_diffable_extension(&pair.extension)
-            || pair
-                .from
-                .search_text
-                .as_deref()
-                .is_some_and(|t| !t.is_empty())
-            || pair
-                .to
-                .search_text
-                .as_deref()
-                .is_some_and(|t| !t.is_empty());
-        if !supported {
+            || has_text(&pair.from)
+            || has_text(&pair.to);
+        if !supported || from_version == to_version {
             return Ok(FileVersionDiff {
                 from_version,
                 to_version,
-                supported: false,
-                truncated: false,
-                added_lines: 0,
-                removed_lines: 0,
-                hunks: Vec::new(),
-            });
-        }
-        if from_version == to_version {
-            return Ok(FileVersionDiff {
-                from_version,
-                to_version,
-                supported: true,
+                supported,
                 truncated: false,
                 added_lines: 0,
                 removed_lines: 0,
@@ -306,8 +290,14 @@ impl App {
             .file_record(container_id, file_id)
             .await?
             .ok_or_else(|| AppError::not_found(FILE))?;
+        self.require_hwp_studio_edit(&head).await?;
         if head.version != base {
             return Err(stale(base, head.version));
+        }
+        if upload != file_id
+            && let Some(source) = self.file_record(container_id, upload).await?
+        {
+            self.require_hwp_studio_edit(&source).await?;
         }
         let added = self
             .store()
@@ -345,6 +335,11 @@ impl App {
         base: i64,
         user_id: &str,
     ) -> Result<FileVersion, AppError> {
+        let head = self
+            .file_record(container_id, file_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(FILE))?;
+        self.require_hwp_studio_edit(&head).await?;
         let kept = self.kept_file_versions(container_id, file_id).await?;
         let current = kept
             .iter()
@@ -359,6 +354,8 @@ impl App {
         if source.is_current {
             return Ok(described(source.clone()));
         }
+        self.require_hwp_studio_edit_object(&head.name, file_id, &source.path, source.size)
+            .await?;
         let size = u64::try_from(source.size).unwrap_or(0);
         let reservation = self.reserve_org_storage(size).await?;
         let extension = stored_extension(file_id);
@@ -414,26 +411,12 @@ impl App {
                 ))
             }
             Ok(VersionRestored::Stale { current }) => {
-                reservation.release().await;
-                if let Some(w) = written {
-                    w.give_up().await;
-                }
+                abort_restore(reservation, written).await;
                 Err(stale(base, current))
             }
             Err(error) => {
-                reservation.release().await;
-                if let Some(w) = written {
-                    w.give_up().await;
-                }
-                match &error {
-                    fvoci_store::StoreError::NotFound(what) if what == "storage_reservation" => {
-                        Err(AppError::internal(
-                            "storage reservation expired before version restore committed",
-                        ))
-                    }
-                    _ if error.is_not_found() => Err(AppError::not_found(VERSION)),
-                    _ => Err(error.into()),
-                }
+                abort_restore(reservation, written).await;
+                Err(restore_store_error(error))
             }
         }
     }
@@ -443,7 +426,7 @@ impl App {
         container_id: &str,
         source: &KeptFileVersion,
         size: u64,
-    ) -> Result<(Option<crate::app::loose_objects::WrittenPlace>, String), AppError> {
+    ) -> Result<(Option<WrittenPlace>, String), AppError> {
         if source.blob_id.is_some() {
             return Ok((None, source.path.clone()));
         }
@@ -455,6 +438,25 @@ impl App {
             .await?;
         let copy_path = place.path().to_owned();
         Ok((Some(place), copy_path))
+    }
+}
+
+/// Releases the storage reservation and gives up any copied loose object on failed restore.
+async fn abort_restore(reservation: StorageReservationGuard, written: Option<WrittenPlace>) {
+    reservation.release().await;
+    if let Some(w) = written {
+        w.give_up().await;
+    }
+}
+
+/// Maps a store failure during [`App::restore_file_version`] to an [`AppError`].
+fn restore_store_error(error: fvoci_store::StoreError) -> AppError {
+    match &error {
+        fvoci_store::StoreError::NotFound(what) if what == "storage_reservation" => {
+            AppError::internal("storage reservation expired before version restore committed")
+        }
+        _ if error.is_not_found() => AppError::not_found(VERSION),
+        _ => error.into(),
     }
 }
 

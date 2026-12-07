@@ -62,6 +62,8 @@ export interface ViewedFile {
   read: (signal?: AbortSignal) => Promise<Blob | undefined>;
   /** Where it is kept, for the document studio to open it there (OpenInStudio.svelte). */
   place?: FilePlace | undefined;
+  /** Optional 1-based page number to jump to once the document is shown (e.g. FSRS source jump). */
+  initialPage?: number | undefined;
 }
 
 export interface Limits {
@@ -313,6 +315,9 @@ export class ViewerSession {
             : undefined;
         this.page = this.slides?.first(false) ?? 1;
         this.status = { name: 'shown', format: status.format };
+        if (this.file.initialPage !== undefined && this.file.initialPage > 1 && this.pages > 1) {
+          this.goTo(this.file.initialPage);
+        }
         // The keys that scroll a page (arrows, Page Down, Space) then scroll the document.
         // After the update: until then the frame is hidden, and takes no focus.
         void tick().then(() => {

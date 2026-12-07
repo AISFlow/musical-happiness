@@ -3,6 +3,7 @@
 //! - Member A's `/dav/personal/` is completely isolated from Member B's `/dav/personal/`
 //!   in the same shared organization.
 //! - Browser session cookies NEVER authenticate `/dav/**`.
+//! - A guest of a workspace reaches nothing of its drive, whichever token they present.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -95,6 +96,19 @@ async fn dav_tokens_respect_org_wall_personal_isolation_and_never_accept_session
     let alice_tok = issue_token(&ts.client, json!({"name": "A1", "orgId": first_org})).await;
     let bob_tok = issue_token(&ts.client2, json!({"name": "A2", "orgId": first_org})).await;
     let outsider_tok = issue_token(&outsider, json!({"name": "B3", "orgId": second_org})).await;
+    // No token is issued into an organization the account is not of, and one account's
+    // token is revoked by nobody else: alice's still opens her drive below.
+    ts.client
+        .post(
+            "/users/me/dav-tokens",
+            &json!({"name": "in", "orgId": second_org}),
+        )
+        .await
+        .check_not_found();
+    for other in [&outsider, &ts.client2] {
+        let revoke = format!("/users/me/dav-tokens/{}", alice_tok.dav_token.id);
+        other.delete(&revoke).await.check_not_found();
+    }
 
     seed_isolated_files(
         &ts.base_url,
@@ -170,20 +184,62 @@ async fn verify_cross_boundary_refusals(
     assert_eq!(s, StatusCode::MULTI_STATUS, "bob personal PROPFIND");
     assert!(!body.contains("u1-secret.txt"), "{body}");
 
+    let secret = format!("/dav/w/{second_ws}/org-b-secret.txt");
+    let proppatch = br#"<?xml version="1.0"?><D:propertyupdate xmlns:D="DAV:"><D:set><D:prop><x:t xmlns:x="urn:x">1</x:t></D:prop></D:set></D:propertyupdate>"#;
+    let lock = br#"<?xml version="1.0"?><D:lockinfo xmlns:D="DAV:"><D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype></D:lockinfo>"#;
     for (m, p, b) in [
-        (
-            "GET",
-            format!("/dav/w/{second_ws}/org-b-secret.txt"),
-            vec![],
-        ),
+        ("GET", secret.clone(), vec![]),
         (
             "PUT",
             format!("/dav/w/{second_ws}/intruder.txt"),
             b"no".to_vec(),
         ),
+        ("DELETE", secret.clone(), vec![]),
+        ("MKCOL", format!("/dav/w/{second_ws}/intruder/"), vec![]),
+        ("PROPFIND", format!("/dav/w/{second_ws}/"), vec![]),
+        ("PROPPATCH", secret.clone(), proppatch.to_vec()),
+        ("LOCK", secret.clone(), lock.to_vec()),
+        ("UNLOCK", secret.clone(), vec![]),
+        ("COPY", secret.clone(), vec![]),
+        ("MOVE", secret.clone(), vec![]),
     ] {
-        let (s, _) = dav_req(base, m, &p, Some(alice_tok), None, &[], b).await;
+        let dest = [
+            ("destination", "/dav/personal/stolen.txt"),
+            (
+                "lock-token",
+                "<urn:uuid:00000000-0000-0000-0000-000000000000>",
+            ),
+        ];
+        let (s, _) = dav_req(base, m, &p, Some(alice_tok), None, &dest, b).await;
         assert_eq!(s, StatusCode::NOT_FOUND, "{m} {p}");
+    }
+    // Nor is a file of the token's own reach copied or moved into another organization,
+    // with the very form of `Destination` that copies it within its own.
+    let (s, _) = dav_req(
+        base,
+        "COPY",
+        "/dav/personal/u1-secret.txt",
+        Some(alice_tok),
+        None,
+        &[("destination", "/dav/personal/u1-copy.txt")],
+        vec![],
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "a copy within the token's reach");
+    for m in ["COPY", "MOVE"] {
+        let into = format!("/dav/w/{second_ws}/stolen.txt");
+        let dest = [("destination", into.as_str())];
+        let (s, _) = dav_req(
+            base,
+            m,
+            "/dav/personal/u1-secret.txt",
+            Some(alice_tok),
+            None,
+            &dest,
+            vec![],
+        )
+        .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} into another organization");
     }
 
     for path in [
@@ -193,4 +249,82 @@ async fn verify_cross_boundary_refusals(
         let (s, _) = dav_req(base, "GET", path, None, Some(cookie), &[], vec![]).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{path}");
     }
+}
+
+/// A guest of a workspace sees the boards they were invited to and nothing else of it:
+/// not its drive, through a token pinned to it while they were a member, nor through
+/// one of the organization.
+#[tokio::test]
+async fn a_workspace_guest_reaches_nothing_of_its_drive() {
+    let ts = Setup::native()
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let alice = ts.client.me().await.id;
+    let bob = ts.client2.me().await.id;
+    let org_id = ts
+        .app
+        .store()
+        .resolve_workspace(&alice, TEST_WORKSPACE_ID)
+        .await
+        .expect("resolve")
+        .expect("ws")
+        .org_id;
+    let org_wide = json!({"name": "org", "orgId": org_id});
+    let alice_tok = issue_token(&ts.client, org_wide.clone()).await;
+    let pinned = json!({"name": "pin", "orgId": org_id, "workspaceId": TEST_WORKSPACE_ID});
+    let bob_pinned = issue_token(&ts.client2, pinned).await;
+    let file = format!("/dav/w/{TEST_WORKSPACE_ID}/team-secret.txt");
+    let (s, _) = dav_req(
+        &ts.base_url,
+        "PUT",
+        &file,
+        Some(&alice_tok.token),
+        None,
+        &[],
+        b"top secret".to_vec(),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "alice PUT");
+    let (s, _) = dav_req(
+        &ts.base_url,
+        "GET",
+        &file,
+        Some(&bob_pinned.token),
+        None,
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "a member reads the drive");
+
+    ts.app
+        .scoped(Tenant::org(&org_id).expect("org"))
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE workspace_members SET role = 'guest' WHERE user_id = '{bob}' \
+             AND workspace_id = '{TEST_WORKSPACE_ID}'"
+        ))
+        .await
+        .expect("bob is a guest");
+    let bob_org = issue_token(&ts.client2, org_wide).await;
+    let root = format!("/dav/w/{TEST_WORKSPACE_ID}/");
+    for token in [&bob_pinned.token, &bob_org.token] {
+        for (m, p) in [("GET", &file), ("PROPFIND", &root), ("PUT", &file)] {
+            let (s, body) = dav_req(
+                &ts.base_url,
+                m,
+                p,
+                Some(token),
+                None,
+                &[("depth", "1")],
+                vec![],
+            )
+            .await;
+            assert_eq!(s, StatusCode::NOT_FOUND, "{m} {p}: {body}");
+        }
+    }
+    ts.teardown().await;
 }

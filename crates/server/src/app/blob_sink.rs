@@ -2,7 +2,7 @@
 //! strict `10 MiB` equal non-trailing part-length enforcement, incremental SHA-256,
 //! atomic organization storage reservation, and content deduplication (`blobs`).
 //!
-//! Shared by HTTP single-request uploads, TUS v1.0.0, and Wave 25A WebDAV `PUT`:
+//! Shared by HTTP single-request uploads, TUS v1.0.0, and WebDAV `PUT`:
 //! - Holds at most one bounded [`BLOB_PART_BYTES`] (`10,485,760` B) buffer per upload.
 //! - Streams `<= 10 MiB` bypass multipart (zero `PutObject` on dedup hit; one `PutObject`
 //!   to `blobs/{uuid}` on miss).

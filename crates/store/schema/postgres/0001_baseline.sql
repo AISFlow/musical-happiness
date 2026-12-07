@@ -3711,8 +3711,11 @@ CREATE TABLE dav_nodes (
     CONSTRAINT dav_nodes_name_check CHECK (
         (parent_id IS NULL AND name = '')
         OR (parent_id IS NOT NULL AND octet_length(name) BETWEEN 1 AND 255)),
+    -- `starts_with`, not `LIKE '._%'`: in a pattern `_` is any character, which would
+    -- take every dotfile (`.gitignore`, `.env`) for Finder's AppleDouble chatter.
     CONSTRAINT dav_nodes_metadata_hidden_check CHECK (
-        is_metadata_hidden = (parent_id IS NOT NULL AND (name = '.DS_Store' OR name LIKE '._%'))),
+        is_metadata_hidden = (parent_id IS NOT NULL
+            AND (name = '.DS_Store' OR starts_with(name, '._')))),
     CONSTRAINT dav_nodes_etag_check CHECK (char_length(etag) BETWEEN 1 AND 128),
     CONSTRAINT dav_nodes_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
@@ -3801,31 +3804,59 @@ CREATE POLICY org_wall ON dav_locks USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Quarantine guard: macOS Finder AppleDouble (`._*`) and `.DS_Store` nodes can never
--- back a bibliographic `library_items` record.
-CREATE FUNCTION library_items_reject_hidden_metadata() RETURNS trigger
+-- The file of a library item is a resource of the item's own space: of its owner's
+-- personal root for an item of its owner, of the workspace's root for an item shared
+-- with a workspace. A Finder AppleDouble (`._*`) or `.DS_Store` node never backs one.
+CREATE FUNCTION library_items_check_dav_node() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
     AS $$
 BEGIN
-    IF NEW.dav_node_id IS NOT NULL THEN
-        IF EXISTS (
-            SELECT 1 FROM dav_nodes
-            WHERE org_id = NEW.org_id AND id = NEW.dav_node_id AND is_metadata_hidden
-        ) THEN
-            RAISE EXCEPTION 'quarantined Finder metadata node cannot back a library item'
-                USING ERRCODE = 'check_violation';
-        END IF;
+    IF NEW.dav_node_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM dav_nodes AS n
+        WHERE n.org_id = NEW.org_id AND n.id = NEW.dav_node_id
+          AND n.kind = 'resource' AND NOT n.is_metadata_hidden
+          AND ((NEW.visibility = 'owner' AND n.root_kind = 'personal'
+                AND n.owner_id = NEW.owner_id)
+            OR (NEW.visibility = 'workspace' AND n.root_kind = 'workspace'
+                AND n.workspace_id = NEW.workspace_id))
+    ) THEN
+        RAISE EXCEPTION 'the file of a library item is a resource of its own space'
+            USING ERRCODE = 'check_violation';
     END IF;
     RETURN NEW;
 END $$;
-REVOKE ALL ON FUNCTION library_items_reject_hidden_metadata() FROM PUBLIC;
+REVOKE ALL ON FUNCTION library_items_check_dav_node() FROM PUBLIC;
 
--- Shared bibliographic library base table built on by Waves 25B (paper RAG) and
--- 25C (Zotero metadata sync), keyed by `(org_id, owner_id, item_key)`.
+-- A node that leaves the space of a library item that names it, or is renamed to Finder
+-- metadata, backs that item no more: the link is cleared and the item stays.
+CREATE FUNCTION dav_nodes_release_library_items() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    UPDATE library_items AS li SET dav_node_id = NULL
+    WHERE li.org_id = NEW.org_id AND li.dav_node_id = NEW.id
+      AND (NEW.is_metadata_hidden
+        OR NOT ((li.visibility = 'owner' AND NEW.root_kind = 'personal'
+                 AND NEW.owner_id = li.owner_id)
+             OR (li.visibility = 'workspace' AND NEW.root_kind = 'workspace'
+                 AND NEW.workspace_id = li.workspace_id)));
+    RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION dav_nodes_release_library_items() FROM PUBLIC;
+CREATE TRIGGER dav_nodes_release_library_items
+    AFTER UPDATE OF root_kind, owner_id, workspace_id, is_metadata_hidden ON dav_nodes
+    FOR EACH ROW EXECUTE FUNCTION dav_nodes_release_library_items();
+
+-- A member's bibliographic items, as a Zotero library holds them: an item key is unique
+-- within its library (`users/<id>` or `groups/<id>`), so the key names the library too.
+-- The item is its owner's, or shared with a workspace of the organization; its file,
+-- if any, is a WebDAV resource of that space (`library_items_check_dav_node`).
 CREATE TABLE library_items (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     owner_id uuid NOT NULL,
+    library_id text NOT NULL,
     item_key text NOT NULL,
     visibility text NOT NULL DEFAULT 'owner',
     workspace_id uuid,
@@ -3838,13 +3869,20 @@ CREATE TABLE library_items (
     dav_node_id uuid,
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL,
-    CONSTRAINT library_items_pkey PRIMARY KEY (org_id, owner_id, item_key),
+    CONSTRAINT library_items_pkey PRIMARY KEY (org_id, owner_id, library_id, item_key),
+    CONSTRAINT library_items_library_check
+        CHECK (library_id ~ '^(users|groups)/[1-9][0-9]{0,18}$'),
     CONSTRAINT library_items_key_check CHECK (item_key ~ '^[A-Z0-9]{8}$'),
     CONSTRAINT library_items_visibility_check CHECK (
         (visibility = 'owner' AND workspace_id IS NULL)
         OR (visibility = 'workspace' AND workspace_id IS NOT NULL)),
-    CONSTRAINT library_items_authors_check
-        CHECK (authors IS NULL OR jsonb_typeof(authors) = 'array'),
+    CONSTRAINT library_items_authors_check CHECK (
+        authors IS NULL OR (jsonb_typeof(authors) = 'array' AND jsonb_array_length(authors) <= 500)),
+    CONSTRAINT library_items_text_len_check CHECK (
+        (title IS NULL OR char_length(title) <= 2000)
+        AND (doi IS NULL OR char_length(doi) <= 256)
+        AND (venue IS NULL OR char_length(venue) <= 1000)
+        AND (citekey IS NULL OR char_length(citekey) <= 256)),
     CONSTRAINT library_items_year_check CHECK (year IS NULL OR year BETWEEN 0 AND 9999),
     CONSTRAINT library_items_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
@@ -3861,12 +3899,141 @@ CREATE INDEX library_items_workspace_idx ON library_items (org_id, workspace_id,
     WHERE workspace_id IS NOT NULL;
 CREATE INDEX library_items_dav_node_idx ON library_items (org_id, dav_node_id)
     WHERE dav_node_id IS NOT NULL;
-CREATE TRIGGER library_items_reject_hidden_metadata
-    BEFORE INSERT OR UPDATE OF org_id, dav_node_id ON library_items
-    FOR EACH ROW EXECUTE FUNCTION library_items_reject_hidden_metadata();
+CREATE TRIGGER library_items_dav_node_of_its_space
+    BEFORE INSERT OR UPDATE OF org_id, owner_id, visibility, workspace_id, dav_node_id
+    ON library_items
+    FOR EACH ROW EXECUTE FUNCTION library_items_check_dav_node();
 ALTER TABLE library_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE library_items FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON library_items USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Personal per-user FSRS spaced-repetition flashcards (Q/A and `{{cloze}}`) with optional
+-- typed source anchors (`wiki`, `card`, `unit`, `file`, and forward-compatible `paper`).
+-- Strictly per-user (`user_id`), org-walled (`org_wall`), never broadcast or shared.
+CREATE TABLE fsrs_cards (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    deck_container_id uuid,
+    card_kind text NOT NULL,
+    front text NOT NULL,
+    back text NOT NULL DEFAULT '',
+    cloze_index integer NOT NULL DEFAULT 1,
+    tags jsonb NOT NULL DEFAULT '[]',
+    source_kind text,
+    source_container_id uuid,
+    source_target_id text,
+    source_page_number integer,
+    source_section_anchor text NOT NULL DEFAULT '',
+    source_quote text NOT NULL DEFAULT '',
+    state smallint NOT NULL DEFAULT 0,
+    stability double precision NOT NULL DEFAULT 0,
+    difficulty double precision NOT NULL DEFAULT 0,
+    elapsed_days double precision NOT NULL DEFAULT 0,
+    scheduled_days double precision NOT NULL DEFAULT 0,
+    reps integer NOT NULL DEFAULT 0,
+    lapses integer NOT NULL DEFAULT 0,
+    due_at timestamptz NOT NULL,
+    last_review_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT fsrs_cards_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT fsrs_cards_kind_check CHECK (card_kind IN ('qa', 'cloze')),
+    CONSTRAINT fsrs_cards_front_check CHECK (char_length(front) BETWEEN 1 AND 10000),
+    CONSTRAINT fsrs_cards_back_check CHECK (char_length(back) <= 10000),
+    CONSTRAINT fsrs_cards_cloze_index_check CHECK (cloze_index BETWEEN 1 AND 50),
+    CONSTRAINT fsrs_cards_tags_check CHECK (jsonb_typeof(tags) = 'array'),
+    CONSTRAINT fsrs_cards_source_kind_check
+        CHECK (source_kind IS NULL OR source_kind IN ('wiki', 'card', 'unit', 'file', 'paper')),
+    CONSTRAINT fsrs_cards_source_shape_check CHECK (
+        (source_kind IS NULL
+            AND source_container_id IS NULL
+            AND source_target_id IS NULL
+            AND source_page_number IS NULL
+            AND source_section_anchor = ''
+            AND source_quote = '')
+        OR (source_kind IN ('wiki', 'card', 'unit', 'file')
+            AND source_container_id IS NOT NULL
+            AND source_target_id IS NOT NULL
+            AND char_length(source_target_id) BETWEEN 1 AND 255)
+        OR (source_kind = 'paper'
+            AND source_target_id IS NOT NULL
+            AND char_length(source_target_id) BETWEEN 1 AND 255)
+    ),
+    CONSTRAINT fsrs_cards_source_page_check
+        CHECK (source_page_number IS NULL OR source_page_number BETWEEN 1 AND 100000),
+    CONSTRAINT fsrs_cards_source_section_check CHECK (char_length(source_section_anchor) <= 256),
+    CONSTRAINT fsrs_cards_source_quote_check CHECK (char_length(source_quote) <= 500),
+    CONSTRAINT fsrs_cards_state_check CHECK (state BETWEEN 0 AND 3),
+    CONSTRAINT fsrs_cards_metrics_check CHECK (
+        stability >= 0 AND difficulty >= 0 AND difficulty <= 10
+        AND elapsed_days >= 0 AND scheduled_days >= 0
+        AND reps >= 0 AND lapses >= 0
+    ),
+    CONSTRAINT fsrs_cards_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_cards_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_cards_deck_container_org_fkey
+        FOREIGN KEY (org_id, deck_container_id) REFERENCES containers (org_id, id)
+        ON DELETE SET NULL (deck_container_id)
+);
+CREATE INDEX fsrs_cards_user_due_idx
+    ON fsrs_cards (org_id, workspace_id, user_id, due_at, id);
+CREATE INDEX fsrs_cards_user_idx ON fsrs_cards (user_id);
+CREATE INDEX fsrs_cards_deck_container_idx
+    ON fsrs_cards (org_id, deck_container_id)
+    WHERE deck_container_id IS NOT NULL;
+CREATE INDEX fsrs_cards_source_idx
+    ON fsrs_cards (org_id, workspace_id, user_id, source_kind, source_target_id)
+    WHERE source_kind IS NOT NULL;
+ALTER TABLE fsrs_cards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fsrs_cards FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON fsrs_cards USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Immutable per-user FSRS review log capturing each rating transition on an `fsrs_cards` row.
+CREATE TABLE fsrs_review_logs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    card_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    rating smallint NOT NULL,
+    state_before smallint NOT NULL,
+    state_after smallint NOT NULL,
+    stability_before double precision NOT NULL,
+    stability_after double precision NOT NULL,
+    difficulty_before double precision NOT NULL,
+    difficulty_after double precision NOT NULL,
+    elapsed_days double precision NOT NULL,
+    scheduled_days double precision NOT NULL,
+    reviewed_at timestamptz NOT NULL,
+    CONSTRAINT fsrs_review_logs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT fsrs_review_logs_rating_check CHECK (rating BETWEEN 1 AND 4),
+    CONSTRAINT fsrs_review_logs_state_check
+        CHECK (state_before BETWEEN 0 AND 3 AND state_after BETWEEN 0 AND 3),
+    CONSTRAINT fsrs_review_logs_metrics_check CHECK (
+        stability_before >= 0 AND stability_after >= 0
+        AND difficulty_before >= 0 AND difficulty_before <= 10
+        AND difficulty_after >= 0 AND difficulty_after <= 10
+        AND elapsed_days >= 0 AND scheduled_days >= 0
+    ),
+    CONSTRAINT fsrs_review_logs_card_org_fkey
+        FOREIGN KEY (org_id, card_id) REFERENCES fsrs_cards (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_review_logs_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX fsrs_review_logs_card_idx
+    ON fsrs_review_logs (org_id, card_id, reviewed_at DESC);
+CREATE INDEX fsrs_review_logs_user_idx
+    ON fsrs_review_logs (user_id, reviewed_at DESC);
+ALTER TABLE fsrs_review_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fsrs_review_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON fsrs_review_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the

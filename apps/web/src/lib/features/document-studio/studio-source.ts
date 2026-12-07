@@ -117,7 +117,7 @@ export function studioVersions(
     get me() {
       return workspace.me?.id;
     },
-    lease: () => write(() => versions.lease(containerId, fileId)),
+    lease: () => versions.lease(containerId, fileId),
     holdLease: (leaseId) =>
       write(async () => {
         try {

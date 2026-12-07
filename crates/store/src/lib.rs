@@ -783,6 +783,8 @@ async fn finish<T>(
         }
         Err(error) => {
             if let Err(rollback_error) = tx.rollback().await {
+                // The operation's own error says why it failed; the rollback's is
+                // logged with it, and leaves the write unsettled.
                 tracing::error!(error = %rollback_error, cause = %error, "transaction rollback failed");
                 return Err(error);
             }

@@ -785,3 +785,31 @@ async fn verify_copy_move_delete(ts: &TestServer, base: &str, token: &str) {
         "DELETE 204"
     );
 }
+
+/// Every name that starts with a dot is a file of its own, as Git, Obsidian and Finder
+/// keep them: stored, read back and listed. Finder's `AppleDouble` chatter is the one kind
+/// hidden.
+#[tokio::test]
+async fn dav_dotfiles_store_like_any_file() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(&ts.client, json!({"name": "Dots"})).await;
+    let send = |method: &'static str, path: String, body: Vec<u8>| {
+        let (base, token) = (ts.base_url.clone(), tok.token.clone());
+        async move { dav_send(&base, method, &path, Some(&token), &[("depth", "1")], body).await }
+    };
+    for name in [".gitignore", ".env", ".Trashes", "._notes.md"] {
+        let put = send("PUT", format!("/dav/personal/{name}"), b"x".to_vec()).await;
+        assert_eq!(put.status, StatusCode::CREATED, "{name}");
+    }
+    let mkcol = send("MKCOL", "/dav/personal/.obsidian".to_owned(), vec![]).await;
+    assert_eq!(mkcol.status, StatusCode::CREATED, ".obsidian");
+    let get = send("GET", "/dav/personal/.gitignore".to_owned(), vec![]).await;
+    assert_eq!((get.status, get.body), (StatusCode::OK, b"x".to_vec()));
+    let listing = send("PROPFIND", "/dav/personal/".to_owned(), vec![])
+        .await
+        .text();
+    for name in [".gitignore", ".env", ".Trashes", ".obsidian"] {
+        assert!(listing.contains(name), "{name} listed: {listing}");
+    }
+    ts.teardown().await;
+}

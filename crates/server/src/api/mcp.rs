@@ -15,6 +15,7 @@
 
 mod arguments;
 mod automations;
+mod fsrs;
 mod reads;
 mod reviews;
 mod rpc;

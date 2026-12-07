@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 pub(super) use self::catalog::listed_for;
 use super::arguments::NoArguments;
 use super::rpc::{INTERNAL_ERROR, RpcError};
-use super::{automations, reads, reviews, time, writes};
+use super::{automations, fsrs, reads, reviews, time, writes};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::error::{AppError, ErrorKind};
@@ -45,6 +45,8 @@ pub(super) enum Tool {
     GetToday,
     ListTimeEntries,
     ListUnitReviews,
+    ListDueReviewCards,
+    GetStudyUnitLinks,
     ListAutomations,
     SaveCard,
     SaveCards,
@@ -53,11 +55,12 @@ pub(super) enum Tool {
     SaveTimeEntry,
     DeleteTimeEntry,
     RecordUnitReview,
+    CreateReviewCard,
     SetAutomationEnabled,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 23] = [
+pub(super) const TOOLS: [Tool; 26] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -72,6 +75,8 @@ pub(super) const TOOLS: [Tool; 23] = [
     Tool::GetToday,
     Tool::ListTimeEntries,
     Tool::ListUnitReviews,
+    Tool::ListDueReviewCards,
+    Tool::GetStudyUnitLinks,
     Tool::ListAutomations,
     Tool::SaveCard,
     Tool::SaveCards,
@@ -80,6 +85,7 @@ pub(super) const TOOLS: [Tool; 23] = [
     Tool::SaveTimeEntry,
     Tool::DeleteTimeEntry,
     Tool::RecordUnitReview,
+    Tool::CreateReviewCard,
     Tool::SetAutomationEnabled,
 ];
 
@@ -106,6 +112,8 @@ impl Tool {
             Self::GetToday => "get_today",
             Self::ListTimeEntries => "list_time_entries",
             Self::ListUnitReviews => "list_unit_reviews",
+            Self::ListDueReviewCards => "list_due_review_cards",
+            Self::GetStudyUnitLinks => "get_study_unit_links",
             Self::ListAutomations => "list_automations",
             Self::SaveCard => "save_card",
             Self::SaveCards => "save_cards",
@@ -114,6 +122,7 @@ impl Tool {
             Self::SaveTimeEntry => "save_time_entry",
             Self::DeleteTimeEntry => "delete_time_entry",
             Self::RecordUnitReview => "record_unit_review",
+            Self::CreateReviewCard => "create_review_card",
             Self::SetAutomationEnabled => "set_automation_enabled",
         }
     }
@@ -128,6 +137,7 @@ impl Tool {
             | Self::SaveTimeEntry
             | Self::DeleteTimeEntry
             | Self::RecordUnitReview
+            | Self::CreateReviewCard
             | Self::SetAutomationEnabled => ApiTokenScope::Write,
             _ => ApiTokenScope::Read,
         }
@@ -308,6 +318,12 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::GetToday => reads::today(app, caller, decode(arguments)?).await,
         Tool::ListTimeEntries => time::list_time_entries(app, caller, decode(arguments)?).await,
         Tool::ListUnitReviews => reviews::list_unit_reviews(app, caller, decode(arguments)?).await,
+        Tool::ListDueReviewCards => {
+            fsrs::list_due_review_cards(app, caller, decode(arguments)?).await
+        }
+        Tool::GetStudyUnitLinks => {
+            fsrs::get_study_unit_links(app, caller, decode(arguments)?).await
+        }
         Tool::ListAutomations => {
             automations::list_automations(app, caller, decode(arguments)?).await
         }
@@ -320,6 +336,7 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::RecordUnitReview => {
             reviews::record_unit_review(app, caller, decode(arguments)?).await
         }
+        Tool::CreateReviewCard => fsrs::create_review_card(app, caller, decode(arguments)?).await,
         Tool::SetAutomationEnabled => {
             automations::set_automation_enabled(app, caller, decode(arguments)?).await
         }

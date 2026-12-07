@@ -563,6 +563,30 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "deleteUnitNote",
     ),
     ("GET", "/learning/reviews/today", "getWorkspaceTodayReviews"),
+    ("GET", "/learning/fsrs/cards", "listFsrsCards"),
+    ("POST", "/learning/fsrs/cards", "createFsrsCard"),
+    (
+        "PATCH",
+        "/learning/fsrs/cards/{fsrsCardId}",
+        "patchFsrsCard",
+    ),
+    (
+        "DELETE",
+        "/learning/fsrs/cards/{fsrsCardId}",
+        "deleteFsrsCard",
+    ),
+    (
+        "POST",
+        "/learning/fsrs/cards/{fsrsCardId}/review",
+        "reviewFsrsCard",
+    ),
+    (
+        "GET",
+        "/learning/fsrs/cards/{fsrsCardId}/source",
+        "resolveFsrsCardSource",
+    ),
+    ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
+    ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
     ("GET", "/courses/{courseId}/schedule", "getCourseSchedule"),
     ("PUT", "/courses/{courseId}/schedule", "putCourseSchedule"),
     (

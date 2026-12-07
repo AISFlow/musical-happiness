@@ -5,7 +5,7 @@
  * neutralized before spreadsheet import.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { csvText } from '$lib/logic/csv.ts';
+import { csvBlob, csvText } from '$lib/logic/csv.ts';
 import { dateOfInstant } from '$lib/logic/dates.ts';
 import type { ExportCell } from '$lib/logic/properties.ts';
 import { fileName, saveBlob } from '$lib/save.ts';
@@ -170,7 +170,7 @@ export function downloadOperatorJson(
   saveBlob(blob, name);
 }
 
-/** Saves CSV text as a UTF-8 `.csv` file dated in the reader's time zone. */
+/** Saves CSV text as a UTF-8 BOM `.csv` file dated in the reader's time zone. */
 export function downloadOperatorCsv(
   csv: string,
   prefix: string,
@@ -179,8 +179,7 @@ export function downloadOperatorCsv(
 ): void {
   const day = dateOfInstant(instantMs, timeZone);
   const name = fileName(`${prefix}-${day}`, '.csv', prefix);
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  saveBlob(blob, name);
+  saveBlob(csvBlob(csv), name);
 }
 
 export interface OperatorErrorOptions {

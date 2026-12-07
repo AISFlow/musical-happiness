@@ -77,6 +77,7 @@ import { MemorySpreadsheetImports } from './spreadsheet-import.ts';
 import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
 import type { Trips } from '../trip-types.ts';
+import type { FsrsApi } from '../fsrs-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -98,6 +99,12 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly trips = (): Promise<Trips> =>
     (this.#trips ??= import('./trips.ts').then(
       ({ MemoryTrips }) => new MemoryTrips(this.world, this.userId, () => this.gate('trips')),
+    ));
+  #fsrs: Promise<FsrsApi> | undefined;
+  /** Built on demand (`fsrs.ts`), with the personal FSRS flashcards UI. */
+  readonly fsrs = (): Promise<FsrsApi> =>
+    (this.#fsrs ??= import('./fsrs.ts').then(
+      ({ MemoryFsrs }) => new MemoryFsrs(this.world, this.userId, () => this.gate('fsrs')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

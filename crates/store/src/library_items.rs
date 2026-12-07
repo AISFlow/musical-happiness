@@ -1,102 +1,141 @@
-//! Shared bibliographic library base store (`library_items`), owned by Wave 25A and built
-//! on by Waves 25B (paper RAG) and 25C (Zotero metadata sync).
+//! A member's bibliographic items (`library_items`), keyed by their Zotero library and
+//! item key, each the owner's own or shared with a workspace they are a member of, with
+//! the WebDAV file of the item's space that backs it.
 
+use fvoci_model::WorkspaceRole;
 use fvoci_model::library_item::{
     LibraryAuthor, LibraryItem, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey,
+    ZoteroLibraryId,
 };
 
 use crate::Store;
-use crate::db::{FromRow, Id, OptId, Param, Row, Time};
+use crate::dav::tree;
+use crate::db::{FromRow, Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
 
-const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, item_key, visibility, workspace_id, \
-    title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, updated_at";
+const LIBRARY_ITEM_COLUMNS: &str = "org_id, owner_id, library_id, item_key, visibility, \
+    workspace_id, title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
+    updated_at";
 
 impl FromRow for LibraryItem {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let key_str = row.text(2)?;
-        let item_key = ZoteroItemKey::parse(&key_str).map_err(|e| StoreError::Corrupt {
-            column: "item_key",
-            reason: e.to_string(),
-        })?;
-        let vis_str = row.text(3)?;
-        let workspace_id = row.opt_id(4)?;
-        let visibility = match (vis_str.as_str(), workspace_id) {
+        let corrupt = |column: &'static str, reason: String| StoreError::Corrupt { column, reason };
+        let library_id: ZoteroLibraryId = row.text(2)?.parse().map_err(
+            |e: fvoci_model::library_item::ParseZoteroLibraryIdError| {
+                corrupt("library_id", e.to_string())
+            },
+        )?;
+        let item_key =
+            ZoteroItemKey::parse(&row.text(3)?).map_err(|e| corrupt("item_key", e.to_string()))?;
+        let vis_str = row.text(4)?;
+        let visibility = match (vis_str.as_str(), row.opt_id(5)?) {
             ("owner", None) => LibraryVisibility::Owner,
             ("workspace", Some(ws)) => LibraryVisibility::Workspace(ws),
             _ => {
-                return Err(StoreError::Corrupt {
-                    column: "visibility",
-                    reason: format!("invalid visibility {vis_str:?}"),
-                });
+                return Err(corrupt(
+                    "visibility",
+                    format!("invalid visibility {vis_str:?}"),
+                ));
             }
         };
-        let authors_json = row.json(6, "authors")?;
+        let authors_json = row.json(7, "authors")?;
         let authors: Option<Vec<LibraryAuthor>> = if authors_json.is_null() {
             None
         } else {
             Some(
-                serde_json::from_value(authors_json).map_err(|e| StoreError::Corrupt {
-                    column: "authors",
-                    reason: e.to_string(),
-                })?,
+                serde_json::from_value(authors_json)
+                    .map_err(|e| corrupt("authors", e.to_string()))?,
             )
         };
         let year = row
-            .opt_int(7)?
+            .opt_int(8)?
             .map(|y| {
-                i32::try_from(y).map_err(|_| StoreError::Corrupt {
-                    column: "year",
-                    reason: format!("year out of i32 range: {y}"),
-                })
+                i32::try_from(y).map_err(|_| corrupt("year", format!("year out of range: {y}")))
             })
             .transpose()?;
         Ok(Self {
             org_id: row.id(0)?,
             owner_id: row.id(1)?,
+            library_id,
             item_key,
             visibility,
-            title: row.opt_text(5)?,
+            title: row.opt_text(6)?,
             authors,
             year,
-            doi: row.opt_text(8)?,
-            venue: row.opt_text(9)?,
-            citekey: row.opt_text(10)?,
-            dav_node_id: row.opt_id(11)?,
-            created_at: row.time(12)?,
-            updated_at: row.time(13)?,
+            doi: row.opt_text(9)?,
+            venue: row.opt_text(10)?,
+            citekey: row.opt_text(11)?,
+            dav_node_id: row.opt_id(12)?,
+            created_at: row.time(13)?,
+            updated_at: row.time(14)?,
         })
     }
 }
 
+/// Refuses what the item may not say: a field past its limit, a workspace its owner is
+/// no member of (a guest shares nothing), and a file that is not a resource of the
+/// item's space, or is Finder metadata. The node's tree is held first, so no `MOVE`
+/// takes the file out of the space before the item is written.
+async fn check_item_in_tx(
+    scope: &mut Scope<'_>,
+    item: &UpsertLibraryItem,
+) -> Result<(), StoreError> {
+    item.check_lengths()
+        .map_err(|_| StoreError::InvalidInput("a field of the library item is too long"))?;
+    if let LibraryVisibility::Workspace(ws) = &item.visibility {
+        let mut sql = scope.sql(
+            "SELECT 1 FROM workspace_members AS wm JOIN workspaces AS w ON w.id = wm.workspace_id \
+             WHERE w.deleted_at IS NULL AND wm.workspace_id = ",
+        );
+        sql.bind(Id(ws))
+            .push_bind(" AND wm.user_id = ", Id(&item.owner_id))
+            .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str());
+        if !scope.exists(sql).await? {
+            return Err(StoreError::not_found("workspace"));
+        }
+    }
+    let Some(node_id) = item.dav_node_id.as_deref() else {
+        return Ok(());
+    };
+    tree::lock_trees_in_tx(scope, &[node_id]).await?;
+    let mut sql = scope.sql(
+        "SELECT 1 FROM dav_nodes WHERE kind = 'resource' AND NOT is_metadata_hidden AND id = ",
+    );
+    sql.bind(Id(node_id));
+    match &item.visibility {
+        LibraryVisibility::Owner => sql.push_bind(
+            " AND root_kind = 'personal' AND owner_id = ",
+            Id(&item.owner_id),
+        ),
+        LibraryVisibility::Workspace(ws) => {
+            sql.push_bind(" AND root_kind = 'workspace' AND workspace_id = ", Id(ws))
+        }
+    };
+    if scope.exists(sql).await? {
+        Ok(())
+    } else {
+        Err(StoreError::InvalidInput(
+            "the file of a library item is a resource of the item's space",
+        ))
+    }
+}
+
 impl Store {
-    /// Upserts a bibliographic [`LibraryItem`] keyed by `(org_id, owner_id, item_key)`.
-    /// Refuses linking a quarantined macOS Finder metadata node (`._*` / `.DS_Store`).
+    /// Upserts a bibliographic [`LibraryItem`] keyed by `(org_id, owner_id, library_id,
+    /// item_key)`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidInput`] if `dav_node_id` refers to quarantined Finder
-    /// metadata chatter, [`StoreError::NotFound`] if a referenced workspace or node is missing,
-    /// or [`StoreError::Database`].
+    /// Returns [`StoreError::InvalidInput`] for a field past its limit or a file that is
+    /// not a resource of the item's space (or is Finder metadata), [`StoreError::NotFound`]
+    /// for a workspace the owner is no member of or a node that is not there, or
+    /// [`StoreError::Database`].
     pub async fn upsert_library_item(
         &self,
         item: &UpsertLibraryItem,
     ) -> Result<LibraryItem, StoreError> {
         self.transaction(async |scope| {
-            if let Some(ref node_id) = item.dav_node_id {
-                let mut chk = scope.sql("SELECT is_metadata_hidden FROM dav_nodes WHERE id = ");
-                chk.bind(Id(node_id));
-                let hidden: Option<bool> = scope.first(chk).await?;
-                match hidden {
-                    Some(true) => {
-                        return Err(StoreError::InvalidInput(
-                            "quarantined Finder metadata node cannot back a library item",
-                        ));
-                    }
-                    Some(false) => {}
-                    None => return Err(StoreError::not_found("dav_node")),
-                }
-            }
+            check_item_in_tx(scope, item).await?;
             let (vis_str, ws_id) = match &item.visibility {
                 LibraryVisibility::Owner => ("owner", ""),
                 LibraryVisibility::Workspace(ws) => ("workspace", ws.as_str()),
@@ -105,10 +144,11 @@ impl Store {
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO library_items \
-                 (owner_id, item_key, visibility, workspace_id, title, authors, year, doi, \
-                  venue, citekey, dav_node_id, created_at, updated_at) VALUES (",
+                 (owner_id, library_id, item_key, visibility, workspace_id, title, authors, \
+                  year, doi, venue, citekey, dav_node_id, created_at, updated_at) VALUES (",
             );
             sql.bind(Id(&item.owner_id))
+                .push_bind(", ", item.library_id.to_string())
                 .push_bind(", ", item.item_key.as_str())
                 .push_bind(", ", vis_str)
                 .push_bind(", ", OptId(ws_id))
@@ -122,7 +162,7 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push_bind(", ", Time(now))
                 .push(
-                    ") ON CONFLICT (org_id, owner_id, item_key) DO UPDATE SET \
+                    ") ON CONFLICT (org_id, owner_id, library_id, item_key) DO UPDATE SET \
                      visibility = EXCLUDED.visibility, \
                      workspace_id = EXCLUDED.workspace_id, \
                      title = EXCLUDED.title, \
@@ -146,7 +186,8 @@ impl Store {
         .await
     }
 
-    /// Reads one [`LibraryItem`] by `(owner_id, item_key)` inside the scoped organization.
+    /// Reads one [`LibraryItem`] by `(owner_id, library_id, item_key)` inside the scoped
+    /// organization.
     ///
     /// # Errors
     ///
@@ -154,6 +195,7 @@ impl Store {
     pub async fn get_library_item(
         &self,
         owner_id: &str,
+        library_id: ZoteroLibraryId,
         item_key: &ZoteroItemKey,
     ) -> Result<Option<LibraryItem>, StoreError> {
         self.with_conn(async |scope| {
@@ -163,6 +205,7 @@ impl Store {
                 " FROM library_items WHERE owner_id = ",
             ]);
             sql.bind(Id(owner_id))
+                .push_bind(" AND library_id = ", library_id.to_string())
                 .push_bind(" AND item_key = ", item_key.as_str());
             scope.first(sql).await
         })
@@ -185,7 +228,7 @@ impl Store {
                 " FROM library_items WHERE owner_id = ",
             ]);
             sql.bind(Id(owner_id))
-                .push(" ORDER BY updated_at DESC, item_key ASC");
+                .push(" ORDER BY updated_at DESC, library_id, item_key");
             scope.all(sql).await
         })
         .await
@@ -208,7 +251,7 @@ impl Store {
                 " FROM library_items WHERE visibility = 'workspace' AND workspace_id = ",
             ]);
             sql.bind(Id(workspace_id))
-                .push(" ORDER BY updated_at DESC, item_key ASC");
+                .push(" ORDER BY updated_at DESC, library_id, item_key");
             scope.all(sql).await
         })
         .await

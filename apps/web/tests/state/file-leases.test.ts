@@ -56,7 +56,11 @@ afterEach(() => {
 describe('the lease of a file in memory', () => {
   it('is held by one editor at a time, and told to the others with who', async () => {
     const { backend, at, mine, theirs } = await boardWithFile();
-    expect(await theirs.lease(...at)).toEqual({ editing: false, editorId: '' });
+    expect(await theirs.lease(...at)).toEqual({
+      editing: false,
+      editorId: '',
+      canEditHwpStudio: true,
+    });
     const held = await mine.holdLease(...at, '');
     expect(held.seconds).toBe(LIMITS.fileLeaseSeconds);
 
@@ -65,7 +69,11 @@ describe('the lease of a file in memory', () => {
     // The holder's other window, and somebody who names the holder's lease.
     expect((await rejection(mine.holdLease(...at, ''))).status).toBe(409);
     expect((await rejection(theirs.holdLease(...at, held.leaseId))).status).toBe(409);
-    expect(await theirs.lease(...at)).toEqual({ editing: true, editorId: backend.userId });
+    expect(await theirs.lease(...at)).toEqual({
+      editing: true,
+      editorId: backend.userId,
+      canEditHwpStudio: true,
+    });
 
     expect((await mine.holdLease(...at, held.leaseId)).leaseId).toBe(held.leaseId);
     // Letting another's lease go changes nothing.
@@ -85,7 +93,11 @@ describe('the lease of a file in memory', () => {
     pass(2);
     expect((await rejection(theirs.holdLease(...at, ''))).status).toBe(409);
     pass(term);
-    expect(await theirs.lease(...at)).toEqual({ editing: false, editorId: '' });
+    expect(await theirs.lease(...at)).toEqual({
+      editing: false,
+      editorId: '',
+      canEditHwpStudio: true,
+    });
     const taken = await theirs.holdLease(...at, '');
     expect(taken.leaseId).not.toBe(held.leaseId);
     // The lease that ended is no more its holder's to hold on to.
@@ -154,7 +166,11 @@ describe('the lease of a file attached to an open card', () => {
     const held = await source.holdLease('');
     if (held === 'editing') throw new Error('nobody else holds it');
     expect(await source.holdLease('')).toBe('editing');
-    expect(await source.lease()).toEqual({ editing: true, editorId: made.backend.userId });
+    expect(await source.lease()).toEqual({
+      editing: true,
+      editorId: made.backend.userId,
+      canEditHwpStudio: true,
+    });
     await source.releaseLease(held.leaseId, false);
     expect((await source.lease()).editing).toBe(false);
   });

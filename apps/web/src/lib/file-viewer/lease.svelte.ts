@@ -34,6 +34,8 @@ export interface FileLease {
   editing: boolean;
   /** Who, where the reader may know (the reader included); empty for nobody, and for somebody else. */
   editorId: string;
+  /** Whether the organization's plan allows Hangul web studio editing (`can_edit_hwp_studio`). */
+  canEditHwpStudio?: boolean;
 }
 
 /** A lease the reader holds. */
@@ -42,6 +44,13 @@ export interface HeldFileLease {
   /** How many seconds it lasts unless held on to before then. */
   seconds: number;
 }
+
+/**
+ * Why a write or lease request did not go through: the file got a newer version meanwhile
+ * (`stale`), the version to go back to is kept no more (`gone`), the file picked cannot be
+ * a version of this one (`unusable`), the organization's plan forbids it (`plan`), or it failed.
+ */
+export type WriteRefusal = 'stale' | 'gone' | 'unusable' | 'plan' | 'failed';
 
 /** What a file's lease is reached through: the file's versions (versions.svelte.ts). */
 export interface LeaseSource {
@@ -54,6 +63,8 @@ export interface LeaseSource {
   releaseLease(leaseId: string, keepalive: boolean): Promise<void>;
   /** Reads the names of those it names. */
   learnUsers(userIds: string[]): Promise<void>;
+  /** Classifies a write/lease refusal (e.g. `'plan'` on `403 plan_limit`). */
+  refusalOf(error: unknown): WriteRefusal;
 }
 
 export interface LeaseTimes {
@@ -99,8 +110,8 @@ function within<T>(promise: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-/** What taking a lease came to: it is held, another holds the file's, or it could not be asked. */
-export type Taking = 'held' | 'editing' | 'failed';
+/** What taking a lease came to: held, another holds it, plan-gated, or could not be asked. */
+export type Taking = 'held' | 'editing' | 'plan' | 'failed';
 
 /** The lease of a file open in the editor. */
 export class EditLease {
@@ -142,8 +153,8 @@ export class EditLease {
     let held: HeldFileLease | 'editing';
     try {
       held = await this.#source.holdLease('');
-    } catch {
-      return 'failed';
+    } catch (error) {
+      return this.#source.refusalOf(error) === 'plan' ? 'plan' : 'failed';
     }
     if (held === 'editing') return 'editing';
     this.#have(held);
@@ -322,7 +333,8 @@ export class EditLease {
  * newest (`held`), another edits the file, the lease could not be asked for,
  * or a newer version was written since the one on screen was read.
  */
-export type Start = { as: 'held'; lease: EditLease } | { as: 'editing' | 'failed' | 'newer' };
+export type Start =
+  { as: 'held'; lease: EditLease } | { as: 'editing' | 'plan' | 'failed' | 'newer' };
 
 /**
  * Takes a file's lease to edit its version `version`, then asks which version
@@ -347,6 +359,9 @@ export async function startEditing(
 export class LeaseWatch {
   /** As last read; undefined until it is, and when it could not be. */
   lease = $state.raw<FileLease>();
+  /** True after an edit attempt returned 403 `plan_limit`, until a newer poll allows editing. */
+  #planRefused = $state(false);
+  #epoch = 0;
 
   readonly #source: LeaseSource;
   readonly #every: number;
@@ -361,6 +376,17 @@ export class LeaseWatch {
     return this.lease?.editing === true;
   }
 
+  /** Whether the organization's plan allows Hangul web studio editing; defaults to true until denied. */
+  get canEditHwpStudio(): boolean {
+    return !this.#planRefused && this.lease?.canEditHwpStudio !== false;
+  }
+
+  /** Records a 403 `plan_limit` refusal and invalidates any older in-flight lease poll. */
+  markPlanRefused(): void {
+    this.#epoch += 1;
+    this.#planRefused = true;
+  }
+
   /** Who: the reader (in another window), somebody named, or somebody else. */
   get editor(): { who: 'me' } | { who: 'named'; userId: string } | { who: 'someone' } | undefined {
     const lease = this.lease;
@@ -372,15 +398,18 @@ export class LeaseWatch {
 
   /** Asks again, and learns the name of who is named. */
   async read(): Promise<void> {
+    const epoch = this.#epoch;
     try {
       const lease = await this.#source.lease();
       const { editorId } = lease;
       if (editorId !== '' && editorId !== this.#source.me) {
         await this.#source.learnUsers([editorId]).catch(() => undefined);
       }
+      if (epoch !== this.#epoch) return;
       this.lease = lease;
+      if (lease.canEditHwpStudio === true) this.#planRefused = false;
     } catch {
-      this.lease = undefined;
+      if (epoch === this.#epoch) this.lease = undefined;
     }
   }
 

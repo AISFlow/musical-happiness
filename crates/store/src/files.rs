@@ -193,7 +193,9 @@ impl Store {
         Ok(self.org_storage_counters().await?.total_bytes())
     }
 
-    /// Returns up to `limit` non-empty recorded object paths after `after`, for storage reconciliation.
+    /// Returns up to `limit` places that file records name, live or kept with a board in
+    /// the trash, after `after` in their order: a page of every record the handle
+    /// reaches, for the comparison of the records with the file storage.
     ///
     /// # Errors
     ///
@@ -206,9 +208,9 @@ impl Store {
         self.with_conn(async |scope| {
             let trashed_path = scope.json_element_text("f", "path");
             let trashed_files = scope.json_elements("d.files", "f");
-            let mut sql = scope.sql(
-                "SELECT path FROM (SELECT * FROM (SELECT path FROM files WHERE path > ",
-            );
+            // Each side takes its own page first: the live records by their index, the trash by none.
+            let mut sql =
+                scope.sql("SELECT path FROM (SELECT * FROM (SELECT path FROM files WHERE path > ");
             sql.bind(after)
                 .push_bind(" AND NOT (blob_id IS NOT NULL AND size = 0) ORDER BY path LIMIT ", limit)
                 .push(") AS live UNION SELECT * FROM (SELECT ")
@@ -219,12 +221,11 @@ impl Store {
                 .push(&trashed_path)
                 .push_bind(" > ", after)
                 .push_bind(" ORDER BY 1 LIMIT ", limit)
-                .push(") AS trashed UNION SELECT * FROM (SELECT path FROM file_versions WHERE path > ")
-                .bind(after)
+                // The bytes of the versions before a file's newest, which no record names.
+                .push_bind(") AS trashed UNION SELECT * FROM (SELECT path FROM file_versions WHERE path > ", after)
                 .push_bind(" AND NOT (blob_id IS NOT NULL AND size = 0) ORDER BY path LIMIT ", limit)
-                .push(") AS versions UNION SELECT * FROM (SELECT ('blobs/' || blob_id::text) AS path \
-                       FROM blobs WHERE ref_count > 0 AND size > 0 AND ('blobs/' || blob_id::text) > ")
-                .bind(after)
+                .push_bind(") AS versions UNION SELECT * FROM (SELECT ('blobs/' || blob_id::text) AS path \
+                       FROM blobs WHERE ref_count > 0 AND size > 0 AND ('blobs/' || blob_id::text) > ", after)
                 .push_bind(" ORDER BY 1 LIMIT ", limit)
                 .push_bind(") AS dav_blobs) AS recorded ORDER BY path LIMIT ", limit);
             scope.all(sql).await

@@ -1,0 +1,191 @@
+/**
+ * Chunk isolation boundaries for `fvoci:check-chunk-isolation`: allowed boot
+ * preloads, pre-authentication entry stems, lazy-split modules, and lazy
+ * feature folders that must never leak into boot, pre-auth, shell, board,
+ * wiki, or file-viewer static closures.
+ */
+
+/** Exact set of chunk stems allowed in `index.html` `<link rel="modulepreload">`. */
+export const EXPECTED_BOOT_PRELOADS: ReadonlySet<string> = new Set([
+  'preload-helper',
+  'clsx',
+  'svelte',
+  'urls',
+  'chunk-reload.svelte',
+  'display',
+  'code-lines',
+  'language',
+  'runtime',
+  'fragment-token',
+  // What the device keeps (lib/device-storage.ts), shared by display, code-lines and fragment-token.
+  'device-storage',
+  'back.svelte',
+  'dates',
+  'wire',
+]);
+
+/** Boot entry and pre-authentication chunk stems that must stay isolated from the workspace shell. */
+export const PREAUTH_ENTRIES = [
+  'index',
+  'App',
+  'SignInPage',
+  'InvitePage',
+  'AccountLeaving',
+  'ResetPasswordApp',
+  'VerifyEmailApp',
+  'RevertEmailApp',
+  'ConfirmEmailApp',
+  'FormEntry',
+] as const;
+
+/** Chunk stems forbidden inside any pre-authentication entry's static import closure. */
+export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
+  'WorkspaceShellHost',
+  'BoardPage',
+  'OperatorAdminHost',
+  'i18n-shell',
+  'i18n-board',
+  'i18n-org',
+  'i18n-docs',
+  'i18n-file-versions',
+  'i18n-rnr',
+  'i18n-fsrs',
+]);
+
+/** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
+export const FORBIDDEN_PREAUTH_MODULES = [
+  'src/app/WorkspaceShellHost.svelte',
+  'src/app/BoardPage.svelte',
+  'src/app/OperatorAdminHost.svelte',
+  'src/lib/features/operator-admin/OperatorAdminPage.svelte',
+  'src/lib/features/operator-admin/operator-export.ts',
+  'src/lib/state/operator-admin.svelte.ts',
+  'src/lib/api/operator.ts',
+  'src/lib/state/memory/organizations.ts',
+  'src/lib/state/memory/operator.ts',
+  'src/lib/state/memory/operator-mail.ts',
+  'src/lib/state/memory/operator-shared.ts',
+  'src/lib/state/operator-mail.svelte.ts',
+  'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
+  'src/lib/components/file-viewer/FileEditor.svelte',
+  'src/lib/file-viewer/editing.svelte.ts',
+  'src/lib/file-viewer/rhwp-host.ts',
+  'src/lib/features/wiki/ImportDocumentDialog.svelte',
+  'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/spreadsheet-mapping.ts',
+] as const;
+
+/** Lazy-split module suffixes forbidden inside `WorkspaceShellHost`, `BoardPage`, `WikiPage`, and `FileViewer` static closures. */
+export const LAZY_SPLIT_MODULES = [
+  'src/lib/features/search/SearchDialogBody.svelte',
+  'src/lib/features/notifications/NotificationBellPanel.svelte',
+  'src/lib/features/view-header/FilterEditor.svelte',
+  'src/lib/features/view-header/SortEditor.svelte',
+  'src/lib/features/view-header/PropertiesPanel.svelte',
+  'src/lib/features/view-header/view-csv.ts',
+  'src/lib/features/view-header/view-ics.ts',
+  'src/lib/features/shell/NewOrganizationDialog.svelte',
+  'src/lib/features/shell/ShortcutsDialogBody.svelte',
+  'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
+  'src/lib/components/file-viewer/FileEditor.svelte',
+  'src/lib/file-viewer/editing.svelte.ts',
+  'src/lib/file-viewer/rhwp-host.ts',
+  'src/lib/features/wiki/ImportDocumentDialog.svelte',
+  'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
+  'src/lib/features/board-import/spreadsheet-mapping.ts',
+  'src/app/TimeHost.svelte',
+  'src/app/PasswordNoticeHost.svelte',
+  'src/app/OperatorAdminHost.svelte',
+  'src/lib/features/operator-admin/OperatorAdminPage.svelte',
+  'src/lib/features/operator-admin/operator-export.ts',
+  'src/lib/state/operator-admin.svelte.ts',
+  'src/lib/api/operator.ts',
+  'src/lib/state/memory/organizations.ts',
+  'src/lib/state/memory/operator.ts',
+  'src/lib/state/memory/operator-mail.ts',
+  'src/lib/state/memory/operator-shared.ts',
+  'src/lib/state/operator-mail.svelte.ts',
+  'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
+  'src/lib/features/academic/AcademicStudio.svelte',
+  'src/lib/features/academic/stats/ols.ts',
+  'src/lib/features/academic/export/docx.ts',
+  'src/lib/features/academic/export/hwpx.ts',
+  'src/lib/features/academic/cite/format.ts',
+  'src/app/TripPage.svelte',
+  'src/lib/features/forms/BoardFormsSection.svelte',
+  'src/lib/features/forms/FormEditorSheet.svelte',
+  'src/app/SharedTripPage.svelte',
+  'src/lib/features/trip/TripScreen.svelte',
+  'src/lib/features/trip/TripRouteMap.svelte',
+  'src/lib/state/trip.svelte.ts',
+  'src/lib/state/trip-create.ts',
+  'src/lib/api/trips.ts',
+  'src/lib/api/shared-trip.ts',
+  'src/lib/state/memory/trips.ts',
+  'src/lib/features/academic-rnr/AcademicRnrStudio.svelte',
+  'src/lib/features/academic-rnr/studio.svelte.ts',
+  'src/lib/features/academic-rnr/coverage.ts',
+  'src/lib/features/academic-rnr/parse/decision-letter.ts',
+  'src/lib/features/academic-rnr/parse/package-text.ts',
+  'src/lib/features/academic-rnr/export/latex.ts',
+  'src/lib/features/academic-rnr/export/docx.ts',
+  'src/lib/features/academic-rnr/export/hwpx.ts',
+  'src/lib/features/academic-rnr/export/markdown.ts',
+  'src/lib/state/rnr-board.ts',
+  'src/app/DocumentStudioPage.svelte',
+  'src/lib/features/document-studio/DocumentStudio.svelte',
+  'src/lib/features/document-studio/studio-package.ts',
+  'src/lib/features/card/CardLocationMap.svelte',
+  'src/lib/api/fsrs.ts',
+  'src/lib/state/fsrs.svelte.ts',
+  'src/lib/state/memory/fsrs.ts',
+] as const;
+
+/**
+ * Features fetched only when they are opened (a body's `/`, a board's insights), kept out
+ * by folder: no module of one is in the static closure of the boot or a pre-auth entry
+ * (`PREAUTH_ENTRIES`) or of `WorkspaceShellHost`; the pages that open one (`BoardPage`,
+ * `WikiPage`, `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
+ * and its opener), never the feature itself. The board's insights and its automations have
+ * no opener of their own: `BoardPage` imports their dialog on demand, as the organization's
+ * screen (`OrgHost`) does its webhooks. A module of a feature kept outside its folder
+ * (`elsewhere`) is kept out the same way, and a pre-auth entry names it to preload for
+ * nothing it imports on demand either.
+ */
+export const LAZY_FEATURES: readonly {
+  directory: string;
+  opens: readonly string[];
+  elsewhere?: readonly string[];
+}[] = [
+  {
+    directory: 'src/lib/features/filing-compare/',
+    opens: ['FilingCompareHost.svelte', 'opener.svelte.ts'],
+  },
+  { directory: 'src/lib/features/board-insights/', opens: [] },
+  { directory: 'src/lib/features/automations/', opens: [] },
+  // An organization's webhooks: fetched when an administrator opens them on its screen.
+  // Their state's values go with them: the memory backend, in every pre-auth closure,
+  // and the organization's state import its types alone.
+  {
+    directory: 'src/lib/features/organization/webhooks/',
+    opens: [],
+    elsewhere: ['src/lib/state/org-webhooks.ts'],
+  },
+  // Self-hosted vector maps (MapLibre GL + PMTiles): dynamically imported only when a
+  // Map board view, card location/route map, or TripRouteMap vector mode is opened.
+  { directory: 'src/lib/components/vector-map/', opens: [] },
+  { directory: 'src/lib/features/views/map/', opens: [] },
+  { directory: 'node_modules/maplibre-gl/', opens: [] },
+  { directory: 'node_modules/pmtiles/', opens: [] },
+  // Sandboxed HWP/HWPX web studio (`vendor/rhwp-studio` + `@rhwp/core`): isolated inside
+  // `editor-frame.html` and reached only behind dynamic `import()` of `FileEditor`.
+  { directory: 'src/editor-frame/', opens: [] },
+  { directory: 'vendor/rhwp-studio/', opens: [] },
+  { directory: 'node_modules/@fvoci/rhwp-studio/', opens: [] },
+  { directory: 'node_modules/@rhwp/core/', opens: [] },
+  // Strictly lazy KaTeX renderer and FSRS flashcard feature: never statically bundled
+  // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
+  { directory: 'node_modules/katex/', opens: [] },
+  { directory: 'src/lib/features/fsrs/', opens: [] },
+];

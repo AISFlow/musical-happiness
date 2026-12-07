@@ -1,5 +1,5 @@
-//! WebDAV device token issuance, listing, revocation, and reusable verification
-//! (shared by `/dav/**` and Wave 25C `library_sync` endpoints).
+//! WebDAV device token issuance, listing, revocation, and reusable verification, for
+//! `/dav/**` and for any other endpoint that takes a device token's scope.
 
 use std::net::IpAddr;
 use std::time::Instant;
@@ -44,7 +44,8 @@ impl App {
     /// failed-attempt rate limiting, constant-time digest comparison, revocation/expiry,
     /// organization membership, plan entitlements, and SSO/integrations gating.
     ///
-    /// Reusable outside `/dav/**` (for example by Wave 25C `library_sync` endpoints).
+    /// Reusable outside `/dav/**`: an endpoint that asks for the `library_sync` scope
+    /// verifies a token the same way.
     ///
     /// # Errors
     ///

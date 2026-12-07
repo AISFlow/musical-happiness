@@ -83,8 +83,9 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns `403` if pinned to another workspace, `404` if workspace is absent or not in
-    /// `verified.org_id` or user is not a member, or store errors.
+    /// Returns `403` if pinned to another workspace, `404` if workspace is absent, in the
+    /// trash or not in `verified.org_id`, or the user is no member of it or a guest, or
+    /// store errors.
     pub(crate) async fn resolve_workspace_dav_root(
         &self,
         verified: &VerifiedDavToken,
@@ -111,6 +112,11 @@ impl App {
         let role: WorkspaceRole = role_text
             .parse()
             .map_err(|_| AppError::internal("unknown workspace member role"))?;
+        // A guest of the workspace sees the boards it was invited to and nothing else of
+        // it: its drive is as absent for them as for one who is no member.
+        if role == WorkspaceRole::Guest {
+            return Err(AppError::not_found("workspace"));
+        }
         let root = verified
             .app
             .store()
@@ -118,7 +124,7 @@ impl App {
             .await?;
         Ok(DavRootAccess {
             root,
-            can_write: role != WorkspaceRole::Guest,
+            can_write: true,
         })
     }
 

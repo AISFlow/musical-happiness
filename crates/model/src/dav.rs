@@ -71,7 +71,7 @@ pub fn is_finder_metadata_chatter(name: &str) -> bool {
 pub enum DavTokenScope {
     /// WebDAV access under `/dav/…`.
     Dav,
-    /// Library metadata sync access (used by Wave 25C Zotero metadata sync endpoints).
+    /// Access to sync the metadata of the member's bibliographic library (Zotero).
     LibrarySync,
 }
 

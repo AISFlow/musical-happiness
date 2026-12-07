@@ -405,3 +405,38 @@ test('the editor’s page, opened as a page of the app, runs nothing', async ({ 
   }));
   expect(found).toEqual({ origin: 'null', said: [], studio: false, body: 0 });
 });
+
+test('editor frame syncs live --fvoci-background across dark and light theme switches', async ({
+  page,
+}) => {
+  await openCard(page);
+  await edit(page, '테마.hwpx', koreanHwpx(), HWPX_TYPE);
+  const inside = editorFrame(page);
+
+  const hostBg = () =>
+    page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+    );
+  const frameBg = () =>
+    inside.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--fvoci-background').trim(),
+    );
+
+  const lightHostBg = await hostBg();
+  expect(lightHostBg).not.toBe('');
+  await expect.poll(frameBg).toBe(lightHostBg);
+
+  // Switch host root to dark theme -> MutationObserver immediately mirrors dark --background.
+  await page.evaluate(() => {
+    document.documentElement.classList.add('dark');
+  });
+  const darkHostBg = await hostBg();
+  expect(darkHostBg).not.toBe(lightHostBg);
+  await expect.poll(frameBg).toBe(darkHostBg);
+
+  // Switch host root back to light theme -> frame mirrors light --background immediately.
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('dark');
+  });
+  await expect.poll(frameBg).toBe(lightHostBg);
+});
