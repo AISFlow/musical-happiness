@@ -3869,6 +3869,134 @@ ALTER TABLE library_items FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON library_items USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Personal per-user FSRS spaced-repetition flashcards (Q/A and `{{cloze}}`) with optional
+-- typed source anchors (`wiki`, `card`, `unit`, `file`, and forward-compatible `paper`).
+-- Strictly per-user (`user_id`), org-walled (`org_wall`), never broadcast or shared.
+CREATE TABLE fsrs_cards (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    deck_container_id uuid,
+    card_kind text NOT NULL,
+    front text NOT NULL,
+    back text NOT NULL DEFAULT '',
+    cloze_index integer NOT NULL DEFAULT 1,
+    tags jsonb NOT NULL DEFAULT '[]',
+    source_kind text,
+    source_container_id uuid,
+    source_target_id text,
+    source_page_number integer,
+    source_section_anchor text NOT NULL DEFAULT '',
+    source_quote text NOT NULL DEFAULT '',
+    state smallint NOT NULL DEFAULT 0,
+    stability double precision NOT NULL DEFAULT 0,
+    difficulty double precision NOT NULL DEFAULT 0,
+    elapsed_days double precision NOT NULL DEFAULT 0,
+    scheduled_days double precision NOT NULL DEFAULT 0,
+    reps integer NOT NULL DEFAULT 0,
+    lapses integer NOT NULL DEFAULT 0,
+    due_at timestamptz NOT NULL,
+    last_review_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT fsrs_cards_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT fsrs_cards_kind_check CHECK (card_kind IN ('qa', 'cloze')),
+    CONSTRAINT fsrs_cards_front_check CHECK (char_length(front) BETWEEN 1 AND 10000),
+    CONSTRAINT fsrs_cards_back_check CHECK (char_length(back) <= 10000),
+    CONSTRAINT fsrs_cards_cloze_index_check CHECK (cloze_index BETWEEN 1 AND 50),
+    CONSTRAINT fsrs_cards_tags_check CHECK (jsonb_typeof(tags) = 'array'),
+    CONSTRAINT fsrs_cards_source_kind_check
+        CHECK (source_kind IS NULL OR source_kind IN ('wiki', 'card', 'unit', 'file', 'paper')),
+    CONSTRAINT fsrs_cards_source_shape_check CHECK (
+        (source_kind IS NULL
+            AND source_container_id IS NULL
+            AND source_target_id IS NULL
+            AND source_page_number IS NULL
+            AND source_section_anchor = ''
+            AND source_quote = '')
+        OR (source_kind IN ('wiki', 'card', 'unit', 'file')
+            AND source_container_id IS NOT NULL
+            AND source_target_id IS NOT NULL
+            AND char_length(source_target_id) BETWEEN 1 AND 255)
+        OR (source_kind = 'paper'
+            AND source_target_id IS NOT NULL
+            AND char_length(source_target_id) BETWEEN 1 AND 255)
+    ),
+    CONSTRAINT fsrs_cards_source_page_check
+        CHECK (source_page_number IS NULL OR source_page_number BETWEEN 1 AND 100000),
+    CONSTRAINT fsrs_cards_source_section_check CHECK (char_length(source_section_anchor) <= 256),
+    CONSTRAINT fsrs_cards_source_quote_check CHECK (char_length(source_quote) <= 500),
+    CONSTRAINT fsrs_cards_state_check CHECK (state BETWEEN 0 AND 3),
+    CONSTRAINT fsrs_cards_metrics_check CHECK (
+        stability >= 0 AND difficulty >= 0 AND difficulty <= 10
+        AND elapsed_days >= 0 AND scheduled_days >= 0
+        AND reps >= 0 AND lapses >= 0
+    ),
+    CONSTRAINT fsrs_cards_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_cards_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_cards_deck_container_org_fkey
+        FOREIGN KEY (org_id, deck_container_id) REFERENCES containers (org_id, id)
+        ON DELETE SET NULL (deck_container_id)
+);
+CREATE INDEX fsrs_cards_user_due_idx
+    ON fsrs_cards (org_id, workspace_id, user_id, due_at, id);
+CREATE INDEX fsrs_cards_user_idx ON fsrs_cards (user_id);
+CREATE INDEX fsrs_cards_deck_container_idx
+    ON fsrs_cards (org_id, deck_container_id)
+    WHERE deck_container_id IS NOT NULL;
+CREATE INDEX fsrs_cards_source_idx
+    ON fsrs_cards (org_id, workspace_id, user_id, source_kind, source_target_id)
+    WHERE source_kind IS NOT NULL;
+ALTER TABLE fsrs_cards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fsrs_cards FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON fsrs_cards USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Immutable per-user FSRS review log capturing each rating transition on an `fsrs_cards` row.
+CREATE TABLE fsrs_review_logs (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    card_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    rating smallint NOT NULL,
+    state_before smallint NOT NULL,
+    state_after smallint NOT NULL,
+    stability_before double precision NOT NULL,
+    stability_after double precision NOT NULL,
+    difficulty_before double precision NOT NULL,
+    difficulty_after double precision NOT NULL,
+    elapsed_days double precision NOT NULL,
+    scheduled_days double precision NOT NULL,
+    reviewed_at timestamptz NOT NULL,
+    CONSTRAINT fsrs_review_logs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT fsrs_review_logs_rating_check CHECK (rating BETWEEN 1 AND 4),
+    CONSTRAINT fsrs_review_logs_state_check
+        CHECK (state_before BETWEEN 0 AND 3 AND state_after BETWEEN 0 AND 3),
+    CONSTRAINT fsrs_review_logs_metrics_check CHECK (
+        stability_before >= 0 AND stability_after >= 0
+        AND difficulty_before >= 0 AND difficulty_before <= 10
+        AND difficulty_after >= 0 AND difficulty_after <= 10
+        AND elapsed_days >= 0 AND scheduled_days >= 0
+    ),
+    CONSTRAINT fsrs_review_logs_card_org_fkey
+        FOREIGN KEY (org_id, card_id) REFERENCES fsrs_cards (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT fsrs_review_logs_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX fsrs_review_logs_card_idx
+    ON fsrs_review_logs (org_id, card_id, reviewed_at DESC);
+CREATE INDEX fsrs_review_logs_user_idx
+    ON fsrs_review_logs (user_id, reviewed_at DESC);
+ALTER TABLE fsrs_review_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fsrs_review_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON fsrs_review_logs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

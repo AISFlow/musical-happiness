@@ -11,8 +11,9 @@
  */
 import { marked, type Token, type Tokens } from 'marked';
 
+import { parseMathTokens } from '../logic/math-tokens.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
-import { isAllowedHref, type DocMark, type DocNode } from './schema.ts';
+import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
 /** What was changed or lost, by kind, with the number of times. */
@@ -131,18 +132,38 @@ class Converter {
     return [marks.length > 0 ? { type: 'text', text, marks: [...marks] } : { type: 'text', text }];
   }
 
+  /** Splits plain inline text into text and `inlineMath` nodes when `$...$` tokens are present. */
+  mathText(text: string, marks: readonly DocMark[]): DocNode[] {
+    if (!text.includes('$') || marks.some((mark) => mark.type === 'code')) {
+      return this.text(text, marks);
+    }
+    const nodes: DocNode[] = [];
+    for (const token of parseMathTokens(text)) {
+      if (token.kind === 'text') {
+        nodes.push(...this.text(token.text, marks));
+      } else if (token.latex.length <= MAX_LATEX) {
+        nodes.push({ type: 'inlineMath', attrs: { latex: token.latex } });
+      } else {
+        nodes.push(...this.text(token.raw, marks));
+      }
+    }
+    return nodes;
+  }
+
   inline(tokens: readonly Token[] | undefined, marks: readonly DocMark[]): DocNode[] {
     const nodes: DocNode[] = [];
     for (const token of tokens ?? []) {
       switch (token.type) {
-        case 'text':
-        case 'escape': {
-          const inner = (token as Tokens.Text).tokens;
-          const written = token.text as string;
-          const text = token.type === 'text' ? withReferencesRead(written) : written;
-          nodes.push(...(inner ? this.inline(inner, marks) : this.text(text, marks)));
+        case 'text': {
+          const textToken = token as Tokens.Text;
+          const inner = textToken.tokens;
+          const text = withReferencesRead(textToken.text);
+          nodes.push(...(inner ? this.inline(inner, marks) : this.mathText(text, marks)));
           break;
         }
+        case 'escape':
+          nodes.push(...this.text(token.text as string, marks));
+          break;
         case 'strong':
           nodes.push(
             ...this.inline((token as Tokens.Strong).tokens, withMark(marks, { type: 'bold' })),
@@ -201,7 +222,16 @@ class Converter {
     return mergeText(nodes);
   }
 
-  paragraph(tokens: readonly Token[] | undefined): DocNode[] {
+  paragraph(tokens: readonly Token[] | undefined, rawText?: string): DocNode[] {
+    if (rawText !== undefined && this.#inside === 0) {
+      const trimmed = withReferencesRead(rawText).trim();
+      const parsed =
+        trimmed.startsWith('$$') && trimmed.endsWith('$$') ? parseMathTokens(trimmed) : [];
+      const only = parsed.length === 1 ? parsed[0] : undefined;
+      if (only?.kind === 'display' && only.latex.length <= MAX_LATEX) {
+        return [{ type: 'blockMath', attrs: { latex: only.latex } }];
+      }
+    }
     const content = this.inline(tokens, []);
     return content.length > 0 ? [{ type: 'paragraph', content }] : [];
   }
@@ -371,9 +401,11 @@ class Converter {
         case 'space':
         case 'def':
           break;
-        case 'paragraph':
-          nodes.push(...this.paragraph((token as Tokens.Paragraph).tokens));
+        case 'paragraph': {
+          const para = token as Tokens.Paragraph;
+          nodes.push(...this.paragraph(para.tokens, para.text));
           break;
+        }
         case 'text':
           nodes.push(...this.paragraph((token as Tokens.Text).tokens ?? [token]));
           break;

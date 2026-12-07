@@ -284,7 +284,7 @@ impl App {
     /// Each board is asked of the store, never of what an earlier request read: a board
     /// the user reads is kept and one they do not is not, and the reads of a question
     /// would tell which of the boards it names the user reads.
-    async fn container_read(
+    pub(crate) async fn container_read(
         &self,
         user_id: &str,
         container_id: &str,

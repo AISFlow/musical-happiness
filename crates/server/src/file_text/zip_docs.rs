@@ -7,7 +7,7 @@ use zip::ZipArchive;
 use super::normalize::TextCollector;
 use super::xml::{TagKind, TextMode, XmlHandler, local_name, parse_xml};
 
-/// Maximum ZIP directory entries accepted before refusing an archive.
+/// Maximum ZIP directory entries accepted before refusing an archive during text extraction.
 pub(crate) const MAX_ZIP_ENTRIES: usize = 4_096;
 
 /// Main `WordprocessingML` document part inside a `.docx` archive.
@@ -61,6 +61,10 @@ fn is_hwpx<R: Read + Seek>(archive: &mut ZipArchive<R>, names: &[String]) -> boo
     if names.iter().any(|name| name == HWPX_PACKAGE) {
         return true;
     }
+    has_hwpx_mimetype(archive)
+}
+
+fn has_hwpx_mimetype<R: Read + Seek>(archive: &mut ZipArchive<R>) -> bool {
     let Ok(entry) = archive.by_name("mimetype") else {
         return false;
     };

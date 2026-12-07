@@ -94,6 +94,29 @@ export const RECOUNT_LIMIT = 64;
 /** The most controls of a kind a count says. */
 export const CONTROL_COUNT_LIMIT = 10_000_000;
 
+/** The canonical design tokens the app mirrors from its theme into the sandboxed editor frame. */
+export const EDITOR_TOKEN_KEYS = [
+  'background',
+  'foreground',
+  'card',
+  'muted',
+  'mutedForeground',
+  'border',
+  'inputBorder',
+  'accent',
+  'primary',
+  'primaryForeground',
+  'ring',
+  'destructive',
+] as const;
+export type EditorTokenKey = (typeof EDITOR_TOKEN_KEYS)[number];
+export type EditorTokens = Record<EditorTokenKey, string>;
+
+/** The longest serialized CSS custom-property value accepted for one design token. */
+export const TOKEN_VALUE_LIMIT = 120;
+/** The largest viewport width or height, in CSS pixels, sent on container resize. */
+export const RESIZE_LIMIT = 32_768;
+
 export type ToEditor =
   | {
       kind: 'open';
@@ -105,6 +128,10 @@ export type ToEditor =
       theme: Theme;
       lang: string;
     }
+  /** Mirrors the host page's resolved theme and canonical design tokens into the frame. */
+  | { kind: 'theme'; theme: Theme; tokens: EditorTokens }
+  /** Tells the frame that its host container changed size so the canvas can re-measure. */
+  | { kind: 'resize'; width: number; height: number }
   /** Asks for the document as it is now, to be saved; answered with `exported` or `export-failed`. */
   | { kind: 'export'; request: number }
   /**
@@ -164,6 +191,66 @@ const isRequest = (value: unknown): value is number => isCount(value, REQUEST_LI
 
 const isName = (value: unknown): value is string =>
   typeof value === 'string' && value !== '' && value.length <= NAME_LIMIT;
+
+const SAFE_TOKEN_VALUE = /^[a-zA-Z0-9#(),.%/ +_-]*$/;
+
+const isTokenValue = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  value.length <= TOKEN_VALUE_LIMIT &&
+  SAFE_TOKEN_VALUE.test(value) &&
+  !/url\s*\(/i.test(value);
+
+const isDimension = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= RESIZE_LIMIT;
+
+function tokensOf(data: unknown): EditorTokens | undefined {
+  const fields = exactly(data, EDITOR_TOKEN_KEYS);
+  if (!fields) return undefined;
+  const {
+    background,
+    foreground,
+    card,
+    muted,
+    mutedForeground,
+    border,
+    inputBorder,
+    accent,
+    primary,
+    primaryForeground,
+    ring,
+    destructive,
+  } = fields;
+  if (
+    !isTokenValue(background) ||
+    !isTokenValue(foreground) ||
+    !isTokenValue(card) ||
+    !isTokenValue(muted) ||
+    !isTokenValue(mutedForeground) ||
+    !isTokenValue(border) ||
+    !isTokenValue(inputBorder) ||
+    !isTokenValue(accent) ||
+    !isTokenValue(primary) ||
+    !isTokenValue(primaryForeground) ||
+    !isTokenValue(ring) ||
+    !isTokenValue(destructive)
+  ) {
+    return undefined;
+  }
+  return {
+    background,
+    foreground,
+    card,
+    muted,
+    mutedForeground,
+    border,
+    inputBorder,
+    accent,
+    primary,
+    primaryForeground,
+    ring,
+    destructive,
+  };
+}
 
 function lossOf(data: unknown): Loss | undefined {
   const fields = exactly(data, ['code', 'subject', 'reason', 'path']);
@@ -270,6 +357,17 @@ export function readToEditor(data: unknown): ToEditor | undefined {
       if (!(bytes instanceof ArrayBuffer) || !(engine instanceof ArrayBuffer)) return undefined;
       if (!isTheme(theme) || !isLanguage(lang)) return undefined;
       return { kind: 'open', format, name, bytes, engine, theme, lang };
+    }
+    case 'theme': {
+      const fields = exactly(data, ['kind', 'theme', 'tokens']);
+      if (!fields || !isTheme(fields.theme)) return undefined;
+      const tokens = tokensOf(fields.tokens);
+      return tokens ? { kind: 'theme', theme: fields.theme, tokens } : undefined;
+    }
+    case 'resize': {
+      const fields = exactly(data, ['kind', 'width', 'height']);
+      if (!fields || !isDimension(fields.width) || !isDimension(fields.height)) return undefined;
+      return { kind: 'resize', width: fields.width, height: fields.height };
     }
     case 'export': {
       const request = exactly(data, ['kind', 'request'])?.request;

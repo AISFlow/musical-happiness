@@ -33,7 +33,7 @@ use crate::problems::Basis;
 #[cfg(test)]
 use finish::path_parameters;
 use finish::{finish_operations, plain_descriptions, sorted};
-use schemas::{Members, SCHEMAS, WORDS};
+use schemas::{Members, listed_schemas};
 use tags::TAGS;
 pub(crate) use tags::tag;
 
@@ -362,13 +362,13 @@ fn finish_schemas(document: &mut Value) -> Result<(), ContractError> {
     }
     schemas["Problem"]["x-problem-types"] = problem_types();
 
-    let listed: BTreeSet<&str> = SCHEMAS.iter().chain(WORDS).map(|(name, _)| *name).collect();
+    let listed: BTreeSet<&str> = listed_schemas().map(|(name, _)| *name).collect();
     if let Some(unlisted) = schemas.keys().find(|name| !listed.contains(name.as_str())) {
         return Err(ContractError(format!(
             "the schema {unlisted} is not listed in api::contract::SCHEMAS"
         )));
     }
-    for (name, members) in SCHEMAS.iter().chain(WORDS) {
+    for (name, members) in listed_schemas() {
         let schema = schemas.get_mut(*name).ok_or_else(|| {
             ContractError(format!(
                 "api::contract::SCHEMAS lists {name}, which no operation uses"

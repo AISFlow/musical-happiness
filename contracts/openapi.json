@@ -569,6 +569,42 @@
         ],
         "type": "string"
       },
+      "AnkiImportResult": {
+        "description": "Summary returned after importing an Anki `.tsv` deck.",
+        "properties": {
+          "cards": {
+            "description": "Imported flashcards with backend-computed next-interval previews.",
+            "items": {
+              "$ref": "#/components/schemas/FsrsCardView"
+            },
+            "type": "array"
+          },
+          "importedCount": {
+            "description": "Number of newly created cards.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skippedCount": {
+            "description": "Number of blank or invalid rows skipped.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "warnings": {
+            "description": "Non-fatal row warnings (at most 50).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards",
+          "importedCount",
+          "skippedCount",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "ApiToken": {
         "description": "A personal API token as its owner sees it: never the token itself, which is shown\nonce, when it is made.",
         "properties": {
@@ -4832,6 +4868,62 @@
         ],
         "type": "object"
       },
+      "CreateFsrsCard": {
+        "additionalProperties": false,
+        "description": "Request body for creating a personal FSRS flashcard.",
+        "properties": {
+          "back": {
+            "description": "Back answer (required for `qa`, optional extra notes for `cloze`).",
+            "type": "string"
+          },
+          "cardKind": {
+            "$ref": "#/components/schemas/FsrsCardKind",
+            "description": "Card format (`qa` or `cloze`)."
+          },
+          "clozeIndex": {
+            "description": "Active cloze deletion index (`1..=50`, default `1`).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "deckContainerId": {
+            "description": "Optional course or container deck ID.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "front": {
+            "description": "Front prompt or cloze text (1..=10,000 characters).",
+            "type": "string"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FsrsSourceAnchor",
+                "description": "Optional source anchor (`wiki`, `card`, `unit`, `file`, or `paper`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tags": {
+            "description": "Optional personal tags (at most 20 tags, each <= 64 characters).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cardKind",
+          "front"
+        ],
+        "type": "object"
+      },
       "CreateTimeEntryRequest": {
         "additionalProperties": false,
         "description": "Request body for manually logging a completed time entry (`POST /users/me/time/entries`).",
@@ -6233,6 +6325,10 @@
       "FileLease": {
         "description": "Whether somebody has a file open in the editor now, and who.",
         "properties": {
+          "canEditHwpStudio": {
+            "description": "Whether the organization's plan allows Hangul (`.hwp`, `.hwpx`) web studio editing\n(`can_edit_hwp_studio`). Always `true` when entitlements are off or for personal spaces.",
+            "type": "boolean"
+          },
           "editing": {
             "description": "Whether somebody holds the file's lease: has it open in the editor.",
             "type": "boolean"
@@ -6243,6 +6339,7 @@
           }
         },
         "required": [
+          "canEditHwpStudio",
           "editing",
           "editorId"
         ],
@@ -6643,6 +6740,500 @@
         ],
         "type": "object"
       },
+      "FsrsCard": {
+        "description": "Stored per-user FSRS flashcard.",
+        "properties": {
+          "back": {
+            "description": "Back answer or extra cloze explanation.",
+            "type": "string"
+          },
+          "cardKind": {
+            "$ref": "#/components/schemas/FsrsCardKind",
+            "description": "Card format (`qa` or `cloze`)."
+          },
+          "clozeIndex": {
+            "description": "Active cloze deletion index (`1..=50`).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "createdAt": {
+            "description": "Creation timestamp in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "deckContainerId": {
+            "description": "Optional course or container deck grouping identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "difficulty": {
+            "description": "Current item difficulty (`0` for new cards, `1.0..=10.0` once reviewed).",
+            "format": "double",
+            "type": "number"
+          },
+          "dueAt": {
+            "description": "Next due timestamp in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "elapsedDays": {
+            "description": "Elapsed days recorded at the last review.",
+            "format": "double",
+            "type": "number"
+          },
+          "front": {
+            "description": "Front prompt or cloze text.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Unique identifier of this flashcard.",
+            "type": "string"
+          },
+          "lapses": {
+            "description": "Total number of lapses (`Again` from `Review`).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "lastReviewAt": {
+            "description": "Last review timestamp in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "reps": {
+            "description": "Total number of reviews completed.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "scheduledDays": {
+            "description": "Scheduled interval in days.",
+            "format": "double",
+            "type": "number"
+          },
+          "source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FsrsSourceAnchor",
+                "description": "Optional typed source anchor for 1-click source jump."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stability": {
+            "description": "Current memory stability in days.",
+            "format": "double",
+            "type": "number"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FsrsState",
+            "description": "Current FSRS lifecycle state."
+          },
+          "tags": {
+            "description": "Personal tags attached to the card.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "updatedAt": {
+            "description": "Last modification timestamp in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "Workspace identifier owning this flashcard.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "back",
+          "cardKind",
+          "clozeIndex",
+          "createdAt",
+          "deckContainerId",
+          "difficulty",
+          "dueAt",
+          "elapsedDays",
+          "front",
+          "id",
+          "lapses",
+          "lastReviewAt",
+          "reps",
+          "scheduledDays",
+          "source",
+          "stability",
+          "state",
+          "tags",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "FsrsCardKind": {
+        "description": "Kind of flashcard (`qa` or `cloze`).",
+        "enum": [
+          "qa",
+          "cloze"
+        ],
+        "type": "string"
+      },
+      "FsrsCardList": {
+        "description": "Response listing a learner's FSRS flashcards in a workspace.",
+        "properties": {
+          "canUseFsrs": {
+            "description": "Whether the organization's plan currently permits FSRS creation and review mutations.",
+            "type": "boolean"
+          },
+          "cards": {
+            "description": "Cards matching the query with backend-computed next-interval previews.",
+            "items": {
+              "$ref": "#/components/schemas/FsrsCardView"
+            },
+            "type": "array"
+          },
+          "dueCount": {
+            "description": "Total due cards (`due_at <= now`) for this learner in the workspace.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalCount": {
+            "description": "Total cards owned by this learner in the workspace.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "canUseFsrs",
+          "cards",
+          "dueCount",
+          "totalCount"
+        ],
+        "type": "object"
+      },
+      "FsrsCardView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/FsrsCard",
+            "description": "The flashcard record."
+          },
+          {
+            "properties": {
+              "nextIntervals": {
+                "$ref": "#/components/schemas/FsrsIntervalPreviews",
+                "description": "Next-interval previews for `Again`, `Hard`, `Good`, and `Easy`."
+              }
+            },
+            "required": [
+              "nextIntervals"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "Flashcard paired with backend-computed next-interval previews for all four ratings."
+      },
+      "FsrsIntervalPreview": {
+        "description": "Next-interval preview for one rating choice.",
+        "properties": {
+          "dueAt": {
+            "description": "Resulting due timestamp in milliseconds since the Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "intervalSeconds": {
+            "description": "Delay until the next review in whole seconds.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dueAt",
+          "intervalSeconds"
+        ],
+        "type": "object"
+      },
+      "FsrsIntervalPreviews": {
+        "description": "Backend-computed next-interval previews for all four ratings.",
+        "properties": {
+          "again": {
+            "$ref": "#/components/schemas/FsrsIntervalPreview",
+            "description": "Preview if rated `Again` (`1`)."
+          },
+          "easy": {
+            "$ref": "#/components/schemas/FsrsIntervalPreview",
+            "description": "Preview if rated `Easy` (`4`)."
+          },
+          "good": {
+            "$ref": "#/components/schemas/FsrsIntervalPreview",
+            "description": "Preview if rated `Good` (`3`)."
+          },
+          "hard": {
+            "$ref": "#/components/schemas/FsrsIntervalPreview",
+            "description": "Preview if rated `Hard` (`2`)."
+          }
+        },
+        "required": [
+          "again",
+          "easy",
+          "good",
+          "hard"
+        ],
+        "type": "object"
+      },
+      "FsrsRating": {
+        "description": "Recall quality rating submitted by a learner (`1=Again`, `2=Hard`, `3=Good`, `4=Easy`).",
+        "enum": [
+          "again",
+          "hard",
+          "good",
+          "easy"
+        ],
+        "type": "string"
+      },
+      "FsrsReviewLog": {
+        "description": "One persisted FSRS review log entry.",
+        "properties": {
+          "cardId": {
+            "description": "Flashcard identifier.",
+            "type": "string"
+          },
+          "difficultyAfter": {
+            "description": "Difficulty after the review.",
+            "format": "double",
+            "type": "number"
+          },
+          "difficultyBefore": {
+            "description": "Difficulty before the review.",
+            "format": "double",
+            "type": "number"
+          },
+          "elapsedDays": {
+            "description": "Elapsed days since the prior review.",
+            "format": "double",
+            "type": "number"
+          },
+          "id": {
+            "description": "Unique identifier of this log entry.",
+            "type": "string"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/FsrsRating",
+            "description": "Rating submitted by the learner."
+          },
+          "reviewedAt": {
+            "description": "Review timestamp in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scheduledDays": {
+            "description": "Newly scheduled interval in days.",
+            "format": "double",
+            "type": "number"
+          },
+          "stabilityAfter": {
+            "description": "Stability after the review.",
+            "format": "double",
+            "type": "number"
+          },
+          "stabilityBefore": {
+            "description": "Stability before the review.",
+            "format": "double",
+            "type": "number"
+          },
+          "stateAfter": {
+            "$ref": "#/components/schemas/FsrsState",
+            "description": "State after the review."
+          },
+          "stateBefore": {
+            "$ref": "#/components/schemas/FsrsState",
+            "description": "State before the review."
+          }
+        },
+        "required": [
+          "cardId",
+          "difficultyAfter",
+          "difficultyBefore",
+          "elapsedDays",
+          "id",
+          "rating",
+          "reviewedAt",
+          "scheduledDays",
+          "stabilityAfter",
+          "stabilityBefore",
+          "stateAfter",
+          "stateBefore"
+        ],
+        "type": "object"
+      },
+      "FsrsSourceAnchor": {
+        "additionalProperties": false,
+        "description": "Typed source anchor stored on a flashcard for 1-click jump back to the exact origin.",
+        "properties": {
+          "containerId": {
+            "description": "Owning container ID (wiki, board, or course; optional for `paper`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FsrsSourceKind",
+            "description": "Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`)."
+          },
+          "pageNumber": {
+            "description": "Optional 1-based PDF/document page number.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Optional bounded excerpt quoted from the source (at most 500 characters).",
+            "type": "string"
+          },
+          "sectionAnchor": {
+            "description": "Optional wiki/unit section or heading anchor text.",
+            "type": "string"
+          },
+          "targetId": {
+            "description": "Target item ID (page/card/unit/paper UUID, or attachment `fileId`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "targetId"
+        ],
+        "type": "object"
+      },
+      "FsrsSourceJump": {
+        "description": "Live permission-checked resolution of a flashcard's 1-click source anchor.",
+        "properties": {
+          "available": {
+            "description": "`true` only when the source exists and the caller still holds read permission on it.",
+            "type": "boolean"
+          },
+          "containerId": {
+            "description": "Container ID (present only when `available` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "containerTitle": {
+            "description": "Readable container title (present only when `available` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileSize": {
+            "description": "File byte size when `source_kind` is `file` and `available` is `true`.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pageNumber": {
+            "description": "Exact PDF/document page number when present and `available` is `true`.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quote": {
+            "description": "Bounded quote excerpt (present only when `available` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "description": "`no_source` when unanchored, `unavailable` when deleted or access was revoked.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sectionAnchor": {
+            "description": "Exact wiki/unit section heading anchor when present and `available` is `true`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/FsrsSourceKind",
+                "description": "Source kind (present only when `available` is `true`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetId": {
+            "description": "Target ID (present only when `available` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "targetTitle": {
+            "description": "Readable target title or filename (present only when `available` is `true`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "available",
+          "containerId",
+          "containerTitle",
+          "fileSize",
+          "pageNumber",
+          "quote",
+          "reason",
+          "sectionAnchor",
+          "sourceKind",
+          "targetId",
+          "targetTitle"
+        ],
+        "type": "object"
+      },
+      "FsrsSourceKind": {
+        "description": "Kind of workspace source a review card is anchored to.",
+        "enum": [
+          "wiki",
+          "card",
+          "unit",
+          "file",
+          "paper"
+        ],
+        "type": "string"
+      },
+      "FsrsState": {
+        "description": "Learning lifecycle state of an FSRS card.",
+        "enum": [
+          "new",
+          "learning",
+          "review",
+          "relearning"
+        ],
+        "type": "string"
+      },
       "GeoKeySource": {
         "description": "Whose Google Maps API key a request uses.",
         "enum": [
@@ -6815,6 +7406,27 @@
           "h23"
         ],
         "type": "string"
+      },
+      "ImportAnkiTsvRequest": {
+        "additionalProperties": false,
+        "description": "Request body for importing an Anki-compatible `.tsv` deck.",
+        "properties": {
+          "content": {
+            "description": "Raw UTF-8 `.tsv` content (at most 2 MiB, 2,000 rows, 6 columns per row).",
+            "type": "string"
+          },
+          "deckContainerId": {
+            "description": "Optional course or container deck ID to associate imported cards with.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "type": "object"
       },
       "ImportCounts": {
         "description": "Counts of entities created by an import.",
@@ -11711,6 +12323,45 @@
         ],
         "description": "A page as `getPage` reads it, and the reactions to it."
       },
+      "PatchFsrsCard": {
+        "additionalProperties": false,
+        "description": "Request body for editing an existing personal FSRS flashcard.",
+        "properties": {
+          "back": {
+            "description": "Replacement back text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "clozeIndex": {
+            "description": "Replacement active cloze index (`1..=50`).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "front": {
+            "description": "Replacement front text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Replacement tag list.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PatchUnitNote": {
         "additionalProperties": false,
         "description": "Request body for updating a personal note on a course unit.\n\nOmitted fields leave the stored value unchanged; `null` is refused.",
@@ -13906,6 +14557,38 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ReviewFsrsCard": {
+        "additionalProperties": false,
+        "description": "Request body for submitting one FSRS recall rating.",
+        "properties": {
+          "rating": {
+            "$ref": "#/components/schemas/FsrsRating",
+            "description": "Learner recall rating (`again`, `hard`, `good`, or `easy`)."
+          }
+        },
+        "required": [
+          "rating"
+        ],
+        "type": "object"
+      },
+      "ReviewedFsrsCard": {
+        "description": "Response returned after recording one FSRS review rating.",
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/FsrsCardView",
+            "description": "Updated flashcard with recomputed next-interval previews."
+          },
+          "log": {
+            "$ref": "#/components/schemas/FsrsReviewLog",
+            "description": "Persisted review log entry."
+          }
+        },
+        "required": [
+          "card",
+          "log"
+        ],
         "type": "object"
       },
       "ScheduleUnitReview": {
@@ -33931,7 +34614,7 @@
         ]
       },
       "put": {
-        "description": "With an empty `leaseId`, takes the file's lease if nobody holds it; with the lease\nthe caller holds, holds on to it. Either way the lease lasts `seconds` from now,\nand is held on to before then (the web app does so every 30 seconds while the\neditor is open). A lease that ended and that nobody else took meanwhile is taken\nanew, under a new `leaseId`. A lease is one editor's: the caller's other window is\nrefused as anybody else is. 409 with the reason `file_being_edited` while another\nlease of the file is held; `getFileLease` then says who. For editors.",
+        "description": "With an empty `leaseId`, takes the file's lease if nobody holds it; with the lease\nthe caller holds, holds on to it. Either way the lease lasts `seconds` from now,\nand is held on to before then (the web app does so every 30 seconds while the\neditor is open). A lease that ended and that nobody else took meanwhile is taken\nanew, under a new `leaseId`. A lease is one editor's: the caller's other window is\nrefused as anybody else is. 409 with the reason `file_being_edited` while another\nlease of the file is held; `getFileLease` then says who. For Hangul documents\n(`.hwp`/`.hwpx` by extension or sniffed bytes) under `entitlements = on`, requires\n`can_edit_hwp_studio` (403 `plan_limit` otherwise). For editors.",
         "operationId": "holdFileLease",
         "parameters": [
           {
@@ -33982,6 +34665,16 @@
               }
             },
             "description": "The lease the caller holds now."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {
@@ -34138,7 +34831,7 @@
         "x-fvoci-api-token": "read"
       },
       "post": {
-        "description": "Makes a file that was uploaded to the same board or wiki (`uploadFile`,\n`tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what\n`getFile` gives from now on, wherever the file is shown, and the version before\nstays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The\nuploaded file is no file of its own after: its `fileId` names nothing. The file of\nthe path keeps its `fileId` and the name it was uploaded with. Versions past those\nthe server keeps go, the oldest first.\n\n`baseVersion` is the version the new one was made from. If the file has a newer\none by now, nothing changes: 409 with the reason `file_version_stale`, and the\nuploaded file is still a file of the board, to be attached on its own.\n\nThe uploaded file is one that no block shows and that has no versions of its own,\nand its `fileId` ends in the same extension as the file's; any other, and one the\nboard does not have, is 400 at `/fileId`. For editors.",
+        "description": "Makes a file that was uploaded to the same board or wiki (`uploadFile`,\n`tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what\n`getFile` gives from now on, wherever the file is shown, and the version before\nstays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The\nuploaded file is no file of its own after: its `fileId` names nothing. The file of\nthe path keeps its `fileId` and the name it was uploaded with. Versions past those\nthe server keeps go, the oldest first.\n\n`baseVersion` is the version the new one was made from. If the file has a newer\none by now, nothing changes: 409 with the reason `file_version_stale`, and the\nuploaded file is still a file of the board, to be attached on its own.\n\nThe uploaded file is one that no block shows and that has no versions of its own,\nand its `fileId` ends in the same extension as the file's; any other, and one the\nboard does not have, is 400 at `/fileId`. For Hangul documents (`.hwp`/`.hwpx` by\nextension or sniffed bytes) under `entitlements = on`, requires `can_edit_hwp_studio`\n(403 `plan_limit` otherwise). For editors.",
         "operationId": "addFileVersion",
         "parameters": [
           {
@@ -34189,6 +34882,16 @@
               }
             },
             "description": "The new version, the file's newest."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {
@@ -34420,7 +35123,7 @@
     },
     "/api/v1/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}/restore": {
       "post": {
-        "description": "Makes the bytes of the version the file's newest version again, as a new version\nby the caller (`restoredFrom` names the one gone back to): the versions between\nstay. A file whose newest version is the one asked for is left as it is, and that\nversion is the answer. `baseVersion` is the file's newest version as the caller\nread it; if the file has a newer one by now, nothing changes: 409 with the reason\n`file_version_stale`. A number the file has no version of, or has none of any more,\nis 404. For editors.",
+        "description": "Makes the bytes of the version the file's newest version again, as a new version\nby the caller (`restoredFrom` names the one gone back to): the versions between\nstay. A file whose newest version is the one asked for is left as it is, and that\nversion is the answer. `baseVersion` is the file's newest version as the caller\nread it; if the file has a newer one by now, nothing changes: 409 with the reason\n`file_version_stale`. A number the file has no version of, or has none of any more,\nis 404. For Hangul documents (`.hwp`/`.hwpx` by extension or sniffed bytes) under\n`entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise). For\neditors.",
         "operationId": "restoreFileVersion",
         "parameters": [
           {
@@ -34481,6 +35184,16 @@
               }
             },
             "description": "The file's newest version as it is now."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`)."
           },
           "409": {
             "content": {
@@ -40032,6 +40745,489 @@
         "summary": "Revoke an invitation",
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards": {
+      "get": {
+        "description": "Returns the caller's personal FSRS flashcards in the workspace ordered by `dueAt`\nascending, with backend-computed next-interval previews for `Again`, `Hard`, `Good`,\nand `Easy`, workspace-wide `dueCount` and `totalCount`, and `canUseFsrs`. Existing\ncards remain readable even after a plan downgrade.",
+        "operationId": "listFsrsCards",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` returns only FSRS flashcards currently due (`dueAt <= now`); `false` or omitted returns all matching cards.",
+            "in": "query",
+            "name": "dueOnly",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck.",
+            "in": "query",
+            "name": "deckContainerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`.",
+            "in": "query",
+            "name": "sourceKind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`).",
+            "in": "query",
+            "name": "sourceTargetId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional exact tag filter for personal FSRS flashcards.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum number of FSRS flashcards returned (1-500, default 100).",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsrsCardList"
+                }
+              }
+            },
+            "description": "The caller's personal FSRS flashcards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List my FSRS flashcards in a workspace",
+        "tags": [
+          "courses"
+        ]
+      },
+      "post": {
+        "description": "Creates a personal Q/A or `{{cloze}}` flashcard in the workspace, optionally anchored\nto a readable wiki page, board card, study unit, attachment file (with `pageNumber`),\nor forward-compatible academic paper anchor. Requires `can_use_fsrs` when entitlements\nare enabled (`403 plan_limit` otherwise). Diaries can never be anchored.",
+        "operationId": "createFsrsCard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFsrsCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsrsCardView"
+                }
+              }
+            },
+            "description": "The created personal FSRS flashcard."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Create a personal FSRS flashcard",
+        "tags": [
+          "courses"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}": {
+      "delete": {
+        "description": "Permanently deletes one of the caller's personal FSRS flashcards and its review log.\nAlways allowed even after a plan downgrade.",
+        "operationId": "deleteFsrsCard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
+            "in": "path",
+            "name": "fsrsCardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The personal FSRS flashcard was deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a personal FSRS flashcard",
+        "tags": [
+          "courses"
+        ]
+      },
+      "patch": {
+        "description": "Edits `front`, `back`, `clozeIndex`, or `tags` on one of the caller's personal FSRS\nflashcards. Requires `can_use_fsrs` when entitlements are enabled.",
+        "operationId": "patchFsrsCard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
+            "in": "path",
+            "name": "fsrsCardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchFsrsCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsrsCardView"
+                }
+              }
+            },
+            "description": "The updated personal FSRS flashcard."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Update a personal FSRS flashcard",
+        "tags": [
+          "courses"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/review": {
+      "post": {
+        "description": "Runs the deterministic pure-Rust FSRS-5 scheduler for `again`, `hard`, `good`, or\n`easy`, atomically updates the card's scheduling state, appends a review log entry,\nand returns the updated card with refreshed next-interval previews. Requires\n`can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).",
+        "operationId": "reviewFsrsCard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
+            "in": "path",
+            "name": "fsrsCardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewFsrsCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewedFsrsCard"
+                }
+              }
+            },
+            "description": "The updated flashcard and persisted review log."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Submit an FSRS recall rating for a flashcard",
+        "tags": [
+          "courses"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/source": {
+      "get": {
+        "description": "Re-verifies that the anchored wiki page, board card, study unit, file attachment, or\npaper container still exists and remains readable by the caller. If the source was\ndeleted or access was revoked, returns `available: false` with `reason: \"unavailable\"`\nwithout leaking hidden titles, quotes, or distinguishing deletion from revocation.",
+        "operationId": "resolveFsrsCardSource",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
+            "in": "path",
+            "name": "fsrsCardId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FsrsSourceJump"
+                }
+              }
+            },
+            "description": "Live permission-checked source jump target."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Resolve a flashcard's 1-click source anchor with live permission verification",
+        "tags": [
+          "courses"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/export/tsv": {
+      "get": {
+        "description": "Downloads the caller's personal Q/A and `{{cloze}}` flashcards in Anki `.tsv` format\nwith spreadsheet formula prefixes neutralized and optional UTF-8 BOM (`bom=true` by\ndefault). Always allowed even after a plan downgrade.",
+        "operationId": "exportAnkiTsv",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck.",
+            "in": "query",
+            "name": "deckContainerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.",
+            "in": "query",
+            "name": "bom",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/tab-separated-values; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Anki-compatible tab-separated values deck export."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Export personal FSRS flashcards as an Anki-compatible `.tsv` file",
+        "tags": [
+          "courses"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/learning/fsrs/import/tsv": {
+      "post": {
+        "description": "Parses Q/A and `{{cloze}}` rows under strict bounds (2 MiB, 2,000 rows, 6 columns per\nrow), strips HTML tags/scripts safely, and stores the cards atomically. Requires\n`can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).",
+        "operationId": "importAnkiTsv",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportAnkiTsvRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnkiImportResult"
+                }
+              }
+            },
+            "description": "Summary and created flashcards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Import an Anki-compatible `.tsv` deck into personal FSRS flashcards",
+        "tags": [
+          "courses"
         ]
       }
     },

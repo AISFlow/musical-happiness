@@ -67,6 +67,7 @@ mod entitlements_6tier;
 mod favorites;
 mod files;
 mod foreign_key_indexes;
+mod fsrs_cards;
 mod handles;
 mod image_files;
 mod instance_role_scope;

@@ -17,6 +17,10 @@ use std::borrow::Cow;
 use unicode_normalization::UnicodeNormalization as _;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory as _};
 
+/// UTF-8 byte order mark (`EF BB BF`) prepended to CSV exports so Microsoft Excel
+/// decodes Korean Hangul as UTF-8 on Windows and macOS.
+pub const CSV_UTF8_BOM: &[u8] = &[0xEF, 0xBB, 0xBF];
+
 /// Whether a spreadsheet could run `text` as a formula, as the module says it is read.
 #[must_use]
 pub fn runs_as_formula(text: &str) -> bool {

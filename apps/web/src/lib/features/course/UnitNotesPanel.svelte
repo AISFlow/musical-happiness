@@ -13,6 +13,7 @@
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
 
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import MathText from '$lib/components/math/MathText.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isComposing } from '$lib/keys.ts';
   import { relativeTime } from '$lib/logic/format.ts';
@@ -451,7 +452,7 @@
                 class="text-sm break-words whitespace-pre-wrap text-foreground"
                 data-testid="unit-note-content"
               >
-                {note.content}
+                <MathText text={note.content} />
               </p>
             {/if}
           </li>

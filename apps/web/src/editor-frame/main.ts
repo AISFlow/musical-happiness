@@ -21,13 +21,17 @@
 import './frame.css';
 
 import {
+  EDITOR_TOKEN_KEYS,
   readToEditor,
   type EditFailure,
   type EditFormat,
+  type EditorTokenKey,
+  type EditorTokens,
   type FromEditor,
   type Recount,
   type ToEditor,
 } from '$lib/file-viewer/editor-protocol.ts';
+import type { Theme } from '$lib/file-viewer/protocol.ts';
 
 import { tallyControls, type ControlTally } from '../viewer-frame/hwp-controls.ts';
 import type { FromWorker, ToWorker } from '../viewer-frame/hwp-messages.ts';
@@ -348,13 +352,59 @@ function holdNavigation(): void {
   }
 }
 
+const TOKEN_PROPERTIES: Readonly<Record<EditorTokenKey, string>> = {
+  background: '--fvoci-background',
+  foreground: '--fvoci-foreground',
+  card: '--fvoci-card',
+  muted: '--fvoci-muted',
+  mutedForeground: '--fvoci-muted-foreground',
+  border: '--fvoci-border',
+  inputBorder: '--fvoci-input-border',
+  accent: '--fvoci-accent',
+  primary: '--fvoci-primary',
+  primaryForeground: '--fvoci-primary-foreground',
+  ring: '--fvoci-ring',
+  destructive: '--fvoci-destructive',
+};
+
+/** Applies the host page's resolved theme and canonical design tokens to the frame root. */
+function applyThemeTokens(theme: Theme, tokens: EditorTokens): void {
+  const root = document.documentElement;
+  root.dataset.themeMode = theme;
+  root.dataset.themeEffective = theme;
+  root.style.colorScheme = `only ${theme}`;
+  let applied = false;
+  for (const key of EDITOR_TOKEN_KEYS) {
+    const value = tokens[key];
+    const property = TOKEN_PROPERTIES[key];
+    if (value) {
+      root.style.setProperty(property, value);
+      applied = true;
+    } else {
+      root.style.removeProperty(property);
+    }
+  }
+  if (applied) root.dataset.fvociTokens = '1';
+  else delete root.dataset.fvociTokens;
+}
+
 function listen(): void {
   let serving: ((message: ToEditor) => void) | undefined;
   let opening = false;
+  let syncedTheme: { theme: Theme; tokens: EditorTokens } | undefined;
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
     const message = readToEditor(event.data);
     if (!message) return;
+    if (message.kind === 'theme') {
+      syncedTheme = { theme: message.theme, tokens: message.tokens };
+      applyThemeTokens(message.theme, message.tokens);
+      return;
+    }
+    if (message.kind === 'resize') {
+      window.dispatchEvent(new Event('resize'));
+      return;
+    }
     if (message.kind !== 'open') {
       serving?.(message);
       return;
@@ -376,6 +426,7 @@ function listen(): void {
         // Counted while the editor starts: a save that comes first waits for it.
         const pages = resaved(format, file.slice(0), engine.slice(0));
         const host = await startEditor(theme, lang);
+        if (syncedTheme) applyThemeTokens(syncedTheme.theme, syncedTheme.tokens);
         const { pageCount } = await host.load(new Uint8Array(file), name);
         serving = serve(host, format, engine, opened, pages);
         tell({ kind: 'opened', pages: pageCount });
