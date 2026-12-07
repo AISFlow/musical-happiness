@@ -49,6 +49,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-docs',
   'i18n-file-versions',
   'i18n-rnr',
+  'i18n-fsrs',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -140,6 +141,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/starter-templates.ts',
   'src/lib/state/memory/wiki-revisions.ts',
   'src/lib/features/shell/folder-zip.ts',
+  'src/lib/api/fsrs.ts',
+  'src/lib/state/fsrs.svelte.ts',
+  'src/lib/state/memory/fsrs.ts',
 ] as const;
 
 /**
@@ -185,4 +189,8 @@ export const LAZY_FEATURES: readonly {
   { directory: 'vendor/rhwp-studio/', opens: [] },
   { directory: 'node_modules/@fvoci/rhwp-studio/', opens: [] },
   { directory: 'node_modules/@rhwp/core/', opens: [] },
+  // Strictly lazy KaTeX renderer and FSRS flashcard feature: never statically bundled
+  // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
+  { directory: 'node_modules/katex/', opens: [] },
+  { directory: 'src/lib/features/fsrs/', opens: [] },
 ];

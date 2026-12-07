@@ -3,10 +3,21 @@
   references and ⌘S manual versions), backlinks ("What links to this unit"),
   and comments (read-only for unjoined readers of an open course).
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const createFsrsCardChunk = new LazyChunk(
+    () => import('$lib/features/fsrs/CreateFsrsCardDialog.svelte'),
+  );
+</script>
+
 <script lang="ts">
+  import LayersIcon from '@lucide/svelte/icons/layers';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import type { Editor as TiptapEditor } from '@tiptap/core';
   import type { Attachment } from 'svelte/attachments';
+
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
 
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import { keepVersion, unitVersions } from '$lib/features/card/body-versions.svelte.ts';
@@ -46,6 +57,7 @@
     $props();
 
   let startedNoteFor = $state<string | undefined>(undefined);
+  let flashcardOpen = $state(false);
   const reviewStore = $derived(courseReviews(store));
   const unitNotes = $derived(reviewStore.notesUnitId === unit.unitId ? reviewStore.notes : []);
   const notesExpanded = $derived(
@@ -84,6 +96,17 @@
         }}
       >
         <PlusIcon class="size-3.5" aria-hidden="true" />{m.unit_notes_submit()}
+      </Button>{/if}{#if store.canTrackProgress && workspace.backend.fsrs && store.course?.workspaceId}<Button
+        variant="ghost"
+        size="sm"
+        class="text-muted-foreground roomy:min-h-touch"
+        data-testid="unit-flashcard-add"
+        onclick={() => {
+          createFsrsCardChunk.ensure();
+          flashcardOpen = true;
+        }}
+      >
+        <LayersIcon class="size-3.5" aria-hidden="true" />{m.unit_flashcard_add()}
       </Button>{/if}
   </div>
   <UnitReviewsPanel course={store} unitId={unit.unitId} {openings} />
@@ -121,4 +144,19 @@
 {/if}
 {#if unit.status === 'ready'}
   <UnitLessonFooter course={store} unitId={unit.unitId} {unitHref} {onOpenUnit} />
+{/if}
+{#if store.canTrackProgress && workspace.backend.fsrs && store.course?.workspaceId}
+  {@const courseWorkspaceId = store.course.workspaceId}
+  <LazyDialog chunk={createFsrsCardChunk} bind:open={flashcardOpen}>
+    {#snippet children(CreateFsrsCardDialog)}
+      <CreateFsrsCardDialog
+        bind:open={flashcardOpen}
+        {workspace}
+        workspaceId={courseWorkspaceId}
+        deckContainerId={store.courseId}
+        initialSource={{ kind: 'unit', containerId: store.courseId, targetId: unit.unitId }}
+        lockSource
+      />
+    {/snippet}
+  </LazyDialog>
 {/if}

@@ -320,6 +320,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-trip',
       'i18n-rnr',
       'i18n-forms',
+      'i18n-fsrs',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -1004,8 +1005,8 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
-  it('rejects any static leak of rhwp-studio, @rhwp/core, editor-frame, FileEditor, editing, or rhwp-host into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
-    const baseChunks: ChunkGraphNode[] = [
+  function isolationBaseChunks(): ChunkGraphNode[] {
+    return [
       {
         fileName: 'static/index-0000000000000001.js',
         imports: [],
@@ -1058,6 +1059,10 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       },
       ...linkPageChunks(0x20),
     ];
+  }
+
+  it('rejects any static leak of rhwp-studio, @rhwp/core, editor-frame, FileEditor, editing, or rhwp-host into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
     expect(verifyChunkIsolation(baseChunks)).toEqual([]);
 
     const mutations: readonly [string, string][] = [
@@ -1073,6 +1078,40 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       ['FileViewer', '/repo/apps/web/node_modules/@rhwp/core/pkg/rhwp.js'],
       ['FileViewer', '/repo/apps/web/src/lib/file-viewer/rhwp-host.ts'],
       ['Kanban', '/repo/apps/web/node_modules/@rhwp/core/pkg/rhwp.js'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
+
+  it('rejects any static leak of katex or FSRS modules into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    const mutations: readonly [string, string][] = [
+      [
+        'SignInPage',
+        '/repo/apps/web/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs',
+      ],
+      [
+        'BoardPage',
+        '/repo/apps/web/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs',
+      ],
+      [
+        'WikiPage',
+        '/repo/apps/web/node_modules/.pnpm/katex@0.19.1/node_modules/katex/dist/katex.mjs',
+      ],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/features/fsrs/FsrsDeckPanel.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/api/fsrs.ts'],
+      ['WikiPage', '/repo/apps/web/src/lib/state/fsrs.svelte.ts'],
+      ['FileViewer', '/repo/apps/web/src/lib/state/memory/fsrs.ts'],
     ];
     for (const [hostStem, leakedModule] of mutations) {
       const mutated = baseChunks.map((chunk) =>
