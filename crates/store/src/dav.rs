@@ -11,6 +11,7 @@ pub mod nodes;
 pub mod props;
 pub mod put;
 pub mod tokens;
+pub(crate) mod tree;
 
 use fvoci_model::OrgKind;
 use fvoci_model::dav::{

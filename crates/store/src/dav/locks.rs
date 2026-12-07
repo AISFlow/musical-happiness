@@ -1,16 +1,32 @@
 //! RFC 4918 Class 2 write locks (`dav_locks`) with `Depth: 0 | infinity`, shared-lock
 //! caps, indirect refresh, and atomic conflict checks.
 
-use fvoci_model::dav::{DavLockRecord, DavNode};
+use fvoci_model::dav::DavLockRecord;
 use fvoci_model::new_id;
 
 use crate::Store;
-use crate::dav::nodes::{collect_subtree_in_tx, lock_dav_nodes_in_tx};
+use crate::dav::nodes::lock_dav_nodes_in_tx;
+use crate::dav::tree;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
-const LOCK_COLUMNS: &str = "token, node_id, owner_user_id, scope, depth, owner_xml, \
-    timeout_secs::bigint, created_at, expires_at";
+macro_rules! lock_columns {
+    () => {
+        "token, node_id, owner_user_id, scope, depth, owner_xml, timeout_secs::bigint, \
+         created_at, expires_at"
+    };
+}
+
+const LOCK_COLUMNS: &str = lock_columns!();
+
+/// The locks of a subtree (`tree::subtree_sql`) that have not expired by the time bound
+/// after it.
+const SUBTREE_LOCKS: &str = concat!(
+    "SELECT ",
+    lock_columns!(),
+    " FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
+     AND expires_at > "
+);
 
 /// Maximum active shared locks allowed on a single resource (matches `fvoci_webdav::MAX_SHARED_LOCKS`).
 pub const MAX_SHARED_LOCKS_PER_NODE: usize = 64;
@@ -126,20 +142,9 @@ impl Store {
         now: i64,
     ) -> Result<Vec<DavLockRecord>, StoreError> {
         self.with_conn(async |scope| {
-            let tree = collect_subtree_in_tx(scope, node_id).await?;
-            if tree.is_empty() {
-                return Ok(Vec::new());
-            }
-            let ids: Vec<&str> = tree.iter().map(|n| n.id.as_str()).collect();
-            let mut sql = scope.sql([
-                "SELECT ",
-                LOCK_COLUMNS,
-                " FROM dav_locks WHERE expires_at > ",
-            ]);
+            let mut sql = tree::subtree_sql(scope, &[node_id], SUBTREE_LOCKS);
             sql.bind(Time(now))
-                .push(" AND node_id IN (")
-                .bind_list(ids.iter().map(|id| Id(id)))
-                .push(") ORDER BY created_at ASC, token ASC");
+                .push(" ORDER BY created_at ASC, token ASC");
             scope.all(sql).await
         })
         .await
@@ -189,31 +194,30 @@ impl Store {
     }
 }
 
+/// The node of the first unexpired lock under `node_id` (not on it) that a new lock of
+/// `req_scope` conflicts with: any, for an exclusive one; an exclusive one, for a shared.
+/// Expired locks under it are dropped first. The tree is held.
 async fn descendant_conflict_in_tx(
     scope: &mut Scope<'_>,
-    subtree: &[DavNode],
+    node_id: &str,
     req_scope: &str,
     now: i64,
 ) -> Result<Option<String>, StoreError> {
-    if subtree.len() <= 1 {
-        return Ok(None);
-    }
-    let desc_ids: Vec<&str> = subtree[1..].iter().map(|n| n.id.as_str()).collect();
-    let mut desc_sql = scope.sql([
-        "SELECT ",
-        LOCK_COLUMNS,
-        " FROM dav_locks WHERE expires_at > ",
-    ]);
-    desc_sql
-        .bind(Time(now))
-        .push(" AND node_id IN (")
-        .bind_list(desc_ids.iter().map(|id| Id(id)))
-        .push(")");
-    let desc_locks: Vec<DavLockRecord> = scope.all(desc_sql).await?;
-    Ok(desc_locks
-        .into_iter()
-        .find(|existing| req_scope == "exclusive" || existing.scope == "exclusive")
-        .map(|existing| existing.node_id))
+    let mut prune = tree::subtree_sql(
+        scope,
+        &[node_id],
+        "DELETE FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
+         AND expires_at <= ",
+    );
+    prune.bind(Time(now));
+    scope.execute(prune).await?;
+    let mut sql = tree::subtree_sql(scope, &[node_id], SUBTREE_LOCKS);
+    sql.bind(Time(now))
+        .push_bind(" AND node_id <> ", Id(node_id))
+        .push_bind(" AND (scope = 'exclusive' OR ", req_scope == "exclusive")
+        .push(") ORDER BY created_at ASC, token ASC LIMIT 1");
+    let found: Option<DavLockRecord> = scope.first(sql).await?;
+    Ok(found.map(|lock| lock.node_id))
 }
 
 impl Store {
@@ -229,15 +233,10 @@ impl Store {
         params: NewDavLock<'_>,
     ) -> Result<DavLockOutcome, StoreError> {
         self.transaction(async |scope| {
-            let subtree = if params.depth == "infinity" {
-                collect_subtree_in_tx(scope, params.node_id).await?
-            } else {
-                Vec::new()
-            };
+            tree::lock_trees_in_tx(scope, &[params.node_id]).await?;
             let mut lock_node_ids: Vec<&str> = Vec::new();
             lock_node_ids.extend_from_slice(params.ancestor_ids);
             lock_node_ids.push(params.node_id);
-            lock_node_ids.extend(subtree.iter().map(|n| n.id.as_str()));
             let locked = lock_dav_nodes_in_tx(scope, &lock_node_ids).await?;
             if !locked.iter().any(|n| n.id == params.node_id) {
                 return Err(StoreError::not_found("dav_node"));
@@ -257,7 +256,8 @@ impl Store {
             }
             if params.depth == "infinity"
                 && let Some(conflicting_node_id) =
-                    descendant_conflict_in_tx(scope, &subtree, params.scope, params.now).await?
+                    descendant_conflict_in_tx(scope, params.node_id, params.scope, params.now)
+                        .await?
             {
                 return Ok(DavLockOutcome::Conflict {
                     conflicting_node_id,

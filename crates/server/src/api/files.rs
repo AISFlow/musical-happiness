@@ -182,6 +182,7 @@ pub(super) async fn serve_stored(
 fn saved_as(record: &FileRecord) -> Result<CleanFilename, AppError> {
     CleanFilename::parse(&record.name)
         .or_else(|unfit| {
+            // A record is written with a name of a file: one that is none is the server's.
             tracing::warn!(%unfit, file_id = %record.id, "offering file under stored name");
             CleanFilename::parse(&record.stored_name)
         })
@@ -421,6 +422,8 @@ async fn serve_content(
     headers.insert(ACCEPT_RANGES, HeaderValue::from_static("bytes"));
 
     if *asked.method == Method::HEAD {
+        // The headers of a GET of the whole file, without its bytes (RFC 9110 §9.3.2):
+        // a range is defined for a GET alone (§14.2), so `Range` is not read.
         headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
         return Ok((StatusCode::OK, headers, Body::empty()).into_response());
     }

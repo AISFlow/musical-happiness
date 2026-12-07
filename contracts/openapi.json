@@ -27347,7 +27347,7 @@
         ]
       },
       "post": {
-        "description": "Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw\nsecret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients\n(macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.\nOptional `workspaceId` restricts the token to a single workspace root; omitting both\n`orgId` and `workspaceId` binds the token to the caller's personal space.",
+        "description": "Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw\nsecret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients\n(macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.\nOptional `workspaceId` restricts the token to a single workspace root; omitting both\n`orgId` and `workspaceId` binds the token to the caller's personal space. An account\nholds at most 25 live device tokens in an organization (fewer if its plan says so),\ncounted apart from its API tokens.",
         "operationId": "createDavToken",
         "requestBody": {
           "content": {

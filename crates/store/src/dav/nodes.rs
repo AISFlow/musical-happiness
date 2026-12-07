@@ -8,11 +8,10 @@ use fvoci_model::dav::{
 use fvoci_model::new_id;
 
 use crate::Store;
-use crate::blobs;
 use crate::dav::DAV_NODE_COLUMNS;
+use crate::dav::tree;
 use crate::db::{FromRow, Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::storage_quota;
 
 /// Result of resolving a WebDAV path from a root collection down a sequence of segments.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,31 +72,6 @@ pub(crate) async fn find_child_in_tx(
     ]);
     sql.bind(Id(parent_id)).push_bind(" AND name = ", name);
     scope.first(sql).await
-}
-
-/// Collects all descendant nodes of `root_id` (including `root_id` itself).
-pub(crate) async fn collect_subtree_in_tx(
-    scope: &mut Scope<'_>,
-    root_id: &str,
-) -> Result<Vec<DavNode>, StoreError> {
-    let mut sql = scope.sql([
-        "WITH RECURSIVE tree AS (\
-           SELECT ",
-        DAV_NODE_COLUMNS,
-        " FROM dav_nodes WHERE id = ",
-    ]);
-    sql.bind(Id(root_id)).push(
-        " UNION ALL \
-           SELECT c.id, c.org_id, c.root_kind, c.owner_id, c.workspace_id, \
-                  c.parent_id, c.name, c.kind, c.blob_id, c.size, c.etag, \
-                  c.content_type, c.display_name, c.is_metadata_hidden, \
-                  c.created_by, c.created_at, c.updated_at \
-           FROM dav_nodes AS c \
-           JOIN tree AS t ON c.parent_id = t.id\
-         ) SELECT ",
-    );
-    sql.push(DAV_NODE_COLUMNS).push(" FROM tree");
-    scope.all(sql).await
 }
 
 /// Returns `true` if `sqlx::Error` is a PostgreSQL unique violation (`23505`).
@@ -335,6 +309,7 @@ impl Store {
             });
         }
         self.transaction(async |scope| {
+            tree::lock_trees_in_tx(scope, &[parent_id]).await?;
             let locked = lock_dav_nodes_in_tx(scope, &[parent_id]).await?;
             let Some(parent) = locked.into_iter().next() else {
                 return Err(StoreError::not_found("dav_parent"));
@@ -398,9 +373,9 @@ impl Store {
         .await
     }
 
-    /// Deletes `node_id` (and every descendant if it is a collection), atomically
-    /// decrementing every referenced blob's `ref_count` and releasing logical bytes from
-    /// `org_storage.used_bytes`. Refuses deleting a root collection (`parent_id IS NULL`).
+    /// Deletes `node_id` and everything under it, with the tree held: each blob they name
+    /// loses their references (one left with none is doomed) and the organization gets
+    /// their bytes back. Refuses deleting a root collection (`parent_id IS NULL`).
     ///
     /// # Errors
     ///
@@ -408,56 +383,11 @@ impl Store {
     /// root collection), or [`StoreError::Database`].
     pub async fn delete_dav_node(&self, node_id: &str) -> Result<DeleteDavOutcome, StoreError> {
         self.transaction(async |scope| {
-            let tree = collect_subtree_in_tx(scope, node_id).await?;
-            if tree.is_empty() {
-                return Err(StoreError::not_found("dav_node"));
-            }
-            let node_ids: Vec<&str> = tree.iter().map(|n| n.id.as_str()).collect();
-            let locked = lock_dav_nodes_in_tx(scope, &node_ids).await?;
-            let Some(root) = locked.iter().find(|n| n.id == node_id) else {
-                return Err(StoreError::not_found("dav_node"));
-            };
-            if root.parent_id.is_none() {
+            let roots = tree::lock_trees_in_tx(scope, &[node_id]).await?;
+            if roots.iter().any(|root| root.id == node_id) {
                 return Err(StoreError::InvalidInput("cannot delete WebDAV root"));
             }
-            // Re-collect after locking root to capture any newly inserted descendants.
-            let full_tree = collect_subtree_in_tx(scope, node_id).await?;
-            let blob_refs: Vec<(String, Option<String>)> = full_tree
-                .iter()
-                .filter_map(|n| n.blob_id.clone().map(|b| (b, None)))
-                .collect();
-            let freed_bytes: i64 = full_tree
-                .iter()
-                .filter(|n| n.kind == DavNodeKind::Resource)
-                .map(|n| n.size)
-                .fold(0_i64, i64::saturating_add);
-            let deleted_nodes = u64::try_from(full_tree.len()).unwrap_or(u64::MAX);
-
-            // Lock referenced blobs before deleting dav_nodes, then drop dav_nodes
-            // (ON DELETE CASCADE removes descendants, dav_props, dav_locks), then apply
-            // blob ref_count decrements so no FK remains when a 0-ref blob is deleted.
-            let blob_id_strs: Vec<&str> = blob_refs.iter().map(|(id, _)| id.as_str()).collect();
-            let locked_blobs = blobs::lock_blobs_in_tx(scope, &blob_id_strs).await?;
-
-            let mut del = scope.sql("DELETE FROM dav_nodes WHERE id = ");
-            del.bind(Id(node_id));
-            scope.execute(del).await?;
-
-            let deltas: Vec<(String, Option<String>, i64)> = blob_refs
-                .into_iter()
-                .map(|(id, org)| (id, org, -1))
-                .collect();
-            let zeroed_blob_paths = blobs::apply_locked_deltas_in_tx(scope, &locked_blobs, &deltas)
-                .await?
-                .unwrap_or_default();
-            if freed_bytes > 0 {
-                storage_quota::adjust_used_bytes_in_tx(scope, None, -freed_bytes).await?;
-            }
-            Ok(DeleteDavOutcome {
-                deleted_nodes,
-                freed_bytes,
-                zeroed_blob_paths,
-            })
+            tree::release_subtree_in_tx(scope, node_id).await
         })
         .await
     }

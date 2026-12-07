@@ -74,7 +74,9 @@ impl Store {
             .map_or(DAV_TOKEN_MAX_LIVE, |cap| cap.min(DAV_TOKEN_MAX_LIVE));
         self.transaction(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
-            // Serialize per-org token issuance against plan cap via OrgPlan row lock.
+            // Two issuances for one account count its tokens one after the other, under
+            // its row held for update: the plan's row may be missing, and hold nothing.
+            crate::users::hold_user_for_cleanup(scope, row.user_id).await?;
             let mut lock_plan = scope.sql("SELECT org_id FROM org_entitlements WHERE org_id = ");
             lock_plan.bind(Id(&org_id)).push_lock(scope.row_lock(
                 LockRank::OrgPlan,
@@ -146,7 +148,8 @@ impl Store {
     }
 
     /// Checks whether `user_id` is a member of `workspace_id` in the scoped organization,
-    /// returning their workspace role (`"admin"`, `"member"`, `"guest"`) if present.
+    /// returning their workspace role (`"admin"`, `"member"`, `"guest"`) if present: none
+    /// for a workspace in the trash, whose drive is reached by nobody.
     ///
     /// # Errors
     ///
@@ -157,9 +160,12 @@ impl Store {
         user_id: &str,
     ) -> Result<Option<String>, StoreError> {
         self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT role FROM workspace_members WHERE workspace_id = ");
+            let mut sql = scope.sql(
+                "SELECT wm.role FROM workspace_members AS wm JOIN workspaces AS w \
+                 ON w.id = wm.workspace_id WHERE w.deleted_at IS NULL AND wm.workspace_id = ",
+            );
             sql.bind(Id(workspace_id))
-                .push_bind(" AND user_id = ", Id(user_id));
+                .push_bind(" AND wm.user_id = ", Id(user_id));
             scope.first(sql).await
         })
         .await
