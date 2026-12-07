@@ -4358,5 +4358,9 @@
   "rollup_aggregate_varianceHours": "Hours over the estimate",
   "rollup_property": "Property",
   "rollup_property_estimate": "Estimate in hours",
-  "rollup_save": "Save rollup"
+  "rollup_save": "Save rollup",
+  "deadline_badge_aoe": "AoE",
+  "deadline_badge_utc": "UTC",
+  "deadline_badge_title": "Ends {time} your time ({until})",
+  "course_exam_deadline": "The exam day ends in"
 }

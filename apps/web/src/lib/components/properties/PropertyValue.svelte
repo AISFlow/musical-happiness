@@ -151,6 +151,7 @@
     startOpen={open}
     onChange={change}
     extra={dateExtra}
+    deadlineTzMode={template.deadlineTzMode}
   />
 {:else if type === 'person' || type === 'multiPerson'}
   <PersonProperty

@@ -4358,5 +4358,9 @@
   "rollup_aggregate_varianceHours": "예상보다 넘긴 시간",
   "rollup_property": "속성",
   "rollup_property_estimate": "예상 시간 (시간)",
-  "rollup_save": "롤업 저장"
+  "rollup_save": "롤업 저장",
+  "deadline_badge_aoe": "AoE",
+  "deadline_badge_utc": "UTC",
+  "deadline_badge_title": "내 시간으로 {time}에 마감 ({until})",
+  "course_exam_deadline": "시험일이 끝나는 시간대"
 }
