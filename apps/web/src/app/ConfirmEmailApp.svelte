@@ -10,13 +10,26 @@
   let { router }: { router: Router } = $props();
   const change = startEmailChange();
 
-  /** Changes the address by the token; it then leaves `sessionStorage` too. */
+  function isEdu(): boolean {
+    return (
+      typeof location !== 'undefined' && new URLSearchParams(location.search).get('edu') === '1'
+    );
+  }
+
+  /** Completes the email change or EDU verification by the token; forgets it from `sessionStorage`. */
   async function confirm(token: string): Promise<void> {
     try {
-      await (await change).confirm(token);
+      const api = await change;
+      if (isEdu()) await api.completeEdu(token);
+      else await api.confirm(token);
       forgetFragmentToken(SCOPE);
     } catch (error) {
-      if (isBackendError(error) && error.errors.some((entry) => entry.pointer === '/token')) {
+      if (
+        isBackendError(error) &&
+        (error.errors.some((entry) => entry.pointer === '/token') ||
+          error.reason === 'edu_not_eligible' ||
+          error.reason === 'edu_limit_reached')
+      ) {
         forgetFragmentToken(SCOPE);
       }
       throw error;
@@ -25,5 +38,10 @@
 </script>
 
 {#key router.fragment}
-  <ConfirmEmailPage token={router.fragment.token} {confirm} homeHref={router.href({})} />
+  <ConfirmEmailPage
+    token={router.fragment.token}
+    mode={isEdu() ? 'edu' : 'email'}
+    {confirm}
+    homeHref={router.href({})}
+  />
 {/key}
