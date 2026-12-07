@@ -80,7 +80,8 @@ pub struct TripSettlementTransfer {
     pub amount_home_minor: i64,
 }
 
-/// Full multi-currency expense rollup and settlement plan for Tab 3.
+/// A trip's expenses summed in every currency, by category and by day, against its
+/// budget, with each traveler's balance and the fewest transfers that settle them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TripSettlementSummary {
@@ -88,6 +89,13 @@ pub struct TripSettlementSummary {
     pub home_currency: String,
     /// Grand total across all convertible expenses in `homeCurrency` minor units.
     pub total_home_minor: i64,
+    /// The trip's budget in `homeCurrency` minor units, if it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_home_minor: Option<i64>,
+    /// What is left of the budget after `totalHomeMinor`: below zero once it is spent
+    /// past; left out without a budget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_budget_home_minor: Option<i64>,
     /// Totals grouped by original currency code.
     pub totals_by_currency: Vec<TripCurrencyTotal>,
     /// Totals grouped by expense category.
@@ -323,9 +331,14 @@ impl Totals {
         let traveler_balances =
             build_traveler_balances(ordered_travelers, &self.paid, &self.owed, &nets);
         let transfers = minimize_transfers(&traveler_balances, &nets);
+        let total_home_minor = clamp_i64(self.total_home);
         TripSettlementSummary {
             home_currency: settings.home_currency.to_ascii_uppercase(),
-            total_home_minor: clamp_i64(self.total_home),
+            total_home_minor,
+            budget_home_minor: settings.budget_home_minor,
+            remaining_budget_home_minor: settings
+                .budget_home_minor
+                .map(|budget| budget.saturating_sub(total_home_minor)),
             totals_by_currency: self
                 .by_currency
                 .into_iter()

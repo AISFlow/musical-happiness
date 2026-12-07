@@ -1,40 +1,30 @@
-//! Wire types for the 4-tab Trip container (`ContainerKind::Trip`): settings, travelers,
-//! itinerary stops, Plan B wishlist, bookings, multi-currency expenses, tasks, packing
-//! checklists, emergency contacts, and snapshots.
+//! Wire types of a trip (`ContainerKind::Trip`): its settings, travelers and
+//! multi-currency expenses, its notes (an overview, its days and its Plan B, each a page
+//! written together), and the snapshot of all of it.
 
+mod expense_inputs;
 mod inputs;
-mod prep_inputs;
+mod notes;
 mod records;
 mod snapshot;
-mod tab_inputs;
 mod validation;
-mod wishlist_inputs;
 
-pub use inputs::{
-    NewTripStop, NewTripTraveler, TripDayShiftRequest, TripDayShiftResult, TripSettingsUpdate,
-    TripStopPatch, TripTravelerPatch,
+pub use expense_inputs::{
+    NewTripExpense, TripExpensePatch, TripExpenseSplitInput, validate_expense_splits,
 };
-pub use prep_inputs::{
-    NewTripContact, NewTripPackingItem, NewTripTask, TripContactPatch, TripPackingItemPatch,
-    TripTaskPatch,
+pub use inputs::{NewTripTraveler, TripSettingsUpdate, TripTravelerPatch};
+pub use notes::{
+    NewTripNote, TRIP_DAY_DATE_FIELD, TRIP_MAX_SEEDED_DAYS, TRIP_SECTION_FIELD, TripNote,
+    TripNotePatch, TripNoteSeed, TripSeedLanguage, check_note_fields, note_field_map,
+    note_fields, seed_trip_notes,
 };
 pub use records::{
-    ParseTripEnumError, TripBooking, TripBookingKind, TripContact, TripExpense,
-    TripExpenseCategory, TripExpenseSplit, TripExpenseSplitMode, TripPackingItem, TripPackingScope,
-    TripSettings, TripStop, TripTask, TripTransitMode, TripTraveler, TripWishlistCategory,
-    TripWishlistItem,
+    ParseTripEnumError, TripExpense, TripExpenseCategory, TripExpenseSplit, TripExpenseSplitMode,
+    TripSectionKind, TripSettings, TripTransitMode, TripTraveler,
 };
 pub use snapshot::{SharedTripSnapshot, TripImportCounts, TripImportResult, TripSnapshot};
-pub use tab_inputs::{
-    NewTripBooking, NewTripExpense, TripBookingPatch, TripExpensePatch, TripExpenseSplitInput,
-    validate_expense_splits,
-};
 pub use validation::{
     TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_CURRENCY_CHARS, TRIP_MAX_FILE_IDS, TRIP_MAX_NOTE_CHARS,
-    TRIP_MAX_POLYLINE_CHARS, TRIP_MAX_PRINCIPLES, TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER,
-    TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS, TRIP_MAX_URL_CHARS, TripList,
-    is_trip_date_time, is_web_url,
-};
-pub use wishlist_inputs::{
-    NewTripWishlistItem, TripStopDemoteRequest, TripWishlistItemPatch, TripWishlistPromoteRequest,
+    TRIP_MAX_SHORT_CHARS, TRIP_MAX_SORT_ORDER, TRIP_MAX_SPLITS_PER_EXPENSE, TRIP_MAX_TITLE_CHARS,
+    TripList, is_web_url,
 };
