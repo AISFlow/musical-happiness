@@ -8,8 +8,12 @@
   trips (`OrgGeoSettings.svelte`), the members'
   tokens that reach it (`OrgApiTokens.svelte`), its plan and what it used
   (`OrgUsage.svelte`), its integrations (the webhooks,
-  `webhooks/OrgWebhooks.svelte`, fetched when they are opened), and what was
-  done to the organization.
+  `webhooks/OrgWebhooks.svelte`, fetched when they are opened), what was
+  done to the organization, and its danger zone (`OrgDangerZone.svelte`, fetched as
+  the screen is read: requiring passkeys, and deleting the organization). Changing
+  the secrets of its sign-on, assistant or map service, where the server asks the
+  session to step up first, asks the reader for that (`StepUpDialog.svelte`) and
+  goes on.
   An administrator manages here; what is in a workspace they read by joining
   it. A refused change is told in a line at the top; the lists show what the
   server has.
@@ -22,6 +26,7 @@
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
 
   const webhooksChunk = new LazyChunk(() => import('./webhooks/OrgWebhooks.svelte'));
+  const dangerChunk = new LazyChunk(() => import('./OrgDangerZone.svelte'));
 </script>
 
 <script lang="ts">
@@ -42,6 +47,10 @@
   import { Button } from '$lib/ui/button/index.js';
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import PersonProfile from '$lib/components/person/PersonProfile.svelte';
+  import StepUpDialog from '$lib/components/step-up/StepUpDialog.svelte';
+  import { StepUpPrompt } from '$lib/components/step-up/step-up-prompt.svelte.ts';
+  import type { Security } from '$lib/state/security.ts';
+  import { securityProblem, stepUpAsked } from '$lib/state/security-words.ts';
 
   import OrgAi from './OrgAi.svelte';
   import OrgGeoSettings from './OrgGeoSettings.svelte';
@@ -63,6 +72,12 @@
     ssoSignInAddress?: string;
     /** What is shown of an organization this session does not open. */
     closed?: Snippet;
+    /** Passkeys, the step-up and deleting (`Account.security`); no danger zone without them. */
+    security?: (() => Promise<Security>) | undefined;
+    /** Shows the account's password again, to step up. */
+    confirmPassword?: ((password: string) => Promise<void>) | undefined;
+    /** The organization waits to be deleted now. */
+    onDeleted?: () => void;
   }
 
   let {
@@ -74,7 +89,21 @@
     closed,
     onSsoSignIn,
     ssoSignInAddress,
+    security,
+    confirmPassword,
+    onDeleted = () => undefined,
   }: Props = $props();
+
+  const stepUp = new StepUpPrompt();
+
+  /** Does it; where the server asks the session to step up first, asks the reader for that. */
+  function guarded<T>(action: () => Promise<T>): Promise<T> {
+    return security && confirmPassword ? stepUp.retrying(action, stepUpAsked) : action();
+  }
+
+  $effect(() => {
+    if (security && admin.status === 'ready') dangerChunk.ensure();
+  });
 
   nameWindow(() => [
     admin.status === 'ready' ? admin.organization?.name : undefined,
@@ -188,7 +217,7 @@
     {#key admin.orgId}
       <OrgSso
         read={() => admin.oidcProvider()}
-        save={(settings: OidcSettings) => admin.saveOidcProvider(settings)}
+        save={(settings: OidcSettings) => guarded(() => admin.saveOidcProvider(settings))}
         remove={() => admin.deleteOidcProvider()}
         onSignIn={onSsoSignIn}
         discard={() => admin.discardOidcPending()}
@@ -291,7 +320,7 @@
     {#key admin.orgId}
       <OrgAi
         read={() => admin.aiSettings()}
-        save={(change: OrgAiChange) => admin.saveAiSettings(change)}
+        save={(change: OrgAiChange) => guarded(() => admin.saveAiSettings(change))}
         test={(apiKey?: string, model?: string) => admin.testAi(apiKey, model)}
       />
     {/key}
@@ -299,7 +328,7 @@
     {#key admin.orgId}
       <OrgGeoSettings
         read={() => admin.geoSettings()}
-        save={(change: OrgGeoChange) => admin.saveGeoSettings(change)}
+        save={(change: OrgGeoChange) => guarded(() => admin.saveGeoSettings(change))}
         remove={() => admin.removeGeoSettings()}
       />
     {/key}
@@ -372,8 +401,26 @@
         onExport={admin.canExportAuditLog ? exportAudit : undefined}
       />
     </section>
+
+    {#if security && dangerChunk.value}
+      {@const OrgDangerZone = dangerChunk.value}
+      {#key admin.orgId}
+        <OrgDangerZone orgId={admin.orgId} {security} {guarded} {onDeleted} />
+      {/key}
+    {/if}
   {/if}
 </main>
+
+{#if security && confirmPassword}
+  {@const calls = security}
+  <StepUpDialog
+    prompt={stepUp}
+    ways={async () => (await calls()).stepUpState()}
+    onPassword={confirmPassword}
+    onPasskey={async () => (await calls()).stepUpWithPasskey()}
+    describe={securityProblem}
+  />
+{/if}
 
 <ConfirmDialog
   bind:open={stepDownOpen}

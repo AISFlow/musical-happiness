@@ -25,6 +25,7 @@ import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
+import type { Security } from '../state/security.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
@@ -158,6 +159,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** Passkeys, the step-up and organizations' deletion, fetched as their own chunk (`security.ts`). */
+  readonly security = (): Promise<Security> =>
+    (this.#security ??= import('./security.ts').then(
+      ({ ServerSecurity }) => new ServerSecurity(this.#http),
+      (error: unknown) => {
+        this.#security = undefined;
+        throw error;
+      },
+    ));
+  #security: Promise<Security> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

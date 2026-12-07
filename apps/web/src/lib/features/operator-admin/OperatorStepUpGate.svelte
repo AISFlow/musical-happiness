@@ -1,7 +1,8 @@
 <!--
   Step-up password confirmation gate for `/admin` (`403 password_confirmation_required`).
   Supports an inline gate on initial load and a modal dialog if the 15-minute step-up
-  window expires mid-session.
+  window expires mid-session. Where the account has a passkey (`onPasskey`), a
+  button above the password steps up with it instead.
 -->
 <script lang="ts">
   import LockKeyholeIcon from '@lucide/svelte/icons/lock-keyhole';
@@ -9,6 +10,7 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { securityProblem } from '$lib/state/security-words.ts';
   import { provideDialogFocus } from '$lib/layout/dialog-focus.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -23,9 +25,18 @@
     username: string;
     hasPassword?: boolean | undefined;
     onConfirm: (password: string) => Promise<void>;
+    /** Steps up with a passkey of this device instead; none offered without it. */
+    onPasskey?: (() => Promise<void>) | undefined;
   }
 
-  let { mode, open = $bindable(false), username, hasPassword, onConfirm }: Props = $props();
+  let {
+    mode,
+    open = $bindable(false),
+    username,
+    hasPassword,
+    onConfirm,
+    onPasskey,
+  }: Props = $props();
 
   const uid = $props.id();
   let confirming = $state(false);
@@ -78,6 +89,20 @@
     }
   }
 
+  async function usePasskey(step: () => Promise<void>): Promise<void> {
+    if (confirming) return;
+    confirming = true;
+    problem = '';
+    try {
+      await step();
+      clearFields();
+    } catch (error) {
+      if (mode === 'inline' || modalOpen) problem = securityProblem(error);
+    } finally {
+      confirming = false;
+    }
+  }
+
   function focusField(node: HTMLElement): void {
     queueMicrotask(() => {
       const active = document.activeElement;
@@ -87,6 +112,19 @@
 </script>
 
 {#snippet formBody()}
+  {#if onPasskey}
+    {@const step = onPasskey}
+    <Button
+      type="button"
+      variant="outline"
+      class="roomy:min-h-touch"
+      disabled={confirming}
+      onclick={() => void usePasskey(step)}
+      data-testid="operator-step-up-passkey"
+    >
+      {m.step_up_with_passkey()}
+    </Button>
+  {/if}
   <form
     class="grid gap-3"
     aria-labelledby="{uid}-title"
