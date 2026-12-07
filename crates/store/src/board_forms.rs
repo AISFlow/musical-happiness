@@ -96,6 +96,39 @@ impl Store {
         .await
     }
 
+    /// Atomically creates a multi-container starter kit (boards, wikis, blocks, creator
+    /// admin memberships, and optional preconfigured intake form) in a single transaction.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError`] if any container, block, membership, or intake form check fails;
+    /// nothing is stored on error.
+    pub async fn create_starter_kit(
+        &self,
+        kit: &mut fvoci_model::ContainersAndBlocks,
+        form: Option<&BoardForm>,
+        user_id: &str,
+    ) -> Result<(Vec<fvoci_model::ContainerMember>, Option<BoardForm>), StoreError> {
+        self.transaction(async |scope| {
+            let members = crate::containers_and_blocks::create_whole(
+                scope,
+                crate::NewContainers::whole(kit),
+                user_id,
+            )
+            .await?;
+            let stored_form = if let Some(form) = form {
+                let definitions = hold_board(scope, &form.board_id).await?.card_properties;
+                form.settings.check(&definitions)?;
+                insert_form(scope, form).await?;
+                find_form(scope, &form.board_id, &form.id).await?
+            } else {
+                None
+            };
+            Ok((members, stored_form))
+        })
+        .await
+    }
+
     /// Changes the settings of a form of a board as `patch` says, checked against the
     /// board's properties as it is held. A patch that only turns the form on or off is
     /// not checked: what the form had stays as it was, even where a property it named

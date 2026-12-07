@@ -92,6 +92,11 @@ pub(crate) trait AssetResolver {
 
     /// Resolves a link destination (`[label](dest)`).
     fn resolve_link(&mut self, dest: &str) -> ResolvedTarget;
+
+    /// Resolves an Obsidian/Markdown wikilink (`[[Page Title]]` / `[[Page Title|Alias]]`).
+    fn resolve_wikilink(&mut self, dest: &str) -> ResolvedTarget {
+        self.resolve_link(dest)
+    }
 }
 
 /// Resolver used when there are no local bundle assets (e.g. Trello JSON).

@@ -86,6 +86,7 @@ mod search;
 mod serde_util;
 mod settings;
 mod spreadsheet_import;
+pub mod starter_template;
 mod subscription;
 mod table_grid;
 mod team;
@@ -103,6 +104,7 @@ mod user;
 mod view_canvas;
 mod view_fields;
 mod webhook;
+pub mod wiki_seal;
 mod workspace;
 mod workspace_entry;
 

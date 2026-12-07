@@ -723,6 +723,7 @@ const ORDERS: &[(&str, &str)] = &[
     ),
     ("listMyUnitNotes", "Ordered by `createdAt` descending"),
     ("listOrgVerifiedDomains", "Listed oldest first"),
+    ("listPageRevisionSeals", "newest revision first"),
     (
         "listTripBookings",
         "ordered by `startAt` ascending, then `sortOrder`, then `id`",
