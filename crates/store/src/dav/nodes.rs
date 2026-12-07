@@ -83,11 +83,27 @@ pub(crate) fn is_unique_violation(err: &StoreError) -> bool {
     )
 }
 
+/// The personal root of `owner_id` in the scope's organization, if it is there.
+async fn personal_root_in_tx(
+    scope: &mut Scope<'_>,
+    owner_id: &str,
+) -> Result<Option<DavNode>, StoreError> {
+    let mut sel = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'personal' AND owner_id = ",
+    ]);
+    sel.bind(Id(owner_id));
+    scope.first(sel).await
+}
+
 impl Store {
     /// Lazily materializes and returns the member's private personal root collection in
-    /// the handle's scoped organization. The account's row is held as a member's leaving
-    /// holds it (`leave_organization`), and the membership read under it: a request that
-    /// began before its owner left makes no drive after that drive is gone.
+    /// the handle's scoped organization. One that is there is read, and held by nothing:
+    /// a change of it holds its tree, behind a leaving that takes it away. One is made
+    /// with the account's row held as a member's leaving holds it (`leave_organization`)
+    /// and the membership read under it: a request that began before its owner left
+    /// makes no drive after that drive is gone.
     ///
     /// # Errors
     ///
@@ -95,6 +111,9 @@ impl Store {
     /// organization (any more), [`StoreError::NoOrganization`] or [`StoreError::Database`].
     pub async fn ensure_personal_root(&self, owner_id: &str) -> Result<DavNode, StoreError> {
         self.transaction(async |scope| {
+            if let Some(root) = personal_root_in_tx(scope, owner_id).await? {
+                return Ok(root);
+            }
             let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
             member
                 .bind(scope.org()?)
@@ -122,14 +141,9 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push(") ON CONFLICT DO NOTHING");
             scope.execute(ins).await?;
-
-            let mut sel = scope.sql([
-                "SELECT ",
-                DAV_NODE_COLUMNS,
-                " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = 'personal' AND owner_id = ",
-            ]);
-            sel.bind(Id(owner_id));
-            scope.first(sel).await?.ok_or(StoreError::NoRows)
+            personal_root_in_tx(scope, owner_id)
+                .await?
+                .ok_or(StoreError::NoRows)
         })
         .await
     }
