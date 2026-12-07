@@ -107,6 +107,43 @@ pub(super) async fn update_file_head(
     Ok(())
 }
 
+/// Storage and blob accounting inputs settled at the end of a file-version write.
+pub(super) struct VersionAccounting<'a> {
+    pub(super) org_id: Option<&'a str>,
+    pub(super) added_bytes: i64,
+    pub(super) pruned_bytes: i64,
+    pub(super) settlement: Option<crate::SettleReservation<'a>>,
+}
+
+/// Applies locked blob reference deltas and settles storage accounting in the caller's tx.
+pub(super) async fn finish_version_accounting(
+    scope: &mut Scope<'_>,
+    locked: &[(String, String, i64)],
+    blob_deltas: &[(String, Option<String>, i64)],
+    accounting: VersionAccounting<'_>,
+) -> Result<(), StoreError> {
+    if crate::blobs::apply_locked_deltas_in_tx(scope, locked, blob_deltas)
+        .await?
+        .is_none()
+    {
+        return Err(StoreError::not_found("blob"));
+    }
+    if let Some(res) = accounting.settlement {
+        crate::storage_quota::settle_in_tx(scope, res.id, accounting.added_bytes, res.cap).await?;
+        if accounting.pruned_bytes > 0 {
+            crate::storage_quota::adjust_used_bytes_in_tx(
+                scope,
+                accounting.org_id,
+                -accounting.pruned_bytes,
+            )
+            .await?;
+        }
+        return Ok(());
+    }
+    let delta = accounting.added_bytes - accounting.pruned_bytes;
+    crate::storage_quota::adjust_used_bytes_in_tx(scope, accounting.org_id, delta).await
+}
+
 /// How many records one statement of [`forget`] names.
 const FORGET_BATCH: usize = 300;
 

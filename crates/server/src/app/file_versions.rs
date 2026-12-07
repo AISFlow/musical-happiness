@@ -16,6 +16,7 @@ use serde_json::Value;
 use super::App;
 use super::blocks::ChangeNotification;
 use super::files::{FILE, StoredTextExtraction, stored_extension};
+use super::plans::StorageReservationGuard;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::file_text::{ExtractedText, compute_line_diff, is_text_diffable_extension};
 
@@ -388,13 +389,14 @@ impl App {
             search_text,
             blob_id: source.blob_id.as_deref(),
         };
+        let settlement = StorageReservationGuard::settlement_of(Some(&reservation));
         let restored = self
             .store()
-            .restore_file_version(container_id, file_id, base, copy)
+            .restore_file_version(container_id, file_id, base, copy, settlement)
             .await;
-        reservation.release().await;
         match restored {
             Ok(VersionRestored::Written(kept)) => {
+                StorageReservationGuard::disarm_optional(Some(reservation));
                 if let Some(w) = written {
                     w.settled_in_transaction();
                 }
@@ -403,6 +405,7 @@ impl App {
                 Ok(described(kept))
             }
             Ok(VersionRestored::GivenUp) => {
+                reservation.release().await;
                 if let Some(w) = written {
                     w.settled_in_transaction();
                 }
@@ -411,19 +414,25 @@ impl App {
                 ))
             }
             Ok(VersionRestored::Stale { current }) => {
+                reservation.release().await;
                 if let Some(w) = written {
                     w.give_up().await;
                 }
                 Err(stale(base, current))
             }
             Err(error) => {
+                reservation.release().await;
                 if let Some(w) = written {
                     w.give_up().await;
                 }
-                if error.is_not_found() {
-                    Err(AppError::not_found(VERSION))
-                } else {
-                    Err(error.into())
+                match &error {
+                    fvoci_store::StoreError::NotFound(what) if what == "storage_reservation" => {
+                        Err(AppError::internal(
+                            "storage reservation expired before version restore committed",
+                        ))
+                    }
+                    _ if error.is_not_found() => Err(AppError::not_found(VERSION)),
+                    _ => Err(error.into()),
                 }
             }
         }

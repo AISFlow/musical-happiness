@@ -19,6 +19,79 @@ fn now_millis() -> i64 {
     i64::try_from(millis).expect("millis fits in i64")
 }
 
+async fn loose_paths(store: &fvoci_store::Store) -> Vec<String> {
+    store
+        .system()
+        .loose_objects()
+        .await
+        .expect("list loose objects")
+        .into_iter()
+        .map(|row| row.path)
+        .collect()
+}
+
+fn staged_file_record(
+    container_id: &str,
+    stored_name: &str,
+    size: i64,
+    path: String,
+    user_id: &str,
+) -> FileRecord {
+    let ext = stored_name
+        .rfind('.')
+        .map_or(".bin", |idx| &stored_name[idx..]);
+    FileRecord {
+        id: new_id(),
+        container_id: container_id.to_owned(),
+        stored_name: stored_name.to_owned(),
+        name: stored_name.to_owned(),
+        extension: ext.to_owned(),
+        size,
+        path,
+        created_at: now_millis(),
+        created_by: user_id.to_owned(),
+        ..FileRecord::default()
+    }
+}
+
+async fn commit_test_file_blob(
+    store: &fvoci_store::Store,
+    container_id: &str,
+    stored_name: &str,
+    digest: Sha256Digest,
+    size: i64,
+    cap: i64,
+    user_id: &str,
+) -> (String, String) {
+    let expires = now_millis() + 60_000;
+    let blob_id = new_id();
+    let path = BlobKey::for_id(&blob_id);
+    let res = store
+        .reserve_storage(size, cap, expires)
+        .await
+        .expect("reserve storage");
+    store
+        .mark_writing(&path, expires)
+        .await
+        .expect("mark writing");
+    let file = staged_file_record(container_id, stored_name, size, path.clone(), user_id);
+    store
+        .commit_uploaded_blob(
+            &blob_id,
+            digest,
+            size,
+            &res.id,
+            cap,
+            Some(fvoci_store::CommitBlobFile {
+                file: &file,
+                delete_upload_id: None,
+            }),
+        )
+        .await
+        .expect("commit uploaded blob");
+    (blob_id, path)
+}
+
 /// Two connections racing for the last room in `org_storage` serialize on the conditional
 /// `UPDATE`: strictly one wins and the loser receives `StoreError::StorageFull`.
 #[tokio::test]
@@ -104,11 +177,15 @@ async fn two_connections_racing_for_last_quota_room_allow_only_one() {
 
 /// Concurrent identical blob uploads serialize cleanly under `blobs` (`org_id`, `sha256`):
 /// one inserts, the others increment `ref_count` and doom their duplicate UUID objects;
-/// releasing references down to zero deletes the `blobs` row and dooms the canonical key.
+/// purging their containers down to zero references deletes the `blobs` row and dooms the
+/// canonical key.
 #[tokio::test]
 async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
     let test = common::setup().await;
     let store = &test.store;
+    let user_id = common::user(store, "dedup-user").await;
+    let ws = common::workspace(store).await;
+    let boards = common::create_test_boards(store, &ws, &user_id, 4).await;
     let digest = Sha256Digest::from([0xAB; 32]);
     let size = 12_345_i64;
     let cap = 10_000_000_i64;
@@ -116,16 +193,23 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
 
     let barrier = Arc::new(Barrier::new(4));
     let mut handles = Vec::new();
-    for _ in 0..4 {
+    for (idx, board) in boards.iter().enumerate() {
         let s = store.clone();
         let b = Arc::clone(&barrier);
+        let board_id = board.id.clone();
+        let uid = user_id.clone();
         handles.push(tokio::spawn(async move {
             let res = s.reserve_storage(size, cap, expires).await.unwrap();
             let blob_id = new_id();
             let path = BlobKey::for_id(&blob_id);
             s.mark_writing(&path, expires).await.unwrap();
+            let file = staged_file_record(&board_id, &format!("dup-{idx}.bin"), size, path, &uid);
             b.wait().await;
-            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap, None)
+            let attach = fvoci_store::CommitBlobFile {
+                file: &file,
+                delete_upload_id: None,
+            };
+            s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap, Some(attach))
                 .await
                 .unwrap()
         }));
@@ -161,14 +245,7 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
     );
 
     // All three duplicate UUID paths are doomed in loose_objects.
-    let loose: Vec<String> = store
-        .system()
-        .loose_objects()
-        .await
-        .unwrap()
-        .into_iter()
-        .map(|row| row.path)
-        .collect();
+    let loose = loose_paths(store).await;
     for dup in &deduplicated {
         assert!(
             loose.contains(dup),
@@ -176,17 +253,29 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
         );
     }
 
-    // Releasing 3 of 4 references keeps the canonical blob alive; the 4th dooms it.
+    // Purging 3 of 4 containers keeps the canonical blob alive; the 4th dooms it.
     let cid = canonical_id.unwrap();
-    for _ in 0..3 {
-        let zeroed = store.release_unattached_blob(&cid, size).await.unwrap();
-        assert_eq!(zeroed, None, "ref_count still > 0");
+    let canonical_path = BlobKey::for_id(&cid);
+    assert_eq!(store.blob_ref_count(&cid).await.unwrap(), Some(4));
+    for (idx, board) in boards.iter().take(3).enumerate() {
+        store.delete_container(&board.id, &user_id).await.unwrap();
+        store.system().purge_trash(i64::MAX).await.unwrap();
+        assert_eq!(
+            store.blob_ref_count(&cid).await.unwrap(),
+            Some(3 - i64::try_from(idx).unwrap()),
+            "ref_count still > 0"
+        );
+        assert!(!loose_paths(store).await.contains(&canonical_path));
     }
-    let zeroed = store.release_unattached_blob(&cid, size).await.unwrap();
-    assert_eq!(
-        zeroed.as_deref(),
-        Some(BlobKey::for_id(&cid).as_str()),
-        "hitting ref_count 0 returns canonical blob path for post-commit delete"
+    store
+        .delete_container(&boards[3].id, &user_id)
+        .await
+        .unwrap();
+    store.system().purge_trash(i64::MAX).await.unwrap();
+    assert_eq!(store.blob_ref_count(&cid).await.unwrap(), None);
+    assert!(
+        loose_paths(store).await.contains(&canonical_path),
+        "hitting ref_count 0 dooms canonical blob path"
     );
     assert_eq!(store.org_storage_counters().await.unwrap().used_bytes, 0);
 
@@ -276,9 +365,9 @@ async fn reap_expired_reservations_returns_bytes_to_org_storage() {
     test.teardown().await;
 }
 
-/// Regression test (P2-3): committing a blob with an attached `files` row whose container
-/// is missing rolls back the entire transaction atomically (no orphan blob row, no settled
-/// quota, reservation remains untouched for release).
+/// Committing a blob with an attached `files` row whose container is missing rolls back
+/// the entire transaction atomically (no orphan blob row, no settled quota, reservation
+/// remains untouched for release).
 #[tokio::test]
 async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
     let test = common::setup().await;
@@ -502,5 +591,96 @@ async fn concurrent_file_versions_sharing_blob_do_not_deadlock() {
     }
     // Each of the 2 boards has 1 head `files` row + 9 `file_versions` rows (v1..=v9) = 20 refs.
     assert_eq!(store.blob_ref_count(&shared_blob).await.unwrap(), Some(20));
+    test.teardown().await;
+}
+
+/// `restore_file_version` settles an active storage reservation atomically inside the commit
+/// transaction, subtracting pruned version bytes in the same transaction and leaving the
+/// reservation untouched on a stale base.
+#[tokio::test]
+async fn restore_file_version_settles_reservation_and_pruned_bytes_atomically() {
+    let test = common::setup().await;
+    let store = &test.store;
+    store.set_file_versions_kept(2);
+    let user_id = common::user(store, "restore-settle-user").await;
+    let ws = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &ws, &user_id, 1).await[0];
+    let cap = 10_000_i64;
+    let expires = now_millis() + 60_000;
+
+    let (v1_blob, v1_path) = commit_test_file_blob(
+        store,
+        &board.id,
+        "notes.txt",
+        Sha256Digest::from([0x11; 32]),
+        500,
+        cap,
+        &user_id,
+    )
+    .await;
+    let _ = commit_test_file_blob(
+        store,
+        &board.id,
+        "upload-v2.txt",
+        Sha256Digest::from([0x22; 32]),
+        1_200,
+        cap,
+        &user_id,
+    )
+    .await;
+    let added = store
+        .add_file_version(&board.id, "notes.txt", 1, "upload-v2.txt", &user_id)
+        .await
+        .unwrap();
+    assert!(matches!(added, fvoci_store::VersionAdded::Written(_)));
+    assert_eq!(
+        store.org_storage_counters().await.unwrap(),
+        fvoci_store::OrgStorageCounters {
+            used_bytes: 1_700,
+            reserved_bytes: 0,
+        }
+    );
+
+    let res = store.reserve_storage(500, cap, expires).await.unwrap();
+    let settle = Some(fvoci_store::SettleReservation { id: &res.id, cap });
+    let copy = fvoci_store::RestoredCopy {
+        from: 1,
+        path: &v1_path,
+        by: &user_id,
+        search_text: None,
+        blob_id: Some(&v1_blob),
+    };
+    let stale = store
+        .restore_file_version(&board.id, "notes.txt", 1, copy, settle)
+        .await
+        .unwrap();
+    assert!(matches!(
+        stale,
+        fvoci_store::VersionRestored::Stale { current: 2 }
+    ));
+    assert_eq!(
+        store.org_storage_counters().await.unwrap(),
+        fvoci_store::OrgStorageCounters {
+            used_bytes: 1_700,
+            reserved_bytes: 500,
+        }
+    );
+
+    // Matching base settles the reservation and prunes v1 (500 B), leaving v2 (1200) + v3 (500).
+    let restored = store
+        .restore_file_version(&board.id, "notes.txt", 2, copy, settle)
+        .await
+        .unwrap();
+    assert!(matches!(restored, fvoci_store::VersionRestored::Written(v) if v.version == 3));
+    assert_eq!(
+        store.org_storage_counters().await.unwrap(),
+        fvoci_store::OrgStorageCounters {
+            used_bytes: 1_700,
+            reserved_bytes: 0,
+        }
+    );
+    assert!(!store.release_storage_reservation(&res.id).await.unwrap());
+    let drift = store.system().recompute_all_org_storage().await.unwrap();
+    assert_eq!(drift.orgs_fixed, 0, "expected 0 drift: {drift:?}");
     test.teardown().await;
 }
