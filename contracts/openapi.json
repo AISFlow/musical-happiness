@@ -1824,6 +1824,14 @@
           }
         ]
       },
+      "BillingMode": {
+        "description": "How an organization's resource pools and seat cap are billed.",
+        "enum": [
+          "flat",
+          "per_seat"
+        ],
+        "type": "string"
+      },
       "Block": {
         "description": "The basic data unit of a board.",
         "properties": {
@@ -2523,7 +2531,19 @@
           "max_api_tokens_per_member",
           "max_org_webhooks",
           "can_hide_form_badge",
-          "can_export_audit_log"
+          "can_export_audit_log",
+          "trash_retention_days",
+          "can_use_byok_embeddings",
+          "can_use_hosted_embeddings",
+          "can_enforce_private_embeddings",
+          "can_use_hwp_rag",
+          "can_edit_hwp_studio",
+          "can_ingest_doi_arxiv",
+          "can_use_fsrs",
+          "can_seal_revisions",
+          "can_use_board_automations",
+          "can_use_org_webhooks",
+          "can_manage_enterprise_policies"
         ],
         "type": "string"
       },
@@ -5444,6 +5464,20 @@
         "additionalProperties": false,
         "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
         "properties": {
+          "canEditHwpStudio": {
+            "description": "Whether it may edit documents in HWP Studio.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canEnforcePrivateEmbeddings": {
+            "description": "Whether it may enforce private / on-prem embedding policies.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canExportAuditLog": {
             "description": "Whether its administrators may export the organization audit log.",
             "type": [
@@ -5458,8 +5492,71 @@
               "null"
             ]
           },
+          "canIngestDoiArxiv": {
+            "description": "Whether it may ingest papers via DOI / arXiv.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canManageEnterprisePolicies": {
+            "description": "Whether it may manage multi-IdP SSO and enterprise security policies.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canSealRevisions": {
+            "description": "Whether it may seal immutable document revisions.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseBoardAutomations": {
+            "description": "Whether it may create and enable board automations.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseByokEmbeddings": {
+            "description": "Whether it may index embeddings with its own key (BYOK).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseFsrs": {
+            "description": "Whether it may use FSRS spaced-repetition scheduling.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseHostedEmbeddings": {
+            "description": "Whether it may use platform-hosted embeddings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseHwpRag": {
+            "description": "Whether it may index HWP/HWPX documents for RAG.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseOrgWebhooks": {
+            "description": "Whether it may create and test organization webhooks.",
             "type": [
               "boolean",
               "null"
@@ -5519,6 +5616,15 @@
               "null"
             ]
           },
+          "trashRetentionDays": {
+            "description": "Days deleted items stay in the trash (`>= 1`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "workspaceMailPerMonth": {
             "description": "Messages of its workspaces' mail in a calendar month (UTC).",
             "format": "int64",
@@ -5536,8 +5642,28 @@
         "description": "What an operator sets of an organization's plan\n(`PUT /api/v1/operator/orgs/{orgId}/entitlements`).",
         "properties": {
           "alphaEarlyAdopter": {
-            "description": "Whether the organization is on TEAM as an early adopter of the alpha: TEAM is\nset with it, and no other tier may be.",
+            "description": "Whether the organization is an alpha early adopter (allowed on `edu_pro`, `team`,\nor `team_pro`; defaults to `team` when `tier` is omitted on a non-eligible tier).",
             "type": "boolean"
+          },
+          "billingMode": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BillingMode",
+                "description": "Orthogonal billing mode (`flat` or `per_seat`); left out, keeps current billing\nwhen `tier` is also left out, or defaults to `flat` when changing tiers."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "licensedSeats": {
+            "description": "Licensed seat count when `billingMode` is `per_seat` (auto-snaps to `flat` at or\nabove the tier's break-even); ignored when `billingMode` is `flat`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "overrides": {
             "$ref": "#/components/schemas/EntitlementGrantOverrides",
@@ -5568,6 +5694,20 @@
         "additionalProperties": false,
         "description": "What an operator sets in place of the values of an organization's tier, each on its\nown: a value takes its tier's value's place, raising it as well as lowering it; none\n(`null` or left out) keeps the tier's. An override is a number, never no limit.",
         "properties": {
+          "canEditHwpStudio": {
+            "description": "Whether it may edit documents in HWP Studio.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canEnforcePrivateEmbeddings": {
+            "description": "Whether it may enforce private / on-prem embedding policies.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canExportAuditLog": {
             "description": "Whether its administrators may export the organization audit log.",
             "type": [
@@ -5582,8 +5722,71 @@
               "null"
             ]
           },
+          "canIngestDoiArxiv": {
+            "description": "Whether it may ingest papers via DOI / arXiv.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canManageEnterprisePolicies": {
+            "description": "Whether it may manage multi-IdP SSO and enterprise security policies.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canSealRevisions": {
+            "description": "Whether it may seal immutable document revisions.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseBoardAutomations": {
+            "description": "Whether it may create and enable board automations.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseByokEmbeddings": {
+            "description": "Whether it may index embeddings with its own key (BYOK).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseFsrs": {
+            "description": "Whether it may use FSRS spaced-repetition scheduling.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseHostedEmbeddings": {
+            "description": "Whether it may use platform-hosted embeddings.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseHwpRag": {
+            "description": "Whether it may index HWP/HWPX documents for RAG.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "canUseOrgWebhooks": {
+            "description": "Whether it may create and test organization webhooks.",
             "type": [
               "boolean",
               "null"
@@ -5643,6 +5846,15 @@
               "null"
             ]
           },
+          "trashRetentionDays": {
+            "description": "Days deleted items stay in the trash (`>= 1`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "workspaceMailPerMonth": {
             "description": "Messages of its workspaces' mail in a calendar month (UTC).",
             "format": "int64",
@@ -5654,15 +5866,27 @@
           }
         },
         "required": [
+          "canEditHwpStudio",
+          "canEnforcePrivateEmbeddings",
           "canExportAuditLog",
           "canHideFormBadge",
+          "canIngestDoiArxiv",
+          "canManageEnterprisePolicies",
           "canRequireSso",
+          "canSealRevisions",
+          "canUseBoardAutomations",
+          "canUseByokEmbeddings",
+          "canUseFsrs",
+          "canUseHostedEmbeddings",
+          "canUseHwpRag",
+          "canUseOrgWebhooks",
           "formSubmissionsPerMonth",
           "maxApiTokensPerMember",
           "maxFileBytes",
           "maxMembers",
           "maxOrgWebhooks",
           "maxStorageBytes",
+          "trashRetentionDays",
           "workspaceMailPerMonth"
         ],
         "type": "object"
@@ -5671,6 +5895,14 @@
         "additionalProperties": false,
         "description": "Resolved entitlements as the API writes them: a number, or `null` for no limit.",
         "properties": {
+          "canEditHwpStudio": {
+            "description": "Whether it may edit documents in HWP Studio.",
+            "type": "boolean"
+          },
+          "canEnforcePrivateEmbeddings": {
+            "description": "Whether it may enforce private / on-prem embedding policies.",
+            "type": "boolean"
+          },
           "canExportAuditLog": {
             "description": "Whether its administrators may export the organization audit log.",
             "type": "boolean"
@@ -5679,8 +5911,44 @@
             "description": "Whether it may hide the \"Powered by fvoci\" badge on public intake forms.",
             "type": "boolean"
           },
+          "canIngestDoiArxiv": {
+            "description": "Whether it may ingest papers via DOI / arXiv.",
+            "type": "boolean"
+          },
+          "canManageEnterprisePolicies": {
+            "description": "Whether it may manage multi-IdP SSO and enterprise security policies.",
+            "type": "boolean"
+          },
           "canRequireSso": {
             "description": "Whether it may take only sessions made through its provider.",
+            "type": "boolean"
+          },
+          "canSealRevisions": {
+            "description": "Whether it may seal immutable document revisions.",
+            "type": "boolean"
+          },
+          "canUseBoardAutomations": {
+            "description": "Whether it may create and enable board automations.",
+            "type": "boolean"
+          },
+          "canUseByokEmbeddings": {
+            "description": "Whether it may index embeddings with its own key (BYOK).",
+            "type": "boolean"
+          },
+          "canUseFsrs": {
+            "description": "Whether it may use FSRS spaced-repetition scheduling.",
+            "type": "boolean"
+          },
+          "canUseHostedEmbeddings": {
+            "description": "Whether it may use platform-hosted embeddings.",
+            "type": "boolean"
+          },
+          "canUseHwpRag": {
+            "description": "Whether it may index HWP/HWPX documents for RAG.",
+            "type": "boolean"
+          },
+          "canUseOrgWebhooks": {
+            "description": "Whether it may create and test organization webhooks.",
             "type": "boolean"
           },
           "formSubmissionsPerMonth": {
@@ -5737,6 +6005,15 @@
               "null"
             ]
           },
+          "trashRetentionDays": {
+            "description": "Days deleted items stay in the trash (`null` = indefinite).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "workspaceMailPerMonth": {
             "description": "Messages of its workspaces' mail in a calendar month (UTC).",
             "format": "int64",
@@ -5748,15 +6025,27 @@
           }
         },
         "required": [
+          "canEditHwpStudio",
+          "canEnforcePrivateEmbeddings",
           "canExportAuditLog",
           "canHideFormBadge",
+          "canIngestDoiArxiv",
+          "canManageEnterprisePolicies",
           "canRequireSso",
+          "canSealRevisions",
+          "canUseBoardAutomations",
+          "canUseByokEmbeddings",
+          "canUseFsrs",
+          "canUseHostedEmbeddings",
+          "canUseHwpRag",
+          "canUseOrgWebhooks",
           "formSubmissionsPerMonth",
           "maxApiTokensPerMember",
           "maxFileBytes",
           "maxMembers",
           "maxOrgWebhooks",
           "maxStorageBytes",
+          "trashRetentionDays",
           "workspaceMailPerMonth"
         ],
         "type": "object"
@@ -9959,8 +10248,12 @@
         "description": "An organization's plan as its operator sees and sets it.",
         "properties": {
           "alphaEarlyAdopter": {
-            "description": "Whether it is on TEAM as an early adopter of the alpha.",
+            "description": "Whether it is an early adopter of the alpha.",
             "type": "boolean"
+          },
+          "billingMode": {
+            "$ref": "#/components/schemas/BillingMode",
+            "description": "Orthogonal billing mode (`flat` | `per_seat`)."
           },
           "entitlements": {
             "$ref": "#/components/schemas/EntitlementsView",
@@ -9975,6 +10268,15 @@
             "description": "Who set the plan last, if an operator did.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "licensedSeats": {
+            "description": "Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -9997,18 +10299,28 @@
           "tier": {
             "$ref": "#/components/schemas/Tier",
             "description": "Its tier."
+          },
+          "tiers": {
+            "description": "Full tier catalog (from `entitlement_tiers`, within server ceilings) so `/admin`\nhard-codes no tier limits or break-even thresholds.",
+            "items": {
+              "$ref": "#/components/schemas/TierEntitlements"
+            },
+            "type": "array"
           }
         },
         "required": [
           "alphaEarlyAdopter",
+          "billingMode",
           "entitlements",
           "grantedAt",
           "grantedBy",
+          "licensedSeats",
           "name",
           "orgId",
           "overrides",
           "reason",
-          "tier"
+          "tier",
+          "tiers"
         ],
         "type": "object"
       },
@@ -10628,6 +10940,10 @@
         "additionalProperties": false,
         "description": "An organization's entitlements and what it used of them\n(`GET /api/v1/org/{orgId}/usage`).",
         "properties": {
+          "billingMode": {
+            "$ref": "#/components/schemas/BillingMode",
+            "description": "Orthogonal billing mode (`flat` | `per_seat`)."
+          },
           "canRequestEdu": {
             "description": "Whether this organization is eligible to start EDU self-service verification.",
             "type": "boolean"
@@ -10647,6 +10963,15 @@
           "entitlements": {
             "$ref": "#/components/schemas/EntitlementsView",
             "description": "What it may use, resolved."
+          },
+          "licensedSeats": {
+            "description": "Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "period": {
             "description": "The month (UTC) the monthly meters count, `YYYY-MM`.",
@@ -10674,9 +10999,11 @@
           }
         },
         "required": [
+          "billingMode",
           "canRequestEdu",
           "enforced",
           "entitlements",
+          "licensedSeats",
           "period",
           "resetsAt",
           "tier",
@@ -12717,7 +13044,9 @@
         "enum": [
           "free",
           "edu",
+          "edu_pro",
           "team",
+          "team_pro",
           "enterprise",
           "0_25",
           "25_50",
@@ -14453,18 +14782,56 @@
         "enum": [
           "free",
           "edu",
+          "edu_pro",
           "team",
+          "team_pro",
           "enterprise"
         ],
         "type": "string"
       },
       "TierEntitlements": {
         "additionalProperties": false,
-        "description": "One tier row from `entitlement_tiers`, within the server's ceilings.",
+        "description": "One tier row from `entitlement_tiers`, within the server's ceilings, including\ndata-driven per-seat scaling thresholds.",
         "properties": {
           "entitlements": {
             "$ref": "#/components/schemas/EntitlementsView",
-            "description": "What this tier grants, within the server's ceilings."
+            "description": "What this tier grants in flat mode, within the server's ceilings."
+          },
+          "perSeatBreakEvenSeats": {
+            "description": "Seat count at or above which `per_seat` snaps automatically to `flat`; `null` for\nflat-only tiers (`free`, `edu`, `enterprise`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "perSeatFormsPerMonth": {
+            "description": "Monthly form submissions added per licensed seat (`null` for flat-only tiers).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "perSeatMailPerMonth": {
+            "description": "Monthly workspace mail added per licensed seat (`null` for flat-only tiers).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "perSeatStorageBytes": {
+            "description": "Storage added per licensed seat in bytes (`null` for flat-only tiers).",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "tier": {
             "$ref": "#/components/schemas/Tier",
@@ -14473,6 +14840,10 @@
         },
         "required": [
           "entitlements",
+          "perSeatBreakEvenSeats",
+          "perSeatFormsPerMonth",
+          "perSeatMailPerMonth",
+          "perSeatStorageBytes",
           "tier"
         ],
         "type": "object"
@@ -21847,7 +22218,7 @@
         ]
       },
       "put": {
-        "description": "Sets the tier and every override (one left out is taken away), with a `reason`\n(1-500 characters) recorded in `operator_audit_log` in the same transaction; a\nrefused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization\non TEAM, and goes with no other tier (400). An override takes its tier's value's\nplace, raising it as well as lowering it; none (`null`) keeps the tier's. No tier\nor override lifts the server's own limits. Answers the plan as set.",
+        "description": "Sets the tier, orthogonal billing mode (`flat` or `per_seat` with `licensedSeats`),\nand every override (one left out is taken away), with a `reason` (1-500 characters)\nrecorded in `operator_audit_log` in the same transaction; a refused or failed setting\nis recorded too. Per-seat seat counts at or above the tier's break-even threshold\nautomatically snap to `flat`. `alphaEarlyAdopter` is allowed on `edu_pro`, `team`, or\n`team_pro` (400 otherwise). An override takes its tier's value's place, raising it as\nwell as lowering it; none (`null`) keeps the tier's. No tier or override lifts the\nserver's own limits. Answers the plan as set.",
         "operationId": "operatorSetOrgEntitlements",
         "parameters": [
           {

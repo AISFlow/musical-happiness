@@ -64,6 +64,14 @@ impl App {
         let issuer_stays = existing
             .as_ref()
             .is_some_and(|existing| existing.issuer == settings.issuer);
+        if existing.is_some()
+            && !issuer_stays
+            && !self.entitlements().await?.can_manage_enterprise_policies
+        {
+            return Err(AppError::plan_limit(
+                Capability::CanManageEnterprisePolicies,
+            ));
+        }
         if !issuer_stays
             && let Err(error) = provider::discover(self.oidc_fetcher(), &settings.issuer).await
         {

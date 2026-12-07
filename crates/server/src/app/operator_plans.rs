@@ -6,10 +6,10 @@
 //! is recorded too. No payment is asked or told: an operator sets a plan by hand.
 
 use fvoci_model::{
-    EntitlementGrantRequest, EntitlementMode, InvalidGrant, OperatorAuditChannel,
-    OperatorAuditOutcome, OperatorOrgEntitlements, is_id, operator_reason,
+    EntitlementGrantRequest, EntitlementMode, InvalidBillingSelection, InvalidGrant,
+    OperatorAuditChannel, OperatorAuditOutcome, OperatorOrgEntitlements, is_id, operator_reason,
 };
-use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant};
+use fvoci_store::{NewOperatorAudit, OrgPlan, PlanGrant, PlanGrantOutcome};
 use serde_json::{Value, json};
 
 use super::operator_compliance::audit_outcome;
@@ -40,7 +40,7 @@ impl App {
             .operator_org_plan()
             .await?
             .ok_or_else(not_found)?;
-        Ok(self.operator_view(plan))
+        self.operator_view(plan).await
     }
 
     /// Sets the plan of the shared organization `org_id` as `request` says, and records
@@ -49,9 +49,8 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 for an invalid reason or plan (an early adopter of the alpha on another
-    /// tier than TEAM, an override of no members or past what the database counts), 404
-    /// as [`App::operator_org_entitlements`], and the store's error. Each is recorded.
+    /// Returns 400 for an invalid reason, alpha tier, billing selection, or override,
+    /// 404 as [`App::operator_org_entitlements`], and the store's error. Each is recorded.
     pub async fn operator_grant_plan(
         &self,
         ctx: &OperatorContext<'_>,
@@ -90,14 +89,26 @@ impl App {
                 })
                 .await
                 .map_err(AppError::from)
-                .and_then(|granted| granted.ok_or_else(not_found)),
+                .and_then(|outcome| match outcome {
+                    PlanGrantOutcome::Granted(plan) => Ok(*plan),
+                    PlanGrantOutcome::NotGrantable => Err(not_found()),
+                    PlanGrantOutcome::InvalidBilling(invalid) => {
+                        Err(refused_grant(InvalidGrant::Billing(invalid)))
+                    }
+                }),
             Err(error) => Err(error),
         };
         match granted {
             Ok(plan) => {
                 self.forget_plans();
-                tracing::info!(org_id, tier = %plan.tier, "an operator set the plan of an organization");
-                Ok(self.operator_view(plan))
+                tracing::info!(
+                    org_id,
+                    tier = %plan.tier,
+                    billing_mode = %plan.billing_mode,
+                    licensed_seats = plan.licensed_seats,
+                    "an operator set the plan of an organization"
+                );
+                self.operator_view(plan).await
             }
             Err(error) => {
                 self.record_grant(ctx, target, &reason, &error).await?;
@@ -113,22 +124,26 @@ impl App {
     }
 
     /// `plan` as the operator sees it: what it lets its organization use were the
-    /// plans enforced, within the server's limits.
-    fn operator_view(&self, plan: OrgPlan) -> OperatorOrgEntitlements {
+    /// plans enforced, within the server's limits, plus the full tier catalog.
+    async fn operator_view(&self, plan: OrgPlan) -> Result<OperatorOrgEntitlements, AppError> {
         let entitlements = self
             .within_server_limits(plan.resolve(EntitlementMode::On))
             .into();
-        OperatorOrgEntitlements {
+        let tiers = self.tier_catalog().await?;
+        Ok(OperatorOrgEntitlements {
             org_id: plan.org_id,
             name: plan.name,
             tier: plan.tier,
+            billing_mode: plan.billing_mode,
+            licensed_seats: plan.licensed_seats,
             alpha_early_adopter: plan.alpha_early_adopter,
             overrides: plan.overrides,
             granted_by: plan.granted_by,
             granted_at: plan.granted_at,
             reason: plan.reason,
             entitlements,
-        }
+            tiers,
+        })
     }
 
     /// Records a setting of a plan that was refused or failed with `error`.
@@ -173,7 +188,13 @@ fn audit_entry<'a>(
 fn refused_grant(invalid: InvalidGrant) -> AppError {
     let member = match invalid {
         InvalidGrant::Reason => "reason",
-        InvalidGrant::AlphaIsTeam => "alphaEarlyAdopter",
+        InvalidGrant::AlphaTier => "alphaEarlyAdopter",
+        InvalidGrant::Billing(InvalidBillingSelection::UnsupportedTier(_)) => "billingMode",
+        InvalidGrant::Billing(
+            InvalidBillingSelection::SeatsRequired
+            | InvalidBillingSelection::SeatsWithoutPerSeat
+            | InvalidBillingSelection::SeatsOutOfRange,
+        ) => "licensedSeats",
         InvalidGrant::Override(_) => "overrides",
     };
     AppError::bad_request(invalid.to_string()).with_field(member)

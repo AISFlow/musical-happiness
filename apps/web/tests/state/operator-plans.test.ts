@@ -48,7 +48,9 @@ describe('the plans of the organizations', () => {
     const { world, store, organizations, orgId, readerId } = await setup();
     await store.plans.load(orgId);
     expect(store.plans.plan?.tier).toBe('free');
-    expect(store.plans.plan?.entitlements.maxMembers).toBe(7);
+    expect(store.plans.plan?.billingMode).toBe('flat');
+    expect(store.plans.plan?.licensedSeats).toBeNull();
+    expect(store.plans.plan?.entitlements.maxMembers).toBe(3);
 
     const set = await store.plans.grant({
       alphaEarlyAdopter: true,
@@ -68,6 +70,8 @@ describe('the plans of the organizations', () => {
 
     const usage = await organizations.usage(orgId);
     expect(usage.tier).toBe('team');
+    expect(usage.billingMode).toBe('flat');
+    expect(usage.licensedSeats).toBeNull();
     expect(usage.enforced).toBe(false);
     // Off, as the server bounds nobody by a plan: only its own limits hold.
     expect(usage.entitlements.maxMembers).toBeNull();
@@ -123,6 +127,72 @@ describe('the plans of the organizations', () => {
     expect(await refused({ reason: 'extra', extra: true })).toBe(400);
     expect(await refused({ reason: 'extra', overrides: { maxSeats: 3 } })).toBe(400);
     expect(await refused({ reason: 'body first', tier: 'gold' }, 'not-an-organization')).toBe(400);
+  });
+
+  it('scales per-seat pools, auto-snaps at break-even, and rejects invalid billing selections', async () => {
+    const { api, orgId } = await setup();
+    const GiB = 1024 ** 3;
+    const perSeat = await api.grantOrgEntitlements(orgId, {
+      tier: 'team',
+      billingMode: 'per_seat',
+      licensedSeats: 3,
+      reason: '3-seat pilot',
+    });
+    expect(perSeat.billingMode).toBe('per_seat');
+    expect(perSeat.licensedSeats).toBe(3);
+    expect(perSeat.entitlements.maxMembers).toBe(3);
+    expect(perSeat.entitlements.maxStorageBytes).toBe(150 * GiB);
+    expect(perSeat.entitlements.workspaceMailPerMonth).toBe(7_500);
+    expect(perSeat.entitlements.formSubmissionsPerMonth).toBe(7_500);
+    expect(perSeat.entitlements.canUseBoardAutomations).toBe(true);
+    expect(perSeat.entitlements.canUseOrgWebhooks).toBe(true);
+
+    // Auto-Snap Pricing Invariant: TEAM >= 5, EDU_PRO >= 7, TEAM_PRO >= 6 -> flat.
+    const snappedTeam = await api.grantOrgEntitlements(orgId, {
+      tier: 'team',
+      billingMode: 'per_seat',
+      licensedSeats: 5,
+      reason: 'auto-snap team',
+    });
+    expect(snappedTeam.billingMode).toBe('flat');
+    expect(snappedTeam.licensedSeats).toBeNull();
+    expect(snappedTeam.entitlements.maxMembers).toBeNull();
+
+    const snappedEduPro = await api.grantOrgEntitlements(orgId, {
+      tier: 'edu_pro',
+      billingMode: 'per_seat',
+      licensedSeats: 7,
+      reason: 'auto-snap edu_pro',
+    });
+    expect(snappedEduPro.billingMode).toBe('flat');
+    expect(snappedEduPro.licensedSeats).toBeNull();
+
+    const snappedTeamPro = await api.grantOrgEntitlements(orgId, {
+      tier: 'team_pro',
+      billingMode: 'per_seat',
+      licensedSeats: 6,
+      reason: 'auto-snap team_pro',
+    });
+    expect(snappedTeamPro.billingMode).toBe('flat');
+    expect(snappedTeamPro.licensedSeats).toBeNull();
+    expect(snappedTeamPro.entitlements.canRequireSso).toBe(true);
+
+    await expect(
+      api.grantOrgEntitlements(orgId, {
+        tier: 'free',
+        billingMode: 'per_seat',
+        licensedSeats: 2,
+        reason: 'free cannot be per_seat',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.grantOrgEntitlements(orgId, {
+        tier: 'team',
+        billingMode: 'per_seat',
+        licensedSeats: 0,
+        reason: 'zero seats',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
   });
 
   it('drops the plan of an organization named before', async () => {

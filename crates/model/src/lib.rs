@@ -48,7 +48,7 @@ mod deleted_item;
 mod diary;
 mod digest;
 mod edu;
-mod entitlements;
+pub mod entitlements;
 mod favorite;
 mod file_lease;
 mod file_version;
@@ -285,10 +285,12 @@ pub use edu::{
     RequestEduVerification,
 };
 pub use entitlements::{
-    Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest, EntitlementMode,
-    EntitlementOverrides, Entitlements, EntitlementsView, GRANT_REASON_LONGEST, InvalidGrant,
-    Limit, OperatorOrgEntitlements, OrgUsage, ParseCapabilityError, ParseEntitlementModeError,
-    ParsePeriodError, ParseTierError, PeriodYm, Tier, TierEntitlements, UsageMeters, form_grace,
+    BillingMode, BillingSelection, Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest,
+    EntitlementMode, EntitlementOverrides, Entitlements, EntitlementsView, GRANT_REASON_LONGEST,
+    InvalidBillingSelection, InvalidGrant, Limit, OperatorOrgEntitlements, OrgEntitlements,
+    OrgTier, OrgUsage, ParseBillingModeError, ParseCapabilityError, ParseEntitlementModeError,
+    ParsePeriodError, ParseTierError, PerSeatScaling, PeriodYm, Tier, TierEntitlements,
+    UsageMeters, form_grace,
 };
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};

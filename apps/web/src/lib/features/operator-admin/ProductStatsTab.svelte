@@ -55,7 +55,9 @@
     switch (bucket) {
       case 'free':
       case 'edu':
+      case 'edu_pro':
       case 'team':
+      case 'team_pro':
       case 'enterprise':
         return tierName(bucket);
       case '0_25':

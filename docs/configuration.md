@@ -407,26 +407,39 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `edu_orgs_per_user` | `FVOCI_EDU_ORGS_PER_USER` | 정수(1–100) | `2` | 인증된 사용자 한 명 또는 학술 이메일 주소 하나가 동시에 유지할 수 있는 활성 EDU 조직의 최대 수. 0이거나 100 초과면 시작 오류다 |
 | `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by fvoci" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류다 |
 
-요금제는 데이터다. 등급 넷(`free`, `edu`, `team`, `enterprise`)의 값은 `entitlement_tiers`에 있고(기준 SQL이 채운다), 조직마다 `org_entitlements`의 행 하나가 등급과 재정의를 든다. 조직이 쓸 수 있는 것은 서버 한도와 요금제 가운데 작은 쪽이다. 등급이 서버 한도를 넘어 올리지는 않는다.
+요금제는 데이터다. 6개 등급(`free`, `edu`, `edu_pro`, `team`, `team_pro`, `enterprise`)의 정액(flat) 값과 좌석당(per-seat) 증분·손익분기 좌석 수는 `entitlement_tiers`에 있고(기준 SQL이 채운다), 조직마다 `org_entitlements`의 행 하나가 등급·과금 방식(`billing_mode`: `flat` | `per_seat`)·계약 좌석 수(`licensed_seats`)·재정의를 든다. 조직이 쓸 수 있는 것은 서버 한도와 요금제 가운데 작은 쪽이다. 등급이 서버 한도를 넘어 올리지는 않는다.
 
-| 기능 | FREE | EDU | TEAM | ENTERPRISE |
-|---|---|---|---|---|
-| 멤버(`max_members`) | 7 | 50 | 50 | 1000 |
-| 저장 용량(`max_storage_bytes`) | 2 GiB | 20 GiB | 100 GiB | 500 GiB |
-| 파일 하나(`max_file_bytes`) | 100 MiB | 500 MiB | 1 GiB | 5 GiB |
-| 양식이 받는 카드/월(`form_submissions_per_month`) | 100 | 2000 | 10000 | 100000 |
-| 워크스페이스 메일/월(`workspace_mail_per_month`) | 200 | 2000 | 15000 | 100000 |
-| SSO 강제(`can_require_sso`) | 아니오 | 아니오 | 아니오 | 예 |
-| 멤버 한 명의 API 토큰(`max_api_tokens_per_member`) | 1 | 2 | 무제한 | 무제한 |
-| 조직 웹훅(`max_org_webhooks`) | 1 | 2 | 무제한(서버 상한 10) | 무제한(서버 상한 10) |
-| 양식 배지 숨김(`can_hide_form_badge`) | 아니오 | 아니오 | 예 | 예 |
-| 감사 로그 내보내기(`can_export_audit_log`) | 아니오 | 아니오 | 예 | 예 |
+`per_seat(N)`은 `edu_pro`(1–6석, 7석 이상 정액 자동 전환)·`team`(1–4석, 5석 이상 정액 자동 전환)·`team_pro`(1–5석, 6석 이상 정액 자동 전환)에만 적용되며, 좌석 수에 따라 멤버(`N`)·저장 용량(`min(N × 좌석당, 정액)`)·월간 메일/양식(`min(N × 좌석당, 정액)`)만 비례 조정된다. 등급의 모든 기능 플래그(`can_*`)는 1석 유료 조직에서도 축소되지 않는다.
 
-- **켜고 끄기.** `on`으로 바꿔도 지우거나 숨기는 것은 없다. 한도를 넘은 조직의 것(멤버, 파일, 토큰)은 그대로 남고, 늘어나는 것만 거절한다. 다시 `off`로 바꾸면 거절이 그친다. 달마다 세는 수는 `off`에서 세지 않는다: `org_usage`를 건드리지 않아 그 행의 잠금이 조직의 양식과 메일을 줄 세우지 않는다. `on`으로 바꾼 달은 그때부터 센다.
-- **시작하는 요금제.** 새 공유 조직은 FREE에서 시작한다. 사용자의 개인 공간은 `on`에서 FREE의 저장 용량과 파일 하나의 크기만 따르고 나머지는 무제한이다. 운영자가 `/admin`의 "요금제" 탭(`operatorSetOrgEntitlements`)에서 등급과 재정의를 바꾼다. 이유는 필수이고 `operator_audit_log`에 남는다. "알파 얼리 어답터"는 TEAM이다. 결제는 없다. ENTERPRISE의 수는 기본값이고 재정의가 올린다.
-- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. 웹훅: 만들기. SSO: 켜기. 양식 배지 숨김: 조직 설정 변경. 감사 로그 내보내기: 내보내기 요청). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
-- **SSO.** `sso_required`를 켜려면 `can_require_sso`가 필요하다. 켠 뒤에 요금제가 그 기능을 잃어도 강제는 그대로 남고, 끄기만 할 수 있다(켜 둔 조직을 잠그지 않는다).
-- **EDU 셀프 인증.** 계정의 이메일이 이미 인증된(`email_verified_at` 존재) FREE 공유 조직의 관리자가 학술 이메일 주소를 입력하면(`requestEduVerification`), 서버가 `StatutoryOrSecurity` 분류(월간 워크스페이스 메일 한도 면제)의 1회용 인증 링크를 보낸다. 확인(`completeEduVerification`) 시 조직이 EDU로 전환되며, EDU는 TEAM·ENTERPRISE를 덮어쓰지 않는다. 도메인은 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로 `*.edu` 또는 2글자 국가 코드 아래 `*.ac.<cc>`·`*.edu.<cc>`와 `edu_domains_allow`/`edu_domains_deny`로 판정한다. 원문 학술 주소는 EDU 표에 저장하지 않고 `FVOCI_SECRET_KEY`에서 목적 `edu-verification-address/v1`로 유도한 키의 HMAC-SHA256 다이제스트와 시각만 저장하며, 발송이 끝난 `mail_outbox.recipient`도 비운다. 한 사용자와 한 학술 주소는 각각 활성 EDU 조직을 최대 `edu_orgs_per_user`개까지만 유지할 수 있다.
+| 기능 | FREE | EDU | EDU_PRO (정액 / 좌석당) | TEAM (정액 / 좌석당) | TEAM_PRO (정액 / 좌석당) | ENTERPRISE |
+|---|---|---|---|---|---|---|
+| 멤버(`max_members`) | 3 | 5 | 무제한 / `N`(1–6) | 무제한 / `N`(1–4) | 무제한 / `N`(1–5) | 무제한 |
+| 저장 용량(`max_storage_bytes`) | 2 GiB | 10 GiB | 300 GiB / 40 GiB×N | 500 GiB / 50 GiB×N | 1 TiB / 120 GiB×N | 3 TiB(재정의 가능) |
+| 파일 하나(`max_file_bytes`) | 50 MiB | 250 MiB | 5 GiB | 5 GiB | 5 GiB | 5 GiB |
+| 양식 카드/월(`form_submissions_per_month`) | 200 | 1,000 | 10,000 / 1,500×N | 20,000 / 2,500×N | 50,000 / 6,000×N | 무제한 |
+| 워크스페이스 메일/월(`workspace_mail_per_month`) | 300 | 1,000 | 10,000 / 1,500×N | 20,000 / 2,500×N | 50,000 / 6,000×N | 무제한 |
+| 휴지통 보존 일수(`trash_retention_days`) | 7일 | 14일 | 180일 | 90일 | 365일 | 무기한(`NULL`) |
+| 멤버당 API 토큰(`max_api_tokens_per_member`) | 1 | 2 | 무제한 | 무제한 | 무제한 | 무제한 |
+| 양식 배지 숨김(`can_hide_form_badge`) | 아니오 | 아니오 | 예 | 예 | 예 | 예 |
+| 감사 로그 내보내기(`can_export_audit_log`) | 아니오 | 아니오 | 예 | 아니오 | 예 | 예 |
+| BYOK 임베딩(`can_use_byok_embeddings`) | 아니오 | 예 | 예 | 예 | 예 | 예 |
+| 호스팅 임베딩(`can_use_hosted_embeddings`) | 아니오 | 아니오 | 예 | 예 | 예 | 예 |
+| 프라이빗 임베딩 강제(`can_enforce_private_embeddings`) | 아니오 | 아니오 | 아니오 | 아니오 | 아니오 | 예 |
+| HWP RAG(`can_use_hwp_rag`) | 아니오 | 예 | 예 | 예 | 예 | 예 |
+| HWP Studio 편집(`can_edit_hwp_studio`) | 아니오 | 아니오 | 예 | 예 | 예 | 예 |
+| DOI/arXiv 수집(`can_ingest_doi_arxiv`) | 아니오 | 예 | 예 | 예 | 예 | 예 |
+| FSRS 복습(`can_use_fsrs`) | 아니오 | 예 | 예 | 예 | 예 | 예 |
+| 리비전 봉인(`can_seal_revisions`) | 아니오 | 아니오 | 예 | 아니오 | 예 | 예 |
+| 보드 자동화(`can_use_board_automations`) | 아니오 | 아니오 | 아니오 | 예 | 예 | 예 |
+| 조직 웹훅(`can_use_org_webhooks` / `max_org_webhooks`) | 아니오 / 0 | 아니오 / 0 | 아니오 / 0 | 예 / 무제한(서버 10) | 예 / 무제한(서버 10) | 예 / 무제한(서버 10) |
+| SSO 강제(`can_require_sso`) | 아니오 | 아니오 | 아니오 | 아니오 | 예 | 예 |
+| 엔터프라이즈 정책·멀티 IdP(`can_manage_enterprise_policies`) | 아니오 | 아니오 | 아니오 | 아니오 | 아니오 | 예 |
+
+- **켜고 끄기.** `on`으로 바꿔도 지우거나 숨기는 것은 없다. 한도를 넘은 조직의 것(멤버, 파일, 토큰, 자동화 규칙, 웹훅)은 그대로 남고, 늘어나는 것만 거절한다. 다시 `off`로 바꾸면 거절이 그친다. 달마다 세는 수는 `off`에서 세지 않는다: `org_usage`를 건드리지 않아 그 행의 잠금이 조직의 양식과 메일을 줄 세우지 않는다. `on`으로 바꾼 달은 그때부터 센다.
+- **시작하는 요금제.** 새 공유 조직은 FREE 정액에서 시작한다. 사용자의 개인 공간은 `on`에서 FREE의 저장 용량·파일 하나의 크기·휴지통 보존 일수를 따르고 `can_use_hosted_embeddings`·`can_require_sso`·`can_use_org_webhooks`·`can_manage_enterprise_policies`는 꺼지며 멤버·양식·메일 한도는 적용되지 않는다. 운영자가 `/admin`의 "요금제" 탭(`operatorSetOrgEntitlements`)에서 등급·과금 방식·계약 좌석 수·재정의를 바꾼다. 이유는 필수이고 `operator_audit_log`에 남는다. "알파 얼리 어답터"는 `edu_pro`·`team`·`team_pro`에 설정할 수 있다. 결제는 없다. ENTERPRISE의 수는 기본값이고 재정의가 올린다.
+- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 생성·초대 메일 발송·초대 수락·직접 멤버 추가·OIDC 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. 보드 자동화: 규칙 생성·켜기. 웹훅: 만들기·테스트. SSO: 켜기·도메인 인증. 엔터프라이즈 정책: 복수 OIDC IdP 전환·대기 설정. 양식 배지 숨김: 조직 설정 변경. 감사 로그 내보내기: 내보내기 요청). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
+- **SSO와 멀티 IdP.** `sso_required`와 SSO 도메인 인증에는 `can_require_sso`(`TEAM_PRO`·`ENTERPRISE`)가 필요하다. 켠 뒤에 요금제가 그 기능을 잃어도 강제는 그대로 남고, 끄기만 할 수 있다(켜 둔 조직을 잠그지 않는다). 기존 IdP가 있는 상태에서 다른 발급자(issuer)를 추가·대기 설정하려면 `can_manage_enterprise_policies`(`ENTERPRISE`)가 필요하다.
+- **EDU 셀프 인증.** 계정의 이메일이 이미 인증된(`email_verified_at` 존재) FREE 공유 조직의 관리자가 학술 이메일 주소를 입력하면(`requestEduVerification`), 서버가 `StatutoryOrSecurity` 분류(월간 워크스페이스 메일 한도 면제)의 1회용 인증 링크를 보낸다. 확인(`completeEduVerification`) 시 조직이 EDU 정액으로 전환되며, EDU는 `edu_pro`·`team`·`team_pro`·`enterprise`를 덮어쓰지 않는다. 도메인은 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로 `*.edu` 또는 2글자 국가 코드 아래 `*.ac.<cc>`·`*.edu.<cc>`와 `edu_domains_allow`/`edu_domains_deny`로 판정한다. 원문 학술 주소는 EDU 표에 저장하지 않고 `FVOCI_SECRET_KEY`에서 목적 `edu-verification-address/v1`로 유도한 키의 HMAC-SHA256 다이제스트와 시각만 저장하며, 발송이 끝난 `mail_outbox.recipient`도 비운다. 한 사용자와 한 학술 주소는 각각 활성 EDU 조직을 최대 `edu_orgs_per_user`개까지만 유지할 수 있다.
 - **공개 양식 배지.** 공개 양식(`/forms/{token}`) 페이지의 응답 머리글은 `Referrer-Policy: no-referrer`를 유지하며, 배지 링크는 `form_badge_url`(질의 문자열·추적기 없음)에 `rel="noopener"`와 `referrerpolicy="no-referrer"`를 붙인다. 공개 양식 JSON에는 서버가 계산한 `showBadge`만 실리고 요금제 등급은 싣지 않는다. `can_hide_form_badge`가 허용된 조직만 조직 설정에서 배지를 숨길 수 있다.
 - **조직 감사 로그와 내보내기.** 조직 감사 로그(`audit_log`)는 현재 모든 요금제에서 자동으로 지우지 않고 그대로 보존한다. `can_export_audit_log`가 허용된 조직의 관리자는 `GET /api/v1/org/{orgId}/audit/export`로 감사 로그 전체를 제한된 메모리의 커서 스트리밍 JSON Lines(`.jsonl`)로 내려받을 수 있으며, 내보내기 자체도 `org_audit_exported`로 감사 로그에 남는다.
 - **달마다 세는 수.** 양식의 카드와 워크스페이스의 메일은 `org_usage`의 (조직, UTC의 달) 행에 센 것과 같은 트랜잭션에서 센다. 달이 바뀌면 새 행이라 초기화 작업은 없다. 관리자는 `getOrgUsage`로 쓴 양과 등급 표, 다음 초기화 시각을 본다.

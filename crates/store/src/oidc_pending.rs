@@ -181,6 +181,9 @@ impl Store {
                 Some(before) => base_now.max(before.created_at.saturating_add(1)),
                 None => base_now,
             };
+            if settings.issuer != provider.issuer {
+                crate::entitlements::require_enterprise_policies(scope).await?;
+            }
             let mut sql = scope.sql([
                 "INSERT INTO oidc_pending_providers (org_id, ",
                 PENDING_COLUMNS,
@@ -240,32 +243,17 @@ impl Store {
         .await
     }
 
-    /// Ends `trial`, a trial of the pending settings of the provider of the handle's
-    /// organization, in one transaction that holds the provider: they must still be
-    /// the provider's pending settings, it must still be on, and who they vouched for
-    /// (`tried`) must be the trier, who must still administer the organization. No
-    /// account is made by a trial: one that ended in a newcomer or another person
-    /// would put settings in use that no administrator can sign in through.
-    ///
-    /// An identity that is tied to the trier's account lets them in as a sign-in does
-    /// (`Store::finish_oidc_sign_in`). One that is tied to no account
-    /// ([`Tried::Unbound`]) is tied to the trier's, and that recorded, only where the
-    /// pending settings move the organization to another issuer and the trial was
-    /// started from a session of the trier's that the browser still has, made through
-    /// the provider as it is, at its revision, no earlier than
-    /// [`Binding::made_since`], a moment before the trial ends: who only holds a
-    /// session, and cannot sign in through the provider, binds nothing.
-    ///
-    /// Then the pending settings are made the provider's, as a save of them would
-    /// (another issuer ends the sessions of the one before, and keeps the provider
-    /// before as the former one), that is recorded as the trier's doing, and
-    /// `session` is stored under `token_digest`, made through the provider as it is
-    /// then: it proves it. Nothing is stored if any of it is refused: no identity
-    /// either.
+    /// Ends `trial` of the organization's pending provider settings in one transaction:
+    /// requires the pending settings and enabled provider to still match, and `tried` to
+    /// be the administering trier (never creating a new account). An unbound identity is
+    /// bound only when moving to another issuer from a fresh session (`Binding::made_since`).
+    /// On success, applies the pending settings, ends prior issuer sessions, records the
+    /// audit entry, and inserts `session` under `token_digest`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
+    /// Returns [`StoreError::OverPlan`] if switching issuers exceeds the plan,
+    /// [`StoreError::NoOrganization`] if the handle names none, and
     /// [`StoreError::Database`] if a statement fails.
     pub async fn finish_oidc_trial(
         &self,
@@ -274,30 +262,24 @@ impl Store {
         session: &mut Session,
         token_digest: &str,
     ) -> Result<Result<Applied, OidcRefusal>, StoreError> {
-        let Trial {
-            provider_id,
-            pending_at,
-            trier_id,
-            keep_former,
-        } = trial;
         self.transaction(async |scope| {
             let held = hold_provider_of_organization(scope).await?;
-            let (Some(before), Some(pending)) =
-                (read_provider(scope).await?, read_pending(scope).await?)
+            let Some((before, pending)) =
+                read_provider(scope).await?.zip(read_pending(scope).await?)
             else {
                 return Ok(Err(OidcRefusal::ProviderGone));
             };
-            if before.id != provider_id
+            if before.id != trial.provider_id
                 || !before.enabled
-                || pending.provider_id != provider_id
-                || pending.created_at != pending_at
+                || pending.provider_id != trial.provider_id
+                || pending.created_at != trial.pending_at
             {
                 return Ok(Err(OidcRefusal::ProviderGone));
             }
             // The provider that is written below, before the account of the trier: a token
             // made through it holds it before the account too.
             oidc::hold_provider_row(scope, &before.id).await?;
-            if org_admin::org_role_of(scope, trier_id).await? != Some(OrgRole::Admin) {
+            if org_admin::org_role_of(scope, trial.trier_id).await? != Some(OrgRole::Admin) {
                 return Ok(Err(OidcRefusal::NotTheTrier));
             }
             let subject = tried.identity().subject.to_owned();
@@ -307,7 +289,7 @@ impl Store {
                     password_hash,
                     identity,
                 } => {
-                    if !is_trier_in_use(scope, user_id, trier_id).await? {
+                    if !is_trier_in_use(scope, user_id, trial.trier_id).await? {
                         return Ok(Err(OidcRefusal::NotTheTrier));
                     }
                     let account = OidcAccount::Known {
@@ -316,8 +298,7 @@ impl Store {
                         identity,
                         proved_email: None,
                     };
-                    let newcomers = Newcomers::from(&before);
-                    match oidc::admit(scope, account, newcomers, session).await? {
+                    match oidc::admit(scope, account, Newcomers::from(&before), session).await? {
                         Ok(joined) => joined,
                         Err(refusal) => return Ok(Err(refusal)),
                     }
@@ -327,22 +308,27 @@ impl Store {
                         before: &before,
                         pending: &pending,
                     };
-                    if let Err(refusal) = bind_to_trier(scope, &binding, trier_id, moving).await? {
+                    if let Err(refusal) =
+                        bind_to_trier(scope, &binding, trial.trier_id, moving).await?
+                    {
                         return Ok(Err(refusal));
                     }
                     // Nothing below refuses: what was tied is stored with the rest, or
                     // not at all.
-                    trier_id.clone_into(&mut session.user_id);
+                    trial.trier_id.clone_into(&mut session.user_id);
                     false
                 }
             };
+            if pending.issuer != before.issuer {
+                crate::entitlements::require_enterprise_policies(scope).await?;
+            }
             let mut sql = scope.sql("DELETE FROM oidc_pending_providers WHERE org_id = ");
             sql.bind(scope.org()?);
             scope.execute(sql).await?;
             let applied = pending.applied_to(&before);
             let keeping = Keeping {
-                time: keep_former,
-                actor_id: Some(trier_id),
+                time: trial.keep_former,
+                actor_id: Some(trial.trier_id),
             };
             let written =
                 oidc::write_provider(scope, held, Some(&before), &applied, keeping).await?;

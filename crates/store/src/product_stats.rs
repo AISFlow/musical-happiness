@@ -229,7 +229,16 @@ async fn count_storage_utilization(
          LEAST(",
     );
     sql.bind(ceiling)
-        .push(", COALESCE(e.max_storage_bytes, t.max_storage_bytes, ")
+        .push(
+            ", COALESCE(e.max_storage_bytes, \
+             CASE WHEN e.billing_mode = 'per_seat' AND e.licensed_seats IS NOT NULL \
+                  AND t.per_seat_storage_bytes IS NOT NULL \
+                  AND e.licensed_seats < t.per_seat_break_even_seats \
+             THEN LEAST(e.licensed_seats::numeric * t.per_seat_storage_bytes::numeric, \
+                  COALESCE(t.max_storage_bytes::numeric, \
+                  e.licensed_seats::numeric * t.per_seat_storage_bytes::numeric))::bigint \
+             ELSE t.max_storage_bytes END, ",
+        )
         .bind(ceiling)
         .push(
             "))::bigint AS cap \
@@ -263,9 +272,23 @@ async fn count_monthly_utilization(
     let period_text = period.to_string();
     let mut sql = scope.sql(
         "SELECT COALESCE(u.form_submissions, 0)::bigint, \
-         COALESCE(e.form_submissions_per_month, t.form_submissions_per_month), \
+         COALESCE(e.form_submissions_per_month, \
+           CASE WHEN e.billing_mode = 'per_seat' AND e.licensed_seats IS NOT NULL \
+                AND t.per_seat_forms_per_month IS NOT NULL \
+                AND e.licensed_seats < t.per_seat_break_even_seats \
+           THEN LEAST(e.licensed_seats::numeric * t.per_seat_forms_per_month::numeric, \
+                COALESCE(t.form_submissions_per_month::numeric, \
+                e.licensed_seats::numeric * t.per_seat_forms_per_month::numeric))::bigint \
+           ELSE t.form_submissions_per_month END), \
          COALESCE(u.workspace_mail, 0)::bigint, \
-         COALESCE(e.workspace_mail_per_month, t.workspace_mail_per_month) \
+         COALESCE(e.workspace_mail_per_month, \
+           CASE WHEN e.billing_mode = 'per_seat' AND e.licensed_seats IS NOT NULL \
+                AND t.per_seat_mail_per_month IS NOT NULL \
+                AND e.licensed_seats < t.per_seat_break_even_seats \
+           THEN LEAST(e.licensed_seats::numeric * t.per_seat_mail_per_month::numeric, \
+                COALESCE(t.workspace_mail_per_month::numeric, \
+                e.licensed_seats::numeric * t.per_seat_mail_per_month::numeric))::bigint \
+           ELSE t.workspace_mail_per_month END) \
          FROM organizations AS o \
          JOIN org_entitlements AS e ON e.org_id = o.id \
          JOIN entitlement_tiers AS t ON t.tier = e.tier \

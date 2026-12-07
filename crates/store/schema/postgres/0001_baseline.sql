@@ -3203,38 +3203,92 @@ CREATE TABLE entitlement_tiers (
     max_org_webhooks bigint,
     can_hide_form_badge boolean NOT NULL,
     can_export_audit_log boolean NOT NULL,
+    trash_retention_days integer,
+    per_seat_break_even_seats integer,
+    per_seat_storage_bytes bigint,
+    per_seat_mail_per_month bigint,
+    per_seat_forms_per_month bigint,
+    can_use_byok_embeddings boolean NOT NULL,
+    can_use_hosted_embeddings boolean NOT NULL,
+    can_enforce_private_embeddings boolean NOT NULL,
+    can_use_hwp_rag boolean NOT NULL,
+    can_edit_hwp_studio boolean NOT NULL,
+    can_ingest_doi_arxiv boolean NOT NULL,
+    can_use_fsrs boolean NOT NULL,
+    can_seal_revisions boolean NOT NULL,
+    can_use_board_automations boolean NOT NULL,
+    can_use_org_webhooks boolean NOT NULL,
+    can_manage_enterprise_policies boolean NOT NULL,
     CONSTRAINT entitlement_tiers_pkey PRIMARY KEY (tier),
     CONSTRAINT entitlement_tiers_tier_check
-        CHECK (tier IN ('free', 'edu', 'team', 'enterprise')),
+        CHECK (tier IN ('free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise')),
     CONSTRAINT entitlement_tiers_numbers_check CHECK (max_members >= 1
         AND max_storage_bytes >= 0 AND max_file_bytes >= 0
         AND form_submissions_per_month >= 0 AND workspace_mail_per_month >= 0
-        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0)
+        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0
+        AND trash_retention_days >= 1),
+    CONSTRAINT entitlement_tiers_per_seat_check CHECK (
+        (per_seat_break_even_seats IS NULL AND per_seat_storage_bytes IS NULL
+            AND per_seat_mail_per_month IS NULL AND per_seat_forms_per_month IS NULL)
+        OR (per_seat_break_even_seats IS NOT NULL AND per_seat_break_even_seats >= 2
+            AND per_seat_storage_bytes IS NOT NULL AND per_seat_storage_bytes >= 0
+            AND per_seat_mail_per_month IS NOT NULL AND per_seat_mail_per_month >= 0
+            AND per_seat_forms_per_month IS NOT NULL AND per_seat_forms_per_month >= 0))
 );
-INSERT INTO entitlement_tiers (tier, max_members, max_storage_bytes, max_file_bytes,
-                               form_submissions_per_month, workspace_mail_per_month,
-                               can_require_sso, max_api_tokens_per_member, max_org_webhooks,
-                               can_hide_form_badge, can_export_audit_log)
-    VALUES
-        -- 2 GiB, 100 MiB
-        ('free', 7, 2147483648, 104857600, 100, 200, false, 1, 1, false, false),
-        -- 20 GiB, 500 MiB
-        ('edu', 50, 21474836480, 524288000, 2000, 2000, false, 2, 2, false, false),
-        -- 100 GiB, 1 GiB
-        ('team', 50, 107374182400, 1073741824, 10000, 15000, false, NULL, NULL, true, true),
-        -- 500 GiB, 5 GiB: defaults, which an organization's override raises
-        ('enterprise', 1000, 536870912000, 5368709120, 100000, 100000, true, NULL, NULL, true, true);
+INSERT INTO entitlement_tiers (
+    tier, max_members, max_storage_bytes, max_file_bytes,
+    form_submissions_per_month, workspace_mail_per_month, can_require_sso,
+    max_api_tokens_per_member, max_org_webhooks, can_hide_form_badge, can_export_audit_log,
+    trash_retention_days, per_seat_break_even_seats, per_seat_storage_bytes,
+    per_seat_mail_per_month, per_seat_forms_per_month,
+    can_use_byok_embeddings, can_use_hosted_embeddings, can_enforce_private_embeddings,
+    can_use_hwp_rag, can_edit_hwp_studio, can_ingest_doi_arxiv, can_use_fsrs,
+    can_seal_revisions, can_use_board_automations, can_use_org_webhooks,
+    can_manage_enterprise_policies
+) VALUES
+    -- FREE: 3 members, 2 GiB, 50 MiB, 200 forms / 300 mail, 7d trash
+    ('free', 3, 2147483648, 52428800, 200, 300, false,
+     1, 0, false, false, 7,
+     NULL, NULL, NULL, NULL,
+     false, false, false, false, false, false, false, false, false, false, false),
+    -- EDU: 5 members, 10 GiB, 250 MiB, 1000 forms / 1000 mail, 14d trash
+    ('edu', 5, 10737418240, 262144000, 1000, 1000, false,
+     2, 0, false, false, 14,
+     NULL, NULL, NULL, NULL,
+     true, false, false, true, false, true, true, false, false, false, false),
+    -- EDU_PRO: flat unlimited members, 300 GiB, 5 GiB, 10k/10k, 180d trash; per-seat break-even 7 (40 GiB, 1500/1500)
+    ('edu_pro', NULL, 322122547200, 5368709120, 10000, 10000, false,
+     NULL, 0, true, true, 180,
+     7, 42949672960, 1500, 1500,
+     true, true, false, true, true, true, true, true, false, false, false),
+    -- TEAM: flat unlimited members, 500 GiB, 5 GiB, 20k/20k, 90d trash; per-seat break-even 5 (50 GiB, 2500/2500)
+    ('team', NULL, 536870912000, 5368709120, 20000, 20000, false,
+     NULL, NULL, true, false, 90,
+     5, 53687091200, 2500, 2500,
+     true, true, false, true, true, true, true, false, true, true, false),
+    -- TEAM_PRO: flat unlimited members, 1 TiB, 5 GiB, 50k/50k, 365d trash; per-seat break-even 6 (120 GiB, 6000/6000)
+    ('team_pro', NULL, 1099511627776, 5368709120, 50000, 50000, true,
+     NULL, NULL, true, true, 365,
+     6, 128849018880, 6000, 6000,
+     true, true, false, true, true, true, true, true, true, true, false),
+    -- ENTERPRISE: unlimited members, 3 TiB (overridable), 5 GiB, unlimited forms/mail, indefinite trash
+    ('enterprise', NULL, 3298534883328, 5368709120, NULL, NULL, true,
+     NULL, NULL, true, true, NULL,
+     NULL, NULL, NULL, NULL,
+     true, true, true, true, true, true, true, true, true, true, true);
 
--- The plan of each organization: its tier, who set it (an operator, `granted_by`), when
--- and why, and for each capability an override that takes the tier's value's place,
--- raising it or lowering it (NULL: the tier's). An organization has its row from when
--- it is made, on FREE with no reason; a space (`personal`) stays so. Each change an
--- operator makes is recorded in `operator_audit_log` in its transaction. A member, a
--- token or a webhook counted against the plan holds the row (`FOR UPDATE`), so that two
--- at once are counted one after the other.
+-- The plan of each organization: its tier, orthogonal billing mode (`flat` | `per_seat`)
+-- and licensed seat count, who set it (an operator, `granted_by`), when and why, and for
+-- each capability an override that takes the tier's value's place, raising it or lowering
+-- it (NULL: the tier's). An organization has its row from when it is made, on FREE flat
+-- with no reason; a space (`personal`) stays so. Each change an operator makes is recorded
+-- in `operator_audit_log` in its transaction. A member, token, webhook, or automation
+-- check against the plan holds the row (`FOR NO KEY UPDATE`), so concurrent checks serialize.
 CREATE TABLE org_entitlements (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     tier text NOT NULL DEFAULT 'free',
+    billing_mode text NOT NULL DEFAULT 'flat',
+    licensed_seats integer,
     alpha_early_adopter boolean NOT NULL DEFAULT false,
     granted_by uuid,
     granted_at timestamptz NOT NULL,
@@ -3249,13 +3303,31 @@ CREATE TABLE org_entitlements (
     max_org_webhooks bigint,
     can_hide_form_badge boolean,
     can_export_audit_log boolean,
+    trash_retention_days integer,
+    can_use_byok_embeddings boolean,
+    can_use_hosted_embeddings boolean,
+    can_enforce_private_embeddings boolean,
+    can_use_hwp_rag boolean,
+    can_edit_hwp_studio boolean,
+    can_ingest_doi_arxiv boolean,
+    can_use_fsrs boolean,
+    can_seal_revisions boolean,
+    can_use_board_automations boolean,
+    can_use_org_webhooks boolean,
+    can_manage_enterprise_policies boolean,
     CONSTRAINT org_entitlements_pkey PRIMARY KEY (org_id),
-    CONSTRAINT org_entitlements_alpha_check CHECK (NOT alpha_early_adopter OR tier = 'team'),
+    CONSTRAINT org_entitlements_billing_check CHECK (
+        (billing_mode = 'flat' AND licensed_seats IS NULL)
+        OR (billing_mode = 'per_seat' AND licensed_seats IS NOT NULL AND licensed_seats >= 1
+            AND tier IN ('edu_pro', 'team', 'team_pro'))),
+    CONSTRAINT org_entitlements_alpha_check
+        CHECK (NOT alpha_early_adopter OR tier IN ('edu_pro', 'team', 'team_pro')),
     CONSTRAINT org_entitlements_reason_check CHECK (length(reason) <= 500),
     CONSTRAINT org_entitlements_numbers_check CHECK (max_members >= 1
         AND max_storage_bytes >= 0 AND max_file_bytes >= 0
         AND form_submissions_per_month >= 0 AND workspace_mail_per_month >= 0
-        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0),
+        AND max_api_tokens_per_member >= 0 AND max_org_webhooks >= 0
+        AND trash_retention_days >= 1),
     CONSTRAINT org_entitlements_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
     CONSTRAINT org_entitlements_tier_fkey FOREIGN KEY (tier) REFERENCES entitlement_tiers (tier),
@@ -3450,11 +3522,12 @@ CREATE TABLE product_daily_stats (
         'orgs_by_tier', 'storage_utilization', 'forms_utilization', 'mail_utilization',
         'active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')),
     CONSTRAINT product_daily_stats_bucket_check CHECK (bucket IN (
-        'free', 'edu', 'team', 'enterprise',
+        'free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise',
         '0_25', '25_50', '50_75', '75_90', '90_100', 'over_100',
         'all')),
     CONSTRAINT product_daily_stats_metric_bucket_check CHECK (
-        (metric = 'orgs_by_tier' AND bucket IN ('free', 'edu', 'team', 'enterprise'))
+        (metric = 'orgs_by_tier'
+            AND bucket IN ('free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise'))
         OR (metric IN ('storage_utilization', 'forms_utilization', 'mail_utilization')
             AND bucket IN ('0_25', '25_50', '50_75', '75_90', '90_100', 'over_100'))
         OR (metric IN ('active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')

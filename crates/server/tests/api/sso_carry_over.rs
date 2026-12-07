@@ -223,6 +223,17 @@ pub(crate) async fn moved_with(
     let before = Visitor::new(&ts, &[old, new]);
     assert_eq!(before.sign_in(&org_id).await, "/", "ada's first sign-in");
     let ada = before.session(&ts).expect("a session").me().await.id;
+    // Switching an active OIDC provider to a second issuer requires `can_manage_enterprise_policies`.
+    if ts.app.store().entitlement_mode() == fvoci_model::EntitlementMode::On {
+        ts.app
+            .store()
+            .system()
+            .execute_unchecked(&format!(
+                "UPDATE org_entitlements SET tier = 'enterprise' WHERE org_id = '{org_id}'"
+            ))
+            .await
+            .expect("enterprise tier for multi-IdP carry-over");
+    }
     ts.client
         .put(&format!("/org/{org_id}/oidc"), &settings_of(new))
         .await

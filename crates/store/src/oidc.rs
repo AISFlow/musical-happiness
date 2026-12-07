@@ -130,26 +130,17 @@ impl Store {
         Ok(put.provider)
     }
 
-    /// Stores the provider of the handle's organization, in place of the one it has, if
-    /// that one is still the one read, `read` (the same provider, last changed at the
-    /// same time), or there is still none for `None`; and returns it as stored with the
-    /// sessions ended when the issuer changed. `None`
-    /// if it changed or was removed meanwhile, and nothing is stored: what was decided
-    /// from it (the secret kept, the settings kept) is to be decided again. A provider whose issuer and client stay keeps its
-    /// identifier and the time it was first set; one with another issuer or client is
-    /// another provider, under a new identifier, and the sign-ins under way through the
-    /// one before end with it; with another issuer, so do the sessions made through a
-    /// provider of the organization under the issuer before, and the provider before is
-    /// kept as the former one for `keep_former` (none for no time), in place of
-    /// the one kept until then. `provider.id`, `org_id` and the times are the store's;
-    /// the time of a change of a provider is always later than that of the one before,
-    /// and a provider removed and set again is another, so that a reading names one
-    /// state of the provider.
+    /// Stores the provider of the handle's organization if it still matches `read`, and
+    /// returns it with the sessions ended when the issuer changed (`None` if changed
+    /// meanwhile). Same issuer and client keep their identifier and `created_at`; another
+    /// issuer ends prior sessions and keeps the previous provider as former for
+    /// `keep_former`. Each change gets a strictly later `updated_at`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
-    /// [`StoreError::Database`] if a statement fails.
+    /// Returns [`StoreError::OverPlan`] if enabling SSO or switching to a second issuer
+    /// exceeds the organization's plan, [`StoreError::NoOrganization`] if the handle
+    /// names none, and [`StoreError::Database`] if a statement fails.
     pub async fn put_oidc_provider_as_read(
         &self,
         provider: &StoredProvider,
@@ -182,6 +173,12 @@ impl Store {
                 && there != *read
             {
                 return Ok(None);
+            }
+            if before.as_ref().is_some_and(|b| b.issuer != provider.issuer) {
+                crate::entitlements::require_enterprise_policies(scope).await?;
+            }
+            if provider.sso_required && !before.as_ref().is_some_and(|b| b.sso_required) {
+                crate::entitlements::require_sso_entitlement(scope).await?;
             }
             let written = write_provider(scope, held, before.as_ref(), provider, keeping).await?;
             if let Some(actor_id) = keeping.actor_id {

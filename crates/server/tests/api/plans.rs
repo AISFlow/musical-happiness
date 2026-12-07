@@ -1,9 +1,5 @@
-//! The plans of the organizations over the API (`entitlements`): with them on, what an
-//! organization's plan does not let it have is refused with 403 `plan_limit` naming the
-//! capability, and a form past its month's cards with 429 `form_quota`, which names
-//! nothing of the plan, and its workspaces' mail past the month's is held unsent; with them
-//! off nothing is. Its administrators read what it used;
-//! an operator sets its plan, with a reason, and the server checks the new plan at once.
+//! Organization plans over the API (`entitlements`): 403 `plan_limit`, 429 `form_quota`,
+//! workspace mail quota, `/org/{orgId}/usage`, and operator plan grants.
 
 use std::time::Duration;
 
@@ -74,10 +70,9 @@ async fn open_upload(client: &Client, board_id: &str, bytes: u64) -> ApiResponse
         .await
 }
 
-/// The third person to join through the link for members, as a new account.
-async fn third_joins(ts: &TestServer) -> ApiResponse {
+async fn third_joins(ts: &TestServer, token: &str) -> ApiResponse {
     let request = json!({
-        "token": ts.member_link().await,
+        "token": token,
         "account": {"username": "user3", "email": "user3@sample.com", "password": PASSWORD},
     });
     ts.anonymous().post("/invitations/accept", &request).await
@@ -105,7 +100,7 @@ pub(crate) async fn grant(client: &Client, org_id: &str, body: &Value) -> ApiRes
         .await
 }
 
-/// A full organization takes no one more, and one past the plan's members is refused.
+/// A full organization refuses new member invitations and join-acceptances with `max_members`.
 #[tokio::test]
 async fn a_full_organization_refuses_a_member_with_plan_limit() {
     let ts = Setup::native()
@@ -114,16 +109,20 @@ async fn a_full_organization_refuses_a_member_with_plan_limit() {
         .await
         .init_basic()
         .await;
+    let token = ts.member_link().await;
     set_plan(&ts, "max_members", "2").await;
-
-    check_plan_limit(&third_joins(&ts).await, "max_members");
+    let inv_url = format!("/w/{ROOT_WORKSPACE_ID}/invitations");
+    check_plan_limit(
+        &ts.client.post(&inv_url, &json!({"role": "member"})).await,
+        "max_members",
+    );
+    check_plan_limit(&third_joins(&ts, &token).await, "max_members");
     let usage: Value = ts
         .client
         .get(&format!("/org/{}/usage", org_of(&ts).await))
         .await
         .ok_json();
     assert_eq!(usage["usage"]["members"], json!(2), "{usage}");
-
     ts.teardown().await;
 }
 
@@ -185,7 +184,8 @@ async fn with_the_plans_off_nothing_is_refused() {
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
 
-    third_joins(&ts).await.check_ok();
+    let token = ts.member_link().await;
+    third_joins(&ts, &token).await.check_ok();
     upload(&ts.client, &board.id, 11).await.check_created();
     make_token(&ts.client).await.check_created();
     make_token(&ts.client).await.check_created();
@@ -235,7 +235,7 @@ async fn the_admins_read_what_their_organization_used() {
     );
     assert_eq!(
         usage["entitlements"]["maxMembers"],
-        json!(7),
+        json!(3),
         "FREE's: {usage}"
     );
     assert_eq!(
@@ -559,8 +559,8 @@ async fn an_operator_sets_a_plan_and_the_server_checks_it_at_once() {
     assert_eq!(set["entitlements"]["maxFileBytes"], json!(10), "{set}");
     assert_eq!(
         set["entitlements"]["maxMembers"],
-        json!(50),
-        "TEAM's: {set}"
+        Value::Null,
+        "TEAM flat's: {set}"
     );
     check_plan_limit(&upload(&operator, &board.id, 11).await, "max_file_bytes");
     let read: Value = operator
