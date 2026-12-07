@@ -48,7 +48,7 @@
     ['maxApiTokensPerMember', CAPABILITY_NAMES.maxApiTokensPerMember],
   ] as const;
   type NumberKey = (typeof NUMBERS)[number][0];
-  type SsoChoice = 'tier' | 'yes' | 'no';
+  type BoolChoice = 'tier' | 'yes' | 'no';
 
   // The form starts from the plan it was made with, and is the operator's from then on.
   const initial = untrack(() => plan);
@@ -59,8 +59,10 @@
       NUMBERS.map(([key]) => [key, initial.overrides[key]?.toString() ?? '']),
     ) as Record<NumberKey, string>,
   );
-  const ssoOverride = initial.overrides.canRequireSso;
-  let sso = $state<SsoChoice>(ssoOverride === null ? 'tier' : ssoOverride ? 'yes' : 'no');
+  const choiceOf = (value: boolean | null): BoolChoice =>
+    value === null ? 'tier' : value ? 'yes' : 'no';
+  let sso = $state<BoolChoice>(choiceOf(initial.overrides.canRequireSso));
+  let hwpStudio = $state<BoolChoice>(choiceOf(initial.overrides.canEditHwpStudio));
   // No endpoint is bounded by the webhooks of a plan yet: the form keeps what is set.
   let webhooks = initial.overrides.maxOrgWebhooks;
   let reason = $state('');
@@ -80,6 +82,7 @@
       overrides[key] = value;
     }
     overrides.canRequireSso = sso === 'tier' ? null : sso === 'yes';
+    overrides.canEditHwpStudio = hwpStudio === 'tier' ? null : hwpStudio === 'yes';
     return overrides;
   }
 
@@ -185,7 +188,24 @@
           disabled={working}
           data-testid="operator-plan-sso"
           onchange={(event) => {
-            sso = event.currentTarget.value as SsoChoice;
+            sso = event.currentTarget.value as BoolChoice;
+          }}
+        >
+          <option value="tier">{m.operator_plans_sso_tier()}</option>
+          <option value="yes">{m.operator_plans_sso_yes()}</option>
+          <option value="no">{m.operator_plans_sso_no()}</option>
+        </select>
+      </div>
+      <div class="grid gap-1.5">
+        <Label for="{uid}-hwp-studio">{CAPABILITY_NAMES.canEditHwpStudio()}</Label>
+        <select
+          id="{uid}-hwp-studio"
+          class="h-9 rounded-lg border border-input-border bg-transparent pr-8 pl-2 text-base focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none dark:bg-input/30 fine:md:text-sm roomy:min-h-touch"
+          value={hwpStudio}
+          disabled={working}
+          data-testid="operator-plan-hwp-studio"
+          onchange={(event) => {
+            hwpStudio = event.currentTarget.value as BoolChoice;
           }}
         >
           <option value="tier">{m.operator_plans_sso_tier()}</option>

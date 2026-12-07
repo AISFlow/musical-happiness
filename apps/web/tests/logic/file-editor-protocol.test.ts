@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   CONTROL_COUNT_LIMIT,
+  EDITOR_TOKEN_KEYS,
   LOSS_COUNT_LIMIT,
   LOSS_LIST_LIMIT,
   LOSS_PATH_LIMIT,
@@ -15,6 +16,9 @@ import {
   readToEditor,
   RECOUNT_LIMIT,
   REQUEST_LIMIT,
+  RESIZE_LIMIT,
+  TOKEN_VALUE_LIMIT,
+  type EditorTokens,
   type Loss,
   type Recount,
 } from '$lib/file-viewer/editor-protocol.ts';
@@ -278,6 +282,41 @@ describe('a message from the app, in the editor’s frame', () => {
     expect(readToEditor(stored)).toEqual(stored);
     expect(readToEditor({ kind: 'stored', request: 9 })).toBeUndefined();
     expect(readToEditor({ ...stored, as: 'elsewhere' })).toBeUndefined();
+
+    const tokens = Object.fromEntries(
+      EDITOR_TOKEN_KEYS.map((key) => [key, 'oklch(0.97 0 0)']),
+    ) as EditorTokens;
+    expect(readToEditor({ kind: 'theme', theme: 'light', tokens })).toEqual({
+      kind: 'theme',
+      theme: 'light',
+      tokens,
+    });
+    expect(readToEditor({ kind: 'resize', width: 1024, height: 768 })).toEqual({
+      kind: 'resize',
+      width: 1024,
+      height: 768,
+    });
+  });
+
+  it('rejects unsafe CSS tokens and out-of-range resize dimensions', () => {
+    const tokens = Object.fromEntries(EDITOR_TOKEN_KEYS.map((key) => [key, ''])) as EditorTokens;
+    for (const wrong of [
+      { kind: 'theme', theme: 'sepia', tokens },
+      { kind: 'theme', theme: 'dark', tokens: { ...tokens, background: 'red; color: blue' } },
+      { kind: 'theme', theme: 'dark', tokens: { ...tokens, border: 'url(https://evil.example)' } },
+      {
+        kind: 'theme',
+        theme: 'dark',
+        tokens: { ...tokens, ring: 'a'.repeat(TOKEN_VALUE_LIMIT + 1) },
+      },
+      { kind: 'theme', theme: 'dark', tokens: { ...tokens, extra: 'ok' } },
+      { kind: 'resize', width: 0, height: 600 },
+      { kind: 'resize', width: 800, height: -10 },
+      { kind: 'resize', width: Number.NaN, height: 600 },
+      { kind: 'resize', width: RESIZE_LIMIT + 1, height: 600 },
+    ]) {
+      expect(readToEditor(wrong), JSON.stringify(wrong)).toBeUndefined();
+    }
   });
 
   it('is nothing else', () => {

@@ -62,6 +62,10 @@
         names.canRequireSso(),
         view.canRequireSso ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
       ],
+      [
+        names.canEditHwpStudio(),
+        view.canEditHwpStudio ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
+      ],
     ] as const;
   });
 

@@ -288,3 +288,123 @@ async fn a_guest_on_the_board_is_told_who_edits_as_presence_names_them() {
     release(&ts.client2, &board.id, &file_id, &lease).await;
     ts.teardown().await;
 }
+
+async fn assert_hwp_edit_refused(client: &Client, board_id: &str, file_id: &str, ext: &str) {
+    use crate::plans::check_plan_limit;
+
+    let refused_lease = client
+        .put(&lease_path(board_id, file_id), &json!({"leaseId": ""}))
+        .await;
+    check_plan_limit(&refused_lease, "can_edit_hwp_studio");
+
+    let next = uploaded_id(&upload(client, board_id, &format!("v2.{ext}"), b"v2").await);
+    let refused_save = client
+        .post(
+            &format!("{TEST_WS}/containers/{board_id}/files/{file_id}/versions"),
+            &json!({"baseVersion": 1, "fileId": next}),
+        )
+        .await;
+    check_plan_limit(&refused_save, "can_edit_hwp_studio");
+
+    let refused_restore = client
+        .post(
+            &format!("{TEST_WS}/containers/{board_id}/files/{file_id}/versions/1/restore"),
+            &json!({"baseVersion": 1}),
+        )
+        .await;
+    check_plan_limit(&refused_restore, "can_edit_hwp_studio");
+}
+
+/// Under `entitlements = on`, HWP/HWPX studio editing and version writes require
+/// `can_edit_hwp_studio` (seeded false on FREE/EDU, true on TEAM/ENTERPRISE, overridable by
+/// operator), while read/download and non-HWP files remain unrestricted.
+#[tokio::test]
+async fn hwp_studio_editing_is_gated_by_can_edit_hwp_studio_entitlement() {
+    use crate::oidc::org_of;
+    use crate::plans::{check_plan_limit, grant, on, operator};
+
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let hwpx = uploaded_id(&upload(&ts.client, &board.id, "회의록.hwpx", b"v1").await);
+    let hwp = uploaded_id(&upload(&ts.client, &board.id, "안건.hwp", b"v1").await);
+    let txt = uploaded_id(&upload(&ts.client, &board.id, "notes.txt", b"v1").await);
+
+    // FREE tier: GET /lease reports canEditHwpStudio: false, read/download works, edits are 403.
+    let lease_info: Value = ts.client.get(&lease_path(&board.id, &hwpx)).await.ok_json();
+    assert_eq!(lease_info["canEditHwpStudio"], false);
+    assert_eq!(lease_info["editing"], false);
+    ts.client
+        .get(&format!("{TEST_WS}/containers/{}/files/{hwpx}", board.id))
+        .await
+        .check_ok();
+    assert_hwp_edit_refused(&ts.client, &board.id, &hwpx, "hwpx").await;
+    assert_hwp_edit_refused(&ts.client, &board.id, &hwp, "hwp").await;
+
+    // Non-HWP files remain editable on FREE.
+    let txt_next = uploaded_id(&upload(&ts.client, &board.id, "next.txt", b"v2").await);
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{}/files/{txt}/versions", board.id),
+            &json!({"baseVersion": 1, "fileId": txt_next}),
+        )
+        .await
+        .check_created();
+
+    // Operator grants can_edit_hwp_studio override on FREE -> allowed immediately.
+    let op = operator(&ts, &ts.client).await;
+    let pilot = json!({"overrides": {"canEditHwpStudio": true}, "reason": "Enable HWP pilot"});
+    grant(&op, &org_id, &pilot).await.check_ok();
+    let lease_after: Value = op.get(&lease_path(&board.id, &hwpx)).await.ok_json();
+    assert_eq!(lease_after["canEditHwpStudio"], true);
+    let held_id = lease_id(&hold(&op, &board.id, &hwpx, "").await);
+    let next_hwpx = uploaded_id(&upload(&op, &board.id, "v2.hwpx", b"v2").await);
+    op.post(
+        &format!("{TEST_WS}/containers/{}/files/{hwpx}/versions", board.id),
+        &json!({"baseVersion": 1, "fileId": next_hwpx}),
+    )
+    .await
+    .check_created();
+    release(&op, &board.id, &hwpx, &held_id).await;
+
+    // EDU tier stays read-only (`can_edit_hwp_studio = false`); TEAM grants true.
+    let to_edu = json!({"tier": "edu", "overrides": {}, "reason": "Move to EDU"});
+    grant(&op, &org_id, &to_edu).await.check_ok();
+    let edu_lease: Value = op.get(&lease_path(&board.id, &hwpx)).await.ok_json();
+    assert_eq!(edu_lease["canEditHwpStudio"], false);
+    check_plan_limit(
+        &op.put(&lease_path(&board.id, &hwpx), &json!({"leaseId": ""}))
+            .await,
+        "can_edit_hwp_studio",
+    );
+
+    let to_team = json!({"tier": "team", "overrides": {}, "reason": "Upgrade to TEAM"});
+    grant(&op, &org_id, &to_team).await.check_ok();
+    let team_lease: Value = op.get(&lease_path(&board.id, &hwpx)).await.ok_json();
+    assert_eq!(team_lease["canEditHwpStudio"], true);
+    let team_held = lease_id(&hold(&op, &board.id, &hwp, "").await);
+    release(&op, &board.id, &hwp, &team_held).await;
+    ts.teardown().await;
+}
+
+/// With `entitlements = off`, FREE orgs have unrestricted HWP/HWPX studio editing.
+#[tokio::test]
+async fn hwp_studio_editing_is_unrestricted_when_entitlements_are_off() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let hwpx = uploaded_id(&upload(&ts.client, &board.id, "자유.hwpx", b"v1").await);
+    let lease: Value = ts.client.get(&lease_path(&board.id, &hwpx)).await.ok_json();
+    assert_eq!(lease["canEditHwpStudio"], true);
+    let held_id = lease_id(&hold(&ts.client, &board.id, &hwpx, "").await);
+    release(&ts.client, &board.id, &hwpx, &held_id).await;
+    ts.teardown().await;
+}

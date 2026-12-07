@@ -38,11 +38,13 @@
     type SaveFailure,
   } from '$lib/file-viewer/editing.svelte.ts';
   import { IDLE_AFTER, type EditLease } from '$lib/file-viewer/lease.svelte.ts';
+  import type { RhwpHostHandle } from '$lib/file-viewer/rhwp-host.ts';
   import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
+  import { createAsyncEngineLifecycle } from '$lib/logic/async-engine.ts';
   import { humanFileSize } from '$lib/logic/format.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -91,6 +93,9 @@
 
   const address = editorAddress(document);
   const compact = $derived(page.stage === 'compact');
+  let frameHost = $state<HTMLDivElement | undefined>(undefined);
+  let editorHandle = $state.raw<RhwpHostHandle | undefined>(undefined);
+  const lifecycle = createAsyncEngineLifecycle();
   /** Short of the widest screens, what the editor says has a line of its own, whole. */
   // What the lease says is long: a line of its own, whole, on the widest screens too.
   const sayApart = $derived(
@@ -100,7 +105,45 @@
       lease?.idleSoon === true,
   );
   const status = $derived(session.status);
+  const failed = $derived(status.name === 'failed');
   const saving = $derived(session.saving);
+
+  $effect(() => {
+    const container = frameHost;
+    if (!container || failed) return;
+    const title = m.file_editor_frame_title({ name: file.name });
+    return untrack(() =>
+      lifecycle.mount({
+        load: () => import('$lib/file-viewer/rhwp-host.ts'),
+        create: ({ mountRhwpHost }, signal) => {
+          const handle = mountRhwpHost(container, session, {
+            address,
+            title,
+            theme: () => display.resolved.theme,
+            signal,
+          });
+          editorHandle = handle;
+          return handle;
+        },
+        destroy: (handle) => {
+          handle.destroy();
+          if (editorHandle === handle) editorHandle = undefined;
+        },
+        onError: () => {
+          session.failStart();
+        },
+      }),
+    );
+  });
+
+  $effect(() => {
+    const handle = editorHandle;
+    const ready = status.name === 'ready';
+    const theme = display.resolved.theme;
+    if (!handle) return;
+    handle.setVisible(ready);
+    if (ready) handle.syncTheme(theme);
+  });
   /** Asked whether to close over changes that are not saved. */
   let discarding = $state(false);
   /** Re-arms the back-button entry whenever Back is intercepted while the editor stays open. */
@@ -140,6 +183,7 @@
     'too-large': () => m.file_editor_save_too_large({ size: humanFileSize(EDIT_LIMITS.bytes) }),
     upload: m.file_editor_save_upload,
     stopped: m.file_editor_save_stopped,
+    plan: m.file_editor_save_plan_limit,
     refused: m.file_editor_save_refused,
   };
 
@@ -268,16 +312,8 @@
     </header>
 
     <div class="relative min-h-0 flex-1 bg-muted">
-      {#if status.name !== 'failed'}
-        <iframe
-          {@attach session.attach}
-          src={address}
-          sandbox="allow-scripts"
-          referrerpolicy="no-referrer"
-          title={m.file_editor_frame_title({ name: file.name })}
-          class={['size-full border-0', status.name !== 'ready' && 'invisible']}
-          data-testid="file-editor-frame"
-        ></iframe>
+      {#if !failed}
+        <div bind:this={frameHost} class="size-full" data-testid="file-editor-host"></div>
       {/if}
       {#if status.name === 'opening'}
         <p

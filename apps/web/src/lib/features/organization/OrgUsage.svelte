@@ -72,6 +72,10 @@
         names.canRequireSso(),
         most.canRequireSso ? m.org_usage_allowed() : m.org_usage_not_allowed(),
       ],
+      [
+        names.canEditHwpStudio(),
+        most.canEditHwpStudio ? m.org_usage_allowed() : m.org_usage_not_allowed(),
+      ],
     ] as const;
   });
 </script>

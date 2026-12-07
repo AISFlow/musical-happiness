@@ -35,6 +35,7 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: 1,
     maxOrgWebhooks: 1,
+    canEditHwpStudio: false,
   },
   edu: {
     maxMembers: 50,
@@ -45,6 +46,7 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: 2,
     maxOrgWebhooks: 2,
+    canEditHwpStudio: false,
   },
   team: {
     maxMembers: 50,
@@ -55,6 +57,7 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: false,
     maxApiTokensPerMember: null,
     maxOrgWebhooks: null,
+    canEditHwpStudio: true,
   },
   enterprise: {
     maxMembers: 1000,
@@ -65,6 +68,7 @@ const TIER_VALUES: Record<Tier, EntitlementsView> = {
     canRequireSso: true,
     maxApiTokensPerMember: null,
     maxOrgWebhooks: null,
+    canEditHwpStudio: true,
   },
 };
 
@@ -113,6 +117,7 @@ function resolved(plan: MemoryPlan): EntitlementsView {
     canRequireSso: overrides.canRequireSso ?? tier.canRequireSso,
     maxApiTokensPerMember: overrides.maxApiTokensPerMember ?? tier.maxApiTokensPerMember,
     maxOrgWebhooks: overrides.maxOrgWebhooks ?? tier.maxOrgWebhooks,
+    canEditHwpStudio: overrides.canEditHwpStudio ?? tier.canEditHwpStudio,
   };
 }
 
@@ -147,6 +152,7 @@ const UNBOUNDED: EntitlementsView = {
   canRequireSso: true,
   maxApiTokensPerMember: null,
   maxOrgWebhooks: null,
+  canEditHwpStudio: true,
 };
 
 const GRANT_MEMBERS = new Set(['tier', 'alphaEarlyAdopter', 'overrides', 'reason']);

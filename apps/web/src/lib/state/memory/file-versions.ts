@@ -184,7 +184,7 @@ export class MemoryFileVersions implements FileVersions {
     await this.#enter();
     readableFile(this.#world, this.#userId, containerId, fileId);
     const held = this.#leaseOf(containerId, fileId, this.#world.now());
-    return { editing: held !== undefined, editorId: held?.userId ?? '' };
+    return { editing: held !== undefined, editorId: held?.userId ?? '', canEditHwpStudio: true };
   }
 
   async holdLease(containerId: string, fileId: string, leaseId: string): Promise<HeldFileLease> {

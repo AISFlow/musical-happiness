@@ -1,6 +1,6 @@
 # 서버의 설정
 
-적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-12-06 07:42 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
+적은 때: 2026-11-11 05:05 KST, 고친 때: 2026-12-07 09:00 KST. 서버(`fvoci-server`)가 읽는 설정의 전부다. 코드는 `crates/server/src/config.rs`다.
 
 키를 더하거나 바꾸면 같은 커밋에서 이 문서를 고친다. 이 문서는 코드와 함께 검사된다. `config.rs`의 테스트 `the_configuration_document_lists_every_key`가 다음을 견준다.
 
@@ -244,7 +244,7 @@ Cloudflare R2는 같은 규칙이 기본으로 7일이다. 다른 S3 호환 저�
 | `feature_flags` | — | 문자열에서 문자열로의 객체 | `{}` | 웹앱에 넘기는 기능 표시(`getClientConfig`의 `featureFlags`) |
 | `name_display` | `FVOCI_NAME_DISPLAY` | 문자열 | `"username"` | 웹앱이 다른 사용자의 이름을 보이는 방식(`getClientConfig`의 `nameDisplay`) |
 | `show_email_addresses` | `FVOCI_SHOW_EMAIL_ADDRESSES` | 참·거짓 | `false` | 사용자 목록에 이메일을 싣는지 |
-| `allow_hwp_viewer` | `FVOCI_ALLOW_HWP_VIEWER` | 참·거짓 | `true` | 웹앱이 한글(HWP·HWPX) 문서를 보기 창에서 보여 주고 편집기(rhwp)로 고치게 하는지(`getClientConfig`의 `allowHwpViewer`). 거짓이면 카드의 첨부와 본문의 파일 블록에서 한글 문서는 다운로드로만 내준다: 보기 창은 그렇다고 말하고 다운로드 단추만 두며, rhwp의 엔진(WebAssembly)과 편집기는 받지도 띄우지도 않고 "편집"도 없다. 파일 이름이 아니라 내용으로 가리므로 이름을 바꾼 한글 문서도 같다. 이미 올라간 파일과 그 판은 그대로다 |
+| `allow_hwp_viewer` | `FVOCI_ALLOW_HWP_VIEWER` | 참·거짓 | `true` | 웹앱이 한글(HWP·HWPX) 문서를 보기 창에서 보여 주고 편집기(rhwp)로 고치게 하는지(`getClientConfig`의 `allowHwpViewer`). 거짓이면 카드의 첨부와 본문의 파일 블록에서 한글 문서는 다운로드로만 내준다: 보기 창은 그렇다고 말하고 다운로드 단추만 두며, rhwp의 엔진(WebAssembly)과 편집기는 받지도 띄우지도 않고 "편집"도 없다. 파일 이름이 아니라 내용으로 가리므로 이름을 바꾼 한글 문서도 같다. 이미 올라간 파일과 그 판은 그대로다. `entitlements = on`에서는 편집과 저장에 추가로 조직 요금제의 `can_edit_hwp_studio`가 필요하며, 거짓이면 한글 문서는 읽기 전용 미리보기로만 열린다 |
 
 ## 키: 관리자 소켓
 
@@ -421,10 +421,11 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | 조직 웹훅(`max_org_webhooks`) | 1 | 2 | 무제한(서버 상한 10) | 무제한(서버 상한 10) |
 | 양식 배지 숨김(`can_hide_form_badge`) | 아니오 | 아니오 | 예 | 예 |
 | 감사 로그 내보내기(`can_export_audit_log`) | 아니오 | 아니오 | 예 | 예 |
+| 한글 웹 스튜디오 편집(`can_edit_hwp_studio`) | 아니오 | 아니오 | 예 | 예 |
 
 - **켜고 끄기.** `on`으로 바꿔도 지우거나 숨기는 것은 없다. 한도를 넘은 조직의 것(멤버, 파일, 토큰)은 그대로 남고, 늘어나는 것만 거절한다. 다시 `off`로 바꾸면 거절이 그친다. 달마다 세는 수는 `off`에서 세지 않는다: `org_usage`를 건드리지 않아 그 행의 잠금이 조직의 양식과 메일을 줄 세우지 않는다. `on`으로 바꾼 달은 그때부터 센다.
 - **시작하는 요금제.** 새 공유 조직은 FREE에서 시작한다. 사용자의 개인 공간은 `on`에서 FREE의 저장 용량과 파일 하나의 크기만 따르고 나머지는 무제한이다. 운영자가 `/admin`의 "요금제" 탭(`operatorSetOrgEntitlements`)에서 등급과 재정의를 바꾼다. 이유는 필수이고 `operator_audit_log`에 남는다. "알파 얼리 어답터"는 TEAM이다. 결제는 없다. ENTERPRISE의 수는 기본값이고 재정의가 올린다.
-- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. 웹훅: 만들기. SSO: 켜기. 양식 배지 숨김: 조직 설정 변경. 감사 로그 내보내기: 내보내기 요청). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
+- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. 웹훅: 만들기. SSO: 켜기. 양식 배지 숨김: 조직 설정 변경. 감사 로그 내보내기: 내보내기 요청. 한글 웹 스튜디오 편집: `.hwp`·`.hwpx` 편집 잠금·새 판 저장·복원, 읽기 전용 미리보기와 내려받기는 허용). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
 - **SSO.** `sso_required`를 켜려면 `can_require_sso`가 필요하다. 켠 뒤에 요금제가 그 기능을 잃어도 강제는 그대로 남고, 끄기만 할 수 있다(켜 둔 조직을 잠그지 않는다).
 - **EDU 셀프 인증.** 계정의 이메일이 이미 인증된(`email_verified_at` 존재) FREE 공유 조직의 관리자가 학술 이메일 주소를 입력하면(`requestEduVerification`), 서버가 `StatutoryOrSecurity` 분류(월간 워크스페이스 메일 한도 면제)의 1회용 인증 링크를 보낸다. 확인(`completeEduVerification`) 시 조직이 EDU로 전환되며, EDU는 TEAM·ENTERPRISE를 덮어쓰지 않는다. 도메인은 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로 `*.edu` 또는 2글자 국가 코드 아래 `*.ac.<cc>`·`*.edu.<cc>`와 `edu_domains_allow`/`edu_domains_deny`로 판정한다. 원문 학술 주소는 EDU 표에 저장하지 않고 `FVOCI_SECRET_KEY`에서 목적 `edu-verification-address/v1`로 유도한 키의 HMAC-SHA256 다이제스트와 시각만 저장하며, 발송이 끝난 `mail_outbox.recipient`도 비운다. 한 사용자와 한 학술 주소는 각각 활성 EDU 조직을 최대 `edu_orgs_per_user`개까지만 유지할 수 있다.
 - **공개 양식 배지.** 공개 양식(`/forms/{token}`) 페이지의 응답 머리글은 `Referrer-Policy: no-referrer`를 유지하며, 배지 링크는 `form_badge_url`(질의 문자열·추적기 없음)에 `rel="noopener"`와 `referrerpolicy="no-referrer"`를 붙인다. 공개 양식 JSON에는 서버가 계산한 `showBadge`만 실리고 요금제 등급은 싣지 않는다. `can_hide_form_badge`가 허용된 조직만 조직 설정에서 배지를 숨길 수 있다.

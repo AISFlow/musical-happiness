@@ -305,6 +305,7 @@ impl App {
             .file_record(container_id, file_id)
             .await?
             .ok_or_else(|| AppError::not_found(FILE))?;
+        self.require_hwp_studio_edit(&head.name, file_id).await?;
         if head.version != base {
             return Err(stale(base, head.version));
         }
@@ -365,6 +366,11 @@ impl App {
         base: i64,
         user_id: &str,
     ) -> Result<FileVersion, AppError> {
+        let head = self
+            .file_record(container_id, file_id)
+            .await?
+            .ok_or_else(|| AppError::not_found(FILE))?;
+        self.require_hwp_studio_edit(&head.name, file_id).await?;
         let kept = self.kept_file_versions(container_id, file_id).await?;
         let current = kept
             .iter()

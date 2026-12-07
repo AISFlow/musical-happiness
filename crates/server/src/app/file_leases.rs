@@ -127,7 +127,8 @@ impl App {
         user_id: &str,
         lease_id: &str,
     ) -> Result<HeldFileLease, AppError> {
-        let file = self.leased_file(container_id, file_id).await?;
+        let (file, name) = self.leased_file(container_id, file_id).await?;
+        self.require_hwp_studio_edit(&name, file_id).await?;
         let leases = self.file_leases();
         match leases.hold(file, user_id, lease_id, Instant::now()) {
             Ok(lease_id) => Ok(HeldFileLease {
@@ -152,7 +153,7 @@ impl App {
         user_id: &str,
         lease_id: &str,
     ) -> Result<(), AppError> {
-        let file = self.leased_file(container_id, file_id).await?;
+        let (file, _) = self.leased_file(container_id, file_id).await?;
         self.file_leases().release(&file, user_id, lease_id);
         Ok(())
     }
@@ -172,9 +173,14 @@ impl App {
         workspace_id: &str,
         role: WorkspaceRole,
     ) -> Result<FileLease, AppError> {
-        let file = self.leased_file(container_id, file_id).await?;
+        let (file, _) = self.leased_file(container_id, file_id).await?;
+        let can_edit_hwp_studio = self.entitlements().await?.can_edit_hwp_studio;
         let Some(holder) = self.file_leases().holder(&file, Instant::now()) else {
-            return Ok(FileLease::default());
+            return Ok(FileLease {
+                editing: false,
+                editor_id: String::new(),
+                can_edit_hwp_studio,
+            });
         };
         let seen = holder == seer_id
             || !self
@@ -184,19 +190,28 @@ impl App {
         Ok(FileLease {
             editing: true,
             editor_id: if seen { holder } else { String::new() },
+            can_edit_hwp_studio,
         })
     }
 
-    /// The file of a lease: the board's file `file_id`, in this handle's organization.
-    async fn leased_file(&self, container_id: &str, file_id: &str) -> Result<LeasedFile, AppError> {
-        if self.file_record(container_id, file_id).await?.is_none() {
+    /// The file of a lease and its name: the board's file `file_id`, in this handle's
+    /// organization.
+    async fn leased_file(
+        &self,
+        container_id: &str,
+        file_id: &str,
+    ) -> Result<(LeasedFile, String), AppError> {
+        let Some(record) = self.file_record(container_id, file_id).await? else {
             return Err(AppError::not_found(FILE));
-        }
-        Ok(LeasedFile {
-            tenant: self.store().tenant(),
-            container_id: container_id.to_owned(),
-            file_id: file_id.to_owned(),
-        })
+        };
+        Ok((
+            LeasedFile {
+                tenant: self.store().tenant(),
+                container_id: container_id.to_owned(),
+                file_id: file_id.to_owned(),
+            },
+            record.name,
+        ))
     }
 }
 

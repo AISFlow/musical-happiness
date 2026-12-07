@@ -29,6 +29,7 @@ export const CAPABILITY_NAMES: Record<
   workspaceMailPerMonth: m.org_usage_mail,
   maxApiTokensPerMember: m.org_usage_tokens,
   canRequireSso: m.org_usage_sso,
+  canEditHwpStudio: m.org_usage_hwp_studio,
 };
 
 /** A limit as it is read: `format`ted, or that there is none (`null`). */

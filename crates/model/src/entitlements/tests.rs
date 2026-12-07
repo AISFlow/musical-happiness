@@ -13,6 +13,7 @@ fn tier_of(count: u64) -> Entitlements {
         max_org_webhooks: Limit::AtMost(count),
         can_hide_form_badge: false,
         can_export_audit_log: false,
+        can_edit_hwp_studio: false,
     }
 }
 
@@ -66,6 +67,7 @@ fn an_override_takes_the_place_of_its_tiers_value_up_or_down() {
         max_members: Some(5_000),
         max_file_bytes: Some(10),
         can_require_sso: Some(true),
+        can_edit_hwp_studio: Some(true),
         ..EntitlementOverrides::default()
     };
     let resolved = Entitlements::resolve(
@@ -78,6 +80,7 @@ fn an_override_takes_the_place_of_its_tiers_value_up_or_down() {
     assert_eq!(resolved.max_file_bytes, Limit::AtMost(10), "lowered");
     assert_eq!(resolved.max_storage_bytes, Limit::AtMost(1_000), "kept");
     assert!(resolved.can_require_sso, "granted");
+    assert!(resolved.can_edit_hwp_studio, "granted");
 }
 
 #[test]
@@ -126,6 +129,7 @@ fn a_space_is_bounded_in_storage_and_file_size_alone() {
     assert_eq!(resolved.form_submissions_per_month, Limit::Unlimited);
     assert_eq!(resolved.workspace_mail_per_month, Limit::Unlimited);
     assert!(resolved.can_require_sso);
+    assert!(resolved.can_edit_hwp_studio);
 }
 
 #[test]

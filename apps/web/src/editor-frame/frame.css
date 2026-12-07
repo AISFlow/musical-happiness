@@ -19,9 +19,44 @@ body {
 }
 
 :root,
-:root[data-theme] {
+:root[data-theme],
+:root[data-theme-effective] {
   --font-family-ui: 'Noto Sans KR', sans-serif !important;
   --ui-icon-sprite-url: none !important;
+}
+
+/*
+  Canonical fvoci design tokens mirrored from the host page by `rhwp-host.ts`
+  and applied to `document.documentElement` under `data-fvoci-tokens="1"`.
+  Document paper (`--doc-paper`) stays independent of chrome theming.
+*/
+:root[data-fvoci-tokens='1'],
+:root[data-fvoci-tokens='1'][data-theme-effective='light'],
+:root[data-fvoci-tokens='1'][data-theme-effective='dark'] {
+  --ui-bg: var(--fvoci-muted) !important;
+  --ui-bg-light: var(--fvoci-background) !important;
+  --ui-surface: var(--fvoci-card) !important;
+  --ui-surface-raised: var(--fvoci-card) !important;
+  --ui-surface-muted: var(--fvoci-muted) !important;
+  --ui-toolbar-bg-start: var(--fvoci-card) !important;
+  --ui-toolbar-bg-end: var(--fvoci-background) !important;
+  --ui-border: var(--fvoci-border) !important;
+  --ui-border-light: var(--fvoci-border) !important;
+  --ui-border-subtle: var(--fvoci-border) !important;
+  --ui-border-strong: var(--fvoci-input-border) !important;
+  --ui-text: var(--fvoci-foreground) !important;
+  --ui-text-secondary: var(--fvoci-foreground) !important;
+  --ui-text-muted: var(--fvoci-muted-foreground) !important;
+  --ui-hover: var(--fvoci-accent) !important;
+  --ui-hover-strong: var(--fvoci-accent) !important;
+  --ui-active: var(--fvoci-accent) !important;
+  --ui-selected: var(--fvoci-accent) !important;
+  --doc-workspace: var(--fvoci-muted) !important;
+  --focus-ring: var(--fvoci-ring) !important;
+  --accent-primary: var(--fvoci-primary) !important;
+  --ui-text-on-accent: var(--fvoci-primary-foreground) !important;
+  --ui-danger: var(--fvoci-destructive) !important;
+  --ui-danger-strong: var(--fvoci-destructive) !important;
 }
 
 /* The browser's own controls take the family too: they do not inherit it by themselves. */

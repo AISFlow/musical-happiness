@@ -26,6 +26,7 @@ use fvoci_store::{NotificationPlace, SessionTaken, StoredNotification};
 use tokio::sync::OwnedMutexGuard;
 
 use super::App;
+use super::files::stored_extension;
 use super::notifications::{Entry, Named, Seen};
 use super::sso;
 use crate::auth::now_millis;
@@ -279,6 +280,20 @@ impl App {
     /// Throws away the plans kept: an operator set one.
     pub(crate) fn forget_plans(&self) {
         self.inner.plans.forget();
+    }
+
+    /// Requires `can_edit_hwp_studio` when modifying a Hangul (`.hwp` / `.hwpx`) file.
+    pub(super) async fn require_hwp_studio_edit(
+        &self,
+        name: &str,
+        file_id: &str,
+    ) -> Result<(), AppError> {
+        let is_hwp = matches!(stored_extension(name).as_str(), ".hwp" | ".hwpx")
+            || matches!(stored_extension(file_id).as_str(), ".hwp" | ".hwpx");
+        if is_hwp && !self.entitlements().await?.can_edit_hwp_studio {
+            return Err(AppError::plan_limit(Capability::CanEditHwpStudio));
+        }
+        Ok(())
     }
 
     /// The limits of the files of the handle's organization.

@@ -40,6 +40,7 @@ import {
   REQUEST_LIMIT,
   type EditFailure,
   type EditFormat,
+  type EditorTokens,
   type FromEditor,
   type Loss,
   type Recount,
@@ -96,6 +97,8 @@ export type SaveFailure =
   | 'upload'
   /** The reader gave its upload up, in the stack of uploads. */
   | 'stopped'
+  /** The organization's plan does not allow Hangul web studio editing (`403 plan_limit`). */
+  | 'plan'
   | 'refused';
 
 /** What was exported and waits for the writer's choice. */
@@ -421,7 +424,10 @@ export class EditingSession {
       this.#base = version.version;
       this.#stored(request, { as: 'version', version });
     } catch (error) {
-      if (this.#source.refusalOf(error) !== 'stale') {
+      const refusal = this.#source.refusalOf(error);
+      if (refusal === 'plan') {
+        this.saving = { name: 'failed', reason: 'plan' };
+      } else if (refusal !== 'stale') {
         this.saving = { name: 'failed', reason: 'refused' };
       } else if (this.#closed) {
         // Nobody is left to ask: the edit is kept rather than dropped.
@@ -437,8 +443,9 @@ export class EditingSession {
     try {
       await this.#source.attachApart(upload);
       this.#stored(request, { as: 'apart', name: upload.name });
-    } catch {
-      this.saving = { name: 'failed', reason: 'refused' };
+    } catch (error) {
+      const reason = this.#source.refusalOf(error) === 'plan' ? 'plan' : 'refused';
+      this.saving = { name: 'failed', reason };
     }
   }
 
@@ -456,6 +463,23 @@ export class EditingSession {
     void tick().then(() => {
       focusRevealed(this.#frame);
     });
+  }
+
+  /** Mirrors the host theme and canonical design tokens into the sandboxed editor frame. */
+  syncTheme(theme: Theme, tokens: EditorTokens): void {
+    if (this.status.name !== 'failed') this.#send({ kind: 'theme', theme, tokens });
+  }
+
+  /** Notifies the sandboxed editor frame when its host container resizes. */
+  notifyResize(width: number, height: number): void {
+    if (this.status.name === 'ready' && width > 0 && height > 0) {
+      this.#send({ kind: 'resize', width, height });
+    }
+  }
+
+  /** Marks startup failed when the lazy host module could not be loaded. */
+  failStart(): void {
+    if (this.status.name === 'opening') this.#fail('unstarted');
   }
 
   /** Stops the timers; the frame goes with the component that holds it. A save under way goes on. */

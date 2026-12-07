@@ -48,6 +48,7 @@ function apiWith(
             canRequireSso: false,
             maxApiTokensPerMember: 1,
             maxOrgWebhooks: 2,
+            canEditHwpStudio: false,
           },
           usage: {
             members: members.length,
@@ -177,6 +178,7 @@ describe('removing a member from the organization screen', () => {
           canRequireSso: false,
           maxApiTokensPerMember: 1,
           maxOrgWebhooks: 2,
+          canEditHwpStudio: false,
         },
         usage: {
           members: members.length,

@@ -33,8 +33,7 @@
   the header says who edits the file; "Edit" stays where it is meanwhile,
   unavailable and described by that line, so that a focus on it stays.
 
-  It is mounted for one file and closed by unmounting it, which takes the
-  frame out of the page and stops whatever the frame was doing.
+  It is mounted for one file and closed by unmounting it.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -124,7 +123,7 @@
   /** "Edit" is under way: its lease is asked for. */
   let taking = $state(false);
   /** What came of the last "Edit", where it is to be said. */
-  let editNote = $state<'failed' | 'newer'>();
+  let editNote = $state<'failed' | 'newer' | 'plan'>();
   /** The viewer is closed: what ends after shows nothing. */
   let closed = false;
   onDestroy(() => {
@@ -170,13 +169,10 @@
   const compact = $derived(page.stage === 'compact');
   const status = $derived(session.status);
   const framed = $derived(status.name === 'opening' || status.name === 'shown');
-  /**
-   * What "Edit" opens the editor on: the Hangul document on screen, for who may write its
-   * versions, once it is shown and its version is known (a new version is written from it).
-   * Not an earlier version: an edit of one could not become a version.
-   */
+  const hwpPlanLimited = $derived(watch?.canEditHwpStudio === false || editNote === 'plan');
   const editable = $derived.by(() => {
-    if (!onEdit || !versions?.canWrite || status.name !== 'shown' || older) return undefined;
+    if (!onEdit || !versions?.canWrite || hwpPlanLimited || status.name !== 'shown' || older)
+      return undefined;
     const { format } = status;
     if ((format !== 'hwp' && format !== 'hwpx') || shownVersion === undefined) return undefined;
     return session.blob ? { format, blob: session.blob, version: shownVersion } : undefined;
@@ -385,7 +381,12 @@
           {m.viewer_older_version()}
         </p>
       {/if}
-      <OpenInStudio {file} {status} canWrite={versions?.canWrite} onOpen={onOpenStudio} />
+      <OpenInStudio
+        {file}
+        {status}
+        canWrite={hwpPlanLimited ? false : versions?.canWrite}
+        onOpen={onOpenStudio}
+      />
       {#if editable}
         <IconButton
           label={m.viewer_edit()}

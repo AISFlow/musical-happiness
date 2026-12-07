@@ -22,7 +22,8 @@ export type Capability =
   | 'workspace_mail_per_month'
   | 'can_require_sso'
   | 'max_api_tokens_per_member'
-  | 'max_org_webhooks';
+  | 'max_org_webhooks'
+  | 'can_edit_hwp_studio';
 
 /**
  * What an organization may use, resolved within the server's limits: a number, or
@@ -37,6 +38,7 @@ export interface EntitlementsView {
   canRequireSso: boolean;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
+  canEditHwpStudio: boolean;
 }
 
 /**
@@ -52,6 +54,7 @@ export interface EntitlementOverrides {
   canRequireSso: boolean | null;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
+  canEditHwpStudio: boolean | null;
 }
 
 /** The overrides of none: every value the tier's. */
@@ -64,6 +67,7 @@ export const NO_OVERRIDES: EntitlementOverrides = {
   canRequireSso: null,
   maxApiTokensPerMember: null,
   maxOrgWebhooks: null,
+  canEditHwpStudio: null,
 };
 
 /** What an organization used: now, and in the month its counts are of. */

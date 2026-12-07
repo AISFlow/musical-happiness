@@ -210,8 +210,12 @@ async fn org_usage_returns_api_tier_rows_and_hides_from_members() {
     assert_eq!(names, ["free", "edu", "team", "enterprise"]);
     assert_eq!(tiers[0]["entitlements"]["canHideFormBadge"], false);
     assert_eq!(tiers[0]["entitlements"]["canExportAuditLog"], false);
+    assert_eq!(tiers[0]["entitlements"]["canEditHwpStudio"], false);
+    assert_eq!(tiers[1]["entitlements"]["canEditHwpStudio"], false);
     assert_eq!(tiers[2]["entitlements"]["canHideFormBadge"], true);
     assert_eq!(tiers[2]["entitlements"]["canExportAuditLog"], true);
+    assert_eq!(tiers[2]["entitlements"]["canEditHwpStudio"], true);
+    assert_eq!(tiers[3]["entitlements"]["canEditHwpStudio"], true);
 
     // Plain member gets 404.
     let member_resp = ts.client2.get(&format!("/org/{org_id}/usage")).await;

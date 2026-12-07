@@ -5774,7 +5774,9 @@ export interface paths {
          *     editor is open). A lease that ended and that nobody else took meanwhile is taken
          *     anew, under a new `leaseId`. A lease is one editor's: the caller's other window is
          *     refused as anybody else is. 409 with the reason `file_being_edited` while another
-         *     lease of the file is held; `getFileLease` then says who. For editors.
+         *     lease of the file is held; `getFileLease` then says who. For Hangul (`.hwp`, `.hwpx`)
+         *     files under `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit`
+         *     otherwise). For editors.
          */
         put: operations["holdFileLease"];
         post?: never;
@@ -5841,7 +5843,9 @@ export interface paths {
          *
          *     The uploaded file is one that no block shows and that has no versions of its own,
          *     and its `fileId` ends in the same extension as the file's; any other, and one the
-         *     board does not have, is 400 at `/fileId`. For editors.
+         *     board does not have, is 400 at `/fileId`. For Hangul (`.hwp`, `.hwpx`) files under
+         *     `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise).
+         *     For editors.
          */
         post: operations["addFileVersion"];
         delete?: never;
@@ -5918,7 +5922,8 @@ export interface paths {
          *     version is the answer. `baseVersion` is the file's newest version as the caller
          *     read it; if the file has a newer one by now, nothing changes: 409 with the reason
          *     `file_version_stale`. A number the file has no version of, or has none of any more,
-         *     is 404. For editors.
+         *     is 404. For Hangul (`.hwp`, `.hwpx`) files under `entitlements = on`, requires
+         *     `can_edit_hwp_studio` (403 `plan_limit` otherwise). For editors.
          */
         post: operations["restoreFileVersion"];
         delete?: never;
@@ -10784,7 +10789,7 @@ export interface components {
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
          */
-        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log";
+        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log" | "can_edit_hwp_studio";
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -12307,6 +12312,8 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementGrantOverrides: {
+            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            canEditHwpStudio?: boolean | null;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog?: boolean | null;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
@@ -12371,6 +12378,8 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementOverrides: {
+            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            canEditHwpStudio: boolean | null;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog: boolean | null;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
@@ -12415,6 +12424,8 @@ export interface components {
         };
         /** @description Resolved entitlements as the API writes them: a number, or `null` for no limit. */
         EntitlementsView: {
+            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            canEditHwpStudio: boolean;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog: boolean;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
@@ -12511,6 +12522,11 @@ export interface components {
         };
         /** @description Whether somebody has a file open in the editor now, and who. */
         FileLease: {
+            /**
+             * @description Whether the organization's plan allows Hangul (`.hwp`, `.hwpx`) web studio editing
+             *     (`can_edit_hwp_studio`). Always `true` when entitlements are off or for personal spaces.
+             */
+            canEditHwpStudio: boolean;
             /** @description Whether somebody holds the file's lease: has it open in the editor. */
             editing: boolean;
             /**
@@ -27866,6 +27882,15 @@ export interface operations {
                     "application/json": components["schemas"]["HeldFileLease"];
                 };
             };
+            /** @description The organization's plan does not allow Hangul studio editing (`plan_limit`, `can_edit_hwp_studio`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Another lease of the file is held: `reason` is `file_being_edited`. */
             409: {
                 headers: {
@@ -27985,6 +28010,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileVersion"];
+                };
+            };
+            /** @description The organization's plan does not allow this write (`plan_limit`: `max_storage_bytes` or `can_edit_hwp_studio`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The file has a newer version than `baseVersion`: `reason` is `file_version_stale`. */
@@ -28148,6 +28182,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileVersion"];
+                };
+            };
+            /** @description The organization's plan does not allow this write (`plan_limit`: `max_storage_bytes` or `can_edit_hwp_studio`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
             /** @description The file has a newer version than `baseVersion`: `reason` is `file_version_stale`. */

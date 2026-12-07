@@ -1,20 +1,8 @@
 /**
- * One file open in the studio: read as its newest version, edited (as text,
- * or paragraph by paragraph: studio-package.ts), kept as a draft as it is
- * edited (studio-drafts.ts), and saved as the file's new version, written
- * from the version it was read as.
- *
- * When the file got a newer version meanwhile, a save changes nothing of it
- * (`stale`): what was written stays here and in its draft, to be copied out
- * before the newest is opened. Nothing goes up to be refused: the list is
- * read first, and a save pressed again over the same version waits for the
- * newest to be opened. An older version can be shown in the edited one's
- * place, to be read (`older`).
- *
- * A Hangul document is not opened where the server opens none (`hangul.ts`),
- * as the viewer does not: told by its name before anything is fetched, and by
- * what its bytes are once read (one named `.docx` is still one). A document
- * the studio cannot read, however it fails, says so rather than loading for ever.
+ * One file open in the studio: read as its newest version, edited (as text or paragraph by
+ * paragraph via `studio-package.ts`), kept as a local draft (`studio-drafts.ts`), and saved as
+ * a new version from `base`. Stale writes keep edits and drafts intact (`stale`); older versions
+ * open read-only (`older`). Hangul files respect `hangul.ts` and `can_edit_hwp_studio`.
  */
 import { SvelteMap } from 'svelte/reactivity';
 
@@ -67,7 +55,10 @@ export type SaveStatus =
   | { readonly name: 'saved'; readonly version: number }
   /** A newer version than `base` is there: saving over `base` again is refused before it goes. */
   | { readonly name: 'stale'; readonly base: number }
-  | { readonly name: 'failed'; readonly reason: 'export' | 'too-large' | 'upload' | 'refused' };
+  | {
+      readonly name: 'failed';
+      readonly reason: 'export' | 'too-large' | 'upload' | 'plan' | 'refused';
+    };
 
 /** What a version holds, read: its text, or its paragraphs. */
 export interface ReadVersion {
@@ -87,6 +78,8 @@ export class StudioDocument {
   saving = $state.raw<SaveStatus>({ name: 'idle' });
   name = $state('');
   canWrite = $state(false);
+  /** Hangul editing is gated off by the organization's plan (`can_edit_hwp_studio = false`). */
+  hwpPlanLimited = $state(false);
   /** The version edited: read, then each one saved here. */
   base = $state(0);
   /** A text file's text, as read or saved, and as edited. */
@@ -210,8 +203,7 @@ export class StudioDocument {
 
   async #open(): Promise<void> {
     this.status = { name: 'loading' };
-    // The list's own first read serves the first open only; any later one (a retry after
-    // a failure, a reload) reads the list again.
+    this.hwpPlanLimited = false;
     const listed = this.#listed;
     this.#listed = true;
     const { backend } = this.#workspace;
@@ -251,6 +243,14 @@ export class StudioDocument {
     if (typeof read === 'string') {
       this.status = { name: 'failed', reason: read };
       return;
+    }
+    if (isHangulName(this.name) || read.document?.format === 'hwpx') {
+      const lease = await this.source?.lease().catch(() => undefined);
+      if (this.#over()) return;
+      if (lease?.canEditHwpStudio === false) {
+        this.hwpPlanLimited = true;
+        this.canWrite = false;
+      }
     }
     this.#take(read);
     this.status = { name: 'ready' };
@@ -369,16 +369,12 @@ export class StudioDocument {
       return;
     // Nothing to save, or an older version shown in its place (the header's button is off too).
     if (!this.dirty || this.older) return;
-    // A newer version is there already: saving over this one again would be refused as well,
-    // and leave one more file in the container. The banner says what to do.
+    // Refuse duplicate stale saves before uploading.
     if (this.saving.name === 'stale' && this.saving.base === this.base) return;
     this.saving = { name: 'saving' };
     this.#keeper.flush();
-    // The version saved from, kept: reopened meanwhile (from the stale banner), `base` moves on,
-    // and the server must still refuse a version over one this text was not written from.
     const base = this.base;
-    // A newer version found before anything goes up: refused here, and nothing is left behind.
-    // (One saved between this read and the save is refused by the server, its file left.)
+    // Check for a newer version before uploading.
     await this.list?.read();
     const newest = this.list?.current?.version;
     if (newest !== undefined && newest > base) {
@@ -404,21 +400,21 @@ export class StudioDocument {
     try {
       version = await source.add(base, upload);
     } catch (error) {
+      const refusal = source.refusalOf(error);
+      if (refusal === 'plan') {
+        this.hwpPlanLimited = true;
+        this.canWrite = false;
+      }
       this.saving =
-        source.refusalOf(error) === 'stale'
+        refusal === 'stale'
           ? { name: 'stale', base }
-          : { name: 'failed', reason: 'refused' };
+          : { name: 'failed', reason: refusal === 'plan' ? 'plan' : 'refused' };
       return;
     }
     await this.#saved(version, base, bytes, text, edits);
   }
 
-  /**
-   * The save went through: what was saved is what is read now, and what was
-   * typed meanwhile stays. The draft of the version saved over goes where this
-   * document kept it last (another tab's stays); one written from an older
-   * version (a conflict) stays until it is thrown away.
-   */
+  /** Replaces saved baseline while preserving edits typed during upload and conflict drafts. */
   async #saved(
     version: FileVersion,
     base: number,
@@ -486,6 +482,10 @@ export class StudioDocument {
   close(): void {
     this.#keeper.flush();
     this.#closed = true;
+  }
+
+  #over(): boolean {
+    return this.#closed;
   }
 
   /** Keeps a draft waiting at once (the page goes). */

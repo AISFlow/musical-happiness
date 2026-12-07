@@ -43,6 +43,7 @@
     export: m.documentStudio_save_failed_export,
     'too-large': m.documentStudio_save_failed_too_large,
     upload: m.documentStudio_save_failed_upload,
+    plan: m.documentStudio_save_failed_plan,
     refused: m.documentStudio_save_failed_refused,
   } as const;
 </script>
@@ -172,7 +173,9 @@
   {#if doc.unkept}
     {@render line('warn', 'studio-draft-unkept', m.documentStudio_draft_unkept())}
   {/if}
-  {#if doc.status.name === 'ready' && !doc.canWrite}
+  {#if doc.status.name === 'ready' && doc.hwpPlanLimited}
+    {@render line('note', 'studio-hwp-read-only', m.documentStudio_hwp_read_only())}
+  {:else if doc.status.name === 'ready' && !doc.canWrite}
     {@render line('note', 'studio-read-only', m.documentStudio_read_only())}
   {:else if doc.status.name === 'ready' && !keepsDrafts}
     {@render line('note', 'studio-no-drafts', m.documentStudio_no_drafts())}

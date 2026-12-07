@@ -31,6 +31,8 @@ pub struct EntitlementOverrides {
     pub can_hide_form_badge: Option<bool>,
     /// Whether its administrators may export the organization audit log.
     pub can_export_audit_log: Option<bool>,
+    /// Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio.
+    pub can_edit_hwp_studio: Option<bool>,
 }
 
 impl EntitlementOverrides {
@@ -60,11 +62,16 @@ impl EntitlementOverrides {
             can_export_audit_log: self
                 .can_export_audit_log
                 .unwrap_or(tier.can_export_audit_log),
+            can_edit_hwp_studio: self.can_edit_hwp_studio.unwrap_or(tier.can_edit_hwp_studio),
         }
     }
 }
 
 /// Resolved entitlements as the API writes them: a number, or `null` for no limit.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each capability flag is an independent boolean entitlement in the wire contract"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EntitlementsView {
@@ -89,6 +96,8 @@ pub struct EntitlementsView {
     pub can_hide_form_badge: bool,
     /// Whether its administrators may export the organization audit log.
     pub can_export_audit_log: bool,
+    /// Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio.
+    pub can_edit_hwp_studio: bool,
 }
 
 impl From<Entitlements> for EntitlementsView {
@@ -104,6 +113,7 @@ impl From<Entitlements> for EntitlementsView {
             max_org_webhooks: resolved.max_org_webhooks.get(),
             can_hide_form_badge: resolved.can_hide_form_badge,
             can_export_audit_log: resolved.can_export_audit_log,
+            can_edit_hwp_studio: resolved.can_edit_hwp_studio,
         }
     }
 }
@@ -288,7 +298,8 @@ impl EntitlementOverrides {
             Capability::MaxOrgWebhooks => self.max_org_webhooks,
             Capability::CanRequireSso
             | Capability::CanHideFormBadge
-            | Capability::CanExportAuditLog => None,
+            | Capability::CanExportAuditLog
+            | Capability::CanEditHwpStudio => None,
         }
     }
 }
