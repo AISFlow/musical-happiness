@@ -2,14 +2,17 @@
   Above the app, for an administrator of organizations that wait to be deleted
   (`Account.orgDeletionsWaiting`): when each is removed for good, and a button that
   takes the asking back, after a step-up of the session where the server asks for
-  one (`StepUpDialog.svelte`). Taken back, the app starts again, the organization's
-  workspaces open as before. Fetched as its own chunk, only where some wait.
+  one (`StepUpDialog.svelte`). An organization that takes no password asks for a
+  session made through its provider: the reader is sent there, and takes it back on
+  coming back. Taken back, the app starts again, the organization's workspaces open
+  as before. Fetched as its own chunk, only where some wait.
 -->
 <script lang="ts">
   import StepUpDialog from '$lib/components/step-up/StepUpDialog.svelte';
   import { StepUpPrompt } from '$lib/components/step-up/step-up-prompt.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { OrgDeletion, Security } from '$lib/state/security.ts';
+  import { ssoOrgOf } from '$lib/state/problems.ts';
   import { securityProblem, stepUpAsked } from '$lib/state/security-words.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -21,11 +24,21 @@
     confirmPassword: (password: string) => Promise<void>;
     /** A deletion was taken back. */
     onCancelled: () => void;
+    /** Sends the browser through the organization's provider, to come back here. */
+    onProvider: (orgId: string) => Promise<void>;
     /** A pane covers the app: the banner is not reached. */
     inert?: boolean;
   }
 
-  let { waiting, locale, security, confirmPassword, onCancelled, inert = false }: Props = $props();
+  let {
+    waiting,
+    locale,
+    security,
+    confirmPassword,
+    onCancelled,
+    onProvider,
+    inert = false,
+  }: Props = $props();
 
   const prompt = new StepUpPrompt();
   const dates = $derived(new Intl.DateTimeFormat(locale, { dateStyle: 'long' }));
@@ -41,7 +54,18 @@
       await prompt.retrying(() => calls.cancelOrgDeletion(orgId), stepUpAsked);
       onCancelled();
     } catch (error) {
-      problem = securityProblem(error);
+      // An organization that takes no password asks for a session made through its
+      // provider: there, then back here to take it back.
+      const provider = ssoOrgOf(error);
+      if (provider === undefined) {
+        problem = securityProblem(error);
+        return;
+      }
+      try {
+        await onProvider(provider);
+      } catch (failed) {
+        problem = securityProblem(failed);
+      }
     } finally {
       working = false;
     }

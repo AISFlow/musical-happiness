@@ -302,6 +302,7 @@
           onCancelled={() => {
             location.reload();
           }}
+          {onProvider}
           inert={paneCovered()}
         />
       {/snippet}

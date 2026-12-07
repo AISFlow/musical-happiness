@@ -104,7 +104,12 @@ export class ServerSecurity implements Security {
 
   async stepUpWithPasskey(): Promise<void> {
     const json = await this.#signed('/api/v1/users/me/step-up/passkey/options');
-    await this.#http.request('/api/v1/users/me/step-up/passkey', {}, { method: 'POST', json });
+    // The session goes on under a new token, as after `confirmPassword`.
+    await this.#http.request(
+      '/api/v1/users/me/step-up/passkey',
+      {},
+      { method: 'POST', json, rotates: true },
+    );
   }
 
   async signInWithPasskey(): Promise<void> {
