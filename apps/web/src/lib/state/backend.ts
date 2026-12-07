@@ -63,6 +63,7 @@ import type { TrashReads } from './trash-reads.ts';
 import type { TripsOfBackend } from './trip-types.ts';
 import type { BoardAutomationsOfBackend } from './board-automation-types.ts';
 import type { BoardFormsOfBackend } from './board-form-types.ts';
+import type { BookingsOfBackend } from './booking-types.ts';
 import type { ComputedOfBackend } from './computed-types.ts';
 import type { WatchesOfBackend } from './watch-types.ts';
 import type { WikisOfBackend } from './wiki-types.ts';
@@ -135,6 +136,7 @@ export interface Backend
     BoardFormsOfBackend,
     BoardAutomationsOfBackend,
     ComputedOfBackend,
+    BookingsOfBackend,
     ServerAuthorityOfBackend {
   // The reader and the people around them.
   me(): Promise<User>;

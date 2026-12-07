@@ -11,6 +11,9 @@
   const boardFormsChunk = new LazyChunk(
     () => import('$lib/features/forms/BoardFormsSection.svelte'),
   );
+  const bookingPagesChunk = new LazyChunk(
+    () => import('$lib/features/booking/BookingPagesSection.svelte'),
+  );
 
   /** The address of the page asked for the privacy settings, and they were opened: once a page. */
   let privacySettingsTaken = false;
@@ -103,10 +106,12 @@
   }: Props = $props();
 
   const privacy = $derived(account ?? workspace.backend.privacy);
-  // A board's share dialog draws its intake forms, fetched the first time one opens.
+  // A board's share dialog draws its intake forms and booking pages, fetched the first time one opens.
   provideBoardShareSection(boardForms);
   const formUrl = (token: string): string =>
     new URL(router.href({ formToken: token }), location.href).href;
+  const bookUrl = (token: string): string =>
+    new URL(router.href({ bookToken: token }), location.href).href;
   const isOperatorAdmin = $derived(workspace.me?.isAdmin === true);
   let legalPolicy = $state.raw<LegalPolicy | undefined>(undefined);
   let policyGen = 0;
@@ -263,6 +268,13 @@
     <LazyView chunk={boardFormsChunk} quiet>
       {#snippet children(BoardFormsSection)}
         <BoardFormsSection workspace={shown} {board} {formUrl} />
+      {/snippet}
+    </LazyView>
+  {/if}
+  {#if shown.backend.bookings}
+    <LazyView chunk={bookingPagesChunk} quiet>
+      {#snippet children(BookingPagesSection)}
+        <BookingPagesSection workspace={shown} {board} {bookUrl} />
       {/snippet}
     </LazyView>
   {/if}

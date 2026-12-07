@@ -1,6 +1,6 @@
 /**
  * A part of a board's share dialog that another feature draws: the board's
- * intake forms. The workspace shell (`src/app`) provides it, as a snippet, so
+ * intake forms and booking pages. The workspace shell (`src/app`) provides it, as a snippet, so
  * that the dialog does not import that feature; outside the shell there is
  * none, and the dialog draws nothing in its place.
  */

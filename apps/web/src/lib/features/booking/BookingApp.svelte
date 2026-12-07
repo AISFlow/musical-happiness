@@ -1,0 +1,252 @@
+<!--
+  The page of a booking page's address (`/book/<token>`), for whoever holds
+  it, signed in or not: the page's title and description, its free slots by
+  day on the reader's clock, and, once one is chosen, who books it.
+
+  An address that offers no slots (never did, turned off, given a new token,
+  or of an organization whose public links are off) says only that it is not
+  there: the server answers all of them alike. A slot booked first by
+  someone else, or no longer offered, says so and reads the slots again;
+  what was typed is kept. A reading asked for again stops the one before it.
+  The page is narrow and scrolls as a whole; nothing in it is wider than a
+  phone.
+-->
+<script lang="ts">
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { dateOfInstant } from '$lib/logic/dates.ts';
+  import { displayDayLong, displayTime, type DisplayContext } from '$lib/logic/format.ts';
+  import { regional } from '$lib/regional.ts';
+  import { isBackendError } from '$lib/state/backend.ts';
+  import type {
+    BookingClaimed,
+    OpenSlot,
+    PublicBookingPage,
+    PublicBookings,
+  } from '$lib/state/booking-types.ts';
+  import { Button } from '$lib/ui/button/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Label } from '$lib/ui/label/index.js';
+  import { Textarea } from '$lib/ui/textarea/index.js';
+
+  import { BOOKING_LIMITS, guestProblem, slotsByDay } from './booking-slots.ts';
+
+  interface Props {
+    /** The calls of a page's address, fetched with the page. */
+    bookings: Promise<PublicBookings>;
+    token: string;
+  }
+
+  let { bookings, token }: Props = $props();
+  const uid = $props.id();
+
+  const locale = getLocale();
+  const zone = regional(locale);
+  const context: DisplayContext = { locale, timeZone: zone.timeZone, hourCycle: zone.hourCycle };
+
+  let page = $state.raw<PublicBookingPage>();
+  let failed = $state<'missing' | 'failed'>();
+  let chosen = $state.raw<OpenSlot>();
+  let name = $state('');
+  let email = $state('');
+  let note = $state('');
+  let sending = $state(false);
+  let problem = $state('');
+  let booked = $state.raw<{ claimed: BookingClaimed; email: string }>();
+  nameWindow(() => [page?.title || m.app_name()]);
+
+  const days = $derived(page ? slotsByDay(page.slots, context.timeZone) : []);
+
+  const slotText = (slot: { start: number; end: number }): string =>
+    m.book_slot({
+      day: displayDayLong(dateOfInstant(slot.start, context.timeZone), locale),
+      from: displayTime(slot.start, context),
+      to: displayTime(slot.end, context),
+    });
+
+  let reading: AbortController | undefined;
+
+  async function read(): Promise<void> {
+    reading?.abort();
+    const mine = new AbortController();
+    reading = mine;
+    failed = undefined;
+    try {
+      const read = await (await bookings).read(token, mine.signal);
+      if (reading !== mine) return;
+      page = read;
+      // A slot chosen that is no longer offered is chosen no more.
+      if (chosen && !read.slots.some((slot) => slot.start === chosen?.start)) chosen = undefined;
+    } catch (error) {
+      if (reading !== mine) return;
+      const missing = isBackendError(error) && error.status === 404;
+      if (missing) page = undefined;
+      failed = missing ? 'missing' : 'failed';
+    }
+  }
+  void read();
+
+  async function book(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const slot = chosen;
+    if (!slot || sending) return;
+    sending = true;
+    problem = '';
+    try {
+      const claimed = await (
+        await bookings
+      ).claim(token, { slotStart: slot.start, name: name.trim(), email: email.trim(), note });
+      booked = { claimed, email: email.trim() };
+      chosen = undefined;
+      note = '';
+    } catch (error) {
+      const { said, stale } = guestProblem(error);
+      problem = said;
+      if (stale) await read();
+    } finally {
+      sending = false;
+    }
+  }
+</script>
+
+{#snippet retry()}
+  <Button variant="outline" class="min-h-touch justify-self-start" onclick={() => void read()}>
+    {m.book_retry()}
+  </Button>
+{/snippet}
+
+<main class="min-h-dvh overflow-x-hidden px-4 py-8 sm:py-12">
+  <div class="mx-auto grid w-full max-w-xl gap-6" data-testid="booking-page">
+    {#if booked}
+      {@const done = booked}
+      <div class="grid gap-3" role="status" data-testid="booking-booked">
+        <h1 class="text-2xl font-semibold tracking-tight">{m.book_booked_title()}</h1>
+        <p class="text-base break-words">
+          {m.book_booked({
+            slot: slotText({ start: done.claimed.slotStart, end: done.claimed.slotEnd }),
+            email: done.email,
+          })}
+        </p>
+        <Button
+          variant="outline"
+          class="min-h-touch justify-self-start"
+          onclick={() => {
+            booked = undefined;
+            void read();
+          }}
+        >
+          {m.book_another()}
+        </Button>
+      </div>
+    {:else if page}
+      {@const shown = page}
+      <header class="grid gap-2">
+        <h1 class="text-2xl font-semibold tracking-tight break-words">{shown.title}</h1>
+        {#if shown.description}
+          <p class="text-base break-words whitespace-pre-line text-muted-foreground">
+            {shown.description}
+          </p>
+        {/if}
+        <p class="text-sm text-muted-foreground">{m.book_zone({ zone: context.timeZone })}</p>
+      </header>
+      {#if failed === 'failed'}
+        <div class="grid gap-2 rounded-lg border p-3">
+          <p class="text-sm text-destructive" role="alert">{m.book_load_failed()}</p>
+          {@render retry()}
+        </div>
+      {/if}
+      {#if days.length === 0}
+        <p class="text-muted-foreground" data-testid="booking-none">{m.book_none()}</p>
+      {:else}
+        <section class="grid gap-4" aria-labelledby="{uid}-choose">
+          <h2 id="{uid}-choose" class="text-sm font-semibold text-muted-foreground">
+            {m.book_choose()}
+          </h2>
+          {#each days as group (group.day)}
+            <div class="grid gap-2">
+              <h3 class="text-sm font-medium">{displayDayLong(group.day, locale)}</h3>
+              <div class="flex flex-wrap gap-2">
+                {#each group.slots as slot (slot.start)}
+                  <Button
+                    variant={chosen?.start === slot.start ? 'default' : 'outline'}
+                    size="sm"
+                    class="min-h-touch tabular-nums"
+                    aria-pressed={chosen?.start === slot.start}
+                    data-testid="booking-slot"
+                    data-start={slot.start}
+                    onclick={() => {
+                      chosen = slot;
+                      problem = '';
+                    }}
+                  >
+                    {displayTime(slot.start, context)}
+                  </Button>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </section>
+      {/if}
+      {#if chosen}
+        {@const slot = chosen}
+        <form class="grid gap-3 rounded-lg border p-4" onsubmit={book} data-testid="booking-form">
+          <p class="font-medium">{slotText(slot)}</p>
+          <div class="grid gap-1">
+            <Label for="{uid}-name">{m.book_name()}</Label>
+            <Input
+              id="{uid}-name"
+              bind:value={name}
+              required
+              maxlength={BOOKING_LIMITS.nameChars}
+              autocomplete="name"
+              class="min-h-touch text-base"
+              data-testid="booking-name"
+            />
+          </div>
+          <div class="grid gap-1">
+            <Label for="{uid}-email">{m.book_email()}</Label>
+            <Input
+              id="{uid}-email"
+              type="email"
+              bind:value={email}
+              required
+              maxlength={BOOKING_LIMITS.emailChars}
+              autocomplete="email"
+              class="min-h-touch text-base"
+              data-testid="booking-email"
+            />
+          </div>
+          <div class="grid gap-1">
+            <Label for="{uid}-note">{m.book_note()}</Label>
+            <Textarea
+              id="{uid}-note"
+              bind:value={note}
+              maxlength={BOOKING_LIMITS.noteChars}
+              class="min-h-16 text-base"
+              data-testid="booking-note"
+            />
+          </div>
+          <Button type="submit" class="min-h-touch" disabled={sending} data-testid="booking-submit">
+            {sending ? m.book_sending() : m.book_submit({ time: displayTime(slot.start, context) })}
+          </Button>
+        </form>
+      {/if}
+      <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="booking-problem">
+        {problem}
+      </p>
+    {:else if failed === 'missing'}
+      <div class="grid gap-2" data-testid="booking-missing">
+        <h1 class="text-xl font-semibold">{m.book_missing_title()}</h1>
+        <p class="text-muted-foreground">{m.book_missing()}</p>
+      </div>
+    {:else if failed === 'failed'}
+      <div class="grid gap-3">
+        <p role="alert">{m.book_load_failed()}</p>
+        {@render retry()}
+      </div>
+    {:else}
+      <p class="text-muted-foreground" role="status">{m.book_loading()}</p>
+    {/if}
+  </div>
+</main>

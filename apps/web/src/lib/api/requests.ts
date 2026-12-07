@@ -27,6 +27,7 @@ import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
+import type { Bookings } from '../state/booking-types.ts';
 import type { Computed } from '../state/computed-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
 
@@ -159,6 +160,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #computed: Promise<Computed> | undefined;
+  /** Booking pages of office hours, fetched as their own chunk the first time they are shown (`booking-pages.ts`). */
+  readonly bookings = (): Promise<Bookings> =>
+    (this.#bookings ??= import('./booking-pages.ts').then(
+      ({ ServerBookings }) => new ServerBookings(this.#http),
+      (error: unknown) => {
+        this.#bookings = undefined;
+        throw error;
+      },
+    ));
+  #bookings: Promise<Bookings> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(

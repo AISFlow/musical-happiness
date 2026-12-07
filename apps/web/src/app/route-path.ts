@@ -24,6 +24,8 @@ export type Route =
   | { readonly kind: 'emailRevert' }
   /** An intake form's address, filled in without an account. */
   | { readonly kind: 'form'; readonly formToken: string }
+  /** A booking page's address, where office hours are booked without an account. */
+  | { readonly kind: 'book'; readonly bookToken: string }
   | { readonly kind: 'invite'; readonly invitation?: string }
   | { readonly kind: 'org'; readonly orgId: string }
   | { readonly kind: 'operatorAdmin' }
@@ -112,6 +114,7 @@ export interface RouteFields {
   readonly invitation?: string | undefined;
   readonly readToken?: string | undefined;
   readonly formToken?: string | undefined;
+  readonly bookToken?: string | undefined;
   readonly shared?: boolean | undefined;
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
@@ -222,6 +225,9 @@ export function parseRoute(pathname: string, basePath: string, search = ''): Rou
   if (segments[0] === 'forms' && segments.length === 2 && segments[1]) {
     return { kind: 'form', formToken: segments[1] };
   }
+  if (segments[0] === 'book' && segments.length === 2 && segments[1]) {
+    return { kind: 'book', bookToken: segments[1] };
+  }
   if (segments[0] === 'invite') {
     if (segments.length === 1) return { kind: 'invite' };
     if (segments.length === 2) return { kind: 'invite', invitation: segments[1] };
@@ -254,6 +260,7 @@ export function settled(target: RouteTarget): Route {
   if (route.kind === 'emailConfirm' || route.emailConfirm) return { kind: 'emailConfirm' };
   if (route.kind === 'emailRevert' || route.emailRevert) return { kind: 'emailRevert' };
   if (route.formToken) return { kind: 'form', formToken: route.formToken };
+  if (route.bookToken) return { kind: 'book', bookToken: route.bookToken };
   if (route.kind === 'invite' || route.invitation !== undefined) {
     return route.invitation ? { kind: 'invite', invitation: route.invitation } : { kind: 'invite' };
   }
@@ -372,6 +379,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
       return buildUrl('/revert-email', basePath);
     case 'form':
       return buildUrl(`/forms/${encodeURIComponent(next.formToken)}`, basePath);
+    case 'book':
+      return buildUrl(`/book/${encodeURIComponent(next.bookToken)}`, basePath);
     case 'invite':
       return buildUrl(
         next.invitation ? `/invite/${encodeURIComponent(next.invitation)}` : '/invite',
