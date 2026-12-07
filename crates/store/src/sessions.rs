@@ -132,8 +132,8 @@ impl Store {
                 SessionRow,
                 "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
                  login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
-                 password_confirmed_at, stepped_up_at, step_up_method, \
-                 (SELECT users.processing_suspended_at FROM users \
+                 stepped_up_at, step_up_method, \
+                 password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
                  WHERE users.id = sessions.user_id) AS processing_suspended_at \
                  FROM sessions WHERE token_hash = $1 AND expires_at > $2 AND last_used_at > $3 \
                  AND EXISTS (SELECT 1 FROM users WHERE users.id = sessions.user_id \
@@ -531,8 +531,8 @@ pub(crate) async fn session_by_digest(
         SessionRow,
         "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
          login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
-         password_confirmed_at, stepped_up_at, step_up_method, \
-         (SELECT users.processing_suspended_at FROM users \
+         stepped_up_at, step_up_method, \
+         password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
          WHERE users.id = sessions.user_id) AS processing_suspended_at \
          FROM sessions WHERE token_hash = $1",
         token_digest,

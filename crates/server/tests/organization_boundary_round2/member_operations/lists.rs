@@ -35,6 +35,9 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "getOrgGeoSettings",
     "getOrgAudit",
     "exportOrgAudit",
+    "getOrgDeletion",
+    "getOrgPasskeyPolicy",
+    "putOrgPasskeyPolicy",
     "getOrgMembers",
     "getOrgUsage",
     "requestEduVerification",
@@ -67,6 +70,10 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    // An organization the member administers that waits to be deleted, and a passkey of
+    // the member's to step up with: there is neither.
+    "cancelOrgDeletion",
+    "startPasskeyStepUp",
     "getCalendarFeedIcs",
     // An intake form's address the member was never given.
     "getPublicForm",

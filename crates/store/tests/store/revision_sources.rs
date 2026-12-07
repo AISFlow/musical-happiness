@@ -441,11 +441,14 @@ fn every_table_a_cached_read_reads_moves_a_revision_its_stamp_holds() {
 /// each in the function that makes it: what they say, their text is held to
 /// (`Sql::of_account` by its `WHERE user_id = …` or the row it inserts, and
 /// `Sql::moving_only` by the store, as it runs).
-const DECLARING: [(&str, &str, &str); 7] = [
+const DECLARING: [(&str, &str, &str); 10] = [
     ("sessions.rs", "of_account", "delete_session"),
     ("sessions.rs", "of_account", "delete_sessions_where_user"),
     ("sessions.rs", "of_account", "insert_session"),
     ("api_tokens.rs", "of_account", "revoke_of_user"),
+    ("passkeys.rs", "of_account", "mark_stepped_up"),
+    ("passkeys.rs", "of_account", "remove_passkey"),
+    ("passkeys.rs", "of_account", "sign_in_with_passkey"),
     ("sessions.rs", "moving_only", "touch_session"),
     ("api_tokens.rs", "moving_only", "record_api_token_use"),
     ("card_numbers.rs", "moving_only", "take_numbers"),

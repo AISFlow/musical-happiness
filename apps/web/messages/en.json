@@ -2947,6 +2947,8 @@
   "operator_destruction_kind_grace": "Grace period erasure",
   "operator_destruction_kind_operator": "Operator erasure",
   "operator_destruction_kind_signup": "Expired signup purge",
+  "operator_destruction_kind_org_grace": "Organization deleted after its grace period",
+  "operator_destruction_kind_org_operator": "Organization removed by an operator",
   "operator_tab_mail": "Mail Suppression",
   "operator_tab_plans": "Plans",
   "operator_tab_stats": "Product Stats",

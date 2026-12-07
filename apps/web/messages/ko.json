@@ -2947,6 +2947,8 @@
   "operator_destruction_kind_grace": "유예기간 만료 파기",
   "operator_destruction_kind_operator": "운영자 즉시 파기",
   "operator_destruction_kind_signup": "미인증 가입 정리",
+  "operator_destruction_kind_org_grace": "유예기간 만료 조직 파기",
+  "operator_destruction_kind_org_operator": "운영자 조직 즉시 파기",
   "operator_tab_mail": "메일 수신 억제",
   "operator_tab_plans": "요금제",
   "operator_tab_stats": "제품 통계",

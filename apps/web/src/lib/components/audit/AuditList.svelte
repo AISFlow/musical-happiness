@@ -8,7 +8,7 @@
   import DownloadIcon from '@lucide/svelte/icons/download';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { AuditPerson, AuditRecord } from '$lib/logic/audit.ts';
+  import type { AuditAction, AuditPerson, AuditRecord } from '$lib/logic/audit.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   interface Props {
@@ -72,6 +72,37 @@
     deleted: m.audit_geo_deleted,
   };
 
+  /** What a record of an action that names its actor alone says. */
+  const actorOnly = {
+    org_admin_joined: m.audit_org_admin_joined,
+    org_admin_left: m.audit_org_admin_left,
+    public_links_disabled: m.audit_public_links_disabled,
+    public_links_enabled: m.audit_public_links_enabled,
+    oidc_provider_configured: m.audit_oidc_configured,
+    oidc_provider_removed: m.audit_oidc_removed,
+    sso_required: m.audit_sso_required,
+    sso_released: m.audit_sso_released,
+    oidc_provider_pending_saved: m.audit_oidc_pending_saved,
+    oidc_provider_pending_applied: m.audit_oidc_pending_applied,
+    oidc_provider_pending_discarded: m.audit_oidc_pending_discarded,
+    copy_out_disabled: m.audit_copy_out_disabled,
+    copy_out_enabled: m.audit_copy_out_enabled,
+    api_tokens_enabled: m.audit_api_tokens_enabled,
+    api_tokens_disabled: m.audit_api_tokens_disabled,
+    org_audit_exported: m.audit_org_audit_exported,
+    edu_verified: m.audit_edu_verified,
+    form_badge_hidden: m.audit_form_badge_hidden,
+    form_badge_shown: m.audit_form_badge_shown,
+    org_deletion_scheduled: m.audit_org_deletion_scheduled,
+    org_deletion_cancelled: m.audit_org_deletion_cancelled,
+    passkey_required: m.audit_passkey_required,
+    passkey_released: m.audit_passkey_released,
+  } satisfies Partial<Record<AuditAction, (inputs: { actor: string }) => string>>;
+
+  function isActorOnly(action: AuditAction): action is keyof typeof actorOnly {
+    return action in actorOnly;
+  }
+
   function said(record: AuditRecord): string {
     const actor =
       record.actor.kind === 'person'
@@ -83,15 +114,12 @@
     const subject = named(record.subject);
     const board = record.targetName ?? m.audit_a_board();
     const workspace = record.targetName ?? '';
+    if (isActorOnly(record.action)) return actorOnly[record.action]({ actor });
     switch (record.action) {
       case 'self_added_to_container':
         return m.audit_self_added_to_board({ actor, board });
       case 'added_to_container':
         return m.audit_added_to_board({ actor, subject, board });
-      case 'org_admin_joined':
-        return m.audit_org_admin_joined({ actor });
-      case 'org_admin_left':
-        return m.audit_org_admin_left({ actor });
       case 'org_admin_revoked':
         return m.audit_org_admin_revoked({ actor, subject });
       case 'org_admin_granted':
@@ -108,24 +136,6 @@
         return m.audit_workspace_deleted({ actor, workspace });
       case 'workspace_restored':
         return m.audit_workspace_restored({ actor, workspace });
-      case 'public_links_disabled':
-        return m.audit_public_links_disabled({ actor });
-      case 'oidc_provider_configured':
-        return m.audit_oidc_configured({ actor });
-      case 'oidc_provider_removed':
-        return m.audit_oidc_removed({ actor });
-      case 'sso_required':
-        return m.audit_sso_required({ actor });
-      case 'sso_released':
-        return m.audit_sso_released({ actor });
-      case 'public_links_enabled':
-        return m.audit_public_links_enabled({ actor });
-      case 'oidc_provider_pending_saved':
-        return m.audit_oidc_pending_saved({ actor });
-      case 'oidc_provider_pending_applied':
-        return m.audit_oidc_pending_applied({ actor });
-      case 'oidc_provider_pending_discarded':
-        return m.audit_oidc_pending_discarded({ actor });
       case 'password_reset_link_made':
         return m.audit_password_reset_link_made({ actor, subject });
       case 'password_set_by_operator':
@@ -144,36 +154,12 @@
         return m.audit_email_verified_by_operator({ actor, subject });
       case 'container_copied_out':
         return m.audit_container_copied_out({ actor, board });
-      case 'copy_out_disabled':
-        return m.audit_copy_out_disabled({ actor });
-      case 'copy_out_enabled':
-        return m.audit_copy_out_enabled({ actor });
-      case 'api_tokens_enabled':
-        return m.audit_api_tokens_enabled({ actor });
-      case 'api_tokens_disabled':
-        return m.audit_api_tokens_disabled({ actor });
       case 'api_token_revoked':
         return m.audit_api_token_revoked({ actor, subject, prefix: record.detail ?? '' });
       case 'org_ai_updated':
         return m.audit_org_ai_updated({ actor, changes: changes(record.detail, aiChanges) });
       case 'org_geo_updated':
         return m.audit_org_geo_updated({ actor, changes: changes(record.detail, geoChanges) });
-      case 'org_audit_exported':
-        return m.audit_org_audit_exported({ actor });
-      case 'edu_verified':
-        return m.audit_edu_verified({ actor });
-      case 'form_badge_hidden':
-        return m.audit_form_badge_hidden({ actor });
-      case 'form_badge_shown':
-        return m.audit_form_badge_shown({ actor });
-      case 'org_deletion_scheduled':
-        return m.audit_org_deletion_scheduled({ actor });
-      case 'org_deletion_cancelled':
-        return m.audit_org_deletion_cancelled({ actor });
-      case 'passkey_required':
-        return m.audit_passkey_required({ actor });
-      case 'passkey_released':
-        return m.audit_passkey_released({ actor });
     }
   }
 

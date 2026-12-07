@@ -29,7 +29,7 @@ use crate::operator_compliance::{
     NewOperatorAudit, NewPrivacyDestruction, record_operator_audit_in_tx,
     record_privacy_destruction_in_tx, subject_ref_hash,
 };
-use crate::{Store, directory, loose_objects, org_admin};
+use crate::{Store, loose_objects, org_admin};
 use fvoci_model::BlobKey;
 
 /// What came of asking to delete the handle's organization.
@@ -78,6 +78,8 @@ impl Store {
     /// Returns [`StoreError::NoOrganization`] for a handle that names none, and
     /// [`StoreError::Database`] if a query fails.
     pub async fn org_deletion(&self) -> Result<Option<OrgDeletion>, StoreError> {
+        // The organization's wall hides the others: the oldest is asked past it.
+        let first = self.instance_organization().await?;
         self.with_conn(async |scope| {
             let mut sql = scope.sql([
                 "SELECT ",
@@ -89,7 +91,6 @@ impl Store {
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
-            let first = directory::oldest_organization(scope).await?;
             standing(&row, first.as_deref()).map(Some)
         })
         .await
@@ -109,11 +110,12 @@ impl Store {
         now: i64,
         purge_after: i64,
     ) -> Result<OrgDeletionAsked, StoreError> {
+        // Asked before the transaction, past the wall; no organization becomes older.
+        let first = self.instance_organization().await?;
         self.transaction(async |scope| {
             let Some(row) = hold_standing(scope, actor_id, RowLock::Update).await? else {
                 return Ok(OrgDeletionAsked::NotFound);
             };
-            let first = directory::oldest_organization(scope).await?;
             let standing = standing(&row, first.as_deref())?;
             if standing.scheduled.is_some() {
                 return Ok(OrgDeletionAsked::AskedBefore);

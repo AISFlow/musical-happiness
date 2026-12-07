@@ -12,7 +12,7 @@
 //! attestation (`attestation: "none"`): who made the authenticator is not checked, and
 //! an attestation statement that comes all the same is not read. The challenge is the
 //! caller's to take from those it gave out, once, before anything else is checked
-//! ([`ClientData::challenge`]).
+//! (the `challenge` of the client data it signed).
 
 mod cbor;
 mod cose;

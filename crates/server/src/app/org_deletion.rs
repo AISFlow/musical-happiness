@@ -11,11 +11,12 @@ use fvoci_model::org_deletion::{
     ScheduleOrgDeletionRequest,
 };
 use fvoci_model::{Capability, Session, is_id};
-use fvoci_store::{OrgDeletionAsked, OrgPurger, Tenant};
+use fvoci_store::{OrgDeletionAsked, OrgPurger, SessionTaken, Tenant};
 use serde_json::json;
 
 use super::App;
 use super::operator_compliance::{AuditTarget, OperatorContext, audit_outcome};
+use super::sso;
 use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
@@ -148,27 +149,39 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 403 (`step_up_required`, `passkey_step_up_required`), 404 for an
-    /// organization that was not asked to be deleted or that the account does not
-    /// administer, and the store's error.
+    /// Returns 401 (`sso_required`) for a session the organization does not open, 403
+    /// (`step_up_required`, `passkey_step_up_required`), 404 for an organization that
+    /// was not asked to be deleted or that the account does not administer, and the
+    /// store's error.
     pub async fn cancel_org_deletion(
         &self,
         session: &Session,
         org_id: &str,
     ) -> Result<(), AppError> {
-        // Whether the account administers an organization that waits, before anything
-        // of the organization is read: another's is 404 alike, its policy untold.
+        let not_found = || AppError::not_found("organization");
+        let tenant = Tenant::org(org_id).map_err(|_| not_found())?;
+        // Whether the account administers an organization that waits, or is a member
+        // of one in use, before anything of the organization is read: another's is 404
+        // alike, its provider and its policy untold.
         let waits = self
             .store()
             .org_deletions_of_user(&session.user_id)
             .await?
             .iter()
             .any(|deletion| deletion.org_id == org_id);
-        let tenant = Tenant::org(org_id)
-            .ok()
-            .filter(|_| waits)
-            .ok_or_else(|| AppError::not_found("organization"))?;
+        if !waits
+            && self
+                .enter_org_as_member(&session.user_id, org_id)
+                .await?
+                .is_none()
+        {
+            return Err(not_found());
+        }
         let org = self.scoped(tenant);
+        org.require_session_opens_waiting(session, org_id).await?;
+        if !waits {
+            return Err(not_found());
+        }
         require_step_up(session, now_millis(), org.org_step_up_rule().await?)?;
         if org
             .store()
@@ -180,6 +193,24 @@ impl App {
         } else {
             Err(AppError::not_found("organization"))
         }
+    }
+
+    /// Refuses a session that the handle's organization `org_id` does not open, as
+    /// [`App::enter_org_as_admin`] does one in use: its provider holds while it waits
+    /// as well, which the directory no longer answers for it.
+    async fn require_session_opens_waiting(
+        &self,
+        session: &Session,
+        org_id: &str,
+    ) -> Result<(), AppError> {
+        let required = self
+            .store()
+            .oidc_provider()
+            .await?
+            .filter(|provider| provider.sso_required)
+            .map(|provider| provider.id);
+        let takes = SessionTaken::of_organization(required);
+        sso::require_session_opens(session.into(), org_id, &takes)
     }
 
     /// Whether the handle's organization requires passkeys, and whether its plan lets
