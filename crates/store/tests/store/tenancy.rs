@@ -313,7 +313,6 @@ async fn open_upload(store: &Store, workspace_id: &str, user_id: &str, size: i64
         workspace_id: workspace_id.to_owned(),
         name: "upload.bin".to_owned(),
         size,
-        part_size: size,
         created_at: 1,
         expires_at: i64::MAX,
         ..Upload::default()

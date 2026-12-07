@@ -285,6 +285,18 @@ async fn s3_server() -> (FakeS3, TestServer, fvoci_model::Container) {
     (s3, ts, board)
 }
 
+fn tus_tail_lens(ts: &TestServer, uid: &str) -> Vec<u64> {
+    let prefix = format!("{uid}.");
+    std::fs::read_dir(ts.app.config().tmp_dir().join("tus-tails"))
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|e| e.metadata().expect("tail meta").len())
+        .collect()
+}
+
 async fn patch_checked(client: &Client, uid: &str, offset: usize, slice: &[u8]) -> ApiResponse {
     let cs = tus_checksum(slice);
     let resp = tus_patch(client, TEST_WORKSPACE_ID, uid, offset, slice, Some(&cs)).await;
@@ -423,32 +435,23 @@ async fn tus_aligned_and_unaligned_patches_flush_strict_10mib_r2_parts() {
     .await;
     created.check_created();
     let uid = created.header("fvoci-upload-id");
-    let tail_path = ts
-        .app
-        .config()
-        .tmp_dir()
-        .join("tus-tails")
-        .join(format!("{uid}.tail"));
 
     let p0 = s3.counts().multipart_parts;
     patch_checked(&ts.client, &uid, 0, &unaligned[..7 * MIB]).await;
     assert_eq!(s3.counts().multipart_parts, p0);
-    assert_eq!(
-        std::fs::metadata(&tail_path).expect("7 MiB tail").len(),
-        7 * MIB_U64
-    );
+    assert_eq!(tus_tail_lens(&ts, &uid), vec![7 * MIB_U64]);
 
     patch_checked(&ts.client, &uid, 7 * MIB, &unaligned[7 * MIB..14 * MIB]).await;
     assert_eq!(s3.counts().multipart_parts, p0 + 1);
-    assert_eq!(
-        std::fs::metadata(&tail_path).expect("4 MiB tail").len(),
-        4 * MIB_U64
-    );
+    assert_eq!(tus_tail_lens(&ts, &uid), vec![4 * MIB_U64]);
 
     let done = patch_checked(&ts.client, &uid, 14 * MIB, &unaligned[14 * MIB..]).await;
     let file_id = done.header("fvoci-file-id");
     assert_eq!(decode_file_name(&done), "unaligned.bin");
-    assert!(!tail_path.exists(), "residual tail removed on completion");
+    assert!(
+        tus_tail_lens(&ts, &uid).is_empty(),
+        "residual tail removed on completion"
+    );
 
     let urec = store.get_file_record(&board.id, &file_id).await.unwrap();
     assert_eq!(
@@ -662,12 +665,8 @@ async fn per_file_413_declared_and_undeclared_aborts_multipart_and_cleans_up() {
         "TUS 413 must release reservation"
     );
     assert!(
-        !ts.app
-            .config()
-            .tmp_dir()
-            .join("tus-tails")
-            .join(format!("{uid}.tail"))
-            .exists()
+        tus_tail_lens(&ts, &uid).is_empty(),
+        "TUS 413 must delete staged tails"
     );
     ts.teardown().await;
 }

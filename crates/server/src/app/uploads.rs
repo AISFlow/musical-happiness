@@ -10,13 +10,13 @@ mod patch;
 mod reap;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fvoci_model::{BLOB_PART_BYTES, BlobKey, CleanFilename, Upload, UploadPurpose, new_id};
+use fvoci_model::{BlobKey, CleanFilename, Upload, UploadPurpose, new_id};
 use fvoci_store::ClaimedImportUpload;
 
 use super::App;
-use super::upload_limits::remove_local_file;
+use super::upload_limits::{remove_files_with_prefix, remove_local_file};
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::metrics::UploadAbortReason;
@@ -36,9 +36,6 @@ pub const TUS_CHECKSUM_ALGORITHM: &str = "sha256";
 /// Maximum open TUS sessions per user at any time.
 pub const MAX_OPEN_UPLOADS: i64 = 8;
 
-/// Maximum share of `max_pending_upload_bytes` one user's open sessions may hold (1/4).
-const USER_PENDING_DIVISOR: u64 = 4;
-
 /// Default lifetime constant used by file reconciliation (`reconcile.rs`) for unrecorded
 /// object age checks (2 hours, matching default `upload_expiration_seconds`).
 pub const UPLOAD_LIFETIME_MILLIS: i64 = 2 * 60 * 60 * 1000;
@@ -51,6 +48,10 @@ pub(crate) const PART_IDLE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Stale `PATCH` lease age after which a crashed `PATCH` is treated as abandoned (5 min).
 pub(super) const STALE_PATCH_LEASE_MILLIS: i64 = 5 * 60 * 1000;
+
+/// Heartbeat interval for refreshing `uploads.patching_since` while a slow `PATCH` streams
+/// chunks, keeping healthy leases well below [`STALE_PATCH_LEASE_MILLIS`].
+pub(super) const PATCH_LEASE_REFRESH_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Validated metadata for opening a TUS v1.0.0 upload session (`POST`).
 #[derive(Debug, Clone)]
@@ -79,8 +80,9 @@ impl App {
     }
 
     /// Opens a TUS v1.0.0 upload session, checking effective per-file / archive ceilings
-    /// (`413`), pending-session limits (`429`), and reserving logical storage quota up
-    /// front (`507 storage_full`) in the same transaction that stores the session row.
+    /// (`413`), pending-session limits (`429`) serialized under the upload-opening turn,
+    /// and reserving logical storage quota up front (`507 storage_full`) in the same
+    /// transaction that stores the session row.
     ///
     /// # Errors
     ///
@@ -112,10 +114,6 @@ impl App {
                 None
             }
         };
-        let now = now_millis();
-        self.check_pending_upload_limits(user_id, req.size, now)
-            .await?;
-
         let (blob_id, path) = match req.purpose {
             UploadPurpose::File => {
                 let id = new_id();
@@ -124,6 +122,12 @@ impl App {
             }
             UploadPurpose::Import => (None, String::new()),
         };
+        // Serialize open-upload count/pending-byte checks with row insertion.
+        let _turn = self.opening_upload_turn().await;
+        let now = now_millis();
+        self.check_pending_upload_limits(user_id, req.size, now)
+            .await?;
+
         let expires_at = now.saturating_add(self.config().uploads.expiration_millis());
         let upload = Upload {
             id: new_id(),
@@ -136,7 +140,6 @@ impl App {
                 .map_err(|_| AppError::internal("upload length exceeds i64"))?,
             offset: 0,
             content_type: req.content_type,
-            part_size: i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024),
             created_at: now,
             expires_at,
             closed_at: None,
@@ -149,30 +152,37 @@ impl App {
             staged_tail_bytes: 0,
             patching: false,
             patching_since: None,
+            patch_lease: None,
+            tail_lease: None,
+            tail_sha256: None,
+            completed_file_id: String::new(),
         };
         let created = self.store().create_tus_upload(&upload, storage_cap).await?;
         Ok(created)
     }
 
-    /// Returns the user's non-expired TUS upload session (`HEAD`).
+    /// Returns the user's live TUS upload session (`HEAD`), or a completed file upload
+    /// within [`CLOSED_UPLOAD_GRACE_MILLIS`] so a lost final `PATCH` response can recover.
     ///
     /// # Errors
     ///
     /// Returns `404` if missing, expired, or owned by another user.
     pub async fn get_tus_upload(&self, upload_id: &str, user_id: &str) -> Result<Upload, AppError> {
+        let now = now_millis();
+        let closed_before = now.saturating_sub(CLOSED_UPLOAD_GRACE_MILLIS);
         self.store()
-            .get_upload(upload_id, user_id, now_millis())
+            .get_upload(upload_id, user_id, now, closed_before)
             .await
             .or_missing("upload")
     }
 
-    /// Terminates a TUS upload session (`DELETE`): atomically removes the row and releases
-    /// its quota reservation, immediately aborts any S3 multipart upload, deletes any
-    /// residual `< 10 MiB` staged tail / import file, and counts the abort metric.
+    /// Terminates an open TUS upload session (`DELETE`): atomically removes the row and
+    /// releases its quota reservation, immediately aborts any S3 multipart upload, deletes
+    /// any residual `< 10 MiB` staged tail / import file, and counts the abort metric.
     ///
     /// # Errors
     ///
-    /// Returns `404` if no matching session exists for `user_id`, or store errors.
+    /// Returns `404` if no matching open session exists for `user_id`, or store errors.
     pub async fn terminate_tus_upload(
         &self,
         upload_id: &str,
@@ -242,12 +252,12 @@ impl App {
         }
     }
 
-    /// Path to a TUS session's residual `< 10 MiB` staged tail file (under `tmp_dir`).
-    pub(crate) fn tus_tail_path(&self, upload_id: &str) -> PathBuf {
+    /// Path to a lease-scoped TUS residual `< 10 MiB` staged tail file (under `tmp_dir`).
+    pub(crate) fn tus_tail_path(&self, upload_id: &str, lease: &str) -> PathBuf {
         self.config()
             .tmp_dir()
             .join("tus-tails")
-            .join(format!("{upload_id}.tail"))
+            .join(format!("{upload_id}.{lease}.tail"))
     }
 
     /// Path to a TUS local-backend streaming staging file (`> 10 MiB` on local disk).
@@ -266,12 +276,12 @@ impl App {
             .join(format!("{upload_id}.archive"))
     }
 
-    /// Path to a temporary checksum-verification spool file for `> 10 MiB` `PATCH` slices.
-    pub(crate) fn tus_verify_path(&self, upload_id: &str) -> PathBuf {
+    /// Path to a lease-scoped checksum-verification spool file for `> 10 MiB` `PATCH` slices.
+    pub(crate) fn tus_verify_path(&self, upload_id: &str, lease: &str) -> PathBuf {
         self.config()
             .tmp_dir()
             .join("tus-verify")
-            .join(format!("{upload_id}.verify"))
+            .join(format!("{upload_id}.{lease}.verify"))
     }
 
     async fn check_pending_upload_limits(
@@ -288,11 +298,7 @@ impl App {
             )
             .with_limit(u64::try_from(MAX_OPEN_UPLOADS).unwrap_or(8)));
         }
-        let server_cap = self.config().max_pending_upload_bytes;
-        let user_cap = (server_cap / USER_PENDING_DIVISOR)
-            .max(self.settings().largest_file().get())
-            .max(self.settings().largest_import().get())
-            .min(server_cap);
+        let user_cap = u64::try_from(self.limits().open_upload_bytes_of_a_user.max(0)).unwrap_or(0);
         let user_held = u64::try_from(usage.user_bytes.max(0)).unwrap_or(u64::MAX);
         if user_held.saturating_add(added_bytes) > user_cap {
             return Err(AppError::limited(
@@ -301,6 +307,7 @@ impl App {
             )
             .with_limit(user_cap));
         }
+        let server_cap = self.config().max_pending_upload_bytes;
         let server_held = u64::try_from(usage.server_bytes.max(0)).unwrap_or(u64::MAX);
         if server_held.saturating_add(added_bytes) > server_cap {
             return Err(AppError::limited(
@@ -330,15 +337,108 @@ impl App {
                 "failed to abort S3 multipart upload during cleanup"
             );
         }
-        remove_local_file(&self.tus_tail_path(&upload.id)).await;
+        let prefix = format!("{}.", upload.id);
+        remove_files_with_prefix(&self.config().tmp_dir().join("tus-tails"), &prefix).await;
+        remove_files_with_prefix(&self.config().tmp_dir().join("tus-verify"), &prefix).await;
         remove_local_file(&self.tus_local_path(&upload.id)).await;
         remove_local_file(&self.tus_import_path(&upload.id)).await;
-        remove_local_file(&self.tus_verify_path(&upload.id)).await;
         self.metrics().upload_aborted(reason);
         tracing::info!(
             ?reason,
             upload_id = upload.id,
             "cleaned up aborted TUS upload"
         );
+    }
+    /// Refreshes `patching_since` for `lease`, or fails with `409 Conflict` if fenced.
+    pub(super) async fn assert_tus_lease_held(
+        &self,
+        upload_id: &str,
+        lease: &str,
+    ) -> Result<(), AppError> {
+        let held = self
+            .store()
+            .refresh_tus_patch_lease(upload_id, lease, now_millis())
+            .await?;
+        if !held {
+            return Err(AppError::conflict(
+                "TUS upload lease was taken over by another PATCH",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn refresh_lease_if_due(
+        &self,
+        upload_id: &str,
+        lease: &str,
+        last_refresh: &mut Instant,
+    ) -> Result<(), AppError> {
+        if last_refresh.elapsed() < PATCH_LEASE_REFRESH_INTERVAL {
+            return Ok(());
+        }
+        self.assert_tus_lease_held(upload_id, lease).await?;
+        *last_refresh = Instant::now();
+        Ok(())
+    }
+}
+
+/// Ensures `uploads.patching` is released for this `patch_lease` alone if a `PATCH` aborts,
+/// fails checksum, or disconnects.
+pub(super) struct PatchLeaseGuard {
+    app: App,
+    upload_id: String,
+    patch_lease: String,
+    active: bool,
+}
+
+impl PatchLeaseGuard {
+    pub(super) fn new(app: App, upload_id: String, patch_lease: String) -> Self {
+        Self {
+            app,
+            upload_id,
+            patch_lease,
+            active: true,
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        self.active = false;
+    }
+
+    pub(super) async fn release_now(&mut self) {
+        if self.active {
+            self.active = false;
+            if let Err(error) = self
+                .app
+                .store()
+                .release_tus_patch(&self.upload_id, &self.patch_lease)
+                .await
+            {
+                tracing::warn!(%error, upload_id = self.upload_id, "failed to release TUS patch lease");
+            }
+        }
+    }
+}
+
+impl Drop for PatchLeaseGuard {
+    fn drop(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let app = self.app.clone();
+        let upload_id = std::mem::take(&mut self.upload_id);
+        let patch_lease = std::mem::take(&mut self.patch_lease);
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Err(error) = app
+                    .store()
+                    .release_tus_patch(&upload_id, &patch_lease)
+                    .await
+                {
+                    tracing::warn!(%error, upload_id, "failed to release TUS patch lease on drop");
+                }
+            });
+        }
     }
 }

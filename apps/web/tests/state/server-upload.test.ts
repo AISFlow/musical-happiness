@@ -47,6 +47,7 @@ function tusServer(
   options: {
     maxFileBytes?: number;
     failPatch?: (offset: number, attempt: number) => number | undefined;
+    failHead?: (attempt: number) => number | undefined;
     /** Simulate a PATCH that committed on the server before the network dropped. */
     commitBeforeDropAt?: number;
     kept?: string;
@@ -54,6 +55,7 @@ function tusServer(
 ): Call[] {
   const calls: Call[] = [];
   const attempts = new Map<number, number>();
+  let headAttempts = 0;
   let totalSize = 0;
   let serverOffset = 0;
   let storedName = 'notes.txt';
@@ -102,14 +104,20 @@ function tusServer(
       });
     }
     if (method === 'HEAD' && url.endsWith('/uploads/up1')) {
-      return new Response(null, {
-        status: 200,
-        headers: {
-          'Tus-Resumable': TUS_RESUMABLE,
-          'Upload-Offset': String(serverOffset),
-          'Upload-Length': String(totalSize),
-        },
-      });
+      headAttempts += 1;
+      const headErr = options.failHead?.(headAttempts);
+      if (headErr === 0) throw new TypeError('head dropped');
+      if (headErr) return problem(headErr, 'internal', 'head failed');
+      const headHeaders: Record<string, string> = {
+        'Tus-Resumable': TUS_RESUMABLE,
+        'Upload-Offset': String(serverOffset),
+        'Upload-Length': String(totalSize),
+      };
+      if (serverOffset >= totalSize && totalSize > 0) {
+        headHeaders['Fvoci-File-Id'] = 'f1.txt';
+        headHeaders['Fvoci-File-Name-Base64'] = encodeB64(storedName);
+      }
+      return new Response(null, { status: 200, headers: headHeaders });
     }
     if (method === 'PATCH' && url.endsWith('/uploads/up1')) {
       const offset = Number.parseInt(headers['Upload-Offset'] ?? '0', 10);
@@ -285,5 +293,57 @@ describe('uploading a file to the server via TUS v1.0.0', () => {
     const uploaded = await serverBackend('').upload('b1', new File([], 'empty.txt'));
     expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'PATCH']);
     expect(uploaded.fileId).toBe('f1.txt');
+  });
+
+  it('retries 409 lease-busy responses with HEAD recovery before succeeding', async () => {
+    const calls = tusServer({
+      failPatch: (offset, attempt) => (offset === 4 && attempt === 1 ? 409 : undefined),
+    });
+    const uploaded = await uploadInParts(
+      new Http(''),
+      { workspaceId: 'w1', containerId: 'b1' },
+      new File(['0123456789'], 'busy.txt'),
+      { chunkBytes: 4 },
+    );
+    expect(uploaded.fileId).toBe('f1.txt');
+    expect(calls.some((c) => c.method === 'HEAD')).toBe(true);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('recovers Fvoci-File-Id via HEAD when the final PATCH response is lost after commit', async () => {
+    const calls = tusServer({ commitBeforeDropAt: 8 });
+    const uploaded = await uploadInParts(
+      new Http(''),
+      { workspaceId: 'w1', containerId: 'b1' },
+      new File(['0123456789'], 'final-drop.txt'),
+      { chunkBytes: 4 },
+    );
+    expect(uploaded).toEqual({
+      fileId: 'f1.txt',
+      name: 'final-drop.txt',
+      size: 10,
+      contentType: 'application/octet-stream',
+    });
+    expect(calls.filter((c) => c.method === 'HEAD')).toHaveLength(1);
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+  });
+
+  it('retries transient HEAD failures before deciding whether to resend PATCH', async () => {
+    const calls = tusServer({
+      commitBeforeDropAt: 4,
+      failHead: (attempt) => (attempt === 1 ? 0 : undefined),
+    });
+    const uploaded = await uploadInParts(
+      new Http(''),
+      { workspaceId: 'w1', containerId: 'b1' },
+      new File(['0123456789'], 'head-retry.txt'),
+      { chunkBytes: 4 },
+    );
+    expect(uploaded.fileId).toBe('f1.txt');
+    expect(calls.filter((c) => c.method === 'HEAD')).toHaveLength(2);
+    // Offset 4 was NOT resent with a stale offset while HEAD was recovering.
+    expect(
+      calls.filter((c) => c.method === 'PATCH').map((c) => c.headers['Upload-Offset']),
+    ).toEqual(['0', '4', '8']);
   });
 });

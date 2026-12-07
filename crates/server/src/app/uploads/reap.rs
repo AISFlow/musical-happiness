@@ -6,6 +6,9 @@ use crate::app::App;
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
 
+/// Minimum age before an unowned open S3 multipart upload is considered orphaned (24 h).
+const ORPHAN_MULTIPART_MIN_AGE_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
 /// Summary of one upload and orphan-multipart cleanup sweep.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CleanedUp {
@@ -21,8 +24,9 @@ pub struct CleanedUp {
 
 impl App {
     /// Sweeps expired TUS uploads (past `Upload-Expires`), expired storage reservations,
-    /// residual `< 10 MiB` staged tails, and open S3 multipart uploads under fvoci's
-    /// prefix not owned by any live upload row or active in-process `StreamingBlobSink`.
+    /// residual `< 10 MiB` staged tails, and stale open S3 multipart uploads under fvoci's
+    /// prefix not owned by any live upload row, active `StreamingBlobSink`, or active
+    /// `S3Files::write` (`BufWriter`).
     ///
     /// # Errors
     ///
@@ -36,8 +40,12 @@ impl App {
         for upload in expired {
             match self.store().delete_upload(&upload.id).await {
                 Ok(Some(deleted)) => {
-                    self.cleanup_upload_artifacts(&deleted, UploadAbortReason::Expired)
-                        .await;
+                    // Completed file uploads stay closed only for HEAD recovery; reaping
+                    // their grace row is not an abort.
+                    if deleted.completed_file_id.is_empty() {
+                        self.cleanup_upload_artifacts(&deleted, UploadAbortReason::Expired)
+                            .await;
+                    }
                     summary.removed += 1;
                 }
                 Ok(None) => {}
@@ -66,8 +74,11 @@ impl App {
         }
 
         if let Some(s3) = self.files().multipart() {
-            match self.sweep_orphan_s3_multiparts(s3).await {
+            match self.sweep_orphan_s3_multiparts(s3, now).await {
                 Ok((aborted, failed)) => {
+                    if aborted > 0 {
+                        tracing::info!(orphans = aborted, "swept orphaned S3 multipart uploads");
+                    }
                     summary.orphan_multiparts_aborted = aborted;
                     summary.left += failed;
                 }
@@ -84,6 +95,7 @@ impl App {
     async fn sweep_orphan_s3_multiparts(
         &self,
         s3: &crate::storage::S3Files,
+        now: i64,
     ) -> Result<(usize, usize), AppError> {
         let open_in_bucket = s3.list_multipart_uploads().await?;
         if open_in_bucket.is_empty() {
@@ -92,13 +104,24 @@ impl App {
         // Query live upload rows AFTER listing S3 so a TUS upload created right after
         // `ListMultipartUploads` is never mistaken for an orphan.
         let owned = self.store().active_multipart_ids().await?;
+        let min_age = self
+            .config()
+            .uploads
+            .expiration_millis()
+            .max(ORPHAN_MULTIPART_MIN_AGE_MILLIS);
+        let orphan_before = now.saturating_sub(min_age);
         let mut aborted = 0usize;
         let mut failed = 0usize;
         for entry in open_in_bucket {
-            if owned.contains(&entry.upload_id)
+            let old_enough = entry
+                .initiated_at
+                .is_some_and(|initiated| initiated <= orphan_before);
+            if !old_enough
+                || owned.contains(&entry.upload_id)
                 || self
                     .upload_concurrency()
                     .is_sink_multipart_active(&entry.upload_id)
+                || s3.is_write_active(&entry.path)
             {
                 continue;
             }

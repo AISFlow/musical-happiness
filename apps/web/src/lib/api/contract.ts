@@ -3657,11 +3657,10 @@ export interface paths {
          * Import an archive
          * @description Makes the boards and wikis of an archive in the workspace, with the user as their
          *     admin. The members the archive names for a board become members of it with the roles
-         *     they had, where they are in the workspace. The archive is sent before in parts: open an
-         *     upload with `createImportUpload`, send its parts with `putUploadPart`, then name
-         *     the upload here, in place of `completeUpload`. A part missing is 400 and the upload
-         *     stays open for it; otherwise the upload ends with the import, whether it succeeds or
-         *     not. Another user's upload, one that has ended, and one for another workspace are
+         *     they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
+         *     open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
+         *     then name the upload here. Missing bytes return 400 and the upload stays open for them;
+         *     otherwise the upload ends with the import, whether it succeeds or not. Another user's upload, one that has ended, and one for another workspace are
          *     404; an upload of a file is 400. A workspace the user is not in is 404 before the
          *     body is read. For users of the workspace who are not guests, at the import as when
          *     the upload was opened: a user who may not import any more is refused, and the upload
@@ -5697,7 +5696,7 @@ export interface paths {
         /**
          * Write a new version of a file
          * @description Makes a file that was uploaded to the same board or wiki (`uploadFile`,
-         *     `completeUpload`) the new version of the file of the path: its bytes are what
+         *     `tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what
          *     `getFile` gives from now on, wherever the file is shown, and the version before
          *     stays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The
          *     uploaded file is no file of its own after: its `fileId` names nothing. The file of
@@ -13717,7 +13716,7 @@ export interface components {
             baseVersion: number;
             /**
              * @description The identifier of the uploaded file whose bytes become the version, as
-             *     `uploadFile` or `completeUpload` answered it.
+             *     `uploadFile` or `tusCreate`/`tusPatch` answered it.
              */
             fileId: string;
         };
@@ -21121,7 +21120,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgVerifiedDomain"][];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -21157,7 +21156,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgVerifiedDomain"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -21189,7 +21188,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;
@@ -21227,7 +21226,7 @@ export interface operations {
                     "application/json": components["schemas"]["OrgVerifiedDomain"];
                 };
             };
-            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
                 headers: {
                     [name: string]: unknown;

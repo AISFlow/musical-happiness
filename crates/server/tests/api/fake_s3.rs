@@ -40,7 +40,7 @@ pub(crate) struct S3Counts {
     pub(crate) list_multiparts: usize,
 }
 
-type PendingUpload = (String, BTreeMap<usize, Vec<u8>>);
+type PendingUpload = (String, BTreeMap<usize, Vec<u8>>, i64);
 
 #[derive(Default)]
 struct Inner {
@@ -133,13 +133,18 @@ impl FakeS3 {
         &self.endpoint
     }
 
-    /// Plants a stale open multipart upload directly in the bucket for orphan-sweep tests.
+    /// Plants a stale open multipart upload (48 h old) directly in the bucket for orphan-sweep tests.
     pub(crate) fn plant_multipart(&self, key: &str, upload_id: &str) {
-        self.inner
-            .uploads
-            .lock()
-            .expect("uploads lock")
-            .insert(upload_id.to_owned(), (key.to_owned(), BTreeMap::new()));
+        let stale = fvoci_server::auth::now_millis() - 48 * 60 * 60 * 1000;
+        self.plant_multipart_at(key, upload_id, stale);
+    }
+
+    /// Plants an open multipart upload with a specific `initiated_at` timestamp (ms since epoch).
+    pub(crate) fn plant_multipart_at(&self, key: &str, upload_id: &str, initiated_at: i64) {
+        self.inner.uploads.lock().expect("uploads lock").insert(
+            upload_id.to_owned(),
+            (key.to_owned(), BTreeMap::new(), initiated_at),
+        );
     }
 
     /// Number of currently open (uncompleted, unaborted) multipart uploads.
@@ -307,15 +312,17 @@ async fn handle_bucket(
         let prefix = query.get("prefix").map_or("", String::as_str);
         let uploads = inner.uploads.lock().expect("uploads lock");
         let mut items_xml = String::new();
-        for (upload_id, (key, _)) in uploads.iter() {
+        for (upload_id, (key, _, initiated_at)) in uploads.iter() {
             if !prefix.is_empty() && !key.starts_with(prefix) {
                 continue;
             }
+            let ts = jiff::Timestamp::from_millisecond(*initiated_at)
+                .unwrap_or(jiff::Timestamp::UNIX_EPOCH);
             let _ = std::fmt::Write::write_fmt(
                 &mut items_xml,
                 format_args!(
                     "<Upload><Key>{key}</Key><UploadId>{upload_id}</UploadId>\
-                     <Initiated>2026-01-01T00:00:00.000Z</Initiated></Upload>"
+                     <Initiated>{ts}</Initiated></Upload>"
                 ),
             );
         }
@@ -407,11 +414,14 @@ fn handle_post(
             "up-{}",
             inner.next_upload.fetch_add(1, Ordering::SeqCst) + 1
         );
-        inner
-            .uploads
-            .lock()
-            .expect("uploads lock")
-            .insert(id.clone(), (key.to_owned(), BTreeMap::new()));
+        inner.uploads.lock().expect("uploads lock").insert(
+            id.clone(),
+            (
+                key.to_owned(),
+                BTreeMap::new(),
+                fvoci_server::auth::now_millis(),
+            ),
+        );
         let xml = format!(
             "<InitiateMultipartUploadResult><Bucket>{bucket}</Bucket><Key>{key}</Key><UploadId>{id}</UploadId></InitiateMultipartUploadResult>"
         );
@@ -424,7 +434,7 @@ fn handle_post(
     }
     if let Some(upload_id) = query.get("uploadId") {
         let mut uploads = inner.uploads.lock().expect("uploads lock");
-        let Some((stored_key, parts)) = uploads.get(upload_id) else {
+        let Some((stored_key, parts, _)) = uploads.get(upload_id) else {
             return not_found();
         };
         let sizes: Vec<usize> = parts.values().map(Vec::len).collect();
@@ -446,7 +456,7 @@ fn handle_post(
             }
         }
         let stored_key = stored_key.clone();
-        let (_, parts) = uploads.remove(upload_id).expect("checked above");
+        let (_, parts, _) = uploads.remove(upload_id).expect("checked above");
         drop(uploads);
         inner.multipart_completes.fetch_add(1, Ordering::SeqCst);
         inner
@@ -486,7 +496,7 @@ fn handle_put(
         inner.multipart_parts.fetch_add(1, Ordering::SeqCst);
         let part_num: usize = part_str.parse().unwrap_or(0);
         let mut uploads = inner.uploads.lock().expect("uploads lock");
-        let Some((_, parts)) = uploads.get_mut(upload_id) else {
+        let Some((_, parts, _)) = uploads.get_mut(upload_id) else {
             return not_found();
         };
         parts.insert(part_num, body.to_vec());

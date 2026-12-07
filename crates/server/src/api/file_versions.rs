@@ -148,7 +148,7 @@ async fn handle_get_file_version_diff(
 /// Write a new version of a file
 ///
 /// Makes a file that was uploaded to the same board or wiki (`uploadFile`,
-/// `completeUpload`) the new version of the file of the path: its bytes are what
+/// `tusCreate`/`tusPatch`) the new version of the file of the path: its bytes are what
 /// `getFile` gives from now on, wherever the file is shown, and the version before
 /// stays to be read (`getFileVersion`) and gone back to (`restoreFileVersion`). The
 /// uploaded file is no file of its own after: its `fileId` names nothing. The file of

@@ -6,7 +6,9 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::IntoResponse;
-use fvoci_model::{CleanFilename, Container, ContainerKind, ContainerKinds, Problem};
+use fvoci_model::{
+    CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
+};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
@@ -279,11 +281,10 @@ async fn handle_export_workspace(
 ///
 /// Makes the boards and wikis of an archive in the workspace, with the user as their
 /// admin. The members the archive names for a board become members of it with the roles
-/// they had, where they are in the workspace. The archive is sent before in parts: open an
-/// upload with `createImportUpload`, send its parts with `putUploadPart`, then name
-/// the upload here, in place of `completeUpload`. A part missing is 400 and the upload
-/// stays open for it; otherwise the upload ends with the import, whether it succeeds or
-/// not. Another user's upload, one that has ended, and one for another workspace are
+/// they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
+/// open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
+/// then name the upload here. Missing bytes return 400 and the upload stays open for them;
+/// otherwise the upload ends with the import, whether it succeeds or not. Another user's upload, one that has ended, and one for another workspace are
 /// 404; an upload of a file is 400. A workspace the user is not in is 404 before the
 /// body is read. For users of the workspace who are not guests, at the import as when
 /// the upload was opened: a user who may not import any more is refused, and the upload
@@ -353,12 +354,25 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
     let ImportRequest { upload_id, format } = decode_object(&body)?;
+    // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
+    // so another user's upload is always 404 even when the server is busy, and a 429
+    // refusal never closes the caller's uploaded archive.
+    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
+    if preview.closed_at.is_some() {
+        return Err(AppError::not_found("upload"));
+    }
+    if preview.purpose != UploadPurpose::Import {
+        return Err(
+            AppError::bad_request("the upload is for a file, not an archive import")
+                .with_field("uploadId"),
+        );
+    }
+    // Refused, the upload stays: the import can be asked for again.
+    let slot = ws.app.start_import(&user_id)?;
     let (upload, archive_path) = ws
         .app
         .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
         .await?;
-    // Refused, the upload stays: the import can be asked for again.
-    let slot = ws.app.start_import(&user_id)?;
     let app = ws.app.clone();
     // Run inside `spawn_tracked` so a client disconnect mid-import never drops an
     // in-flight S3 multipart upload or leaves staged objects uncleaned.

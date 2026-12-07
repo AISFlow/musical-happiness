@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::BLOB_PART_BYTES;
+use crate::Sha256Digest;
 
 /// The largest number of parts an S3 multipart upload may have.
 pub const MAX_UPLOAD_PARTS: i64 = 10_000;
@@ -70,13 +70,12 @@ pub struct Upload {
     pub offset: i64,
     /// Optional content type supplied in `Upload-Metadata`, or empty.
     pub content_type: String,
-    /// Fixed non-trailing S3 part size (`BLOB_PART_BYTES`).
-    pub part_size: i64,
     /// Creation timestamp in milliseconds since the Unix epoch.
     pub created_at: i64,
     /// Expiration timestamp (`Upload-Expires`) in milliseconds since the Unix epoch.
     pub expires_at: i64,
-    /// When the session was closed (ready for import or awaiting cleanup); `None` while open.
+    /// When the session was closed (ready for import, completed file, or awaiting cleanup);
+    /// `None` while open.
     pub closed_at: Option<i64>,
     /// Active S3 multipart upload identifier, or empty while single-part / not yet started.
     pub multipart_id: String,
@@ -86,7 +85,8 @@ pub struct Upload {
     pub blob_id: Option<String>,
     /// Active `storage_reservations.id` holding the organization's quota for this session.
     pub reservation_id: Option<String>,
-    /// Serialized incremental `Sha256` core state persisted across sequential `PATCH` calls.
+    /// Serialized incremental `Sha256` core state at the last flushed part boundary (or full
+    /// received offset for imports).
     pub sha256_state: Option<Vec<u8>>,
     /// Completed S3 multipart parts (`1..=N`) flushed so far.
     pub part_etags: Vec<UploadPartEtag>,
@@ -94,8 +94,16 @@ pub struct Upload {
     pub staged_tail_bytes: i64,
     /// True while a `PATCH` request actively owns the session's stream.
     pub patching: bool,
-    /// When the active `PATCH` acquired the lease, in milliseconds since the Unix epoch.
+    /// When the active `PATCH` acquired or refreshed the lease, in milliseconds since the Unix epoch.
     pub patching_since: Option<i64>,
+    /// Fencing token for the active `PATCH` lease, or `None` when not patching.
+    pub patch_lease: Option<String>,
+    /// Lease token identifying the currently committed `tus-tails/{id}.{tail_lease}.tail` file.
+    pub tail_lease: Option<String>,
+    /// SHA-256 digest of the currently committed residual tail bytes, when `staged_tail_bytes > 0`.
+    pub tail_sha256: Option<Sha256Digest>,
+    /// Stored `files.name` (`Fvoci-File-Id`) once a file upload has completed, for `HEAD` recovery.
+    pub completed_file_id: String,
 }
 
 impl Default for Upload {
@@ -110,7 +118,6 @@ impl Default for Upload {
             size: 0,
             offset: 0,
             content_type: String::new(),
-            part_size: i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024),
             created_at: 0,
             expires_at: 0,
             closed_at: None,
@@ -123,6 +130,10 @@ impl Default for Upload {
             staged_tail_bytes: 0,
             patching: false,
             patching_since: None,
+            patch_lease: None,
+            tail_lease: None,
+            tail_sha256: None,
+            completed_file_id: String::new(),
         }
     }
 }

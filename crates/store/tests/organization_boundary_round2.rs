@@ -428,7 +428,6 @@ async fn an_upload_names_a_board_or_a_workspace_of_its_own_organization() {
         workspace_id: target.to_owned(),
         name: "upload.bin".to_owned(),
         size: 1,
-        part_size: 1,
         created_at: 1,
         expires_at: i64::MAX,
         ..Upload::default()

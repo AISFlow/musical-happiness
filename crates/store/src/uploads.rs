@@ -1,12 +1,14 @@
 //! Unified TUS v1.0.0 resumable upload sessions (`uploads`).
 //!
 //! Each session is org-walled via RLS and owned by the user who opened it. Concurrent
-//! `PATCH` calls are serialized via `SELECT ... FOR UPDATE`, enforcing strict
-//! `Upload-Offset` matching and persisting incremental `Sha256` state across requests.
+//! `PATCH` calls are serialized via `SELECT ... FOR UPDATE` and fenced by `patch_lease`,
+//! enforcing strict `Upload-Offset` matching and persisting part-boundary `Sha256` state.
+
+mod patch;
 
 use std::collections::HashSet;
 
-use fvoci_model::{Upload, UploadPartEtag, UploadPurpose};
+use fvoci_model::{Sha256Digest, Upload, UploadPartEtag, UploadPurpose};
 
 use crate::Store;
 use crate::db::{FromRow, Id, LockRank, OptId, OptTime, Param, Row, RowLock, Scope, Time};
@@ -14,10 +16,14 @@ use crate::error::StoreError;
 use crate::files::check_new_path;
 use crate::storage_quota;
 
-const UPLOAD_COLUMNS: &str = "id, user_id, container_id, name, size, content_type, part_size, \
+pub use patch::TusPatchAdvance;
+pub(crate) use patch::{lock_and_verify_tus_lease_in_tx, mark_tus_upload_completed_in_tx};
+
+const UPLOAD_COLUMNS: &str = "id, user_id, container_id, name, size, content_type, \
                               created_at, expires_at, closed_at, multipart_id, path, purpose, \
                               upload_offset, sha256_state, blob_id, reservation_id, part_etags, \
-                              staged_tail_bytes, patching, patching_since";
+                              staged_tail_bytes, patching, patching_since, patch_lease, \
+                              tail_lease, tail_sha256, completed_file_id";
 
 /// What the open upload sessions hold back across the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,23 +43,6 @@ pub struct OpenUploads {
     pub sessions: i64,
     /// Declared bytes across open sessions.
     pub bytes: i64,
-}
-
-/// State persisted when a TUS `PATCH` request commits its bytes.
-#[derive(Debug, Clone)]
-pub struct TusPatchAdvance {
-    /// New committed TUS byte offset (`Upload-Offset`).
-    pub offset: i64,
-    /// Updated serialized incremental `Sha256` state, or `None` when cleared.
-    pub sha256_state: Option<Vec<u8>>,
-    /// Active S3 multipart upload identifier (empty while single-part / not yet started).
-    pub multipart_id: String,
-    /// Complete list of flushed S3 multipart parts (`1..=N`).
-    pub part_etags: Vec<UploadPartEtag>,
-    /// Bytes held in the session's residual `< 10 MiB` staged tail file.
-    pub staged_tail_bytes: i64,
-    /// Optional closed timestamp (set when an import archive finishes receiving bytes).
-    pub closed_at: Option<i64>,
 }
 
 /// Outcome of claiming an upload for `importArchive`.
@@ -81,7 +70,7 @@ fn ignore_invalid_id<T>(err: StoreError) -> Result<Option<T>, StoreError> {
 }
 
 /// Fetches a locked `uploads` row for `(upload_id, user_id)`, ignoring malformed IDs.
-async fn fetch_locked_user_upload(
+pub(super) async fn fetch_locked_user_upload(
     scope: &mut Scope<'_>,
     upload_id: &str,
     user_id: &str,
@@ -121,21 +110,31 @@ impl Store {
         .await
     }
 
-    /// Returns the user's non-expired upload session `upload_id` at `now`.
+    /// Returns the user's live upload session `upload_id` at `now`, or a recently completed
+    /// file upload whose `closed_at > closed_before` (so `HEAD` recovers a lost final
+    /// `PATCH` response during the grace window).
     ///
     /// # Errors
-    /// Returns [`StoreError::NotFound`] if missing, another user's, or expired.
+    ///
+    /// Returns [`StoreError::NotFound`] if missing, another user's, closed without a
+    /// completed file, or expired.
     pub async fn get_upload(
         &self,
         upload_id: &str,
         user_id: &str,
         now: i64,
+        closed_before: i64,
     ) -> Result<Upload, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(["SELECT ", UPLOAD_COLUMNS, " FROM uploads WHERE id = "]);
             sql.bind(Id(upload_id))
                 .push_bind(" AND user_id = ", Id(user_id))
-                .push_bind(" AND expires_at > ", Time(now));
+                .push_bind(" AND ((closed_at IS NULL AND expires_at > ", Time(now))
+                .push_bind(
+                    ") OR (closed_at IS NOT NULL AND completed_file_id <> '' AND closed_at > ",
+                    Time(closed_before),
+                )
+                .push("))");
             let row = scope.fetch_optional(sql).await.or_else(ignore_invalid_id)?;
             row.as_ref()
                 .map(Upload::from_row)
@@ -145,122 +144,12 @@ impl Store {
         .await
     }
 
-    /// Locks the TUS session with `SELECT ... FOR UPDATE`, verifies ownership, liveness,
-    /// non-concurrency, and `Upload-Offset == expected_offset`, and marks `patching = true`.
+    /// Atomically terminates the user's open upload session (`DELETE`) and releases its
+    /// storage reservation. Already-closed uploads return `Ok(None)` so a late `DELETE`
+    /// cannot erase a completed upload's `HEAD` recovery record.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`], [`StoreError::UploadBusy`],
-    /// [`StoreError::UploadOffsetConflict`], or [`StoreError::Database`].
-    pub async fn begin_tus_patch(
-        &self,
-        upload_id: &str,
-        user_id: &str,
-        expected_offset: i64,
-        now: i64,
-        stale_patch_before: i64,
-    ) -> Result<Upload, StoreError> {
-        self.transaction(async |scope| {
-            let Some(upload) = fetch_locked_user_upload(scope, upload_id, user_id).await? else {
-                return Err(StoreError::not_found("upload"));
-            };
-            if upload.closed_at.is_some() || upload.expires_at <= now {
-                return Err(StoreError::not_found("upload"));
-            }
-            let active = upload.patching
-                && upload
-                    .patching_since
-                    .is_none_or(|since| since > stale_patch_before);
-            if active {
-                return Err(StoreError::UploadBusy);
-            }
-            if upload.offset != expected_offset {
-                return Err(StoreError::UploadOffsetConflict {
-                    expected: upload.offset,
-                    actual: expected_offset,
-                });
-            }
-            let mut upd = scope.sql("UPDATE uploads SET patching = ");
-            upd.bind(true)
-                .push_bind(", patching_since = ", Time(now))
-                .push_bind(" WHERE id = ", Id(upload_id));
-            scope.execute(upd).await?;
-            Ok(upload)
-        })
-        .await
-    }
-
-    /// Commits a TUS `PATCH` step under `SELECT ... FOR UPDATE`, advancing `upload_offset`,
-    /// saving incremental `sha256_state`, `multipart_id`, `part_etags`, and
-    /// `staged_tail_bytes`, and releasing the `patching` lease.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::UploadOffsetConflict`], [`StoreError::NotFound`], or
-    /// [`StoreError::Database`].
-    pub async fn advance_tus_patch(
-        &self,
-        upload_id: &str,
-        expected_offset: i64,
-        advance: &TusPatchAdvance,
-    ) -> Result<(), StoreError> {
-        let etags_json =
-            serde_json::to_string(&advance.part_etags).map_err(|error| StoreError::Corrupt {
-                column: "part_etags",
-                reason: error.to_string(),
-            })?;
-        self.transaction(async |scope| {
-            let mut lock = scope.sql("SELECT upload_offset FROM uploads WHERE id = ");
-            lock.bind(Id(upload_id)).push_lock(scope.row_lock(
-                LockRank::Upload,
-                upload_id,
-                RowLock::Update,
-            ));
-            let Some(current): Option<i64> = scope.first(lock).await? else {
-                return Err(StoreError::not_found("upload"));
-            };
-            if current != expected_offset {
-                return Err(StoreError::UploadOffsetConflict {
-                    expected: current,
-                    actual: expected_offset,
-                });
-            }
-            let mut upd = scope.sql("UPDATE uploads SET upload_offset = ");
-            upd.bind(advance.offset);
-            match &advance.sha256_state {
-                Some(state) => upd.push_bind(", sha256_state = ", Param::Bytes(state.clone())),
-                None => upd.push(", sha256_state = NULL"),
-            };
-            upd.push_bind(", multipart_id = ", &advance.multipart_id)
-                .push_bind(", part_etags = ", Param::Jsonb(etags_json))
-                .push_bind(", staged_tail_bytes = ", advance.staged_tail_bytes)
-                .push_bind(", closed_at = ", OptTime(advance.closed_at))
-                .push_bind(", patching = ", false)
-                .push(", patching_since = NULL WHERE id = ")
-                .bind(Id(upload_id));
-            scope.execute(upd).await?;
-            Ok(())
-        })
-        .await
-    }
-
-    /// Releases the `patching` lease on `upload_id` without advancing `upload_offset`.
-    /// # Errors
-    /// Returns [`StoreError::Database`] on query failure.
-    pub async fn release_tus_patch(&self, upload_id: &str) -> Result<(), StoreError> {
-        self.transaction(async |scope| {
-            let mut upd = scope.sql("UPDATE uploads SET patching = ");
-            upd.bind(false)
-                .push(", patching_since = NULL WHERE id = ")
-                .bind(Id(upload_id));
-            scope.execute(upd).await?;
-            Ok(())
-        })
-        .await
-    }
-
-    /// Atomically terminates the user's upload session (`DELETE`) and releases its reservation.
-    /// # Errors
     /// Returns [`StoreError::Database`] on query failure.
     pub async fn terminate_tus_upload(
         &self,
@@ -271,6 +160,9 @@ impl Store {
             let Some(upload) = fetch_locked_user_upload(scope, upload_id, user_id).await? else {
                 return Ok(None);
             };
+            if upload.closed_at.is_some() {
+                return Ok(None);
+            }
             let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
             del.bind(Id(upload_id));
             scope.execute(del).await?;
@@ -314,15 +206,21 @@ impl Store {
                 });
             }
             let mut upd = scope.sql("UPDATE uploads SET closed_at = ");
-            upd.bind(Time(now)).push_bind(" WHERE id = ", Id(upload_id));
-            scope.execute(upd).await?;
+            upd.bind(Time(now))
+                .push_bind(" WHERE id = ", Id(upload_id))
+                .push(" AND closed_at IS NULL");
+            if scope.execute(upd).await? != 1 {
+                return Err(StoreError::not_found("upload"));
+            }
             Ok(ClaimedImportUpload::Ready(Box::new(upload)))
         })
         .await
     }
 
     /// Returns expired or stale closed upload sessions for the background reaper.
+    ///
     /// # Errors
+    ///
     /// Returns [`StoreError::Database`] on query failure.
     pub async fn uploads_to_clean_up(
         &self,
@@ -344,7 +242,9 @@ impl Store {
     }
 
     /// Atomically deletes an upload session and releases its storage reservation.
+    ///
     /// # Errors
+    ///
     /// Returns [`StoreError::Database`] on query failure.
     pub async fn delete_upload(&self, upload_id: &str) -> Result<Option<Upload>, StoreError> {
         self.transaction(async |scope| {
@@ -361,7 +261,7 @@ impl Store {
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
-            let (upload, org_id) = (Upload::from_row(&row)?, row.id(21)?);
+            let (upload, org_id) = (Upload::from_row(&row)?, row.id(24)?);
             let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
             del.bind(Id(upload_id));
             scope.execute(del).await?;
@@ -374,7 +274,9 @@ impl Store {
     }
 
     /// Returns the identifiers of all upload rows visible to this handle.
+    ///
     /// # Errors
+    ///
     /// Returns [`StoreError::Database`] on query failure.
     pub async fn upload_ids(&self) -> Result<Vec<String>, StoreError> {
         self.with_conn(async |scope| scope.all(scope.sql("SELECT id FROM uploads")).await)
@@ -382,7 +284,9 @@ impl Store {
     }
 
     /// Returns all active S3 `multipart_id`s owned by live `uploads` rows across all orgs.
+    ///
     /// # Errors
+    ///
     /// Returns [`StoreError::Database`] on query failure.
     #[expect(
         clippy::disallowed_methods,
@@ -417,7 +321,6 @@ async fn insert_upload(scope: &mut Scope<'_>, upload: &Upload) -> Result<(), Sto
         .push_bind(", ", &upload.name)
         .push_bind(", ", upload.size)
         .push_bind(", ", &upload.content_type)
-        .push_bind(", ", upload.part_size)
         .push_bind(", ", Time(upload.created_at))
         .push_bind(", ", Time(upload.expires_at))
         .push_bind(", ", OptTime(upload.closed_at))
@@ -438,7 +341,19 @@ async fn insert_upload(scope: &mut Scope<'_>, upload: &Upload) -> Result<(), Sto
         .push_bind(", ", upload.staged_tail_bytes)
         .push_bind(", ", upload.patching)
         .push_bind(", ", OptTime(upload.patching_since))
-        .push(")");
+        .push_bind(
+            ", ",
+            OptId(upload.patch_lease.as_deref().unwrap_or_default()),
+        )
+        .push_bind(
+            ", ",
+            OptId(upload.tail_lease.as_deref().unwrap_or_default()),
+        );
+    match &upload.tail_sha256 {
+        Some(digest) => sql.push_bind(", ", Param::Bytes(digest.as_slice().to_vec())),
+        None => sql.push(", NULL"),
+    };
+    sql.push_bind(", ", &upload.completed_file_id).push(")");
     scope.execute(sql).await?;
     Ok(())
 }
@@ -446,7 +361,7 @@ async fn insert_upload(scope: &mut Scope<'_>, upload: &Upload) -> Result<(), Sto
 impl FromRow for Upload {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
         let target = row.id(2)?;
-        let purpose_name = row.text(12)?;
+        let purpose_name = row.text(11)?;
         let purpose =
             UploadPurpose::from_name(&purpose_name).ok_or_else(|| StoreError::Corrupt {
                 column: "purpose",
@@ -456,12 +371,22 @@ impl FromRow for Upload {
             UploadPurpose::File => (target, String::new()),
             UploadPurpose::Import => (String::new(), target),
         };
-        let raw_sha = row.bytes(14)?;
-        let part_etags: Vec<UploadPartEtag> = serde_json::from_value(row.json(17, "part_etags")?)
+        let raw_sha = row.bytes(13)?;
+        let part_etags: Vec<UploadPartEtag> = serde_json::from_value(row.json(16, "part_etags")?)
             .map_err(|error| StoreError::Corrupt {
             column: "part_etags",
             reason: error.to_string(),
         })?;
+        let raw_tail_sha = row.bytes(22)?;
+        let tail_sha256 = if raw_tail_sha.is_empty() {
+            None
+        } else {
+            let arr: [u8; 32] = raw_tail_sha.try_into().map_err(|_| StoreError::Corrupt {
+                column: "tail_sha256",
+                reason: "tail_sha256 must be 32 bytes".to_owned(),
+            })?;
+            Some(Sha256Digest::from(arr))
+        };
         Ok(Self {
             id: row.id(0)?,
             user_id: row.id(1)?,
@@ -471,20 +396,23 @@ impl FromRow for Upload {
             name: row.text(3)?,
             size: row.int(4)?,
             content_type: row.text(5)?,
-            part_size: row.int(6)?,
-            created_at: row.time(7)?,
-            expires_at: row.time(8)?,
-            closed_at: row.opt_time(9)?,
-            multipart_id: row.text(10)?,
-            path: row.text(11)?,
-            offset: row.int(13)?,
+            created_at: row.time(6)?,
+            expires_at: row.time(7)?,
+            closed_at: row.opt_time(8)?,
+            multipart_id: row.text(9)?,
+            path: row.text(10)?,
+            offset: row.int(12)?,
             sha256_state: (!raw_sha.is_empty()).then_some(raw_sha),
-            blob_id: row.opt_id(15)?,
-            reservation_id: row.opt_id(16)?,
+            blob_id: row.opt_id(14)?,
+            reservation_id: row.opt_id(15)?,
             part_etags,
-            staged_tail_bytes: row.int(18)?,
-            patching: row.bool(19)?,
-            patching_since: row.opt_time(20)?,
+            staged_tail_bytes: row.int(17)?,
+            patching: row.bool(18)?,
+            patching_since: row.opt_time(19)?,
+            patch_lease: row.opt_id(20)?,
+            tail_lease: row.opt_id(21)?,
+            tail_sha256,
+            completed_file_id: row.text(23)?,
         })
     }
 }

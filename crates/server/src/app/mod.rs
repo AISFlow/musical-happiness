@@ -292,6 +292,9 @@ struct Inner {
     /// Held while a user's default category is looked for and created, so that two
     /// requests of a new user do not each create one.
     default_category: tokio::sync::Mutex<()>,
+    /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
+    /// session-count and byte-share checks stay serialized with row insertion.
+    opening_upload: tokio::sync::Mutex<()>,
     /// Held while the list of whom to tell is worked off (`notifications::tend`): one
     /// run at a time.
     telling: tokio::sync::Mutex<()>,
@@ -456,6 +459,11 @@ impl App {
     /// Waits for the turn to create a user's default category.
     pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.inner.default_category.lock().await
+    }
+
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
+    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.opening_upload.lock().await
     }
 
     /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.

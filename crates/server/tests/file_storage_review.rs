@@ -59,7 +59,6 @@ async fn abandoning_an_upload_with_a_path_alias_preserves_the_recorded_object() 
         container_id: file.container_id.clone(),
         name: "misbound.txt".to_owned(),
         size: 16,
-        part_size: 16,
         created_at: now_millis(),
         expires_at: now_millis() + 60_000,
         multipart_id: "left-over-multipart".to_owned(),

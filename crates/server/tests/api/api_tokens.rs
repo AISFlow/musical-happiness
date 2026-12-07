@@ -521,9 +521,14 @@ async fn a_token_is_refused_an_upload_of_an_archive() {
     opened.check_created();
     let upload_id = opened.header("fvoci-upload-id");
     let agent = agent_writing(&ts, &ts.client).await;
+    let head = crate::uploads::tus_head(&agent, TEST_WORKSPACE_ID, &upload_id).await;
+    assert_eq!(head.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        head.header("fvoci-problem-reason"),
+        "token_forbidden_endpoint"
+    );
     for refused in [
         crate::uploads::tus_create_import(&agent, TEST_WORKSPACE_ID, "archive.fvoci", 10).await,
-        crate::uploads::tus_head(&agent, TEST_WORKSPACE_ID, &upload_id).await,
         crate::uploads::tus_patch(
             &agent,
             TEST_WORKSPACE_ID,

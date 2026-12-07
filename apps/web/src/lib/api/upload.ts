@@ -31,6 +31,7 @@ export const tooLarge = (what: 'file' | 'archive', limit: number): BackendError 
   new BackendError(413, { detail: `the ${what} is too large`, reason: `${what}_too_large`, limit });
 
 const PART_TRIES = 3;
+const HEAD_TRIES = 3;
 const PART_PAUSE = 500;
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder();
@@ -79,7 +80,10 @@ export async function tusChecksum(bytes: Blob): Promise<string> {
 
 const worthAgain = (error: unknown): boolean =>
   error instanceof BackendError &&
-  (error.status === 0 || error.status === 500 || error.reason === 'database_busy');
+  (error.status === 0 ||
+    error.status === 409 ||
+    error.status === 500 ||
+    error.reason === 'database_busy');
 
 function parseUploadId(response: Response): string {
   const headerId = response.headers.get('Fvoci-Upload-Id');
@@ -103,25 +107,46 @@ interface TusCompleted {
   readonly fileName: string | null;
 }
 
-async function probeServerOffset(
+interface TusHeadState {
+  readonly offset: number;
+  readonly fileId: string | null;
+  readonly fileName: string | null;
+}
+
+function parseCompletedHeaders(response: Response): {
+  fileId: string | null;
+  fileName: string | null;
+} {
+  const fileId = response.headers.get('Fvoci-File-Id');
+  const encodedName = response.headers.get('Fvoci-File-Name-Base64');
+  return { fileId, fileName: encodedName ? base64ToUtf8(encodedName) : null };
+}
+
+async function probeServerState(
   http: Http,
   workspaceId: string,
   uploadId: string,
   signal: AbortSignal | undefined,
-): Promise<number | undefined> {
-  try {
-    const head = await http.respond(
-      underWorkspace('/uploads/{uploadId}'),
-      { workspaceId, uploadId },
-      { method: 'HEAD', headers: { 'Tus-Resumable': TUS_RESUMABLE }, signal },
-    );
-    const raw = head.headers.get('Upload-Offset');
-    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
-    return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    return undefined;
+): Promise<TusHeadState | undefined> {
+  for (let attempt = 1; attempt <= HEAD_TRIES; attempt += 1) {
+    try {
+      const head = await http.respond(
+        underWorkspace('/uploads/{uploadId}'),
+        { workspaceId, uploadId },
+        { method: 'HEAD', headers: { 'Tus-Resumable': TUS_RESUMABLE }, signal },
+      );
+      const raw = head.headers.get('Upload-Offset');
+      const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+      if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+      const { fileId, fileName } = parseCompletedHeaders(head);
+      return { offset: parsed, fileId, fileName };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (attempt >= HEAD_TRIES || !worthAgain(error)) return undefined;
+      await pause(PART_PAUSE * attempt, signal);
+    }
   }
+  return undefined;
 }
 
 async function terminateQuietly(http: Http, workspaceId: string, uploadId: string): Promise<void> {
@@ -169,7 +194,8 @@ export async function sendTus(
   const uploadId = parseUploadId(created);
   let offset = parseOffsetHeader(created, 0);
   let finishingFinalPatch = false;
-  let lastResponse: Response = created;
+  let completedFile: { fileId: string | null; fileName: string | null } =
+    parseCompletedHeaders(created);
 
   try {
     signal?.throwIfAborted();
@@ -185,7 +211,7 @@ export async function sendTus(
         signal?.throwIfAborted();
         finishingFinalPatch = isFinal;
         try {
-          lastResponse = await http.respond(
+          const response = await http.respond(
             underWorkspace('/uploads/{uploadId}'),
             { workspaceId, uploadId },
             {
@@ -200,14 +226,19 @@ export async function sendTus(
               signal,
             },
           );
-          offset = parseOffsetHeader(lastResponse, end);
+          offset = parseOffsetHeader(response, end);
+          completedFile = parseCompletedHeaders(response);
           break;
         } catch (error) {
           if (tries >= PART_TRIES || !worthAgain(error)) throw error;
           await pause(PART_PAUSE * tries, signal);
-          const serverOffset = await probeServerOffset(http, workspaceId, uploadId, signal);
-          if (serverOffset !== undefined && serverOffset > offset) {
-            offset = serverOffset;
+          const state = await probeServerState(http, workspaceId, uploadId, signal);
+          if (!state) throw error;
+          if (state.fileId !== null || state.offset > offset) {
+            offset = state.offset;
+            if (state.fileId !== null) {
+              completedFile = { fileId: state.fileId, fileName: state.fileName };
+            }
             break;
           }
         }
@@ -215,10 +246,7 @@ export async function sendTus(
       onProgress?.({ sentBytes: offset, totalBytes: file.size });
     }
 
-    const fileId = lastResponse.headers.get('Fvoci-File-Id');
-    const encodedName = lastResponse.headers.get('Fvoci-File-Name-Base64');
-    const fileName = encodedName ? base64ToUtf8(encodedName) : null;
-    return { uploadId, fileId, fileName };
+    return { uploadId, fileId: completedFile.fileId, fileName: completedFile.fileName };
   } catch (error) {
     if (finishingFinalPatch && error instanceof BackendError && error.status === 0) throw error;
     void terminateQuietly(http, workspaceId, uploadId);

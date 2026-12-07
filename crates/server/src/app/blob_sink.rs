@@ -262,7 +262,7 @@ impl StreamingBlobSink {
         apply_text_extraction(&mut record, extraction);
         let attach = CommitBlobFile {
             file: &record,
-            delete_upload_id: None,
+            complete_upload: None,
         };
         let result = self.finish_inner(Some(attach)).await;
         if let Err(error) = result {

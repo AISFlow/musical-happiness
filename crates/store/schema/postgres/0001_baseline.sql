@@ -2870,7 +2870,6 @@ CREATE TABLE uploads (
     name text NOT NULL,
     size bigint NOT NULL,
     content_type text NOT NULL,
-    part_size bigint NOT NULL,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     closed_at timestamptz,
@@ -3357,8 +3356,14 @@ ALTER TABLE uploads
     ADD COLUMN staged_tail_bytes bigint NOT NULL DEFAULT 0,
     ADD COLUMN patching boolean NOT NULL DEFAULT false,
     ADD COLUMN patching_since timestamptz,
+    ADD COLUMN patch_lease uuid,
+    ADD COLUMN tail_lease uuid,
+    ADD COLUMN tail_sha256 bytea,
+    ADD COLUMN completed_file_id text NOT NULL DEFAULT '',
     ADD CONSTRAINT uploads_offset_check CHECK (upload_offset >= 0 AND upload_offset <= size),
     ADD CONSTRAINT uploads_staged_tail_check CHECK (staged_tail_bytes >= 0 AND staged_tail_bytes < 10485760),
+    ADD CONSTRAINT uploads_tail_lease_check CHECK (staged_tail_bytes = 0 OR tail_lease IS NOT NULL),
+    ADD CONSTRAINT uploads_tail_sha256_check CHECK (tail_sha256 IS NULL OR octet_length(tail_sha256) = 32),
     ADD CONSTRAINT uploads_reservation_org_fkey
         FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
         ON DELETE SET NULL (reservation_id);

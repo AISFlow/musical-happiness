@@ -1,8 +1,9 @@
-//! TUS v1.0.0 `PATCH` execution with PG18 `SELECT ... FOR UPDATE`, `460 Checksum Mismatch`
-//! pre-flush verification, strict `10 MiB` Cloudflare R2 equal non-trailing part re-chunking,
-//! and persisted incremental `Sha256` state.
+//! TUS v1.0.0 `PATCH` execution with PG18 `SELECT ... FOR UPDATE`, fenced `patch_lease`
+//! tokens, `460 Checksum Mismatch` pre-flush verification, strict `10 MiB` Cloudflare R2
+//! equal non-trailing part re-chunking, and persisted part-boundary `Sha256` state.
 
 use std::path::Path;
+use std::time::Instant;
 
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt as _};
@@ -11,10 +12,11 @@ use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::STALE_PATCH_LEASE_MILLIS;
-use super::commit::{PatchLeaseGuard, open_seekable_file};
+use super::{PatchLeaseGuard, STALE_PATCH_LEASE_MILLIS};
 use crate::app::App;
-use crate::app::upload_limits::{LargeUploadSlot, deserialize_sha256, remove_local_file};
+use crate::app::upload_limits::{
+    LargeUploadSlot, deserialize_sha256, open_seekable_file, remove_local_file,
+};
 use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing};
 
@@ -47,10 +49,10 @@ enum VerifiedBody {
 impl App {
     /// Applies a TUS v1.0.0 `PATCH` (or `creation-with-upload` inline body) to `upload_id`.
     ///
-    /// Serializes concurrent `PATCH` calls via PG18 `SELECT ... FOR UPDATE`, returns `409`
-    /// on offset mismatch or concurrent `PATCH`, verifies `Upload-Checksum` (`460`) BEFORE
-    /// flushing any S3 part or advancing `Upload-Offset`, and re-chunks bytes into strictly
-    /// `10,485,760`-byte non-trailing S3 `UploadPart`s with at most one `< 10 MiB` tail.
+    /// Serializes concurrent `PATCH` calls via PG18 `SELECT ... FOR UPDATE` with a fenced
+    /// `patch_lease`, returns `409` on offset mismatch or concurrent/stolen lease, verifies
+    /// `Upload-Checksum` (`460`) BEFORE flushing any S3 part or advancing `Upload-Offset`,
+    /// and re-chunks bytes into strictly `10,485,760`-byte non-trailing S3 `UploadPart`s.
     ///
     /// # Errors
     ///
@@ -75,36 +77,49 @@ impl App {
             .begin_tus_patch(upload_id, user_id, expected_offset, now, stale_before)
             .await
             .or_missing("upload")?;
-        let mut lease = PatchLeaseGuard::new(self.clone(), upload.id.clone());
+        let patch_lease = upload
+            .patch_lease
+            .clone()
+            .ok_or_else(|| AppError::internal("begin_tus_patch missing patch_lease"))?;
+        let mut lease = PatchLeaseGuard::new(self.clone(), upload.id.clone(), patch_lease.clone());
         self.check_tus_patch_limits(&upload, user_id, declared_len, &mut lease)
             .await?;
         let remaining = u64::try_from(upload.size.saturating_sub(upload.offset)).unwrap_or(0);
         let _large_slot = self.acquire_tus_large_slot(&upload, &mut lease).await?;
         let result = if let Some(expected_sha) = expected_checksum {
             match self
-                .verify_checksum_before_flush(&upload, remaining, expected_sha, body_stream)
+                .verify_checksum_before_flush(
+                    &upload,
+                    &patch_lease,
+                    remaining,
+                    expected_sha,
+                    body_stream,
+                )
                 .await
             {
                 Ok(verified) => {
-                    self.apply_verified_body(&upload, verified, &mut lease)
+                    self.apply_verified_body(&upload, patch_lease, verified, &mut lease)
                         .await
                 }
                 Err(error) => Err(error),
             }
         } else {
-            self.apply_unverified_stream(&upload, remaining, body_stream, &mut lease)
+            self.apply_unverified_stream(&upload, patch_lease, remaining, body_stream, &mut lease)
                 .await
         };
         if let Err(ref error) = result {
             if error.status() == 413 {
                 lease.disarm();
-                let _ = self
+                if let Err(abort_err) = self
                     .abort_tus_upload(
                         &upload.id,
                         user_id,
                         crate::metrics::UploadAbortReason::PayloadTooLarge,
                     )
-                    .await;
+                    .await
+                {
+                    tracing::warn!(%abort_err, upload_id = upload.id, "failed to abort oversized TUS upload");
+                }
             } else {
                 lease.release_now().await;
             }
@@ -136,13 +151,16 @@ impl App {
         };
         if let Some(err) = refusal {
             lease.disarm();
-            let _ = self
+            if let Err(abort_err) = self
                 .abort_tus_upload(
                     &upload.id,
                     user_id,
                     crate::metrics::UploadAbortReason::PayloadTooLarge,
                 )
-                .await;
+                .await
+            {
+                tracing::warn!(%abort_err, upload_id = upload.id, "failed to abort oversized TUS upload");
+            }
             return Err(err);
         }
         Ok(())
@@ -172,6 +190,7 @@ impl App {
     async fn verify_checksum_before_flush<S, E>(
         &self,
         upload: &Upload,
+        patch_lease: &str,
         remaining: u64,
         expected: Sha256Digest,
         mut stream: S,
@@ -184,6 +203,7 @@ impl App {
         let mut received = 0_u64;
         let mut mem: Vec<u8> = Vec::new();
         let mut spool: Option<(std::path::PathBuf, File)> = None;
+        let mut last_refresh = Instant::now();
 
         while let Some(item) = tokio::time::timeout(super::PART_IDLE_TIMEOUT, stream.next())
             .await
@@ -192,6 +212,13 @@ impl App {
             let chunk = item.map_err(|e| AppError::bad_request(format_args!("body read: {e}")))?;
             if chunk.is_empty() {
                 continue;
+            }
+            if let Err(err) = self
+                .refresh_lease_if_due(&upload.id, patch_lease, &mut last_refresh)
+                .await
+            {
+                cleanup_spool(&mut spool).await;
+                return Err(err);
             }
             received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
             if received > remaining {
@@ -206,7 +233,10 @@ impl App {
             } else if mem.len().saturating_add(chunk.len()) <= BLOB_PART_BYTES {
                 mem.extend_from_slice(&chunk);
             } else {
-                spool = Some(self.open_verify_spool(&upload.id, &mut mem, &chunk).await?);
+                spool = Some(
+                    self.open_verify_spool(&upload.id, patch_lease, &mut mem, &chunk)
+                        .await?,
+                );
             }
         }
         let actual = Sha256Digest::from(<[u8; 32]>::from(hasher.finalize()));
@@ -231,10 +261,11 @@ impl App {
     async fn open_verify_spool(
         &self,
         upload_id: &str,
+        patch_lease: &str,
         mem: &mut Vec<u8>,
         chunk: &[u8],
     ) -> Result<(std::path::PathBuf, File), AppError> {
-        let path = self.tus_verify_path(upload_id);
+        let path = self.tus_verify_path(upload_id, patch_lease);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)
                 .await
@@ -256,10 +287,11 @@ impl App {
     async fn apply_verified_body(
         &self,
         upload: &Upload,
+        patch_lease: String,
         verified: VerifiedBody,
         lease: &mut PatchLeaseGuard,
     ) -> Result<TusPatchOutcome, AppError> {
-        let mut state = TusStreamState::open(self, upload).await?;
+        let mut state = TusStreamState::open(self, upload, patch_lease).await?;
         let feed = match &verified {
             VerifiedBody::InMemory(bytes) => state.write(bytes).await,
             VerifiedBody::SpooledFile { path } => feed_file_into_state(&mut state, path).await,
@@ -274,6 +306,7 @@ impl App {
     async fn apply_unverified_stream<S, E>(
         &self,
         upload: &Upload,
+        patch_lease: String,
         remaining: u64,
         mut stream: S,
         lease: &mut PatchLeaseGuard,
@@ -282,8 +315,9 @@ impl App {
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
     {
-        let mut state = TusStreamState::open(self, upload).await?;
+        let mut state = TusStreamState::open(self, upload, patch_lease.clone()).await?;
         let mut received = 0_u64;
+        let mut last_refresh = Instant::now();
         while let Some(item) = tokio::time::timeout(super::PART_IDLE_TIMEOUT, stream.next())
             .await
             .map_err(|_| AppError::bad_request("upload timed out waiting for data"))?
@@ -292,6 +326,8 @@ impl App {
             if chunk.is_empty() {
                 continue;
             }
+            self.refresh_lease_if_due(&upload.id, &patch_lease, &mut last_refresh)
+                .await?;
             received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
             if received > remaining {
                 return Err(patch_overflow_error(upload));
@@ -339,7 +375,9 @@ async fn feed_file_into_state(state: &mut TusStreamState<'_>, path: &Path) -> Re
 pub(super) struct TusStreamState<'a> {
     pub(super) app: &'a App,
     pub(super) upload: &'a Upload,
-    pub(super) hasher: Sha256,
+    pub(super) lease: String,
+    /// Incremental SHA-256 at the last flushed 10 MiB part boundary (or full offset for imports).
+    pub(super) part_hasher: Sha256,
     pub(super) new_offset: i64,
     pub(super) buffer: Vec<u8>,
     pub(super) multipart_id: String,
@@ -351,8 +389,8 @@ pub(super) struct TusStreamState<'a> {
 }
 
 impl<'a> TusStreamState<'a> {
-    async fn open(app: &'a App, upload: &'a Upload) -> Result<Self, AppError> {
-        let hasher = match &upload.sha256_state {
+    async fn open(app: &'a App, upload: &'a Upload, lease: String) -> Result<Self, AppError> {
+        let part_hasher = match &upload.sha256_state {
             Some(bytes) => deserialize_sha256(bytes)?,
             None => Sha256::new(),
         };
@@ -363,7 +401,11 @@ impl<'a> TusStreamState<'a> {
             let offset = u64::try_from(upload.offset.max(0)).unwrap_or(0);
             import_file = Some(open_seekable_file(&app.tus_import_path(&upload.id), offset).await?);
         } else if upload.staged_tail_bytes > 0 {
-            buffer = fs::read(&app.tus_tail_path(&upload.id))
+            let tail_lease = upload
+                .tail_lease
+                .as_deref()
+                .ok_or_else(|| AppError::internal("TUS residual tail missing tail_lease"))?;
+            buffer = fs::read(&app.tus_tail_path(&upload.id, tail_lease))
                 .await
                 .map_err(|e| AppError::internal(format_args!("read TUS residual tail: {e}")))?;
             let expected = usize::try_from(upload.staged_tail_bytes).unwrap_or(0);
@@ -372,6 +414,12 @@ impl<'a> TusStreamState<'a> {
                     "TUS residual tail length mismatch ({} != {expected})",
                     buffer.len()
                 )));
+            }
+            if let Some(expected_sha) = upload.tail_sha256 {
+                let actual = Sha256Digest::from(<[u8; 32]>::from(Sha256::digest(&buffer)));
+                if actual != expected_sha {
+                    return Err(AppError::internal("TUS residual tail digest mismatch"));
+                }
             }
         }
         let part_i64 = i64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
@@ -392,7 +440,8 @@ impl<'a> TusStreamState<'a> {
         Ok(Self {
             app,
             upload,
-            hasher,
+            lease,
+            part_hasher,
             new_offset: upload.offset,
             buffer,
             multipart_id: upload.multipart_id.clone(),
@@ -405,7 +454,7 @@ impl<'a> TusStreamState<'a> {
 
     async fn write(&mut self, mut chunk: &[u8]) -> Result<(), AppError> {
         if let Some(file) = &mut self.import_file {
-            self.hasher.update(chunk);
+            self.part_hasher.update(chunk);
             file.write_all(chunk)
                 .await
                 .map_err(|e| AppError::internal(format_args!("tus import write: {e}")))?;
@@ -418,9 +467,7 @@ impl<'a> TusStreamState<'a> {
         let is_multipart_eligible = self.upload.size > part_i64;
         while !chunk.is_empty() {
             let take = (BLOB_PART_BYTES - self.buffer.len()).min(chunk.len());
-            let slice = &chunk[..take];
-            self.hasher.update(slice);
-            self.buffer.extend_from_slice(slice);
+            self.buffer.extend_from_slice(&chunk[..take]);
             self.new_offset = self
                 .new_offset
                 .saturating_add(i64::try_from(take).unwrap_or(i64::MAX));
@@ -428,40 +475,6 @@ impl<'a> TusStreamState<'a> {
             if self.buffer.len() == BLOB_PART_BYTES && is_multipart_eligible {
                 self.flush_full_10mib_part().await?;
             }
-        }
-        Ok(())
-    }
-
-    async fn flush_full_10mib_part(&mut self) -> Result<(), AppError> {
-        debug_assert_eq!(
-            self.buffer.len(),
-            BLOB_PART_BYTES,
-            "non-trailing TUS R2 part must be exactly BLOB_PART_BYTES"
-        );
-        if let Some(s3) = self.app.files().multipart() {
-            if self.multipart_id.is_empty() {
-                let id = s3.create_multipart(&self.upload.path).await?;
-                self.app.upload_concurrency().register_sink_multipart(&id);
-                self.multipart_id = id;
-                self.created_uncommitted_multipart = true;
-            }
-            let _permit = self.app.upload_concurrency().acquire_s3_part().await?;
-            let index = self.part_etags.len();
-            let payload = Bytes::from(std::mem::take(&mut self.buffer));
-            let size = u64::try_from(payload.len()).unwrap_or(u64::MAX);
-            let etag = s3
-                .put_part(&self.upload.path, &self.multipart_id, index, vec![payload])
-                .await?;
-            self.part_etags.push(UploadPartEtag {
-                part_number: index + 1,
-                etag,
-                size,
-            });
-        } else if let Some(file) = &mut self.local_file {
-            file.write_all(&self.buffer)
-                .await
-                .map_err(|e| AppError::internal(format_args!("tus local write: {e}")))?;
-            self.buffer.clear();
         }
         Ok(())
     }

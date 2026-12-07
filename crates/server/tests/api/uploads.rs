@@ -348,11 +348,24 @@ async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
     let file_id = r2.header("fvoci-file-id");
     assert_eq!(decode_file_name(&r2), "big.bin");
 
-    // Completed session is gone and no residual temp/tail files remain.
+    // Completed session keeps its file id for HEAD recovery during the grace window,
+    // rejects further PATCHes, leaves no residual temp/tail files, and is reaped after grace.
+    let after_done = tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id).await;
+    after_done.check_ok();
+    assert_eq!(after_done.header("upload-offset"), data.len().to_string());
+    assert_eq!(after_done.header("fvoci-file-id"), file_id);
+    assert_eq!(decode_file_name(&after_done), "big.bin");
     assert_eq!(
-        tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id)
-            .await
-            .status,
+        tus_patch(
+            &ts.client,
+            TEST_WORKSPACE_ID,
+            &upload_id,
+            data.len(),
+            b"",
+            None
+        )
+        .await
+        .status,
         StatusCode::NOT_FOUND
     );
     assert_eq!(
@@ -362,6 +375,16 @@ async fn tus_multi_slice_upload_round_trips_and_cleans_up_temp_files() {
     assert_eq!(
         dir_files(&ts.app.config().tmp_dir().join("tus-local")),
         Vec::<String>::new()
+    );
+    ts.app
+        .clean_up_uploads(now_millis() + fvoci_server::app::CLOSED_UPLOAD_GRACE_MILLIS + 1_000)
+        .await
+        .expect("reap grace row");
+    assert_eq!(
+        tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
     );
 
     let downloaded = ts
@@ -825,5 +848,229 @@ async fn with_s3_tus_multipart_round_trip_and_termination() {
     tus_terminate(&ts.client, TEST_WORKSPACE_ID, &uid)
         .await
         .check_no_content();
+    ts.teardown().await;
+}
+
+/// Spawns a streaming `PATCH` whose body chunks are fed through the returned channel.
+fn spawn_tus_patch(
+    client: &Client,
+    upload_id: &str,
+    offset: usize,
+) -> (
+    tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::io::Error>>,
+    tokio::task::JoinHandle<ApiResponse>,
+) {
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, std::io::Error>>(4);
+    let body = reqwest::Body::wrap_stream(futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv().await.map(|item| (item, rx))
+    }));
+    let req = client
+        .request(Method::PATCH, &format!("{TEST_WS}/uploads/{upload_id}"))
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Offset", offset.to_string())
+        .header("Content-Type", "application/offset+octet-stream")
+        .body(body);
+    (tx, tokio::spawn(async move { Client::send(req).await }))
+}
+
+/// Runs a stale-lease race where A sends `bytes_a`, its lease ages, B takes over with
+/// `bytes_b`, and A finishes first (getting fenced with 409) before B commits (204).
+async fn run_stale_lease_race(ts: &TestServer, uid: &str, bytes_a: &[u8], bytes_b: &[u8]) {
+    let (tx_a, task_a) = spawn_tus_patch(&ts.client, uid, 0);
+    tx_a.send(Ok(bytes::Bytes::copy_from_slice(bytes_a)))
+        .await
+        .expect("send A");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    ts.execute_as_owner(&format!(
+        "UPDATE uploads SET patching_since = patching_since - interval '10 minutes' \
+         WHERE id = '{uid}' AND patching"
+    ))
+    .await;
+    let (tx_b, task_b) = spawn_tus_patch(&ts.client, uid, 0);
+    tx_b.send(Ok(bytes::Bytes::copy_from_slice(bytes_b)))
+        .await
+        .expect("send B");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    drop(tx_a);
+    let a = task_a.await.expect("A joins");
+    drop(tx_b);
+    let b = task_b.await.expect("B joins");
+    assert_eq!(
+        a.status,
+        StatusCode::CONFLICT,
+        "stale lease A must be fenced"
+    );
+    b.check_no_content();
+}
+
+/// P1-1: a stale-lease loser cannot clobber the winner's tail or poison same-org dedup.
+#[tokio::test]
+async fn stale_lease_loser_cannot_clobber_tail_or_poison_dedup() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let n = 64 * 1024;
+    let victim: Vec<u8> = (0..n)
+        .map(|i| u8::try_from(i % 251).expect("byte"))
+        .collect();
+    let mut evil = victim.clone();
+    evil[..n - 1].fill(b'E');
+    let created = tus_create_file(&ts.client, TEST_WORKSPACE_ID, &board.id, "a.bin", n).await;
+    created.check_created();
+    let uid = created.header("fvoci-upload-id");
+    run_stale_lease_race(&ts, &uid, &victim[..n - 1], &evil[..n - 1]).await;
+    let last = tus_patch(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        &uid,
+        n - 1,
+        &victim[n - 1..],
+        None,
+    )
+    .await;
+    last.check_no_content();
+    let fid = last.header("fvoci-file-id");
+    let got = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/files/{fid}", board.id))
+        .await;
+    got.check_ok();
+    assert_eq!(got.body, evil, "winning lease B bytes are stored");
+    let other = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let up = crate::files::upload(&ts.client, &other.id, "victim.bin", &victim).await;
+    up.check_created();
+    let vid = crate::files::uploaded_id(&up);
+    let served = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/files/{vid}", other.id))
+        .await;
+    served.check_ok();
+    assert_eq!(
+        served.body, victim,
+        "genuine same-org upload must not dedup onto evil bytes"
+    );
+    ts.teardown().await;
+}
+
+/// P1-1: a fenced stale-lease loser of another length leaves the upload resumable.
+#[tokio::test]
+async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let data: Vec<u8> = (0..4096)
+        .map(|i| u8::try_from(i % 241).expect("byte"))
+        .collect();
+    let created = tus_create_file(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        "w.bin",
+        data.len(),
+    )
+    .await;
+    created.check_created();
+    let uid = created.header("fvoci-upload-id");
+    run_stale_lease_race(&ts, &uid, &data[..1000], &data[..500]).await;
+    let head = tus_head(&ts.client, TEST_WORKSPACE_ID, &uid).await;
+    head.check_ok();
+    assert_eq!(head.header("upload-offset"), "500");
+    let next = tus_patch(&ts.client, TEST_WORKSPACE_ID, &uid, 500, &data[500..], None).await;
+    next.check_no_content();
+    let fid = next.header("fvoci-file-id");
+    let got = ts
+        .client
+        .get(&format!("{TEST_WS}/containers/{}/files/{fid}", board.id))
+        .await;
+    got.check_ok();
+    assert_eq!(got.body, data, "resumed upload produces intact file");
+    ts.teardown().await;
+}
+
+/// P2-1: orphan-multipart sweep skips in-flight `BufWriter` writes and young (< 24 h) orphans.
+#[tokio::test]
+async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
+    use tokio::io::AsyncWriteExt as _;
+    let s3 = crate::fake_s3::FakeS3::start().await;
+    let ts = Setup::native()
+        .s3(s3.config())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let now = now_millis();
+    s3.plant_multipart_at("blobs/young-unowned", "young-mp", now - 60 * 60 * 1000);
+    let path = fvoci_model::BlobKey::for_id(&fvoci_model::new_id());
+    let (mut writer, mut reader) = tokio::io::duplex(1024 * 1024);
+    let (app, wp) = (ts.app.clone(), path.clone());
+    let task = tokio::spawn(async move { app.files().write(&wp, &mut reader).await });
+    let chunk = vec![7_u8; 1024 * 1024];
+    for _ in 0..15 {
+        writer.write_all(&chunk).await.expect("feed");
+    }
+    for _ in 0..100 {
+        if s3.open_multipart_count() >= 2 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(
+        ts.app
+            .clean_up_uploads(now)
+            .await
+            .expect("sweep")
+            .orphan_multiparts_aborted,
+        0
+    );
+    let future = ts
+        .app
+        .clean_up_uploads(now + 48 * 60 * 60 * 1000)
+        .await
+        .expect("future sweep");
+    assert_eq!(
+        future.orphan_multiparts_aborted, 1,
+        "only aged orphan aborted; active BufWriter kept"
+    );
+    for _ in 0..10 {
+        writer.write_all(&chunk).await.expect("feed rest");
+    }
+    drop(writer);
+    assert_eq!(
+        task.await.expect("join").expect("write ok"),
+        25 * 1024 * 1024
+    );
+    ts.teardown().await;
+}
+
+/// P2-2: concurrent `tusCreate` requests serialize and strictly enforce `MAX_OPEN_UPLOADS = 8`.
+#[tokio::test]
+async fn concurrent_tus_creates_enforce_open_upload_cap() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
+        .await;
+    let answers = futures_util::future::join_all((0..24).map(|i| {
+        let (client, bid, name) = (&ts.client, board.id.clone(), format!("c{i}.bin"));
+        async move { tus_create_file(client, TEST_WORKSPACE_ID, &bid, &name, 1024).await }
+    }))
+    .await;
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|a| a.status == StatusCode::CREATED)
+            .count(),
+        8
+    );
+    assert_eq!(
+        answers
+            .iter()
+            .filter(|a| a.status == StatusCode::TOO_MANY_REQUESTS)
+            .count(),
+        16
+    );
     ts.teardown().await;
 }

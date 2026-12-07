@@ -31,7 +31,6 @@ async fn seed_pending_upload(ts: &TestServer, board_id: &str, path: &str) {
         container_id: board_id.to_owned(),
         name: "uploading.txt".to_owned(),
         size: 5,
-        part_size: 5,
         created_at: now,
         expires_at: now + 60_000,
         path: path.to_owned(),

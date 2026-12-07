@@ -310,7 +310,7 @@ async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
             cap,
             Some(fvoci_store::CommitBlobFile {
                 file: &missing_file,
-                delete_upload_id: None,
+                complete_upload: None,
             }),
         )
         .await

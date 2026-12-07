@@ -244,7 +244,6 @@ async fn misbound_upload(ts: &TestServer, path: &str) -> Upload {
         container_id: board.id,
         name: "misbound.txt".to_owned(),
         size: 8,
-        part_size: 8,
         created_at: now_millis(),
         expires_at: now_millis() + 60_000,
         multipart_id: "left-over-multipart".to_owned(),

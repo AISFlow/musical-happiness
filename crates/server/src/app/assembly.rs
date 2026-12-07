@@ -98,6 +98,7 @@ impl App {
                 metrics,
                 background: TaskTracker::new(),
                 default_category: tokio::sync::Mutex::new(()),
+                opening_upload: tokio::sync::Mutex::new(()),
                 telling: tokio::sync::Mutex::new(()),
                 telling_reactions: reactions::TellingTurns::default(),
                 upload_concurrency,

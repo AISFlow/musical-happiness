@@ -16,10 +16,9 @@ use utoipa_axum::routes;
 
 use self::headers::{
     HDR_FVOCI_UPLOAD_ID, HDR_TUS_CHECKSUM_ALGO, HDR_TUS_EXTENSION, HDR_TUS_MAX_SIZE,
-    HDR_TUS_RESUMABLE, HDR_TUS_VERSION, HDR_UPLOAD_EXPIRES, HDR_UPLOAD_LENGTH, HDR_UPLOAD_OFFSET,
-    check_tus_version, header_value, http_date_header, is_offset_octet_stream,
-    optional_content_length, parse_optional_checksum, parse_upload_length, parse_upload_metadata,
-    parse_upload_offset, tus_base_headers,
+    HDR_TUS_RESUMABLE, HDR_TUS_VERSION, HDR_UPLOAD_LENGTH, check_tus_version, header_value,
+    is_offset_octet_stream, optional_content_length, parse_optional_checksum, parse_upload_length,
+    parse_upload_metadata, parse_upload_offset, tus_base_headers,
 };
 use super::contract::bodies::Binary;
 use super::contract::params::{
@@ -30,7 +29,9 @@ use super::contract::tag;
 use super::limits::discard;
 use super::workspace::{InContainer, InWorkspace};
 use super::{ApiResult, Delegated, PREFIX, Write, require_container_permission};
-use crate::app::{App, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest};
+use crate::app::{
+    App, CompletedTusFile, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest,
+};
 use crate::auth::api_token;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
@@ -146,10 +147,17 @@ async fn handle_tus_create(
             }
             Err(error) => {
                 discard(stream, 0).await;
-                let _ = ws
+                if let Err(term_err) = ws
                     .app
                     .terminate_tus_upload(&upload.id, &ws.caller.user_id)
-                    .await;
+                    .await
+                {
+                    tracing::warn!(
+                        %term_err,
+                        upload_id = upload.id,
+                        "failed to terminate TUS upload after inline creation-with-upload error"
+                    );
+                }
                 return Err(error);
             }
         }
@@ -182,12 +190,13 @@ async fn handle_tus_head(
         return Ok(resp);
     }
     let upload = upload_of(&ws, &upload_id).await?;
-    let mut resp_headers = HeaderMap::new();
+    let completed = (!upload.completed_file_id.is_empty()).then(|| CompletedTusFile {
+        file_id: upload.completed_file_id.clone(),
+        name: upload.name.clone(),
+    });
+    let mut resp_headers = tus_base_headers(upload.offset, upload.expires_at, completed.as_ref())?;
     resp_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    resp_headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
-    resp_headers.insert(HDR_UPLOAD_OFFSET, HeaderValue::from(upload.offset));
     resp_headers.insert(HDR_UPLOAD_LENGTH, HeaderValue::from(upload.size));
-    resp_headers.insert(HDR_UPLOAD_EXPIRES, http_date_header(upload.expires_at)?);
     Ok((StatusCode::OK, resp_headers).into_response())
 }
 
@@ -232,6 +241,7 @@ async fn handle_tus_patch(
         let declared_len = optional_content_length(&headers);
         let upload = upload_of(&ws, &upload_id).await?;
         if upload.purpose == UploadPurpose::File
+            && upload.closed_at.is_none()
             && let Err(refusal) = require_container_permission(
                 &ws.app,
                 &ws.caller.user_id,
@@ -241,11 +251,17 @@ async fn handle_tus_patch(
             )
             .await
         {
-            if refusal.is_client_error() {
-                let _ = ws
+            if refusal.is_client_error()
+                && let Err(term_err) = ws
                     .app
                     .terminate_tus_upload(&upload.id, &ws.caller.user_id)
-                    .await;
+                    .await
+            {
+                tracing::warn!(
+                    %term_err,
+                    upload_id = upload.id,
+                    "failed to terminate TUS upload after permission refusal"
+                );
             }
             return Err(refusal);
         }
