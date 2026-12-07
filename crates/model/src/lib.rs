@@ -30,6 +30,7 @@ mod client_config;
 mod collection_source;
 mod comment_version;
 mod compliance;
+pub mod computed;
 mod container;
 mod container_copy;
 mod container_teams;
@@ -49,6 +50,7 @@ mod file_lease;
 mod file_version;
 mod filename;
 mod files;
+pub mod formula;
 pub mod fsrs;
 mod geo;
 mod graph;
@@ -79,6 +81,7 @@ mod reaction;
 mod recurrence;
 mod refusal;
 mod relation;
+pub mod scheduling;
 mod search;
 mod serde_util;
 mod settings;
@@ -196,7 +199,7 @@ pub use card_property::{
     ParsePropertyTypeError, PersonProperties, PropertyColor, PropertyOption, PropertyType,
     assigned_users, clear_values_of_another_kind, validate_block_properties,
     validate_card_property_definitions, validate_card_property_kinds,
-    validate_card_property_values,
+    validate_card_property_shapes, validate_card_property_values,
 };
 pub use card_revert::{CardRevertBatch, CardRevertItem, RevertedCards, TakeBackNext};
 pub use category::{

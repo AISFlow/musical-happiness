@@ -719,6 +719,12 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/boards/{boardId}/views", "getBoardViews"),
     ("GET", "/boards/{boardId}/snapshot", "getBoardSnapshot"),
+    ("GET", "/boards/{boardId}/computed", "getBoardComputed"),
+    (
+        "POST",
+        "/boards/{boardId}/formula-preview",
+        "previewBoardFormula",
+    ),
     ("GET", "/boards/{boardId}/forms", "listBoardForms"),
     ("POST", "/boards/{boardId}/forms", "createBoardForm"),
     (

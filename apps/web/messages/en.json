@@ -854,6 +854,8 @@
   "page_version_restore_description": "The page's body becomes the version of {when} for everyone. The body it has now is kept as a version, so you can go back to it.",
   "wiki_page_more": "More for the page {title}",
   "property_type_relation": "Card relation",
+  "property_type_formula": "Formula",
+  "property_type_rollup": "Rollup",
   "property_relation_search": "Search cards",
   "property_relation_open": "Open {title}",
   "property_relation_referrers": "Cards that point to this card",

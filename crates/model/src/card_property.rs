@@ -6,6 +6,8 @@
 //! list of relation links, or `null`. Anything else is refused before it is stored, so that
 //! one member cannot break the board for the others.
 
+mod property_type;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
@@ -13,11 +15,16 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+pub use property_type::{ParsePropertyTypeError, PropertyType};
+
 use crate::JsonMap;
 use crate::block::{BlockFields, CARD_VALUES_FIELD};
+use crate::computed::{ComputedPlan, RollupSettings};
 use crate::date_value::{DateValueError, check_date_value};
+use crate::formula::FormulaError;
 use crate::refusal::{RefusalReason, Refusals};
 use crate::relation::{RelationLinkError, parse_relation_link};
+use crate::scheduling::deadline::DeadlineTzMode;
 
 /// The `type` of a property definition whose values are date values.
 pub const DATE_PROPERTY_TYPE: &str = "date";
@@ -111,154 +118,6 @@ impl FromStr for PropertyColor {
     }
 }
 
-/// The kind of values cards hold for a [`CardPropertyDefinition`].
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, utoipa::ToSchema,
-)]
-#[serde(rename_all = "camelCase")]
-pub enum PropertyType {
-    /// Free-form plain text.
-    #[default]
-    Text,
-    /// Numeric value stored as text.
-    Number,
-    /// Single choice from [`CardPropertyDefinition::options`].
-    Select,
-    /// Zero or more choices from [`CardPropertyDefinition::options`].
-    MultiSelect,
-    /// Calendar date, date range, or millisecond timestamp.
-    Date,
-    /// Single assigned workspace user ID.
-    Person,
-    /// Multiple assigned workspace user IDs.
-    MultiPerson,
-    /// Uploaded file attachment reference.
-    File,
-    /// Boolean flag stored as `"true"` or empty.
-    Checkbox,
-    /// Web address.
-    Url,
-    /// Email address.
-    Email,
-    /// Telephone number.
-    Phone,
-    /// Automatic card creation timestamp (`createdAt`).
-    CreatedTime,
-    /// Automatic card creator (`createdBy`).
-    CreatedBy,
-    /// Automatic card modification timestamp (`updatedAt`).
-    UpdatedTime,
-    /// Automatic card last modifier (`modifiedBy`).
-    UpdatedBy,
-    /// Dependency links to other cards on the same board.
-    Relation,
-}
-
-impl PropertyType {
-    /// Every property kind in canonical order.
-    pub const ALL: [Self; 17] = [
-        Self::Text,
-        Self::Number,
-        Self::Select,
-        Self::MultiSelect,
-        Self::Date,
-        Self::Person,
-        Self::MultiPerson,
-        Self::File,
-        Self::Checkbox,
-        Self::Url,
-        Self::Email,
-        Self::Phone,
-        Self::CreatedTime,
-        Self::CreatedBy,
-        Self::UpdatedTime,
-        Self::UpdatedBy,
-        Self::Relation,
-    ];
-
-    /// The wire words in the order of [`Self::ALL`].
-    pub const WORDS: &[&str] = &[
-        "text",
-        "number",
-        "select",
-        "multiSelect",
-        "date",
-        "person",
-        "multiPerson",
-        "file",
-        "checkbox",
-        "url",
-        "email",
-        "phone",
-        "createdTime",
-        "createdBy",
-        "updatedTime",
-        "updatedBy",
-        "relation",
-    ];
-
-    /// Returns the wire and database form.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Text => "text",
-            Self::Number => "number",
-            Self::Select => "select",
-            Self::MultiSelect => "multiSelect",
-            Self::Date => "date",
-            Self::Person => "person",
-            Self::MultiPerson => "multiPerson",
-            Self::File => "file",
-            Self::Checkbox => "checkbox",
-            Self::Url => "url",
-            Self::Email => "email",
-            Self::Phone => "phone",
-            Self::CreatedTime => "createdTime",
-            Self::CreatedBy => "createdBy",
-            Self::UpdatedTime => "updatedTime",
-            Self::UpdatedBy => "updatedBy",
-            Self::Relation => "relation",
-        }
-    }
-
-    /// Whether values or filters on this property name workspace users.
-    #[must_use]
-    pub const fn names_people(self) -> bool {
-        matches!(
-            self,
-            Self::Person | Self::MultiPerson | Self::CreatedBy | Self::UpdatedBy
-        )
-    }
-
-    /// Whether values on this property record whom a card is assigned to.
-    #[must_use]
-    pub const fn is_assigned_person(self) -> bool {
-        matches!(self, Self::Person | Self::MultiPerson)
-    }
-}
-
-impl std::fmt::Display for PropertyType {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Error returned when a string names no [`PropertyType`].
-#[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("the text names no property type")]
-pub struct ParsePropertyTypeError;
-
-impl FromStr for PropertyType {
-    type Err = ParsePropertyTypeError;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.as_str() == text)
-            .ok_or(ParsePropertyTypeError)
-    }
-}
-
 /// A selectable option of a `select` or `multiSelect` [`CardPropertyDefinition`].
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -306,6 +165,19 @@ pub struct CardPropertyDefinition {
     /// Selectable options when `type` is `select` or `multiSelect`. Left out, empty.
     #[serde(default)]
     pub options: Vec<PropertyOption>,
+    /// The expression of a `formula` property (`prop("Budget") - prop("Spent")`), which
+    /// the server computes for every card; only on a `formula` property.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub formula: Option<String>,
+    /// What a `rollup` property gathers; only on a `rollup` property.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rollup: Option<RollupSettings>,
+    /// Where the whole days of a `date` property end as deadlines: `local` (the reader's,
+    /// left out), `utc`, or `aoe` (Anywhere on Earth, UTC−12). Only on a `date` property.
+    #[serde(default, skip_serializing_if = "DeadlineTzMode::is_local")]
+    pub deadline_tz_mode: DeadlineTzMode,
 }
 
 impl CardPropertyDefinition {
@@ -320,7 +192,7 @@ impl CardPropertyDefinition {
             id: id.into(),
             name: name.into(),
             property_type,
-            options: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -330,6 +202,32 @@ impl CardPropertyDefinition {
         self.id.contains('\0')
             || self.name.contains('\0')
             || self.options.iter().any(PropertyOption::holds_nul)
+            || self
+                .formula
+                .as_ref()
+                .is_some_and(|text| text.contains('\0'))
+            || self.rollup.as_ref().is_some_and(|rollup| {
+                rollup
+                    .property_id
+                    .as_ref()
+                    .is_some_and(|id| id.contains('\0'))
+            })
+    }
+
+    /// The member of the definition its kind has none of, if it has one: a formula of
+    /// any but a `formula` property, a rollup of any but a `rollup` one, and a deadline
+    /// time zone of any but a `date` one.
+    fn member_of_another_kind(&self) -> Option<&'static str> {
+        let kind = self.property_type;
+        if self.formula.is_some() && kind != PropertyType::Formula {
+            Some("formula")
+        } else if self.rollup.is_some() && kind != PropertyType::Rollup {
+            Some("rollup")
+        } else if !self.deadline_tz_mode.is_local() && kind != PropertyType::Date {
+            Some("deadlineTzMode")
+        } else {
+            None
+        }
     }
 }
 
@@ -411,6 +309,46 @@ pub enum CardPropertyError {
         id: String,
         /// The option identifier that is there twice.
         option_id: String,
+    },
+    /// A definition has a member its kind has none of (`formula`, `rollup`,
+    /// `deadlineTzMode`).
+    #[error("card property {id:?} is a {kind}, which has no {member}")]
+    MemberOfAnotherKind {
+        /// The identifier of the property.
+        id: String,
+        /// Its kind.
+        kind: PropertyType,
+        /// The member it has no business with.
+        member: &'static str,
+    },
+    /// The formula of a property is refused: it cannot be read, names what is not
+    /// there, reads what a formula does not, or mixes types.
+    #[error("the formula of card property {id:?} is refused: {error}")]
+    InvalidFormula {
+        /// The identifier of the property.
+        id: String,
+        /// What is wrong, and where.
+        error: FormulaError,
+    },
+    /// The rollup of a property gathers what it cannot.
+    #[error("the rollup of card property {id:?} is refused: {reason}")]
+    InvalidRollup {
+        /// The identifier of the property.
+        id: String,
+        /// What is wrong.
+        reason: &'static str,
+    },
+    /// Computed properties read each other's values in a circle.
+    #[error("card properties {ids:?} read each other's values in a circle")]
+    ComputedCycle {
+        /// The properties of the circle, the first again at its end.
+        ids: Vec<String>,
+    },
+    /// A card is given a value of a property the server computes.
+    #[error("card property {id:?} is computed by the server: its value is not written")]
+    ComputedValue {
+        /// The identifier of the property.
+        id: String,
     },
     /// The value of a typed property (`number`, `email`, `url`, `checkbox`, `select`,
     /// `multiSelect`, `person`, `multiPerson`) does not match that property's rules.
@@ -537,6 +475,11 @@ fn check_typed_property_value(
     if value.is_null() {
         return Ok(());
     }
+    if definition.property_type.is_computed() {
+        return Err(CardPropertyError::ComputedValue {
+            id: definition.id.clone(),
+        });
+    }
     let bad = |expected: &'static str| {
         Err(CardPropertyError::InvalidTypedValue {
             id: definition.id.clone(),
@@ -598,7 +541,9 @@ fn check_typed_property_value(
         | PropertyType::CreatedTime
         | PropertyType::CreatedBy
         | PropertyType::UpdatedTime
-        | PropertyType::UpdatedBy => Ok(()),
+        | PropertyType::UpdatedBy
+        | PropertyType::Formula
+        | PropertyType::Rollup => Ok(()),
     }
 }
 
@@ -668,8 +613,10 @@ pub fn clear_values_of_another_kind(
     for (id, value) in values.iter_mut() {
         let definition = definitions.iter().find(|def| def.id == *id);
         let is_date = definition.is_some_and(|def| def.property_type == PropertyType::Date);
+        let is_computed = definition.is_some_and(|def| def.property_type.is_computed());
         // A value of another kind; a malformed one is left to be refused.
-        let mut other_kind = match value {
+        let mut other_kind = is_computed && !value.is_null();
+        other_kind |= match value {
             Value::Object(_) => !is_date,
             Value::String(_) => is_date,
             Value::Array(_) => {
@@ -726,16 +673,32 @@ pub fn validate_block_properties(fields: &JsonMap) -> Result<(), CardPropertyErr
     }
 }
 
-/// Checks the card property definitions of a board: each has a non-empty `id` that no
-/// earlier definition of the board has, and each option within a definition has a
-/// non-empty `id` unique within that definition.
+/// Checks the card property definitions of a board: each is well-formed
+/// ([`validate_card_property_shapes`]), and its formulas and rollups read what is there
+/// without a circle ([`ComputedPlan::of`]).
+///
+/// # Errors
+///
+/// Returns the error of [`validate_card_property_shapes`] or of [`ComputedPlan::of`].
+pub fn validate_card_property_definitions(
+    definitions: &[CardPropertyDefinition],
+) -> Result<(), CardPropertyError> {
+    validate_card_property_shapes(definitions)?;
+    ComputedPlan::of(definitions).map(drop)
+}
+
+/// Checks each card property definition of a list on its own: each has a non-empty `id`
+/// that no earlier one of the list has, each option within a definition a non-empty `id`
+/// unique within it, and no definition a member its kind has none of. What a formula or a
+/// rollup reads is the whole board's to say ([`validate_card_property_definitions`]).
 ///
 /// # Errors
 ///
 /// Returns [`CardPropertyError::MissingId`], [`CardPropertyError::DuplicateId`],
-/// [`CardPropertyError::MissingOptionId`], or [`CardPropertyError::DuplicateOptionId`]
-/// for the first offending definition or option.
-pub fn validate_card_property_definitions(
+/// [`CardPropertyError::MissingOptionId`], [`CardPropertyError::DuplicateOptionId`] or
+/// [`CardPropertyError::MemberOfAnotherKind`] for the first offending definition or
+/// option.
+pub fn validate_card_property_shapes(
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), CardPropertyError> {
     let mut seen = std::collections::HashSet::with_capacity(definitions.len());
@@ -748,6 +711,13 @@ pub fn validate_card_property_definitions(
         if !seen.insert(definition.id.as_str()) {
             return Err(CardPropertyError::DuplicateId {
                 id: definition.id.clone(),
+            });
+        }
+        if let Some(member) = definition.member_of_another_kind() {
+            return Err(CardPropertyError::MemberOfAnotherKind {
+                id: definition.id.clone(),
+                kind: definition.property_type,
+                member,
             });
         }
         let mut seen_options = std::collections::HashSet::with_capacity(definition.options.len());

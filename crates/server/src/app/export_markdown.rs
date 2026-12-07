@@ -30,7 +30,7 @@ use fvoci_model::{
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
 
-use self::board_csv::{CellNames, board_csv, related_cards};
+use self::board_csv::{CellNames, board_csv, computed_cell, related_cards};
 use self::layout::{FILES_FOLDER, Placed, layout};
 use self::names::{Folder, file_name_of, front_matter, name_of};
 use super::App;
@@ -216,11 +216,37 @@ impl App {
                 .map(|record| (record.stored_name.clone(), record.name.nfc().collect()))
                 .collect(),
             cards: places.titles.clone(),
+            computed: self.computed_cells(reader, &container.id).await?,
         };
         for (id, (_, title)) in &places.blocks {
             names.cards.insert(id.clone(), title.clone());
         }
         board_csv(&container.card_properties, &cards, &names)
+    }
+}
+
+impl App {
+    /// The cells of the computed values of the board's cards, as `getBoardComputed`
+    /// answers them to `reader` (with no device: in the time zone of their settings).
+    async fn computed_cells(
+        &self,
+        reader: MarkdownReader<'_>,
+        board_id: &str,
+    ) -> Result<HashMap<String, HashMap<String, String>>, AppError> {
+        let computed = self
+            .board_computed(reader.user_id, board_id, &super::Device::default())
+            .await?;
+        Ok(computed
+            .cards
+            .into_iter()
+            .map(|(card, values)| {
+                let cells = values
+                    .iter()
+                    .map(|(property, value)| (property.clone(), computed_cell(value)))
+                    .collect();
+                (card, cells)
+            })
+            .collect())
     }
 }
 

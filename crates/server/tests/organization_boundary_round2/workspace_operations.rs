@@ -2,6 +2,8 @@
 
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/boards.rs"]
+mod boards;
 #[path = "workspace_operations/files.rs"]
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
@@ -328,10 +330,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     actions::exercise(&mut first).await;
     search_content(&mut first, &index).await;
     ask_the_assistant(&mut first).await;
-    keep_a_diary(&mut first).await;
-    keep_webhooks(&mut first).await;
-    trips::exercise(&mut first).await;
-    fsrs::exercise(&mut first).await;
+    exercise_spaces_and_boards(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
@@ -341,10 +340,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     // first's is forbidden to the second, as everywhere here.
     search_content(&mut second, &index).await;
     ask_the_assistant(&mut second).await;
-    keep_a_diary(&mut second).await;
-    keep_webhooks(&mut second).await;
-    trips::exercise(&mut second).await;
-    fsrs::exercise(&mut second).await;
+    exercise_spaces_and_boards(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
@@ -403,6 +399,15 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     server.teardown().await;
     smtp.stop().await;
     anthropic.stop();
+}
+
+/// The founder's diary, webhooks, trips and flashcards, and what boards compute.
+async fn exercise_spaces_and_boards(case: &mut Case) {
+    keep_a_diary(case).await;
+    keep_webhooks(case).await;
+    trips::exercise(case).await;
+    fsrs::exercise(case).await;
+    boards::computed(case).await;
 }
 
 /// The founder searches what cards say, on a search server that answers every search
@@ -562,7 +567,16 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         return json!("<instance-role>");
     }
     match value {
-        Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
+        // The times of a booking page's slots count from the moment it is read.
+        Value::Number(_)
+            if field.ends_with("At")
+                || matches!(
+                    field,
+                    "deleteAfter" | "start" | "end" | "slotStart" | "slotEnd"
+                ) =>
+        {
+            json!("<time>")
+        }
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
                 || matches!(
@@ -591,10 +605,20 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
             values.sort_by_cached_key(Value::to_string);
             Value::Array(values)
         }
+        // The computed values of a board, and those of a formula tried on it, are named by
+        // their card's identifier.
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(key, value)| (key.clone(), comparable_response(value, key, founder)))
+                .map(|(key, value)| {
+                    let by_card = matches!(field, "cards" | "values");
+                    let named = if by_card && uuid::Uuid::try_parse(key).is_ok() {
+                        "<generated>".to_owned()
+                    } else {
+                        key.clone()
+                    };
+                    (named, comparable_response(value, key, founder))
+                })
                 .collect(),
         ),
         _ => value.clone(),

@@ -771,9 +771,7 @@ impl AppError {
             ContainerError::InvalidCardProperty(_)
             | ContainerError::PropertyNamedTwice { .. }
             | ContainerError::PropertyUnknown { .. }
-            | ContainerError::PropertiesLeftOut { .. } => {
-                Self::bad_request(StoreError::InvalidContainer(refused))
-            }
+            | ContainerError::PropertiesLeftOut { .. } => Self::refused_card_properties(refused),
             ContainerError::InvalidDueDateProperty | ContainerError::InvalidDoneWhen => {
                 let mut error = Self::bad_request(StoreError::InvalidContainer(refused))
                     .with_field("properties");

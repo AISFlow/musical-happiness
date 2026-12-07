@@ -1,11 +1,13 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod boards;
 mod learning;
 mod words;
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
+    let more = [words::WORDS, learning::LEARNING, boards::BOARDS];
+    SCHEMAS.iter().chain(more.into_iter().flatten())
 }
 
 /// Which members of a schema are always there.
@@ -126,8 +128,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("CompactCard", Members::All),
     ("ComplexBlock", Members::All),
     ("ComplexBlockReason", Members::AsWritten),
-    ("CardPropertyDefinition", Members::All),
-    ("PropertyOption", Members::All),
     ("Category", Members::AllBut(&["deletedAt"])),
     ("CategoryContainerMetadata", Members::All),
     ("CategoryContainers", Members::All),

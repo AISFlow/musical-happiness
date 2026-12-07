@@ -854,6 +854,8 @@
   "page_version_restore_description": "모두에게 페이지의 본문이 {when}의 판으로 바뀝니다. 지금 본문도 판으로 남아서 다시 되돌릴 수 있습니다.",
   "wiki_page_more": "{title} 페이지 더 보기",
   "property_type_relation": "카드 관계",
+  "property_type_formula": "수식",
+  "property_type_rollup": "롤업",
   "property_relation_search": "카드 찾기",
   "property_relation_open": "{title} 열기",
   "property_relation_referrers": "이 카드를 가리키는 카드",

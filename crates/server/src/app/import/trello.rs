@@ -310,10 +310,8 @@ fn build_list_property(
     }
 
     let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
         options,
+        ..CardPropertyDefinition::new(prop_id.clone(), "Status".to_owned(), PropertyType::Select)
     };
     (
         SelectProperty {
@@ -380,10 +378,12 @@ fn build_label_property(
         options.push(PropertyOption::new(opt_id, display, color));
     }
     let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Labels".to_owned(),
-        property_type: PropertyType::MultiSelect,
         options,
+        ..CardPropertyDefinition::new(
+            prop_id.clone(),
+            "Labels".to_owned(),
+            PropertyType::MultiSelect,
+        )
     };
     Ok((
         Some((prop_id.clone(), definition)),

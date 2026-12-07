@@ -216,6 +216,9 @@ const UNKNOWN_BEHAVIOR = behavior({});
  * unknown, but in a CSV file, which names its files.
  */
 export const PROPERTY_BEHAVIORS: Record<PropertyType, PropertyBehavior> = {
+  // Computed by the server, never stored on a card: nothing of the card's own to show.
+  formula: UNKNOWN_BEHAVIOR,
+  rollup: UNKNOWN_BEHAVIOR,
   text: textLike,
   url: textLike,
   email: textLike,

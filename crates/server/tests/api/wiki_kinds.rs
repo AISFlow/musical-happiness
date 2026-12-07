@@ -117,13 +117,12 @@ const REACHED: &[(&str, Reaches)] = &[
     ("reorderCardProperties", Reaches::BOARDS),
     ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
-    // Its intake forms.
+    // Its intake forms, automations and computed values.
     ("listBoardForms", Reaches::BOARDS),
     ("createBoardForm", Reaches::BOARDS),
     ("updateBoardForm", Reaches::BOARDS),
     ("deleteBoardForm", Reaches::BOARDS),
     ("rotateBoardFormToken", Reaches::BOARDS),
-    // Its automations.
     ("listBoardAutomations", Reaches::BOARDS),
     ("createBoardAutomation", Reaches::BOARDS),
     ("updateBoardAutomation", Reaches::BOARDS),
@@ -132,6 +131,8 @@ const REACHED: &[(&str, Reaches)] = &[
     ("disableBoardAutomation", Reaches::BOARDS),
     ("listBoardAutomationRuns", Reaches::BOARDS),
     ("dryRunBoardAutomations", Reaches::BOARDS),
+    ("getBoardComputed", Reaches::BOARDS),
+    ("previewBoardFormula", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),
@@ -1078,9 +1079,7 @@ impl World {
             "patchCardComment" | "patchPageComment" | "patchUnitComment" => {
                 json!({"body": said(), "readAt": 1})
             }
-            "putTripSettings" => {
-                json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"})
-            }
+            "putTripSettings" => json!({"homeCurrency": "KRW", "defaultTripCurrency": "USD"}),
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
             "createTripStop" => json!({"dayDate": "2026-07-10", "title": "Viewpoint"}),

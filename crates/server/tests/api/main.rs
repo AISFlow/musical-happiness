@@ -34,6 +34,7 @@ mod behind_a_tunnel;
 mod block_summaries;
 mod blocks;
 mod board_broadcasts;
+mod board_computed;
 mod board_copies;
 mod board_form_consents;
 mod board_form_submissions;

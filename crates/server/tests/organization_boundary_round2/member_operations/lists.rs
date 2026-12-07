@@ -105,6 +105,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getContainer",
     "getCards",
     "getBoardSnapshot",
+    "getBoardComputed",
     "getCard",
     "getCardByNumber",
     "getWikis",

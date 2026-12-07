@@ -215,6 +215,8 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getBoardCardPreviews",
     "getBoardViews",
     "getBoardSnapshot",
+    "getBoardComputed",
+    "previewBoardFormula",
     "getBoardView",
     "patchBoardView",
     "deleteBoardView",

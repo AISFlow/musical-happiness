@@ -230,18 +230,12 @@ async fn suspended_or_deactivated_user_token_is_never_live() {
 
 async fn seed_boards_and_cards(store: &fvoci_store::Store, ws_id: &str, alice: &str, bob: &str) {
     let props = vec![
-        CardPropertyDefinition {
-            id: "assignee".to_owned(),
-            name: "Assignee".to_owned(),
-            property_type: PropertyType::Person,
-            options: Vec::new(),
-        },
-        CardPropertyDefinition {
-            id: "due".to_owned(),
-            name: "Due".to_owned(),
-            property_type: PropertyType::Date,
-            options: Vec::new(),
-        },
+        CardPropertyDefinition::new(
+            "assignee".to_owned(),
+            "Assignee".to_owned(),
+            PropertyType::Person,
+        ),
+        CardPropertyDefinition::new("due".to_owned(), "Due".to_owned(), PropertyType::Date),
     ];
     let mut private_board = Container {
         id: new_id(),
@@ -503,18 +497,12 @@ async fn insert_due_board(store: &fvoci_store::Store, ws_id: &str, owner: &str) 
         visibility: ContainerVisibility::Open,
         title: "Cap Board".to_owned(),
         card_properties: vec![
-            CardPropertyDefinition {
-                id: "assignee".to_owned(),
-                name: "Assignee".to_owned(),
-                property_type: PropertyType::Person,
-                options: Vec::new(),
-            },
-            CardPropertyDefinition {
-                id: "due".to_owned(),
-                name: "Due".to_owned(),
-                property_type: PropertyType::Date,
-                options: Vec::new(),
-            },
+            CardPropertyDefinition::new(
+                "assignee".to_owned(),
+                "Assignee".to_owned(),
+                PropertyType::Person,
+            ),
+            CardPropertyDefinition::new("due".to_owned(), "Due".to_owned(), PropertyType::Date),
         ],
         due_date_property_id: Some("due".to_owned()),
         ..Container::default()
