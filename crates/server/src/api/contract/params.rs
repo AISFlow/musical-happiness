@@ -230,3 +230,14 @@ parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashca
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
 parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(CatalogId: Path "catalogId", String, True, "The identifier of a taste and place catalog of the workspace.");
+parameter!(CatalogEntryId: Path "entryId", String, True, "The identifier of an entry of the catalog of the path.");
+parameter!(CatalogFilterId: Query "catalogId", String, False, "The one catalog whose entries are listed or counted; every catalog of the workspace when left out.");
+parameter!(CatalogMinRating: Query "minRating", String, False, "The lowest rating in stars, in halves (`0.5` to `5`, as `3` or `3.5`); unrated entries are left out.");
+parameter!(CatalogTag: Query "tag", String, False, "A tag every entry listed has (a leading `#` is dropped).");
+parameter!(CatalogYear: Query "year", String, False, "The year (`YYYY`) the entries were experienced in.");
+parameter!(CatalogHasLocation: Query "hasLocation", bool, False, "`true` lists the entries on the map alone, `false` those off it.");
+parameter!(CatalogSearch: Query "q", String, False, "Words each in the title, subtitle, one-line review, place name or region of every entry listed (at most 10 words).");
+parameter!(CatalogCursor: Query "cursor", String, False, "The `nextCursor` of the previous page.");
+parameter!(CatalogLimit: Query "limit", u32, False, "How many entries a page has at most (1-500, default 60).");
+parameter!(CatalogCoverVersion: Query "v", String, False, "The `version` of the cover, which a client puts in its address so that a new photo is not read from a cache; not read by the server.");

@@ -310,6 +310,11 @@ pub(crate) enum LockRank {
     /// The plan of an organization (`org_entitlements`), held by what is counted against
     /// it last, after the account, the session and the links that let a member in.
     OrgPlan,
+    /// A catalog of a workspace (`catalogs`), held under the workspace and the member who
+    /// writes it, before its entries.
+    Catalog,
+    /// An entry of a catalog (`catalog_entries`), held before the blob of its cover.
+    CatalogEntry,
     /// TUS upload session (`uploads`), held before blob catalog or storage counter updates.
     Upload,
     /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.

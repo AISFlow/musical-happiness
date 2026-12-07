@@ -713,6 +713,7 @@ impl Items<'_> {
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{fsrsCardId}", UNKNOWN_ID)
+            .replace("{catalogId}", UNKNOWN_ID)
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
@@ -766,7 +767,6 @@ impl Items<'_> {
             .replace("{number}", &pick(&number, "999999"))
             .replace("{leaseId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
-            // An emoji is one, of something or of nothing.
             .replace("{emoji}", THUMBS_UP)
     }
 }

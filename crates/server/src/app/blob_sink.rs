@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use bytes::Bytes;
 use fvoci_model::{BLOB_PART_BYTES, BlobKey, BlobRef, CleanFilename, FileRecord, new_id};
-use fvoci_store::CommitBlobFile;
+use fvoci_store::BlobAttach;
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
@@ -220,8 +220,30 @@ impl StreamingBlobSink {
     /// # Errors
     ///
     /// Returns `507 storage_full` or storage/database errors; aborts cleanly on error.
-    pub async fn finish(mut self) -> Result<SinkOutcome, AppError> {
-        let result = self.finish_inner(None).await;
+    pub async fn finish(self) -> Result<SinkOutcome, AppError> {
+        self.finish_recording(None).await
+    }
+
+    /// Finalizes the upload and records `attach` (the cover of a catalog entry) in the
+    /// same transaction as the blob's deduplication and the settlement of its
+    /// reservation: no reference is ever counted without what holds it.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404` if what `attach` names is gone, `507 storage_full`, or
+    /// storage/database errors; aborts cleanly on error.
+    pub(crate) async fn finish_attached(
+        self,
+        attach: BlobAttach<'_>,
+    ) -> Result<SinkOutcome, AppError> {
+        self.finish_recording(Some(attach)).await
+    }
+
+    async fn finish_recording(
+        mut self,
+        attach: Option<BlobAttach<'_>>,
+    ) -> Result<SinkOutcome, AppError> {
+        let result = self.finish_inner(attach).await;
         if let Err(error) = result {
             let reason = abort_reason_for(&error);
             self.abort_internal(reason).await;
@@ -299,7 +321,7 @@ impl StreamingBlobSink {
             blob_id: None,
         };
         apply_text_extraction(&mut record, extraction);
-        let attach = CommitBlobFile {
+        let attach = BlobAttach::File {
             file: &record,
             complete_upload: None,
         };

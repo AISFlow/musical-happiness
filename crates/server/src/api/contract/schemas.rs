@@ -1,12 +1,11 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod catalog;
 mod learning;
+mod tables;
 mod words;
 
-/// Every schema table combined for [`super::document`].
-pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
-}
+pub(super) use self::tables::listed_schemas;
 
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]

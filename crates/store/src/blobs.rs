@@ -7,18 +7,20 @@
 //! doomed in `loose_objects` in the same transaction; callers also delete the object
 //! immediately after commit so storage is reclaimed without waiting for housekeeping.
 
+mod attach;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
+pub use self::attach::BlobAttach;
+
 use crate::Store;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
-use crate::files;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
-use crate::uploads;
 
 /// Fencing witness for completing a TUS file upload inside the blob commit transaction.
 #[derive(Debug, Clone, Copy)]
@@ -31,16 +33,6 @@ pub struct CompleteTusUpload<'a> {
     pub expected_offset: i64,
     /// Completion timestamp recorded in `uploads.closed_at`.
     pub completed_at: i64,
-}
-
-/// Optional `files` row (and completed TUS upload) committed atomically inside the
-/// same transaction as blob deduplication/insertion and storage-reservation settlement.
-#[derive(Debug, Clone, Copy)]
-pub struct CommitBlobFile<'a> {
-    /// File metadata to record (`path`, `size`, and `blob_id` are set from the committed blob).
-    pub file: &'a FileRecord,
-    /// Optional TUS upload session to fence and mark completed in the same transaction.
-    pub complete_upload: Option<CompleteTusUpload<'a>>,
 }
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
@@ -363,32 +355,6 @@ pub(crate) async fn attach_staged_files_in_tx(
     }
 }
 
-/// Inserts the attached `files` row (bound to `blob`) and marks any completed TUS upload
-/// inside the caller's settle transaction.
-async fn commit_attached_file_in_tx(
-    scope: &mut Scope<'_>,
-    blob: &BlobRef,
-    attach: Option<CommitBlobFile<'_>>,
-) -> Result<(), StoreError> {
-    let Some(CommitBlobFile {
-        file,
-        complete_upload,
-    }) = attach
-    else {
-        return Ok(());
-    };
-    let mut record = file.clone();
-    record.path = blob.path();
-    record.size = blob.size;
-    record.blob_id = Some(blob.blob_id.clone());
-    files::check_new_path(&record.path)?;
-    files::save_file_record(scope, &record).await?;
-    if let Some(complete) = complete_upload {
-        uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name).await?;
-    }
-    Ok(())
-}
-
 impl Store {
     /// Checks `(org_id, sha256)`, increments `ref_count` under `FOR UPDATE`, records any
     /// attached `files` row, and settles `reservation_id` atomically (dedup hit).
@@ -403,16 +369,14 @@ impl Store {
         logical_bytes: i64,
         reservation_id: &str,
         cap: i64,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
-            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
+            let held = attach::hold(scope, attach, sha256).await?;
             let Some(blob) = find_and_inc_in_tx(scope, sha256).await? else {
                 return Ok(None);
             };
-            commit_attached_file_in_tx(scope, &blob, attach).await?;
+            attach::attach_in_tx(scope, &blob, held).await?;
             storage_quota::settle_in_tx(scope, reservation_id, logical_bytes, cap).await?;
             Ok(Some(blob))
         })
@@ -433,12 +397,10 @@ impl Store {
         size: i64,
         reservation_id: &str,
         cap: i64,
-        attach: Option<CommitBlobFile<'_>>,
+        attach: Option<BlobAttach<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
-            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
+            let held = attach::hold(scope, attach, sha256).await?;
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");
             clear_mark
@@ -448,7 +410,7 @@ impl Store {
                 return Err(StoreError::UploadGivenUp(path));
             }
             let outcome = dedup_or_insert_in_tx(scope, new_blob_id, sha256, size).await?;
-            commit_attached_file_in_tx(scope, outcome.blob_ref(), attach).await?;
+            attach::attach_in_tx(scope, outcome.blob_ref(), held).await?;
             storage_quota::settle_in_tx(scope, reservation_id, size, cap).await?;
             Ok(outcome)
         })

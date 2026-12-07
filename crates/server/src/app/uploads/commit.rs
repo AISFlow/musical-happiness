@@ -4,7 +4,7 @@ use bytes::Bytes;
 use fvoci_model::{
     BLOB_PART_BYTES, BlobRef, CleanFilename, FileRecord, Sha256Digest, UploadPartEtag, new_id,
 };
-use fvoci_store::{CommitBlobFile, CompleteTusUpload, TusPatchAdvance};
+use fvoci_store::{BlobAttach, CompleteTusUpload, TusPatchAdvance};
 use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
@@ -222,7 +222,7 @@ impl TusStreamState<'_> {
         };
         apply_text_extraction(&mut record, extraction);
         let patch_lease = self.lease.clone();
-        let attach = CommitBlobFile {
+        let attach = BlobAttach::File {
             file: &record,
             complete_upload: Some(CompleteTusUpload {
                 upload_id: &self.upload.id,
@@ -289,7 +289,7 @@ impl TusStreamState<'_> {
         digest: Sha256Digest,
         res_id: &str,
         cap: i64,
-        attach: CommitBlobFile<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         if let Some(existing) = self
             .app
@@ -335,7 +335,7 @@ impl TusStreamState<'_> {
         digest: Sha256Digest,
         res_id: &str,
         cap: i64,
-        attach: CommitBlobFile<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
@@ -415,7 +415,7 @@ impl TusStreamState<'_> {
         digest: Sha256Digest,
         res_id: &str,
         cap: i64,
-        attach: CommitBlobFile<'_>,
+        attach: BlobAttach<'_>,
     ) -> Result<BlobRef, AppError> {
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)

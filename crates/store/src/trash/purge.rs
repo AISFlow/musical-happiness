@@ -75,9 +75,25 @@ pub(crate) async fn remove_containers(
     let gone_files: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
     let forgotten = crate::file_versions::forget(scope, &gone_files).await?;
     blob_refs.extend(forgotten.blob_refs);
+    // The covers of the catalog entries of a workspace that goes are given back in the
+    // same pass as its files: no blob is taken twice, nor out of order.
+    let covers = match which {
+        Trashed::OfWorkspace(workspace_id) => {
+            crate::catalogs::release_workspace_covers(scope, workspace_id).await?
+        }
+        Trashed::Due(_) => Vec::new(),
+    };
+    blob_refs.extend(
+        covers
+            .iter()
+            .map(|(blob, org, _)| (blob.clone(), org.clone())),
+    );
     crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
     let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
         std::collections::BTreeMap::new();
+    for (_, org_id, bytes) in covers {
+        *freed_by_org.entry(org_id).or_default() += bytes;
+    }
     for (file, org_id) in files.iter().zip(file_orgs) {
         let bytes = forgotten
             .bytes_by_file

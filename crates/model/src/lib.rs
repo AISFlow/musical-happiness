@@ -25,6 +25,7 @@ mod card_event;
 mod card_order;
 mod card_property;
 mod card_revert;
+pub mod catalog;
 mod category;
 mod client_config;
 mod collection_source;

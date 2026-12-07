@@ -1,9 +1,8 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
 //!
 //! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
+//! tasks. Every method that writes more than one statement runs in a transaction. The
+//! schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
 //! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
@@ -38,6 +37,7 @@ mod card_numbers;
 mod card_recurrence;
 mod card_room;
 mod card_values;
+mod catalogs;
 mod categories;
 mod category_containers;
 mod clock;
@@ -160,7 +160,7 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
+pub use blobs::{BlobAttach, BlobCommitOutcome, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };

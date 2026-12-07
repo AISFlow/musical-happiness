@@ -1,0 +1,96 @@
+//! What the transaction that commits an uploaded blob records with it: a `files` row
+//! (and the TUS upload it completes), or the cover of a catalog entry.
+
+use fvoci_model::catalog::CatalogCoverTarget;
+use fvoci_model::{BlobRef, FileRecord, Sha256Digest};
+
+use super::CompleteTusUpload;
+use crate::catalogs::{self, HeldCover};
+use crate::db::Scope;
+use crate::error::StoreError;
+use crate::files;
+use crate::uploads;
+
+/// What a committed blob is recorded as, in the transaction that commits it.
+#[derive(Debug, Clone, Copy)]
+pub enum BlobAttach<'a> {
+    /// A `files` row, and the TUS upload it completes, fenced and marked completed in the
+    /// same transaction.
+    File {
+        /// File metadata to record (`path`, `size`, and `blob_id` are set from the
+        /// committed blob).
+        file: &'a FileRecord,
+        /// Optional TUS upload session to fence and mark completed.
+        complete_upload: Option<CompleteTusUpload<'a>>,
+    },
+    /// The cover photo of a catalog entry, which replaces and gives back the cover it had.
+    CatalogCover(&'a CatalogCoverTarget),
+}
+
+/// What the commit holds before it takes the blob, in the order of the lock ranks.
+pub(super) enum Held<'a> {
+    /// Nothing is recorded with the blob.
+    Nothing,
+    /// A `files` row, its upload's lease checked.
+    File(&'a FileRecord, Option<CompleteTusUpload<'a>>),
+    /// A cover, its entry and the blobs of its old and new photo held.
+    Cover(&'a CatalogCoverTarget, HeldCover),
+}
+
+/// Holds what `attach` records the blob of `sha256` as, before the blob is taken: the
+/// lease of a completed upload, or the writer, catalog, entry and blobs of a cover.
+pub(super) async fn hold<'a>(
+    scope: &mut Scope<'_>,
+    attach: Option<BlobAttach<'a>>,
+    sha256: Sha256Digest,
+) -> Result<Held<'a>, StoreError> {
+    match attach {
+        None => Ok(Held::Nothing),
+        Some(BlobAttach::File {
+            file,
+            complete_upload,
+        }) => {
+            if let Some(complete) = complete_upload {
+                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
+            }
+            Ok(Held::File(file, complete_upload))
+        }
+        Some(BlobAttach::CatalogCover(target)) => {
+            let held = catalogs::hold_cover_target(scope, target, sha256).await?;
+            Ok(Held::Cover(target, held))
+        }
+    }
+}
+
+/// Records the committed `blob` as [`hold`] held it.
+pub(super) async fn attach_in_tx(
+    scope: &mut Scope<'_>,
+    blob: &BlobRef,
+    held: Held<'_>,
+) -> Result<(), StoreError> {
+    match held {
+        Held::Nothing => Ok(()),
+        Held::File(file, complete) => commit_attached_file_in_tx(scope, blob, file, complete).await,
+        Held::Cover(target, held) => catalogs::attach_cover_in_tx(scope, target, held, blob).await,
+    }
+}
+
+/// Inserts the attached `files` row (bound to `blob`) and marks any completed TUS upload
+/// inside the caller's settle transaction.
+async fn commit_attached_file_in_tx(
+    scope: &mut Scope<'_>,
+    blob: &BlobRef,
+    file: &FileRecord,
+    complete_upload: Option<CompleteTusUpload<'_>>,
+) -> Result<(), StoreError> {
+    let mut record = file.clone();
+    record.path = blob.path();
+    record.size = blob.size;
+    record.blob_id = Some(blob.blob_id.clone());
+    files::check_new_path(&record.path)?;
+    files::save_file_record(scope, &record).await?;
+    if let Some(complete) = complete_upload {
+        uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name).await?;
+    }
+    Ok(())
+}
