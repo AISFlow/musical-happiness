@@ -609,6 +609,18 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
         "webhook_endpoints",
         "webhook_endpoints_of_shared_organizations",
     ),
+    // No key: immutable append-only ELN revision seals, and the file versions each
+    // names, until PIPA organization cascade erasure.
+    (
+        "wiki_revision_seal_files",
+        "wiki_revision_seal_files_are_kept",
+    ),
+    ("wiki_revision_seals", "wiki_revision_seals_are_kept"),
+    // No key: immutable append-only ELN counter-signs until PIPA organization cascade erasure.
+    (
+        "wiki_revision_seal_signoffs",
+        "wiki_revision_seal_signoffs_are_kept",
+    ),
     ("workspace_members", "workspace_members_of_a_space"),
 ];
 

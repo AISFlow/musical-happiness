@@ -35,6 +35,8 @@ pub(crate) enum Param {
     Time(i64),
     /// A time that may be `NULL`, as [`Self::Time`]. Made by [`OptTime`].
     OptTime(Option<i64>),
+    /// Identifiers bound to one `uuid[]`, for `= ANY(...)`. Made by [`Ids`].
+    Ids(Vec<Uuid>),
 }
 
 /// An identifier as a query parameter.
@@ -44,6 +46,20 @@ pub(crate) enum Param {
 /// under it, and one that writes is refused with [`StoreError::InvalidId`].
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Id<'a>(pub(crate) &'a str);
+
+/// Identifiers as one `uuid[]` query parameter, for `= ANY(...)`: one placeholder
+/// however many there are. Text that is no identifier binds the nil identifier, which
+/// no row has ([`Id::uuid`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ids<'a, T>(pub(crate) &'a [T]);
+
+impl<T: AsRef<str>> From<Ids<'_, T>> for Bound {
+    fn from(Ids(ids): Ids<'_, T>) -> Self {
+        Self::from(Param::Ids(
+            ids.iter().map(|id| Id(id.as_ref()).uuid()).collect(),
+        ))
+    }
+}
 
 /// A reference that may be absent, as a query parameter: the empty string binds `NULL`,
 /// anything else is bound as [`Id`] binds it.
