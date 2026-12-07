@@ -1,51 +1,37 @@
-//! An organization's plan: its row with its tier's values, read, held, made with the
-//! organization, and set by an operator.
+//! An organization's plan: its row with its tier's values and orthogonal billing mode,
+//! read, held, made with the organization, and set by an operator.
 
 use fvoci_model::{
-    EntitlementGrant, EntitlementMode, EntitlementOverrides, Entitlements, Limit, OrgKind, Tier,
+    BillingMode, BillingSelection, EntitlementGrant, EntitlementMode, EntitlementOverrides,
+    Entitlements, InvalidBillingSelection, OrgKind, PerSeatScaling, Tier,
 };
-
 use serde_json::{Value, json};
 
+use super::rows::{
+    PLAN_FROM, PLAN_SELECT_PARTS, TIERS_SELECT_PARTS, TierRow, plan_from_row, tier_row_from_row,
+    write_grant,
+};
 use crate::Store;
-use crate::db::{Bound, Id, LockRank, OptId, Param, Row, RowLock, Scope, Time};
-use crate::directory::org_kind;
+use crate::db::{Bound, Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::operator_compliance::{NewOperatorAudit, record_operator_audit_in_tx};
-
-/// What a plan is read from, in [`plan_from_row`]'s order: the organization, its tier and
-/// who set it, whether an operator may set it, then the values of the tier and the
-/// overrides, each in the order of [`fvoci_model::Capability::ALL`].
-const PLAN_COLUMNS: &str = "e.org_id, o.kind, o.name, e.tier, e.alpha_early_adopter, \
-     e.granted_by, e.granted_at, e.reason, \
-     (o.kind = 'shared' AND NOT o.is_system AND o.deleted_at IS NULL), \
-     t.max_members, t.max_storage_bytes, t.max_file_bytes, t.form_submissions_per_month, \
-     t.workspace_mail_per_month, t.can_require_sso, t.max_api_tokens_per_member, \
-     t.max_org_webhooks, t.can_hide_form_badge, t.can_export_audit_log, t.can_use_fsrs, \
-     e.max_members, e.max_storage_bytes, e.max_file_bytes, e.form_submissions_per_month, \
-     e.workspace_mail_per_month, e.can_require_sso, e.max_api_tokens_per_member, \
-     e.max_org_webhooks, e.can_hide_form_badge, e.can_export_audit_log, e.can_use_fsrs";
-
-/// The tables of [`PLAN_COLUMNS`], up to the organization's identifier.
-const PLAN_FROM: &str = " FROM org_entitlements AS e \
-     JOIN entitlement_tiers AS t ON t.tier = e.tier \
-     JOIN organizations AS o ON o.id = e.org_id WHERE e.org_id = ";
-
-/// Where the values of the tier start among [`PLAN_COLUMNS`]; the overrides follow them.
-const TIER_VALUES_AT: usize = 9;
 
 /// An organization's plan as it is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrgPlan {
     /// The organization.
     pub org_id: String,
-    /// Its kind: a space is bounded in storage alone.
+    /// Its kind: a space is bounded in storage, file size, and retention alone.
     pub kind: OrgKind,
     /// Its name.
     pub name: String,
     /// Its tier.
     pub tier: Tier,
-    /// Whether it is on TEAM as an early adopter of the alpha.
+    /// Orthogonal billing mode (`flat` or `per_seat`).
+    pub billing_mode: BillingMode,
+    /// Licensed seat count (`Some(1..break_even)` when `per_seat`, `None` when `flat`).
+    pub licensed_seats: Option<u32>,
+    /// Whether it is on a paid tier as an early adopter of the alpha.
     pub alpha_early_adopter: bool,
     /// Who set the plan last, if an operator did.
     pub granted_by: Option<String>,
@@ -55,17 +41,32 @@ pub struct OrgPlan {
     pub reason: String,
     /// Whether an operator may set it: one people work in together, no system's, in use.
     pub grantable: bool,
-    /// What its tier grants.
+    /// Per-seat pool scaling parameters of its tier, if the tier supports per-seat billing.
+    pub per_seat: Option<PerSeatScaling>,
+    /// What its tier grants at flat rate.
     pub tier_values: Entitlements,
     /// What takes the place of those.
     pub overrides: EntitlementOverrides,
 }
 
 impl OrgPlan {
+    /// Stored billing axis as a [`BillingSelection`].
+    #[must_use]
+    pub const fn billing(&self) -> BillingSelection {
+        BillingSelection::from_stored(self.billing_mode, self.licensed_seats)
+    }
+
     /// What the organization may use under `mode`, before the server's own limits.
     #[must_use]
     pub fn resolve(&self, mode: EntitlementMode) -> Entitlements {
-        Entitlements::resolve(mode, self.kind, &self.tier_values, &self.overrides)
+        Entitlements::resolve(
+            mode,
+            self.kind,
+            &self.tier_values,
+            self.billing(),
+            self.per_seat,
+            &self.overrides,
+        )
     }
 }
 
@@ -81,6 +82,17 @@ pub struct PlanGrant<'a> {
     pub audit: &'a NewOperatorAudit<'a>,
 }
 
+/// Outcome of [`Store::grant_plan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PlanGrantOutcome {
+    /// Plan was updated and recorded in `operator_audit_log`.
+    Granted(Box<OrgPlan>),
+    /// Organization does not exist or is not grantable (personal, system, or deleted).
+    NotGrantable,
+    /// Requested billing mode or seat count is invalid for the resulting tier.
+    InvalidBilling(InvalidBillingSelection),
+}
+
 impl Store {
     /// Every tier row from `entitlement_tiers`, ordered by [`Tier::ALL`].
     ///
@@ -88,33 +100,19 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, or [`StoreError::Corrupt`] if a
     /// stored tier name or capability value cannot be decoded.
-    pub async fn entitlement_tiers(&self) -> Result<Vec<(Tier, Entitlements)>, StoreError> {
+    pub async fn entitlement_tiers(&self) -> Result<Vec<TierRow>, StoreError> {
         self.with_conn(async |scope| {
-            let sql = scope.sql(
-                "SELECT tier, max_members, max_storage_bytes, max_file_bytes, \
-                 form_submissions_per_month, workspace_mail_per_month, can_require_sso, \
-                 max_api_tokens_per_member, max_org_webhooks, can_hide_form_badge, \
-                 can_export_audit_log, can_use_fsrs FROM entitlement_tiers",
-            );
+            let sql = scope.sql(TIERS_SELECT_PARTS);
             let mut rows = scope
                 .fetch_all(sql)
                 .await?
                 .iter()
-                .map(|row| {
-                    let tier: Tier =
-                        row.text(0)?
-                            .parse()
-                            .map_err(|error: fvoci_model::ParseTierError| StoreError::Corrupt {
-                                column: "tier",
-                                reason: error.to_string(),
-                            })?;
-                    Ok((tier, tier_values(row, 1)?))
-                })
+                .map(tier_row_from_row)
                 .collect::<Result<Vec<_>, StoreError>>()?;
-            rows.sort_by_key(|(tier, _)| {
+            rows.sort_by_key(|row| {
                 Tier::ALL
                     .iter()
-                    .position(|each| each == tier)
+                    .position(|each| *each == row.tier)
                     .unwrap_or(usize::MAX)
             });
             Ok(rows)
@@ -154,14 +152,15 @@ impl Store {
     }
 
     /// Sets the plan of the handle's organization as an operator grants it, with its
-    /// record, in one transaction; and returns the plan as it is then. `None`, with
-    /// nothing written, if an operator may not set it ([`OrgPlan::grantable`]).
+    /// record, in one transaction; and returns the plan as it is then. Auto-snaps
+    /// `per_seat` counts at or above the target tier's `per_seat_break_even_seats` to
+    /// `flat`.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NoOrganization`] if the handle names none, and
     /// [`StoreError::Database`] if a statement fails; nothing is written then.
-    pub async fn grant_plan(&self, grant: &PlanGrant<'_>) -> Result<Option<OrgPlan>, StoreError> {
+    pub async fn grant_plan(&self, grant: &PlanGrant<'_>) -> Result<PlanGrantOutcome, StoreError> {
         self.transaction(async |scope| {
             let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
             if let Some(grantor_id) = grant.granted_by.filter(|id| !id.is_empty()) {
@@ -174,105 +173,103 @@ impl Store {
                     .await?;
             }
             let Some(current) = read_plan_if_any(scope, &org_id, PlanRead::Held).await? else {
-                return Ok(None);
+                return Ok(PlanGrantOutcome::NotGrantable);
             };
             if !current.grantable {
-                return Ok(None);
+                return Ok(PlanGrantOutcome::NotGrantable);
             }
             let tier = grant.grant.tier_over(current.tier);
-            write_grant(scope, &org_id, grant, tier).await?;
+            let break_even = read_tier_break_even(scope, tier).await?;
+            let billing =
+                match grant
+                    .grant
+                    .billing_over(current.tier, current.billing(), tier, break_even)
+                {
+                    Ok(billing) => billing,
+                    Err(invalid) => return Ok(PlanGrantOutcome::InvalidBilling(invalid)),
+                };
+            write_grant(scope, &org_id, grant, tier, billing).await?;
             let set = read_plan(scope, &org_id, PlanRead::Read).await?;
+            update_retention_lowered_at(scope, &org_id, &current, &set).await?;
             // The record says the plan before and after, as they were in this
-            // transaction: a grant that keeps the tier, or the alpha's, says which.
+            // transaction: a grant that keeps the tier, or auto-snaps seats, says which.
             let mut audit = grant.audit.clone();
             audit.detail = json!({"before": recorded(&current), "after": recorded(&set)});
             record_operator_audit_in_tx(scope, &audit).await?;
-            Ok(Some(set))
+            Ok(PlanGrantOutcome::Granted(Box::new(set)))
         })
         .await
     }
+}
+
+/// Stamps `retention_lowered_at` when a grant shortens resolved trash retention so
+/// already-trashed items keep a full non-retroactive grace window, clears it when
+/// switching to indefinite (`NULL`) retention, and leaves it untouched otherwise.
+async fn update_retention_lowered_at(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    before: &OrgPlan,
+    after: &OrgPlan,
+) -> Result<(), StoreError> {
+    let old_days = before.resolve(EntitlementMode::On).trash_retention_days;
+    let new_days = after.resolve(EntitlementMode::On).trash_retention_days;
+    let lowered = match (old_days, new_days) {
+        (None, Some(_)) => true,
+        (Some(old), Some(new)) => new < old,
+        (_, None) => false,
+    };
+    if lowered {
+        let mut sql = scope.sql("UPDATE org_entitlements SET retention_lowered_at = ");
+        sql.changing_no_access()
+            .bind(Time(after.granted_at))
+            .push_bind(" WHERE org_id = ", Id(org_id));
+        scope.execute(sql).await?;
+    } else if new_days.is_none() {
+        let mut sql =
+            scope.sql("UPDATE org_entitlements SET retention_lowered_at = NULL WHERE org_id = ");
+        sql.changing_no_access()
+            .bind(Id(org_id))
+            .push(" AND retention_lowered_at IS NOT NULL");
+        scope.execute(sql).await?;
+    }
+    Ok(())
+}
+
+/// Reads `per_seat_break_even_seats` of `tier` from `entitlement_tiers`.
+async fn read_tier_break_even(
+    scope: &mut Scope<'_>,
+    tier: Tier,
+) -> Result<Option<u32>, StoreError> {
+    let mut sql =
+        scope.sql("SELECT per_seat_break_even_seats::bigint FROM entitlement_tiers WHERE tier = ");
+    sql.bind(tier.as_str());
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Err(StoreError::Corrupt {
+            column: "tier",
+            reason: format!("missing entitlement_tiers row for {tier}"),
+        });
+    };
+    row.opt_int(0)?
+        .map(u32::try_from)
+        .transpose()
+        .map_err(|error| StoreError::Corrupt {
+            column: "per_seat_break_even_seats",
+            reason: error.to_string(),
+        })
 }
 
 /// What the record of a grant says of a plan.
 fn recorded(plan: &OrgPlan) -> Value {
     json!({
         "tier": plan.tier.as_str(),
+        "billingMode": plan.billing_mode.as_str(),
+        "licensedSeats": plan.licensed_seats,
         "alphaEarlyAdopter": plan.alpha_early_adopter,
         "overrides": plan.overrides,
     })
 }
 
-/// Writes `grant` with `tier` to the plan of `org_id`, held already.
-async fn write_grant(
-    scope: &mut Scope<'_>,
-    org_id: &str,
-    grant: &PlanGrant<'_>,
-    tier: Tier,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let set = grant.grant;
-    let overrides = &set.overrides;
-    let mut sql = scope.sql("UPDATE org_entitlements SET tier = ");
-    sql.bind(tier.as_str())
-        .push_bind(", alpha_early_adopter = ", set.alpha_early_adopter)
-        .push_bind(
-            ", granted_by = ",
-            OptId(grant.granted_by.unwrap_or_default()),
-        )
-        .push_bind(", granted_at = ", Time(now))
-        .push_bind(", reason = ", set.reason.as_str())
-        .push_bind(", max_members = ", count(overrides.max_members)?)
-        .push_bind(
-            ", max_storage_bytes = ",
-            count(overrides.max_storage_bytes)?,
-        )
-        .push_bind(", max_file_bytes = ", count(overrides.max_file_bytes)?)
-        .push_bind(
-            ", form_submissions_per_month = ",
-            count(overrides.form_submissions_per_month)?,
-        )
-        .push_bind(
-            ", workspace_mail_per_month = ",
-            count(overrides.workspace_mail_per_month)?,
-        )
-        .push_bind(", can_require_sso = ", flag(overrides.can_require_sso))
-        .push_bind(
-            ", max_api_tokens_per_member = ",
-            count(overrides.max_api_tokens_per_member)?,
-        )
-        .push_bind(", max_org_webhooks = ", count(overrides.max_org_webhooks)?)
-        .push_bind(
-            ", can_hide_form_badge = ",
-            flag(overrides.can_hide_form_badge),
-        )
-        .push_bind(
-            ", can_export_audit_log = ",
-            flag(overrides.can_export_audit_log),
-        )
-        .push_bind(", can_use_fsrs = ", flag(overrides.can_use_fsrs))
-        .push_bind(" WHERE org_id = ", Id(org_id));
-    scope.execute(sql).await?;
-    Ok(())
-}
-
-/// An override of a number, as a `bigint` that may be `NULL`.
-fn count(value: Option<u64>) -> Result<Param, StoreError> {
-    let value = value
-        .map(i64::try_from)
-        .transpose()
-        .map_err(|error| StoreError::Corrupt {
-            column: "(parameter)",
-            reason: error.to_string(),
-        })?;
-    Ok(Param::OptInt(value))
-}
-
-/// An override of a flag, as a `boolean` that may be `NULL`.
-const fn flag(value: Option<bool>) -> Param {
-    Param::OptBool(value)
-}
-
-/// Starts the plan of the organization `org`, made in this transaction: FREE, set by
+/// Starts the plan of the organization `org`, made in this transaction: FREE flat, set by
 /// nobody, now.
 pub(crate) async fn start_plan(scope: &mut Scope<'_>, org: Bound) -> Result<(), StoreError> {
     let now = scope.now_millis();
@@ -293,7 +290,7 @@ pub(super) enum PlanRead {
 }
 
 /// Whether `org_id` is a live grantable organization currently eligible for EDU self-service
-/// (FREE tier only; EDU never replaces TEAM or ENTERPRISE).
+/// (FREE tier only; EDU never replaces `EDU_PRO`, TEAM, `TEAM_PRO`, or ENTERPRISE).
 pub(crate) async fn can_self_verify_edu(
     scope: &mut Scope<'_>,
     org_id: &str,
@@ -318,7 +315,8 @@ pub(crate) async fn upgrade_free_to_edu(
     }
     let mut sql = scope.sql("UPDATE org_entitlements SET tier = ");
     sql.bind(Tier::Edu.as_str())
-        .push(", alpha_early_adopter = false, granted_by = NULL")
+        .push_bind(", billing_mode = ", BillingMode::Flat.as_str())
+        .push(", licensed_seats = NULL, alpha_early_adopter = false, granted_by = NULL")
         .push_bind(", granted_at = ", Time(now))
         .push_bind(", reason = ", "edu_self_service")
         .push_bind(" WHERE org_id = ", Id(org_id));
@@ -383,8 +381,8 @@ async fn read_plan_if_any(
     org_id: &str,
     how: PlanRead,
 ) -> Result<Option<OrgPlan>, StoreError> {
-    let mut sql = scope.sql(["SELECT ", PLAN_COLUMNS, PLAN_FROM]);
-    sql.bind(Id(org_id));
+    let mut sql = scope.sql(PLAN_SELECT_PARTS);
+    sql.push(PLAN_FROM).bind(Id(org_id));
     if how == PlanRead::Held {
         let clause = scope.row_lock(LockRank::OrgPlan, org_id, RowLock::NoKeyUpdate.of("e"));
         sql.push_lock(clause);
@@ -394,72 +392,4 @@ async fn read_plan_if_any(
         .await?
         .map(|row| plan_from_row(&row))
         .transpose()
-}
-
-fn plan_from_row(row: &Row) -> Result<OrgPlan, StoreError> {
-    let tier = row.text(3)?;
-    Ok(OrgPlan {
-        org_id: row.id(0)?,
-        kind: org_kind(row, 1)?,
-        name: row.text(2)?,
-        tier: tier
-            .parse()
-            .map_err(|error: fvoci_model::ParseTierError| StoreError::Corrupt {
-                column: "tier",
-                reason: error.to_string(),
-            })?,
-        alpha_early_adopter: row.bool(4)?,
-        granted_by: row.opt_id(5)?,
-        granted_at: row.time(6)?,
-        reason: row.text(7)?,
-        grantable: row.bool(8)?,
-        tier_values: tier_values(row, TIER_VALUES_AT)?,
-        overrides: overrides(row, TIER_VALUES_AT + 11)?,
-    })
-}
-
-/// A number of a capability at `index`: `NULL` is none.
-fn number(row: &Row, index: usize) -> Result<Option<u64>, StoreError> {
-    row.opt_int(index)?
-        .map(u64::try_from)
-        .transpose()
-        .map_err(|error| StoreError::Corrupt {
-            column: "(a capability)",
-            reason: error.to_string(),
-        })
-}
-
-/// The values of a tier, from `at` on.
-fn tier_values(row: &Row, at: usize) -> Result<Entitlements, StoreError> {
-    let limit = |offset: usize| number(row, at + offset).map(Limit::of);
-    Ok(Entitlements {
-        max_members: limit(0)?,
-        max_storage_bytes: limit(1)?,
-        max_file_bytes: limit(2)?,
-        form_submissions_per_month: limit(3)?,
-        workspace_mail_per_month: limit(4)?,
-        can_require_sso: row.bool(at + 5)?,
-        max_api_tokens_per_member: limit(6)?,
-        max_org_webhooks: limit(7)?,
-        can_hide_form_badge: row.bool(at + 8)?,
-        can_export_audit_log: row.bool(at + 9)?,
-        can_use_fsrs: row.bool(at + 10)?,
-    })
-}
-
-/// The overrides of a plan, from `at` on.
-fn overrides(row: &Row, at: usize) -> Result<EntitlementOverrides, StoreError> {
-    Ok(EntitlementOverrides {
-        max_members: number(row, at)?,
-        max_storage_bytes: number(row, at + 1)?,
-        max_file_bytes: number(row, at + 2)?,
-        form_submissions_per_month: number(row, at + 3)?,
-        workspace_mail_per_month: number(row, at + 4)?,
-        can_require_sso: row.opt_bool(at + 5)?,
-        max_api_tokens_per_member: number(row, at + 6)?,
-        max_org_webhooks: number(row, at + 7)?,
-        can_hide_form_badge: row.opt_bool(at + 8)?,
-        can_export_audit_log: row.opt_bool(at + 9)?,
-        can_use_fsrs: row.opt_bool(at + 10)?,
-    })
 }

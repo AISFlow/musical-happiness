@@ -110,7 +110,8 @@
         "orgId": "<id:4>",
         "passwordRequired": false,
         "role": "admin",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:5>",
@@ -119,7 +120,8 @@
         "orgId": "<id:4>",
         "passwordRequired": false,
         "role": "member",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:6>",
@@ -128,7 +130,8 @@
         "orgId": "<id:7>",
         "passwordRequired": false,
         "role": "admin",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       }
     ]
   },
@@ -145,7 +148,8 @@
         "orgId": "<id:4>",
         "passwordRequired": false,
         "role": "member",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:5>",
@@ -154,7 +158,8 @@
         "orgId": "<id:4>",
         "passwordRequired": false,
         "role": "member",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:8>",
@@ -163,7 +168,8 @@
         "orgId": "<id:9>",
         "passwordRequired": false,
         "role": "admin",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       }
     ]
   },

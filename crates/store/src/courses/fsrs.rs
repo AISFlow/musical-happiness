@@ -6,17 +6,18 @@
 //! scheduled review mutations; reading, exporting, and deleting existing cards remain
 //! available after a plan downgrade.
 
+mod decode;
 mod write;
 
 use fvoci_model::fsrs::{
-    FsrsCard, FsrsCardFilter, FsrsCardKind, FsrsRating, FsrsReviewLog, FsrsSourceAnchor,
-    FsrsSourceKind, FsrsState,
+    FsrsCard, FsrsCardFilter, FsrsExportCursor, FsrsReviewLog, FsrsSourceKind,
 };
-use fvoci_model::is_id;
+use fvoci_model::{Capability, is_id};
 
+use self::decode::decode_u64;
 use crate::Store;
-use crate::db::{FromRow, Id, Param, Row, Scope, Time};
-use crate::entitlements::can_use_fsrs;
+use crate::db::{Id, Param, Scope, Time};
+use crate::entitlements::{OverPlan, can_use_fsrs};
 use crate::error::StoreError;
 
 pub(super) const CARD_COLUMNS: &str = "\
@@ -32,9 +33,28 @@ const DEFAULT_LIST_LIMIT: u32 = 100;
 const MAX_EXPORT_CARDS: i64 = 20_000;
 
 impl Store {
+    /// Checks whether the handle's organization plan currently allows FSRS mutations without
+    /// taking a write lock (used to fail fast before parsing large Anki `.tsv` imports).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OverPlan`] (`Capability::CanUseFsrs`) when `can_use_fsrs` is
+    /// disabled on the organization's plan, [`StoreError::NoOrganization`], or
+    /// [`StoreError::Database`].
+    pub async fn check_can_use_fsrs(&self) -> Result<(), StoreError> {
+        self.with_conn(async |scope| {
+            if can_use_fsrs(scope).await? {
+                Ok(())
+            } else {
+                Err(OverPlan::Limit(Capability::CanUseFsrs).into())
+            }
+        })
+        .await
+    }
+
     /// Lists the calling learner's personal FSRS cards in `workspace_id`, returning the
-    /// filtered page, workspace-wide due/total counts, and whether the org's plan
-    /// currently enables `can_use_fsrs`.
+    /// filtered page, workspace-wide due/total counts, and whether the org's plan currently
+    /// enables `can_use_fsrs`, all read from one consistent `REPEATABLE READ` snapshot.
     ///
     /// # Errors
     ///
@@ -50,7 +70,8 @@ impl Store {
         if !is_id(workspace_id) || !is_id(user_id) {
             return Ok((Vec::new(), 0, 0, false));
         }
-        self.with_conn(async |scope| {
+        self.read_snapshot(async |snapshot| {
+            let scope = snapshot.scope();
             let org = scope.org()?;
             let allowed = can_use_fsrs(scope).await?;
             let (due_count, total_count) =
@@ -135,9 +156,39 @@ impl Store {
         user_id: &str,
         deck_container_id: Option<&str>,
     ) -> Result<Vec<FsrsCard>, StoreError> {
-        if !is_id(workspace_id) || !is_id(user_id) {
+        self.list_exportable_fsrs_cards_page(
+            workspace_id,
+            user_id,
+            deck_container_id,
+            None,
+            MAX_EXPORT_CARDS,
+        )
+        .await
+    }
+
+    /// Reads one keyset-paginated slice (oldest first, at most `limit` rows) of exportable
+    /// personal FSRS cards owned by `user_id` in `workspace_id`, strictly after `after` when
+    /// supplied. Always allowed even after plan downgrade.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
+    pub async fn list_exportable_fsrs_cards_page(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        deck_container_id: Option<&str>,
+        after: Option<&FsrsExportCursor>,
+        limit: i64,
+    ) -> Result<Vec<FsrsCard>, StoreError> {
+        if !is_id(workspace_id)
+            || !is_id(user_id)
+            || deck_container_id.is_some_and(|cid| !is_id(cid))
+            || after.is_some_and(|cursor| !is_id(&cursor.id))
+        {
             return Ok(Vec::new());
         }
+        let bounded_limit = limit.clamp(1, MAX_EXPORT_CARDS);
         self.with_conn(async |scope| {
             let org = scope.org()?;
             let mut sql = scope.sql("SELECT ");
@@ -157,9 +208,15 @@ impl Store {
             if let Some(deck_id) = deck_container_id {
                 sql.push_bind(" AND fc.deck_container_id = ", Id(deck_id));
             }
+            if let Some(cursor) = after {
+                sql.push(" AND (fc.created_at, fc.id) > (")
+                    .bind(Time(cursor.created_at))
+                    .push_bind(", ", Id(&cursor.id))
+                    .push(")");
+            }
             sql.push_bind(
                 " ORDER BY fc.created_at ASC, fc.id ASC LIMIT ",
-                MAX_EXPORT_CARDS,
+                bounded_limit,
             );
             scope.all(sql).await
         })
@@ -300,146 +357,4 @@ async fn count_user_cards(
     let due = decode_u64(row.int(0)?, "fsrs_cards.due_count")?;
     let total = decode_u64(row.int(1)?, "fsrs_cards.total_count")?;
     Ok((due, total))
-}
-
-impl FromRow for FsrsCard {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let card_kind =
-            row.text(3)?
-                .parse::<FsrsCardKind>()
-                .map_err(|error| StoreError::Corrupt {
-                    column: "fsrs_cards.card_kind",
-                    reason: error.to_string(),
-                })?;
-        let tags = decode_tags(&row.json(7, "fsrs_cards.tags")?)?;
-        let source = decode_source(row)?;
-        let state_raw = decode_i16(row.int(14)?, "fsrs_cards.state")?;
-        let state = FsrsState::from_code(state_raw).map_err(|error| StoreError::Corrupt {
-            column: "fsrs_cards.state",
-            reason: error.to_string(),
-        })?;
-        Ok(Self {
-            id: row.id(0)?,
-            workspace_id: row.id(1)?,
-            deck_container_id: row.opt_id(2)?,
-            card_kind,
-            front: row.text(4)?,
-            back: row.text(5)?,
-            cloze_index: decode_i32(row.int(6)?, "fsrs_cards.cloze_index")?,
-            tags,
-            source,
-            state,
-            stability: row.float(15)?,
-            difficulty: row.float(16)?,
-            elapsed_days: row.float(17)?,
-            scheduled_days: row.float(18)?,
-            reps: decode_i32(row.int(19)?, "fsrs_cards.reps")?,
-            lapses: decode_i32(row.int(20)?, "fsrs_cards.lapses")?,
-            due_at: row.time(21)?,
-            last_review_at: row.opt_time(22)?,
-            created_at: row.time(23)?,
-            updated_at: row.time(24)?,
-        })
-    }
-}
-
-impl FromRow for FsrsReviewLog {
-    fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let rating_raw = decode_i16(row.int(2)?, "fsrs_review_logs.rating")?;
-        let rating = FsrsRating::from_code(rating_raw).map_err(|error| StoreError::Corrupt {
-            column: "fsrs_review_logs.rating",
-            reason: error.to_string(),
-        })?;
-        let state_before_raw = decode_i16(row.int(3)?, "fsrs_review_logs.state_before")?;
-        let state_before =
-            FsrsState::from_code(state_before_raw).map_err(|error| StoreError::Corrupt {
-                column: "fsrs_review_logs.state_before",
-                reason: error.to_string(),
-            })?;
-        let state_after_raw = decode_i16(row.int(4)?, "fsrs_review_logs.state_after")?;
-        let state_after =
-            FsrsState::from_code(state_after_raw).map_err(|error| StoreError::Corrupt {
-                column: "fsrs_review_logs.state_after",
-                reason: error.to_string(),
-            })?;
-        Ok(Self {
-            id: row.id(0)?,
-            card_id: row.id(1)?,
-            rating,
-            state_before,
-            state_after,
-            stability_before: row.float(5)?,
-            stability_after: row.float(6)?,
-            difficulty_before: row.float(7)?,
-            difficulty_after: row.float(8)?,
-            elapsed_days: row.float(9)?,
-            scheduled_days: row.float(10)?,
-            reviewed_at: row.time(11)?,
-        })
-    }
-}
-
-fn decode_tags(value: &serde_json::Value) -> Result<Vec<String>, StoreError> {
-    let items = value.as_array().ok_or_else(|| StoreError::Corrupt {
-        column: "fsrs_cards.tags",
-        reason: "tags must be a JSON array".to_owned(),
-    })?;
-    let mut tags = Vec::with_capacity(items.len());
-    for item in items {
-        let tag = item.as_str().ok_or_else(|| StoreError::Corrupt {
-            column: "fsrs_cards.tags",
-            reason: "tag entry must be a string".to_owned(),
-        })?;
-        tags.push(tag.to_owned());
-    }
-    Ok(tags)
-}
-
-fn decode_source(row: &Row) -> Result<Option<FsrsSourceAnchor>, StoreError> {
-    let Some(kind_raw) = row.opt_text(8)? else {
-        return Ok(None);
-    };
-    let kind = kind_raw
-        .parse::<FsrsSourceKind>()
-        .map_err(|error| StoreError::Corrupt {
-            column: "fsrs_cards.source_kind",
-            reason: error.to_string(),
-        })?;
-    let target_id = row.opt_text(10)?.ok_or_else(|| StoreError::Corrupt {
-        column: "fsrs_cards.source_target_id",
-        reason: "source_target_id missing when source_kind is set".to_owned(),
-    })?;
-    let page_number = row
-        .opt_int(11)?
-        .map(|val| decode_i32(val, "fsrs_cards.source_page_number"))
-        .transpose()?;
-    Ok(Some(FsrsSourceAnchor {
-        kind,
-        container_id: row.opt_id(9)?,
-        target_id,
-        page_number,
-        section_anchor: row.text(12)?,
-        quote: row.text(13)?,
-    }))
-}
-
-fn decode_i16(value: i64, column: &'static str) -> Result<i16, StoreError> {
-    i16::try_from(value).map_err(|_| StoreError::Corrupt {
-        column,
-        reason: format!("value {value} out of i16 range"),
-    })
-}
-
-fn decode_i32(value: i64, column: &'static str) -> Result<i32, StoreError> {
-    i32::try_from(value).map_err(|_| StoreError::Corrupt {
-        column,
-        reason: format!("value {value} out of i32 range"),
-    })
-}
-
-pub(super) fn decode_u64(value: i64, column: &'static str) -> Result<u64, StoreError> {
-    u64::try_from(value).map_err(|_| StoreError::Corrupt {
-        column,
-        reason: format!("value {value} out of u64 range"),
-    })
 }

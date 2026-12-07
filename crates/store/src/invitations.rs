@@ -177,11 +177,11 @@ impl Store {
     pub async fn create_invitation(&self, link: &NewLink<'_>) -> Result<Invitation, StoreError> {
         self.transaction(async |scope| {
             link_locks::hold_for_new_link(scope, link).await?;
-            let (role, container_id, container_role) = match link.guest_of {
-                Some((container_id, container_role)) => {
-                    (WorkspaceRole::Guest, container_id, Some(container_role.as_str()))
-                }
-                None => (WorkspaceRole::Member, "", None),
+            let (role, container_id, container_role) = if let Some((id, r)) = link.guest_of {
+                (WorkspaceRole::Guest, id, Some(r.as_str()))
+            } else {
+                crate::entitlements::room_for_new_member(scope).await?;
+                (WorkspaceRole::Member, "", None)
             };
             let mut sql = scope.sql(
                 "INSERT INTO invitations (id, org_id, workspace_id, role, container_id, container_role, \
@@ -199,14 +199,8 @@ impl Store {
                 .push_bind(", ", Time(link.now))
                 .push_bind(", ", Time(link.expires_at))
                 .push_bind(", ", Param::OptInt(link.max_uses))
-                .push_bind(
-                    ", ",
-                    OptId(link.mailed.map_or("", |mailed| mailed.parent_id)),
-                )
-                .push_bind(
-                    ", ",
-                    Param::OptText(link.mailed.map(|mailed| mailed.recipient.to_owned())),
-                )
+                .push_bind(", ", OptId(link.mailed.map_or("", |m| m.parent_id)))
+                .push_bind(", ", Param::OptText(link.mailed.map(|m| m.recipient.to_owned())))
                 .push([") RETURNING ", COLUMNS]);
             // An insert that returns no row has failed already.
             scope.first(sql).await?.ok_or(StoreError::NoRows)

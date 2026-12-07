@@ -15,6 +15,7 @@ use thiserror::Error;
 pub use self::anki_tsv::{
     ANKI_TSV_MAX_BYTES, ANKI_TSV_MAX_COLUMNS, ANKI_TSV_MAX_ROWS, AnkiTsvError, ExportableFsrsCard,
     ParsedAnkiTsv, TsvBom, TsvFieldFormat, UTF8_BOM, format_anki_tsv, parse_anki_tsv,
+    write_anki_tsv_header, write_anki_tsv_row,
 };
 pub use self::cloze::{
     ClozeDisplay, ClozeSpan, MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices, has_cloze,
@@ -25,9 +26,9 @@ pub use self::engine::{
     FsrsSnapshot, FsrsState, preview_intervals, retrievability, schedule_review,
 };
 pub use self::requests::{
-    AnkiImportResult, CreateFsrsCard, FsrsCardChange, FsrsCardFilter, FsrsCardList, FsrsSourceJump,
-    ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewFsrsCard, ReviewedFsrsCard,
-    check_cloze_front_and_index,
+    AnkiImportResult, CreateFsrsCard, FsrsCardChange, FsrsCardFilter, FsrsCardList,
+    FsrsExportCursor, FsrsSourceJump, ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard,
+    ReviewFsrsCard, ReviewedFsrsCard, check_cloze_front_and_index,
 };
 use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};

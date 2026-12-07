@@ -28,6 +28,15 @@ pub struct FsrsCardFilter {
     pub limit: u32,
 }
 
+/// Composite keyset cursor for bounded-memory streaming export of personal FSRS flashcards.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FsrsExportCursor {
+    /// Creation timestamp of the last returned card in milliseconds since the Unix epoch.
+    pub created_at: i64,
+    /// Identifier of the last returned card.
+    pub id: String,
+}
+
 /// Response listing a learner's FSRS flashcards in a workspace.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -253,7 +262,13 @@ pub fn check_cloze_front_and_index(
             "clozeIndex must be between 1 and 50",
         );
     }
-    check_cloze_combination(card_kind, front, cloze_index, &mut refused);
+    if card_kind == FsrsCardKind::Cloze {
+        if front.trim().is_empty() {
+            refused.refuse("front", RefusalReason::Required, "must not be empty");
+        } else {
+            check_cloze_combination(card_kind, front, cloze_index, &mut refused);
+        }
+    }
     refused.into_result()
 }
 
@@ -419,11 +434,15 @@ fn check_tags(raw: &[String], refused: &mut Refusals) -> Vec<String> {
         if trimmed.is_empty() {
             continue;
         }
-        if trimmed.chars().count() > FSRS_TAG_MAX_CHARS || trimmed.chars().any(char::is_control) {
+        if trimmed.chars().count() > FSRS_TAG_MAX_CHARS
+            || trimmed
+                .chars()
+                .any(|ch| ch.is_control() || ch.is_whitespace())
+        {
             refused.refuse(
                 "tags",
                 RefusalReason::Invalid,
-                "each tag must be 1..=64 printable characters",
+                "each tag must be 1..=64 printable characters without whitespace",
             );
             continue;
         }

@@ -90,6 +90,7 @@ export function workspaceOf(workspace: Schemas['UserWorkspace']): WorkspaceInfo 
     kind: workspace.kind,
     ssoRequired: workspace.ssoRequired,
     passwordRequired: workspace.passwordRequired,
+    trashRetentionDays: workspace.trashRetentionDays,
   };
 }
 

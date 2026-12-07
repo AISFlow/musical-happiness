@@ -6,10 +6,9 @@
 //! leaks beyond their own session.
 
 use fvoci_model::fsrs::{
-    ANKI_TSV_MAX_BYTES, AnkiImportResult, AnkiTsvError, ExportableFsrsCard, FsrsCardFilter,
-    FsrsCardList, FsrsCardView, FsrsRating, FsrsSourceAnchor, FsrsSourceJump, FsrsSourceKind,
-    ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewedFsrsCard, TsvBom, format_anki_tsv,
-    parse_anki_tsv,
+    ANKI_TSV_MAX_BYTES, AnkiImportResult, AnkiTsvError, FsrsCard, FsrsCardFilter, FsrsCardList,
+    FsrsCardView, FsrsExportCursor, FsrsRating, FsrsSourceAnchor, FsrsSourceJump, FsrsSourceKind,
+    ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewedFsrsCard, parse_anki_tsv,
 };
 use fvoci_model::{BlockType, CleanFilename, ContainerKind, is_id};
 
@@ -134,14 +133,14 @@ impl App {
         user_id: &str,
         card_id: &str,
         rating: FsrsRating,
-        now_ms: i64,
     ) -> Result<ReviewedFsrsCard, AppError> {
         let (card, log) = self
             .store()
-            .review_fsrs_card(workspace_id, user_id, card_id, rating, now_ms)
+            .review_fsrs_card(workspace_id, user_id, card_id, rating)
             .await?;
+        let reviewed_at = log.reviewed_at;
         Ok(ReviewedFsrsCard {
-            card: card.into_view(now_ms),
+            card: card.into_view(reviewed_at),
             log,
         })
     }
@@ -182,22 +181,38 @@ impl App {
         &self,
         workspace_id: &str,
         user_id: &str,
-        request: &ImportAnkiTsvRequest,
+        request: ImportAnkiTsvRequest,
         now_ms: i64,
     ) -> Result<AnkiImportResult, AppError> {
+        // Check `can_use_fsrs` before parsing or checking empty payloads so non-entitled
+        // plans cannot spend server CPU on 2 MiB TSV bodies or bypass gating on empty files.
+        self.store().check_can_use_fsrs().await?;
         let deck_id = request
             .deck_container_id
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if let Some(cid) = deck_id {
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(cid) = deck_id.as_deref() {
             if !is_id(cid) {
                 return Err(AppError::bad_request("deckContainerId must be a UUID")
                     .with_field("deckContainerId"));
             }
             require_readable_linked_container(self, user_id, cid, "deck container").await?;
         }
-        let parsed = parse_anki_tsv(&request.content, deck_id).map_err(anki_tsv_error)?;
+        if request.content.len() > ANKI_TSV_MAX_BYTES {
+            return Err(anki_tsv_error(AnkiTsvError::TooLarge {
+                limit: ANKI_TSV_MAX_BYTES,
+            }));
+        }
+        let content = request.content;
+        let parsed =
+            tokio::task::spawn_blocking(move || parse_anki_tsv(&content, deck_id.as_deref()))
+                .await
+                .map_err(|error| {
+                    AppError::internal(format_args!("Anki TSV parser task failed: {error}"))
+                })?
+                .map_err(anki_tsv_error)?;
         let created = self
             .store()
             .create_fsrs_cards_batch(workspace_id, user_id, &parsed.cards, now_ms)
@@ -214,19 +229,17 @@ impl App {
         })
     }
 
-    /// Exports the caller's personal FSRS flashcards as an Anki-compatible `.tsv` payload.
-    /// Always allowed even after plan downgrade so learners retain full data portability.
+    /// Validates `deck_container_id` and resolves the download filename before starting a
+    /// streamed Anki `.tsv` export. Always allowed even after plan downgrade.
     ///
     /// # Errors
     ///
     /// Returns 400 if `deck_container_id` is malformed, or the store's error on read failure.
-    pub async fn export_anki_tsv(
+    pub async fn prepare_anki_tsv_export(
         &self,
-        workspace_id: &str,
         user_id: &str,
         deck_container_id: Option<&str>,
-        bom: TsvBom,
-    ) -> Result<(CleanFilename, String), AppError> {
+    ) -> Result<CleanFilename, AppError> {
         let filename_raw = if let Some(cid) = deck_container_id {
             if !is_id(cid) {
                 return Err(AppError::bad_request("deckContainerId must be a UUID")
@@ -241,28 +254,29 @@ impl App {
         } else {
             DEFAULT_EXPORT_NAME.to_owned()
         };
-        let filename = CleanFilename::parse(&filename_raw)
+        CleanFilename::parse(&filename_raw)
             .or_else(|_| CleanFilename::parse(DEFAULT_EXPORT_NAME))
-            .map_err(|error| {
-                AppError::internal(format_args!("invalid export filename: {error}"))
-            })?;
+            .map_err(|error| AppError::internal(format_args!("invalid export filename: {error}")))
+    }
 
-        let cards = self
+    /// Reads one keyset-paginated slice of the caller's personal FSRS flashcards for
+    /// bounded-memory streaming `.tsv` export.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error on read failure.
+    pub async fn export_anki_tsv_page(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        deck_container_id: Option<&str>,
+        after: Option<&FsrsExportCursor>,
+        limit: i64,
+    ) -> Result<Vec<FsrsCard>, AppError> {
+        Ok(self
             .store()
-            .list_exportable_fsrs_cards(workspace_id, user_id, deck_container_id)
-            .await?;
-        let exportable: Vec<ExportableFsrsCard<'_>> = cards
-            .iter()
-            .map(|card| ExportableFsrsCard {
-                card_kind: card.card_kind,
-                front: &card.front,
-                back: &card.back,
-                cloze_index: card.cloze_index,
-                tags: &card.tags,
-            })
-            .collect();
-        let body = format_anki_tsv(&exportable, bom);
-        Ok((filename, body))
+            .list_exportable_fsrs_cards_page(workspace_id, user_id, deck_container_id, after, limit)
+            .await?)
     }
 
     /// Lists the caller's personal FSRS cards anchored to a specific `source_kind` and

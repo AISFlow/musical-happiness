@@ -63,13 +63,13 @@ impl Store {
         if !is_id(user_id) {
             return Err(StoreError::InvalidId(user_id.to_owned()));
         }
-        if cards.is_empty() {
-            return Ok(Vec::new());
-        }
         self.transaction(async |scope| {
             let org = scope.org()?;
             hold_live_learner(scope, workspace_id, user_id, org.clone()).await?;
             require_fsrs(scope).await?;
+            if cards.is_empty() {
+                return Ok(Vec::new());
+            }
             check_card_cap(scope, workspace_id, user_id, org.clone(), cards.len()).await?;
 
             let mut inserted = Vec::with_capacity(cards.len());
@@ -166,8 +166,10 @@ impl Store {
         .await
     }
 
-    /// Applies one deterministic FSRS-5 recall rating to `card_id`, atomically updating
-    /// `fsrs_cards` and inserting an immutable `fsrs_review_logs` row. Enforces `can_use_fsrs`.
+    /// Applies one deterministic FSRS-5 recall rating to `card_id` using the store's
+    /// monotonic clock inside the serialized learner transaction (clamped to
+    /// `>= last_review_at`), atomically updating `fsrs_cards` and inserting an immutable
+    /// `fsrs_review_logs` row. Enforces `can_use_fsrs`.
     ///
     /// # Errors
     ///
@@ -179,7 +181,37 @@ impl Store {
         user_id: &str,
         card_id: &str,
         rating: FsrsRating,
+    ) -> Result<(FsrsCard, FsrsReviewLog), StoreError> {
+        self.review_fsrs_card_inner(workspace_id, user_id, card_id, rating, None)
+            .await
+    }
+
+    /// Applies one deterministic FSRS-5 recall rating to `card_id` at an explicit timestamp
+    /// (clamped to `>= last_review_at` inside the serialized learner transaction).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::OverPlan`] (`Capability::CanUseFsrs`), [`StoreError::NotFound`],
+    /// or [`StoreError::Database`].
+    pub async fn review_fsrs_card_at(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        card_id: &str,
+        rating: FsrsRating,
         now_ms: i64,
+    ) -> Result<(FsrsCard, FsrsReviewLog), StoreError> {
+        self.review_fsrs_card_inner(workspace_id, user_id, card_id, rating, Some(now_ms))
+            .await
+    }
+
+    async fn review_fsrs_card_inner(
+        &self,
+        workspace_id: &str,
+        user_id: &str,
+        card_id: &str,
+        rating: FsrsRating,
+        explicit_now_ms: Option<i64>,
     ) -> Result<(FsrsCard, FsrsReviewLog), StoreError> {
         if !is_id(workspace_id) || !is_id(user_id) || !is_id(card_id) {
             return Err(StoreError::not_found("fsrs card"));
@@ -190,10 +222,14 @@ impl Store {
             require_fsrs(scope).await?;
             let before =
                 fetch_owned_card(scope, workspace_id, user_id, card_id, org.clone()).await?;
+            let raw_now = explicit_now_ms.unwrap_or_else(|| scope.now_millis());
+            let review_now_ms = before
+                .last_review_at
+                .map_or(raw_now, |last| raw_now.max(last));
             let outcome = schedule_review(
                 &before.snapshot(),
                 rating,
-                now_ms,
+                review_now_ms,
                 DEFAULT_DESIRED_RETENTION,
             );
             let next = outcome.next;
@@ -210,7 +246,7 @@ impl Store {
                 .push_bind(", lapses = ", i64::from(next.lapses))
                 .push_bind(", due_at = ", Time(next.due_at))
                 .push_bind(", last_review_at = ", OptTime(next.last_review_at))
-                .push_bind(", updated_at = ", Time(now_ms))
+                .push_bind(", updated_at = ", Time(review_now_ms))
                 .push_bind(" WHERE id = ", Id(card_id))
                 .push_bind(" AND workspace_id = ", Id(workspace_id))
                 .push_bind(" AND user_id = ", Id(user_id))
@@ -219,9 +255,16 @@ impl Store {
                 return Err(StoreError::not_found("fsrs card"));
             }
 
-            let log =
-                insert_review_log(scope, &before, user_id, rating, &next, org.clone(), now_ms)
-                    .await?;
+            let log = insert_review_log(
+                scope,
+                &before,
+                user_id,
+                rating,
+                &next,
+                org.clone(),
+                review_now_ms,
+            )
+            .await?;
             let after = fetch_owned_card(scope, workspace_id, user_id, card_id, org).await?;
             Ok((after, log))
         })

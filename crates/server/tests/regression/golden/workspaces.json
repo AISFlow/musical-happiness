@@ -12,7 +12,8 @@
         "orgId": "<id:2>",
         "passwordRequired": false,
         "role": "member",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:3>",
@@ -21,7 +22,8 @@
         "orgId": "<id:2>",
         "passwordRequired": false,
         "role": "member",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       },
       {
         "id": "<id:4>",
@@ -30,7 +32,8 @@
         "orgId": "<id:5>",
         "passwordRequired": false,
         "role": "admin",
-        "ssoRequired": false
+        "ssoRequired": false,
+        "trashRetentionDays": 30
       }
     ]
   },

@@ -9,7 +9,12 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
             "Status 403. The organization's plan allows no more of what the request adds: \
              `capability` names which (`max_members`, `max_storage_bytes`, `max_file_bytes`, \
              `max_api_tokens_per_member`, `max_org_webhooks`, `can_require_sso`, \
-             `can_hide_form_badge`, `can_export_audit_log`, `can_use_fsrs`). Nothing was stored. A \
+             `can_hide_form_badge`, `can_export_audit_log`, `trash_retention_days`, \
+             `can_use_byok_embeddings`, `can_use_hosted_embeddings`, \
+             `can_enforce_private_embeddings`, `can_use_hwp_rag`, `can_edit_hwp_studio`, \
+             `can_ingest_doi_arxiv`, `can_use_fsrs`, `can_seal_revisions`, \
+             `can_use_board_automations`, `can_use_org_webhooks`, \
+             `can_manage_enterprise_policies`). Nothing was stored. A \
              newcomer signing in through the organization's provider when it has all the \
              members its plan allows comes back to the login page with \
              `oidc_error=plan-limit`. The \
@@ -26,7 +31,7 @@ pub(super) fn describe_plans(reason: Reason) -> Option<&'static str> {
         Reason::EduNotEligible => {
             "Status 409 from EDU self-service verification (`requestEduVerification`, \
              `completeEduVerification`). Only free shared organizations can self-verify \
-             for the EDU tier; EDU never replaces TEAM or ENTERPRISE."
+             for the EDU tier; EDU never replaces EDU_PRO, TEAM, TEAM_PRO, or ENTERPRISE."
         }
         Reason::EduLimitReached => {
             "Status 409 from EDU self-service verification (`requestEduVerification`, \

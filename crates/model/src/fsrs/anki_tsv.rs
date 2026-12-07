@@ -2,34 +2,39 @@
 //! `{{cloze}}` flashcards.
 //!
 //! Enforces strict byte, row, column, and field bounds, strips raw HTML tags/scripts/styles
-//! in a single state-machine pass (preventing XSS on import render), guards spreadsheet
-//! formula prefixes on export via [`crate::csv_cell::guarded_csv_text`], and supports
-//! optional UTF-8 BOM for Excel and Anki compatibility.
+//! in a single linear-time pass (preventing XSS and quadratic CPU stalls), formats RFC-4180 /
+//! Anki quoted fields with verbatim single backslashes (so LaTeX and paths display cleanly
+//! in Anki), applies a lossless apostrophe spreadsheet formula guard on export, and
+//! supports optional UTF-8 BOM for Excel and Anki compatibility.
 
+mod parse;
+mod quote;
 mod sanitize;
 
 use std::fmt::Write as _;
 
 use thiserror::Error;
 
+use self::parse::{TsvDirectives, apply_directive, parse_tsv_row};
+use self::quote::{TsvRecord, TsvRecordScanner, write_export_cell};
 pub use self::sanitize::{TsvFieldFormat, sanitize_import_field};
-use self::sanitize::{sanitize_export_cell, strip_control_chars};
-use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices};
-use super::{
-    FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind, NewFsrsCard,
-};
+use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX};
+use super::{FsrsCardKind, NewFsrsCard};
 
 /// UTF-8 byte order mark (`U+FEFF`).
 pub const UTF8_BOM: &str = "\u{FEFF}";
 
 /// Hard upper bound on Anki `.tsv` import size in bytes (2 MiB).
 pub const ANKI_TSV_MAX_BYTES: usize = 2 * 1024 * 1024;
-/// Hard upper bound on imported card rows per `.tsv` file.
+/// Hard upper bound on imported data rows and expanded cards per `.tsv` file.
 pub const ANKI_TSV_MAX_ROWS: usize = 2_000;
 /// Hard upper bound on tab-separated columns per `.tsv` row.
 pub const ANKI_TSV_MAX_COLUMNS: usize = 6;
 /// Maximum number of warning lines returned by one import.
 pub const ANKI_TSV_MAX_WARNINGS: usize = 50;
+
+const ANKI_TSV_HEADER: &str =
+    "#separator:tab\n#html:false\n#fvoci-format:v1\n#notetype column:1\n#tags column:5\n";
 
 /// Error returned when an Anki `.tsv` payload violates a hard safety bound or format rule.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -90,25 +95,6 @@ pub struct ParsedAnkiTsv {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct TsvDirectives {
-    html_mode: bool,
-    fvoci_escape: bool,
-    tags_column: Option<usize>,
-    notetype_column: Option<usize>,
-}
-
-impl Default for TsvDirectives {
-    fn default() -> Self {
-        Self {
-            html_mode: true,
-            fvoci_escape: false,
-            tags_column: None,
-            notetype_column: None,
-        }
-    }
-}
-
 /// Whether an exported Anki `.tsv` stream begins with a UTF-8 byte order mark.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TsvBom {
@@ -140,39 +126,36 @@ pub fn parse_anki_tsv(
 
     let content = raw.strip_prefix(UTF8_BOM).unwrap_or(raw);
     let mut directives = TsvDirectives::default();
+    let mut scanner = TsvRecordScanner::new(content);
     let mut cards = Vec::new();
+    let mut data_rows = 0_usize;
     let mut skipped_count = 0_usize;
     let mut warnings = Vec::new();
 
-    for (index, raw_line) in content.lines().enumerate() {
-        let line_no = index + 1;
-        let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
-        if line.trim().is_empty() {
-            continue;
+    while let Some(record) = scanner.next_record()? {
+        match record {
+            TsvRecord::Directive(directive) => apply_directive(&mut directives, directive)?,
+            TsvRecord::Row { line_no, cols } => {
+                data_rows += 1;
+                if data_rows > ANKI_TSV_MAX_ROWS {
+                    return Err(AnkiTsvError::TooManyRows {
+                        limit: ANKI_TSV_MAX_ROWS,
+                    });
+                }
+                let parsed =
+                    parse_tsv_row(&cols, directives, deck_container_id, line_no, &mut warnings);
+                if parsed.is_empty() {
+                    skipped_count += 1;
+                    continue;
+                }
+                if cards.len().saturating_add(parsed.len()) > ANKI_TSV_MAX_ROWS {
+                    return Err(AnkiTsvError::TooManyRows {
+                        limit: ANKI_TSV_MAX_ROWS,
+                    });
+                }
+                cards.extend(parsed);
+            }
         }
-        if let Some(directive) = line.strip_prefix('#') {
-            apply_directive(&mut directives, directive)?;
-            continue;
-        }
-        let cols: Vec<&str> = line.split('\t').collect();
-        if cols.len() > ANKI_TSV_MAX_COLUMNS {
-            return Err(AnkiTsvError::TooManyColumns {
-                line: line_no,
-                columns: cols.len(),
-                limit: ANKI_TSV_MAX_COLUMNS,
-            });
-        }
-        let parsed = parse_tsv_row(&cols, directives, deck_container_id, line_no, &mut warnings);
-        if parsed.is_empty() {
-            skipped_count += 1;
-            continue;
-        }
-        if cards.len().saturating_add(parsed.len()) > ANKI_TSV_MAX_ROWS {
-            return Err(AnkiTsvError::TooManyRows {
-                limit: ANKI_TSV_MAX_ROWS,
-            });
-        }
-        cards.extend(parsed);
     }
 
     Ok(ParsedAnkiTsv {
@@ -182,315 +165,44 @@ pub fn parse_anki_tsv(
     })
 }
 
-/// Exports FSRS cards into an Anki-compatible `.tsv` string with optional UTF-8 BOM,
-/// sanitizing embedded tabs/newlines and guarding spreadsheet formula prefixes.
-#[must_use]
-pub fn format_anki_tsv(cards: &[ExportableFsrsCard<'_>], bom: TsvBom) -> String {
-    let mut out = String::with_capacity(cards.len() * 128 + 128);
+/// Appends the Anki `.tsv` header block (and optional UTF-8 BOM) into `out`.
+pub fn write_anki_tsv_header(out: &mut String, bom: TsvBom) {
     if bom == TsvBom::WithBom {
         out.push_str(UTF8_BOM);
     }
-    out.push_str(
-        "#separator:tab\n#html:false\n#fvoci-escape:v1\n#notetype column:1\n#tags column:5\n",
-    );
+    out.push_str(ANKI_TSV_HEADER);
+}
+
+/// Appends one RFC-quoted Anki `.tsv` row for `card` into `out`.
+pub fn write_anki_tsv_row(out: &mut String, card: &ExportableFsrsCard<'_>) {
+    let kind_word = match card.card_kind {
+        FsrsCardKind::Qa => "Basic",
+        FsrsCardKind::Cloze => "Cloze",
+    };
+    let cloze_col = card.cloze_index.clamp(MIN_CLOZE_INDEX, MAX_CLOZE_INDEX);
+    let joined_tags = card.tags.join(" ");
+
+    out.push_str(kind_word);
+    out.push('\t');
+    write_export_cell(out, card.front);
+    out.push('\t');
+    write_export_cell(out, card.back);
+    let _ = write!(out, "\t{cloze_col}\t");
+    write_export_cell(out, &joined_tags);
+    out.push('\n');
+}
+
+/// Exports FSRS cards into an Anki-compatible `.tsv` string with optional UTF-8 BOM,
+/// RFC-quoting embedded tabs, newlines, or quotes while keeping backslashes verbatim and
+/// guarding spreadsheet formula prefixes losslessly.
+#[must_use]
+pub fn format_anki_tsv(cards: &[ExportableFsrsCard<'_>], bom: TsvBom) -> String {
+    let mut out = String::with_capacity(cards.len() * 128 + 128);
+    write_anki_tsv_header(&mut out, bom);
     for card in cards {
-        let kind_word = match card.card_kind {
-            FsrsCardKind::Qa => "Basic",
-            FsrsCardKind::Cloze => "Cloze",
-        };
-        let front = sanitize_export_cell(card.front);
-        let back = sanitize_export_cell(card.back);
-        let cloze_col = card.cloze_index.clamp(MIN_CLOZE_INDEX, MAX_CLOZE_INDEX);
-        let joined_tags = card.tags.join(" ");
-        let tags = sanitize_export_cell(&joined_tags);
-        let _ = writeln!(out, "{kind_word}\t{front}\t{back}\t{cloze_col}\t{tags}");
+        write_anki_tsv_row(&mut out, card);
     }
     out
-}
-
-fn apply_directive(directives: &mut TsvDirectives, raw: &str) -> Result<(), AnkiTsvError> {
-    let Some((key, value)) = raw.split_once(':') else {
-        return Ok(());
-    };
-    let key = key.trim().to_ascii_lowercase();
-    let value = value.trim().to_ascii_lowercase();
-    match key.as_str() {
-        "separator" => {
-            if value != "tab" && value != "\\t" {
-                return Err(AnkiTsvError::UnsupportedSeparator);
-            }
-        }
-        "html" => {
-            directives.html_mode = value != "false";
-        }
-        "fvoci-escape" => {
-            directives.fvoci_escape = value == "v1";
-        }
-        "tags column" => {
-            if let Ok(col) = value.parse::<usize>()
-                && (1..=ANKI_TSV_MAX_COLUMNS).contains(&col)
-            {
-                directives.tags_column = Some(col - 1);
-            }
-        }
-        "notetype column" => {
-            if let Ok(col) = value.parse::<usize>()
-                && (1..=ANKI_TSV_MAX_COLUMNS).contains(&col)
-            {
-                directives.notetype_column = Some(col - 1);
-            }
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-struct RowContext<'a> {
-    field_cols: Vec<&'a str>,
-    tags_raw: Option<&'a str>,
-    format: TsvFieldFormat,
-    deck_container_id: Option<&'a str>,
-    line_no: usize,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClozeColMode {
-    Dedicated,
-    Optional,
-}
-
-fn parse_tsv_row(
-    cols: &[&str],
-    directives: TsvDirectives,
-    deck_container_id: Option<&str>,
-    line_no: usize,
-    warnings: &mut Vec<String>,
-) -> Vec<NewFsrsCard> {
-    let mut explicit_cloze = false;
-    let mut explicit_qa = false;
-    let mut field_cols = Vec::with_capacity(cols.len());
-    let mut tags_raw: Option<&str> = None;
-
-    for (idx, &cell) in cols.iter().enumerate() {
-        if directives.notetype_column == Some(idx) {
-            let lower = cell.trim().to_ascii_lowercase();
-            if lower.contains("cloze") {
-                explicit_cloze = true;
-            } else if !lower.is_empty() {
-                explicit_qa = true;
-            }
-            continue;
-        }
-        if directives.tags_column == Some(idx) {
-            tags_raw = Some(cell);
-            continue;
-        }
-        field_cols.push(cell);
-    }
-
-    let format = if directives.html_mode {
-        TsvFieldFormat::Html
-    } else if directives.fvoci_escape {
-        TsvFieldFormat::FvociEscaped
-    } else {
-        TsvFieldFormat::PlainText
-    };
-    let front = sanitize_import_field(field_cols.first().copied().unwrap_or(""), format);
-    let back = sanitize_import_field(field_cols.get(1).copied().unwrap_or(""), format);
-
-    if front.is_empty() {
-        push_warning(
-            warnings,
-            format!("line {line_no}: skipped empty front field"),
-        );
-        return Vec::new();
-    }
-    if front.chars().count() > FSRS_CARD_TEXT_MAX_CHARS
-        || back.chars().count() > FSRS_CARD_TEXT_MAX_CHARS
-    {
-        push_warning(
-            warnings,
-            format!("line {line_no}: skipped card exceeding {FSRS_CARD_TEXT_MAX_CHARS} characters"),
-        );
-        return Vec::new();
-    }
-
-    let ctx = RowContext {
-        field_cols,
-        tags_raw,
-        format,
-        deck_container_id,
-        line_no,
-    };
-    let indices = cloze_indices(&front);
-    if explicit_cloze && indices.is_empty() {
-        push_warning(
-            warnings,
-            format!(
-                "line {line_no}: skipped cloze card without a {{{{c1::...}}}} or {{{{...}}}} deletion"
-            ),
-        );
-        return Vec::new();
-    }
-    if (!explicit_qa || explicit_cloze) && !indices.is_empty() {
-        return build_cloze_cards(&ctx, &front, &back, &indices, warnings);
-    }
-    build_qa_card(&ctx, front, back, warnings)
-}
-
-fn build_cloze_cards(
-    ctx: &RowContext<'_>,
-    front: &str,
-    back: &str,
-    indices: &[i32],
-    warnings: &mut Vec<String>,
-) -> Vec<NewFsrsCard> {
-    let raw_third = ctx
-        .field_cols
-        .get(2)
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty());
-    let mode = if ctx.tags_raw.is_some() || ctx.field_cols.len() >= 4 {
-        ClozeColMode::Dedicated
-    } else {
-        ClozeColMode::Optional
-    };
-    let explicit_cloze_index = match parse_cloze_index_col(raw_third, mode) {
-        Ok(index) => index,
-        Err(bad) => {
-            push_warning(
-                warnings,
-                format!(
-                    "line {}: skipped cloze card with invalid clozeIndex {bad:?}",
-                    ctx.line_no
-                ),
-            );
-            return Vec::new();
-        }
-    };
-    if let Some(index) = explicit_cloze_index
-        && !indices.contains(&index)
-    {
-        push_warning(
-            warnings,
-            format!(
-                "line {}: skipped cloze card with clozeIndex {index} not present in front",
-                ctx.line_no
-            ),
-        );
-        return Vec::new();
-    }
-    let tags_source = ctx.tags_raw.or_else(|| {
-        ctx.field_cols
-            .get(if explicit_cloze_index.is_some() { 3 } else { 2 })
-            .copied()
-    });
-    let tags = parse_row_tags(tags_source, ctx.format);
-    let chosen: Vec<i32> = explicit_cloze_index.map_or_else(|| indices.to_vec(), |i| vec![i]);
-    chosen
-        .into_iter()
-        .map(|cloze_index| NewFsrsCard {
-            deck_container_id: ctx.deck_container_id.map(str::to_owned),
-            card_kind: FsrsCardKind::Cloze,
-            front: front.to_owned(),
-            back: back.to_owned(),
-            cloze_index,
-            tags: tags.clone(),
-            source: None,
-        })
-        .collect()
-}
-
-fn build_qa_card(
-    ctx: &RowContext<'_>,
-    front: String,
-    back: String,
-    warnings: &mut Vec<String>,
-) -> Vec<NewFsrsCard> {
-    if back.is_empty() {
-        push_warning(
-            warnings,
-            format!(
-                "line {}: skipped Q/A card with empty back field",
-                ctx.line_no
-            ),
-        );
-        return Vec::new();
-    }
-    let raw_third = ctx
-        .field_cols
-        .get(2)
-        .map(|value| value.trim())
-        .filter(|value| !value.is_empty());
-    let tags_source = ctx.tags_raw.or_else(|| {
-        let idx = if ctx.field_cols.len() >= 4
-            && raw_third.and_then(|v| v.parse::<i32>().ok()).is_some()
-        {
-            3
-        } else {
-            2
-        };
-        ctx.field_cols.get(idx).copied()
-    });
-    let tags = parse_row_tags(tags_source, ctx.format);
-    vec![NewFsrsCard {
-        deck_container_id: ctx.deck_container_id.map(str::to_owned),
-        card_kind: FsrsCardKind::Qa,
-        front,
-        back,
-        cloze_index: MIN_CLOZE_INDEX,
-        tags,
-        source: None,
-    }]
-}
-
-fn parse_cloze_index_col(raw: Option<&str>, mode: ClozeColMode) -> Result<Option<i32>, &str> {
-    let Some(value) = raw else {
-        return Ok(None);
-    };
-    if let Ok(parsed) = value.parse::<i32>() {
-        return Ok(Some(parsed));
-    }
-    match mode {
-        ClozeColMode::Dedicated => Err(value),
-        ClozeColMode::Optional => Ok(None),
-    }
-}
-
-fn parse_row_tags(tags_source: Option<&str>, format: TsvFieldFormat) -> Vec<String> {
-    let Some(raw) = tags_source else {
-        return Vec::new();
-    };
-    if format == TsvFieldFormat::FvociEscaped {
-        let decoded = sanitize_import_field(raw, TsvFieldFormat::FvociEscaped);
-        parse_tags(&decoded)
-    } else {
-        parse_tags(raw)
-    }
-}
-
-fn push_warning(warnings: &mut Vec<String>, message: String) {
-    if warnings.len() < ANKI_TSV_MAX_WARNINGS {
-        warnings.push(message);
-    }
-}
-
-fn parse_tags(raw: &str) -> Vec<String> {
-    let mut tags = Vec::new();
-    for token in raw.split_whitespace() {
-        let cleaned = strip_control_chars(token);
-        let trimmed = cleaned.trim();
-        if trimmed.is_empty() || trimmed.chars().count() > FSRS_TAG_MAX_CHARS {
-            continue;
-        }
-        if !tags.iter().any(|existing: &String| existing == trimmed) {
-            tags.push(trimmed.to_owned());
-            if tags.len() >= FSRS_MAX_TAGS {
-                break;
-            }
-        }
-    }
-    tags
 }
 
 #[cfg(test)]

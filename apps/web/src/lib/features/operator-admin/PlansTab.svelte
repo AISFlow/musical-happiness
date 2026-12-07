@@ -1,9 +1,7 @@
 <!--
   Tab 6 of `/admin`: the plans of the shared organizations. The operator names an
-  organization by its ID (Subject rights lists a user's organizations with theirs),
-  reads its plan, what the plan lets it use, and who set it last, when and why, and
-  sets another with a reason, which the server records in `operator_audit_log`. No
-  payment is asked or told here: a plan is set by hand.
+  organization by its ID, reads its tier, orthogonal billing mode, resolved limits and
+  capabilities, and who set it last, and updates it with an audited reason.
 -->
 <script lang="ts">
   import SearchIcon from '@lucide/svelte/icons/search';
@@ -13,12 +11,18 @@
   import { isBackendError } from '$lib/state/backend.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import type { EntitlementGrantRequest } from '$lib/state/plan-types.ts';
+  import {
+    billingSummary,
+    CAPABILITY_NAMES,
+    limitText,
+    retentionText,
+    tierName,
+  } from '$lib/state/plan-words.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
 
-  import { CAPABILITY_NAMES, limitText, tierName } from '$lib/state/plan-words.ts';
   import { formatOperatorTimestamp, operatorErrorMessage } from './operator-export.ts';
   import PlanForm from './PlanForm.svelte';
 
@@ -45,11 +49,13 @@
 
   const counts = $derived(new Intl.NumberFormat(locale));
 
-  /** What the plan shown lets its organization use, each limit by its name. */
+  /** What the plan shown lets its organization use, each limit and capability by name. */
   const limits = $derived.by(() => {
     const view = plans.plan?.entitlements;
     if (!view) return [];
     const count = (value: number) => counts.format(value);
+    const flag = (allowed: boolean) =>
+      allowed ? m.operator_plans_sso_yes() : m.operator_plans_sso_no();
     const names = CAPABILITY_NAMES;
     return [
       [names.maxMembers(), limitText(view.maxMembers, count)],
@@ -57,24 +63,23 @@
       [names.maxFileBytes(), limitText(view.maxFileBytes, humanFileSize)],
       [names.formSubmissionsPerMonth(), limitText(view.formSubmissionsPerMonth, count)],
       [names.workspaceMailPerMonth(), limitText(view.workspaceMailPerMonth, count)],
+      [names.trashRetentionDays(), retentionText(view.trashRetentionDays, counts)],
       [names.maxApiTokensPerMember(), limitText(view.maxApiTokensPerMember, count)],
       [names.maxOrgWebhooks(), limitText(view.maxOrgWebhooks, count)],
-      [
-        names.canRequireSso(),
-        view.canRequireSso ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
-      ],
-      [
-        names.canUseFsrs(),
-        view.canUseFsrs ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
-      ],
-      [
-        names.canHideFormBadge(),
-        view.canHideFormBadge ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
-      ],
-      [
-        names.canExportAuditLog(),
-        view.canExportAuditLog ? m.operator_plans_sso_yes() : m.operator_plans_sso_no(),
-      ],
+      [names.canUseOrgWebhooks(), flag(view.canUseOrgWebhooks)],
+      [names.canUseBoardAutomations(), flag(view.canUseBoardAutomations)],
+      [names.canRequireSso(), flag(view.canRequireSso)],
+      [names.canManageEnterprisePolicies(), flag(view.canManageEnterprisePolicies)],
+      [names.canHideFormBadge(), flag(view.canHideFormBadge)],
+      [names.canExportAuditLog(), flag(view.canExportAuditLog)],
+      [names.canSealRevisions(), flag(view.canSealRevisions)],
+      [names.canUseByokEmbeddings(), flag(view.canUseByokEmbeddings)],
+      [names.canUseHostedEmbeddings(), flag(view.canUseHostedEmbeddings)],
+      [names.canEnforcePrivateEmbeddings(), flag(view.canEnforcePrivateEmbeddings)],
+      [names.canUseHwpRag(), flag(view.canUseHwpRag)],
+      [names.canEditHwpStudio(), flag(view.canEditHwpStudio)],
+      [names.canIngestDoiArxiv(), flag(view.canIngestDoiArxiv)],
+      [names.canUseFsrs(), flag(view.canUseFsrs)],
     ] as const;
   });
 
@@ -155,6 +160,9 @@
           <Badge variant="secondary" data-testid="operator-plan-tier-shown">
             {tierName(plan.tier)}
           </Badge>
+          <Badge variant="outline" data-testid="operator-plan-billing-shown">
+            {billingSummary(plan.billingMode, plan.licensedSeats, counts)}
+          </Badge>
           {#if plan.alphaEarlyAdopter}
             <Badge variant="outline">{m.operator_plans_alpha()}</Badge>
           {/if}
@@ -172,10 +180,12 @@
 
       <div class="grid gap-2">
         <h3 class="text-sm font-medium">{m.operator_plans_effective()}</h3>
-        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
+        <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
           {#each limits as [name, value] (name)}
-            <dt class="text-muted-foreground">{name}</dt>
-            <dd class="tabular-nums">{value}</dd>
+            <div class="contents sm:flex sm:items-center sm:justify-between sm:gap-3">
+              <dt class="text-muted-foreground">{name}</dt>
+              <dd class="tabular-nums">{value}</dd>
+            </div>
           {/each}
         </dl>
       </div>
