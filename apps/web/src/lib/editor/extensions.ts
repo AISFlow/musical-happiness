@@ -51,6 +51,7 @@ import { Reference, type ReferenceOptions } from './reference.ts';
 import { isAllowedHref, isFileId, isUserId } from './schema.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
 import { BodyTaskItem } from './task-item.ts';
+import { Transclusion, type TransclusionOptions } from './transclusion.ts';
 
 function isAutoLinkable(url: string): boolean {
   if (!isAllowedHref(url)) return false;
@@ -327,6 +328,8 @@ export interface BodyExtensionOptions {
   reference?: Partial<ReferenceOptions>;
   /** Without it board views are drawn as views the reader may not see (board-view.ts). */
   boardView?: BoardViewOptions;
+  /** Without it transclusions are drawn as what the reader may not see (transclusion.ts). */
+  transclusion?: TransclusionOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -361,6 +364,7 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     DetailsContent,
     Callout,
     BoardView.configure(options.boardView ?? {}),
+    Transclusion.configure(options.transclusion ?? {}),
     // Marks
     Bold,
     Italic,

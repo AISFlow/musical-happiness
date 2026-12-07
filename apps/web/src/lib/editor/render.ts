@@ -37,6 +37,7 @@ import {
 } from './drawing.ts';
 import { fileUrl } from './files.ts';
 import { drawBoardViewPlace } from './board-view-read.ts';
+import { drawTransclusionPlace } from './transclusion-read.ts';
 import { drawBlock } from './render-blocks.ts';
 import { drawTable } from './render-table.ts';
 import {
@@ -421,6 +422,8 @@ class BodyDrawing {
         return drawTable(this.#page, node, childrenOf, (tag, cell) => this.#container(tag, cell));
       case 'boardView':
         return drawBoardViewPlace(this.#page, node.attrs?.viewId);
+      case 'transclusion':
+        return drawTransclusionPlace(this.#page, node.attrs?.id, node.attrs?.heading);
       case 'details':
       case 'callout':
         return drawBlock(this.#page, node, childrenOf, (tag, part, line) =>

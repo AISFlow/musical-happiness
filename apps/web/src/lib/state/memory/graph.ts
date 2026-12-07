@@ -33,12 +33,12 @@ const BLOCK_KIND: Record<ContainerKind, GraphNodeKind> = {
   course: 'unit',
 };
 
-/** What a body names: its references and the views of boards it shows. */
+/** What a body names: its references and transclusions, and the views of boards it shows. */
 function linkedIn(node: DocNode | null | undefined): string[] {
   if (!node) return [];
   const attrs = node.attrs ?? {};
   const own =
-    node.type === 'reference' && typeof attrs.id === 'string'
+    (node.type === 'reference' || node.type === 'transclusion') && typeof attrs.id === 'string'
       ? [attrs.id]
       : node.type === 'boardView' && typeof attrs.viewId === 'string'
         ? [attrs.viewId]

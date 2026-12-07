@@ -11,12 +11,20 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+use crate::BlockError;
 use crate::allowlist;
+
+mod links;
+
+use links::{
+    Link, clear_mentions_in, is_board_view, is_transclusion, mentioned_user, reference_target,
+    rename_links_in, shown_view,
+};
 
 /// The version of the set of nodes and marks a stored body is written in: 4 added the
 /// file block, 5 the table, 6 the toggle (`details`) and the callout, 7 the board view
-/// (`boardView`).
-pub const BODY_VERSION: i64 = 7;
+/// (`boardView`), 8 the transclusion (`transclusion`).
+pub const BODY_VERSION: i64 = 8;
 
 /// The largest body, as serialized JSON, in bytes.
 pub const BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -188,9 +196,9 @@ impl Body {
         ids
     }
 
-    /// The identifiers of the blocks the references of the body name, each once, in the
-    /// order they come. Whether such a block is there, and for whom, the body does not
-    /// say.
+    /// The identifiers of the blocks the references and the transclusions of the body
+    /// name, each once, in the order they come. Whether such a block is there, and for
+    /// whom, the body does not say.
     #[must_use]
     pub fn reference_ids(&self) -> Vec<&str> {
         let mut ids: Vec<&str> = Vec::new();
@@ -303,6 +311,24 @@ impl Body {
         })
     }
 
+    /// Checks that the body may be a comment's: a comment is a line said beside a card,
+    /// a page or a unit, which holds no file (files go in their body) and shows no
+    /// block whole.
+    ///
+    /// # Errors
+    ///
+    /// [`BlockError::FileBlockInComment`] for a file block, and
+    /// [`BlockError::TransclusionInComment`] for a transclusion.
+    pub fn check_comment(&self) -> Result<(), BlockError> {
+        if self.has_file_blocks() {
+            return Err(BlockError::FileBlockInComment);
+        }
+        if any_node(&self.document, &is_transclusion) {
+            return Err(BlockError::TransclusionInComment);
+        }
+        Ok(())
+    }
+
     /// Empties the `id` of every reference that names none of `shown`, and the `viewId`
     /// of every board view: the body as it goes to whoever reads a board by its link,
     /// who is told of the cards of that board and of nothing else of the workspace, not
@@ -393,95 +419,6 @@ fn named_file<'v>(node: &'v Value, kinds: &[&str]) -> Option<&'v str> {
         return None;
     }
     node.get("attrs")?.get("fileId")?.as_str()
-}
-
-/// The kind of node that shows a view of a board.
-const BOARD_VIEW: &str = "boardView";
-
-/// Whether a node is a board view.
-fn is_board_view(node: &Value) -> bool {
-    node.get("type").and_then(Value::as_str) == Some(BOARD_VIEW)
-}
-
-/// The view a board view shows; `None` for any other node, and for one emptied for a
-/// reader by link.
-fn shown_view(node: &Value) -> Option<&str> {
-    if !is_board_view(node) {
-        return None;
-    }
-    let id = node.get("attrs")?.get("viewId")?.as_str()?;
-    (!id.is_empty()).then_some(id)
-}
-
-/// What names a block by its identifier: a reference, in a line, or a board view, a
-/// block of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Link {
-    Reference,
-    BoardView,
-}
-
-/// The identifier of the block a reference node names.
-fn reference_target(node: &Value) -> Option<&str> {
-    if node.get("type").and_then(Value::as_str) != Some("reference") {
-        return None;
-    }
-    node.get("attrs")?.get("id")?.as_str()
-}
-
-/// The user a mention node names; `None` for any other node, and for a mention that
-/// names nobody.
-fn mentioned_user(node: &Value) -> Option<&str> {
-    if node.get("type").and_then(Value::as_str) != Some("mention") {
-        return None;
-    }
-    let id = node.get("attrs")?.get("userId")?.as_str()?;
-    (!id.is_empty()).then_some(id)
-}
-
-/// Empties the `userId` of every mention below and at `node`.
-fn clear_mentions_in(node: &mut Value) {
-    if node.get("type").and_then(Value::as_str) == Some("mention") {
-        if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
-            attrs.insert("userId".to_owned(), Value::String(String::new()));
-        }
-        return;
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        for child in children {
-            clear_mentions_in(child);
-        }
-    }
-}
-
-/// Puts in every reference and board view below and at `node` what `rename` gives for
-/// its kind and identifier, if it gives any.
-fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> Option<String>) {
-    let named = match (reference_target(node), is_board_view(node)) {
-        (Some(id), _) => Some((Link::Reference, "id", id)),
-        (None, true) => {
-            let id = node
-                .get("attrs")
-                .and_then(|attrs| attrs.get("viewId"))
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            Some((Link::BoardView, "viewId", id))
-        }
-        (None, false) => None,
-    };
-    if let Some((kind, attribute, id)) = named {
-        if let Some(new_id) = rename(kind, id)
-            && let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut)
-        {
-            attrs.insert(attribute.to_owned(), Value::String(new_id));
-        }
-        return;
-    }
-    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
-        for child in children {
-            rename_links_in(child, rename);
-        }
-    }
 }
 
 /// Renames the file of every image and file block below and at `node`, and turns one

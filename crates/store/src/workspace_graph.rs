@@ -154,46 +154,45 @@ impl Store {
         if container_ids.is_empty() || at_most == 0 {
             return Ok(GraphLinks::default());
         }
-        let limit = i64::try_from(at_most.saturating_add(1)).unwrap_or(i64::MAX);
         self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT CASE WHEN s.type = 'comment' THEN s.parent_id ELSE s.id END, t.id, \
-                 t.type, t.container_id FROM blocks s \
-                 JOIN body_links l ON l.source_id = s.id",
-            );
-            sql.push(&scope.same_organization(&[("l", "s")]))
-                .push(" JOIN blocks t ON t.id = l.target_id")
-                .push(&scope.same_organization(&[("t", "l")]))
-                .push(" WHERE s.container_id IN (")
-                .bind_list(container_ids.iter().map(|id| Id(id)))
-                .push(
-                    ") AND (s.type IN ('card', 'page', 'unit') \
-                     OR (s.type = 'comment' AND s.parent_id IS NOT NULL)) AND t.container_id IN (",
-                )
-                .bind_list(container_ids.iter().map(|id| Id(id)))
-                .push(") AND t.type IN ('card', 'page', 'unit', 'view') AND ")
-                .push(&json_not_template(scope, "s.fields"))
-                .push(" AND ")
-                .push(&json_not_template(scope, "t.fields"));
+            let mut sql = links_between(scope, container_ids);
             if let Some(center) = center {
                 sql.push_bind(" AND (s.container_id = ", Id(center))
                     .push_bind(" OR t.container_id = ", Id(center))
                     .push(")");
             }
-            sql.push(" ORDER BY 1, 2").push_bind(" LIMIT ", limit);
-            let rows = scope.fetch_all(sql).await?;
-            let mut links = Vec::with_capacity(rows.len().min(at_most));
-            for row in &rows {
-                links.push(GraphLink {
-                    source_id: row.id(0)?,
-                    target_id: row.id(1)?,
-                    target_type: crate::blocks::block_type_column(row, 2, "type")?,
-                    target_container_id: row.id(3)?,
-                });
-            }
-            let more = links.len() > at_most;
-            links.truncate(at_most);
-            Ok(GraphLinks { links, more })
+            read_links(scope, sql, at_most).await
+        })
+        .await
+    }
+
+    /// The links between the blocks on `container_ids`, as [`Store::graph_links`] reads
+    /// them, that touch one of `ids` (cards, pages and units): whose source is one, or is
+    /// a comment on one, or whose target is one. What the neighbors of those blocks are
+    /// is read from them, one step of a walk of the graph at a time.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn graph_links_touching(
+        &self,
+        container_ids: &[&str],
+        ids: &[&str],
+        at_most: usize,
+    ) -> Result<GraphLinks, StoreError> {
+        if container_ids.is_empty() || ids.is_empty() || at_most == 0 {
+            return Ok(GraphLinks::default());
+        }
+        self.with_conn(async |scope| {
+            let mut sql = links_between(scope, container_ids);
+            sql.push(" AND (l.source_id IN (")
+                .bind_list(ids.iter().map(|id| Id(id)))
+                .push(") OR (s.type = 'comment' AND s.parent_id IN (")
+                .bind_list(ids.iter().map(|id| Id(id)))
+                .push(")) OR l.target_id IN (")
+                .bind_list(ids.iter().map(|id| Id(id)))
+                .push("))");
+            read_links(scope, sql, at_most).await
         })
         .await
     }
@@ -310,6 +309,55 @@ impl Store {
         })
         .await
     }
+}
+
+/// The statement of the links between the blocks on `container_ids`, as
+/// [`Store::graph_links`] reads them, to which a caller adds what else it holds them to.
+fn links_between(scope: &Scope<'_>, container_ids: &[&str]) -> Sql {
+    let mut sql = scope.sql(
+        "SELECT CASE WHEN s.type = 'comment' THEN s.parent_id ELSE s.id END, t.id, \
+         t.type, t.container_id FROM blocks s \
+         JOIN body_links l ON l.source_id = s.id",
+    );
+    sql.push(&scope.same_organization(&[("l", "s")]))
+        .push(" JOIN blocks t ON t.id = l.target_id")
+        .push(&scope.same_organization(&[("t", "l")]))
+        .push(" WHERE s.container_id IN (")
+        .bind_list(container_ids.iter().map(|id| Id(id)))
+        .push(
+            ") AND (s.type IN ('card', 'page', 'unit') \
+             OR (s.type = 'comment' AND s.parent_id IS NOT NULL)) AND t.container_id IN (",
+        )
+        .bind_list(container_ids.iter().map(|id| Id(id)))
+        .push(") AND t.type IN ('card', 'page', 'unit', 'view') AND ")
+        .push(&json_not_template(scope, "s.fields"))
+        .push(" AND ")
+        .push(&json_not_template(scope, "t.fields"));
+    sql
+}
+
+/// Reads the links `sql` selects ([`links_between`]), by their source and then their
+/// target: at most `at_most`, and whether there were more.
+async fn read_links(
+    scope: &mut Scope<'_>,
+    mut sql: Sql,
+    at_most: usize,
+) -> Result<GraphLinks, StoreError> {
+    let limit = i64::try_from(at_most.saturating_add(1)).unwrap_or(i64::MAX);
+    sql.push(" ORDER BY 1, 2").push_bind(" LIMIT ", limit);
+    let rows = scope.fetch_all(sql).await?;
+    let mut links = Vec::with_capacity(rows.len().min(at_most));
+    for row in &rows {
+        links.push(GraphLink {
+            source_id: row.id(0)?,
+            target_id: row.id(1)?,
+            target_type: crate::blocks::block_type_column(row, 2, "type")?,
+            target_container_id: row.id(3)?,
+        });
+    }
+    let more = links.len() > at_most;
+    links.truncate(at_most);
+    Ok(GraphLinks { links, more })
 }
 
 /// Whether the member `isTemplate` of the JSON in `column` is anything but `true`.

@@ -1,0 +1,108 @@
+//! What in a body names a block or a person: a reference, a transclusion and a board
+//! view name a block by its identifier, a mention names a user; and what reads and
+//! rewrites those names.
+
+use serde_json::Value;
+
+/// The kind of node that shows a view of a board.
+const BOARD_VIEW: &str = "boardView";
+
+/// Whether a node is a board view.
+pub(super) fn is_board_view(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some(BOARD_VIEW)
+}
+
+/// The view a board view shows; `None` for any other node, and for one emptied for a
+/// reader by link.
+pub(super) fn shown_view(node: &Value) -> Option<&str> {
+    if !is_board_view(node) {
+        return None;
+    }
+    let id = node.get("attrs")?.get("viewId")?.as_str()?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// What names a block by its identifier: a reference, in a line, or a transclusion (a
+/// reference shown whole), or a board view, a block of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Link {
+    Reference,
+    BoardView,
+}
+
+/// The kind of node that shows a card, a page or a unit whole, or the part of it below
+/// one of its headings: a reference shown, which names its block as a reference does.
+const TRANSCLUSION: &str = "transclusion";
+
+/// Whether a node is a transclusion.
+pub(super) fn is_transclusion(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some(TRANSCLUSION)
+}
+
+/// The identifier of the block a reference node, or a transclusion, names.
+pub(super) fn reference_target(node: &Value) -> Option<&str> {
+    let kind = node.get("type").and_then(Value::as_str)?;
+    if kind != "reference" && kind != TRANSCLUSION {
+        return None;
+    }
+    node.get("attrs")?.get("id")?.as_str()
+}
+
+/// The user a mention node names; `None` for any other node, and for a mention that
+/// names nobody.
+pub(super) fn mentioned_user(node: &Value) -> Option<&str> {
+    if node.get("type").and_then(Value::as_str) != Some("mention") {
+        return None;
+    }
+    let id = node.get("attrs")?.get("userId")?.as_str()?;
+    (!id.is_empty()).then_some(id)
+}
+
+/// Empties the `userId` of every mention below and at `node`.
+pub(super) fn clear_mentions_in(node: &mut Value) {
+    if node.get("type").and_then(Value::as_str) == Some("mention") {
+        if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+            attrs.insert("userId".to_owned(), Value::String(String::new()));
+        }
+        return;
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            clear_mentions_in(child);
+        }
+    }
+}
+
+/// Puts in every reference and board view below and at `node` what `rename` gives for
+/// its kind and identifier, if it gives any.
+pub(super) fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> Option<String>) {
+    let named = match (reference_target(node), is_board_view(node)) {
+        (Some(id), _) => Some((Link::Reference, "id", id)),
+        (None, true) => {
+            let id = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("viewId"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some((Link::BoardView, "viewId", id))
+        }
+        (None, false) => None,
+    };
+    if let Some((kind, attribute, id)) = named {
+        if let Some(new_id) = rename(kind, id)
+            && let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut)
+        {
+            // A transclusion that names nothing shows nothing: not even which heading.
+            if new_id.is_empty() {
+                attrs.remove("heading");
+            }
+            attrs.insert(attribute.to_owned(), Value::String(new_id));
+        }
+        return;
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            rename_links_in(child, rename);
+        }
+    }
+}

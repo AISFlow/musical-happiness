@@ -17,6 +17,7 @@ import {
   isUserId,
   MAX_LATEX,
 } from './schema.ts';
+import { isTransclusionHeading } from './schema-rules.ts';
 import { allowedSpan, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
 
 function checkNodeAttrs(node: ProseMirrorNode): void {
@@ -61,6 +62,15 @@ function checkNodeAttrs(node: ProseMirrorNode): void {
       break;
     case 'reference':
       if (!isBlockId(attrs.id)) throw new RangeError('Invalid reference id attribute');
+      break;
+    case 'transclusion':
+      if (!isBlockId(attrs.id)) throw new RangeError('Invalid transclusion id attribute');
+      if (
+        attrs.heading !== undefined &&
+        attrs.heading !== null &&
+        !isTransclusionHeading(attrs.heading)
+      )
+        throw new RangeError('Invalid transclusion heading attribute');
       break;
     case 'inlineMath':
     case 'blockMath':

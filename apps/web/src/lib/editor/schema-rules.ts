@@ -78,3 +78,12 @@ export const DEFAULT_TONE: CalloutTone = 'info';
 
 export const isCalloutTone = (value: unknown): value is CalloutTone =>
   isOneOf(CALLOUT_TONES)(value);
+
+/** The blocks as wide as the page that a body shows live: a board view and a transclusion. */
+export const WIDE_BLOCKS = ['boardView', 'transclusion'] as const;
+
+/** The longest heading a transclusion shows the part of its page below, as the server counts it. */
+export const MAX_TRANSCLUSION_HEADING = 300;
+
+/** The heading of a transclusion: the words of one heading of what it shows. */
+export const isTransclusionHeading: AttributeRule = isNonEmptyText(MAX_TRANSCLUSION_HEADING);

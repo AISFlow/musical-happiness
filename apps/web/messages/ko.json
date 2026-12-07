@@ -983,6 +983,7 @@
   "editor_callout_danger": "위험",
   "board_view_unseen": "볼 수 없는 보드 뷰",
   "editor_slash_board_view": "보드 뷰",
+  "editor_transclusion_unseen": "볼 수 없는 임베드 노트",
   "editor_board_view_as_link": "링크로",
   "editor_board_view_as_embed": "임베드로",
   "editor_board_view_paste_label": "붙여 넣은 뷰 주소를 넣는 방법",

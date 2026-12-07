@@ -234,7 +234,7 @@ pub use uploads::{
     UPLOAD_LIFETIME_MILLIS,
 };
 pub use users::sanitize;
-pub use workspace_graph::GraphAsked;
+pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
 
 use std::sync::Arc;

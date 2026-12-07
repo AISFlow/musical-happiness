@@ -2,7 +2,8 @@
  * A body in Markdown in the in-memory backend, near enough to stand in for
  * the server's writer (`crates/server/src/app/body_markdown/write.rs`): text
  * and its marks, links, headings, lists and their tasks, quotes, code and
- * rules as Markdown; a reference as `[[id]]`, a person by `@`, and of what
+ * rules as Markdown; a reference as `[[id]]`, a transclusion as `![[id]]` or
+ * `![[id#heading]]`, a person by `@`, and of what
  * else a body holds (a table, a file) the text in it.
  */
 import type { DocMark, DocNode } from '$lib/editor/schema.ts';
@@ -96,6 +97,10 @@ function block(node: DocNode): string {
     }
     case 'horizontalRule':
       return '---';
+    case 'transclusion': {
+      const heading = attr(node, 'heading');
+      return `![[${attr(node, 'id')}${heading === '' ? '' : `#${heading}`}]]`;
+    }
     default:
       return node.content?.some((child) => child.type === 'text')
         ? inline(node)

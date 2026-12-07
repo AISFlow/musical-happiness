@@ -262,3 +262,67 @@ async fn a_diary_a_template_and_another_workspace_are_no_container_of_a_graph() 
     assert!(elsewhere.is_empty(), "{elsewhere:?}");
     test.teardown().await;
 }
+
+/// The links that touch some blocks, for a step of a local graph: those their bodies and
+/// the comments on them name, and those that name them, held to the containers given and
+/// cut at the limit; a transclusion is a link as a reference is.
+#[tokio::test]
+async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user = common::user(store, "creed.bratton").await;
+    let workspace_id = common::workspace_of(store, &[&user]).await;
+    let board = container(store, &workspace_id, &user, ContainerKind::Board).await;
+    let wiki = container(store, &workspace_id, &user, ContainerKind::Wiki).await;
+    let elsewhere = container(store, &workspace_id, &user, ContainerKind::Board).await;
+    let none = JsonMap::new;
+    let page = block(store, &wiki, "", BlockType::Page, None, none(), &user).await;
+    let far = block(store, &board, "", BlockType::Card, None, none(), &user).await;
+    let hidden = block(store, &elsewhere, "", BlockType::Card, None, none(), &user).await;
+    let shows_page = Body::parse(json!({"type": "doc", "content": [
+        {"type": "transclusion", "attrs": {"id": page, "heading": "Plan"}},
+    ]}))
+    .expect("the body may be stored");
+    let card = block(store, &board, "", BlockType::Card, shows_page, none(), &user).await;
+    let naming = |targets: &[&str]| body_naming("see", targets);
+    block(store, &board, &card, BlockType::Comment, naming(&[&far]), none(), &user).await;
+    block(store, &board, "", BlockType::Card, naming(&[&card]), none(), &user).await;
+    block(store, &elsewhere, "", BlockType::Card, naming(&[&card]), none(), &user).await;
+    block(store, &wiki, "", BlockType::Page, naming(&[&far, &hidden]), none(), &user).await;
+
+    let shown = [board.as_str(), &wiki];
+    let read = store
+        .graph_links_touching(&shown, &[&card], 10)
+        .await
+        .expect("read");
+    assert!(!read.more);
+    let mut pairs: Vec<(&str, &str)> = read
+        .links
+        .iter()
+        .map(|link| (link.source_id.as_str(), link.target_id.as_str()))
+        .collect();
+    pairs.sort_unstable();
+    assert_eq!(pairs.len(), 3, "the shown page, the comment's card, a namer: {pairs:?}");
+    assert!(pairs.contains(&(card.as_str(), page.as_str())), "{pairs:?}");
+    assert!(pairs.contains(&(card.as_str(), far.as_str())), "{pairs:?}");
+    assert_eq!(
+        pairs.iter().filter(|(_, target)| *target == card).count(),
+        1,
+        "what names it from a container not given is not read: {pairs:?}"
+    );
+
+    let cut = store
+        .graph_links_touching(&shown, &[&card], 2)
+        .await
+        .expect("read");
+    assert_eq!(cut.links.len(), 2);
+    assert!(cut.more);
+    for nothing in [
+        store.graph_links_touching(&shown, &[], 10).await,
+        store.graph_links_touching(&[], &[&card], 10).await,
+        store.graph_links_touching(&shown, &[&card], 0).await,
+    ] {
+        assert!(nothing.expect("read").links.is_empty());
+    }
+    test.teardown().await;
+}

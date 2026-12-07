@@ -310,8 +310,9 @@ pub use geo::{
     is_geo_api_key,
 };
 pub use graph::{
-    GRAPH_DEFAULT_LIMIT, GRAPH_MAX_LIMIT, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds,
-    GraphNode, GraphNodeKind, ParseGraphNodeKindError, WorkspaceGraph,
+    GRAPH_DEFAULT_LIMIT, GRAPH_LOCAL_MAX_NODES, GRAPH_MAX_LIMIT, GraphContainerKind, GraphDepth,
+    GraphEdge, GraphEdgeKind, GraphKinds, GraphNode, GraphNodeKind, ParseGraphDepthError,
+    ParseGraphNodeKindError, WorkspaceGraph,
 };
 pub use handle::{
     FALLBACK_HANDLE, HANDLE_BASE_MAX_LENGTH, LAST_NUMBERED_HANDLE, chooses_handle,

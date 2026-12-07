@@ -25,6 +25,7 @@ use super::summary::{ImportWarningCode, truncate_chars};
 use crate::error::AppError;
 
 mod fvoci;
+mod image;
 mod table;
 mod toggles;
 pub(crate) use fvoci::fvoci_markdown_to_blocks;
@@ -150,6 +151,8 @@ enum Frame {
     Image {
         dest: String,
         alt: String,
+        /// Written `![[…]]` (fvoci's dialect): a transclusion, unless it names no block.
+        wiki: bool,
     },
 }
 
@@ -364,9 +367,14 @@ impl<'r> Converter<'r> {
                 wiki: matches!(link_type, LinkType::WikiLink { .. }),
                 inlines: Vec::new(),
             })?,
-            Tag::Image { dest_url, .. } => self.push_frame(Frame::Image {
+            Tag::Image {
+                link_type,
+                dest_url,
+                ..
+            } => self.push_frame(Frame::Image {
                 dest: dest_url.into_string(),
                 alt: String::new(),
+                wiki: matches!(link_type, LinkType::WikiLink { .. }),
             })?,
             _ => {}
         }
@@ -677,72 +685,6 @@ impl<'r> Converter<'r> {
                     for item in inlines {
                         self.push_inline(item)?;
                     }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn finish_image(&mut self) -> Result<(), AppError> {
-        let Some(Frame::Image { dest, alt }) = self.frames.pop() else {
-            return Ok(());
-        };
-        match self.resolver.resolve_image(&dest) {
-            ResolvedTarget::LocalImage { file_id } => {
-                self.bump_nodes(1)?;
-                self.push_inline(InlineItem::BlockBreak(image_node(&file_id, &alt)))?;
-            }
-            ResolvedTarget::LocalFile { file_id } if self.context == BodyContext::Document => {
-                self.bump_nodes(1)?;
-                self.push_inline(InlineItem::BlockBreak(
-                    json!({"type": "file", "attrs": {"fileId": file_id}}),
-                ))?;
-            }
-            ResolvedTarget::ExternalUrl => {
-                let (node, kept_link) = linked_text_node(&alt, &dest);
-                if kept_link {
-                    self.note(
-                        ImportWarningCode::ExternalImageLinked,
-                        format!(
-                            "external image URL kept as link without fetching: {}",
-                            truncate_chars(&dest, 120)
-                        ),
-                    );
-                    let len = node.get("text").and_then(Value::as_str).map_or(0, str::len);
-                    self.bump_text_bytes(len)?;
-                    self.bump_nodes(1)?;
-                    self.push_inline(InlineItem::Node(node))?;
-                } else {
-                    self.note(
-                        ImportWarningCode::MarkdownDegraded,
-                        "external image with disallowed URL scheme dropped",
-                    );
-                    let safe_label = if alt.trim().is_empty() {
-                        "[image]"
-                    } else {
-                        alt.trim()
-                    };
-                    self.bump_text_bytes(safe_label.len())?;
-                    self.bump_nodes(1)?;
-                    self.push_inline(InlineItem::Node(
-                        json!({"type": "text", "text": safe_label}),
-                    ))?;
-                }
-            }
-            ResolvedTarget::MissingLocal
-            | ResolvedTarget::InternalReference { .. }
-            | ResolvedTarget::Mention { .. }
-            | ResolvedTarget::LocalFile { .. } => {
-                self.note(
-                    ImportWarningCode::MissingLocalAsset,
-                    format!(
-                        "referenced image not found in bundle: {}",
-                        truncate_chars(&dest, 120)
-                    ),
-                );
-                let label = if alt.is_empty() { dest } else { alt };
-                if !label.is_empty() {
-                    self.push_text(&label)?;
                 }
             }
         }
