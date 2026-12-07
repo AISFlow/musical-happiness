@@ -1,11 +1,13 @@
-//! Wave 27B end-to-end HTTP + PG18 + S3 integration tests:
+//! End-to-end HTTP, PostgreSQL and S3 tests of the bundle importer, wiki revision seals
+//! and starter templates:
 //! 1. Bounded streaming Notion/Obsidian `.zip` importer with `StreamingBlobSink` (R2 10 MiB
 //!    equal non-trailing part invariant + blob deduplication + `[[WikiLink]]` + CSV).
-//! 2. PG18 compressed wiki revision unified line-by-line Markdown diff & non-destructive restore.
+//! 2. Wiki revision unified line-by-line Markdown diff & non-destructive restore.
 //! 3. Immutable `SHA-256` ELN revision sealing (`can_seal_revisions` gate, downgrade audit
-//!    read/verify preservation, PI counter-sign separation, and HTML receipt download).
-//! 4. 1-click atomic `EDU`, `IRB` (with `22C` `board_form_consents` + `409 consent_changed` +
-//!    personal-space refusal), and `TEAM` starter templates.
+//!    read/verify preservation, PI counter-sign separation, HTML receipt download, and a
+//!    later version of an attachment leaving the seal verified).
+//! 4. 1-click atomic `EDU`, `IRB` (form made off, `board_form_consents` + `409
+//!    consent_changed` + personal-space refusal), and `TEAM` starter templates.
 
 use std::io::{Cursor, Write as _};
 
@@ -16,6 +18,7 @@ use zip::write::SimpleFileOptions;
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::fake_s3::FakeS3;
+use crate::files::{upload, uploaded_id};
 use crate::oidc::org_of;
 use crate::plans::{check_plan_limit, grant, on, operator};
 use crate::wiki_isolation::{put_on, wiki_of};
@@ -44,7 +47,7 @@ async fn make_wiki_page_with_revisions(client: &Client, wiki_id: &str) -> (Strin
     let page: Value = client
         .post(
             &format!("{TEST_WS}/wikis/{wiki_id}/pages"),
-            &json!({"title": "Protocol 27B"}),
+            &json!({"title": "Protocol 7"}),
         )
         .await
         .created_json();
@@ -80,7 +83,7 @@ async fn make_wiki_page_with_revisions(client: &Client, wiki_id: &str) -> (Strin
     (page_id, oldest, newest)
 }
 
-fn build_wave27b_notion_obsidian_zip() -> Vec<u8> {
+fn build_notion_obsidian_zip() -> Vec<u8> {
     let mut payload = vec![0_u8; 10 * MIB + 512 * 1024];
     for (idx, byte) in payload.iter_mut().enumerate() {
         *byte = u8::try_from((idx.wrapping_mul(29) + (idx >> 10)) % 251).expect("byte");
@@ -127,7 +130,7 @@ async fn notion_streaming_importer_r2_10mib_multipart_obsidian_wikilinks_and_ded
         .init_basic()
         .await;
     let org_id = org_of(&ts).await;
-    let archive = build_wave27b_notion_obsidian_zip();
+    let archive = build_notion_obsidian_zip();
 
     let upload_id =
         crate::uploads::tus_upload_import(&ts.client, TEST_WORKSPACE_ID, "notion.zip", &archive)
@@ -360,10 +363,88 @@ async fn eln_revision_seal_plan_gate_pi_signoff_receipt_and_downgrade_safety() {
     op.get(&format!("{seal_url}/receipt")).await.check_ok();
 }
 
+/// A seal keeps the file version it hashed: a later version of the attachment, with
+/// one version kept, neither prunes the sealed one nor breaks the seal's verification.
+#[tokio::test]
+async fn a_new_version_of_an_attachment_leaves_an_earlier_seal_verified() {
+    let ts = Setup::native()
+        .configure(|config| config.max_file_versions = 1)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (wiki_id, _) = wiki_of(&ts.client, "open").await;
+    let stored = uploaded_id(&upload(&ts.client, &wiki_id, "run.csv", b"temp,25\n").await);
+    let page: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/wikis/{wiki_id}/pages"),
+            &json!({"title": "Run 1"}),
+        )
+        .await
+        .created_json();
+    let at = format!(
+        "{TEST_WS}/wikis/{wiki_id}/pages/{}",
+        page["id"].as_str().expect("id")
+    );
+    let read = ts.client.get(&at).await.value();
+    let body = json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": "Raw data"}]},
+        {"type": "file", "attrs": {"fileId": stored}}]});
+    ts.client
+        .patch(&at, &json!({"readAt": read["updatedAt"], "body": body}))
+        .await
+        .check_ok();
+    let versions: Vec<Value> = ts
+        .client
+        .get(&format!("{at}/body-versions"))
+        .await
+        .ok_json();
+    let version = versions[0]["version"].as_i64().expect("a kept version");
+    let seal_url = format!("{at}/body-versions/{version}/seal");
+    let sealed: Value = ts.client.post(&seal_url, &json!({})).await.created_json();
+    assert_eq!(
+        (
+            &sealed["attachments"][0]["name"],
+            &sealed["attachments"][0]["fileVersion"]
+        ),
+        (&json!(stored), &json!(1)),
+        "the seal names the file version it hashed: {sealed}"
+    );
+
+    let next = uploaded_id(&upload(&ts.client, &wiki_id, "next.csv", b"temp,26\n").await);
+    let file_versions = format!("{TEST_WS}/containers/{wiki_id}/files/{stored}/versions");
+    ts.client
+        .post(&file_versions, &json!({"baseVersion": 1, "fileId": next}))
+        .await
+        .check_created();
+    let kept: Vec<Value> = ts.client.get(&file_versions).await.ok_json();
+    let numbers: Vec<&Value> = kept.iter().map(|kept| &kept["version"]).collect();
+    assert_eq!(numbers, [&json!(2), &json!(1)], "the sealed version stays");
+
+    let verified: Value = ts.client.get(&format!("{seal_url}/verify")).await.ok_json();
+    assert_eq!(verified["verified"], json!(true), "{verified}");
+    assert_eq!(verified["missingAttachments"], json!([]), "{verified}");
+    ts.teardown().await;
+}
+
 async fn verify_irb_consent_and_conflict(ts: &TestServer, board_id: &str, form: &Value) {
     let token = form["token"].as_str().expect("form token");
     let form_id = form["id"].as_str().expect("form id");
     let public_url = format!("/forms/{token}");
+    // Made off: its consent is boilerplate until the researcher turns it on.
+    assert_eq!(form["enabled"], json!(false), "the IRB form starts off");
+    ts.anonymous()
+        .get(&public_url)
+        .await
+        .check_status(StatusCode::NOT_FOUND);
+    ts.client
+        .patch(
+            &format!("{TEST_WS}/boards/{board_id}/forms/{form_id}"),
+            &json!({"enabled": true}),
+        )
+        .await
+        .check_ok();
     let public: Value = ts.anonymous().get(&public_url).await.ok_json();
     let digest = public["consentDigest"].as_str().expect("consentDigest");
     let fields = public["fields"].as_array().expect("form fields");

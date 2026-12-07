@@ -13,8 +13,8 @@ use crate::app::language::Language;
 use crate::auth::secret::new_secret;
 
 use super::{
-    KitContext, PublicLinks, StarterKitSpec, board_view, make_card, make_page, pick, prose,
-    select_prop, table_view,
+    KitContext, StarterKitSpec, board_view, make_card, make_page, pick, prose, select_prop,
+    table_view,
 };
 
 struct IrbProps {
@@ -159,7 +159,6 @@ fn build_irb_board(ctx: KitContext<'_>, p: &IrbProps) -> (Container, Vec<Block>)
 
 fn build_irb_form(ctx: KitContext<'_>, board_id: &str, p: &IrbProps) -> BoardForm {
     let ko = ctx.language;
-    let public_links_on = ctx.public_links == PublicLinks::Enabled;
     let mut defaults = JsonMap::new();
     if let Some(first_status) = p.status.options.first() {
         defaults.insert(p.status.id.clone(), Value::String(first_status.id.clone()));
@@ -183,7 +182,9 @@ fn build_irb_form(ctx: KitContext<'_>, board_id: &str, p: &IrbProps) -> BoardFor
                 "PII-minimized screening form for IRB study recruitment. Do not enter your legal name.",
             )
             .to_owned(),
-            enabled: public_links_on,
+            // Takes no submission until the researcher has made the boilerplate consent
+            // the wording the IRB approved, and turns it on.
+            enabled: false,
             submit_label: pick(ko, "동의 및 신청 제출", "Consent & Submit").to_owned(),
             thank_you_message: pick(
                 ko,

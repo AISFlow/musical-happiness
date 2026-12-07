@@ -182,6 +182,22 @@
         >
           {verification.result.verified ? m.wiki_rev_verify_ok() : m.wiki_rev_verify_fail()}
         </span>
+      {:else if seal && verification?.status === 'failed'}
+        <span
+          class="rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive"
+          role="alert"
+          data-testid="wiki-seal-verify-failed"
+        >
+          {m.wiki_rev_verify_error()}
+        </span>
+      {:else if seal && verification?.status === 'loading'}
+        <span
+          class="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+          role="status"
+          data-testid="wiki-seal-verify-loading"
+        >
+          {m.wiki_rev_verify_checking()}
+        </span>
       {/if}
     </div>
 
@@ -250,7 +266,7 @@
         <div class="grid gap-2 sm:grid-cols-2">
           <div>
             <dt class="text-muted-foreground">{m.wiki_rev_field_attachments()}</dt>
-            <dd class="tabular-nums">{seal.attachmentDigests.length}</dd>
+            <dd class="tabular-nums">{seal.attachments.length}</dd>
           </div>
           {#if seal.note}
             <div>

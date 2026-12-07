@@ -1,5 +1,5 @@
 /**
- * Lazy server client for PG18 wiki revision line diffing, immutable SHA-256 ELN revision
+ * Lazy server client for wiki revision line diffing, immutable SHA-256 ELN revision
  * sealing, reviewer/PI counter-sign, verification, and HTML receipt export.
  */
 import type {
@@ -19,6 +19,9 @@ type Ask = <T>(
   params: Record<string, string>,
   options?: RequestOptions,
 ) => Promise<T>;
+
+/** The most seals the server lists at once (`limit` of `listPageRevisionSeals`). */
+const SEALS_PER_REQUEST = 100;
 
 type AskBytes = (
   path: WorkspacePath,
@@ -52,11 +55,21 @@ export class ServerWikiRevisions implements WikiRevisions {
     );
   }
 
-  listSeals(wikiId: string, pageId: string): Promise<WikiRevisionSeal[]> {
-    return this.#ask<Schemas['WikiRevisionSeal'][]>('/wikis/{wikiId}/pages/{pageId}/seals', {
-      wikiId,
-      pageId,
-    });
+  async listSeals(wikiId: string, pageId: string): Promise<WikiRevisionSeal[]> {
+    const seals: WikiRevisionSeal[] = [];
+    let before: number | undefined;
+    for (;;) {
+      const page = await this.#ask<Schemas['WikiRevisionSeal'][]>(
+        '/wikis/{wikiId}/pages/{pageId}/seals',
+        { wikiId, pageId },
+        { query: { before, limit: SEALS_PER_REQUEST } },
+      );
+      seals.push(...page);
+      const last = page.at(-1);
+      // A short page is the last; the versions only go down, so this ends.
+      if (page.length < SEALS_PER_REQUEST || last === undefined) return seals;
+      before = last.version;
+    }
   }
 
   seal(wikiId: string, pageId: string, version: number, note: string): Promise<WikiRevisionSeal> {

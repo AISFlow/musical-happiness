@@ -1,12 +1,18 @@
-//! Bounded streaming decompression channels and parse-timeout guards for [`SafeBundle`].
+//! Bounded streaming decompression channels for [`SafeBundle`], and the parse-timeout
+//! guards of scanning and parsing.
 
 use std::io;
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 use super::bundle::{BundleBudget, BundleEntry, SafeBundle, stream_decompress};
 use crate::error::AppError;
+
+#[cfg(test)]
+#[path = "notion_bundle_tests.rs"]
+mod notion_bundle_tests;
 
 /// Depth of the backpressured chunk channel feeding [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
 const STREAM_CHANNEL_CAPACITY: usize = 2;
@@ -40,7 +46,7 @@ pub(crate) fn remaining_timeout(
 
 /// [`io::Write`] adapter that forwards decompressed chunks over a bounded Tokio channel.
 struct ChannelWriter {
-    tx: mpsc::Sender<Result<Vec<u8>, AppError>>,
+    tx: mpsc::Sender<Vec<u8>>,
 }
 
 impl io::Write for ChannelWriter {
@@ -49,7 +55,7 @@ impl io::Write for ChannelWriter {
             return Ok(0);
         }
         self.tx
-            .blocking_send(Ok(buf.to_vec()))
+            .blocking_send(buf.to_vec())
             .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "stream consumer dropped"))?;
         Ok(buf.len())
     }
@@ -59,35 +65,58 @@ impl io::Write for ChannelWriter {
     }
 }
 
+/// The decompressed chunks of one entry, read off the async runtime
+/// ([`SafeBundle::stream_entry`]). The channel closing says only that the decompressor
+/// stopped: [`Self::finish`] says whether it reached the end.
+pub(crate) struct EntryStream {
+    chunks: mpsc::Receiver<Vec<u8>>,
+    task: JoinHandle<Result<u64, AppError>>,
+}
+
+impl EntryStream {
+    /// The next chunk, or `None` once the decompressor stopped, at the end or not.
+    pub(crate) async fn next(&mut self) -> Option<Vec<u8>> {
+        self.chunks.recv().await
+    }
+
+    /// Waits for the decompressor and says how it stopped: the entry's bytes all read,
+    /// or the limit, ratio or archive error that stopped it, or a panic (500). An entry
+    /// cut short is never taken for a whole one.
+    ///
+    /// # Errors
+    ///
+    /// The decompressor's error, or an internal error if it panicked.
+    pub(crate) async fn finish(self) -> Result<u64, AppError> {
+        drop(self.chunks);
+        self.task.await.map_err(|error| {
+            AppError::internal(format_args!("archive entry decompression failed: {error}"))
+        })?
+    }
+}
+
 impl SafeBundle {
     /// Streams a validated entry off the async runtime as bounded decompressed chunks,
-    /// enforcing `limit`, compression ratios, and `deadline` without buffering or copying
-    /// the entry to disk.
-    pub(crate) fn stream_entry_chunks(
-        &self,
-        entry: &BundleEntry,
-        limit: u64,
-        deadline: Instant,
-    ) -> mpsc::Receiver<Result<Vec<u8>, AppError>> {
+    /// enforcing `limit` and compression ratios without buffering or copying the entry to
+    /// disk. No parse deadline: the reader's pace is the storage's, and the byte, ratio
+    /// and count limits already bound the work.
+    pub(crate) fn stream_entry(&self, entry: &BundleEntry, limit: u64) -> EntryStream {
         let mut opened = self.opened_archive(entry);
         let entry_index = entry.entry_index();
         let limits = self.limits();
-        let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
-        tokio::task::spawn_blocking(move || {
+        let (tx, chunks) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
+        let task = tokio::task::spawn_blocking(move || {
             let mut budget = BundleBudget::default();
-            let mut writer = ChannelWriter { tx: tx.clone() };
-            if let Err(error) = stream_decompress(
+            let mut writer = ChannelWriter { tx };
+            stream_decompress(
                 &mut opened,
                 entry_index,
                 limit,
                 &limits,
-                deadline,
+                None,
                 &mut budget,
                 &mut writer,
-            ) {
-                let _ = tx.blocking_send(Err(error));
-            }
+            )
         });
-        rx
+        EntryStream { chunks, task }
     }
 }

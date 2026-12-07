@@ -10,7 +10,6 @@
 //! back the database transaction so nothing is left behind.
 
 use std::collections::HashMap;
-use std::time::Instant;
 
 use fvoci_model::{
     Block, BlockType, CleanFilename, Container, ContainerKind, ContainersAndBlocks,
@@ -98,10 +97,11 @@ impl App {
 
     /// Validates and atomically commits a [`StagedArchive`] into the workspace.
     ///
-    /// If `bundle` is `Some`, staged files are streamed from it one at a time via a
-    /// temporary file and written to `FileBackend` under `loose_objects` marks before the
-    /// single database transaction commits. If any validation, file write, or database
-    /// statement fails, all written objects are cleaned up and nothing is stored.
+    /// If `bundle` is `Some`, staged files are streamed from it one at a time, without a
+    /// temporary file, into content-addressed blobs ([`StagedBlobs`]) committed before
+    /// the single database transaction that records the containers and their files. If
+    /// any validation, blob write, or database statement fails, every staged blob
+    /// reference is released and nothing is stored.
     ///
     /// # Errors
     ///
@@ -126,13 +126,11 @@ impl App {
             self.require_makes(container)?;
         }
 
-        let deadline = Instant::now() + limits.parse_timeout;
         let staged_blobs = StagedBlobs::stream_bundle_files(
             self,
             bundle,
             &mut prepared_files,
             limits.max_file_bytes,
-            deadline,
         )
         .await?;
 

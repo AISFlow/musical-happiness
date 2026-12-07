@@ -53,6 +53,11 @@ pub(super) async fn lock_version_blobs(
 
 /// Deletes versions `<= cutoff` of `file_id`, dooming legacy objects and recording `-1`
 /// blob reference deltas into `blob_deltas`, returning the pruned byte total.
+///
+/// A version a revision seal names stays, past the count kept, as a sealed body version
+/// does: its bytes are what the seal is verified against. The caller holds the file's
+/// board, as the seal's transaction does ([`crate::Store::create_wiki_revision_seal`]),
+/// so a seal either committed before this statement and is seen, or is made after.
 pub(super) async fn prune_old_versions(
     scope: &mut Scope<'_>,
     file_id: &str,
@@ -63,6 +68,12 @@ pub(super) async fn prune_old_versions(
     let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
     sql.bind(Id(file_id))
         .push_bind(" AND version <= ", cutoff)
+        .push(
+            " AND NOT EXISTS (SELECT 1 FROM wiki_revision_seals AS s \
+             WHERE s.org_id = file_versions.org_id AND s.attachments @> \
+             jsonb_build_array(jsonb_build_object('fileId', file_versions.file_id, \
+             'fileVersion', file_versions.version)))",
+        )
         .push(" RETURNING path, size, blob_id");
     let mut doomed = Vec::new();
     let mut pruned_bytes = 0_i64;

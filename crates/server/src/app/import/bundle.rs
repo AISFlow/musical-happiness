@@ -163,7 +163,7 @@ impl SafeBundle {
                 entry_index,
                 limit,
                 &limits,
-                deadline,
+                Some(deadline),
                 &mut budget,
                 &mut bytes,
             )?;
@@ -267,7 +267,7 @@ fn scan_zip(
                     entry_index,
                     limits.max_text_entry_bytes,
                     limits,
-                    state.deadline,
+                    Some(state.deadline),
                     &mut state.budget,
                     &mut io::sink(),
                 )?;
@@ -304,7 +304,7 @@ fn scan_zip(
             entry_index,
             entry_limit,
             limits,
-            state.deadline,
+            Some(state.deadline),
             &mut state.budget,
             &mut head,
         )?;
@@ -382,7 +382,7 @@ fn scan_nested_zip(
             entry_index,
             nested_entry_limit,
             limits,
-            state.deadline,
+            Some(state.deadline),
             &mut state.budget,
             &mut out,
         )?;
@@ -477,13 +477,15 @@ fn validate_entry_metadata(
 }
 
 /// Streaming decompression enforcing `Read::take`, per-entry and global byte budgets,
-/// per-entry/global compression ratios, and `deadline`. Never trusts ZIP size headers.
+/// per-entry/global compression ratios, and `deadline` if any: scanning and parsing have
+/// one, streaming a staged file into storage none (it goes at the storage's pace).
+/// Never trusts ZIP size headers.
 pub(super) fn stream_decompress(
     opened: &mut OpenedArchive,
     index: usize,
     entry_limit: u64,
     limits: &BundleLimits,
-    deadline: Instant,
+    deadline: Option<Instant>,
     budget: &mut BundleBudget,
     out: &mut impl io::Write,
 ) -> Result<u64, AppError> {
@@ -497,7 +499,7 @@ pub(super) fn stream_decompress(
     let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
     let mut entry_read: u64 = 0;
     loop {
-        check_parse_deadline(deadline, limits.parse_timeout)?;
+        deadline.map_or(Ok(()), |at| check_parse_deadline(at, limits.parse_timeout))?;
         let count = match limited.read(&mut buf) {
             Ok(0) => break,
             Ok(count) => count,

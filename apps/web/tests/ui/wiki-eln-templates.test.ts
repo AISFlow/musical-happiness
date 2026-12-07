@@ -1,5 +1,5 @@
 /**
- * UI coverage for Wave 27B lazy components:
+ * UI coverage for the lazy wiki revision and starter template components:
  *   1. `WikiRevisionsDialog`: line-by-line Markdown diff, 1-click non-destructive
  *      restore, immutable SHA-256 ELN sealing, verification badge, PI counter-sign
  *      separation, receipt download, and `403 plan_limit` copy.
@@ -9,6 +9,10 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { Schemas } from '$lib/api/convert.ts';
+import type { Http } from '$lib/api/http.ts';
+import { ServerStarterTemplates } from '$lib/api/starter-templates.ts';
+import { ServerWikiRevisions } from '$lib/api/wiki-revisions.ts';
 import { VersionsReading, type VersionsSource } from '$lib/features/card/body-versions.svelte.ts';
 import WikiRevisionsDialog from '$lib/features/card/wiki-revisions/WikiRevisionsDialog.svelte';
 import StarterTemplatesSection from '$lib/features/shell/StarterTemplatesSection.svelte';
@@ -91,7 +95,9 @@ function makeSeal(withSignOff = false): WikiRevisionSeal {
     pageId: 'page-1',
     version: 2,
     contentSha256: DIGEST,
-    attachmentDigests: ['b'.repeat(64)],
+    attachments: [
+      { name: 'run.csv', fileId: 'file-1', fileVersion: 1, blobId: null, sha256: 'b'.repeat(64) },
+    ],
     sealedBy: AUTHOR_ID,
     sealedAt: 1_730_000_300_000,
     note: 'HPLC run #42',
@@ -242,7 +248,7 @@ describe('WikiRevisionsDialog (diff, restore, ELN seal & PI sign-off)', () => {
         expectedSha256: DIGEST,
         computedSha256: DIGEST,
         sealedAtRfc3339: '2026-12-07T00:00:00.000Z',
-        attachmentDigests: ['b'.repeat(64)],
+        attachmentCount: 1,
       }),
       counterSign: vi.fn().mockResolvedValue(signed),
       downloadReceipt: vi.fn().mockResolvedValue({
@@ -353,6 +359,111 @@ describe('WikiRevisionsDialog (diff, restore, ELN seal & PI sign-off)', () => {
       );
     });
     view.unmount();
+  });
+});
+
+describe('wiki revision seals that fail to load or verify', () => {
+  it('says so, and reads them again when asked', async () => {
+    const sealed = makeSeal(false);
+    const api: WikiRevisions = {
+      diff: vi.fn().mockResolvedValue(makeDiff()),
+      listSeals: vi
+        .fn()
+        .mockRejectedValueOnce(new BackendError(503, {}))
+        .mockResolvedValue([sealed]),
+      seal: vi.fn(),
+      verifySeal: vi.fn().mockRejectedValueOnce(new BackendError(503, {})).mockResolvedValue({
+        verified: true,
+        expectedSha256: DIGEST,
+        computedSha256: DIGEST,
+        sealedAtRfc3339: '2026-12-07T00:00:00.000Z',
+        attachmentCount: 1,
+      }),
+      counterSign: vi.fn(),
+      downloadReceipt: vi.fn(),
+    };
+    const ws = makeWorkspaceStub(PI_ID, api);
+    const view = render(WikiRevisionsDialog, {
+      props: {
+        open: true,
+        reading: makeReading(ws, () => Promise.resolve()),
+        container: { workspace: ws, canEdit: true },
+        wikiId: 'wiki-1',
+        pageId: 'page-1',
+      },
+    });
+    expect(await screen.findByTestId('wiki-seals-failed')).toHaveTextContent(
+      m.wiki_rev_seals_failed(),
+    );
+    expect(screen.queryByTestId('wiki-version-sealed-badge')).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: m.app_retry() }));
+    await screen.findByTestId('wiki-version-sealed-badge');
+    expect(screen.queryByTestId('wiki-seals-failed')).toBeNull();
+
+    const v2 = screen.getByTestId('body-versions-list').querySelector('[data-version="2"]');
+    if (!(v2 instanceof HTMLButtonElement)) throw new Error('missing v2');
+    await fireEvent.click(v2);
+    await fireEvent.click(await screen.findByTestId('wiki-rev-tab-seal'));
+    expect(await screen.findByTestId('wiki-seal-verify-failed')).toHaveTextContent(
+      m.wiki_rev_verify_error(),
+    );
+    await fireEvent.click(screen.getByTestId('wiki-seal-reverify'));
+    await waitFor(() => {
+      expect(screen.getByTestId('wiki-seal-verified-badge')).toHaveAttribute(
+        'data-verified',
+        'true',
+      );
+    });
+    view.unmount();
+  });
+});
+
+describe('the server clients of seals and starter templates', () => {
+  it('reads every seal of a page, a hundred at a time below the last', async () => {
+    const seal = (version: number): Schemas['WikiRevisionSeal'] => ({ ...makeSeal(), version });
+    const pages = [
+      Array.from({ length: 100 }, (_, at) => seal(250 - at)),
+      Array.from({ length: 100 }, (_, at) => seal(150 - at)),
+      [],
+    ];
+    const ask = vi.fn((..._asked: unknown[]) => Promise.resolve(pages.shift()));
+    type Ask = ConstructorParameters<typeof ServerWikiRevisions>[0];
+    const client = new ServerWikiRevisions(ask as unknown as Ask, vi.fn());
+    const seals = await client.listSeals('wiki-1', 'page-1');
+    expect(seals.map((s) => s.version)).toEqual(Array.from({ length: 200 }, (_, at) => 250 - at));
+    expect(ask.mock.calls.map((call) => call[2])).toEqual([
+      { query: { before: undefined, limit: 100 } },
+      { query: { before: 151, limit: 100 } },
+      { query: { before: 51, limit: 100 } },
+    ]);
+  });
+
+  it('takes the IRB form a starter template made as the web keeps a form', async () => {
+    const form: Schemas['BoardForm'] = {
+      id: 'form-1',
+      boardId: 'board-1',
+      token: 'token',
+      title: 'Screening',
+      description: '',
+      enabled: false,
+      submitLabel: '',
+      thankYouMessage: '',
+      titleFieldLabel: '',
+      fields: [],
+      defaultProperties: {},
+      consentRequired: true,
+      consentText: 'I agree to take part.',
+      assignmentCounts: { first: 2 },
+      submissionCount: 0,
+      createdBy: AUTHOR_ID,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const http = {
+      request: vi.fn().mockResolvedValue({ preset: 'irb_recruitment', containers: [], form }),
+    } as unknown as Http;
+    const made = await new ServerStarterTemplates(http, vi.fn()).create('ws-1', 'irb_recruitment');
+    expect(made.form).toMatchObject({ enabled: false, assignmentCounts: { first: 2 } });
   });
 });
 

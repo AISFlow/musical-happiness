@@ -1,7 +1,7 @@
 //! Atomic 1-click `EDU`, `IRB`, and `TEAM` workspace starter templates.
 //!
 //! Each preset materializes a cohesive multi-container module (board + wiki, plus an
-//! immutable-consent IRB screening form reusing `22C`'s `board_form_consents` for
+//! immutable-consent IRB screening form recorded in `board_form_consents` for
 //! `IrbRecruitment`) inside one database transaction, localized to the caller's language
 //! (`ko` or `en`).
 
@@ -22,19 +22,12 @@ use super::language::Language;
 use crate::auth::now_millis;
 use crate::error::AppError;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PublicLinks {
-    Enabled,
-    Disabled,
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct KitContext<'a> {
     pub workspace_id: &'a str,
     pub user_id: &'a str,
     pub visibility: ContainerVisibility,
     pub language: Language,
-    pub public_links: PublicLinks,
     pub now: i64,
 }
 
@@ -65,18 +58,11 @@ impl App {
             ));
         }
         let language = self.language_for(user_id, accept_language).await?;
-        let public_links =
-            if preset == StarterTemplatePreset::IrbRecruitment && self.public_links_on().await? {
-                PublicLinks::Enabled
-            } else {
-                PublicLinks::Disabled
-            };
         let ctx = KitContext {
             workspace_id,
             user_id,
             visibility,
             language,
-            public_links,
             now: now_millis(),
         };
         let mut spec = match preset {

@@ -1,6 +1,6 @@
 <!--
   Line-by-line Markdown diff comparing any two kept revisions of a wiki page
-  stored in PG18 (`getPageBodyVersionDiff`). Uses theme tokens exclusively
+  (`getPageBodyVersionDiff`). Uses theme tokens exclusively
   (`--diff-*`, `--code-*`) and wraps long lines cleanly on 390px viewports.
 -->
 <script lang="ts">

@@ -22,6 +22,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import type { PackFolderError } from './folder-zip.ts';
   import SettingChoice from './SettingChoice.svelte';
 
   interface Props {
@@ -179,24 +180,30 @@
     if (!files || files.length === 0 || workspaceId === undefined) return;
     packingFolder = true;
     folderError = undefined;
+    let packed: File | PackFolderError;
     try {
       const { packFolderAsZip } = await import('./folder-zip.ts');
-      const packed = await packFolderAsZip(files);
-      field.value = '';
-      if (packed === 'empty') {
-        folderError = m.shell_import_folder_empty();
-        return;
-      }
-      if (packed === 'too_large') {
-        folderError = m.shell_import_folder_too_large();
-        return;
-      }
-      const session = onStartImport();
-      const result = await workspace.importArchive(packed, 'notion');
-      if (result) onImported(workspaceId, result, session);
+      packed = await packFolderAsZip(files);
+    } catch {
+      // The packer did not load, or a file of the folder could not be read.
+      folderError = m.shell_import_folder_failed();
+      return;
     } finally {
+      // Clear value so the same folder can be chosen again.
+      field.value = '';
       packingFolder = false;
     }
+    if (packed === 'empty') {
+      folderError = m.shell_import_folder_empty();
+      return;
+    }
+    if (packed === 'too_large') {
+      folderError = m.shell_import_folder_too_large();
+      return;
+    }
+    const session = onStartImport();
+    const result = await workspace.importArchive(packed, 'notion');
+    if (result) onImported(workspaceId, result, session);
   }
 
   function openCreated(event: MouseEvent, container: Container): void {

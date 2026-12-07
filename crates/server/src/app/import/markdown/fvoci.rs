@@ -25,13 +25,7 @@ pub(crate) fn markdown_to_blocks_with_wikilinks(
     max_depth: usize,
     resolver: &mut dyn AssetResolver,
 ) -> Result<MarkdownBlocks, AppError> {
-    convert(
-        markdown,
-        context,
-        max_depth,
-        resolver,
-        Options::ENABLE_WIKILINKS,
-    )
+    convert(markdown, context, max_depth, resolver, Dialect::Bundle)
 }
 
 /// Converts Markdown as fvoci writes a body in it ([`crate::app::body_markdown`]):
@@ -46,14 +40,42 @@ pub(crate) fn fvoci_markdown_to_blocks(
     max_depth: usize,
     resolver: &mut dyn AssetResolver,
 ) -> Result<MarkdownBlocks, AppError> {
-    let dialect = Options::ENABLE_MATH | Options::ENABLE_WIKILINKS;
     convert(
         markdown,
         BodyContext::Document,
         max_depth,
         resolver,
-        dialect,
+        Dialect::Fvoci,
     )
+}
+
+/// What Markdown is read as. Each reads `CommonMark` with GitHub's tables, strikethrough,
+/// task lists and alerts (`> [!NOTE]`, a callout); the two besides plain differ in what
+/// `[[Target]]` names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Dialect {
+    /// What the importers of Trello and Notion pages read: no wikilinks, no formulas.
+    Plain,
+    /// An exported bundle's (Obsidian, Notion): `[[Target]]` and `[[Target|Alias]]` name
+    /// a page or file of the bundle ([`AssetResolver::resolve_wikilink`]).
+    Bundle,
+    /// fvoci's own ([`crate::app::body_markdown`]): `[[id]]` names a card or page, and
+    /// `$…$` and `$$…$$` are formulas.
+    Fvoci,
+}
+
+impl Dialect {
+    pub(super) fn options(self) -> Options {
+        let gfm = Options::ENABLE_TABLES
+            | Options::ENABLE_STRIKETHROUGH
+            | Options::ENABLE_TASKLISTS
+            | Options::ENABLE_GFM;
+        match self {
+            Self::Plain => gfm,
+            Self::Bundle => gfm | Options::ENABLE_WIKILINKS,
+            Self::Fvoci => gfm | Options::ENABLE_MATH | Options::ENABLE_WIKILINKS,
+        }
+    }
 }
 
 impl Converter<'_> {

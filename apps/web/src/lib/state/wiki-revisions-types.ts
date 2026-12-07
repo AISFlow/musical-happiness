@@ -1,5 +1,5 @@
 /**
- * Types for PG18 wiki revision line diffing, immutable SHA-256 ELN revision sealing
+ * Types for wiki revision line diffing, immutable SHA-256 ELN revision sealing
  * (`연구노트 시점 봉인`), reviewer/PI counter-sign (`점검자 확인`), verification receipts,
  * and 1-click atomic `EDU`/`IRB`/`TEAM` workspace starter templates.
  *
@@ -41,13 +41,22 @@ export interface SealSignOff {
   note: string;
 }
 
+/** An attachment of a sealed revision, as the file version that was sealed. */
+export interface SealedAttachment {
+  name: string;
+  fileId: string;
+  fileVersion: number;
+  blobId: string | null;
+  sha256: string;
+}
+
 export interface WikiRevisionSeal {
   id: string;
   wikiId: string;
   pageId: string;
   version: number;
   contentSha256: string;
-  attachmentDigests: string[];
+  attachments: SealedAttachment[];
   sealedBy: string;
   sealedAt: number;
   note: string;
@@ -78,6 +87,7 @@ export interface WikiRevisions {
     fromVersion: number,
     toVersion: number,
   ): Promise<WikiRevisionDiff>;
+  /** Every seal of the page, newest first: the server lists them a page at a time. */
   listSeals(wikiId: string, pageId: string): Promise<WikiRevisionSeal[]>;
   seal(wikiId: string, pageId: string, version: number, note: string): Promise<WikiRevisionSeal>;
   verifySeal(wikiId: string, pageId: string, version: number): Promise<SealVerification>;

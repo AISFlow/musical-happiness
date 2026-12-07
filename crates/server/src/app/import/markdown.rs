@@ -1,10 +1,14 @@
 //! Server-side `CommonMark` + GFM to fvoci [`Body`](fvoci_model::Body) converter.
 //!
-//! Converts Markdown into `ProseMirror` JSON validated against `Body::parse` (never
-//! fetching remote URLs; local assets resolve strictly via [`AssetResolver`]).
+//! Converts Markdown text from Trello cards/comments and Notion pages into `ProseMirror`
+//! JSON documents validated against [`Body::parse`](fvoci_model::Body::parse) (and
+//! therefore the allowlist in `fvoci_model::allowlist`). Never fetches remote URLs:
+//! external image URLs become plain links, disallowed link schemes drop their target, and
+//! local images or files are emitted only when an [`AssetResolver`] confirms they exist
+//! inside the uploaded bundle.
 
 use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, is_id};
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 use serde_json::{Map, Value, json};
 
 pub(crate) use super::markdown_nodes::{
@@ -23,6 +27,7 @@ use crate::error::AppError;
 mod fvoci;
 mod table;
 mod toggles;
+use fvoci::Dialect;
 pub(crate) use fvoci::{fvoci_markdown_to_blocks, markdown_to_blocks_with_wikilinks};
 
 /// Early cap on raw inline/cell items before merging to prevent unbounded vector growth.
@@ -46,7 +51,7 @@ pub(crate) fn markdown_to_blocks(
     max_depth: usize,
     resolver: &mut dyn AssetResolver,
 ) -> Result<MarkdownBlocks, AppError> {
-    convert(markdown, context, max_depth, resolver, Options::empty())
+    convert(markdown, context, max_depth, resolver, Dialect::Plain)
 }
 
 fn convert(
@@ -54,7 +59,7 @@ fn convert(
     context: BodyContext,
     max_depth: usize,
     resolver: &mut dyn AssetResolver,
-    dialect: Options,
+    dialect: Dialect,
 ) -> Result<MarkdownBlocks, AppError> {
     if markdown.contains('\0') {
         return Err(AppError::bad_request(
@@ -62,14 +67,8 @@ fn convert(
         ));
     }
     let clean = markdown.strip_prefix('\u{FEFF}').unwrap_or(markdown);
-    // GitHub's alerts (`> [!NOTE]`) are callouts.
-    let options = Options::ENABLE_TABLES
-        | Options::ENABLE_STRIKETHROUGH
-        | Options::ENABLE_TASKLISTS
-        | Options::ENABLE_GFM
-        | dialect;
-    let parser = Parser::new_ext(clean, options);
-    let mut state = Converter::new(context, max_depth, resolver, options);
+    let parser = Parser::new_ext(clean, dialect.options());
+    let mut state = Converter::new(context, max_depth, resolver, dialect);
     for event in parser {
         state.handle(event)?;
     }
@@ -151,8 +150,8 @@ enum Frame {
 
 struct Converter<'r> {
     context: BodyContext,
-    /// What the Markdown is read with, for the summary of a toggle too.
-    options: Options,
+    /// What the Markdown is read as, for the summary of a toggle too.
+    dialect: Dialect,
     max_depth: usize,
     container_depth: usize,
     node_count: usize,
@@ -169,11 +168,11 @@ impl<'r> Converter<'r> {
         context: BodyContext,
         max_depth: usize,
         resolver: &'r mut dyn AssetResolver,
-        options: Options,
+        dialect: Dialect,
     ) -> Self {
         Self {
             context,
-            options,
+            dialect,
             max_depth,
             container_depth: 0,
             node_count: 1, // Count the root `doc` node.
@@ -604,7 +603,7 @@ impl<'r> Converter<'r> {
         else {
             return Ok(());
         };
-        if wiki && !self.options.contains(Options::ENABLE_MATH) {
+        if wiki && self.dialect == Dialect::Bundle {
             return self.finish_external_wikilink(&dest, inlines);
         }
         if wiki && !is_id(&dest) {

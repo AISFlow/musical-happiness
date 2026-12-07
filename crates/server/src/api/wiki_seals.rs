@@ -1,6 +1,6 @@
-//! HTTP routes for PG18 wiki revision line diff, immutable SHA-256 ELN revision sealing
-//! (`연구노트 시점 봉인`), reviewer/PI counter-sign (`점검자 확인`), and printable verification
-//! receipt export.
+//! HTTP routes for wiki revision line diffs, immutable SHA-256 ELN revision seals
+//! (`연구노트 시점 봉인`), reviewer/PI counter-signs (`점검자 확인`), and printable
+//! verification receipts.
 
 use axum::body::Bytes;
 use axum::extract::Path;
@@ -9,9 +9,10 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse;
 use fvoci_model::Problem;
 use fvoci_model::wiki_seal::{
-    CounterSignSealRequest, CreateRevisionSealRequest, SealVerification, WikiRevisionDiff,
-    WikiRevisionSeal,
+    CounterSignSealRequest, CreateRevisionSealRequest, SEAL_LIST_MAX, SealVerification,
+    WikiRevisionDiff, WikiRevisionSeal,
 };
+use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
@@ -19,20 +20,58 @@ use super::body::decode_object;
 use super::body_versions::version_number;
 use super::contract::params::{
     AcceptLanguage, MemberWorkspaceId, PageDiffFromVersion, PageDiffToVersion, PageId,
-    PageVersionNumber, WikiId,
+    PageVersionNumber, SealsBefore, SealsLimit, WikiId,
 };
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
 use super::items::{ItemOf, PageItem};
+use super::query::QueryParams;
 use super::wikis::{READ_DENIED, page_reached};
 use super::workspace::InWiki;
 use super::{ApiResult, Delegated, Read, accept_language, created, json_response};
 use crate::app::App;
+use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 const SEAL_DENIED: &str = "access denied to seal a revision of the page";
 const COUNTER_SIGN_DENIED: &str = "access denied to counter-sign a revision seal";
 const RECEIPT_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+struct ListSealsQuery {
+    before: String,
+    limit: String,
+}
+
+impl ListSealsQuery {
+    /// The version the page starts below, if one is named, and how many it holds.
+    fn page(&self) -> Result<(Option<i64>, u32), AppError> {
+        let before = if self.before.is_empty() {
+            None
+        } else {
+            match self.before.parse::<i64>() {
+                Ok(version) => Some(version),
+                Err(error) => {
+                    return Err(AppError::bad_request(format_args!(
+                        "before must be a version number: {error}"
+                    ))
+                    .with_parameter("before"));
+                }
+            }
+        };
+        if self.limit.is_empty() {
+            return Ok((before, SEAL_LIST_MAX));
+        }
+        match self.limit.parse::<u32>() {
+            Ok(limit) if (1..=SEAL_LIST_MAX).contains(&limit) => Ok((before, limit)),
+            _ => Err(AppError::bad_request(format_args!(
+                "limit must be between 1 and {SEAL_LIST_MAX}"
+            ))
+            .with_parameter("limit")),
+        }
+    }
+}
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -46,8 +85,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 
 /// Line-by-line Markdown diff between two kept revisions of a wiki page
 ///
-/// Compares the canonical Markdown rendering of `fromVersion` and `toVersion` stored in
-/// PostgreSQL `body_versions`, returning unified diff hunks (`equal`, `added`, `removed`).
+/// Compares the Markdown rendering of the kept versions `fromVersion` and `toVersion`,
+/// returning unified diff hunks (`equal`, `added`, `removed`).
 /// For whoever reads the wiki; 404 when either revision is missing.
 #[utoipa::path(
     get,
@@ -83,30 +122,39 @@ async fn handle_get_page_body_version_diff(
 
 /// Immutable ELN revision seals on a wiki page
 ///
-/// Lists every SHA-256 timestamp seal and reviewer/PI counter-sign recorded on this page,
-/// newest revision first. Readable across all plans so audit history never degrades after
-/// a plan change.
+/// Lists the SHA-256 timestamp seals recorded on this page with their reviewer/PI
+/// counter-signs, newest revision first, a page at a time: up to `limit`, below the
+/// version `before`. Readable across all plans so audit history never degrades after a
+/// plan change.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/seals",
     operation_id = "listPageRevisionSeals",
     tag = tag::WIKIS,
-    params(MemberWorkspaceId, WikiId, PageId),
-    responses((status = 200, description = "Immutable seals recorded on the page.", body = Vec<WikiRevisionSeal>)),
+    params(MemberWorkspaceId, WikiId, PageId, SealsBefore, SealsLimit),
+    responses((status = 200, description = "Immutable seals recorded on the page, newest first.", body = Vec<WikiRevisionSeal>)),
 )]
 async fn handle_list_page_revision_seals(
     Delegated(page, ..): Delegated<Read, ItemOf<PageItem>>,
+    QueryParams(query): QueryParams<ListSealsQuery>,
 ) -> ApiResult {
+    let (before, limit) = query.page()?;
     let (_, found) = page.reach(ContainerPermission::View, READ_DENIED).await?;
-    let seals = page.ws.app.list_page_revision_seals(&found.id).await?;
+    let seals = page
+        .ws
+        .app
+        .list_page_revision_seals(&found.id, before, limit)
+        .await?;
     Ok(json_response(&seals))
 }
 
 /// Seal a kept wiki page revision with an immutable SHA-256 digest
 ///
-/// Computes and appends an immutable `SHA-256` timestamp seal covering the revision's
-/// canonical NFC Markdown, lexicographically sorted attachment blob digests, UTC timestamp,
-/// and author identifier. Requires `can_seal_revisions` (`403 plan_limit` when disabled).
+/// Computes and appends an immutable `SHA-256` timestamp seal covering the organization,
+/// wiki, page and version, the revision's stored body as canonical NFC JSON, each
+/// attachment's sealed file version and SHA-256, the UTC timestamp, and the author.
+/// Requires `can_seal_revisions` (`403 plan_limit` when disabled). A page holds at most
+/// 500 seals (`409 seal_limit`).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal",
@@ -117,7 +165,7 @@ async fn handle_list_page_revision_seals(
     responses(
         (status = 201, description = "The immutable revision seal.", body = WikiRevisionSeal),
         (status = 403, description = "Plan does not include `can_seal_revisions` (`plan_limit`) or caller cannot edit the wiki.", body = Problem, content_type = "application/problem+json"),
-        (status = 409, description = "Revision is already sealed or references a missing attachment.", body = Problem, content_type = "application/problem+json"),
+        (status = 409, description = "Revision is already sealed, references a missing attachment, or the page holds as many seals as it may (`seal_limit`).", body = Problem, content_type = "application/problem+json"),
     ),
 )]
 async fn handle_seal_page_body_version(page: ItemOf<PageItem>, body: Bytes) -> ApiResult {
@@ -146,8 +194,9 @@ async fn handle_seal_page_body_version(page: ItemOf<PageItem>, body: Bytes) -> A
 
 /// Deterministically verify a sealed wiki page revision
 ///
-/// Recomputes the canonical `SHA-256` digest from stored revision content and attachment
-/// blobs and confirms whether it still matches the immutable seal. Available on all plans.
+/// Recomputes the canonical `SHA-256` digest from the stored revision body and the sealed
+/// attachment versions' bytes, and confirms whether it still matches the immutable seal.
+/// A later version of an attachment leaves the seal verifiable. Available on all plans.
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/verify",
@@ -159,12 +208,12 @@ async fn handle_seal_page_body_version(page: ItemOf<PageItem>, body: Bytes) -> A
 async fn handle_verify_page_revision_seal(
     Delegated(page, ..): Delegated<Read, ItemOf<PageItem>>,
 ) -> ApiResult {
-    let (on, found) = page.reach(ContainerPermission::View, READ_DENIED).await?;
+    let (_, found) = page.reach(ContainerPermission::View, READ_DENIED).await?;
     let version = version_number(page.path.version()?)?;
     let verification = page
         .ws
         .app
-        .verify_page_revision_seal(on.container_id(), &found.id, version)
+        .verify_page_revision_seal(&found.id, version)
         .await?;
     Ok(json_response(&verification))
 }

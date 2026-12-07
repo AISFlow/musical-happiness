@@ -2,14 +2,13 @@
  * Lazy server client for 1-click atomic `EDU`, `IRB`, and `TEAM` workspace starter templates.
  */
 import type { Container, ContainerVisibility } from '../logic/wire.ts';
-import type { BoardForm } from '../state/board-form-types.ts';
 import type {
   StarterTemplateCreated,
   StarterTemplatePreset,
   StarterTemplates,
 } from '../state/wiki-revisions-types.ts';
 
-import { containerOf, type Schemas } from './convert.ts';
+import { boardFormOf, containerOf, type Schemas } from './convert.ts';
 import type { Http } from './http.ts';
 import { underWorkspace } from './requests.ts';
 
@@ -44,7 +43,7 @@ export class ServerStarterTemplates implements StarterTemplates {
     return {
       preset: raw.preset,
       containers,
-      form: (raw.form as unknown as BoardForm | null | undefined) ?? null,
+      form: raw.form ? boardFormOf(raw.form) : null,
     };
   }
 }

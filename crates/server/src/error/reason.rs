@@ -101,6 +101,9 @@ reasons! {
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.
     FileBeingEdited => "file_being_edited", "Somebody else is editing the file";
+    /// A page holds as many revision seals as one may: each keeps a body version past
+    /// every retention limit.
+    SealLimit => "seal_limit", "The page holds as many revision seals as it may";
     /// The user has an export running.
     ExportRunning => "export_running", "An export is running";
     /// The server runs as many exports as it may.

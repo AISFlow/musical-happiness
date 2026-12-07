@@ -1,6 +1,6 @@
 <!--
   Strictly lazy-loaded wiki revision history dialog (`wikiRevisionsDialogChunk`):
-  combines kept PG18 revisions, 1-click non-destructive restore, unified
+  combines kept revisions, 1-click non-destructive restore, unified
   line-by-line Markdown diff (`WikiLineDiff`), rich preview (`VersionCompare`),
   and immutable SHA-256 ELN sealing + PI counter-sign (`RevisionSealPanel`).
 -->
@@ -67,9 +67,11 @@
   let diffFrom = $state(0);
   let diffTo = $state(0);
   let sealsOverride = $state.raw<Record<number, WikiRevisionSeal>>({});
+  let sealsTick = $state(0);
 
   class SealsLoader {
     seals = $state.raw<Record<number, WikiRevisionSeal>>({});
+    status = $state<'loading' | 'ready' | 'failed'>('loading');
     #closed = false;
 
     constructor(wId: string, pId: string, loader: (() => Promise<WikiRevisions>) | undefined) {
@@ -82,9 +84,10 @@
             const map: Record<number, WikiRevisionSeal> = {};
             for (const s of list) map[s.version] = s;
             this.seals = map;
+            this.status = 'ready';
           },
           () => {
-            if (!this.#closed) this.seals = {};
+            if (!this.#closed) this.status = 'failed';
           },
         );
     }
@@ -95,7 +98,7 @@
   }
 
   const sealsLoad = $derived.by(() => {
-    if (!open) return undefined;
+    if (!open || sealsTick < 0) return undefined;
     return new SealsLoader(wikiId, pageId, workspace.backend.wikiRevisions);
   });
 
@@ -182,6 +185,10 @@
     if (await reading?.restore()) open = false;
   }
 
+  function readSealsAgain(): void {
+    sealsTick += 1;
+  }
+
   function handleSealChanged(updated: WikiRevisionSeal): void {
     sealsOverride = { ...sealsOverride, [updated.version]: updated };
   }
@@ -195,7 +202,7 @@
 
 <Dialog.Root bind:open>
   <Dialog.Content
-    class="flex h-[min(90dvh,46rem)] flex-col gap-0 p-0 [--doc-surface:var(--popover)] sm:max-w-4xl"
+    class="flex h-[min(90dvh,44rem)] flex-col gap-0 p-0 [--doc-surface:var(--popover)] sm:max-w-3xl"
     showCloseButton={false}
     data-testid="body-versions"
     onkeydown={keyInDialog}
@@ -255,6 +262,16 @@
               >
                 {reading.kept ? KEPT_SAID[reading.kept]() : ''}
               </p>
+            </div>
+          {/if}
+          {#if sealsLoad?.status === 'failed'}
+            <div class="grid justify-items-start gap-1.5 border-b p-3">
+              <p class="text-xs text-destructive" role="alert" data-testid="wiki-seals-failed">
+                {m.wiki_rev_seals_failed()}
+              </p>
+              <Button variant="outline" class="roomy:min-h-touch" onclick={readSealsAgain}>
+                {m.app_retry()}
+              </Button>
             </div>
           {/if}
           {#if reading.status === 'loading'}

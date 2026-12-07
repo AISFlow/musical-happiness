@@ -371,6 +371,7 @@ fn file_names_of(board: &Value) -> FileNames {
                 kept.insert(nfc_entry, name);
             }
             Ok(_) => {}
+            // The entry's stored name stays out of the log: it is what the file is asked for by.
             Err(unfit) => {
                 tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
             }
@@ -486,8 +487,6 @@ mod summary;
 mod tests;
 mod trello;
 mod trello_wire;
-#[cfg(test)]
-mod wave27b_tests;
 mod zip_name;
 
 pub use spreadsheet::{

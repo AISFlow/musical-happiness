@@ -1,19 +1,32 @@
 //! Printable/downloadable HTML verification receipt renderer for ELN revision seals.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 
-use fvoci_model::wiki_seal::{SealSignOff, SealVerification, format_sealed_at_rfc3339};
+use fvoci_model::wiki_seal::{
+    SealSignOff, SealTimeError, SealVerification, format_sealed_at_rfc3339,
+};
 
 use crate::app::language::Language;
 
+/// What a receipt names besides the verification: the titles of the wiki and page, and
+/// the organization whose identifier the digest frames.
+pub(super) struct ReceiptPlace<'a> {
+    pub(super) org_id: &'a str,
+    pub(super) wiki_title: &'a str,
+    pub(super) page_title: &'a str,
+}
+
+/// The receipt of `v` as a self-contained HTML page, every dynamic value escaped.
+///
+/// # Errors
+///
+/// Returns [`SealTimeError`] if a counter-sign's time cannot be written as RFC3339.
 pub(super) fn render_seal_receipt_html(
-    wiki_title: &str,
-    page_title: &str,
+    place: &ReceiptPlace<'_>,
     v: &SealVerification,
     names: &HashMap<String, String>,
     language: Language,
-) -> String {
+) -> Result<String, SealTimeError> {
     let ko = language == Language::Korean;
     let title = if ko {
         "연구노트 시점 봉인 검증서 (ELN Verification Receipt)"
@@ -30,8 +43,8 @@ pub(super) fn render_seal_receipt_html(
     let author_name = names
         .get(&v.seal.sealed_by)
         .map_or(v.seal.sealed_by.as_str(), String::as_str);
-    let signoff_rows = render_signoff_html(&v.seal.sign_offs, names, language);
-    let att_list = if v.seal.attachment_digests.is_empty() {
+    let signoff_rows = render_signoff_html(&v.seal.sign_offs, names, language)?;
+    let att_list = if v.seal.attachments.is_empty() {
         if ko {
             "없음".to_owned()
         } else {
@@ -39,9 +52,16 @@ pub(super) fn render_seal_receipt_html(
         }
     } else {
         v.seal
-            .attachment_digests
+            .attachments
             .iter()
-            .map(|d| format!("<code>{}</code>", escape_html(d)))
+            .map(|a| {
+                format!(
+                    "{} v{} <code>{}</code>",
+                    escape_html(&a.name),
+                    a.file_version,
+                    escape_html(&a.sha256)
+                )
+            })
             .collect::<Vec<_>>()
             .join("<br/>")
     };
@@ -51,7 +71,7 @@ pub(super) fn render_seal_receipt_html(
     } else {
         "Reviewer / PI Counter-Sign"
     };
-    format!(
+    Ok(format!(
         "<!DOCTYPE html><html lang=\"{}\"><head><meta charset=\"utf-8\"/><title>{}</title>\
          <style>body{{font-family:system-ui,sans-serif;max-width:760px;margin:2rem auto;padding:0 1rem;color:#111}}\
          .badge{{display:inline-block;padding:.25rem .75rem;border-radius:999px;color:#fff;font-weight:600;background:{}}}\
@@ -59,8 +79,9 @@ pub(super) fn render_seal_receipt_html(
          code{{font-family:ui-monospace,monospace;font-size:.875rem;word-break:break-all}}</style></head>\
          <body><h1>{}</h1><p><span class=\"badge\">{}</span></p>\
          <table>\
-         <tr><th>Wiki</th><td>{}</td></tr>\
-         <tr><th>Page</th><td>{} (v{})</td></tr>\
+         <tr><th>Organization</th><td><code>{}</code></td></tr>\
+         <tr><th>Wiki</th><td>{} (<code>{}</code>)</td></tr>\
+         <tr><th>Page</th><td>{} (<code>{}</code>, v{})</td></tr>\
          <tr><th>Seal ID</th><td><code>{}</code></td></tr>\
          <tr><th>Algorithm / Spec</th><td>{} / {}</td></tr>\
          <tr><th>Expected SHA-256</th><td><code>{}</code></td></tr>\
@@ -75,8 +96,11 @@ pub(super) fn render_seal_receipt_html(
         status_color,
         escape_html(title),
         escape_html(status),
-        escape_html(wiki_title),
-        escape_html(page_title),
+        escape_html(place.org_id),
+        escape_html(place.wiki_title),
+        escape_html(&v.seal.wiki_id),
+        escape_html(place.page_title),
+        escape_html(&v.seal.page_id),
         v.seal.version,
         escape_html(&v.seal.id),
         escape_html(&v.digest_algorithm),
@@ -90,7 +114,7 @@ pub(super) fn render_seal_receipt_html(
         v.attachment_count,
         att_list,
         signoff_heading,
-    )
+    ))
 }
 
 fn escape_html(input: &str) -> String {
@@ -112,33 +136,34 @@ fn render_signoff_html(
     sign_offs: &[SealSignOff],
     names: &HashMap<String, String>,
     language: Language,
-) -> String {
+) -> Result<String, SealTimeError> {
     let ko = language == Language::Korean;
     if sign_offs.is_empty() {
-        return if ko {
+        return Ok(if ko {
             "<p>점검자 확인 기록 없음</p>".to_owned()
         } else {
             "<p>No reviewer/PI counter-sign recorded yet.</p>".to_owned()
-        };
+        });
     }
-    let mut rows = String::new();
-    for s in sign_offs {
-        let reviewer = names
-            .get(&s.reviewer_id)
-            .map_or(s.reviewer_id.as_str(), String::as_str);
-        let ts = format_sealed_at_rfc3339(s.signed_at);
-        let note = if s.note.is_empty() {
-            String::new()
-        } else {
-            format!("— {}", escape_html(&s.note))
-        };
-        let _ = write!(
-            rows,
-            "<li><strong>{}</strong> (<code>{}</code>) — {} {note}</li>",
-            escape_html(reviewer),
-            escape_html(&s.reviewer_id),
-            escape_html(&ts),
-        );
-    }
-    format!("<ul>{rows}</ul>")
+    let rows = sign_offs
+        .iter()
+        .map(|s| {
+            let reviewer = names
+                .get(&s.reviewer_id)
+                .map_or(s.reviewer_id.as_str(), String::as_str);
+            let ts = format_sealed_at_rfc3339(s.signed_at)?;
+            let note = if s.note.is_empty() {
+                String::new()
+            } else {
+                format!("— {}", escape_html(&s.note))
+            };
+            Ok(format!(
+                "<li><strong>{}</strong> (<code>{}</code>) — {} {note}</li>",
+                escape_html(reviewer),
+                escape_html(&s.reviewer_id),
+                escape_html(&ts),
+            ))
+        })
+        .collect::<Result<String, SealTimeError>>()?;
+    Ok(format!("<ul>{rows}</ul>"))
 }

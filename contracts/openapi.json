@@ -13101,6 +13101,11 @@
             "type": "/problems/file-being-edited"
           },
           {
+            "reason": "seal_limit",
+            "title": "The page holds as many revision seals as it may",
+            "type": "/problems/seal-limit"
+          },
+          {
             "reason": "export_running",
             "title": "An export is running",
             "type": "/problems/export-running"
@@ -14613,12 +14618,12 @@
         "description": "Deterministic cryptographic verification outcome for a sealed wiki revision.",
         "properties": {
           "attachmentCount": {
-            "description": "Number of attachment blob digests included in the seal.",
+            "description": "Number of attachments the seal holds.",
             "minimum": 0,
             "type": "integer"
           },
           "computedSha256": {
-            "description": "Digest freshly recomputed from stored content, or `null` if revision/attachments are missing.",
+            "description": "Digest freshly recomputed from stored content, or `null` if the revision or a\nsealed attachment's bytes are missing.",
             "type": [
               "string",
               "null"
@@ -14629,7 +14634,7 @@
             "type": "string"
           },
           "digestVersion": {
-            "description": "Canonical byte framing version (`fvoci-eln-seal-v1`).",
+            "description": "Canonical byte framing version (`fvoci-eln-seal-v2`).",
             "type": "string"
           },
           "expectedSha256": {
@@ -14637,7 +14642,7 @@
             "type": "string"
           },
           "missingAttachments": {
-            "description": "Stored names of any referenced attachments missing during verification.",
+            "description": "Stored names of sealed attachments whose bytes were not found during verification.",
             "items": {
               "type": "string"
             },
@@ -14652,7 +14657,7 @@
             "type": "string"
           },
           "verified": {
-            "description": "`true` iff the stored revision body and all referenced attachments recompute to `expectedSha256`.",
+            "description": "`true` iff the stored revision body and every sealed attachment version recompute\nto `expectedSha256`.",
             "type": "boolean"
           }
         },
@@ -14666,6 +14671,43 @@
           "seal",
           "sealedAtRfc3339",
           "verified"
+        ],
+        "type": "object"
+      },
+      "SealedAttachment": {
+        "description": "One attachment of a sealed revision, as the version of the file it was when sealed:\nlater versions of the file leave it as it is.",
+        "properties": {
+          "blobId": {
+            "description": "Content-addressed blob holding that version's bytes, or `null` for a file stored\noutside the blob store.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fileId": {
+            "description": "Identifier of the file.",
+            "type": "string"
+          },
+          "fileVersion": {
+            "description": "The file's version that was sealed; kept while the seal names it.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "name": {
+            "description": "Stored name the revision's body refers to the file by.",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "Lowercase hex SHA-256 of that version's bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "blobId",
+          "fileId",
+          "fileVersion",
+          "name",
+          "sha256"
         ],
         "type": "object"
       },
@@ -20662,15 +20704,15 @@
       "WikiRevisionSeal": {
         "description": "An immutable SHA-256 timestamp seal (`연구노트 시점 봉인`) on a wiki page revision.",
         "properties": {
-          "attachmentDigests": {
-            "description": "Lexicographically sorted lowercase hex SHA-256 digests of attachments referenced by the revision.",
+          "attachments": {
+            "description": "The attachments the revision referenced, by stored name, each as the file version\nthat was sealed.",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SealedAttachment"
             },
             "type": "array"
           },
           "contentSha256": {
-            "description": "Canonical lowercase hex SHA-256 digest covering content, attachments, timestamp, and author.",
+            "description": "Canonical lowercase hex SHA-256 digest over the page revision, its stored body,\nits attachments, the time, and the author (`fvoci-eln-seal-v2`).",
             "type": "string"
           },
           "id": {
@@ -20712,7 +20754,7 @@
           }
         },
         "required": [
-          "attachmentDigests",
+          "attachments",
           "contentSha256",
           "id",
           "note",
@@ -46635,7 +46677,7 @@
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{fromVersion}/diff/{toVersion}": {
       "get": {
-        "description": "Compares the canonical Markdown rendering of `fromVersion` and `toVersion` stored in\nPostgreSQL `body_versions`, returning unified diff hunks (`equal`, `added`, `removed`).\nFor whoever reads the wiki; 404 when either revision is missing.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Compares the Markdown rendering of the kept versions `fromVersion` and `toVersion`,\nreturning unified diff hunks (`equal`, `added`, `removed`).\nFor whoever reads the wiki; 404 when either revision is missing.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getPageBodyVersionDiff",
         "parameters": [
           {
@@ -46860,7 +46902,7 @@
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal": {
       "post": {
-        "description": "Computes and appends an immutable `SHA-256` timestamp seal covering the revision's\ncanonical NFC Markdown, lexicographically sorted attachment blob digests, UTC timestamp,\nand author identifier. Requires `can_seal_revisions` (`403 plan_limit` when disabled).",
+        "description": "Computes and appends an immutable `SHA-256` timestamp seal covering the organization,\nwiki, page and version, the revision's stored body as canonical NFC JSON, each\nattachment's sealed file version and SHA-256, the UTC timestamp, and the author.\nRequires `can_seal_revisions` (`403 plan_limit` when disabled). A page holds at most\n500 seals (`409 seal_limit`).",
         "operationId": "sealPageBodyVersion",
         "parameters": [
           {
@@ -46940,7 +46982,7 @@
                 }
               }
             },
-            "description": "Revision is already sealed or references a missing attachment."
+            "description": "Revision is already sealed, references a missing attachment, or the page holds as many seals as it may (`seal_limit`)."
           },
           "default": {
             "content": {
@@ -47143,7 +47185,7 @@
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/verify": {
       "get": {
-        "description": "Recomputes the canonical `SHA-256` digest from stored revision content and attachment\nblobs and confirms whether it still matches the immutable seal. Available on all plans.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Recomputes the canonical `SHA-256` digest from the stored revision body and the sealed\nattachment versions' bytes, and confirms whether it still matches the immutable seal.\nA later version of an attachment leaves the seal verifiable. Available on all plans.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "verifyPageRevisionSeal",
         "parameters": [
           {
@@ -47840,7 +47882,7 @@
     },
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/seals": {
       "get": {
-        "description": "Lists every SHA-256 timestamp seal and reviewer/PI counter-sign recorded on this page,\nnewest revision first. Readable across all plans so audit history never degrades after\na plan change.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "Lists the SHA-256 timestamp seals recorded on this page with their reviewer/PI\ncounter-signs, newest revision first, a page at a time: up to `limit`, below the\nversion `before`. Readable across all plans so audit history never degrades after a\nplan change.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "listPageRevisionSeals",
         "parameters": [
           {
@@ -47869,6 +47911,27 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.",
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The most seals listed (1-100, default 100). A page shorter than this is the last.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -47883,7 +47946,7 @@
                 }
               }
             },
-            "description": "Immutable seals recorded on the page."
+            "description": "Immutable seals recorded on the page, newest first."
           },
           "default": {
             "content": {

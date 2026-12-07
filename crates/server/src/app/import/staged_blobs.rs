@@ -6,8 +6,6 @@
 //! commit decrements every committed blob reference, restores `org_storage.used_bytes`,
 //! and deletes newly-zeroed objects immediately.
 
-use std::time::Instant;
-
 use crate::app::App;
 use crate::app::blob_sink::{BlobCapture, StreamingBlobSink};
 use crate::app::files::apply_text_extraction;
@@ -27,13 +25,14 @@ pub(super) struct StagedBlobs {
 impl StagedBlobs {
     /// Streams every `PreparedFile` from `bundle` directly into [`StreamingBlobSink`],
     /// updating each record's `path`, `size`, `blob_id`, and extracted search text.
-    /// Gives up every previously committed blob on the first error.
+    /// Gives up every previously committed blob on the first error. No parse deadline
+    /// runs here: the time it takes is the storage's, bounded by the archive's byte,
+    /// ratio and entry limits.
     pub(super) async fn stream_bundle_files(
         app: &App,
         bundle: Option<&SafeBundle>,
         files: &mut [PreparedFile],
         max_file_bytes: u64,
-        deadline: Instant,
     ) -> Result<Self, AppError> {
         let mut staged = Self {
             app: app.clone(),
@@ -50,7 +49,7 @@ impl StagedBlobs {
         };
         for prepared in files {
             if let Err(error) =
-                stream_one_file(app, bundle, prepared, max_file_bytes, deadline, &mut staged).await
+                stream_one_file(app, bundle, prepared, max_file_bytes, &mut staged).await
             {
                 staged.give_up().await;
                 return Err(error);
@@ -97,7 +96,6 @@ async fn stream_one_file(
     bundle: &SafeBundle,
     prepared: &mut PreparedFile,
     max_file_bytes: u64,
-    deadline: Instant,
     staged: &mut StagedBlobs,
 ) -> Result<(), AppError> {
     let declared = prepared.entry.unpacked_bytes;
@@ -110,16 +108,15 @@ async fn stream_one_file(
     }
     let mut sink =
         StreamingBlobSink::begin(app.clone(), Some(declared), BlobCapture::Enabled).await?;
-    let mut rx = bundle.stream_entry_chunks(&prepared.entry, max_file_bytes, deadline);
-    while let Some(chunk_result) = rx.recv().await {
-        let chunk = match chunk_result {
-            Ok(chunk) => chunk,
-            Err(error) => {
-                sink.abort().await;
-                return Err(error);
-            }
-        };
+    let mut entry = bundle.stream_entry(&prepared.entry, max_file_bytes);
+    while let Some(chunk) = entry.next().await {
+        // A failed write aborts the sink; the decompressor stops at its next chunk.
         sink.write(&chunk).await?;
+    }
+    // The channel closed: only a decompressor that read the whole entry makes it a blob.
+    if let Err(error) = entry.finish().await {
+        sink.abort().await;
+        return Err(error);
     }
     let outcome = sink.finish_staged().await?;
     prepared.record.path = outcome.blob.path();
@@ -139,7 +136,10 @@ async fn release_blobs(app: &App, committed: &[(String, i64)]) {
     match app.store().release_staged_blobs(committed).await {
         Ok(zeroed_paths) => {
             for path in zeroed_paths {
-                let _ = app.remove_doomed_now(&path).await;
+                if !app.remove_doomed_now(&path).await {
+                    // Still doomed: the housekeeping removes it later.
+                    tracing::debug!("a released staged import blob was not removed yet");
+                }
             }
         }
         Err(error) => {

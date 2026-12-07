@@ -1,6 +1,6 @@
-//! Wave 27B unit tests: Obsidian `[[WikiLink]]` + Notion `<32hex>.md` links, parse timeout,
-//! `#225` carry-overs (Unicode lowercase after NFC, NFD lookup normalization), and
-//! `board_spreadsheet` CSV parser reuse.
+//! Notion and Obsidian bundles: `[[WikiLink]]` and Notion `<32hex>.md` links, the parse
+//! timeout and the storage stream it leaves out, Unicode lowercase after NFC and NFD
+//! lookup normalization, and `board_spreadsheet` CSV parser reuse.
 
 use std::collections::HashMap;
 use std::io::{Cursor, Write as _};
@@ -12,19 +12,19 @@ use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization as _;
 use zip::write::SimpleFileOptions;
 
-use super::bundle::SafeBundle;
-use super::native_stream_write::point_block_files_and_copies_for_test;
-use super::notion::convert_notion_bundle;
-use super::notion_csv::{InferredKind, parse_notion_csv};
-use super::summary::{BundleLimits, ImportWarningCode};
-use super::{file_names_of, missing_files_of};
+use crate::app::import::bundle::SafeBundle;
+use crate::app::import::native_stream_write::point_block_files_and_copies_for_test;
+use crate::app::import::notion::convert_notion_bundle;
+use crate::app::import::notion_csv::{InferredKind, parse_notion_csv};
+use crate::app::import::summary::{BundleLimits, ImportWarningCode};
+use crate::app::import::{file_names_of, missing_files_of};
 use crate::error::ErrorKind;
 
 struct TempDir(PathBuf);
 
 impl TempDir {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("fvoci-27b-import-{}", new_id()));
+        let path = std::env::temp_dir().join(format!("fvoci-bundle-import-{}", new_id()));
         std::fs::create_dir_all(&path).expect("create temp dir");
         Self(path)
     }
@@ -157,6 +157,58 @@ async fn bundle_parse_timeout_enforced_deterministically() {
         err.to_string().contains("timeout"),
         "timeout error mentions timeout: {err}"
     );
+}
+
+/// Streaming a staged file into storage has no parse deadline: a consumer slower than
+/// the parse timeout, as uploading to storage can be, still gets the whole entry.
+#[tokio::test]
+async fn a_storage_stream_slower_than_the_parse_timeout_gets_the_whole_entry() {
+    let dir = TempDir::new();
+    let zip_path = dir.path().join("slow.zip");
+    let bytes = vec![7_u8; 1 << 20];
+    write_zip(&zip_path, &[("big.bin", &bytes)]);
+    let limits = BundleLimits {
+        parse_timeout: Duration::from_millis(300),
+        ..BundleLimits::default()
+    };
+    let bundle = SafeBundle::open(&zip_path, dir.path(), limits)
+        .await
+        .expect("scanned within the parse timeout");
+    let entry = &bundle.entries()[0];
+    let mut stream = bundle.stream_entry(entry, 1 << 21);
+    let mut read = stream.next().await.expect("a first chunk").len();
+    // Past the parse timeout while the decompressor waits on the full channel.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    while let Some(chunk) = stream.next().await {
+        read += chunk.len();
+    }
+    let whole = stream
+        .finish()
+        .await
+        .expect("no parse timeout on the stream");
+    assert_eq!((read, whole), (1 << 20, 1 << 20), "every byte of the entry");
+}
+
+/// A decompressor stopped before the end of its entry closes the channel as the end
+/// does; finishing the stream tells them apart, so a cut-short entry never becomes a
+/// blob.
+#[tokio::test]
+async fn a_stream_cut_short_finishes_with_its_error() {
+    let dir = TempDir::new();
+    let zip_path = dir.path().join("cut.zip");
+    let bytes = vec![7_u8; 1 << 20];
+    write_zip(&zip_path, &[("big.bin", &bytes)]);
+    let bundle = SafeBundle::open(&zip_path, dir.path(), BundleLimits::default())
+        .await
+        .expect("scanned");
+    let mut stream = bundle.stream_entry(&bundle.entries()[0], 1 << 19);
+    let mut read = 0;
+    while let Some(chunk) = stream.next().await {
+        read += chunk.len();
+    }
+    let error = stream.finish().await.expect_err("past the stream's limit");
+    assert_eq!(error.kind(), ErrorKind::PayloadTooLarge, "{error}");
+    assert!(read < 1 << 20, "only part of the entry was read: {read}");
 }
 
 #[tokio::test]

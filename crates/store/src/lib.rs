@@ -6,7 +6,10 @@
 //! The schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses `leak`s.
+//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
+//! string at run time. One door stays open to safe code: a string borrowed from a
+//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
+//! refuses it; none is here, and review keeps it so.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -357,8 +360,7 @@ impl Tenant {
     /// The statement that starts a transaction on PostgreSQL and tells its policies
     /// whose rows it reaches. The settings last as long as the transaction (the third
     /// argument of `set_config`), so nothing of them stays on the connection when it
-    /// goes back to the pool; and both go to the server with the `BEGIN`, in one
-    /// message.
+    /// goes back to the pool; and both go to the server with the `BEGIN`, in one message.
     fn begin_on_postgres(self) -> sqlx::AssertSqlSafe<String> {
         self.postgres_begin("BEGIN")
     }

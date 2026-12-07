@@ -3752,10 +3752,11 @@ CREATE POLICY org_wall ON fsrs_review_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Wave 27B: PG17-19 compressed wiki revisions (`body_versions.body`) and immutable
--- append-only ELN SHA-256 revision sealing (`wiki_revision_seals`) with reviewer/PI
--- counter-sign (`wiki_revision_seal_signoffs`).
-ALTER TABLE body_versions ALTER COLUMN body SET STORAGE EXTENDED;
+-- Immutable ELN revision seals: a SHA-256 digest over a kept body version of a wiki
+-- page and the file versions it shows (`wiki_revision_seals`), and the counter-signs
+-- of reviewers (`wiki_revision_seal_signoffs`). Neither row changes or goes, except
+-- with its organization. A sealed body version and a sealed file version are never
+-- pruned (`forget_past`, `prune_old_versions`), so each page holds a bounded number.
 
 CREATE FUNCTION wiki_revision_seals_are_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -3792,7 +3793,7 @@ CREATE TABLE wiki_revision_seals (
     block_id uuid NOT NULL,
     version bigint NOT NULL,
     content_sha256 text NOT NULL,
-    attachment_digests jsonb NOT NULL DEFAULT '[]'::jsonb,
+    attachments jsonb NOT NULL DEFAULT '[]'::jsonb,
     sealed_by uuid NOT NULL,
     sealed_at timestamptz NOT NULL,
     note text NOT NULL DEFAULT '',
@@ -3805,10 +3806,10 @@ CREATE TABLE wiki_revision_seals (
     CONSTRAINT wiki_revision_seals_sealed_by_fkey
         FOREIGN KEY (sealed_by) REFERENCES users (id) ON DELETE RESTRICT
 );
-CREATE INDEX wiki_revision_seals_org_wiki_idx
-    ON wiki_revision_seals (org_id, wiki_id, sealed_at DESC);
-CREATE INDEX wiki_revision_seals_org_block_version_idx
-    ON wiki_revision_seals (org_id, block_id, version DESC);
+-- Whether a file version is sealed, asked by every write of a file's versions before
+-- it prunes: `attachments @> '[{"fileId": ..., "fileVersion": ...}]'`.
+CREATE INDEX wiki_revision_seals_attachments_idx
+    ON wiki_revision_seals USING gin (attachments jsonb_path_ops);
 CREATE INDEX wiki_revision_seals_sealed_by_idx
     ON wiki_revision_seals (sealed_by);
 CREATE TRIGGER wiki_revision_seals_are_kept

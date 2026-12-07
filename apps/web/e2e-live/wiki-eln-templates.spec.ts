@@ -1,8 +1,8 @@
 /**
- * Wave 27B live end-to-end flows against real `fvoci-server` + PG18 + built SPA:
+ * Live end-to-end flows against a real `fvoci-server`, PostgreSQL and the built SPA:
  *   1. 1-click EDU / IRB / TEAM starter templates from lazy `TemplatePicker`
  *      (including IRB non-PII recruitment consent form via `board_forms`).
- *   2. PG18 wiki revision unified line diff, 1-click non-destructive restore,
+ *   2. Wiki revision unified line diff, 1-click non-destructive restore,
  *      immutable SHA-256 ELN sealing, receipt download, and distinct PI
  *      counter-sign (`점검자 확인`).
  */
@@ -76,6 +76,8 @@ test('creates EDU and IRB starter template kits atomically from TemplatePicker',
   const forms = (await formsRes.json()) as Schemas['BoardForm'][];
   expect(forms).toHaveLength(1);
   expect(forms[0]?.consentText.length ?? 0).toBeGreaterThan(20);
+  // Made off: it takes no answer until the researcher approves its consent wording.
+  expect(forms[0]?.enabled).toBe(false);
 
   // Also create the EDU Lab Seminar kit in 1 click.
   await sidebar(page).getByTestId('add-board').click();
