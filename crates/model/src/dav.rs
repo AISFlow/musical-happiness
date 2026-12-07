@@ -9,6 +9,8 @@ use thiserror::Error;
 
 use crate::Sha256Digest;
 
+pub mod library_item;
+
 /// Prefix shared by every issued WebDAV / library-sync device token.
 pub const DAV_TOKEN_PREFIX: &str = "fvoci_dav_";
 

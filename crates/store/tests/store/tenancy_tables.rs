@@ -477,11 +477,11 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
+    crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
 }
 
-/// The user, made an administrator of the organization, sets its AI assistant with a
-/// key of its own: one row of settings for the organization, changed by a later filling.
+/// The user sets its AI assistant with a key of its own.
 async fn ai_settings_set(store: &Store, user_id: &str, username: &str) {
     store
         .execute_unchecked(&format!(

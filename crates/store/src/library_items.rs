@@ -3,7 +3,7 @@
 //! the WebDAV file of the item's space that backs it.
 
 use fvoci_model::WorkspaceRole;
-use fvoci_model::library_item::{
+use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryItem, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey,
     ZoteroLibraryId,
 };
@@ -21,7 +21,7 @@ impl FromRow for LibraryItem {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
         let corrupt = |column: &'static str, reason: String| StoreError::Corrupt { column, reason };
         let library_id: ZoteroLibraryId = row.text(2)?.parse().map_err(
-            |e: fvoci_model::library_item::ParseZoteroLibraryIdError| {
+            |e: fvoci_model::dav::library_item::ParseZoteroLibraryIdError| {
                 corrupt("library_id", e.to_string())
             },
         )?;
