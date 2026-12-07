@@ -1,18 +1,12 @@
-//! Which operations reach a board, which a wiki, which a diary, and which several.
+//! Which operations reach a board, a wiki, a diary, a course or a trip, and which several.
 //!
-//! A diary is a board of the kind `diary`, in the workspace of a user's own space
-//! alone: the operations on its entries reach it and nothing else, what is about the
-//! people of a board (its members, its teams, its link, a copy of it) reaches boards and
-//! wikis and no diary, and the container itself, its files, its place in the sidebar and
-//! its archive are the same for all three.
-//!
-//! A wiki is a board of the kind `wiki`. An operation that is about what a board holds
-//! (cards, views) answers for a wiki as for a board that is not there,
-//! an operation on a wiki's pages answers so for a board, and what is the same for
-//! both (the container, who is on it, its sharing, its files, its place in the sidebar
-//! and the trash, a copy of it whole and its archive) reaches either. [`REACHED`] says which is which, in one place, and
-//! the test asks every operation of the contract that names a board or something of
-//! one: an operation that is added without a row fails it.
+//! A diary is of a user's own space alone: the operations on its entries reach it and
+//! nothing else, and what is about the people of a container (its members, its teams, its
+//! link, a copy of it) reaches no diary. An operation on what a board holds answers for a
+//! wiki as for a board that is not there, one on a wiki's pages so for a board, and the
+//! container itself, its files, its place in the sidebar and the trash, and its archive
+//! reach every kind. [`REACHED`] says which is which; the test asks every operation of the
+//! contract that names a container or something of one, and one without a row fails it.
 
 use std::collections::BTreeSet;
 
@@ -190,6 +184,12 @@ const REACHED: &[(&str, Reaches)] = &[
     ("getPageBodyVersion", Reaches::WIKIS),
     ("restorePageBodyVersion", Reaches::WIKIS),
     ("keepPageBodyVersion", Reaches::WIKIS),
+    ("getPageBodyVersionDiff", Reaches::WIKIS),
+    ("sealPageBodyVersion", Reaches::WIKIS),
+    ("listPageRevisionSeals", Reaches::WIKIS),
+    ("verifyPageRevisionSeal", Reaches::WIKIS),
+    ("downloadPageRevisionSealReceipt", Reaches::WIKIS),
+    ("counterSignPageRevisionSeal", Reaches::WIKIS),
     ("movePage", Reaches::WIKIS),
     ("duplicatePage", Reaches::WIKIS),
     ("getDeletedPages", Reaches::WIKIS),

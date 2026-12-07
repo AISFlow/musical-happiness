@@ -2,11 +2,13 @@
 //! and the Markdown file of each row, matched by its title.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::time::Instant;
 
 use fvoci_model::new_id;
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::super::bundle::SafeBundle;
+use super::super::bundle_stream::check_parse_deadline;
 use super::super::notion_csv::{ParsedCsvDatabase, ParsedCsvRow, parse_notion_csv_bounded};
 use super::super::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use super::{
@@ -20,6 +22,7 @@ pub(super) async fn plan_csv_databases<'a>(
     logical_entries: &[LogicalEntry<'a>],
     bundle: &SafeBundle,
     limits: &BundleLimits,
+    deadline: Instant,
 ) -> Result<PlannedCsvDatabases<'a>, AppError> {
     let mut claimed_mds: HashSet<String> = HashSet::new();
     let mut parsed_dbs = Vec::with_capacity(csv_specs.len());
@@ -28,6 +31,7 @@ pub(super) async fn plan_csv_databases<'a>(
     let mut planned_items: u64 = 0;
 
     for spec in csv_specs {
+        check_parse_deadline(deadline, limits.parse_timeout)?;
         planned_items = planned_items.saturating_add(2);
         if planned_items > limits.max_entries {
             return Err(too_many_notion_items(limits.max_entries));
@@ -35,7 +39,7 @@ pub(super) async fn plan_csv_databases<'a>(
         let remaining =
             usize::try_from(limits.max_entries.saturating_sub(planned_items)).unwrap_or(usize::MAX);
         let csv_text = bundle
-            .read_text(spec.entry, limits.max_text_entry_bytes)
+            .read_text_before(spec.entry, limits.max_text_entry_bytes, deadline)
             .await?;
         let limits_copy = *limits;
         let parsed = tokio::task::spawn_blocking(move || {

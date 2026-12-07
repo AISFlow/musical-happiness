@@ -137,6 +137,10 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/document-studio/DocumentStudio.svelte',
   'src/lib/features/document-studio/studio-package.ts',
   'src/lib/features/card/CardLocationMap.svelte',
+  'src/lib/api/wiki-revisions.ts',
+  'src/lib/api/starter-templates.ts',
+  'src/lib/state/memory/wiki-revisions.ts',
+  'src/lib/features/shell/folder-zip.ts',
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
@@ -172,6 +176,7 @@ export const LAZY_FEATURES: readonly {
     opens: [],
     elsewhere: ['src/lib/state/org-webhooks.ts'],
   },
+  { directory: 'src/lib/features/card/wiki-revisions/', opens: [] },
   // Self-hosted vector maps (MapLibre GL + PMTiles): dynamically imported only when a
   // Map board view, card location/route map, or TripRouteMap vector mode is opened.
   { directory: 'src/lib/components/vector-map/', opens: [] },

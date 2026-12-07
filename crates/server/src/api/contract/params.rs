@@ -119,6 +119,8 @@ parameter!(CommentId: Path "commentId", String, True, "The identifier of the com
 parameter!(CardNumber: Path "number", i64, True, "The number of the card on the board, as `Card.number` gives it. One that no card of the board has, and what is no number, is 404.");
 parameter!(BodyVersionNumber: Path "version", i64, True, "The number of the version of the card's body, as `getCardBodyVersions` lists it.");
 parameter!(PageVersionNumber: Path "version", i64, True, "The number of the version of the page's body, as `getPageBodyVersions` lists it.");
+parameter!(PageDiffFromVersion: Path "fromVersion", i64, True, "The base revision number of the wiki page to compare from.");
+parameter!(PageDiffToVersion: Path "toVersion", i64, True, "The target revision number of the wiki page to compare to.");
 parameter!(FileVersionNumber: Path "version", i64, True, "The number of the version of the file, as `getFileVersions` lists it.");
 parameter!(FileDiffFromVersion: Path "fromVersion", i64, True, "The base version number of the file to compare from, as `getFileVersions` lists it.");
 parameter!(FileDiffToVersion: Path "toVersion", i64, True, "The target version number of the file to compare to, as `getFileVersions` lists it.");
@@ -228,4 +230,6 @@ parameter!(FsrsSourceKindParam: Query "sourceKind", String, False, "Optional sou
 parameter!(FsrsSourceTargetId: Query "sourceTargetId", String, False, "Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`).");
 parameter!(FsrsTagFilter: Query "tag", String, False, "Optional exact tag filter for personal FSRS flashcards.");
 parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashcards returned (1-500, default 100).");
+parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
+parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");

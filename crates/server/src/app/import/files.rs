@@ -40,8 +40,6 @@ pub(super) struct StagedFiles {
     written: Vec<WrittenPlace>,
     /// Atomic organization storage reservation held until the import commits or rolls back.
     reservation: Option<StorageReservationGuard>,
-    /// True when the caller pre-reserved the total staged bytes up front.
-    pre_reserved: bool,
 }
 
 impl StagedFiles {
@@ -52,18 +50,6 @@ impl StagedFiles {
             dir: None,
             written: Vec::new(),
             reservation: None,
-            pre_reserved: false,
-        }
-    }
-
-    /// Starts staging with an already-acquired organization storage reservation.
-    pub(super) fn with_reservation(app: &App, reservation: StorageReservationGuard) -> Self {
-        Self {
-            app: app.clone(),
-            dir: None,
-            written: Vec::new(),
-            reservation: Some(reservation),
-            pre_reserved: true,
         }
     }
 
@@ -130,22 +116,20 @@ impl StagedFiles {
         };
         let size = written.size();
         self.written.push(written);
-        if !self.pre_reserved {
-            let reserved = if let Some(res) = &mut self.reservation {
-                res.grow(size).await
-            } else {
-                match self.app.reserve_org_storage(size).await {
-                    Ok(res) => {
-                        self.reservation = Some(res);
-                        Ok(())
-                    }
-                    Err(error) => Err(error),
+        let reserved = if let Some(res) = &mut self.reservation {
+            res.grow(size).await
+        } else {
+            match self.app.reserve_org_storage(size).await {
+                Ok(res) => {
+                    self.reservation = Some(res);
+                    Ok(())
                 }
-            };
-            if let Err(error) = reserved {
-                remove_unpacked(&unpacked).await;
-                return Err(error);
+                Err(error) => Err(error),
             }
+        };
+        if let Err(error) = reserved {
+            remove_unpacked(&unpacked).await;
+            return Err(error);
         }
         let extraction = match extract_file_text_from_path_async(unpacked.clone(), size).await {
             Ok(extracted) => StoredTextExtraction::Completed(extracted),
@@ -199,7 +183,7 @@ impl App {
     /// that is no template under the default category of each of its new members, and
     /// counts it. A sidebar that cannot file a board is no failure of the import, which
     /// is committed and would be made twice if its client were told to try again.
-    pub(super) async fn file_and_count_imported(
+    pub(in crate::app) async fn file_and_count_imported(
         &self,
         containers: &[Container],
         members: &[ContainerMember],
