@@ -23,6 +23,9 @@ pub enum PathError {
     /// Percent-decoded bytes are not valid UTF-8.
     #[error("path segment is not valid UTF-8")]
     InvalidUtf8,
+    /// A `%` not followed by two hexadecimal digits.
+    #[error("path segment has a malformed percent escape")]
+    MalformedEscape,
     /// Empty interior segment (`//`) or dot segment (`.` / `..`).
     #[error("path contains an empty or dot segment")]
     DotOrEmptySegment,
@@ -170,11 +173,11 @@ pub fn parse_relative_path(raw_tail: &str, mode: PathMode) -> Result<Vec<DavSegm
     if raw_tail.contains('#') {
         return Err(PathError::Fragment);
     }
-    let trimmed = raw_tail.strip_prefix('/').unwrap_or(raw_tail);
-    let trimmed = trimmed.strip_suffix('/').unwrap_or(trimmed);
-    if trimmed.is_empty() {
+    // The separator after the root is the caller's: `raw_tail` is what follows it.
+    if raw_tail.is_empty() {
         return Ok(Vec::new());
     }
+    let trimmed = raw_tail.strip_suffix('/').unwrap_or(raw_tail);
     let mut segments = Vec::new();
     for raw in trimmed.split('/') {
         if raw.is_empty() {
@@ -195,6 +198,17 @@ fn decode_raw_segment(raw: &str) -> Result<String, PathError> {
     }
     if raw.is_empty() || raw == "." || raw == ".." {
         return Err(PathError::DotOrEmptySegment);
+    }
+    // Decoding would keep a bad escape as it is, and two URLs would name one file.
+    let bytes = raw.as_bytes();
+    let escapes_ok = bytes.iter().enumerate().all(|(at, &byte)| {
+        byte != b'%'
+            || bytes
+                .get(at + 1..at + 3)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+    });
+    if !escapes_ok {
+        return Err(PathError::MalformedEscape);
     }
     percent_decode_str(raw)
         .decode_utf8()
@@ -266,6 +280,23 @@ mod tests {
             parse_relative_path("frag/#ment", PathMode::Lookup),
             Err(PathError::Fragment)
         );
+    }
+
+    #[test]
+    fn a_slash_after_the_root_and_a_bad_escape_are_refused() {
+        assert_eq!(parse_relative_path("", PathMode::Lookup), Ok(Vec::new()));
+        let collection = parse_relative_path("a/", PathMode::Lookup).expect("a collection");
+        assert_eq!(collection.len(), 1);
+        for tail in ["/", "//", "/a", "a//"] {
+            let parsed = parse_relative_path(tail, PathMode::Lookup);
+            assert_eq!(parsed, Err(PathError::DotOrEmptySegment), "{tail}");
+        }
+        for raw in ["report%2", "a%", "%zz", "%2G"] {
+            let parsed = DavSegment::parse_raw_lookup(raw);
+            assert_eq!(parsed, Err(PathError::MalformedEscape), "{raw}");
+        }
+        let escaped = DavSegment::parse_raw_lookup("report%252").expect("an escaped %");
+        assert_eq!(escaped.as_str(), "report%2");
     }
 
     #[test]

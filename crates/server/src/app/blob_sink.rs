@@ -71,6 +71,9 @@ pub struct StreamingBlobSink {
     blob_path: String,
     reservation_id: Option<String>,
     reserved_bytes: u64,
+    /// The bytes of the file the upload replaces, which its commit gives back before it
+    /// counts the new ones: the reservation covers only what the upload adds to them.
+    replaced: u64,
     total_written: u64,
     buffer: Vec<u8>,
     hasher: Sha256,
@@ -103,6 +106,24 @@ impl StreamingBlobSink {
         declared_len: Option<u64>,
         capture_mode: BlobCapture,
     ) -> Result<Self, AppError> {
+        Self::begin_replacing(app, declared_len, capture_mode, 0).await
+    }
+
+    /// As [`Self::begin`], for an upload that replaces a file of `replaced` bytes, whose
+    /// commit gives them back before it counts the new ones (as a WebDAV `PUT` over a
+    /// file does): the reservation, before any byte is read, is of what the upload adds,
+    /// so that a file saved again near the storage cap fits as it did. The commit checks
+    /// the cap again with what it finds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::begin`].
+    pub async fn begin_replacing(
+        app: App,
+        declared_len: Option<u64>,
+        capture_mode: BlobCapture,
+        replaced: u64,
+    ) -> Result<Self, AppError> {
         let limits = app.file_limits().await?;
         let part_u64 = u64::try_from(BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
         if declared_len.is_some_and(|len| len > limits.largest_file) {
@@ -116,7 +137,7 @@ impl StreamingBlobSink {
         } else {
             None
         };
-        let initial_reserve = declared_len.unwrap_or(0);
+        let initial_reserve = declared_len.unwrap_or(0).saturating_sub(replaced);
         let initial_i64 = i64::try_from(initial_reserve).unwrap_or(i64::MAX);
         let expires_at = now_millis().saturating_add(app.config().uploads.expiration_millis());
         let reservation = app
@@ -135,6 +156,7 @@ impl StreamingBlobSink {
             blob_path,
             reservation_id: Some(reservation.id),
             reserved_bytes: initial_reserve,
+            replaced,
             total_written: 0,
             buffer: Vec::new(),
             hasher: Sha256::new(),
@@ -288,7 +310,8 @@ impl StreamingBlobSink {
         self.abort_internal(reason).await;
     }
 
-    async fn ensure_reserved(&mut self, needed_total: u64) -> Result<(), AppError> {
+    async fn ensure_reserved(&mut self, written: u64) -> Result<(), AppError> {
+        let needed_total = written.saturating_sub(self.replaced);
         if needed_total <= self.reserved_bytes {
             return Ok(());
         }

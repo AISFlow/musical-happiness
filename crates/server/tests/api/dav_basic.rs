@@ -58,7 +58,12 @@ async fn dav_tokens_lifecycle_basic_auth_isolation_and_rate_limit() {
     )
     .await;
     assert_eq!(ok_opts.status, StatusCode::OK);
+    // Class 2 with its LOCK and UNLOCK, and TUS's POST and PATCH.
     assert_eq!(ok_opts.header("dav"), Some("1, 2, 3, extended-mkcol"));
+    let allow = ok_opts.header("allow").expect("Allow");
+    for method in ["PROPFIND", "LOCK", "UNLOCK", "POST", "PATCH"] {
+        assert!(allow.split(", ").any(|m| m == method), "{method}: {allow}");
+    }
     assert_eq!(ok_opts.header("ms-author-via"), Some("DAV"));
 
     // library_sync-only token rejected on /dav/** with 403, but accepted by verify_dav_token.
@@ -751,5 +756,144 @@ async fn dav_dotfiles_store_like_any_file() {
     for name in [".gitignore", ".env", ".Trashes", ".obsidian"] {
         assert!(listing.contains(name), "{name} listed: {listing}");
     }
+    ts.teardown().await;
+}
+
+/// A device token takes what the account's other ways in take: its own space only from
+/// a session that has shown the password, and nothing while its processing is suspended.
+#[tokio::test]
+async fn dav_tokens_take_the_own_space_wall_and_a_suspension() {
+    let fake = crate::fake_oidc::FakeProvider::start().await;
+    let th = crate::oidc::server_for(&fake).await;
+    let org_id = crate::oidc::org_of(&th).await;
+    crate::oidc::set_provider(&th, &org_id, &fake).await;
+    let me = th.client.me().await;
+    let own = th.app.store().user_personal_org_id(&me.id).await;
+    let own = own.expect("read").expect("an own space");
+    let sso = crate::sso::admin_through_provider(&th, &fake, &org_id).await;
+    for asked in [json!({"name": "d"}), json!({"name": "d", "orgId": own})] {
+        let refused = sso.post("/users/me/dav-tokens", &asked).await;
+        refused.check_status(StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            refused.error_reason(),
+            "password_sign_in_required",
+            "{asked}"
+        );
+    }
+    let tok = issue_dav_token(&th.client, json!({"name": "d"})).await;
+    let list = |th: &TestServer| {
+        let (base, token) = (th.base_url.clone(), tok.token.clone());
+        async move {
+            dav_send(
+                &base,
+                "PROPFIND",
+                "/dav/personal/",
+                Some(&token),
+                &[("depth", "0")],
+                vec![],
+            )
+            .await
+        }
+    };
+    assert_eq!(list(&th).await.status, StatusCode::MULTI_STATUS);
+    let suspend = |at: &str, why: &str| {
+        format!(
+            "UPDATE users SET processing_suspended_at = {at}, \
+             processing_suspended_reason = {why} WHERE id = '{}'",
+            me.id
+        )
+    };
+    let system = th.app.store().system();
+    system
+        .execute_unchecked(&suspend("now()", "'pipa'"))
+        .await
+        .expect("suspended");
+    let refused = list(&th).await;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN);
+    assert!(
+        refused.text().contains("processing_suspended"),
+        "{}",
+        refused.text()
+    );
+    system
+        .execute_unchecked(&suspend("NULL", "NULL"))
+        .await
+        .expect("lifted");
+    assert_eq!(list(&th).await.status, StatusCode::MULTI_STATUS);
+    th.teardown().await;
+    fake.stop();
+}
+
+/// Served under a base path (`FVOCI_BASE_PATH`) that the configured URL does not have,
+/// as behind a proxy that strips it, `/dav` is routed from the path the server takes.
+#[tokio::test]
+async fn dav_is_routed_below_the_base_path_the_server_takes() {
+    let ts = Setup::native()
+        .base_path("/boards")
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let tok = issue_dav_token(&ts.client, json!({"name": "proxied"})).await;
+    let made = dav_send(
+        &ts.base_url,
+        "MKCOL",
+        "/dav/personal/in",
+        Some(&tok.token),
+        &[],
+        vec![],
+    );
+    assert_eq!(made.await.status, StatusCode::CREATED);
+    let depth = [("depth", "1")];
+    let listed = dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        "/dav/personal/",
+        Some(&tok.token),
+        &depth,
+        vec![],
+    );
+    let listed = listed.await;
+    assert_eq!(listed.status, StatusCode::MULTI_STATUS);
+    assert!(
+        listed.text().contains("/dav/personal/in/"),
+        "{}",
+        listed.text()
+    );
+    ts.teardown().await;
+}
+
+/// A file saved again near the storage cap fits as it did: the reservation is of what
+/// the `PUT` adds to the file it replaces, and a new file still finds the cap.
+#[tokio::test]
+async fn dav_put_over_a_file_near_the_cap_reserves_what_it_adds() {
+    let ts = Setup::native()
+        .configure(|config| {
+            config.max_file_bytes = 1_000;
+            config.max_org_storage_bytes = 1_000;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let ws = json!({"name": "near the cap", "workspaceId": TEST_WORKSPACE_ID});
+    let tok = issue_dav_token(&ts.client, ws).await;
+    let put = |path: String, byte: u8| {
+        let (base, token) = (ts.base_url.clone(), tok.token.clone());
+        async move {
+            dav_send(&base, "PUT", &path, Some(&token), &[], vec![byte; 600])
+                .await
+                .status
+        }
+    };
+    let file = format!("/dav/w/{TEST_WORKSPACE_ID}/a.bin");
+    assert_eq!(put(file.clone(), b'a').await, StatusCode::CREATED);
+    assert_eq!(
+        put(file, b'b').await,
+        StatusCode::NO_CONTENT,
+        "600 of 1000 replaced"
+    );
+    let other = format!("/dav/w/{TEST_WORKSPACE_ID}/b.bin");
+    assert_eq!(put(other, b'c').await, StatusCode::INSUFFICIENT_STORAGE);
     ts.teardown().await;
 }

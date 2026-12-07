@@ -17,9 +17,9 @@ use fvoci_webdav::{
 
 use super::if_guard::{ParsedLockParts, parse_lock_parts};
 use super::{
-    DavContext, DavReject, ancestor_href_map, body_error_response, dav_error_response,
-    dav_status_to_http, header_error_response, href_for_node, read_bounded_xml, reject,
-    xml_response,
+    DAV_CLASSES, DavContext, DavReject, allowed_methods, ancestor_href_map, body_error_response,
+    dav_error_response, dav_status_to_http, header_error_response, href_for_node, read_bounded_xml,
+    reject, xml_response,
 };
 use crate::api::uploads::headers::{
     HDR_TUS_CHECKSUM_ALGO, HDR_TUS_EXTENSION, HDR_TUS_MAX_SIZE, HDR_TUS_RESUMABLE, HDR_TUS_VERSION,
@@ -38,12 +38,10 @@ const PROPFIND_STREAM_BUFFER: usize = 32;
 /// valid root (Zotero `10.0.10` sends `OPTIONS` before `MKCOL`; `rclone` inspects `Tus-*`
 /// headers on `OPTIONS` for oCIS resumable upload discovery).
 pub(super) async fn handle_options(org_app: &App) -> Response {
-    let mut methods: Vec<&str> = Method::ALL.into_iter().map(Method::as_str).collect();
-    methods.push("POST");
-    methods.push("PATCH");
-    let allow = methods.join(", ");
+    // TUS creates with `POST` and appends with `PATCH`.
+    let allow = format!("{}, POST, PATCH", allowed_methods());
     let mut headers = HeaderMap::new();
-    headers.insert("dav", HeaderValue::from_static("1, 2, 3, extended-mkcol"));
+    headers.insert("dav", HeaderValue::from_static(DAV_CLASSES));
     headers.insert("ms-author-via", HeaderValue::from_static("DAV"));
     headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
     headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));

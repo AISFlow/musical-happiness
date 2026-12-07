@@ -18,7 +18,7 @@ use std::net::IpAddr;
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{DefaultBodyLimit, OriginalUri, Request, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::header::{ALLOW, AUTHORIZATION, CONTENT_TYPE, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -110,11 +110,7 @@ impl DavContext {
     }
 }
 
-async fn handle_dav(
-    State(app): State<App>,
-    OriginalUri(orig_uri): OriginalUri,
-    request: Request,
-) -> Response {
+async fn handle_dav(State(app): State<App>, request: Request) -> Response {
     let raw_method = request.method().as_str().to_owned();
     let peer = Peer::of(&request);
     let client_ip = request
@@ -140,13 +136,17 @@ async fn handle_dav(
         Some(Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock) => PathMode::Write,
         _ => PathMode::Lookup,
     };
-    if orig_uri.to_string().contains('#') {
+    if parts.uri.to_string().contains('#') {
         return dav_error_response(
             StatusCode::BAD_REQUEST,
             "request URI must not contain a '#' fragment",
         );
     }
-    let route = match parse_dav_route(orig_uri.path(), &base_path, path_mode) {
+    // The router hands the path below the server's base path (`FVOCI_BASE_PATH`) and
+    // `/dav`; `base_path`, of `server_url`, is the one of the URLs clients see, in hrefs
+    // and `Destination` (a proxy in front may strip it before the request comes here).
+    let routed = format!("{PREFIX}{}", parts.uri.path());
+    let route = match parse_dav_route(&routed, "", path_mode) {
         Ok(r) => r,
         Err(RouteParseError::NotUnderDav) => return StatusCode::NOT_FOUND.into_response(),
         Err(RouteParseError::BadRequest(msg)) => {
@@ -297,12 +297,20 @@ fn unauthorized_basic() -> Response {
         .into_response()
 }
 
-fn method_not_allowed_response() -> Response {
-    let allow = Method::ALL
+/// The WebDAV classes served (`DAV`): 1, 2 with its `LOCK` and `UNLOCK`, and 3.
+pub(super) const DAV_CLASSES: &str = "1, 2, 3, extended-mkcol";
+
+/// The WebDAV methods served (`Allow`): every one, `LOCK` and `UNLOCK` among them.
+pub(super) fn allowed_methods() -> String {
+    Method::ALL
         .into_iter()
         .map(Method::as_str)
         .collect::<Vec<_>>()
-        .join(", ");
+        .join(", ")
+}
+
+fn method_not_allowed_response() -> Response {
+    let allow = allowed_methods();
     let mut headers = HeaderMap::new();
     if let Ok(val) = HeaderValue::from_str(&allow) {
         headers.insert(ALLOW, val);

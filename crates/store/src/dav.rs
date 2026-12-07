@@ -64,6 +64,9 @@ pub struct LiveDavToken {
     pub revoked_at: Option<i64>,
     /// Last-used timestamp (ms since Unix epoch).
     pub last_used_at: Option<i64>,
+    /// Whether an operator suspended the processing of the owner's personal data: the
+    /// token stands for nobody until that is lifted.
+    pub processing_suspended: bool,
 }
 
 impl FromRow for DavNode {
@@ -191,9 +194,10 @@ impl Store {
                 let mut sql = scope.sql(
                     "SELECT t.id, t.org_id, o.kind, o.deleted_at IS NOT NULL, t.user_id, \
                      t.workspace_id, t.token_hash, t.scopes, t.expires_at, t.revoked_at, \
-                     t.last_used_at \
+                     t.last_used_at, u.processing_suspended_at IS NOT NULL \
                      FROM dav_tokens AS t \
                      JOIN organizations AS o ON o.id = t.org_id \
+                     JOIN users AS u ON u.id = t.user_id \
                      WHERE t.token_hash = ",
                 );
                 sql.bind(Param::Bytes(hash.to_vec()));
@@ -223,6 +227,7 @@ impl Store {
                     expires_at: row.opt_time(8)?,
                     revoked_at: row.opt_time(9)?,
                     last_used_at: row.opt_time(10)?,
+                    processing_suspended: row.bool(11)?,
                 }))
             })
             .await
