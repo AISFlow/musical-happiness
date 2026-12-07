@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use fvoci_model::{
     CardPropertyDefinition, JsonMap, PropertyColor, PropertyOption, PropertyType, check_date_value,
-    new_id,
+    is_email_address, is_web_address, new_id, parse_checkbox as parse_spreadsheet_checkbox,
+    parse_day as parse_spreadsheet_day, parse_number as parse_spreadsheet_number,
 };
 use serde_json::{Map, Value};
 
@@ -36,6 +37,7 @@ pub(crate) enum InferredKind {
     Number,
     Date,
     Url,
+    Email,
     MultiSelect,
     Select,
     Text,
@@ -48,6 +50,7 @@ impl InferredKind {
             Self::Number => PropertyType::Number,
             Self::Date => PropertyType::Date,
             Self::Url => PropertyType::Url,
+            Self::Email => PropertyType::Email,
             Self::MultiSelect => PropertyType::MultiSelect,
             Self::Select => PropertyType::Select,
             Self::Text => PropertyType::Text,
@@ -278,6 +281,9 @@ pub(crate) fn infer_column_kind(header: &str, values: &[&str]) -> InferredKind {
     if values.iter().all(|value| is_http_url(value)) {
         return InferredKind::Url;
     }
+    if values.iter().all(|value| is_email_address(value)) {
+        return InferredKind::Email;
+    }
     if looks_like_multi_select(values) {
         return InferredKind::MultiSelect;
     }
@@ -294,7 +300,9 @@ fn convert_cell(cell: &str, plan: &ColumnPlan) -> Option<Value> {
             .map(|_| Value::String("true".to_owned())),
         InferredKind::Number => parse_number(cell).map(Value::String),
         InferredKind::Date => parse_notion_date(cell).map(Value::Object),
-        InferredKind::Url | InferredKind::Text => Some(Value::String(cell.to_owned())),
+        InferredKind::Url | InferredKind::Email | InferredKind::Text => {
+            Some(Value::String(cell.to_owned()))
+        }
         InferredKind::Select => plan.options.get(cell).cloned().map(Value::String),
         InferredKind::MultiSelect => {
             let mut seen = HashSet::new();
@@ -311,11 +319,15 @@ fn convert_cell(cell: &str, plan: &ColumnPlan) -> Option<Value> {
 }
 
 fn parse_checkbox(raw: &str) -> Option<bool> {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "yes" | "true" | "checked" | "☑" | "✓" => Some(true),
-        "no" | "false" | "unchecked" | "☐" | "✗" => Some(false),
-        _ => None,
+    let trimmed = raw.trim();
+    match trimmed {
+        "☑" => return Some(true),
+        "☐" | "✗" => return Some(false),
+        // Avoid misclassifying binary numeric (`0`/`1`) or single-letter select columns.
+        "0" | "1" | "o" | "O" | "x" | "X" | "y" | "Y" | "n" | "N" => return None,
+        _ => {}
     }
+    parse_spreadsheet_checkbox(trimmed)
 }
 
 fn parse_number(raw: &str) -> Option<String> {
@@ -324,57 +336,12 @@ fn parse_number(raw: &str) -> Option<String> {
         .strip_prefix(['$', '€', '£', '₩', '¥'])
         .unwrap_or(trimmed);
     let stripped = stripped.strip_suffix('%').unwrap_or(stripped).trim();
-    if stripped.is_empty() {
-        return None;
-    }
-    let normalized = if stripped.contains(',') {
-        if !is_thousands_grouped_number(stripped) {
-            return None;
-        }
-        stripped.replace(',', "")
-    } else {
-        stripped.to_owned()
-    };
-    let parsed: f64 = normalized.parse().ok()?;
-    parsed.is_finite().then_some(normalized)
-}
-
-/// Whether `text` uses strict English thousands grouping (`1,234` / `-1,234,567.89`),
-/// avoiding misclassifying European decimals (`1,5`) or comma-separated lists (`1,2,3`).
-fn is_thousands_grouped_number(text: &str) -> bool {
-    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
-    let (integer, fractional) = match unsigned.split_once('.') {
-        Some((int_part, frac_part)) => (int_part, Some(frac_part)),
-        None => (unsigned, None),
-    };
-    if let Some(frac) = fractional
-        && (frac.is_empty() || !frac.bytes().all(|b| b.is_ascii_digit()))
-    {
-        return false;
-    }
-    let mut groups = integer.split(',');
-    let Some(first) = groups.next() else {
-        return false;
-    };
-    if first.is_empty() || first.len() > 3 || !first.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    let mut has_tail = false;
-    for group in groups {
-        has_tail = true;
-        if group.len() != 3 || !group.bytes().all(|b| b.is_ascii_digit()) {
-            return false;
-        }
-    }
-    has_tail
+    parse_spreadsheet_number(stripped)
 }
 
 fn is_http_url(raw: &str) -> bool {
     let trimmed = raw.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    (lower.starts_with("http://") || lower.starts_with("https://"))
-        && !trimmed.chars().any(char::is_whitespace)
-        && is_allowed_href(trimmed)
+    is_web_address(trimmed) && is_allowed_href(trimmed)
 }
 
 fn looks_like_multi_select(values: &[&str]) -> bool {
@@ -468,18 +435,13 @@ fn parse_single_day(raw: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if let Ok(ts) = trimmed.parse::<jiff::Timestamp>() {
-        return Some(jiff::tz::TimeZone::UTC.to_datetime(ts).date().to_string());
-    }
     // Strip optional trailing timezone label like "(UTC)" or "(KST)".
     let without_tz = trimmed.split('(').next().unwrap_or(trimmed).trim();
-    // YYYY-MM-DD or YYYY/MM/DD (with optional time tail)
-    let first_word = without_tz.split(['T', ' ']).next().unwrap_or("");
-    if first_word.len() == 10 {
-        let normalized = first_word.replace('/', "-");
-        if is_valid_day(&normalized) {
-            return Some(normalized);
-        }
+    if let Some(day) = parse_spreadsheet_day(without_tz) {
+        return Some(day);
+    }
+    if let Ok(ts) = trimmed.parse::<jiff::Timestamp>() {
+        return Some(jiff::tz::TimeZone::UTC.to_datetime(ts).date().to_string());
     }
     parse_english_month_day(without_tz)
 }

@@ -11,6 +11,7 @@ use fvoci_model::{
 use fvoci_model::{CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, PAGE_ORDER_FIELD};
 use serde_json::{Value, json};
 
+use super::super::bundle_stream::check_parse_deadline;
 use super::super::notion_csv::ParsedCsvDatabase;
 use super::super::staged::StagedContainer;
 use super::bodies::convert_markdown_off_thread;
@@ -46,10 +47,13 @@ pub(super) async fn build_board_container(
         .zip(row_mds.iter())
         .zip(orders)
     {
+        check_parse_deadline(conversion.deadline, limits.parse_timeout)?;
         let body = if let Some(md_path) = matched_md
             && let Some(entry) = lookup.by_logical.get(md_path.as_str())
         {
-            let md_text = bundle.read_text(entry, limits.max_text_entry_bytes).await?;
+            let md_text = bundle
+                .read_text_before(entry, limits.max_text_entry_bytes, conversion.deadline)
+                .await?;
             let base_dir = md_path
                 .rsplit_once('/')
                 .map_or("", |(dir, _)| dir)
