@@ -53,6 +53,7 @@ mod favorites;
 mod file_leases;
 mod file_versions;
 mod files;
+mod fsrs;
 mod geo;
 mod housekeeping;
 mod import;

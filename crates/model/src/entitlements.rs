@@ -90,6 +90,8 @@ pub enum Capability {
     CanHideFormBadge,
     /// Its administrators may export the organization audit log as JSON Lines.
     CanExportAuditLog,
+    /// Its members may create and schedule FSRS spaced-repetition flashcards.
+    CanUseFsrs,
 }
 
 /// A word that names no capability.
@@ -110,6 +112,7 @@ words!(
     MaxOrgWebhooks => "max_org_webhooks",
     CanHideFormBadge => "can_hide_form_badge",
     CanExportAuditLog => "can_export_audit_log",
+    CanUseFsrs => "can_use_fsrs",
 );
 
 /// How many of something a plan allows: a number, or no limit. A tier keeps no limit
@@ -182,6 +185,10 @@ words!(
 );
 
 /// What a plan lets an organization use, every capability resolved.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each boolean is an independent organization plan capability flag"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entitlements {
     /// [`Capability::MaxMembers`].
@@ -204,6 +211,8 @@ pub struct Entitlements {
     pub can_hide_form_badge: bool,
     /// [`Capability::CanExportAuditLog`].
     pub can_export_audit_log: bool,
+    /// [`Capability::CanUseFsrs`].
+    pub can_use_fsrs: bool,
 }
 
 impl Entitlements {
@@ -219,6 +228,7 @@ impl Entitlements {
         max_org_webhooks: Limit::Unlimited,
         can_hide_form_badge: true,
         can_export_audit_log: true,
+        can_use_fsrs: true,
     };
 
     /// What an organization of `kind` on a tier whose values are `tier`, with

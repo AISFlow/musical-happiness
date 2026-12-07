@@ -7,7 +7,7 @@ mod lists;
 
 use std::collections::BTreeMap;
 
-use lists::NOT_THERE_FOR_A_MEMBER;
+use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER};
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -45,9 +45,10 @@ struct Named {
     course_comment: String,
     meeting: String,
     exam: String,
-    /// Personal review and study note the member created on `unit`.
+    /// Personal review, study note, and FSRS card the member created on `unit`.
     review: String,
     note: String,
+    fsrs_card: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -125,6 +126,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteCourseExam"
         | "deleteUnitReview"
         | "deleteUnitNote"
+        | "deleteFsrsCard"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -173,6 +175,11 @@ impl Named {
         } else {
             &self.card
         };
+        let card_id = if template.contains("/learning/fsrs/") {
+            &self.fsrs_card
+        } else {
+            &self.card
+        };
         template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", &self.workspace)
@@ -182,7 +189,7 @@ impl Named {
             .replace("{viewId}", &self.view)
             .replace("{formId}", &self.form)
             .replace("{automationId}", &self.automation)
-            .replace("{cardId}", &self.card)
+            .replace("{cardId}", card_id)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -262,6 +269,9 @@ impl Named {
             "previewInvitation" => json!({ "token": self.invitation }),
             "patchMe" => json!({ "customName": "a member" }),
             "patchUnitNote" => json!({ "content": "updated note" }),
+            "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
+            "reviewFsrsCard" => json!({ "rating": "good" }),
+            "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -437,7 +447,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .await
             .check_ok();
     }
-    let (review, note) = member_review_and_note(&member, &at, &course, &unit).await;
+    let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -476,6 +486,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         exam,
         review,
         note,
+        fsrs_card,
         team,
         notification,
         time_entry,
@@ -674,13 +685,13 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
     }
 }
 
-/// Schedules one personal review and creates one personal note for `member` on `unit`.
+/// Schedules one personal review, note, and FSRS card for `member` on `unit`.
 async fn member_review_and_note(
     member: &Client,
     at: &str,
     course: &str,
     unit: &str,
-) -> (String, String) {
+) -> (String, String, String) {
     let review = member
         .post(
             &format!("{at}/courses/{course}/units/{unit}/reviews"),
@@ -695,7 +706,22 @@ async fn member_review_and_note(
         )
         .await
         .value();
-    (text(&review, "id"), text(&note, "id"))
+    let fsrs_card = member
+        .post(
+            &format!("{at}/learning/fsrs/cards"),
+            &json!({
+                "cardKind": "cloze",
+                "front": "Member {{c1::flashcard}}",
+                "source": { "kind": "unit", "containerId": course, "targetId": unit }
+            }),
+        )
+        .await
+        .value();
+    (
+        text(&review, "id"),
+        text(&note, "id"),
+        text(&fsrs_card, "id"),
+    )
 }
 
 /// The founder names the member in a card of the board, which the member reads, and
@@ -872,83 +898,6 @@ async fn log_in(server: &TestServer, name: &str) -> Client {
         &logged_in.session_cookie().expect("a session cookie"),
     )
 }
-
-/// Read operations a plain member reaches with 200 in their workspace in both organizations.
-const MEMBER_READ_OPERATIONS: &[&str] = &[
-    "getWorkspace",
-    "getCategories",
-    "getWorkspaceBoards",
-    "searchWorkspaceBoards",
-    "getContainer",
-    "getCards",
-    "getBoardSnapshot",
-    "getCard",
-    "getCardByNumber",
-    "getWikis",
-    "getPageTree",
-    "getPage",
-    "getCourses",
-    "getUnitTree",
-    "getUnit",
-    "getMyCourseProgress",
-    "getCourseProgressSummary",
-    "listCourseMeetings",
-    "listCourseExams",
-    "listMyCourseReviews",
-    "listMyUnitNotes",
-    "getWorkspaceTodayReviews",
-    "getCourseSchedule",
-    "getWorkspaceLearningToday",
-    "getUnitComments",
-    "getUnitCommentVersions",
-    "getUnitBodyVersions",
-    "getUnitBodyVersion",
-    "getPageComments",
-    "getPageCommentVersions",
-    "getPageBodyVersions",
-    "getPageBodyVersion",
-    "getCardActivity",
-    "getCardBodyVersions",
-    "getCardBodyVersion",
-    "getFileVersions",
-    "getFileVersion",
-    "getFileVersionDiff",
-    "getUpload",
-    "getSharedContainer",
-    "getSharedCards",
-    "getSharedPageTree",
-    "getSharedPage",
-    "getSharedUnitTree",
-    "getSharedUnit",
-    "getTemplates",
-    "getWorkspaceUsers",
-    "getWorkspaceEntry",
-    "resolveReferences",
-    "getReferencesTo",
-    "searchReferences",
-    "getWorkspaceGraph",
-    "getMyMemberships",
-    "getMyOrganizations",
-    "getActiveTimeEntry",
-    "listTimeEntries",
-    "getAiStatus",
-    "listTrips",
-    "getTrip",
-    "listTripTravelers",
-    "listTripStops",
-    "listTripWishlist",
-    "listTripBookings",
-    "listTripExpenses",
-    "getTripSettlement",
-    "listTripTasks",
-    "listTripPackingItems",
-    "listTripContacts",
-    "getTripStaticMap",
-    "exportTripGpx",
-    "exportTripGeoJson",
-    "exportTripIcs",
-    "getSharedTrip",
-];
 
 #[tokio::test]
 async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizations() {

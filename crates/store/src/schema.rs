@@ -111,6 +111,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "file_refs",
     "file_versions",
     "files",
+    "fsrs_cards",
+    "fsrs_review_logs",
     "invitations",
     "loose_objects",
     "meeting_attendance",

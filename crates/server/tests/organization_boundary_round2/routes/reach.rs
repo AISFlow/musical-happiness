@@ -2,6 +2,27 @@
 //! the workspace reaches by what they name, and what they are told there about nothing.
 
 use reqwest::StatusCode;
+use serde_json::{Value, json};
+
+/// Whether a workspace guest's empty FSRS list or TSV export matches expectations.
+pub(super) fn guest_fsrs_empty(
+    operation: &str,
+    hidden_status: StatusCode,
+    hidden_body: &Value,
+    absent_status: StatusCode,
+) -> Option<bool> {
+    if operation == "listFsrsCards" {
+        return Some(
+            hidden_status == StatusCode::OK
+                && hidden_body["cards"] == json!([])
+                && absent_status == StatusCode::NOT_FOUND,
+        );
+    }
+    if operation == "exportAnkiTsv" {
+        return Some(hidden_status == StatusCode::OK && absent_status == StatusCode::NOT_FOUND);
+    }
+    None
+}
 
 /// What a guest of the workspace is told by an operation of `REACHED_BY_ITEM` about
 /// nothing: the body is refused, the operation, or what the path names.
@@ -86,6 +107,12 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "createUnitNote",
     "patchUnitNote",
     "deleteUnitNote",
+    "createFsrsCard",
+    "patchFsrsCard",
+    "deleteFsrsCard",
+    "reviewFsrsCard",
+    "resolveFsrsCardSource",
+    "importAnkiTsv",
     "getCourseSchedule",
     "putCourseSchedule",
     "deleteCourseSchedule",

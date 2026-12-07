@@ -13,6 +13,7 @@ fn tier_of(count: u64) -> Entitlements {
         max_org_webhooks: Limit::AtMost(count),
         can_hide_form_badge: false,
         can_export_audit_log: false,
+        can_use_fsrs: false,
     }
 }
 

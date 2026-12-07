@@ -6,6 +6,8 @@
 //! sibling renumbering, and trash restoration share [`PageTree`], [`pages::write_place`],
 //! and [`page_trash`] with wikis.
 
+mod fsrs;
+
 use std::collections::HashSet;
 
 use fvoci_model::{

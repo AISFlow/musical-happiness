@@ -263,9 +263,11 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // (getCardFormConsent), and 100 with a board's automations (listBoardAutomations,
     // createBoardAutomation, dryRunBoardAutomations, updateBoardAutomation,
     // deleteBoardAutomation, enableBoardAutomation, disableBoardAutomation,
-    // listBoardAutomationRuns).
+    // listBoardAutomationRuns), and 106 with FSRS flashcards under `/learning/fsrs/`
+    // (listFsrsCards, createFsrsCard, patchFsrsCard, deleteFsrsCard, reviewFsrsCard,
+    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv).
     assert_eq!(
-        count, 100,
+        count, 106,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

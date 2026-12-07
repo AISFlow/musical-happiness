@@ -1,7 +1,12 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod learning;
 mod words;
-pub(super) use words::WORDS;
+
+/// Every schema table combined for [`super::document`].
+pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
+    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
+}
 
 /// Which members of a schema are always there.
 #[derive(Debug, Clone, Copy)]
@@ -590,56 +595,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewDiary", Members::Only(&[])),
     ("NewDiaryEntry", Members::Only(&["date"])),
     ("DiaryEntryPatch", Members::Only(&[])),
-    ("NewCourse", Members::AsWritten),
-    ("UnitKind", Members::AsWritten),
-    ("UnitNode", Members::All),
-    ("Unit", Members::All),
-    ("UnitWithReactions", Members::AllBut(&["reactions"])),
-    ("DeletedUnit", Members::All),
-    ("NewUnit", Members::Only(&[])),
-    ("UnitMove", Members::Only(&[])),
-    ("UnitPatch", Members::Only(&[])),
-    (
-        "UnitProgress",
-        Members::AllBut(&["suggestedNextIntervalDays"]),
-    ),
-    ("UnitProgressUpdate", Members::Only(&[])),
-    ("MemberCourseProgress", Members::All),
-    ("CourseProgressSummary", Members::All),
-    ("AttendanceStatus", Members::AsWritten),
-    ("MeetingAttendance", Members::All),
-    ("CourseMeeting", Members::All),
-    ("NewCourseMeeting", Members::Only(&["title", "startsAt"])),
-    ("CourseMeetingPatch", Members::Only(&[])),
-    ("MeetingAttendanceUpdate", Members::All),
-    ("MyExamScore", Members::All),
-    ("CourseExam", Members::All),
-    ("NewCourseExam", Members::Only(&["title", "maxScore"])),
-    ("CourseExamPatch", Members::Only(&[])),
-    ("MyExamScoreUpdate", Members::Only(&["score"])),
-    ("UnitReview", Members::All),
-    ("ScheduleUnitReview", Members::Only(&[])),
-    ("CompleteUnitReview", Members::Only(&[])),
-    ("CompletedUnitReview", Members::All),
-    ("TodayReviewItem", Members::All),
-    ("UnitNoteKind", Members::AsWritten),
-    ("UnitNote", Members::All),
-    ("CreateUnitNote", Members::Only(&["kind", "content"])),
-    ("PatchUnitNote", Members::Only(&[])),
-    ("AmountUnit", Members::AsWritten),
-    ("CourseSchedule", Members::All),
-    (
-        "CourseScheduleUpdate",
-        Members::Only(&["startDate", "targetDate", "studyDays"]),
-    ),
-    ("CourseScheduleView", Members::All),
-    ("ScheduledUnit", Members::All),
-    ("RedistributeScheduleRequest", Members::Only(&[])),
-    ("UnitScheduleUpdate", Members::All),
-    ("LearningTodayItem", Members::All),
-    ("WorkspaceLearningToday", Members::All),
-    ("NewUnitComment", Members::Only(&["body"])),
-    ("UnitCommentPatch", Members::Only(&["body", "readAt"])),
     ("NewCardComment", Members::Only(&["body"])),
     ("CardCommentPatch", Members::Only(&["body", "readAt"])),
     ("CardMovesRequest", Members::Only(&["cardIds"])),

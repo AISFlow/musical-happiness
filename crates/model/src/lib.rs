@@ -54,6 +54,7 @@ mod file_lease;
 mod file_version;
 mod filename;
 mod files;
+pub mod fsrs;
 mod geo;
 mod graph;
 mod handle;

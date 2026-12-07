@@ -693,6 +693,112 @@
         "idempotentHint": true,
         "openWorldHint": false,
         "readOnlyHint": true,
+        "title": "List due FSRS review cards"
+      },
+      "description": "The caller's own personal FSRS flashcards in the workspace (due cards by default, or all matching cards when dueOnly is false), ordered by dueAt ascending, with backend-computed next-interval previews for Again, Hard, Good, and Easy.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `list_due_review_cards`.",
+        "properties": {
+          "deckContainerId": {
+            "description": "Optional course, wiki, or board container UUID to filter cards by deck.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dueOnly": {
+            "description": "When `true` (default), returns only cards due now (`dueAt <= now`); set `false`\nto list all matching personal cards in the workspace.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Maximum number of cards returned (`1..=500`, default `50`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "description": "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceTargetId": {
+            "description": "Optional source target identifier filter (page/card/unit/paper UUID or `fileId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tag": {
+            "description": "Optional exact tag filter.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "name": "list_due_review_cards",
+      "title": "List due FSRS review cards"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
+        "title": "Read study unit links"
+      },
+      "description": "Read links connected to a study unit in a readable course: caller-readable backlinks from boards, wikis, and courses, file attachments on the unit, and the caller's own personal FSRS review cards anchored to the unit or its files.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `get_study_unit_links`.",
+        "properties": {
+          "courseId": {
+            "description": "The course container UUID.",
+            "type": "string"
+          },
+          "unitId": {
+            "description": "The study unit block UUID within `courseId`.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "courseId",
+          "unitId"
+        ],
+        "type": "object"
+      },
+      "name": "get_study_unit_links",
+      "title": "Read study unit links"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true,
         "title": "List automations of a board"
       },
       "description": "The automations of a board, for its admins: each rule's name, whether it is on (enabled) or paused and why, what fires it (trigger), what must hold of the card (conditions) and what it does (actions), in the order the rules run.",
@@ -1345,6 +1451,117 @@
       },
       "name": "record_unit_review",
       "title": "Record a unit review"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false,
+        "title": "Create a source-anchored FSRS review card"
+      },
+      "description": "Create a personal Q/A or {{cloze}} FSRS flashcard in the workspace, optionally anchored to a readable wiki page, board card, study unit, file attachment (with sourcePageNumber), or forward-compatible academic paper anchor. Requires can_use_fsrs when entitlements are enabled; never anchors diaries.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "description": "Arguments for `create_review_card`.",
+        "properties": {
+          "back": {
+            "description": "Back answer (required for `qa`, optional extra notes for `cloze`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cardKind": {
+            "description": "Card format: `qa` or `cloze`.",
+            "type": "string"
+          },
+          "clozeIndex": {
+            "description": "Active cloze deletion index (`1..=50`, default `1`).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "deckContainerId": {
+            "description": "Optional course, wiki, or board container UUID to group this card into a deck.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "front": {
+            "description": "Front prompt or `{{c1::...}}` / `{{...}}` cloze text (1..=10,000 characters).",
+            "type": "string"
+          },
+          "sourceContainerId": {
+            "description": "Owning container UUID for `wiki`, `card`, `unit`, or `file` anchors (optional for `paper`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceKind": {
+            "description": "Optional source anchor kind: `wiki`, `card`, `unit`, `file`, or `paper`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourcePageNumber": {
+            "description": "Optional 1-based PDF/document page number for `file`, `paper`, or `unit` anchors.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sourceQuote": {
+            "description": "Optional bounded quote excerpt from the source (at most 500 characters).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceSectionAnchor": {
+            "description": "Optional wiki or study-unit section/heading anchor text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceTargetId": {
+            "description": "Target identifier for the source anchor (page/card/unit/paper UUID or attachment `fileId`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Optional personal tags (at most 20 tags, each <= 64 characters).",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "workspaceId": {
+            "description": "The workspace, as `list_workspaces` names it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "cardKind",
+          "front"
+        ],
+        "type": "object"
+      },
+      "name": "create_review_card",
+      "title": "Create a source-anchored FSRS review card"
     },
     {
       "annotations": {

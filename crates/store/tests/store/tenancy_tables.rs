@@ -994,8 +994,7 @@ async fn a_team_on_board(store: &Store, board: &Container, user_id: &str) {
     )).await.expect("the team has a board role");
 }
 
-/// A course with one unit and a personal progress row, so `unit_progress` sits behind
-/// the organization wall in `what_two_organizations_store_stays_apart_in_every_table`.
+/// Course with unit, progress, meetings, exams, reviews, notes, schedule, and FSRS cards.
 async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str) {
     let mut course = Container {
         id: new_id(),
@@ -1073,6 +1072,7 @@ async fn a_course_with_progress(store: &Store, workspace_id: &str, user_id: &str
         )
         .await
         .expect("course schedule is stored");
+    crate::fsrs_cards::seed_tenancy(store, workspace_id, &course.id, &unit.id, user_id).await;
 }
 
 async fn seed_course_meetings_and_exams(

@@ -21,10 +21,10 @@ const PLAN_COLUMNS: &str = "e.org_id, o.kind, o.name, e.tier, e.alpha_early_adop
      (o.kind = 'shared' AND NOT o.is_system AND o.deleted_at IS NULL), \
      t.max_members, t.max_storage_bytes, t.max_file_bytes, t.form_submissions_per_month, \
      t.workspace_mail_per_month, t.can_require_sso, t.max_api_tokens_per_member, \
-     t.max_org_webhooks, t.can_hide_form_badge, t.can_export_audit_log, \
+     t.max_org_webhooks, t.can_hide_form_badge, t.can_export_audit_log, t.can_use_fsrs, \
      e.max_members, e.max_storage_bytes, e.max_file_bytes, e.form_submissions_per_month, \
      e.workspace_mail_per_month, e.can_require_sso, e.max_api_tokens_per_member, \
-     e.max_org_webhooks, e.can_hide_form_badge, e.can_export_audit_log";
+     e.max_org_webhooks, e.can_hide_form_badge, e.can_export_audit_log, e.can_use_fsrs";
 
 /// The tables of [`PLAN_COLUMNS`], up to the organization's identifier.
 const PLAN_FROM: &str = " FROM org_entitlements AS e \
@@ -94,7 +94,7 @@ impl Store {
                 "SELECT tier, max_members, max_storage_bytes, max_file_bytes, \
                  form_submissions_per_month, workspace_mail_per_month, can_require_sso, \
                  max_api_tokens_per_member, max_org_webhooks, can_hide_form_badge, \
-                 can_export_audit_log FROM entitlement_tiers",
+                 can_export_audit_log, can_use_fsrs FROM entitlement_tiers",
             );
             let mut rows = scope
                 .fetch_all(sql)
@@ -249,6 +249,7 @@ async fn write_grant(
             ", can_export_audit_log = ",
             flag(overrides.can_export_audit_log),
         )
+        .push_bind(", can_use_fsrs = ", flag(overrides.can_use_fsrs))
         .push_bind(" WHERE org_id = ", Id(org_id));
     scope.execute(sql).await?;
     Ok(())
@@ -413,7 +414,7 @@ fn plan_from_row(row: &Row) -> Result<OrgPlan, StoreError> {
         reason: row.text(7)?,
         grantable: row.bool(8)?,
         tier_values: tier_values(row, TIER_VALUES_AT)?,
-        overrides: overrides(row, TIER_VALUES_AT + 10)?,
+        overrides: overrides(row, TIER_VALUES_AT + 11)?,
     })
 }
 
@@ -442,6 +443,7 @@ fn tier_values(row: &Row, at: usize) -> Result<Entitlements, StoreError> {
         max_org_webhooks: limit(7)?,
         can_hide_form_badge: row.bool(at + 8)?,
         can_export_audit_log: row.bool(at + 9)?,
+        can_use_fsrs: row.bool(at + 10)?,
     })
 }
 
@@ -458,5 +460,6 @@ fn overrides(row: &Row, at: usize) -> Result<EntitlementOverrides, StoreError> {
         max_org_webhooks: number(row, at + 7)?,
         can_hide_form_badge: row.opt_bool(at + 8)?,
         can_export_audit_log: row.opt_bool(at + 9)?,
+        can_use_fsrs: row.opt_bool(at + 10)?,
     })
 }

@@ -20,8 +20,8 @@ use fvoci_model::{Capability, EntitlementMode};
 
 pub(crate) use alert::{FormAlert, FormAlerted, alert_form_admins};
 pub(crate) use gates::{
-    can_hide_form_badge, check_audit_export, require_audit_export, require_hide_form_badge,
-    room_for_member, room_for_tokens, room_for_webhook,
+    can_hide_form_badge, can_use_fsrs, check_audit_export, require_audit_export, require_fsrs,
+    require_hide_form_badge, room_for_member, room_for_tokens, room_for_webhook,
 };
 pub use ledger::CountedUsage;
 pub(crate) use ledger::{FormCount, count_form, over_mail_quota};

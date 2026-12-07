@@ -21,7 +21,7 @@ use super::common::ROOT_WS;
 use super::common::{
     Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, UNKNOWN_ID,
 };
-use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH};
+use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, guest_fsrs_empty};
 
 pub(super) use inventory::WORKSPACE_ROUTES;
 
@@ -250,28 +250,26 @@ pub(super) async fn compare_workspace_routes(
                 && is_a_guests_own_entry(&answer(&hidden).1, user_id)
                 && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceLearningToday" && asker == Asker::Guest {
-            // A guest not enrolled in any course sees empty today/overdue lists.
             hidden.status == StatusCode::OK
                 && answer(&hidden).1["todayUnits"] == json!([])
                 && answer(&hidden).1["overdueUnits"] == json!([])
                 && absent.status == StatusCode::NOT_FOUND
+        } else if asker == Asker::Guest
+            && let Some(ok) =
+                guest_fsrs_empty(operation, hidden.status, &answer(&hidden).1, absent.status)
+        {
+            ok
         } else if *operation == "getWorkspaceUsers" && asker == Asker::Guest {
-            // The people a guest sees: who is on its boards, none here, and itself.
             hidden.status == StatusCode::OK
                 && answer(&hidden).1.as_array().map(Vec::len) == Some(1)
                 && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "reorderFavorites" && asker == Asker::Guest {
-            // The guest's own stars, none here: an order of none is theirs to write.
             hidden.status == StatusCode::NO_CONTENT && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceUsersById" && asker == Asker::Guest {
-            // The workspace is there for its guest, and the empty list is refused.
             hidden.status == StatusCode::BAD_REQUEST && absent.status == StatusCode::NOT_FOUND
         } else if asker == Asker::Guest && REACHED_BY_ITEM.contains(operation) {
-            // The workspace is there for its guest: what is refused is what the path
-            // names, the operation, or the empty body; nothing is done.
             REFUSED_IN_REACH.contains(&hidden.status) && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "exportWorkspaceArchive" && asker == Asker::Guest {
-            // The guest's archive has the boards the guest is on, none here.
             hidden.status == StatusCode::OK
                 && archive_entries(&hidden.body).len() == 1
                 && absent.status == StatusCode::NOT_FOUND
