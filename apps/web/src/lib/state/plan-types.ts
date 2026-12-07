@@ -21,6 +21,7 @@ export type Capability =
   | 'form_submissions_per_month'
   | 'workspace_mail_per_month'
   | 'can_require_sso'
+  | 'can_use_fsrs'
   | 'max_api_tokens_per_member'
   | 'max_org_webhooks';
 
@@ -35,6 +36,7 @@ export interface EntitlementsView {
   formSubmissionsPerMonth: number | null;
   workspaceMailPerMonth: number | null;
   canRequireSso: boolean;
+  canUseFsrs: boolean;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
 }
@@ -50,6 +52,7 @@ export interface EntitlementOverrides {
   formSubmissionsPerMonth: number | null;
   workspaceMailPerMonth: number | null;
   canRequireSso: boolean | null;
+  canUseFsrs: boolean | null;
   maxApiTokensPerMember: number | null;
   maxOrgWebhooks: number | null;
 }
@@ -62,6 +65,7 @@ export const NO_OVERRIDES: EntitlementOverrides = {
   formSubmissionsPerMonth: null,
   workspaceMailPerMonth: null,
   canRequireSso: null,
+  canUseFsrs: null,
   maxApiTokensPerMember: null,
   maxOrgWebhooks: null,
 };

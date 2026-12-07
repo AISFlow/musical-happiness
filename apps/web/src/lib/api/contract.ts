@@ -7829,6 +7829,152 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List my FSRS flashcards in a workspace
+         * @description Returns the caller's personal FSRS flashcards in the workspace ordered by `dueAt`
+         *     ascending, with backend-computed next-interval previews for `Again`, `Hard`, `Good`,
+         *     and `Easy`, workspace-wide `dueCount` and `totalCount`, and `canUseFsrs`. Existing
+         *     cards remain readable even after a plan downgrade.
+         */
+        get: operations["listFsrsCards"];
+        put?: never;
+        /**
+         * Create a personal FSRS flashcard
+         * @description Creates a personal Q/A or `{{cloze}}` flashcard in the workspace, optionally anchored
+         *     to a readable wiki page, board card, study unit, attachment file (with `pageNumber`),
+         *     or forward-compatible academic paper anchor. Requires `can_use_fsrs` when entitlements
+         *     are enabled (`403 plan_limit` otherwise). Diaries can never be anchored.
+         */
+        post: operations["createFsrsCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a personal FSRS flashcard
+         * @description Permanently deletes one of the caller's personal FSRS flashcards and its review log.
+         *     Always allowed even after a plan downgrade.
+         */
+        delete: operations["deleteFsrsCard"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a personal FSRS flashcard
+         * @description Edits `front`, `back`, `clozeIndex`, or `tags` on one of the caller's personal FSRS
+         *     flashcards. Requires `can_use_fsrs` when entitlements are enabled.
+         */
+        patch: operations["patchFsrsCard"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit an FSRS recall rating for a flashcard
+         * @description Runs the deterministic pure-Rust FSRS-5 scheduler for `again`, `hard`, `good`, or
+         *     `easy`, atomically updates the card's scheduling state, appends a review log entry,
+         *     and returns the updated card with refreshed next-interval previews. Requires
+         *     `can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).
+         */
+        post: operations["reviewFsrsCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/source": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve a flashcard's 1-click source anchor with live permission verification
+         * @description Re-verifies that the anchored wiki page, board card, study unit, file attachment, or
+         *     paper container still exists and remains readable by the caller. If the source was
+         *     deleted or access was revoked, returns `available: false` with `reason: "unavailable"`
+         *     without leaking hidden titles, quotes, or distinguishing deletion from revocation.
+         */
+        get: operations["resolveFsrsCardSource"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/learning/fsrs/export/tsv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export personal FSRS flashcards as an Anki-compatible `.tsv` file
+         * @description Downloads the caller's personal Q/A and `{{cloze}}` flashcards in Anki `.tsv` format
+         *     with spreadsheet formula prefixes neutralized and optional UTF-8 BOM (`bom=true` by
+         *     default). Always allowed even after a plan downgrade.
+         */
+        get: operations["exportAnkiTsv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/learning/fsrs/import/tsv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import an Anki-compatible `.tsv` deck into personal FSRS flashcards
+         * @description Parses Q/A and `{{cloze}}` rows under strict bounds (2 MiB, 2,000 rows, 6 columns per
+         *     row), strips HTML tags/scripts safely, and stores the cards atomically. Requires
+         *     `can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).
+         */
+        post: operations["importAnkiTsv"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/learning/reviews/today": {
         parameters: {
             query?: never;
@@ -9969,6 +10115,17 @@ export interface components {
          * @enum {string}
          */
         AmountUnit: "minutes" | "pages" | "problems";
+        /** @description Summary returned after importing an Anki `.tsv` deck. */
+        AnkiImportResult: {
+            /** @description Imported flashcards with backend-computed next-interval previews. */
+            cards: components["schemas"]["FsrsCardView"][];
+            /** @description Number of newly created cards. */
+            importedCount: number;
+            /** @description Number of blank or invalid rows skipped. */
+            skippedCount: number;
+            /** @description Non-fatal row warnings (at most 50). */
+            warnings: string[];
+        };
         /**
          * @description A personal API token as its owner sees it: never the token itself, which is shown
          *     once, when it is made.
@@ -10784,7 +10941,7 @@ export interface components {
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
          */
-        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log";
+        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log" | "can_use_fsrs";
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -12006,6 +12163,25 @@ export interface components {
             /** @description Live units of the course in outline tree order (chapters and trashed units excluded). */
             units: components["schemas"]["ScheduledUnit"][];
         };
+        /** @description Request body for creating a personal FSRS flashcard. */
+        CreateFsrsCard: {
+            /** @description Back answer (required for `qa`, optional extra notes for `cloze`). */
+            back?: string;
+            /** @description Card format (`qa` or `cloze`). */
+            cardKind: components["schemas"]["FsrsCardKind"];
+            /**
+             * Format: int32
+             * @description Active cloze deletion index (`1..=50`, default `1`).
+             */
+            clozeIndex?: number | null;
+            /** @description Optional course or container deck ID. */
+            deckContainerId?: string | null;
+            /** @description Front prompt or cloze text (1..=10,000 characters). */
+            front: string;
+            source?: components["schemas"]["FsrsSourceAnchor"] | null;
+            /** @description Optional personal tags (at most 20 tags, each <= 64 characters). */
+            tags?: string[];
+        };
         /** @description Request body for manually logging a completed time entry (`POST /users/me/time/entries`). */
         CreateTimeEntryRequest: {
             /** @description Optional card (non-template) or unit identifier to link. */
@@ -12313,6 +12489,8 @@ export interface components {
             canHideFormBadge?: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso?: boolean | null;
+            /** @description Whether its members may create and review FSRS flashcards. */
+            canUseFsrs?: boolean | null;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC).
@@ -12377,6 +12555,8 @@ export interface components {
             canHideFormBadge: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean | null;
+            /** @description Whether its members may create and review FSRS flashcards. */
+            canUseFsrs: boolean | null;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC).
@@ -12421,6 +12601,8 @@ export interface components {
             canHideFormBadge: boolean;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean;
+            /** @description Whether its members may create and review FSRS flashcards. */
+            canUseFsrs: boolean;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC), before the tenth more that is
@@ -12733,6 +12915,243 @@ export interface components {
             /** @description What to show; empty, the client's own. */
             thankYouMessage: string;
         };
+        /** @description Stored per-user FSRS flashcard. */
+        FsrsCard: {
+            /** @description Back answer or extra cloze explanation. */
+            back: string;
+            /** @description Card format (`qa` or `cloze`). */
+            cardKind: components["schemas"]["FsrsCardKind"];
+            /**
+             * Format: int32
+             * @description Active cloze deletion index (`1..=50`).
+             */
+            clozeIndex: number;
+            /**
+             * Format: int64
+             * @description Creation timestamp in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description Optional course or container deck grouping identifier. */
+            deckContainerId: string | null;
+            /**
+             * Format: double
+             * @description Current item difficulty (`0` for new cards, `1.0..=10.0` once reviewed).
+             */
+            difficulty: number;
+            /**
+             * Format: int64
+             * @description Next due timestamp in milliseconds since Unix epoch.
+             */
+            dueAt: number;
+            /**
+             * Format: double
+             * @description Elapsed days recorded at the last review.
+             */
+            elapsedDays: number;
+            /** @description Front prompt or cloze text. */
+            front: string;
+            /** @description Unique identifier of this flashcard. */
+            id: string;
+            /**
+             * Format: int32
+             * @description Total number of lapses (`Again` from `Review`).
+             */
+            lapses: number;
+            /**
+             * Format: int64
+             * @description Last review timestamp in milliseconds since Unix epoch.
+             */
+            lastReviewAt: number | null;
+            /**
+             * Format: int32
+             * @description Total number of reviews completed.
+             */
+            reps: number;
+            /**
+             * Format: double
+             * @description Scheduled interval in days.
+             */
+            scheduledDays: number;
+            source: components["schemas"]["FsrsSourceAnchor"] | null;
+            /**
+             * Format: double
+             * @description Current memory stability in days.
+             */
+            stability: number;
+            /** @description Current FSRS lifecycle state. */
+            state: components["schemas"]["FsrsState"];
+            /** @description Personal tags attached to the card. */
+            tags: string[];
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since Unix epoch.
+             */
+            updatedAt: number;
+            /** @description Workspace identifier owning this flashcard. */
+            workspaceId: string;
+        };
+        /**
+         * @description Kind of flashcard (`qa` or `cloze`).
+         * @enum {string}
+         */
+        FsrsCardKind: "qa" | "cloze";
+        /** @description Response listing a learner's FSRS flashcards in a workspace. */
+        FsrsCardList: {
+            /** @description Whether the organization's plan currently permits FSRS creation and review mutations. */
+            canUseFsrs: boolean;
+            /** @description Cards matching the query with backend-computed next-interval previews. */
+            cards: components["schemas"]["FsrsCardView"][];
+            /**
+             * Format: int64
+             * @description Total due cards (`due_at <= now`) for this learner in the workspace.
+             */
+            dueCount: number;
+            /**
+             * Format: int64
+             * @description Total cards owned by this learner in the workspace.
+             */
+            totalCount: number;
+        };
+        /** @description Flashcard paired with backend-computed next-interval previews for all four ratings. */
+        FsrsCardView: components["schemas"]["FsrsCard"] & {
+            /** @description Next-interval previews for `Again`, `Hard`, `Good`, and `Easy`. */
+            nextIntervals: components["schemas"]["FsrsIntervalPreviews"];
+        };
+        /** @description Next-interval preview for one rating choice. */
+        FsrsIntervalPreview: {
+            /**
+             * Format: int64
+             * @description Resulting due timestamp in milliseconds since the Unix epoch.
+             */
+            dueAt: number;
+            /**
+             * Format: int64
+             * @description Delay until the next review in whole seconds.
+             */
+            intervalSeconds: number;
+        };
+        /** @description Backend-computed next-interval previews for all four ratings. */
+        FsrsIntervalPreviews: {
+            /** @description Preview if rated `Again` (`1`). */
+            again: components["schemas"]["FsrsIntervalPreview"];
+            /** @description Preview if rated `Easy` (`4`). */
+            easy: components["schemas"]["FsrsIntervalPreview"];
+            /** @description Preview if rated `Good` (`3`). */
+            good: components["schemas"]["FsrsIntervalPreview"];
+            /** @description Preview if rated `Hard` (`2`). */
+            hard: components["schemas"]["FsrsIntervalPreview"];
+        };
+        /**
+         * @description Recall quality rating submitted by a learner (`1=Again`, `2=Hard`, `3=Good`, `4=Easy`).
+         * @enum {string}
+         */
+        FsrsRating: "again" | "hard" | "good" | "easy";
+        /** @description One persisted FSRS review log entry. */
+        FsrsReviewLog: {
+            /** @description Flashcard identifier. */
+            cardId: string;
+            /**
+             * Format: double
+             * @description Difficulty after the review.
+             */
+            difficultyAfter: number;
+            /**
+             * Format: double
+             * @description Difficulty before the review.
+             */
+            difficultyBefore: number;
+            /**
+             * Format: double
+             * @description Elapsed days since the prior review.
+             */
+            elapsedDays: number;
+            /** @description Unique identifier of this log entry. */
+            id: string;
+            /** @description Rating submitted by the learner. */
+            rating: components["schemas"]["FsrsRating"];
+            /**
+             * Format: int64
+             * @description Review timestamp in milliseconds since Unix epoch.
+             */
+            reviewedAt: number;
+            /**
+             * Format: double
+             * @description Newly scheduled interval in days.
+             */
+            scheduledDays: number;
+            /**
+             * Format: double
+             * @description Stability after the review.
+             */
+            stabilityAfter: number;
+            /**
+             * Format: double
+             * @description Stability before the review.
+             */
+            stabilityBefore: number;
+            /** @description State after the review. */
+            stateAfter: components["schemas"]["FsrsState"];
+            /** @description State before the review. */
+            stateBefore: components["schemas"]["FsrsState"];
+        };
+        /** @description Typed source anchor stored on a flashcard for 1-click jump back to the exact origin. */
+        FsrsSourceAnchor: {
+            /** @description Owning container ID (wiki, board, or course; optional for `paper`). */
+            containerId?: string | null;
+            /** @description Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`). */
+            kind: components["schemas"]["FsrsSourceKind"];
+            /**
+             * Format: int32
+             * @description Optional 1-based PDF/document page number.
+             */
+            pageNumber?: number | null;
+            /** @description Optional bounded excerpt quoted from the source (at most 500 characters). */
+            quote?: string;
+            /** @description Optional wiki/unit section or heading anchor text. */
+            sectionAnchor?: string;
+            /** @description Target item ID (page/card/unit/paper UUID, or attachment `fileId`). */
+            targetId: string;
+        };
+        /** @description Live permission-checked resolution of a flashcard's 1-click source anchor. */
+        FsrsSourceJump: {
+            /** @description `true` only when the source exists and the caller still holds read permission on it. */
+            available: boolean;
+            /** @description Container ID (present only when `available` is `true`). */
+            containerId: string | null;
+            /** @description Readable container title (present only when `available` is `true`). */
+            containerTitle: string | null;
+            /**
+             * Format: int64
+             * @description File byte size when `source_kind` is `file` and `available` is `true`.
+             */
+            fileSize: number | null;
+            /**
+             * Format: int32
+             * @description Exact PDF/document page number when present and `available` is `true`.
+             */
+            pageNumber: number | null;
+            /** @description Bounded quote excerpt (present only when `available` is `true`). */
+            quote: string | null;
+            /** @description `no_source` when unanchored, `unavailable` when deleted or access was revoked. */
+            reason: string | null;
+            /** @description Exact wiki/unit section heading anchor when present and `available` is `true`. */
+            sectionAnchor: string | null;
+            sourceKind: components["schemas"]["FsrsSourceKind"] | null;
+            /** @description Target ID (present only when `available` is `true`). */
+            targetId: string | null;
+            /** @description Readable target title or filename (present only when `available` is `true`). */
+            targetTitle: string | null;
+        };
+        /**
+         * @description Kind of workspace source a review card is anchored to.
+         * @enum {string}
+         */
+        FsrsSourceKind: "wiki" | "card" | "unit" | "file" | "paper";
+        /**
+         * @description Learning lifecycle state of an FSRS card.
+         * @enum {string}
+         */
+        FsrsState: "new" | "learning" | "review" | "relearning";
         /**
          * @description Whose Google Maps API key a request uses.
          * @enum {string}
@@ -12818,6 +13237,13 @@ export interface components {
          * @enum {string}
          */
         HourCycle: "auto" | "h12" | "h23";
+        /** @description Request body for importing an Anki-compatible `.tsv` deck. */
+        ImportAnkiTsvRequest: {
+            /** @description Raw UTF-8 `.tsv` content (at most 2 MiB, 2,000 rows, 6 columns per row). */
+            content: string;
+            /** @description Optional course or container deck ID to associate imported cards with. */
+            deckContainerId?: string | null;
+        };
         /** @description Counts of entities created by an import. */
         ImportCounts: {
             /** @description Number of boards created (`ContainerKind::Board`). */
@@ -15365,6 +15791,20 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description Request body for editing an existing personal FSRS flashcard. */
+        PatchFsrsCard: {
+            /** @description Replacement back text. */
+            back?: string | null;
+            /**
+             * Format: int32
+             * @description Replacement active cloze index (`1..=50`).
+             */
+            clozeIndex?: number | null;
+            /** @description Replacement front text. */
+            front?: string | null;
+            /** @description Replacement tag list. */
+            tags?: string[] | null;
+        };
         /**
          * @description Request body for updating a personal note on a course unit.
          *
@@ -16147,6 +16587,18 @@ export interface components {
              *     email address was cleared instead.
              */
             email?: string | null;
+        };
+        /** @description Request body for submitting one FSRS recall rating. */
+        ReviewFsrsCard: {
+            /** @description Learner recall rating (`again`, `hard`, `good`, or `easy`). */
+            rating: components["schemas"]["FsrsRating"];
+        };
+        /** @description Response returned after recording one FSRS review rating. */
+        ReviewedFsrsCard: {
+            /** @description Updated flashcard with recomputed next-interval previews. */
+            card: components["schemas"]["FsrsCardView"];
+            /** @description Persisted review log entry. */
+            log: components["schemas"]["FsrsReviewLog"];
         };
         /**
          * @description Request body for scheduling a personal review on a course unit.
@@ -31507,6 +31959,302 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listFsrsCards: {
+        parameters: {
+            query?: {
+                /** @description `true` returns only FSRS flashcards currently due (`dueAt <= now`); `false` or omitted returns all matching cards. */
+                dueOnly?: boolean;
+                /** @description Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck. */
+                deckContainerId?: string;
+                /** @description Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`. */
+                sourceKind?: string;
+                /** @description Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`). */
+                sourceTargetId?: string;
+                /** @description Optional exact tag filter for personal FSRS flashcards. */
+                tag?: string;
+                /** @description Maximum number of FSRS flashcards returned (1-500, default 100). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's personal FSRS flashcards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FsrsCardList"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createFsrsCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateFsrsCard"];
+            };
+        };
+        responses: {
+            /** @description The created personal FSRS flashcard. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FsrsCardView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteFsrsCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The personal FSRS flashcard was deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchFsrsCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchFsrsCard"];
+            };
+        };
+        responses: {
+            /** @description The updated personal FSRS flashcard. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FsrsCardView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    reviewFsrsCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewFsrsCard"];
+            };
+        };
+        responses: {
+            /** @description The updated flashcard and persisted review log. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewedFsrsCard"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    resolveFsrsCardSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
+                cardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Live permission-checked source jump target. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FsrsSourceJump"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportAnkiTsv: {
+        parameters: {
+            query?: {
+                /** @description Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck. */
+                deckContainerId?: string;
+                /** @description `true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM. */
+                bom?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Anki-compatible tab-separated values deck export. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/tab-separated-values; charset=utf-8": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    importAnkiTsv: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportAnkiTsvRequest"];
+            };
+        };
+        responses: {
+            /** @description Summary and created flashcards. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AnkiImportResult"];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 500 for a failure of the server, 503 for a server that cannot serve for now. */
             default: {

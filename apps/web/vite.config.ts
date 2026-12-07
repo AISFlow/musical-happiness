@@ -246,6 +246,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // Personal FSRS flashcard strings, loaded lazily with the FSRS deck & dialogs.
+              name: 'i18n-fsrs',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]fsrs_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

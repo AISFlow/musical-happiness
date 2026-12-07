@@ -5,11 +5,23 @@
   while the board stays open. A suggestion of the assistant is put at the end
   of the card's body through the body's editor, as the reader's own change.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const createFsrsCardChunk = new LazyChunk(
+    () => import('$lib/features/fsrs/CreateFsrsCardDialog.svelte'),
+  );
+</script>
+
 <script lang="ts">
+  import LayersIcon from '@lucide/svelte/icons/layers';
   import type { Editor as TiptapEditor } from '@tiptap/core';
 
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
   import AiAssist from '$lib/features/ai/AiAssist.svelte';
   import CardDialog from '$lib/features/card/CardDialog.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
   import type { BoardView } from '$lib/logic/wire.ts';
   import { offersAssistant } from '$lib/state/assistant.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -38,6 +50,8 @@
 
   /** The studios the card body's `/` opens. */
   const studios = new BodyStudios();
+  let flashcardOpen = $state(false);
+  let flashcardCardId = $state<string | undefined>(undefined);
 
   async function insertInto(cardId: string, markdown: string): Promise<boolean> {
     const held = bodyEditor;
@@ -73,6 +87,19 @@
         defaultKind="work"
       />
     {/if}
+    {#if !isSharedRoute(router.route) && workspace.backend.fsrs && workspace.me?.id && !board.board?.isTemplate && card.summary && !card.summary.fields.isTemplate && !card.missing && board.board?.workspaceId}
+      <IconButton
+        label={m.card_flashcard_add()}
+        data-testid="card-flashcard-add"
+        onclick={() => {
+          createFsrsCardChunk.ensure();
+          flashcardCardId = card.cardId;
+          flashcardOpen = true;
+        }}
+      >
+        <LayersIcon class="size-4" />
+      </IconButton>
+    {/if}
     {@const assistant = workspace.backend.assistant}
     {@const workspaceId = board.board?.workspaceId}
     {#if assistant && workspaceId && offersAssistant(workspace.info) && !isSharedRoute(router.route) && workspace.me?.id && card.summary && !card.missing}
@@ -90,3 +117,20 @@
 </CardDialog>
 
 <BodyStudiosHost {studios} />
+
+{#if workspace.backend.fsrs && board.board?.workspaceId && flashcardCardId}
+  {@const cardWorkspaceId = board.board.workspaceId}
+  {@const targetCardId = flashcardCardId}
+  <LazyDialog chunk={createFsrsCardChunk} bind:open={flashcardOpen}>
+    {#snippet children(CreateFsrsCardDialog)}
+      <CreateFsrsCardDialog
+        bind:open={flashcardOpen}
+        {workspace}
+        workspaceId={cardWorkspaceId}
+        deckContainerId={board.boardId}
+        initialSource={{ kind: 'card', containerId: board.boardId, targetId: targetCardId }}
+        lockSource
+      />
+    {/snippet}
+  </LazyDialog>
+{/if}

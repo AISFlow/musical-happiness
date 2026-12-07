@@ -1,17 +1,26 @@
 <!--
   Embedded "Today's reviews" tab panel inside `TodayHubPage.svelte`: connects
   `TodayReviewsView` to `TodayReviewsStore` for the active workspace without
-  registering a competing `nameWindow`. A review completed here is told to the
-  hub (`onChanged`), whose tab badges count it.
+  registering a competing `nameWindow`, and lazily mounts the personal FSRS
+  flashcards deck (`FsrsDeckPanel`) below scheduled unit reviews.
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const fsrsDeckChunk = new LazyChunk(() => import('$lib/features/fsrs/FsrsDeckPanel.svelte'));
+</script>
+
 <script lang="ts">
   import { untrack } from 'svelte';
 
   import TodayReviewsView from '$lib/features/course/TodayReviewsView.svelte';
   import type { TodayReviewItem } from '$lib/state/course-types.ts';
+  import type { FsrsSourceJump } from '$lib/state/fsrs-types.ts';
   import { todayReviews } from '$lib/state/unit-reviews.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { jumpToFsrsSource } from './fsrs-jump.ts';
+  import LazyView from './LazyView.svelte';
   import type { Router } from './router.svelte.ts';
 
   interface Props {
@@ -52,3 +61,18 @@
   {onChanged}
   embedded
 />
+
+{#if workspace.backend.fsrs}
+  <LazyView chunk={fsrsDeckChunk}>
+    {#snippet children(FsrsDeckPanel)}
+      <FsrsDeckPanel
+        {workspace}
+        {workspaceId}
+        onJumpSource={(jump: FsrsSourceJump) => {
+          jumpToFsrsSource(workspace, workspaceId, router, jump);
+        }}
+        {onChanged}
+      />
+    {/snippet}
+  </LazyView>
+{/if}

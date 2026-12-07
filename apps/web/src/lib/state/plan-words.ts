@@ -19,7 +19,7 @@ export function tierName(tier: Tier): string {
 
 /** The name of each thing a plan bounds that the screens show (webhooks: none yet). */
 export const CAPABILITY_NAMES: Record<
-  Exclude<keyof EntitlementsView, 'maxOrgWebhooks'>,
+  Exclude<keyof EntitlementsView, 'maxOrgWebhooks' | 'canUseFsrs'>,
   () => string
 > = {
   maxMembers: m.org_usage_members,
