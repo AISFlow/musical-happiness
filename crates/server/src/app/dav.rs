@@ -1,6 +1,7 @@
 //! Application-layer WebDAV engine logic: device token verification/management, root
 //! resolution, authorization, storage quota calculation, and post-commit blob cleanup.
 
+mod locks;
 mod tokens;
 mod types;
 
@@ -12,6 +13,7 @@ use fvoci_store::StoreError;
 use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, DavPropOp, MoveDavParams, PutEmptyDav};
 use fvoci_webdav::{Depth, Overwrite};
 
+pub(crate) use self::locks::{DavCreateLock, DavLockGrant};
 pub use self::tokens::VerifiedDavToken;
 pub(crate) use self::types::{
     DavDeadPropOp, DavEmptyResource, DavLiveUpdate, DavProppatchOutcome, DavPutResult,

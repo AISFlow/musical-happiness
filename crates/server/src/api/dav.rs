@@ -4,12 +4,15 @@
 //! Authenticates exclusively via HTTP Basic (device token `fvoci_dav_…` in the password
 //! slot); browser session cookies are never accepted here.
 
+mod if_guard;
+mod locks;
 mod mutate;
 mod origin;
 mod propfind;
 mod proppatch;
 mod read_write;
 
+use std::collections::BTreeMap;
 use std::net::IpAddr;
 
 use axum::Router;
@@ -22,7 +25,7 @@ use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt as _;
-use fvoci_model::dav::{DavNodeKind, DavTokenScope};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavTokenScope};
 use fvoci_webdav::{
     BodyError, HeaderError, Href, MAX_BODY_BYTES, Method, PathMode, Precondition, Status,
 };
@@ -56,6 +59,7 @@ pub(super) struct DavContext {
     pub(super) base_path: String,
     pub(super) namespace_prefix: Vec<String>,
     pub(super) segments: Vec<String>,
+    pub(super) peer: Option<Peer>,
 }
 
 /// Boxed HTTP refusal so internal `Result<T, DavReject>` stays pointer-sized.
@@ -155,13 +159,14 @@ async fn handle_dav(
         base_path,
         namespace_prefix,
         segments,
+        peer,
     };
     ctx.org_app().note_dav_activity(ctx.verified.org_kind).await;
 
     match dav_method {
         Method::Options => propfind::handle_options(),
         Method::Propfind => propfind::handle_propfind(&ctx, &parts.headers, body).await,
-        Method::Proppatch => proppatch::handle_proppatch(&ctx, body).await,
+        Method::Proppatch => proppatch::handle_proppatch(&ctx, &parts.headers, body).await,
         Method::Get => {
             read_write::handle_get_or_head(&ctx, read_write::ReadKind::Get, &parts.headers).await
         }
@@ -172,14 +177,13 @@ async fn handle_dav(
         Method::Mkcol => mutate::handle_mkcol(&ctx, &parts.headers, body).await,
         Method::Delete => mutate::handle_delete(&ctx, &parts.headers).await,
         Method::Copy => {
-            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Copy, &parts.headers, peer)
-                .await
+            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Copy, &parts.headers).await
         }
         Method::Move => {
-            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Move, &parts.headers, peer)
-                .await
+            mutate::handle_copy_or_move(&ctx, mutate::TransferKind::Move, &parts.headers).await
         }
-        Method::Lock | Method::Unlock => StatusCode::NOT_IMPLEMENTED.into_response(),
+        Method::Lock => locks::handle_lock(&ctx, &parts.headers, body).await,
+        Method::Unlock => locks::handle_unlock(&ctx, &parts.headers).await,
     }
 }
 
@@ -243,11 +247,20 @@ pub(super) fn href_for_node(
     rel_segments: &[String],
     kind: DavNodeKind,
 ) -> Result<Href, DavReject> {
+    href_for_prefix(&ctx.base_path, &ctx.namespace_prefix, rel_segments, kind)
+}
+
+pub(super) fn href_for_prefix(
+    base_path: &str,
+    namespace_prefix: &[String],
+    rel_segments: &[String],
+    kind: DavNodeKind,
+) -> Result<Href, DavReject> {
     let mut all: Vec<&str> = Vec::new();
-    for seg in ctx.base_path.split('/').filter(|s| !s.is_empty()) {
+    for seg in base_path.split('/').filter(|s| !s.is_empty()) {
         all.push(seg);
     }
-    for seg in &ctx.namespace_prefix {
+    for seg in namespace_prefix {
         all.push(seg.as_str());
     }
     for seg in rel_segments {
@@ -258,6 +271,42 @@ pub(super) fn href_for_node(
         DavNodeKind::Resource => Href::resource(all),
     };
     res.map_err(|_| reject(StatusCode::INTERNAL_SERVER_ERROR.into_response()))
+}
+
+pub(super) fn ancestor_href_map(
+    ctx: &DavContext,
+    ancestor_ids: &[String],
+    target: Option<(&DavNode, &Href)>,
+) -> BTreeMap<String, Href> {
+    ancestor_href_map_for_prefix(
+        &ctx.base_path,
+        &ctx.namespace_prefix,
+        &ctx.segments,
+        ancestor_ids,
+        target,
+    )
+}
+
+pub(super) fn ancestor_href_map_for_prefix(
+    base_path: &str,
+    namespace_prefix: &[String],
+    segments: &[String],
+    ancestor_ids: &[String],
+    target: Option<(&DavNode, &Href)>,
+) -> BTreeMap<String, Href> {
+    let mut map = BTreeMap::new();
+    for (idx, id) in ancestor_ids.iter().enumerate() {
+        let prefix = &segments[..idx.min(segments.len())];
+        if let Ok(href) =
+            href_for_prefix(base_path, namespace_prefix, prefix, DavNodeKind::Collection)
+        {
+            map.insert(id.clone(), href);
+        }
+    }
+    if let Some((node, href)) = target {
+        map.insert(node.id.clone(), href.clone());
+    }
+    map
 }
 
 /// Reads an XML WebDAV request body bounded strictly to [`MAX_BODY_BYTES`] (128 KiB),

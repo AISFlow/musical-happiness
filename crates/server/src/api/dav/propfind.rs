@@ -2,7 +2,6 @@
 //! memory across 100k+ members).
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::header::{ALLOW, CONTENT_TYPE};
@@ -11,14 +10,16 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use fvoci_model::dav::{DavLockRecord, DavNode, DavNodeKind, DavProp};
 use fvoci_webdav::{
-    ActiveLock, Depth, EntityTag, Href, HttpTime, LiveName, LiveProperty, LockScope, LockToken,
-    MULTISTATUS_CLOSE, MULTISTATUS_OPEN, Method, Prop, PropResult, Property, Propfind,
-    ResourceKind, Status, encode_properties_response,
+    ActiveLock, Depth, EntityTag, Href, HttpTime, LiveName, LiveProperty, MULTISTATUS_CLOSE,
+    MULTISTATUS_OPEN, Method, Prop, PropResult, Property, Propfind, ResourceKind, Status,
+    encode_properties_response,
 };
 
+use super::if_guard::{ParsedLockParts, parse_lock_parts};
 use super::{
-    DavContext, DavReject, body_error_response, dav_error_response, dav_status_to_http,
-    header_error_response, href_for_node, read_bounded_xml, reject, xml_response,
+    DavContext, DavReject, ancestor_href_map, body_error_response, dav_error_response,
+    dav_status_to_http, header_error_response, href_for_node, read_bounded_xml, reject,
+    xml_response,
 };
 use crate::app::dav::DavQuota;
 use crate::auth::now_millis;
@@ -75,11 +76,26 @@ pub(super) async fn handle_propfind(ctx: &DavContext, headers: &HeaderMap, body:
     };
     let now = now_millis();
     let ancestor_refs: Vec<&str> = resolved.ancestor_ids.iter().map(String::as_str).collect();
-    let first_chunk =
-        match encode_target_chunk(ctx, &target, &ancestor_refs, &asked, quota, now).await {
-            Ok(bytes) => bytes,
-            Err(resp) => return resp.into_response(),
-        };
+    let target_href = match href_for_node(ctx, &ctx.segments, target.kind) {
+        Ok(h) => h,
+        Err(resp) => return resp.into_response(),
+    };
+    let href_map = ancestor_href_map(ctx, &resolved.ancestor_ids, Some((&target, &target_href)));
+    let first_chunk = match encode_target_chunk(
+        ctx,
+        &target,
+        &target_href,
+        &href_map,
+        &ancestor_refs,
+        &asked,
+        quota,
+        now,
+    )
+    .await
+    {
+        Ok(bytes) => bytes,
+        Err(resp) => return resp.into_response(),
+    };
     if depth == Depth::Zero || target.kind != DavNodeKind::Collection {
         let mut full = Vec::with_capacity(
             MULTISTATUS_OPEN.len() + first_chunk.len() + MULTISTATUS_CLOSE.len(),
@@ -93,18 +109,33 @@ pub(super) async fn handle_propfind(ctx: &DavContext, headers: &HeaderMap, body:
     child_ancestors.push(target.id.clone());
     spawn_propfind_stream(
         ctx,
-        target.id,
-        child_ancestors,
+        PropfindStreamState {
+            parent_id: target.id,
+            ancestor_ids: child_ancestors,
+            href_map,
+            asked,
+            quota,
+            now,
+        },
         first_chunk,
-        asked,
-        quota,
-        now,
     )
 }
 
+struct PropfindStreamState {
+    parent_id: String,
+    ancestor_ids: Vec<String>,
+    href_map: BTreeMap<String, Href>,
+    asked: Propfind,
+    quota: DavQuota,
+    now: i64,
+}
+
+#[expect(clippy::too_many_arguments, reason = "internal target response helper")]
 async fn encode_target_chunk(
     ctx: &DavContext,
     target: &DavNode,
+    target_href: &Href,
+    href_map: &BTreeMap<String, Href>,
     ancestor_ids: &[&str],
     asked: &Propfind,
     quota: DavQuota,
@@ -124,9 +155,9 @@ async fn encode_target_chunk(
         .map_err(|err| reject(err.into_response()))?
         .remove(&target.id)
         .unwrap_or_default();
-    let target_href = href_for_node(ctx, &ctx.segments, target.kind)?;
     encode_node_response(&NodeResponseInput {
-        href: &target_href,
+        href: target_href,
+        href_map,
         node: target,
         stored_props: &target_props,
         stored_locks: &target_locks,
@@ -138,12 +169,8 @@ async fn encode_target_chunk(
 
 fn spawn_propfind_stream(
     ctx: &DavContext,
-    parent_id: String,
-    ancestor_ids: Vec<String>,
+    state: PropfindStreamState,
     first_chunk: Vec<u8>,
-    asked: Propfind,
-    quota: DavQuota,
-    now: i64,
 ) -> Response {
     let (tx, rx) =
         tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(PROPFIND_STREAM_BUFFER);
@@ -153,16 +180,7 @@ fn spawn_propfind_stream(
         if tx.send(Ok(Bytes::from(first_chunk))).await.is_err() {
             return;
         }
-        stream_children(
-            &stream_ctx,
-            &parent_id,
-            &ancestor_ids,
-            &asked,
-            quota,
-            now,
-            &tx,
-        )
-        .await;
+        stream_children(&stream_ctx, &state, &tx).await;
         let _ = tx.send(Ok(Bytes::from_static(MULTISTATUS_CLOSE))).await;
     });
     let stream = futures_util::stream::unfold(rx, |mut rx| async move {
@@ -183,24 +201,20 @@ fn spawn_propfind_stream(
 
 async fn stream_children(
     ctx: &DavContext,
-    parent_id: &str,
-    ancestor_ids: &[String],
-    asked: &Propfind,
-    quota: DavQuota,
-    now: i64,
+    state: &PropfindStreamState,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) {
-    let ancestor_refs: Vec<&str> = ancestor_ids.iter().map(String::as_str).collect();
+    let ancestor_refs: Vec<&str> = state.ancestor_ids.iter().map(String::as_str).collect();
     let mut cursor: Option<String> = None;
     loop {
         let page = match ctx
             .org_app()
-            .list_dav_children_page(parent_id, cursor.as_deref(), PROPFIND_PAGE_SIZE)
+            .list_dav_children_page(&state.parent_id, cursor.as_deref(), PROPFIND_PAGE_SIZE)
             .await
         {
             Ok(rows) => rows,
             Err(error) => {
-                tracing::warn!(%error, parent_id, "PROPFIND child page query failed mid-stream");
+                tracing::warn!(%error, parent_id = %state.parent_id, "PROPFIND child page query failed");
                 let _ = tx
                     .send(Err(std::io::Error::other("database error during PROPFIND")))
                     .await;
@@ -214,7 +228,7 @@ async fn stream_children(
         let (Ok(props_map), Ok(locks_map)) = (
             ctx.org_app().list_dav_props_for_nodes(&ids).await,
             ctx.org_app()
-                .list_dav_locks_for_nodes(&ancestor_refs, &ids, now)
+                .list_dav_locks_for_nodes(&ancestor_refs, &ids, state.now)
                 .await,
         ) else {
             let _ = tx
@@ -222,7 +236,7 @@ async fn stream_children(
                 .await;
             return;
         };
-        if !emit_child_page(ctx, &page, &props_map, &locks_map, asked, quota, now, tx).await {
+        if !emit_child_page(ctx, state, &page, &props_map, &locks_map, tx).await {
             return;
         }
         if i64::try_from(page.len()).unwrap_or(i64::MAX) < PROPFIND_PAGE_SIZE {
@@ -232,18 +246,12 @@ async fn stream_children(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "streaming helper avoids cloning batch maps"
-)]
 async fn emit_child_page(
     ctx: &DavContext,
+    state: &PropfindStreamState,
     page: &[DavNode],
     props_map: &BTreeMap<String, Vec<DavProp>>,
     locks_map: &BTreeMap<String, Vec<DavLockRecord>>,
-    asked: &Propfind,
-    quota: DavQuota,
-    now: i64,
     tx: &tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>,
 ) -> bool {
     let mut child_segments = Vec::with_capacity(ctx.segments.len() + 1);
@@ -259,21 +267,20 @@ async fn emit_child_page(
         let c_locks = locks_map.get(&child.id).map_or(&[][..], Vec::as_slice);
         if let Ok(chunk) = encode_node_response(&NodeResponseInput {
             href: &href,
+            href_map: &state.href_map,
             node: child,
             stored_props: c_props,
             stored_locks: c_locks,
-            asked,
-            quota,
-            now,
+            asked: &state.asked,
+            quota: state.quota,
+            now: state.now,
         }) {
             if tx.send(Ok(Bytes::from(chunk))).await.is_err() {
                 return false;
             }
         } else {
             let _ = tx
-                .send(Err(std::io::Error::other(
-                    "PROPFIND response entry too large",
-                )))
+                .send(Err(std::io::Error::other("PROPFIND response too large")))
                 .await;
             return false;
         }
@@ -283,6 +290,7 @@ async fn emit_child_page(
 
 struct NodeResponseInput<'a> {
     href: &'a Href,
+    href_map: &'a BTreeMap<String, Href>,
     node: &'a DavNode,
     stored_props: &'a [DavProp],
     stored_locks: &'a [DavLockRecord],
@@ -302,20 +310,20 @@ fn encode_node_response(input: &NodeResponseInput<'_>) -> Result<Vec<u8>, DavRej
         .map(|p| ((p.name().namespace(), p.name().local_name()), p))
         .collect();
 
-    let lock_parts: Vec<(LockScope, Depth, Option<Property>, Duration, LockToken)> = input
+    let lock_parts: Vec<ParsedLockParts<'_>> = input
         .stored_locks
         .iter()
         .filter_map(|rec| parse_lock_parts(rec, input.now))
         .collect();
     let active_locks: Vec<ActiveLock<'_>> = lock_parts
         .iter()
-        .map(|(scope, depth, owner, timeout, token)| ActiveLock {
-            scope: *scope,
-            depth: *depth,
-            owner: owner.as_ref(),
-            timeout: *timeout,
-            token,
-            root: input.href,
+        .map(|part| ActiveLock {
+            scope: part.scope,
+            depth: part.depth,
+            owner: part.owner.as_ref(),
+            timeout: part.timeout,
+            token: &part.token,
+            root: input.href_map.get(part.node_id).unwrap_or(input.href),
         })
         .collect();
 
@@ -460,28 +468,4 @@ pub(super) fn millis_to_http_time(millis: i64) -> HttpTime {
     let ts = jiff::Timestamp::from_millisecond(millis).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
     HttpTime::try_from(ts)
         .unwrap_or_else(|_| HttpTime::try_from(jiff::Timestamp::UNIX_EPOCH).expect("unix epoch"))
-}
-
-pub(super) fn parse_lock_parts(
-    rec: &DavLockRecord,
-    now: i64,
-) -> Option<(LockScope, Depth, Option<Property>, Duration, LockToken)> {
-    let scope = match rec.scope.as_str() {
-        "exclusive" => LockScope::Exclusive,
-        "shared" => LockScope::Shared,
-        _ => return None,
-    };
-    let depth = match rec.depth.as_str() {
-        "0" => Depth::Zero,
-        "infinity" => Depth::Infinity,
-        _ => return None,
-    };
-    let token = LockToken::from_id(&rec.token)?;
-    let owner = rec
-        .owner_xml
-        .as_deref()
-        .and_then(|xml| Property::from_xml(xml).ok());
-    let remaining_ms = rec.expires_at.saturating_sub(now).max(0);
-    let timeout = Duration::from_secs(u64::try_from(remaining_ms / 1_000).unwrap_or(0));
-    Some((scope, depth, owner, timeout, token))
 }

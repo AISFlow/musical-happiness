@@ -89,6 +89,7 @@ mod course_events_isolation;
 mod course_schedules;
 mod courses;
 mod dav_basic;
+mod dav_locks;
 mod deleted_cards;
 mod deleted_containers_listed;
 mod diaries;
