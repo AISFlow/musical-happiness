@@ -29,6 +29,9 @@ pub enum MailKind {
     FormQuota,
     /// The one-time academic email verification link for EDU self-service.
     EduVerification,
+    /// The confirmation of a slot booked through an office-hours booking page, to the
+    /// address its guest gave.
+    BookingConfirmation,
 }
 
 /// Whether a message counts against its organization's mail of the month
@@ -93,6 +96,7 @@ words!(
     PrivacyNotice => "privacy_notice",
     FormQuota => "form_quota",
     EduVerification => "edu_verification",
+    BookingConfirmation => "booking_confirmation",
 );
 
 impl MailKind {
@@ -106,7 +110,9 @@ impl MailKind {
             | Self::EmailChanged
             | Self::EmailReverted
             | Self::EduVerification => MailLane::Recovery,
-            Self::Invitation | Self::DueReminder | Self::FormQuota => MailLane::Invitations,
+            Self::Invitation | Self::DueReminder | Self::FormQuota | Self::BookingConfirmation => {
+                MailLane::Invitations
+            }
             Self::PrivacyNotice => MailLane::Notices,
         }
     }
@@ -124,7 +130,9 @@ impl MailKind {
             | Self::PrivacyNotice
             | Self::FormQuota
             | Self::EduVerification => MailClass::StatutoryOrSecurity,
-            Self::Invitation | Self::DueReminder => MailClass::WorkspaceOperational,
+            Self::Invitation | Self::DueReminder | Self::BookingConfirmation => {
+                MailClass::WorkspaceOperational
+            }
         }
     }
 
@@ -228,7 +236,14 @@ mod tests {
             .into_iter()
             .filter(|kind| kind.class() == MailClass::WorkspaceOperational)
             .collect();
-        assert_eq!(counted, [MailKind::Invitation, MailKind::DueReminder]);
+        assert_eq!(
+            counted,
+            [
+                MailKind::Invitation,
+                MailKind::DueReminder,
+                MailKind::BookingConfirmation
+            ]
+        );
         assert_eq!(
             MailKind::PasswordReset.class(),
             MailClass::StatutoryOrSecurity

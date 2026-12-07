@@ -401,13 +401,14 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     anthropic.stop();
 }
 
-/// The founder's diary, webhooks, trips and flashcards, and what boards compute.
+/// The founder's diary, webhooks, trips and flashcards, and what boards compute and book.
 async fn exercise_spaces_and_boards(case: &mut Case) {
     keep_a_diary(case).await;
     keep_webhooks(case).await;
     trips::exercise(case).await;
     fsrs::exercise(case).await;
     boards::computed(case).await;
+    boards::booking(case).await;
 }
 
 /// The founder searches what cards say, on a search server that answers every search

@@ -14,6 +14,7 @@ mod ics;
 
 use std::fmt::Write as _;
 
+use fvoci_model::scheduling::deadline::DeadlineTzMode;
 use fvoci_model::{
     CALENDAR_FEED_MAX_ITEMS, CalendarFeedStatus, ContainerKinds, IssuedCalendarFeed, OrgKind,
     TimeZone, add_days,
@@ -287,11 +288,12 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
             rrule,
         )
     };
-    let summary = if card.title.is_empty() {
+    let title = if card.title.is_empty() {
         "Untitled card".to_owned()
     } else {
         card.title
     };
+    let summary = in_zone(title, card.deadline_tz_mode);
     let mut description = String::new();
     if !card.board_title.is_empty() {
         description.push_str("Board: ");
@@ -351,13 +353,35 @@ fn event_from_meeting(meeting: CalendarFeedMeeting) -> CalendarEvent {
     }
 }
 
+/// The summary of an event titled `title` that ends a day in `mode`: the time zone
+/// named where it is not the reader's.
+fn in_zone(title: String, mode: DeadlineTzMode) -> String {
+    match mode {
+        DeadlineTzMode::Local => title,
+        DeadlineTzMode::Utc => format!("{title} (UTC)"),
+        DeadlineTzMode::Aoe => format!("{title} (AoE)"),
+    }
+}
+
+/// An exam as an event: of its whole day, or, where its day ends in UTC or Anywhere on
+/// Earth, at the moment it ends, which every calendar shows in its reader's own time,
+/// with the time zone named in its summary.
 fn event_from_exam(exam: CalendarFeedExam) -> Option<CalendarEvent> {
-    let sort_key_millis = date_midnight_utc_millis(&exam.exam_date)?;
-    let summary = if exam.title.is_empty() {
+    let deadline = exam
+        .exam_date
+        .parse()
+        .ok()
+        .and_then(|day| exam.deadline_tz_mode.day_end_millis(day));
+    let sort_key_millis = match deadline {
+        Some(at) => at,
+        None => date_midnight_utc_millis(&exam.exam_date)?,
+    };
+    let title = if exam.title.is_empty() {
         "Course exam".to_owned()
     } else {
         exam.title
     };
+    let summary = in_zone(title, exam.deadline_tz_mode);
     let mut description = String::new();
     if !exam.course_title.is_empty() {
         description.push_str("Course: ");
@@ -375,8 +399,14 @@ fn event_from_exam(exam: CalendarFeedExam) -> Option<CalendarEvent> {
         description: (!description.is_empty()).then_some(description),
         location: None,
         categories: "COURSE,EXAM",
-        time: CalendarEventTime::AllDay {
-            date: exam.exam_date,
+        time: match deadline {
+            Some(at) => CalendarEventTime::Timed {
+                start_millis: at,
+                end_millis: at,
+            },
+            None => CalendarEventTime::AllDay {
+                date: exam.exam_date,
+            },
         },
         rrule: None,
         updated_at: exam.updated_at,

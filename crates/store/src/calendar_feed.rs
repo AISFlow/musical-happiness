@@ -6,16 +6,21 @@
 //! and diary entries (`BlockType::Entry`) are never queried by any function in this
 //! module.
 
+use fvoci_model::scheduling::deadline::card_deadline_mode;
 use fvoci_model::{
     BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
     due_date_property_of, extract_card_due_first_date, is_id,
 };
 use subtle::ConstantTimeEq as _;
 
+mod rows;
+
+use rows::{exam_from_row, meeting_from_row, review_from_row};
+
 use crate::Store;
 use crate::card_numbers;
 use crate::containers::{card_properties_from_json, inherited_members_source};
-use crate::db::{Id, Param, Row, Scope, Sql, SqlFragment, Time};
+use crate::db::{Id, Param, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 
 /// Metadata of a user's stored calendar feed token (never holds the raw secret).
@@ -85,6 +90,8 @@ pub struct CalendarFeedCard {
     pub due_first_date: Option<String>,
     /// Optional recurrence rule configured on the card (for RFC 5545 `RRULE` export).
     pub recurrence: Option<Recurrence>,
+    /// Where the whole day it is due on ends, which its event names.
+    pub deadline_tz_mode: fvoci_model::scheduling::deadline::DeadlineTzMode,
     /// Last modification timestamp in milliseconds.
     pub updated_at: i64,
 }
@@ -127,6 +134,8 @@ pub struct CalendarFeedExam {
     pub description: String,
     /// Last modification timestamp in milliseconds.
     pub updated_at: i64,
+    /// The time zone its day ends in as a deadline.
+    pub deadline_tz_mode: fvoci_model::scheduling::deadline::DeadlineTzMode,
 }
 
 /// A pending personal spaced-repetition review on an enrolled course unit.
@@ -441,6 +450,11 @@ async fn query_cards(
             due_at_millis: row.opt_time(7)?,
             due_first_date,
             recurrence: Recurrence::of_fields(&fields),
+            deadline_tz_mode: card_deadline_mode(
+                fields.card_values(),
+                &card_properties,
+                named_due.as_deref(),
+            ),
             updated_at: row.time(8)?,
         });
     }
@@ -503,7 +517,7 @@ async fn query_exams(
     let inherited = inherited_members_source(scope);
     let mut sql = scope.sql(
         "SELECT e.id, e.container_id, c.title, e.title, e.exam_date, \
-         e.description, e.updated_at \
+         e.description, e.updated_at, e.deadline_tz_mode \
          FROM course_exams AS e \
          JOIN containers AS c ON c.id = e.container_id \
          JOIN workspaces AS w ON w.id = c.workspace_id \
@@ -636,44 +650,4 @@ fn push_enrolled_course_filter(
     .push_bind(" AND im.org_id = ", org)
     .push(&scope.same_organization(&[("im", "c")]))
     .push(")))");
-}
-
-fn meeting_from_row(row: &Row) -> Result<CalendarFeedMeeting, StoreError> {
-    Ok(CalendarFeedMeeting {
-        meeting_id: row.id(0)?,
-        course_id: row.id(1)?,
-        course_title: row.text(2)?,
-        title: row.text(3)?,
-        starts_at: row.time(4)?,
-        location: row.text(5)?,
-        notes: row.text(6)?,
-        updated_at: row.time(7)?,
-    })
-}
-
-fn exam_from_row(row: &Row) -> Result<CalendarFeedExam, StoreError> {
-    Ok(CalendarFeedExam {
-        exam_id: row.id(0)?,
-        course_id: row.id(1)?,
-        course_title: row.text(2)?,
-        title: row.text(3)?,
-        exam_date: row.text(4)?,
-        description: row.text(5)?,
-        updated_at: row.time(6)?,
-    })
-}
-
-fn review_from_row(row: &Row) -> Result<CalendarFeedReview, StoreError> {
-    let raw_interval = row.int(6)?;
-    let interval_days = u32::try_from(raw_interval).unwrap_or(1).max(1);
-    Ok(CalendarFeedReview {
-        review_id: row.id(0)?,
-        unit_id: row.id(1)?,
-        course_id: row.id(2)?,
-        course_title: row.text(3)?,
-        unit_title: row.text(4)?,
-        scheduled_date: row.text(5)?,
-        interval_days,
-        updated_at: row.time(7)?,
-    })
 }

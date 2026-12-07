@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 use fvoci_model::{
     AttendanceStatus, AuditAction, BlockType, Category, CompletionChange, Container, ContainerKind,
-    ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseExam,
-    NewCourseMeeting, NewUnit, NewUnitNote, NewUnitReview, PublicLinkChange, STUDY_DAYS_WEEKDAYS,
-    StudyDays, Subscription, UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule,
-    ValidatedMyExamScore, WorkspaceRole, new_id,
+    ContainerMember, ContainerVisibility, CourseLimits, LastPositionChange, NewCourseMeeting,
+    NewUnit, NewUnitNote, NewUnitReview, PublicLinkChange, STUDY_DAYS_WEEKDAYS, StudyDays,
+    Subscription, UnitNoteKind, UnitProgressChange, Upload, ValidatedCourseSchedule, WorkspaceRole,
+    new_id,
 };
 use fvoci_store::testing::{GLOBAL_TABLES, ORG_TABLES};
 use fvoci_store::{
@@ -442,6 +442,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
         .await
         .expect("the board is shared");
     crate::board_forms::a_form_counted(store, &board_id, &user_id).await;
+    crate::booking_pages::a_booking_of(store, &board_id, &user_id).await;
     crate::board_automations::a_rule_of(store, &board_id, &comment.parent_id, &user_id).await;
     watched_and_reacted(store, &comment, &user_id).await;
     filed_and_starred(store, &board.workspace_id, &user_id, &board_id).await;
@@ -1093,32 +1094,7 @@ async fn seed_course_meetings_and_exams(
         .upsert_meeting_attendance(course_id, &meeting.id, user_id, AttendanceStatus::Present)
         .await
         .expect("meeting attendance is stored");
-    let exam = store
-        .create_course_exam(
-            course_id,
-            &NewCourseExam {
-                title: "quiz 1".to_owned(),
-                exam_date: Some("2026-12-01".to_owned()),
-                max_score: 100.0,
-                description: "chapter 1".to_owned(),
-            }
-            .check_request()
-            .expect("valid exam"),
-        )
-        .await
-        .expect("course exam is stored");
-    store
-        .upsert_my_exam_score(
-            course_id,
-            &exam.id,
-            user_id,
-            &ValidatedMyExamScore {
-                score: 92.5,
-                note: "solid".to_owned(),
-            },
-        )
-        .await
-        .expect("exam score is stored");
+    crate::course_exam_deadlines::seed_tenancy(store, course_id, user_id).await;
 }
 
 /// The store tells whether the wall holds the role it connects as: the role of the

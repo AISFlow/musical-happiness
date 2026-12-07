@@ -747,6 +747,37 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/boards/{boardId}/cards/{cardId}/form-consent",
         "getCardFormConsent",
     ),
+    ("GET", "/booking-pages", "listBookingPages"),
+    (
+        "POST",
+        "/boards/{boardId}/booking-pages",
+        "createBookingPage",
+    ),
+    (
+        "PATCH",
+        "/booking-pages/{bookingPageId}",
+        "updateBookingPage",
+    ),
+    (
+        "DELETE",
+        "/booking-pages/{bookingPageId}",
+        "deleteBookingPage",
+    ),
+    (
+        "POST",
+        "/booking-pages/{bookingPageId}/rotate-token",
+        "rotateBookingPageToken",
+    ),
+    (
+        "GET",
+        "/booking-pages/{bookingPageId}/slots",
+        "listBookedSlots",
+    ),
+    (
+        "POST",
+        "/booking-pages/{bookingPageId}/slots/{slotId}/cancel",
+        "cancelBookedSlot",
+    ),
     (
         "GET",
         "/boards/{boardId}/automations",

@@ -602,9 +602,8 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     // organization content, matching `getMyOrganizations` and `getMyWorkspaces`).
     "getMyPersonalData",
     "getMyWorkspaces",
-    // What the account was told, in every organization its session opens: those of
-    // one it does not open are left out of the list and of the count, and are not
-    // marked as read
+    // What the account was told, in every organization its session opens: those of one it
+    // does not open are left out of the list and of the count, and are not marked as read
     // (`notifications_isolation::a_session_its_organization_does_not_take_reaches_nothing_it_was_told_there`).
     "getNotifications",
     "getUnreadNotifications",
@@ -619,10 +618,11 @@ const OPEN_TO_ANY_SESSION: &[&str] = &[
     "getSharedTrip",
     "getSharedUnit",
     "getSharedUnitTree",
-    // A board's intake form is filled in by anyone with its link, and asks for no
-    // session; a token that opens no form answers as nothing (`board_form_submissions`).
+    // An intake form or a booking page is used by anyone with its link, with no session.
     "getPublicForm",
     "submitPublicForm",
+    "getPublicBookingPage",
+    "claimBookingSlot",
     "getUserSettings",
     "hello",
     // Leaving an organization is the account's own, as deleting the account takes it

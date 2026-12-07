@@ -290,6 +290,11 @@ pub(crate) enum LockRank {
     /// its place, keyed by it, so that a write that spans boards takes each with its
     /// files in the order of the boards.
     Container,
+    /// The turn of a host's office hours (`board_forms::booking_claim`), keyed by the
+    /// organization and the host: taken under the board of the page a slot is claimed
+    /// through, before the card it becomes, so that pages of one host on two boards
+    /// book no two slots that overlap.
+    BookingHost,
     /// A link into a workspace or a board, under the board it is of, before the trash
     /// and the membership of the workspace an acceptance reads.
     Invitation,

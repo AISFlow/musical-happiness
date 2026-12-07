@@ -18,6 +18,7 @@ mod board_snapshot;
 mod board_spreadsheet;
 mod body;
 mod body_versions;
+mod booking_pages;
 mod calendar_feed;
 mod card_activity;
 mod card_comments;
@@ -235,6 +236,7 @@ fn routes() -> Routes {
         .merge(content_search::routes())
         .merge(public_links::routes())
         .merge(board_forms::routes())
+        .merge(booking_pages::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
         .merge(subscriptions::routes())
@@ -256,7 +258,8 @@ fn routes() -> Routes {
         uploads,
         shared: shared::routes()
             .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes()),
+            .merge(board_forms::public_routes())
+            .merge(booking_pages::public_routes()),
         mail_events: mail_events::routes(),
     }
 }

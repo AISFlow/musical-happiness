@@ -602,12 +602,14 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 13] = [
+    const ALLOWED: [&str; 14] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        // The organization of a booking page, as the store found it by its token.
+        "app/booking_pages.rs",
         // The organization of a board whose rules a deadline fired, as the store's
         // sweep of every organization answered it, to tell of what they changed.
         "app/due_automations.rs",

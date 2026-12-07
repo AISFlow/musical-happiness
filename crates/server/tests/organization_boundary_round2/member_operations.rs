@@ -254,6 +254,9 @@ impl Named {
             .replace("{webhookId}", "a-webhook-never-made")
             .replace("{eventId}", "an-event-never-made")
             .replace("{domainId}", "a-domain-never-made")
+            // A booking page and a slot never made: the routes are their host's.
+            .replace("{bookingPageId}", "a-page-never-made")
+            .replace("{slotId}", "a-slot-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

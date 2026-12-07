@@ -350,6 +350,7 @@ async fn seed_course_events(
         .create_course_exam(
             &course.id,
             &NewCourseExam {
+                deadline_tz_mode: fvoci_model::scheduling::deadline::DeadlineTzMode::Aoe,
                 title: "Midterm".to_owned(),
                 exam_date: Some("2026-12-10".to_owned()),
                 max_score: 100.0,
@@ -439,6 +440,11 @@ async fn workspace_feed_items_enforce_permissions_and_exclude_diaries() {
     assert_eq!(items.meetings[0].meeting_id, meeting_id);
     assert_eq!(items.exams.len(), 1);
     assert_eq!(items.exams[0].exam_id, exam_id);
+    assert_eq!(
+        items.exams[0].deadline_tz_mode,
+        fvoci_model::scheduling::deadline::DeadlineTzMode::Aoe,
+        "the feed reads the time zone the exam's day ends in"
+    );
     assert_eq!(items.reviews.len(), 1);
     assert_eq!(items.reviews[0].review_id, review_id);
 

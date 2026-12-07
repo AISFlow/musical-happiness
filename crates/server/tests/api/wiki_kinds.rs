@@ -117,7 +117,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("reorderCardProperties", Reaches::BOARDS),
     ("importSpreadsheetCards", Reaches::BOARDS),
     ("createBoardView", Reaches::BOARDS),
-    // Its intake forms, automations and computed values.
+    // Its intake forms, automations, computed values and booking pages.
     ("listBoardForms", Reaches::BOARDS),
     ("createBoardForm", Reaches::BOARDS),
     ("updateBoardForm", Reaches::BOARDS),
@@ -133,6 +133,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("dryRunBoardAutomations", Reaches::BOARDS),
     ("getBoardComputed", Reaches::BOARDS),
     ("previewBoardFormula", Reaches::BOARDS),
+    ("createBookingPage", Reaches::BOARDS),
     ("getCardFormConsent", Reaches::BOARDS),
     ("moveBoardView", Reaches::BOARDS),
     ("duplicateBoardView", Reaches::BOARDS),

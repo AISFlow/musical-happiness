@@ -190,6 +190,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/book/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A booking page, as whoever holds its address reads it
+         * @description The page's title, description and time zone, how long a slot is, and the slots it
+         *     offers from now on, at most 500, each as its start and end in milliseconds since the
+         *     Unix epoch: the slots of its host's weekly windows that overlap no slot booked of
+         *     their pages. Nothing else is told: not the board, its workspace or organization,
+         *     who hosts the page, or who booked what. No session is needed, and one that comes
+         *     along is not looked at. 404 unless the token opens a page that offers slots; 429 for
+         *     an address that has had many such answers within a minute.
+         */
+        get: operations["getPublicBookingPage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/book/{token}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Book a slot of a booking page
+         * @description Books the slot that starts at `slotStart` for `name` at `email`, with a `note` for
+         *     the host. The slot, a card on the page's board for it and a confirmation to the
+         *     address are stored in one transaction, or none of them: 400 with the reason
+         *     `slot_not_offered` for a time the page does not offer (or no longer offers), 409
+         *     with the reason `slot_taken` for a slot booked first, or one overlapping it,
+         *     whoever asked at the same moment; an address holds at most 3 slots of a page to
+         *     come. The answer is the slot's start and end, and the page's time zone. No session
+         *     is needed, and one that comes along is not looked at. 404 unless the token opens a
+         *     page that offers slots; 429 for an address that asked for 30 slots within ten
+         *     minutes.
+         */
+        post: operations["claimBookingSlot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/calendar/{token}.ics": {
         parameters: {
             query?: never;
@@ -4125,6 +4180,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/booking-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make a booking page of office hours
+         * @description Makes a page whose address (`/book/{token}`, the token the server makes) offers
+         *     whoever holds it, without an account, the slots of the caller's weekly windows
+         *     (`windows`, in `timeZone`, each `slotMinutes` long, up to `daysAhead` days ahead)
+         *     that overlap no slot booked of the caller's pages. Each slot booked becomes a card on
+         *     the board, made by nobody, due at the slot where the board has a due date property.
+         *     For a member who may make cards on the board (403 for anybody else who sees it); a
+         *     guest, a template and a user's own space have none (404). A member hosts at most 10
+         *     pages. A page that offers slots (`enabled`) is refused with 403 and the reason
+         *     `public_links_off` while the organization has its public links off, and with 403
+         *     and the reason `sharing_disabled` where the server is configured without them.
+         */
+        post: operations["createBookingPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/card-previews": {
         parameters: {
             query?: never;
@@ -5049,6 +5133,117 @@ export interface paths {
          *     restore (404).
          */
         post: operations["restoreBoardView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/booking-pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's booking pages
+         * @description The booking pages the caller hosts on the boards of the workspace, the oldest first,
+         *     with their tokens. A guest, and a user's own space, has none (404).
+         */
+        get: operations["listBookingPages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a booking page
+         * @description Deletes the page and its booked slots, at once: its address opens nothing. The
+         *     cards its bookings became stay on the board.
+         */
+        delete: operations["deleteBookingPage"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a booking page
+         * @description Changes what the patch sends of the page's settings and keeps the rest. Turning the
+         *     page on is refused as making one that offers slots is; turning it off never is, and
+         *     its address then opens nothing. Slots already booked stay.
+         */
+        patch: operations["updateBookingPage"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a booking page a new address
+         * @description Gives the page a new token: its address before opens nothing from then on, and a
+         *     slot asked for under it is refused as through no page (404).
+         */
+        post: operations["rotateBookingPageToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/slots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The slots booked through a booking page
+         * @description The slots booked through the page, the latest first, at most 500: when, who and at
+         *     which address, their note, the card each became, and whether it was cancelled.
+         */
+        get: operations["listBookedSlots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/booking-pages/{bookingPageId}/slots/{slotId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a booked slot
+         * @description Cancels the slot: its time is free again, and a confirmation not yet sent is not
+         *     sent. The card it became stays. Cancelling a slot cancelled before changes nothing.
+         */
+        post: operations["cancelBookedSlot"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10922,6 +11117,151 @@ export interface components {
              */
             version: number;
         };
+        /** @description A slot booked through a page, as its host reads it. */
+        BookedSlot: {
+            /** @description The card it became on the page's board; empty once that card is gone. */
+            cardId: string;
+            /**
+             * Format: int64
+             * @description When it was booked, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description The address the guest gave, which the confirmation went to. */
+            guestEmail: string;
+            /** @description The name the guest gave. */
+            guestName: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description What the guest wrote. */
+            note: string;
+            /** @description The page it was booked through. */
+            pageId: string;
+            /**
+             * Format: int64
+             * @description When it ends, in milliseconds since the Unix epoch.
+             */
+            slotEnd: number;
+            /**
+             * Format: int64
+             * @description When it starts, in milliseconds since the Unix epoch.
+             */
+            slotStart: number;
+            /** @description Whether it still holds its time. */
+            status: components["schemas"]["BookingStatus"];
+        };
+        /** @description A slot asked for through a page's address. */
+        BookingClaim: {
+            /** @description The guest's address, which the confirmation goes to. */
+            email: string;
+            /** @description The guest's name. */
+            name: string;
+            /** @description What the guest writes to the host. */
+            note?: string;
+            /**
+             * Format: int64
+             * @description When the slot starts, in milliseconds since the Unix epoch, as the page offers it.
+             */
+            slotStart: number;
+        };
+        /** @description What a guest is told of the slot they booked. */
+        BookingClaimed: {
+            /**
+             * Format: int64
+             * @description When it ends, in milliseconds since the Unix epoch.
+             */
+            slotEnd: number;
+            /**
+             * Format: int64
+             * @description When it starts, in milliseconds since the Unix epoch.
+             */
+            slotStart: number;
+            /** @description The page's time zone. */
+            timeZone: string;
+        };
+        /** @description A member's booking page. */
+        BookingPage: components["schemas"]["BookingPageSettings"] & {
+            /** @description The board its bookings become cards on. */
+            boardId: string;
+            /**
+             * Format: int64
+             * @description When it was made, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description The member whose office hours it books. */
+            hostId: string;
+            /** @description Its identifier. */
+            id: string;
+            /** @description The secret of its public address, `/book/{token}`: the host's alone. */
+            token: string;
+            /**
+             * Format: int64
+             * @description When it was last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description A change of a page: what is sent is set, the rest stays. */
+        BookingPagePatch: {
+            /**
+             * Format: int32
+             * @description New days ahead.
+             */
+            daysAhead?: number;
+            /** @description A new description. */
+            description?: string;
+            /** @description Whether it offers slots. */
+            enabled?: boolean;
+            /**
+             * Format: int32
+             * @description A new length of a slot.
+             */
+            slotMinutes?: number;
+            /** @description A new time zone. */
+            timeZone?: string;
+            /** @description A new title. */
+            title?: string;
+            /** @description New windows. */
+            windows?: components["schemas"]["BookingWindow"][];
+        };
+        /** @description What a page is: what its host sets. */
+        BookingPageSettings: {
+            /**
+             * Format: int32
+             * @description How many days ahead it books, today in its time zone among them.
+             */
+            daysAhead: number;
+            /** @description What its guests read under the title. */
+            description?: string;
+            /** @description Whether its address offers slots. */
+            enabled: boolean;
+            /**
+             * Format: int32
+             * @description How long a slot is, in minutes.
+             */
+            slotMinutes: number;
+            /** @description The IANA time zone its windows are in (`Asia/Seoul`). */
+            timeZone: string;
+            /** @description The title its guests read. */
+            title: string;
+            /** @description The windows of the week it offers slots in. */
+            windows: components["schemas"]["BookingWindow"][];
+        };
+        /**
+         * @description Whether a booked slot still holds its time.
+         * @enum {string}
+         */
+        BookingStatus: "booked" | "cancelled";
+        /** @description A window of the week a page offers slots in, in the page's time zone. */
+        BookingWindow: {
+            /** @description When it closes, `HH:MM`, after it opens on the same day. */
+            end: string;
+            /** @description When it opens, `HH:MM`. */
+            start: string;
+            /**
+             * Format: int32
+             * @description The day of the week, 1 for Monday to 7 for Sunday.
+             */
+            weekday: number;
+        };
         /**
          * @description Status of the signed-in user's personal `.ics` calendar subscription feed.
          *
@@ -12038,6 +12378,11 @@ export interface components {
              * @description Creation time in milliseconds since the Unix epoch.
              */
             createdAt: number;
+            /**
+             * @description The time zone its day ends in as a deadline: the reader's (`local`), UTC, or
+             *     Anywhere on Earth (`aoe`, UTC−12).
+             */
+            deadlineTzMode: components["schemas"]["DeadlineTzMode"];
             /** @description Shared exam description, at most 5000 characters; empty if unset. */
             description: string;
             /** @description Optional calendar date of the exam (`YYYY-MM-DD`). */
@@ -12078,6 +12423,7 @@ export interface components {
         };
         /** @description Request body for patching a course exam. */
         CourseExamPatch: {
+            deadlineTzMode?: components["schemas"]["DeadlineTzMode"] | null;
             /** @description Replacement description (at most 5000 characters). */
             description?: string;
             /** @description Replacement exam date (`YYYY-MM-DD`); `null` clears it. */
@@ -14473,6 +14819,8 @@ export interface components {
         };
         /** @description Request body for creating a course exam. */
         NewCourseExam: {
+            /** @description The time zone the date ends in as a deadline; the reader's if left out. */
+            deadlineTzMode?: components["schemas"]["DeadlineTzMode"];
             /** @description Shared exam description (at most 5000 characters). */
             description?: string;
             /** @description Optional calendar date (`YYYY-MM-DD`). */
@@ -15227,6 +15575,19 @@ export interface components {
              *     signing in.
              */
             linkPassword?: string;
+        };
+        /** @description A slot a page offers. */
+        OpenSlot: {
+            /**
+             * Format: int64
+             * @description When it ends, in milliseconds since the Unix epoch.
+             */
+            end: number;
+            /**
+             * Format: int64
+             * @description When it starts, in milliseconds since the Unix epoch.
+             */
+            start: number;
         };
         /**
          * @description Channel through which an operator action was invoked.
@@ -16436,6 +16797,25 @@ export interface components {
             /** @description The label of the field that is the card's title; empty, the client's own. */
             titleFieldLabel: string;
         };
+        /**
+         * @description A page as whoever holds its address reads it: what to book, and when. Nothing of the
+         *     board, its cards, its host's other pages or anyone's diary.
+         */
+        PublicBookingPage: {
+            /** @description Its description. */
+            description: string;
+            /**
+             * Format: int32
+             * @description How long a slot is, in minutes.
+             */
+            slotMinutes: number;
+            /** @description The slots it offers now, earliest first. */
+            slots: components["schemas"]["OpenSlot"][];
+            /** @description The time zone its windows are in. */
+            timeZone: string;
+            /** @description Its title. */
+            title: string;
+        };
         /** @description A field of a `PublicBoardForm`. */
         PublicFormField: {
             /** @description What is shown under it. */
@@ -17445,6 +17825,11 @@ export interface components {
              * @description Board-scoped card number (`#12`), if any.
              */
             cardNumber?: number | null;
+            /**
+             * @description Where a whole day it is due on ends: `utc` or `aoe` (its `dueAtMillis` is then
+             *     that moment); the reader's (`local`) is left out.
+             */
+            deadlineTzMode?: components["schemas"]["DeadlineTzMode"];
             /**
              * Format: int64
              * @description Exact epoch milliseconds when the due property holds a timestamp; `null` for a
@@ -19951,6 +20336,74 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPublicBookingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token of the booking page, as `createBookingPage` and `rotateBookingPageToken` answer it. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicBookingPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    claimBookingSlot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The token of the booking page, as `createBookingPage` and `rotateBookingPageToken` answer it. */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingClaim"];
+            };
+        };
+        responses: {
+            /** @description The slot is booked. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingClaimed"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -25655,6 +26108,44 @@ export interface operations {
             };
         };
     };
+    createBookingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingPageSettings"];
+            };
+        };
+        responses: {
+            /** @description The page, with its token. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getBoardCardPreviews: {
         parameters: {
             query?: never;
@@ -27274,6 +27765,212 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Block"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBookingPages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingPage"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteBookingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other. */
+                bookingPageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateBookingPage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other. */
+                bookingPageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BookingPagePatch"];
+            };
+        };
+        responses: {
+            /** @description The page as it is now. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    rotateBookingPageToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other. */
+                bookingPageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The page, with its new token. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookingPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listBookedSlots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other. */
+                bookingPageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The booked slots. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookedSlot"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    cancelBookedSlot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the booking page: a page of the caller's own, on a board of the workspace of the path. 404 for any other. */
+                bookingPageId: string;
+                /** @description The identifier of the slot booked through the page of the path. 404 for a slot of another page. */
+                slotId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The slot, cancelled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookedSlot"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

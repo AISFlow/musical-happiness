@@ -72,10 +72,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("WorkspaceEntry", Members::All),
     ("BoardSnapshot", Members::All),
     ("TodayWorkspaceMeta", Members::All),
-    (
-        "TodayCardItem",
-        Members::AllBut(&["cardNumber", "dueAtMillis", "recurrence"]),
-    ),
     ("TodayUnitEntry", Members::All),
     ("TodayReviewEntry", Members::All),
     ("TodayMeetingItem", Members::AllBut(&["endsAt"])),

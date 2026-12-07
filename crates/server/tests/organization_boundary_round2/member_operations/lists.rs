@@ -71,6 +71,14 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // An intake form's address the member was never given.
     "getPublicForm",
     "submitPublicForm",
+    // A booking page the member does not host, and an address of one never given.
+    "updateBookingPage",
+    "deleteBookingPage",
+    "rotateBookingPageToken",
+    "listBookedSlots",
+    "cancelBookedSlot",
+    "getPublicBookingPage",
+    "claimBookingSlot",
     // A link the member did not make, and the empty body of the sweep.
     "acceptInvitation",
     "revokeInvitation",
