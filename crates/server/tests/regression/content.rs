@@ -15,7 +15,7 @@ use sha2::{Digest as _, Sha256};
 use crate::common::ROOT_WORKSPACE_ID;
 use crate::fixtures::{PNG, has_extension, id_of, new_board, new_card};
 use crate::harness::ROOT_API;
-use crate::harness::{API, OCTET_STREAM, Payload, Session, multipart, string_member};
+use crate::harness::{API, Payload, Session, multipart, string_member};
 
 pub(crate) async fn templates(s: &mut Session) {
     let [alice] = s.users("tpl", ["alice"]).await;
@@ -408,8 +408,17 @@ pub(crate) async fn archive(s: &mut Session) {
         .json(json!({"uploadId": upload}))
         .user(&bob)
         .await;
-    s.post("import: anonymous", &format!("{ROOT_API}/archive/uploads"))
-        .json(json!({"name": "export.fvoci", "size": exported.len()}))
+    s.post("import: anonymous", &format!("{ROOT_API}/uploads"))
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", &exported.len().to_string())
+        .header(
+            "Upload-Metadata",
+            &format!(
+                "purpose {},filename {}",
+                STANDARD.encode("import"),
+                STANDARD.encode("export.fvoci")
+            ),
+        )
         .await;
     let upload = upload_archive(s, &bob, b"this is not an archive").await;
     s.post("import: not an archive", &import)
@@ -505,40 +514,53 @@ pub(crate) async fn archive(s: &mut Session) {
     s.note("board titles after legacy import", &json!(titles));
 }
 
-/// Opens an upload of an archive into the root workspace as `user`, sends its parts, and
+/// Opens a TUS upload of an archive into the root workspace as `user`, sends its bytes, and
 /// returns its identifier. Nothing of it is recorded: the upload's identifier and end
 /// differ from run to run.
 async fn upload_archive(s: &mut Session, user: &str, bytes: &[u8]) -> String {
+    let metadata = format!(
+        "purpose {},filename {}",
+        STANDARD.encode("import"),
+        STANDARD.encode("export.fvoci")
+    );
     let opened = s
         .post(
             "open an upload of an archive",
-            &format!("{ROOT_API}/archive/uploads"),
+            &format!("{ROOT_API}/uploads"),
         )
-        .json(json!({"name": "export.fvoci", "size": bytes.len()}))
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", &bytes.len().to_string())
+        .header("Upload-Metadata", &metadata)
         .user(user)
         .unrecorded()
         .await;
-    let upload = string_member(opened.json(), "uploadId");
-    let part_size = opened.json()["partSize"]
-        .as_u64()
-        .and_then(|size| usize::try_from(size).ok())
-        .expect("an upload has a part size");
-    for (index, part) in bytes.chunks(part_size).enumerate() {
-        let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(part)));
+    assert_eq!(opened.status, 201, "TUS import upload opened");
+    let upload = opened.header("Fvoci-Upload-Id");
+    let mut offset = 0_usize;
+    let chunks: Vec<&[u8]> = if bytes.is_empty() {
+        vec![b""]
+    } else {
+        bytes.chunks(fvoci_model::BLOB_PART_BYTES).collect()
+    };
+    for part in chunks {
+        let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(part)));
         let sent = s
-            .put(
+            .patch(
                 "send a part of an archive",
-                &format!("{ROOT_API}/uploads/{upload}/parts/{}", index + 1),
+                &format!("{ROOT_API}/uploads/{upload}"),
             )
             .payload(Payload::Raw {
                 bytes: part.to_vec(),
-                content_type: Some(OCTET_STREAM.to_owned()),
+                content_type: Some("application/offset+octet-stream".to_owned()),
             })
-            .header("Content-Digest", &digest)
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Offset", &offset.to_string())
+            .header("Upload-Checksum", &checksum)
             .user(user)
             .unrecorded()
             .await;
-        assert_eq!(sent.status, 204, "the part is received");
+        assert_eq!(sent.status, 204, "the TUS slice is received");
+        offset += part.len();
     }
     upload
 }

@@ -3,9 +3,10 @@
 use bytes::Bytes;
 use fvoci_model::PublicLinkChange;
 use fvoci_model::{
-    Block, BlockType, Container, ContainerVisibility, Upload, Workspace, WorkspaceRole, new_id,
+    Block, BlockType, CleanFilename, Container, ContainerVisibility, Sha256Digest, Upload,
+    UploadPurpose, Workspace, WorkspaceRole, new_id,
 };
-use fvoci_server::app::{App, FileToUpload};
+use fvoci_server::app::{App, TusCreateRequest};
 use fvoci_server::config::{Configuration, S3Config};
 use fvoci_store::Tenant;
 use reqwest::{Method, StatusCode};
@@ -17,30 +18,56 @@ use super::common::{Client, ROOT_WORKSPACE_ID, Setup};
 use super::{answer, open};
 use fvoci_store::testing::time_sql;
 
-async fn upload(app: &App, user: &str, board: &str, bytes: &[u8]) -> Upload {
+async fn upload(app: &App, user: &str, board: &str, bytes: &[u8]) -> (Upload, Vec<u8>) {
+    let split = bytes.len().saturating_sub(1);
+    let total = u64::try_from(bytes.len()).expect("small data");
     let upload = app
-        .create_upload(
+        .create_tus_upload(
             user,
-            board,
-            FileToUpload {
-                name: "private.bin".to_owned(),
-                size: i64::try_from(bytes.len()).expect("small data"),
+            TusCreateRequest {
+                purpose: UploadPurpose::File,
+                container_id: board.to_owned(),
+                workspace_id: String::new(),
+                filename: CleanFilename::parse("private.bin").expect("valid name"),
+                size: total,
                 content_type: "application/octet-stream".to_owned(),
             },
         )
         .await
-        .expect("the upload opens in its organization");
-    let digest = Sha256::digest(bytes).into();
-    app.put_upload_part(
-        &upload,
-        1,
-        u64::try_from(bytes.len()).expect("small data"),
-        &digest,
-        futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::copy_from_slice(bytes))]),
+        .expect("the TUS upload opens in its organization");
+    let head = &bytes[..split];
+    let digest = Sha256Digest::from(<[u8; 32]>::from(Sha256::digest(head)));
+    app.patch_tus_upload(
+        &upload.id,
+        user,
+        0,
+        Some(u64::try_from(head.len()).expect("small data")),
+        Some(digest),
+        futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::copy_from_slice(head))]),
     )
     .await
-    .expect("the partial upload receives its bytes");
-    upload
+    .expect("the partial TUS upload receives its bytes");
+    (upload, bytes[split..].to_vec())
+}
+
+async fn finish_upload(
+    app: &App,
+    upload: &Upload,
+    tail: &[u8],
+) -> Result<String, fvoci_server::error::AppError> {
+    let digest = Sha256Digest::from(<[u8; 32]>::from(Sha256::digest(tail)));
+    let offset = upload.size - i64::try_from(tail.len()).expect("tail");
+    let outcome = app
+        .patch_tus_upload(
+            &upload.id,
+            &upload.user_id,
+            offset,
+            Some(u64::try_from(tail.len()).expect("tail")),
+            Some(digest),
+            futures_util::stream::iter([Ok::<_, std::io::Error>(Bytes::copy_from_slice(tail))]),
+        )
+        .await?;
+    Ok(outcome.completed_file.expect("completed file").file_id)
 }
 
 async fn attachment(app: &App, user: &str, board: &str, card: &str, name: &str) {
@@ -148,55 +175,49 @@ impl Scene {
         let user = self.user.as_str();
         let bytes_a = b"organization A file";
         let bytes_b = b"organization B file";
-        let ua = upload(&ts.app, user, &a.id, bytes_a).await;
-        let ub = upload(b_app, user, &b.id, bytes_b).await;
+        let (ua, tail_a) = upload(&ts.app, user, &a.id, bytes_a).await;
+        let (ub, tail_b) = upload(b_app, user, &b.id, bytes_b).await;
         assert!(
-            ts.app.upload(&ub.id, user).await.is_err(),
+            ts.app.get_tus_upload(&ub.id, user).await.is_err(),
             "same user, wrong organization cannot resume B's upload"
         );
         assert!(
-            b_app.upload(&ua.id, user).await.is_err(),
+            b_app.get_tus_upload(&ua.id, user).await.is_err(),
             "B cannot resume A's upload"
         );
         // Public HTTP upload-ID operations must hide B's upload even from its owner when
         // the old route is still using A. In particular they must not erase B's parts.
-        for method in [Method::GET, Method::DELETE, Method::POST, Method::PUT] {
-            let suffix = match method {
-                Method::POST => "/complete",
-                Method::PUT => "/parts/1",
-                _ => "",
-            };
-            let hidden = Client::send(
-                ts.client
-                    .request(
-                        method.clone(),
-                        &format!("{ROOT_WS}/uploads/{}{suffix}", ub.id),
-                    )
-                    .body("x"),
-            )
-            .await;
-            let absent = Client::send(
-                ts.client
-                    .request(
-                        method.clone(),
-                        &format!("{ROOT_WS}/uploads/missing-upload{suffix}"),
-                    )
-                    .body("x"),
-            )
-            .await;
+        for method in [Method::HEAD, Method::PATCH, Method::DELETE] {
+            let mut req = ts
+                .client
+                .request(method.clone(), &format!("{ROOT_WS}/uploads/{}", ub.id))
+                .header("Tus-Resumable", "1.0.0");
+            let mut missing_req = ts
+                .client
+                .request(method.clone(), &format!("{ROOT_WS}/uploads/missing-upload"))
+                .header("Tus-Resumable", "1.0.0");
+            if method == Method::PATCH {
+                req = req
+                    .header("Content-Type", "application/offset+octet-stream")
+                    .header("Upload-Offset", "0")
+                    .body("x");
+                missing_req = missing_req
+                    .header("Content-Type", "application/offset+octet-stream")
+                    .header("Upload-Offset", "0")
+                    .body("x");
+            }
+            let hidden = Client::send(req).await;
+            let absent = Client::send(missing_req).await;
             assert_eq!(
                 answer(&hidden),
                 answer(&absent),
                 "{method} must not expose an upload of another organization"
             );
         }
-        let name_a = ts
-            .app
-            .complete_upload(&ua)
+        let name_a = finish_upload(&ts.app, &ua, &tail_a)
             .await
             .expect("A's file is completed");
-        let name_b = b_app
-            .complete_upload(&ub)
+        let name_b = finish_upload(b_app, &ub, &tail_b)
             .await
             .expect("B's untouched parts are completed");
         attachment(&ts.app, user, &a.id, &self.card_a.id, &name_a).await;
@@ -217,7 +238,7 @@ impl Scene {
             .expect("A's organization");
         assert_ne!(org_a, self.b_org, "two organizations");
         let mut seen_paths = std::collections::HashSet::new();
-        for (app, org, board, name) in [
+        for (app, _org, board, name) in [
             (&ts.app, org_a.as_str(), &a.id, name_a),
             (b_app, self.b_org.as_str(), &b.id, name_b),
         ] {
@@ -227,9 +248,8 @@ impl Scene {
                 .await
                 .expect("the file's record");
             assert!(
-                fvoci_model::BlobKey::parse(&info.path).is_some()
-                    || info.path.starts_with(&format!("{org}/{board}/")),
-                "{} is a UUID blob key or begins with its organization and board",
+                fvoci_model::BlobKey::parse(&info.path).is_some(),
+                "{} is a UUID blob key (never a digest or filename)",
                 info.path
             );
             assert!(
@@ -247,6 +267,7 @@ impl Scene {
                 info.path
             );
         }
+        let _ = (org_a, &self.b_org);
     }
 
     async fn check_tokens(&self, name_a: &str, name_b: &str) {
@@ -371,9 +392,9 @@ impl Scene {
             "each organization holds its own UUID blob key or board-scoped key"
         );
 
-        let live_a = upload(&ts.app, user, &a.id, b"live A part").await;
-        let live_b = upload(b_app, user, &b.id, b"live B part").await;
-        let expired = upload(b_app, user, &b.id, b"expired B part").await;
+        let (live_a, first_tail) = upload(&ts.app, user, &a.id, b"live A part").await;
+        let (live_b, second_tail) = upload(b_app, user, &b.id, b"live B part").await;
+        let (expired, _) = upload(b_app, user, &b.id, b"expired B part").await;
         b_app
             .store()
             .execute_unchecked(&format!(
@@ -385,15 +406,15 @@ impl Scene {
             .expect("only the third upload expires");
         fvoci_server::keep_house(&ts.app).await;
         assert!(
-            ts.app.upload(&live_a.id, user).await.is_ok(),
+            ts.app.get_tus_upload(&live_a.id, user).await.is_ok(),
             "A's live upload survives cleanup"
         );
         assert!(
-            b_app.upload(&live_b.id, user).await.is_ok(),
+            b_app.get_tus_upload(&live_b.id, user).await.is_ok(),
             "B's live upload survives cleanup"
         );
         assert!(
-            b_app.upload(&expired.id, user).await.is_err(),
+            b_app.get_tus_upload(&expired.id, user).await.is_err(),
             "B's expired upload is removed"
         );
         assert!(
@@ -419,12 +440,10 @@ impl Scene {
             .sweep_temporary_files()
             .await
             .expect("the startup-style sweep");
-        b_app
-            .complete_upload(&live_b)
+        finish_upload(b_app, &live_b, &second_tail)
             .await
             .expect("B's parts survived the sweep");
-        ts.app
-            .complete_upload(&live_a)
+        finish_upload(&ts.app, &live_a, &first_tail)
             .await
             .expect("A's parts survived the sweep");
     }
@@ -498,11 +517,13 @@ async fn cancelling_a_misbound_upload_does_not_delete_another_orgs_recorded_file
         .expect("B's real file");
     let mut forged = scene
         .b_app
-        .create_upload(
+        .create_tus_upload(
             &scene.user,
-            &scene.b.id,
-            FileToUpload {
-                name: "discarded.bin".to_owned(),
+            TusCreateRequest {
+                purpose: UploadPurpose::File,
+                container_id: scene.b.id.clone(),
+                workspace_id: String::new(),
+                filename: CleanFilename::parse("discarded.bin").expect("valid name"),
                 size: 0,
                 content_type: String::new(),
             },
@@ -513,14 +534,19 @@ async fn cancelling_a_misbound_upload_does_not_delete_another_orgs_recorded_file
     forged.container_id = scene.a.id.clone();
     forged.user_id = scene.ts.client2.me().await.id;
     forged.path = victim.path.clone();
+    forged.blob_id = None;
+    forged.reservation_id = None;
     forged.multipart_id = "left-over-multipart".to_owned();
-    let inserted = scene.ts.app.store().create_upload(&forged).await;
+    let inserted = scene.ts.app.store().create_tus_upload(&forged, None).await;
     assert!(inserted.is_ok(), "A stores its upload: {inserted:?}");
-    let cancelled = scene
-        .ts
-        .client2
-        .delete(&format!("{ROOT_WS}/uploads/{}", forged.id))
-        .await;
+    let cancelled = Client::send(
+        scene
+            .ts
+            .client2
+            .request(Method::DELETE, &format!("{ROOT_WS}/uploads/{}", forged.id))
+            .header("Tus-Resumable", "1.0.0"),
+    )
+    .await;
     let exists = scene
         .b_app
         .files()

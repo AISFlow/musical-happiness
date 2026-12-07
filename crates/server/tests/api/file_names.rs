@@ -6,13 +6,9 @@
 
 use std::io::Cursor;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use fvoci_model::{BlobKey, Block, BlockPatch, BlockPatchBatch, ContainerVisibility, FileKey};
 use fvoci_server::app::ChangeNotification;
-use reqwest::Method;
 use serde_json::{Value, json};
-use sha2::{Digest as _, Sha256};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
@@ -62,34 +58,11 @@ fn decomposed(name: &str) -> String {
     nfd
 }
 
-/// Uploads `bytes` under `name` in parts, as the web app does a large file: the answer.
+/// Uploads `bytes` under `name` via TUS, as the web app does a large file: `{"fileId", "name"}`.
 async fn upload_in_parts(client: &Client, board_id: &str, name: &str, bytes: &[u8]) -> Value {
-    let opened = client
-        .post(
-            &format!("{TEST_WS}/containers/{board_id}/uploads"),
-            &json!({"name": name, "size": bytes.len()}),
-        )
-        .await;
-    opened.check_created();
-    let upload_id = opened.value()["uploadId"]
-        .as_str()
-        .expect("an upload")
-        .to_owned();
-    let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
-    let part = client
-        .request(
-            Method::PUT,
-            &format!("{TEST_WS}/uploads/{upload_id}/parts/1"),
-        )
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Digest", digest)
-        .body(bytes.to_vec());
-    Client::send(part).await.check_no_content();
-    let done = client
-        .post_empty(&format!("{TEST_WS}/uploads/{upload_id}/complete"))
-        .await;
-    done.check_created();
-    done.value()
+    let (file_id, kept) =
+        crate::uploads::tus_upload_file(client, TEST_WORKSPACE_ID, board_id, name, bytes).await;
+    json!({"fileId": file_id, "name": kept})
 }
 
 /// How a file goes up.
@@ -311,15 +284,16 @@ async fn a_name_that_turns_around_opens_no_upload() {
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
-    let opened = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/containers/{}/uploads", board.id),
-            &json!({"name": "invoice\u{202E}fdp.exe", "size": 1}),
-        )
-        .await;
+    let opened = crate::uploads::tus_create_file(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        &board.id,
+        "invoice\u{202E}fdp.exe",
+        1,
+    )
+    .await;
     opened.check_bad_request();
-    assert_eq!(opened.refused_at(), "/name");
+    assert_eq!(opened.refused_at(), "header Upload-Metadata");
     ts.teardown().await;
 }
 

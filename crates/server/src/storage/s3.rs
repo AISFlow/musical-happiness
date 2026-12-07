@@ -18,7 +18,9 @@ use object_store::{
 use tokio::io::{AsyncRead, AsyncWriteExt as _};
 
 use self::list_multiparts::ListMultipartClient;
-use self::r2_guard::{PartLengthTracker, UnfinishedMultipartWrite};
+use self::r2_guard::{
+    ActiveWritePaths, PartLengthTracker, UnfinishedMultipartWrite, convert, millis,
+};
 use self::watched::{WatchedStream, WatchedWriter};
 use super::measure::measured;
 use super::{ObjectListing, OpenedFile, StorageError, StoredObject, UNANSWERED_FOR};
@@ -49,6 +51,7 @@ pub struct S3Files {
     multipart_metrics: Metrics,
     failure_epoch: Arc<AtomicU64>,
     part_lengths: PartLengthTracker,
+    active_writes: ActiveWritePaths,
     list_client: ListMultipartClient,
 }
 
@@ -134,6 +137,7 @@ impl S3Files {
             multipart_metrics: Metrics::none(),
             failure_epoch: Arc::new(AtomicU64::new(0)),
             part_lengths: PartLengthTracker::default(),
+            active_writes: ActiveWritePaths::default(),
             list_client,
         })
     }
@@ -234,17 +238,13 @@ impl S3Files {
         path: &str,
         reader: &mut (dyn AsyncRead + Send + Unpin),
     ) -> Result<u64, StorageError> {
-        let mut guard = UnfinishedMultipartWrite {
-            writer: Some(
-                BufWriter::with_capacity(
-                    Arc::clone(&self.store),
-                    self.key(path)?,
-                    fvoci_model::BLOB_PART_BYTES,
-                )
-                .with_max_concurrency(2),
-            ),
-            path: path.to_owned(),
-        };
+        let writer = BufWriter::with_capacity(
+            Arc::clone(&self.store),
+            self.key(path)?,
+            fvoci_model::BLOB_PART_BYTES,
+        )
+        .with_max_concurrency(2);
+        let mut guard = UnfinishedMultipartWrite::new(writer, path.to_owned(), &self.active_writes);
         // The waits on the bucket are watched, not the time the reader takes.
         let writer = guard.writer.as_mut().expect("writer just initialized");
         let mut writer = WatchedWriter::new(writer, Arc::clone(&self.failure_epoch));
@@ -532,6 +532,12 @@ impl S3Files {
         result
     }
 
+    /// Returns whether an in-process `S3Files::write` (`BufWriter`) currently targets `path`.
+    #[must_use]
+    pub fn is_write_active(&self, path: &str) -> bool {
+        self.active_writes.is_active(path)
+    }
+
     /// Lists all open multipart uploads in the bucket under this backend's key prefix.
     ///
     /// # Errors
@@ -541,16 +547,5 @@ impl S3Files {
         let result = self.list_client.list_all().await;
         self.record_result(&result);
         result
-    }
-}
-
-fn millis(duration: Duration) -> String {
-    format!("{}ms", duration.as_millis())
-}
-
-fn convert(error: object_store::Error, path: &str) -> StorageError {
-    match error {
-        object_store::Error::NotFound { .. } => StorageError::NotFound(path.to_owned()),
-        other => StorageError::ObjectStore(other),
     }
 }

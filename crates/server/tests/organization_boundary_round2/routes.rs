@@ -117,7 +117,6 @@ fn route_body(operation: &str, user_id: &str, workspace: &str) -> Value {
         | "reorderFavorites"
         | "resolveReferences" => json!([]),
         "importArchive" => json!({"uploadId": "missing-upload"}),
-        "createImportUpload" => json!({"name": "archive.zip", "size": 0}),
         "appendCardMarkdown" => json!({"markdown": "said"}),
         "aiAssist" => {
             json!({"containerId": UNKNOWN_ID, "blockId": UNKNOWN_ID, "action": "summarize"})
@@ -260,8 +259,9 @@ pub(super) async fn compare_workspace_routes(
             hidden.status == StatusCode::OK
                 && answer(&hidden).1.as_array().map(Vec::len) == Some(1)
                 && absent.status == StatusCode::NOT_FOUND
-        } else if *operation == "reorderFavorites" && asker == Asker::Guest {
-            // The guest's own stars, none here: an order of none is theirs to write.
+        } else if (*operation == "reorderFavorites" || *operation == "tusOptions")
+            && asker == Asker::Guest
+        {
             hidden.status == StatusCode::NO_CONTENT && absent.status == StatusCode::NOT_FOUND
         } else if *operation == "getWorkspaceUsersById" && asker == Asker::Guest {
             // The workspace is there for its guest, and the empty list is refused.
@@ -836,7 +836,6 @@ pub(super) async fn compare_resource_routes(
                 }
                 "createDiaryEntry" => json!({"date": "2020-02-29"}),
                 "patchDiaryEntry" => json!({"mood": "good"}),
-                "createUpload" => json!({"name": "new.bin", "size": 0}),
                 "addMember" => json!({"userId": user, "role": "viewer"}),
                 "setPublicLink" => json!({"enabled": true}),
                 "holdFileLease" => json!({"leaseId": ""}),
@@ -852,12 +851,18 @@ pub(super) async fn compare_resource_routes(
                 continue;
             }
             let ask = async |absent: bool| {
-                Client::send(
-                    client
-                        .request(method.clone(), &path(absent))
-                        .json(&body(absent)),
-                )
-                .await
+                let mut req = client.request(method.clone(), &path(absent));
+                if operation.starts_with("tus") {
+                    req = req.header("Tus-Resumable", "1.0.0");
+                    if operation == "tusPatch" {
+                        req = req
+                            .header("Content-Type", "application/offset+octet-stream")
+                            .header("Upload-Offset", "0");
+                    }
+                } else {
+                    req = req.json(&body(absent));
+                }
+                Client::send(req).await
             };
             let (hidden, absent) = (ask(false).await, ask(true).await);
             let refused = if path(false) == path(true) && body(false) == body(true) {
@@ -1095,11 +1100,13 @@ async fn identifier_only_inventory_hides_resources_of_an_unjoined_workspace() {
         .expect("its file");
     let upload = ts
         .app
-        .create_upload(
+        .create_tus_upload(
             &owner,
-            &board.id,
-            fvoci_server::app::FileToUpload {
-                name: "hidden-upload.txt".to_owned(),
+            fvoci_server::app::TusCreateRequest {
+                purpose: fvoci_model::UploadPurpose::File,
+                container_id: board.id.clone(),
+                workspace_id: String::new(),
+                filename: fvoci_model::CleanFilename::parse("hidden-upload.txt").expect("name"),
                 size: 0,
                 content_type: String::new(),
             },
@@ -1193,14 +1200,9 @@ async fn what_is_of_one_workspace_is_not_there_under_another() {
         .expect("its file");
     let upload = ts
         .app
-        .create_upload(
+        .create_tus_upload(
             &me,
-            &board.id,
-            fvoci_server::app::FileToUpload {
-                name: "sibling-upload.txt".to_owned(),
-                size: 0,
-                content_type: String::new(),
-            },
+            crate::tus_file_request(&board.id, "sibling-upload.txt"),
         )
         .await
         .expect("the asker's upload to it");
@@ -1242,8 +1244,6 @@ async fn what_is_of_one_workspace_is_not_there_under_another() {
     };
     assert_reachable_in_workspace(&ts.client, TEST_WORKSPACE_ID, &me, &items).await;
     let violations = compare_resource_routes(&ts.client, ROOT_WORKSPACE_ID, &items).await;
-    // Named in a query (the workspace a board is copied to), the workspace is as one
-    // that does not exist too.
     let own = ts
         .create_board(ROOT_WORKSPACE_ID, ContainerVisibility::Open)
         .await;
@@ -1251,7 +1251,7 @@ async fn what_is_of_one_workspace_is_not_there_under_another() {
     ts.teardown().await;
     assert!(
         violations.is_empty(),
-        "what is of the test workspace, asked for under the root one:\n{}",
+        "cross-workspace leaks:\n{}",
         violations.join("\n")
     );
 }
@@ -1277,11 +1277,11 @@ async fn assert_reachable_in_workspace(
             items.unit.container_id, items.unit.id
         ),
         format!("/w/{workspace_id}/cards/{}", items.card.id),
-        format!("/w/{workspace_id}/uploads/{}", items.upload_id),
         format!("/w/{workspace_id}/users/{}", items.user),
     ] {
         client.get(&path).await.check_ok();
     }
+    crate::tus_head_ok(client, workspace_id, items.upload_id).await;
     let subscriptions = client
         .get(&format!("/w/{workspace_id}/subscriptions/{me}"))
         .await;

@@ -481,20 +481,16 @@ async fn the_pool_and_the_open_uploads_are_measured() {
         .await;
     let mut uploads = Vec::new();
     for size in [10, 20] {
-        let opened = server
-            .client
-            .post(
-                &format!("{TEST_WS}/containers/{}/uploads", board.id),
-                &serde_json::json!({"name": "a.txt", "size": size}),
-            )
-            .await;
+        let opened = crate::uploads::tus_create_file(
+            &server.client,
+            crate::common::TEST_WORKSPACE_ID,
+            &board.id,
+            "a.txt",
+            size,
+        )
+        .await;
         opened.check_created();
-        uploads.push(
-            opened.value()["uploadId"]
-                .as_str()
-                .expect("an id")
-                .to_owned(),
-        );
+        uploads.push(opened.header("fvoci-upload-id"));
     }
     // However often a scrape comes, the database is asked at most once in five
     // seconds: a scrape soon after the count keeps it.
@@ -512,11 +508,13 @@ async fn the_pool_and_the_open_uploads_are_measured() {
         );
     }
     open_uploads_become(&server, (2.0, 30.0)).await;
-    server
-        .client
-        .delete(&format!("{TEST_WS}/uploads/{}", uploads[0]))
-        .await
-        .check_no_content();
+    crate::uploads::tus_terminate(
+        &server.client,
+        crate::common::TEST_WORKSPACE_ID,
+        &uploads[0],
+    )
+    .await
+    .check_no_content();
     open_uploads_become(&server, (1.0, 20.0)).await;
 
     server.teardown().await;

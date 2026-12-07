@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use fvoci_model::{
     ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
-    ContainersAndBlocks, PageLimits, WorkspaceRole,
+    ContainersAndBlocks, PageLimits, Upload, WorkspaceRole,
 };
 use serde_json::Value;
 
@@ -60,6 +60,29 @@ pub(crate) struct ImportOptions {
 }
 
 impl App {
+    /// Imports a completed TUS archive upload (`purpose == Import`) and always cleans up
+    /// the upload session and staged archive file afterward.
+    ///
+    /// # Errors
+    ///
+    /// Returns validation, storage, or database errors from archive import.
+    pub async fn import_upload_with_format(
+        &self,
+        upload: &Upload,
+        path: &Path,
+        format: ImportFormat,
+    ) -> Result<ImportSummary, AppError> {
+        if let Err(error) = format.validate_upload(&upload.name, upload.size) {
+            self.finish_import_upload(upload).await;
+            return Err(error);
+        }
+        let result = self
+            .import_external_archive(path, format, &upload.workspace_id, &upload.user_id)
+            .await;
+        self.finish_import_upload(upload).await;
+        result
+    }
+
     /// Imports an archive or external export file (`fvoci`, `trello`, or `notion`) at
     /// `path` into `workspace_id` on behalf of `modified_by`, returning a structured
     /// summary of created items, skipped items, and non-fatal warnings.

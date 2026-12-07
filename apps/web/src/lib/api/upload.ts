@@ -1,20 +1,9 @@
 /**
- * Uploading to the server in parts: an
- * upload is opened with the file's name and size (`createUpload`, or
- * `createImportUpload` for an archive), each part is sent with the SHA-256
- * of its bytes (`putUploadPart`), and the upload is ended (`completeUpload`
- * into a file, `importArchive` into boards). Every file goes this way, small
- * ones in one part; the server says how large a part is.
- *
- * A part that gets no answer, or the server's own failure, is sent again a
- * few times after a pause. Giving the upload up (the signal), or a failure,
- * throws away what the server has of it (`deleteUpload`); an upload whose
- * completion got no answer is left alone, since the file may have been made
- * (the server lets an upload end by itself in a day, and a file nothing
- * names is collected).
- *
- * A tab closed in the middle leaves its upload open on the server until it
- * ends: it counts toward the reader's open uploads until then.
+ * TUS v1.0.0 resumable uploads (`creation`, `checksum`, `expiration`, `termination`):
+ * opens a session (`POST /uploads`), sends fixed 10 MiB `PATCH` slices (< 100 MiB
+ * Cloudflare limit, aligned to the server's 10 MiB R2 part size) with per-slice
+ * `Upload-Checksum: sha256 <base64>`, resumes via `HEAD` `Upload-Offset` after
+ * transient network drops, and terminates via `DELETE` on abort or failure.
  */
 import {
   BackendError,
@@ -24,22 +13,28 @@ import {
 } from '../state/backend.ts';
 
 import type { Schemas } from './convert.ts';
-import { underWorkspace } from './requests.ts';
 import type { Http } from './http.ts';
+import { underWorkspace } from './requests.ts';
 import { uploadName } from './upload-name.ts';
+
+/** TUS protocol version sent on every upload request. */
+export const TUS_RESUMABLE = '1.0.0';
+
+/** Fixed 10 MiB PATCH slice size (< 100 MiB proxy cap, matches server R2 part size). */
+export const TUS_CHUNK_BYTES = 10 * 1024 * 1024;
 
 /**
  * The refusal of a file or an archive over the server's limit, before anything is
- * sent: as the server's own (413, its reason and the limit). Its other 413s of an
- * import (too many entries, entries that unpack to too much) have no reason.
+ * sent: as the server's own (413, its reason and the limit).
  */
 export const tooLarge = (what: 'file' | 'archive', limit: number): BackendError =>
   new BackendError(413, { detail: `the ${what} is too large`, reason: `${what}_too_large`, limit });
 
-/** How many times one part is sent before the upload fails. */
 const PART_TRIES = 3;
-/** The pause before a part is sent again, in milliseconds, times the tries so far. */
+const HEAD_TRIES = 3;
 const PART_PAUSE = 500;
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
 
 const pause = (milliseconds: number, signal: AbortSignal | undefined): Promise<void> =>
   new Promise((resolve, reject) => {
@@ -54,158 +49,272 @@ const pause = (milliseconds: number, signal: AbortSignal | undefined): Promise<v
     );
   });
 
-/** The `Content-Digest` of some bytes: their SHA-256, as RFC 9530 writes it. */
-export async function contentDigest(bytes: Blob): Promise<string> {
-  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await bytes.arrayBuffer()));
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
-  for (const byte of hash) binary += String.fromCharCode(byte);
-  return `sha-256=:${btoa(binary)}:`;
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToUtf8(encoded: string): string {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return UTF8_DECODER.decode(bytes);
+}
+
+/** Encodes TUS `Upload-Metadata` key/value pairs using UTF-8 base64 values. */
+export function encodeTusMetadata(entries: Record<string, string | undefined>): string {
+  const pairs: string[] = [];
+  for (const [key, value] of Object.entries(entries)) {
+    if (value === undefined || value === '') continue;
+    pairs.push(`${key} ${bytesToBase64(UTF8_ENCODER.encode(value))}`);
+  }
+  return pairs.join(',');
+}
+
+/** Computes the TUS `Upload-Checksum` header value (`sha256 <base64>`). */
+export async function tusChecksum(bytes: Blob): Promise<string> {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', await bytes.arrayBuffer()));
+  return `sha256 ${bytesToBase64(hash)}`;
+}
+
+const worthAgain = (error: unknown): boolean =>
+  error instanceof BackendError &&
+  (error.status === 0 ||
+    error.status === 409 ||
+    error.status === 500 ||
+    error.reason === 'database_busy');
+
+function parseUploadId(response: Response): string {
+  const headerId = response.headers.get('Fvoci-Upload-Id');
+  if (headerId) return headerId;
+  const location = response.headers.get('Location') ?? '';
+  const last = location.split('/').filter(Boolean).at(-1);
+  if (last) return decodeURIComponent(last);
+  throw new BackendError(0, { detail: 'TUS server did not return upload Location' });
+}
+
+function parseOffsetHeader(response: Response, fallback: number): number {
+  const raw = response.headers.get('Upload-Offset');
+  if (!raw) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+interface TusCompleted {
+  readonly uploadId: string;
+  readonly fileId: string | null;
+  readonly fileName: string | null;
+}
+
+interface TusHeadState {
+  readonly offset: number;
+  readonly fileId: string | null;
+  readonly fileName: string | null;
+}
+
+function parseCompletedHeaders(response: Response): {
+  fileId: string | null;
+  fileName: string | null;
+} {
+  const fileId = response.headers.get('Fvoci-File-Id');
+  const encodedName = response.headers.get('Fvoci-File-Name-Base64');
+  return { fileId, fileName: encodedName ? base64ToUtf8(encodedName) : null };
+}
+
+async function probeServerState(
+  http: Http,
+  workspaceId: string,
+  uploadId: string,
+  signal: AbortSignal | undefined,
+): Promise<TusHeadState | undefined> {
+  for (let attempt = 1; attempt <= HEAD_TRIES; attempt += 1) {
+    try {
+      const head = await http.respond(
+        underWorkspace('/uploads/{uploadId}'),
+        { workspaceId, uploadId },
+        { method: 'HEAD', headers: { 'Tus-Resumable': TUS_RESUMABLE }, signal },
+      );
+      const raw = head.headers.get('Upload-Offset');
+      const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN;
+      if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+      const { fileId, fileName } = parseCompletedHeaders(head);
+      return { offset: parsed, fileId, fileName };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (attempt >= HEAD_TRIES || !worthAgain(error)) return undefined;
+      await pause(PART_PAUSE * attempt, signal);
+    }
+  }
+  return undefined;
+}
+
+async function terminateQuietly(http: Http, workspaceId: string, uploadId: string): Promise<void> {
+  try {
+    await http.respond(
+      underWorkspace('/uploads/{uploadId}'),
+      { workspaceId, uploadId },
+      { method: 'DELETE', headers: { 'Tus-Resumable': TUS_RESUMABLE } },
+    );
+  } catch (error) {
+    // 404 means the server already finished or expired the session; log anything else.
+    if (!(error instanceof BackendError && error.status === 404)) {
+      console.warn('TUS termination cleanup failed', error);
+    }
+  }
 }
 
 /**
- * Whether a failed part is worth sending again: no answer, the server
- * failed, or its database did not take the part in time.
+ * Executes a full TUS v1.0.0 upload session (`POST` + resumable 10 MiB `PATCH` slices +
+ * `HEAD` offset recovery on transient failures + `DELETE` termination on abort/error).
  */
-const worthAgain = (error: unknown): boolean =>
-  error instanceof BackendError &&
-  (error.status === 0 || error.status === 500 || error.reason === 'database_busy');
-
-/**
- * Sends `file` in parts to an upload that `open` opens, and ends it with
- * `finish`. What the two are is the caller's: a file of a board, or an
- * archive to import.
- */
-export async function sendInParts<T>(
+export async function sendTus(
   http: Http,
   workspaceId: string,
   file: File,
-  options: UploadOptions,
-  open: () => Promise<Schemas['UploadOpened']>,
-  finish: (uploadId: string, signal: AbortSignal | undefined) => Promise<T>,
-): Promise<T> {
+  metadata: Record<string, string | undefined>,
+  options: UploadOptions & { chunkBytes?: number } = {},
+): Promise<TusCompleted> {
   const { signal, onProgress } = options;
+  const chunkBytes = options.chunkBytes ?? TUS_CHUNK_BYTES;
   signal?.throwIfAborted();
-  // Not given up halfway: once the server has opened it, its identifier is
-  // needed to throw it away.
-  const { uploadId, partSize, partCount } = await open();
-  let finishing = false;
+
+  const created = await http.respond(
+    underWorkspace('/uploads'),
+    { workspaceId },
+    {
+      method: 'POST',
+      headers: {
+        'Tus-Resumable': TUS_RESUMABLE,
+        'Upload-Length': String(file.size),
+        'Upload-Metadata': encodeTusMetadata(metadata),
+      },
+    },
+  );
+  const uploadId = parseUploadId(created);
+  let offset = parseOffsetHeader(created, 0);
+  let finishingFinalPatch = false;
+  let completedFile: { fileId: string | null; fileName: string | null } =
+    parseCompletedHeaders(created);
+
   try {
-    let sent = 0;
-    for (let number = 1; number <= partCount; number += 1) {
-      const part = file.slice((number - 1) * partSize, Math.min(file.size, number * partSize));
-      const digest = await contentDigest(part);
+    signal?.throwIfAborted();
+    let sentAtLeastOnce = false;
+    while (offset < file.size || (!sentAtLeastOnce && file.size === 0)) {
+      sentAtLeastOnce = true;
+      const end = Math.min(file.size, offset + chunkBytes);
+      const slice = file.slice(offset, end);
+      const checksum = await tusChecksum(slice);
+      const isFinal = end >= file.size;
+
       for (let tries = 1; ; tries += 1) {
         signal?.throwIfAborted();
+        finishingFinalPatch = isFinal;
         try {
-          await http.request(
-            underWorkspace('/uploads/{uploadId}/parts/{partNumber}'),
-            { workspaceId, uploadId, partNumber: String(number) },
-            { method: 'PUT', bytes: part, headers: { 'Content-Digest': digest }, signal },
+          const response = await http.respond(
+            underWorkspace('/uploads/{uploadId}'),
+            { workspaceId, uploadId },
+            {
+              method: 'PATCH',
+              bytes: slice,
+              headers: {
+                'Tus-Resumable': TUS_RESUMABLE,
+                'Upload-Offset': String(offset),
+                'Content-Type': 'application/offset+octet-stream',
+                'Upload-Checksum': checksum,
+              },
+              signal,
+            },
           );
+          offset = parseOffsetHeader(response, end);
+          completedFile = parseCompletedHeaders(response);
           break;
         } catch (error) {
           if (tries >= PART_TRIES || !worthAgain(error)) throw error;
           await pause(PART_PAUSE * tries, signal);
+          const state = await probeServerState(http, workspaceId, uploadId, signal);
+          if (!state) throw error;
+          if (state.fileId !== null || state.offset > offset) {
+            offset = state.offset;
+            if (state.fileId !== null) {
+              completedFile = { fileId: state.fileId, fileName: state.fileName };
+            }
+            break;
+          }
         }
       }
-      sent += part.size;
-      onProgress?.({ sentBytes: sent, totalBytes: file.size });
+      onProgress?.({ sentBytes: offset, totalBytes: file.size });
     }
-    signal?.throwIfAborted();
-    finishing = true;
-    const done = await finish(uploadId, signal);
-    if (partCount === 0) onProgress?.({ sentBytes: 0, totalBytes: 0 });
-    return done;
+
+    return { uploadId, fileId: completedFile.fileId, fileName: completedFile.fileName };
   } catch (error) {
-    // No answer to the end: it may have happened; the upload is left to end.
-    if (finishing && error instanceof BackendError && error.status === 0) throw error;
-    // Given up or failed: what the server holds of it is thrown away (an
-    // upload that has ended already is 404, which is no matter).
-    void http
-      .request(
-        underWorkspace('/uploads/{uploadId}'),
-        { workspaceId, uploadId },
-        { method: 'DELETE' },
-      )
-      .catch(() => undefined);
+    if (finishingFinalPatch && error instanceof BackendError && error.status === 0) throw error;
+    void terminateQuietly(http, workspaceId, uploadId);
     throw error;
   }
 }
 
-/** The upload's request for a file, under its upload name (NFC). */
-function newUploadOf(file: File): Schemas['NewUpload'] {
-  return {
-    name: uploadName(file),
-    size: file.size,
-    ...(file.type ? { contentType: file.type } : {}),
-  };
-}
-
-/** A file of a board or a wiki: opened by `createUpload`, ended into a file by `completeUpload`. */
-export function uploadInParts(
+/** Uploads a board/wiki/container file via TUS v1.0.0 in 10 MiB slices. */
+export async function uploadInParts(
   http: Http,
   { workspaceId, containerId }: { workspaceId: string; containerId: string },
   file: File,
-  options: UploadOptions = {},
+  options: UploadOptions & { chunkBytes?: number } = {},
 ): Promise<UploadedFile> {
-  return sendInParts(
+  const done = await sendTus(
     http,
     workspaceId,
     file,
-    options,
-    () =>
-      http.request<Schemas['UploadOpened']>(
-        underWorkspace('/containers/{containerId}/uploads'),
-        { workspaceId, containerId },
-        { method: 'POST', json: newUploadOf(file) },
-      ),
-    async (uploadId, signal) => {
-      const done = await http.request<Schemas['UploadedFile']>(
-        underWorkspace('/uploads/{uploadId}/complete'),
-        { workspaceId, uploadId },
-        { method: 'POST', signal },
-      );
-      return {
-        fileId: done.fileId,
-        name: done.name,
-        size: file.size,
-        contentType: file.type || 'application/octet-stream',
-      };
+    {
+      purpose: 'file',
+      containerId,
+      filename: uploadName(file),
+      contentType: file.type || undefined,
     },
+    options,
   );
+  if (!done.fileId) {
+    throw new BackendError(0, { detail: 'TUS upload finished without Fvoci-File-Id' });
+  }
+  return {
+    fileId: done.fileId,
+    name: done.fileName ?? uploadName(file),
+    size: file.size,
+    contentType: file.type || 'application/octet-stream',
+  };
 }
 
-/**
- * An archive or external export to import into a workspace: opened by
- * `createImportUpload`, ended by `importArchive` (in place of `completeUpload`),
- * returning the full `ImportSummary`.
- */
-export function importInParts(
+/** Uploads an archive via TUS v1.0.0 (`purpose=import`) and triggers `importArchive`. */
+export async function importInParts(
   http: Http,
   workspaceId: string,
   file: File,
   options: ImportOptions = {},
 ): Promise<Schemas['ImportSummary']> {
-  return sendInParts(
+  const { uploadId } = await sendTus(
     http,
     workspaceId,
     file,
-    options,
-    () =>
-      http.request<Schemas['UploadOpened']>(
-        underWorkspace('/archive/uploads'),
-        { workspaceId },
-        { method: 'POST', json: newUploadOf(file) },
-      ),
-    async (uploadId, signal) => {
-      const request: Schemas['ImportRequest'] = options.format
-        ? { uploadId, format: options.format }
-        : { uploadId };
-      return http.request<Schemas['ImportSummary']>(
-        underWorkspace('/archive/import'),
-        { workspaceId },
-        { method: 'POST', json: request, signal },
-      );
+    {
+      purpose: 'import',
+      filename: uploadName(file),
+      contentType: file.type || undefined,
     },
+    options,
   );
+  const request: Schemas['ImportRequest'] = options.format
+    ? { uploadId, format: options.format }
+    : { uploadId };
+  try {
+    return await http.request<Schemas['ImportSummary']>(
+      underWorkspace('/archive/import'),
+      { workspaceId },
+      { method: 'POST', json: request, signal: options.signal },
+    );
+  } catch (error) {
+    if (!(error instanceof BackendError && error.status === 0)) {
+      void terminateQuietly(http, workspaceId, uploadId);
+    }
+    throw error;
+  }
 }

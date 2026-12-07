@@ -260,6 +260,7 @@ mod sso_proof;
 mod sso_review;
 mod sso_sessions;
 mod sso_websocket;
+mod streaming_uploads;
 mod subscriptions;
 mod system;
 mod table_owner;

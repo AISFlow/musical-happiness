@@ -22,6 +22,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt as _;
 
+pub(crate) use self::finalize::finish_blob_outcome;
 use self::finalize::{abort_reason_for, cleanup_aborted_sink};
 use super::App;
 use super::files::{apply_text_extraction, extract_captured_upload, stored_extension};
@@ -261,7 +262,7 @@ impl StreamingBlobSink {
         apply_text_extraction(&mut record, extraction);
         let attach = CommitBlobFile {
             file: &record,
-            delete_upload_id: None,
+            complete_upload: None,
         };
         let result = self.finish_inner(Some(attach)).await;
         if let Err(error) = result {

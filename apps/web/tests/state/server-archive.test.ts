@@ -95,30 +95,67 @@ describe('an export', () => {
   });
 });
 
+function decodeTusMetadata(raw: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!raw) return out;
+  for (const pair of raw.split(',').map((s) => s.trim())) {
+    const [key, b64] = pair.split(' ');
+    if (key && b64) out[key] = Buffer.from(b64, 'base64').toString('utf8');
+  }
+  return out;
+}
+
 describe('an import', () => {
   function importServer(maxImportBytes: number) {
-    const calls: { method: string; url: string; json: unknown }[] = [];
-    vi.stubGlobal('fetch', (url: string, init: RequestInit = {}) => {
+    const calls: {
+      method: string;
+      url: string;
+      headers: Record<string, string>;
+      json: unknown;
+    }[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       const method = init.method ?? 'GET';
+      const headers = Object.fromEntries(new Headers(init.headers).entries()) as Record<
+        string,
+        string
+      >;
       calls.push({
         method,
         url,
+        headers,
         json: typeof init.body === 'string' ? JSON.parse(init.body) : undefined,
       });
-      const answer = (status: number, body?: unknown) =>
-        Promise.resolve(
-          new Response(body === undefined ? null : JSON.stringify(body), {
-            status,
-            headers: {
-              'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
-            },
-          }),
-        );
+      const answer = (status: number, body?: unknown, extra: Record<string, string> = {}) =>
+        new Response(body === undefined ? null : JSON.stringify(body), {
+          status,
+          headers: {
+            'Content-Type': status >= 400 ? 'application/problem+json' : 'application/json',
+            ...extra,
+          },
+        });
       if (url.endsWith('/client-config')) return answer(200, { maxFileBytes: 10, maxImportBytes });
-      if (url.endsWith('/archive/uploads')) {
-        return answer(201, { uploadId: 'up9', partSize: 4, partCount: 2, expiresAt: 1 });
+      if (method === 'POST' && url.endsWith('/uploads')) {
+        return new Response(null, {
+          status: 201,
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            Location: `${url}/up9`,
+            'Fvoci-Upload-Id': 'up9',
+            'Upload-Offset': '0',
+          },
+        });
       }
-      if (url.includes('/parts/')) return answer(204);
+      if (method === 'PATCH' && url.endsWith('/uploads/up9')) {
+        const start = Number.parseInt(headers['upload-offset'] ?? '0', 10);
+        const len = init.body instanceof Blob ? init.body.size : 0;
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'Tus-Resumable': '1.0.0',
+            'Upload-Offset': String(start + len),
+          },
+        });
+      }
       if (url.endsWith('/archive/import')) {
         const body = (typeof init.body === 'string' ? JSON.parse(init.body) : {}) as {
           format?: 'fvoci' | 'trello' | 'notion';
@@ -137,7 +174,7 @@ describe('an import', () => {
     return calls;
   }
 
-  it('opens an import upload, sends the parts and names the upload to import', async () => {
+  it('opens a TUS import upload, sends the bytes and names the upload to import', async () => {
     const calls = importServer(100);
     const seen: number[] = [];
     const imported = await serverBackend('').importArchive(
@@ -155,18 +192,18 @@ describe('an import', () => {
     });
     expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual([
       'GET /api/v1/client-config',
-      'POST /api/v1/w/t1/archive/uploads',
-      'PUT /api/v1/w/t1/uploads/up9/parts/1',
-      'PUT /api/v1/w/t1/uploads/up9/parts/2',
+      'POST /api/v1/w/t1/uploads',
+      'PATCH /api/v1/w/t1/uploads/up9',
       'POST /api/v1/w/t1/archive/import',
     ]);
-    expect(calls[1]?.json).toEqual({
-      name: 'boards.fvoci',
-      size: 8,
+    expect(calls[1]?.headers['upload-length']).toBe('8');
+    expect(decodeTusMetadata(calls[1]?.headers['upload-metadata'])).toEqual({
+      purpose: 'import',
+      filename: 'boards.fvoci',
       contentType: 'application/zip',
     });
-    expect(calls[4]?.json).toEqual({ uploadId: 'up9' });
-    expect(seen).toEqual([4, 8]);
+    expect(calls[3]?.json).toEqual({ uploadId: 'up9' });
+    expect(seen).toEqual([8]);
   });
 
   it('forwards explicit format (`trello` / `notion`) on the import request body', async () => {

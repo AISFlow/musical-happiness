@@ -159,7 +159,7 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, SettleReservation};
+pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };
@@ -274,7 +274,7 @@ pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;
-pub use uploads::{OpenUploads, PartRecord, UploadUsage};
+pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;
 pub use visibility::{VisibilityScope, VisibilityVersion};
 pub use webhook_deliveries::{

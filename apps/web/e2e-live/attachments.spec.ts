@@ -46,26 +46,32 @@ test('a file of two parts is attached on the server and downloads as the same by
       )
     ).json()) as Schemas['Block'][];
 
-  // 6 MiB of bytes that differ from part to part.
-  const bytes = Buffer.alloc(6 * 1024 * 1024);
+  // 11 MiB of bytes that differ across the two 10 MiB TUS slices (10 MiB + 1 MiB).
+  const sliceSize = 10 * 1024 * 1024;
+  const bytes = Buffer.alloc(11 * 1024 * 1024);
   for (let at = 0; at < bytes.length; at += 1) bytes[at] = (at * 31 + (at >> 13)) % 251;
-  const parts: string[] = [];
+  const offsets: string[] = [];
   page.on('request', (request) => {
     if (
-      request.method() === 'PUT' &&
-      /\/api\/v1\/w\/[^/]+\/uploads\/[^/]+\/parts\/\d+$/.test(request.url())
+      request.method() === 'PATCH' &&
+      /\/api\/v1\/w\/[^/]+\/uploads\/[^/]+$/.test(request.url())
     ) {
-      parts.push(request.url().replace(/.*\/parts\//, ''));
+      offsets.push(request.headers()['upload-offset'] ?? '');
     }
   });
 
-  // The second part waits until the stack has been seen to say how far the first went.
+  // The second slice waits until the stack has been seen to say how far the first went.
   let letSecondGo = (): void => undefined;
   const secondMayGo = new Promise<void>((resolve) => {
     letSecondGo = resolve;
   });
-  await page.route(/\/api\/v1\/w\/[^/]+\/uploads\/[^/]+\/parts\/2$/, async (route) => {
-    await secondMayGo;
+  await page.route(/\/api\/v1\/w\/[^/]+\/uploads\/[^/]+$/, async (route) => {
+    if (
+      route.request().method() === 'PATCH' &&
+      route.request().headers()['upload-offset'] === String(sliceSize)
+    ) {
+      await secondMayGo;
+    }
     await route.continue();
   });
 
@@ -81,15 +87,15 @@ test('a file of two parts is attached on the server and downloads as the same by
     .getByTestId('transfers')
     .locator('[data-transfer="upload"][data-name="scan.bin"]');
   await expect(told).toContainText('Uploading scan.bin');
-  await expect(told).toContainText('5.0 MiB of 6.0 MiB');
+  await expect(told).toContainText('10.0 MiB of 11.0 MiB');
   letSecondGo();
   await expect(told).toHaveAttribute('data-finished', '');
   await expect(told).toContainText('scan.bin is uploaded.');
   const row = section.locator('[data-attachment]');
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('scan.bin');
-  await expect(row).toContainText('6.0 MiB');
-  expect([...new Set(parts)].sort()).toEqual(['1', '2']);
+  await expect(row).toContainText('11.0 MiB');
+  expect([...new Set(offsets)]).toEqual(['0', String(sliceSize)]);
 
   const [stored] = await attachmentsOnServer();
   expect(stored).toMatchObject({ title: 'scan.bin', fields: { size: bytes.length } });

@@ -2882,7 +2882,6 @@ CREATE TABLE uploads (
     name text NOT NULL,
     size bigint NOT NULL,
     content_type text NOT NULL,
-    part_size bigint NOT NULL,
     created_at timestamptz NOT NULL,
     expires_at timestamptz NOT NULL,
     closed_at timestamptz,
@@ -2904,22 +2903,6 @@ CREATE TRIGGER uploads_target_of_its_organization
 ALTER TABLE uploads ENABLE ROW LEVEL SECURITY;
 ALTER TABLE uploads FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON uploads USING (
-    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
-    OR (SELECT current_setting('fvoci.system', true)) = 'on');
-
-CREATE TABLE upload_parts (
-    upload_id uuid NOT NULL,
-    number bigint NOT NULL,
-    size bigint NOT NULL,
-    part_id text NOT NULL,
-    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
-    CONSTRAINT upload_parts_pkey PRIMARY KEY (upload_id, number),
-    CONSTRAINT upload_parts_upload_org_fkey
-        FOREIGN KEY (org_id, upload_id) REFERENCES uploads (org_id, id) ON DELETE CASCADE
-);
-ALTER TABLE upload_parts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE upload_parts FORCE ROW LEVEL SECURITY;
-CREATE POLICY org_wall ON upload_parts USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
@@ -3453,6 +3436,28 @@ ALTER TABLE file_versions
     ADD CONSTRAINT file_versions_blob_org_fkey
         FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id);
 CREATE INDEX file_versions_blob_id_idx ON file_versions (org_id, blob_id) WHERE blob_id IS NOT NULL;
+
+ALTER TABLE uploads
+    ADD COLUMN upload_offset bigint NOT NULL DEFAULT 0,
+    ADD COLUMN sha256_state bytea,
+    ADD COLUMN blob_id uuid,
+    ADD COLUMN reservation_id uuid,
+    ADD COLUMN part_etags jsonb NOT NULL DEFAULT '[]'::jsonb,
+    ADD COLUMN staged_tail_bytes bigint NOT NULL DEFAULT 0,
+    ADD COLUMN patching boolean NOT NULL DEFAULT false,
+    ADD COLUMN patching_since timestamptz,
+    ADD COLUMN patch_lease uuid,
+    ADD COLUMN tail_lease uuid,
+    ADD COLUMN tail_sha256 bytea,
+    ADD COLUMN completed_file_id text NOT NULL DEFAULT '',
+    ADD CONSTRAINT uploads_offset_check CHECK (upload_offset >= 0 AND upload_offset <= size),
+    ADD CONSTRAINT uploads_staged_tail_check CHECK (staged_tail_bytes >= 0 AND staged_tail_bytes < 10485760),
+    ADD CONSTRAINT uploads_tail_lease_check CHECK (staged_tail_bytes = 0 OR tail_lease IS NOT NULL),
+    ADD CONSTRAINT uploads_tail_sha256_check CHECK (tail_sha256 IS NULL OR octet_length(tail_sha256) = 32),
+    ADD CONSTRAINT uploads_reservation_org_fkey
+        FOREIGN KEY (org_id, reservation_id) REFERENCES storage_reservations (org_id, id)
+        ON DELETE SET NULL (reservation_id);
+CREATE INDEX uploads_reservation_id_idx ON uploads (org_id, reservation_id) WHERE reservation_id IS NOT NULL;
 
 -- Organization webhook payload presets (`fvoci` native JSON, Slack Block Kit, Discord
 -- Embeds) and verified email-domain claims for ENTERPRISE OIDC SSO discovery.

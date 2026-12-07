@@ -240,7 +240,7 @@ pub(super) async fn container_file_record(
 /// (`file_too_large`) before reading when declared, or mid-stream at the first byte over
 /// the ceiling. Storing over the organization's storage quota is refused with `507`
 /// (`storage_full`). Concurrent large uploads over the server or organization cap return
-/// `429` (`uploads_busy`) with `Retry-After`. For editors.
+/// `429` with `Retry-After`. For editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files",

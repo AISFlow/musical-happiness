@@ -467,7 +467,7 @@ pub use unit_review::{
     UnitNoteChange, UnitNoteKind, UnitReview, course_review_intervals,
     suggested_next_interval_days,
 };
-pub use upload::{MAX_UPLOAD_PARTS, Upload, UploadPart, UploadPurpose};
+pub use upload::{MAX_UPLOAD_PARTS, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
 pub use view_canvas::{
     CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CANVAS_VIEWPORT_FIELD,

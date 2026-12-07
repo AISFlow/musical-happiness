@@ -22,6 +22,27 @@ async fn reconcile(ts: &TestServer, unrecorded: Unrecorded, now: i64) -> Reconci
         .expect("the comparison runs")
 }
 
+async fn seed_pending_upload(ts: &TestServer, board_id: &str, path: &str) {
+    let now = now_millis();
+    let pending = Upload {
+        id: new_id(),
+        user_id: ts.client.me().await.id,
+        purpose: UploadPurpose::File,
+        container_id: board_id.to_owned(),
+        name: "uploading.txt".to_owned(),
+        size: 5,
+        created_at: now,
+        expires_at: now + 60_000,
+        path: path.to_owned(),
+        ..Upload::default()
+    };
+    ts.app
+        .store()
+        .create_tus_upload(&pending, None)
+        .await
+        .expect("upload session");
+}
+
 /// A recorded file, one kept with its board in the trash, one being written, one an
 /// upload session makes, an object nothing names, one not of the server's making and a
 /// record whose object is gone: the comparison reports the last three, changes nothing
@@ -44,24 +65,7 @@ async fn the_comparison_reports_and_dooms_only_when_asked(ts: &TestServer) {
         .expect("marked");
     let stray = key_of(ts, &board_id, "stray").await;
     let uploading = key_of(ts, &board_id, "uploading").await;
-    ts.app
-        .store()
-        .create_upload(&Upload {
-            id: new_id(),
-            user_id: ts.client.me().await.id,
-            purpose: UploadPurpose::File,
-            container_id: board_id.clone(),
-            name: "uploading.txt".to_owned(),
-            size: 5,
-            part_size: 5,
-            created_at: now_millis(),
-            expires_at: now_millis() + 60_000,
-            path: uploading.clone(),
-            ..Upload::default()
-        })
-        .await
-        .expect("a session makes its file there");
-    // Not of the server's making, as another application's in the same bucket.
+    seed_pending_upload(ts, &board_id, &uploading).await;
     let foreign = "another-application/old.txt".to_owned();
     for path in [&writing, &stray, &uploading, &foreign] {
         ts.app
@@ -96,11 +100,10 @@ async fn the_comparison_reports_and_dooms_only_when_asked(ts: &TestServer) {
     );
     assert_eq!(all_listed(ts).await.len(), 1, "the report changes nothing");
     assert!(exists(ts, &stray).await, "nor removes anything");
-
     assert_eq!(
         reconcile(ts, Unrecorded::Doom, now_millis()).await.doomed,
         0,
-        "an object written just now is not doomed"
+        "fresh object kept"
     );
     assert_eq!(
         reconcile(ts, Unrecorded::Doom, later).await,
@@ -108,7 +111,7 @@ async fn the_comparison_reports_and_dooms_only_when_asked(ts: &TestServer) {
             doomed: 1,
             ..expected
         },
-        "one old enough is"
+        "old enough doomed"
     );
     assert_eq!(
         reconcile(ts, Unrecorded::Doom, later).await.doomed,
@@ -120,9 +123,9 @@ async fn the_comparison_reports_and_dooms_only_when_asked(ts: &TestServer) {
         RemovedObjects {
             removed: 1,
             failed: 0,
-            kept: 0,
+            kept: 0
         },
-        "the housekeeping removes it"
+        "removed"
     );
     assert!(!exists(ts, &stray).await, "it is gone");
     for path in [&recorded, &trashed, &writing, &uploading, &foreign] {

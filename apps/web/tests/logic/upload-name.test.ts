@@ -64,7 +64,7 @@ describe('the name of an upload', () => {
     expect(opening.length, 'an upload in parts is opened somewhere').toBeGreaterThan(0);
     for (const file of opening) {
       expect(all.get(file), `${file} names its uploads through uploadName`).toContain(
-        'name: uploadName(file)',
+        'filename: uploadName(file)',
       );
       expect(all.get(file), `${file} sends no name of its own`).not.toMatch(/file\.name\b/);
     }

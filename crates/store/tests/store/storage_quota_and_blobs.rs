@@ -84,7 +84,7 @@ async fn commit_test_file_blob(
             cap,
             Some(fvoci_store::CommitBlobFile {
                 file: &file,
-                delete_upload_id: None,
+                complete_upload: None,
             }),
         )
         .await
@@ -207,7 +207,7 @@ async fn concurrent_identical_blob_commits_and_ref_count_zero_deletion() {
             b.wait().await;
             let attach = fvoci_store::CommitBlobFile {
                 file: &file,
-                delete_upload_id: None,
+                complete_upload: None,
             };
             s.commit_uploaded_blob(&blob_id, digest, size, &res.id, cap, Some(attach))
                 .await
@@ -399,7 +399,7 @@ async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
             cap,
             Some(fvoci_store::CommitBlobFile {
                 file: &missing_file,
-                delete_upload_id: None,
+                complete_upload: None,
             }),
         )
         .await
@@ -534,7 +534,7 @@ async fn concurrent_file_versions_sharing_blob_do_not_deadlock() {
             cap,
             Some(fvoci_store::CommitBlobFile {
                 file: &base_file,
-                delete_upload_id: None,
+                complete_upload: None,
             }),
         )
         .await

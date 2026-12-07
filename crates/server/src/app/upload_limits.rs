@@ -66,6 +66,14 @@ impl UploadConcurrency {
             .remove(upload_id);
     }
 
+    /// Returns whether `upload_id` belongs to a live in-process `StreamingBlobSink`.
+    pub(crate) fn is_sink_multipart_active(&self, upload_id: &str) -> bool {
+        self.active_sink_multiparts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(upload_id)
+    }
+
     /// Tries to acquire both a server-wide and a per-organization large-upload slot without
     /// blocking. Returns `429 Too Many Requests` with `Retry-After` if either cap is full.
     pub(crate) fn try_acquire_large(
@@ -156,6 +164,21 @@ impl Drop for OrgPermit {
     }
 }
 
+/// Serializes mid-stream `Sha256` state to bytes for persistence on locked TUS rows.
+pub(crate) fn serialize_sha256(hasher: &sha2::Sha256) -> Vec<u8> {
+    use sha2::digest::common::hazmat::SerializableState;
+    SerializableState::serialize(hasher).as_slice().to_vec()
+}
+
+/// Restores a mid-stream `Sha256` hasher previously produced by [`serialize_sha256`].
+pub(crate) fn deserialize_sha256(bytes: &[u8]) -> Result<sha2::Sha256, AppError> {
+    use sha2::digest::common::hazmat::{SerializableState, SerializedState};
+    let arr = SerializedState::<sha2::Sha256>::try_from(bytes)
+        .map_err(|_| AppError::internal("corrupt persisted sha256 state length"))?;
+    SerializableState::deserialize(&arr)
+        .map_err(|_| AppError::internal("corrupt persisted sha256 state"))
+}
+
 /// Removes a local scratch/tail file, logging any unexpected error without panicking.
 pub(crate) async fn remove_local_file(path: &std::path::Path) {
     if let Err(error) = tokio::fs::remove_file(path).await
@@ -163,6 +186,64 @@ pub(crate) async fn remove_local_file(path: &std::path::Path) {
     {
         tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
     }
+}
+
+/// Removes every file in `dir` whose filename begins with `prefix`.
+pub(crate) async fn remove_files_with_prefix(dir: &std::path::Path, prefix: &str) {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) => {
+            tracing::warn!(%error, dir = %dir.display(), "failed to scan TUS staging directory");
+            return;
+        }
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        if entry.file_name().to_string_lossy().starts_with(prefix) {
+            remove_local_file(&entry.path()).await;
+        }
+    }
+}
+
+/// Opens a local staging file at `offset`, failing closed if `offset > 0` and the staged
+/// prefix file is missing or shorter than `offset` (never silently zero-filling gaps).
+pub(crate) async fn open_seekable_file(
+    path: &std::path::Path,
+    offset: u64,
+) -> Result<tokio::fs::File, AppError> {
+    if let Some(parent) = path.parent() {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .map_err(|e| AppError::internal(format_args!("tus staging dir: {e}")))?;
+    }
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).truncate(false);
+    if offset == 0 {
+        opts.create(true);
+    }
+    let mut file = opts
+        .open(path)
+        .await
+        .map_err(|e| AppError::internal(format_args!("tus staging open: {e}")))?;
+    if offset > 0 {
+        let len = file
+            .metadata()
+            .await
+            .map_err(|e| AppError::internal(format_args!("tus staging stat: {e}")))?
+            .len();
+        if len < offset {
+            return Err(AppError::internal(format_args!(
+                "tus staged prefix truncated ({len} < {offset})"
+            )));
+        }
+    }
+    file.set_len(offset)
+        .await
+        .map_err(|e| AppError::internal(format_args!("tus staging trunc: {e}")))?;
+    tokio::io::AsyncSeekExt::seek(&mut file, std::io::SeekFrom::Start(offset))
+        .await
+        .map_err(|e| AppError::internal(format_args!("tus staging seek: {e}")))?;
+    Ok(file)
 }
 
 impl super::App {

@@ -122,7 +122,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 22] = [
+    const ALLOWED: [&str; 23] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -130,6 +130,7 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/notification_triage.rs",
         "store/src/storage_quota.rs",
         "store/src/time_entries.rs",
+        "store/src/uploads.rs",
         "store/src/account_deletion.rs",
         "store/src/account_erasure.rs",
         "store/src/directory.rs",

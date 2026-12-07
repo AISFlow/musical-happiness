@@ -12,7 +12,7 @@ use fvoci_store::{Access, Call, Observer};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use common::{HIDDEN_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS, UNKNOWN_ID};
+use common::{Client, HIDDEN_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS, UNKNOWN_ID};
 
 /// Removing a property must not turn its previously redacted view data public.
 #[tokio::test]
@@ -77,20 +77,31 @@ async fn shared_views_hide_people_after_their_property_is_deleted() {
 /// An upload named in the body belongs to its workspace just as a path target does.
 #[tokio::test]
 async fn archive_import_hides_an_upload_of_a_sibling_workspace() {
+    use base64::Engine as _;
     let ts = Setup::native().start().await.init_basic().await;
-    let opened: Value = ts
-        .client
-        .post(
-            &format!("{TEST_WS}/archive/uploads"),
-            &json!({"name": "plan.fvoci", "size": 0}),
-        )
-        .await
-        .created_json();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let meta = format!(
+        "purpose {},filename {}",
+        b64.encode("import"),
+        b64.encode("plan.fvoci")
+    );
+    let opened = Client::send(
+        ts.client
+            .request(reqwest::Method::POST, &format!("{TEST_WS}/uploads"))
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", "0")
+            .header("Upload-Metadata", meta),
+    )
+    .await;
+    opened.check_created();
+    let upload_id = opened
+        .headers
+        .get("fvoci-upload-id")
+        .and_then(|v| v.to_str().ok())
+        .expect("upload id")
+        .to_owned();
     let path = format!("{ROOT_WS}/archive/import");
-    let sibling = ts
-        .client
-        .post(&path, &json!({"uploadId": opened["uploadId"]}))
-        .await;
+    let sibling = ts.client.post(&path, &json!({"uploadId": upload_id})).await;
     let absent = ts
         .client
         .post(&path, &json!({"uploadId": "no-such-upload"}))

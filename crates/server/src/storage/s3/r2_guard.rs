@@ -13,6 +13,19 @@ use bytes::Bytes;
 
 use crate::storage::StorageError;
 
+/// Formats a duration in milliseconds for `object_store` client config keys.
+pub(super) fn millis(duration: std::time::Duration) -> String {
+    format!("{}ms", duration.as_millis())
+}
+
+/// Maps `object_store::Error` into [`StorageError`], keeping missing keys as `NotFound`.
+pub(super) fn convert(error: object_store::Error, path: &str) -> StorageError {
+    match error {
+        object_store::Error::NotFound { .. } => StorageError::NotFound(path.to_owned()),
+        other => StorageError::ObjectStore(other),
+    }
+}
+
 /// Sums byte lengths across chunk buffers without overflowing.
 pub(super) fn sum_chunk_bytes(chunks: &[Bytes]) -> u64 {
     chunks
@@ -152,11 +165,77 @@ impl PartLengthTracker {
     }
 }
 
+/// Tracks storage paths currently being written by [`super::S3Files::write`] (`BufWriter`)
+/// so the orphan-multipart sweep never aborts a healthy in-flight write.
+#[derive(Debug, Default, Clone)]
+pub(super) struct ActiveWritePaths {
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+}
+
+impl ActiveWritePaths {
+    pub(super) fn register(&self, path: String) -> ActiveWriteGuard {
+        let mut map = self
+            .counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *map.entry(path.clone()).or_insert(0) += 1;
+        ActiveWriteGuard {
+            counts: Arc::clone(&self.counts),
+            path,
+        }
+    }
+
+    pub(super) fn is_active(&self, path: &str) -> bool {
+        self.counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(path)
+    }
+}
+
+/// RAII guard unregistering an active `S3Files::write` path once completed or aborted.
+pub(super) struct ActiveWriteGuard {
+    counts: Arc<Mutex<HashMap<String, usize>>>,
+    path: String,
+}
+
+impl Drop for ActiveWriteGuard {
+    fn drop(&mut self) {
+        let mut map = self
+            .counts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(count) = map.get_mut(&self.path) {
+            if *count <= 1 {
+                map.remove(&self.path);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
 /// Aborts an incomplete `object_store::buffered::BufWriter` multipart upload in the
 /// background if the write future is cancelled or timed out mid-stream.
 pub(super) struct UnfinishedMultipartWrite {
     pub(super) writer: Option<object_store::buffered::BufWriter>,
     pub(super) path: String,
+    active: Option<ActiveWriteGuard>,
+}
+
+impl UnfinishedMultipartWrite {
+    pub(super) fn new(
+        writer: object_store::buffered::BufWriter,
+        path: String,
+        active_writes: &ActiveWritePaths,
+    ) -> Self {
+        let active = active_writes.register(path.clone());
+        Self {
+            writer: Some(writer),
+            path,
+            active: Some(active),
+        }
+    }
 }
 
 impl Drop for UnfinishedMultipartWrite {
@@ -165,8 +244,10 @@ impl Drop for UnfinishedMultipartWrite {
             return;
         };
         let path = std::mem::take(&mut self.path);
+        let active = self.active.take();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                let _active = active;
                 if let Err(abort) = writer.abort().await {
                     tracing::warn!(error = %abort, path, "cannot abort cancelled multipart upload");
                 }

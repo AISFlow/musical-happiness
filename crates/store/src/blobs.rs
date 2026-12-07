@@ -18,15 +18,29 @@ use crate::files;
 use crate::loose_objects::{self, LooseState};
 use crate::storage_quota;
 pub use crate::storage_quota::SettleReservation;
+use crate::uploads;
 
-/// Optional `files` row (and completed upload session) committed atomically inside the
+/// Fencing witness for completing a TUS file upload inside the blob commit transaction.
+#[derive(Debug, Clone, Copy)]
+pub struct CompleteTusUpload<'a> {
+    /// TUS upload session identifier (`uploads.id`).
+    pub upload_id: &'a str,
+    /// Active `PATCH` fencing token (`uploads.patch_lease`).
+    pub patch_lease: &'a str,
+    /// Committed `uploads.upload_offset` expected before this final `PATCH`.
+    pub expected_offset: i64,
+    /// Completion timestamp recorded in `uploads.closed_at`.
+    pub completed_at: i64,
+}
+
+/// Optional `files` row (and completed TUS upload) committed atomically inside the
 /// same transaction as blob deduplication/insertion and storage-reservation settlement.
 #[derive(Debug, Clone, Copy)]
 pub struct CommitBlobFile<'a> {
     /// File metadata to record (`path`, `size`, and `blob_id` are set from the committed blob).
     pub file: &'a FileRecord,
-    /// Optional completed upload session identifier to delete in the same transaction.
-    pub delete_upload_id: Option<&'a str>,
+    /// Optional TUS upload session to fence and mark completed in the same transaction.
+    pub complete_upload: Option<CompleteTusUpload<'a>>,
 }
 
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
@@ -339,7 +353,7 @@ pub(crate) async fn attach_staged_files_in_tx(
     }
 }
 
-/// Inserts the attached `files` row (bound to `blob`) and deletes any completed upload row
+/// Inserts the attached `files` row (bound to `blob`) and marks any completed TUS upload
 /// inside the caller's settle transaction.
 async fn commit_attached_file_in_tx(
     scope: &mut Scope<'_>,
@@ -348,7 +362,7 @@ async fn commit_attached_file_in_tx(
 ) -> Result<(), StoreError> {
     let Some(CommitBlobFile {
         file,
-        delete_upload_id,
+        complete_upload,
     }) = attach
     else {
         return Ok(());
@@ -359,10 +373,8 @@ async fn commit_attached_file_in_tx(
     record.blob_id = Some(blob.blob_id.clone());
     files::check_new_path(&record.path)?;
     files::save_file_record(scope, &record).await?;
-    if let Some(upload_id) = delete_upload_id {
-        let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
-        del.bind(Id(upload_id));
-        scope.execute(del).await?;
+    if let Some(complete) = complete_upload {
+        uploads::mark_tus_upload_completed_in_tx(scope, complete, &record.stored_name).await?;
     }
     Ok(())
 }
@@ -370,7 +382,7 @@ async fn commit_attached_file_in_tx(
 impl Store {
     /// Checks for an existing blob matching `sha256` in the handle's organization,
     /// increments its `ref_count` under `FOR UPDATE`, records any attached `files` row
-    /// (and deletes its completed upload session), and settles `reservation_id` into
+    /// (and marks its completed upload session), and settles `reservation_id` into
     /// `used_bytes` in one atomic transaction (short-stream zero-`PutObject` dedup hit).
     ///
     /// Returns `Ok(None)` on a miss without touching the reservation or writing any file row.
@@ -378,7 +390,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::NoOrganization`], [`StoreError::StorageFull`],
-    /// [`StoreError::NotFound`], or [`StoreError::Database`].
+    /// [`StoreError::UploadOffsetConflict`], [`StoreError::NotFound`], or [`StoreError::Database`].
     pub async fn commit_short_blob_hit(
         &self,
         sha256: Sha256Digest,
@@ -388,6 +400,9 @@ impl Store {
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
+            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
+                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
+            }
             let Some(blob) = find_and_inc_in_tx(scope, sha256).await? else {
                 return Ok(None);
             };
@@ -400,13 +415,13 @@ impl Store {
 
     /// Atomically deduplicates or inserts `new_blob_id` (already written at
     /// `blobs/{new_blob_id}`), clears any `writing` loose-object mark, records any
-    /// attached `files` row (and deletes its completed upload session), and settles
+    /// attached `files` row (and marks its completed upload session), and settles
     /// `reservation_id` into `org_storage.used_bytes` in one transaction.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::NoOrganization`], [`StoreError::StorageFull`],
-    /// [`StoreError::NotFound`], or [`StoreError::Database`].
+    /// [`StoreError::UploadOffsetConflict`], [`StoreError::NotFound`], or [`StoreError::Database`].
     pub async fn commit_uploaded_blob(
         &self,
         new_blob_id: &str,
@@ -417,6 +432,9 @@ impl Store {
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobCommitOutcome, StoreError> {
         self.transaction(async |scope| {
+            if let Some(complete) = attach.and_then(|a| a.complete_upload) {
+                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
+            }
             let path = BlobKey::for_id(new_blob_id);
             let mut clear_mark = scope.sql("DELETE FROM loose_objects WHERE path = ");
             clear_mark
