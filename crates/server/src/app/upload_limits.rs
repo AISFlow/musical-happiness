@@ -164,3 +164,11 @@ pub(crate) async fn remove_local_file(path: &std::path::Path) {
         tracing::warn!(%error, path = %path.display(), "failed to remove upload temp file");
     }
 }
+
+impl super::App {
+    /// Acquires a large-upload concurrency slot (server + organization), or returns `429`.
+    pub(crate) fn try_acquire_large_upload_slot(&self) -> Result<LargeUploadSlot, AppError> {
+        self.upload_concurrency()
+            .try_acquire_large(self.store().tenant().org_id().as_deref())
+    }
+}
