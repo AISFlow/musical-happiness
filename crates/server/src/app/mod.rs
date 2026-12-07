@@ -8,6 +8,7 @@ mod accept_language;
 mod access;
 mod account_deletion;
 mod account_erasure;
+mod accounting_data;
 mod ai;
 mod api_tokens;
 mod assembly;
@@ -80,6 +81,7 @@ mod onboarding;
 mod operator_compliance;
 mod operator_mail;
 mod operator_plans;
+mod operator_secret_modules;
 mod org_admin;
 mod organizations;
 mod overview;
@@ -339,6 +341,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the operator's accounting data service, if one is configured.
+    accounting: Option<accounting_data::AccountingBridge>,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.

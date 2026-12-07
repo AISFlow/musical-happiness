@@ -116,6 +116,7 @@ mod schema;
 mod search_docs;
 mod search_outbox;
 mod search_text;
+mod secret_modules;
 mod server_lock;
 mod sessions;
 mod signups;
@@ -260,6 +261,7 @@ pub use schema::SchemaCheck;
 pub use search_docs::{SearchAttachmentRange, SearchDocument};
 pub use search_outbox::{SearchChange, SearchIndexMark, SearchOutboxCounts, SearchTarget};
 pub use search_text::{NumberSearch, TextFound, TextSearch};
+pub use secret_modules::SecretModulesSwitch;
 pub use server_lock::{ServerFence, ServerLock};
 pub use sessions::{ConfirmedPassword, EndedSessionScope, PasswordSet, ProviderPut, SessionsEnded};
 pub use signups::{

@@ -5,6 +5,7 @@
 
 mod access;
 mod account_deletion;
+mod accounting_data;
 mod admin;
 mod ai;
 mod api_tokens;
@@ -63,6 +64,7 @@ mod oidc_held;
 mod onboarding;
 mod operator;
 mod operator_mail;
+mod operator_secret_modules;
 mod org;
 mod org_admin;
 mod org_ai;
@@ -173,6 +175,8 @@ fn routes() -> Routes {
         .merge(account_deletion::routes())
         .merge(operator::routes())
         .merge(operator_mail::routes())
+        .merge(operator_secret_modules::routes())
+        .merge(accounting_data::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
         .merge(calendar_feed::routes())

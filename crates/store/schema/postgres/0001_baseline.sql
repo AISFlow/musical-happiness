@@ -198,6 +198,22 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION organizations_keep_their_kind() FROM PUBLIC;
 
+-- A secret module of an organization (`secret_accounting_enabled`) is the server
+-- operator's to turn on or off, in a system transaction: neither an organization's
+-- administrators, whose writes run behind its wall, nor anything else may.
+CREATE FUNCTION organizations_secret_modules_of_operators() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF (SELECT current_setting('fvoci.system', true)) = 'on' THEN
+        RETURN new;
+    END IF;
+    RAISE EXCEPTION 'only the operator turns a secret module of an organization on or off'
+        USING ERRCODE = 'insufficient_privilege';
+END $$;
+REVOKE ALL ON FUNCTION organizations_secret_modules_of_operators() FROM PUBLIC;
+
 CREATE FUNCTION spaces_have_no_invitations() RETURNS trigger
     LANGUAGE plpgsql
     SET search_path FROM CURRENT
@@ -469,11 +485,14 @@ CREATE TABLE organizations (
     allow_copy_out boolean NOT NULL DEFAULT true,
     allow_api_tokens boolean NOT NULL DEFAULT false,
     hide_form_badge boolean NOT NULL DEFAULT false,
+    secret_accounting_enabled boolean NOT NULL DEFAULT false,
     CONSTRAINT organizations_pkey PRIMARY KEY (id),
     CONSTRAINT organizations_kind_check CHECK (kind IN ('shared', 'personal')),
     CONSTRAINT organizations_owner_of_personal
         CHECK ((kind = 'personal') = (owner_id IS NOT NULL)),
     CONSTRAINT organizations_system_is_no_ones CHECK ((NOT is_system) OR kind = 'shared'),
+    CONSTRAINT organizations_secret_modules_of_shared
+        CHECK ((NOT secret_accounting_enabled) OR (kind = 'shared' AND NOT is_system)),
     CONSTRAINT organizations_created_by_fkey
         FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL,
     CONSTRAINT organizations_owner_id_fkey FOREIGN KEY (owner_id) REFERENCES users (id)
@@ -491,6 +510,15 @@ CREATE TRIGGER organizations_keep_their_kind BEFORE UPDATE OF kind, owner_id ON 
     FOR EACH ROW
     WHEN (new.kind IS DISTINCT FROM old.kind OR new.owner_id IS DISTINCT FROM old.owner_id)
     EXECUTE FUNCTION organizations_keep_their_kind();
+CREATE TRIGGER organizations_secret_modules_made_by_operators BEFORE INSERT ON organizations
+    FOR EACH ROW
+    WHEN (new.secret_accounting_enabled)
+    EXECUTE FUNCTION organizations_secret_modules_of_operators();
+CREATE TRIGGER organizations_secret_modules_set_by_operators
+    BEFORE UPDATE OF secret_accounting_enabled ON organizations
+    FOR EACH ROW
+    WHEN (new.secret_accounting_enabled IS DISTINCT FROM old.secret_accounting_enabled)
+    EXECUTE FUNCTION organizations_secret_modules_of_operators();
 ALTER TABLE organizations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE organizations FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON organizations USING (

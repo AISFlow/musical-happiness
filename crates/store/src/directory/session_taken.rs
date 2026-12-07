@@ -182,6 +182,7 @@ pub(crate) struct Membership {
     role: WorkspaceRole,
     pub(crate) takes: SessionTaken,
     trash_retention_days: Option<u32>,
+    secret_accounting_enabled: bool,
 }
 
 impl Membership {
@@ -199,6 +200,7 @@ impl Membership {
             sso_required: closed && self.kind == OrgKind::Shared,
             password_required: closed && self.kind == OrgKind::Personal,
             trash_retention_days: self.trash_retention_days,
+            secret_accounting_enabled: self.secret_accounting_enabled,
         }
     }
 }
@@ -218,7 +220,7 @@ pub(crate) async fn memberships_of(
     ]);
     push_org_retention_days(&mut sql, "o");
     sql.push(
-        ")::bigint FROM workspace_members AS wm \
+        ")::bigint, o.secret_accounting_enabled FROM workspace_members AS wm \
          JOIN users AS u ON u.id = wm.user_id \
          JOIN workspaces AS t ON t.id = wm.workspace_id \
          JOIN organizations AS o ON o.id = t.org_id",
@@ -255,6 +257,7 @@ pub(crate) async fn memberships_of(
                 role: role(row, 3)?,
                 takes: taken(kind, row.id(4)?, &row.text(6)?),
                 trash_retention_days,
+                secret_accounting_enabled: row.bool(8)?,
             })
         })
         .collect()

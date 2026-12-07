@@ -133,7 +133,8 @@ pub(super) async fn organizations_of_user(
     user_id: &str,
 ) -> Result<Vec<UserOrganization>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT o.id, o.name, om.role FROM organization_members AS om \
+        "SELECT o.id, o.name, om.role, o.secret_accounting_enabled \
+         FROM organization_members AS om \
          JOIN organizations AS o ON o.id = om.org_id WHERE om.user_id = ",
     );
     sql.bind(Id(user_id))
@@ -149,6 +150,7 @@ pub(super) async fn organizations_of_user(
                 id: row.id(0)?,
                 name: row.text(1)?,
                 role: role(row, 2)?,
+                secret_accounting_enabled: row.bool(3)?,
             })
         })
         .collect()

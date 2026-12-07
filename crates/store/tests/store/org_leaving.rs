@@ -1234,6 +1234,7 @@ async fn organizations_of_user_lists_shared_orgs_including_zero_workspace_orgs()
             id: test.org_id.clone(),
             name: "First Org".to_owned(),
             role: OrgRole::Admin,
+            secret_accounting_enabled: false,
         }],
         "personal space excluded"
     );
@@ -1243,6 +1244,7 @@ async fn organizations_of_user_lists_shared_orgs_including_zero_workspace_orgs()
             id: test.org_id.clone(),
             name: "First Org".to_owned(),
             role: OrgRole::Member,
+            secret_accounting_enabled: false,
         }],
         "org with zero workspaces still included"
     );
@@ -1293,11 +1295,13 @@ async fn organizations_of_user_lists_shared_orgs_including_zero_workspace_orgs()
                 id: test.org_id.clone(),
                 name: "First Org".to_owned(),
                 role: OrgRole::Admin,
+                secret_accounting_enabled: false,
             },
             UserOrganization {
                 id: second_org,
                 name: "Second Org".to_owned(),
                 role: OrgRole::Member,
+                secret_accounting_enabled: false,
             },
         ],
         "oldest first, deleted org excluded"

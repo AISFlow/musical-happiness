@@ -1,0 +1,338 @@
+//! The client of the accounting data service the server's operator runs beside the
+//! server (`FVOCI_ACCOUNTING_DATA_URL`): a generic, read-only HTTP bridge that knows no
+//! dataset of it.
+//!
+//! The service's protocol, version 1, as this client speaks it: every request carries
+//! `Authorization: Bearer <FVOCI_ACCOUNTING_DATA_TOKEN>` and nothing of who asks; every
+//! answer but an export's is one JSON object.
+//!
+//! - `GET /v1/health`, `GET /v1/releases/current`, `GET /v1/dictionary`;
+//! - `POST /v1/extract/preview` with `spec` or `specToml`, `limit` and `allowLicensed`;
+//! - `POST /v1/lineage/resolve` with `table` and `obsId`, or `rawId`, `locator` and
+//!   `resolver`, and `allowLicensed`;
+//! - `POST /v1/extract/export` with `spec` or `specToml`, `format` and `allowLicensed`,
+//!   answered by the file's bytes and the headers `x-accounting-release-id`,
+//!   `x-accounting-license-class`, `x-accounting-spec-sha256` (64 hex digits) and
+//!   `x-accounting-rows`.
+//!
+//! A refusal is `{"error": "<code>", "detail": "<text>"}`: of it the code alone, one of
+//! the service's own words, is told to the asker.
+//!
+//! No redirect is followed, no proxy of the environment is used, and every call has a
+//! deadline that covers its whole answer. What the service answered is never shown to
+//! the asker but as the JSON object it is: no address, status text or body of an error.
+
+use std::time::Duration;
+
+use bytes::{Bytes, BytesMut};
+use fvoci_model::{JsonMap, is_accounting_token};
+use serde::Serialize;
+
+use crate::config::accounting_data::{AccountingDataService, AccountingDataToken};
+
+/// The deadline of a health, release, dictionary or lineage call.
+pub(crate) const SHORT_DEADLINE: Duration = Duration::from_secs(5);
+/// The deadline of a preview.
+pub(crate) const PREVIEW_DEADLINE: Duration = Duration::from_secs(15);
+/// The deadline of an export, its bytes included.
+pub(crate) const EXPORT_DEADLINE: Duration = Duration::from_secs(30);
+/// The deadline of a connection.
+const CONNECT_DEADLINE: Duration = Duration::from_secs(3);
+
+/// The most bytes of a health or release answer.
+pub(crate) const SMALL_ANSWER_BYTES: usize = 64 * 1024;
+/// The most bytes of a dictionary or preview answer.
+pub(crate) const LARGE_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+/// The most bytes of a lineage answer.
+pub(crate) const LINEAGE_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+
+/// The most bytes of a refusal's body that are read for its code.
+const REFUSAL_BYTES: usize = 4 * 1024;
+
+/// Why a call to the service failed; for the log, and for the asker the code of a
+/// refusal alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BridgeFailure {
+    /// No connection, or the deadline passed.
+    Unreachable,
+    /// The service refused the request as it was asked (a status of 400, 403, 404 or
+    /// 422), with the code of its refusal if it gave one that is a word of the service.
+    Refused(u16, Option<String>),
+    /// The service said the extraction is over the export's bound (413).
+    ExportTooLarge,
+    /// The service answered with another status that is no success.
+    Status(u16),
+    /// The answer was over its bound.
+    TooLarge,
+    /// The answer was not what the protocol says.
+    Malformed,
+}
+
+impl BridgeFailure {
+    /// The failure's name in the log.
+    pub(crate) const fn kind(&self) -> &'static str {
+        match self {
+            Self::Unreachable => "unreachable",
+            Self::Refused(..) => "refused",
+            Self::ExportTooLarge => "export_too_large",
+            Self::Status(_) => "status",
+            Self::TooLarge => "too_large",
+            Self::Malformed => "malformed",
+        }
+    }
+}
+
+/// One JSON object the service answered, as its bytes: checked to be one, and passed on
+/// unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BridgeDocument(Bytes);
+
+impl BridgeDocument {
+    /// `bytes` if they are one JSON object.
+    fn checked(bytes: Bytes) -> Result<Self, BridgeFailure> {
+        serde_json::from_slice::<JsonMap>(&bytes).map_err(|_| BridgeFailure::Malformed)?;
+        Ok(Self(bytes))
+    }
+
+    /// The object's bytes.
+    pub(crate) fn into_bytes(self) -> Bytes {
+        self.0
+    }
+}
+
+/// An export as the service began to answer it: what it says of the file, and the
+/// answer whose body is the file.
+#[derive(Debug)]
+pub(crate) struct BridgeExport {
+    /// The answer, its body still to be read ([`reqwest::Response::chunk`]).
+    pub(crate) response: reqwest::Response,
+    /// The length the answer declared, if it did.
+    pub(crate) declared_len: Option<u64>,
+    /// The release extracted from.
+    pub(crate) release_id: String,
+    /// The licence class of the data.
+    pub(crate) license_class: String,
+    /// The SHA-256 of the canonical specification, in lower-case hex.
+    pub(crate) spec_sha256: String,
+    /// The rows extracted, if the service said.
+    pub(crate) rows: Option<u64>,
+}
+
+/// The client of the operator's accounting data service.
+#[derive(Debug)]
+pub(crate) struct AccountingBridge {
+    client: reqwest::Client,
+    origin: String,
+    token: AccountingDataToken,
+}
+
+impl AccountingBridge {
+    /// A client of `service` that follows no redirect and uses no proxy of the
+    /// environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the TLS stack cannot be set up.
+    pub(crate) fn new(service: AccountingDataService) -> anyhow::Result<Self> {
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .connect_timeout(CONNECT_DEADLINE)
+            .build()?;
+        Ok(Self {
+            client,
+            origin: service.origin,
+            token: service.token,
+        })
+    }
+
+    /// `GET path`, answered by one JSON object of at most `bound` bytes.
+    pub(crate) async fn read(
+        &self,
+        path: &str,
+        deadline: Duration,
+        bound: usize,
+    ) -> Result<BridgeDocument, BridgeFailure> {
+        let request = self.client.get(self.address(path));
+        self.document(request, deadline, bound).await
+    }
+
+    /// `POST path` with `body` as JSON, answered by one JSON object of at most `bound`
+    /// bytes.
+    pub(crate) async fn ask<B: Serialize + Sync>(
+        &self,
+        path: &str,
+        body: &B,
+        deadline: Duration,
+        bound: usize,
+    ) -> Result<BridgeDocument, BridgeFailure> {
+        let request = self.client.post(self.address(path)).json(body);
+        self.document(request, deadline, bound).await
+    }
+
+    /// `POST /v1/extract/export` with `body` as JSON: the answer once its status and
+    /// headers are in, its body still to be read within [`EXPORT_DEADLINE`].
+    pub(crate) async fn export<B: Serialize + Sync>(
+        &self,
+        body: &B,
+    ) -> Result<BridgeExport, BridgeFailure> {
+        let request = self
+            .client
+            .post(self.address("/v1/extract/export"))
+            .json(body);
+        let response = self.send(request, EXPORT_DEADLINE).await?;
+        let header = |name: &str| -> Result<String, BridgeFailure> {
+            response
+                .headers()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+                .filter(|value| is_accounting_token(value))
+                .map(str::to_owned)
+                .ok_or(BridgeFailure::Malformed)
+        };
+        let release_id = header("x-accounting-release-id")?;
+        let license_class = header("x-accounting-license-class")?;
+        let spec_sha256 = header("x-accounting-spec-sha256")?;
+        let is_sha256 = spec_sha256.len() == 64
+            && spec_sha256
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !is_sha256 {
+            return Err(BridgeFailure::Malformed);
+        }
+        let rows = match response.headers().get("x-accounting-rows") {
+            None => None,
+            Some(value) => Some(
+                value
+                    .to_str()
+                    .ok()
+                    .and_then(|text| text.parse::<u64>().ok())
+                    .ok_or(BridgeFailure::Malformed)?,
+            ),
+        };
+        Ok(BridgeExport {
+            declared_len: response.content_length(),
+            response,
+            release_id,
+            license_class,
+            spec_sha256,
+            rows,
+        })
+    }
+
+    fn address(&self, path: &str) -> String {
+        format!("{}{path}", self.origin)
+    }
+
+    /// Sends `request` with the token and `deadline`, and checks the status.
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+        deadline: Duration,
+    ) -> Result<reqwest::Response, BridgeFailure> {
+        let response = request
+            .bearer_auth(self.token.expose())
+            .header("accept", "application/json")
+            .timeout(deadline)
+            .send()
+            .await
+            .map_err(|_| BridgeFailure::Unreachable)?;
+        let status = response.status().as_u16();
+        match status {
+            200..=299 => Ok(response),
+            400 | 403 | 404 | 422 => {
+                Err(BridgeFailure::Refused(status, refusal_code(response).await))
+            }
+            413 => Err(BridgeFailure::ExportTooLarge),
+            _ => Err(BridgeFailure::Status(status)),
+        }
+    }
+
+    async fn document(
+        &self,
+        request: reqwest::RequestBuilder,
+        deadline: Duration,
+        bound: usize,
+    ) -> Result<BridgeDocument, BridgeFailure> {
+        let mut response = self.send(request, deadline).await?;
+        let declared = response.content_length().map(usize::try_from);
+        if declared.is_some_and(|len| len.map_or(true, |len| len > bound)) {
+            return Err(BridgeFailure::TooLarge);
+        }
+        let mut read = BytesMut::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| BridgeFailure::Unreachable)?
+        {
+            if read.len().saturating_add(chunk.len()) > bound {
+                return Err(BridgeFailure::TooLarge);
+            }
+            read.extend_from_slice(&chunk);
+        }
+        BridgeDocument::checked(read.freeze())
+    }
+}
+
+/// The code of a refusal (`{"error": "<code>"}`), if its body says one that is a word of
+/// the service: 1-64 lower-case ASCII letters, digits and `_`. Nothing else of the body
+/// is kept.
+async fn refusal_code(mut response: reqwest::Response) -> Option<String> {
+    let mut read = BytesMut::new();
+    while let Ok(Some(chunk)) = response.chunk().await {
+        if read.len().saturating_add(chunk.len()) > REFUSAL_BYTES {
+            return None;
+        }
+        read.extend_from_slice(&chunk);
+    }
+    code_of(&read)
+}
+
+fn code_of(body: &[u8]) -> Option<String> {
+    #[derive(serde::Deserialize)]
+    struct Refusal {
+        error: String,
+    }
+    let refusal: Refusal = serde_json::from_slice(body).ok()?;
+    let word = !refusal.error.is_empty()
+        && refusal.error.len() <= 64
+        && refusal
+            .error
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    word.then_some(refusal.error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_tells_its_code_and_nothing_else() {
+        let code = |body: &str| code_of(body.as_bytes());
+        assert_eq!(
+            code(r#"{"error":"licensed_data","detail":"x"}"#).as_deref(),
+            Some("licensed_data")
+        );
+        for body in [
+            r#"{"error":"Path /srv/x"}"#,
+            r#"{"detail":"no code"}"#,
+            "not json",
+            r#"{"error":""}"#,
+        ] {
+            assert_eq!(code(body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn a_document_is_one_json_object() {
+        assert!(BridgeDocument::checked(Bytes::from_static(b"{\"a\":[1,2]}")).is_ok());
+        for bytes in [&b"[1]"[..], b"\"text\"", b"{", b"", b"null"] {
+            assert_eq!(
+                BridgeDocument::checked(Bytes::copy_from_slice(bytes)),
+                Err(BridgeFailure::Malformed),
+                "{bytes:?}"
+            );
+        }
+    }
+}

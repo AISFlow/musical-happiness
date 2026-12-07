@@ -71,6 +71,12 @@ impl App {
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
             .context("unable to set up the Google Maps geo proxy")?;
+        let accounting = config
+            .accounting_data
+            .service()?
+            .map(super::accounting_data::AccountingBridge::new)
+            .transpose()
+            .context("unable to set up the accounting data service's client")?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
         // From before the first request: what changes is noted for the search server.
@@ -119,6 +125,7 @@ impl App {
                 search,
                 assistant,
                 geo,
+                accounting,
                 basemap,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),

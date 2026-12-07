@@ -25,6 +25,7 @@ pub const DATABASE_KIND: &str = "postgres";
 /// the web app that write no body measured below 1 kB.
 pub const DEFAULT_MAX_REQUEST_BYTES: u64 = 12 * 1024 * 1024;
 
+pub mod accounting_data;
 pub mod ai;
 mod check;
 mod client_log;
@@ -346,6 +347,9 @@ pub struct Configuration {
     /// The keys `google_maps_*`, `google_*_api_url`, and `geo_*` (Trip geo proxy).
     #[serde(flatten)]
     pub geo: geo::GeoSettings,
+    /// The keys `accounting_data_*` (the operator's accounting data service).
+    #[serde(flatten)]
+    pub accounting_data: accounting_data::AccountingDataSettings,
     /// The keys `map_base_path` and `map_tiles_*` (self-hosted `PMTiles` vector basemap).
     #[serde(flatten)]
     pub map_tiles: map_tiles::MapTilesSettings,
@@ -457,6 +461,7 @@ impl Configuration {
             &search::SECRET_KEYS,
             &ai::SECRET_KEYS,
             &geo::SECRET_KEYS,
+            &accounting_data::SECRET_KEYS,
             &map_tiles::SECRET_KEYS,
         ];
         outbound::check_secrets_are_text(&keys, &secrets.concat())?;

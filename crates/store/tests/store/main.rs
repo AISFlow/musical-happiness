@@ -114,6 +114,7 @@ mod restored_dependencies;
 mod revision_sources;
 mod revisions;
 mod search_outbox;
+mod secret_modules;
 mod session_origin;
 mod sessions;
 mod setup;
