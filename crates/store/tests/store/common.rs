@@ -325,7 +325,7 @@ pub(crate) async fn duplicate_card(
         .prepare_card_duplicate(board_id, card_id, duplicate_as)
         .await?;
     store
-        .commit_card_duplicate(board_id, card_id, prepared.blocks, &[], user_id)
+        .commit_card_duplicate(board_id, card_id, prepared.blocks, &[], user_id, None)
         .await
 }
 

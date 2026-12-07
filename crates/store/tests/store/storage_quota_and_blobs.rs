@@ -333,3 +333,174 @@ async fn commit_uploaded_blob_with_missing_container_rolls_back_atomically() {
     );
     test.teardown().await;
 }
+
+/// If housekeeping dooms a slow upload's `writing` mark before `commit_uploaded_blob` runs,
+/// the commit fails with `StoreError::UploadGivenUp` rather than registering a blob row whose
+/// object GC is about to delete.
+#[tokio::test]
+async fn commit_uploaded_blob_fails_when_writing_mark_was_doomed() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let cap = 100_000_i64;
+    let size = 1_024_i64;
+    let now = now_millis();
+    let res = store
+        .reserve_storage(size, cap, now + 60_000)
+        .await
+        .unwrap();
+    let blob_id = new_id();
+    let path = BlobKey::for_id(&blob_id);
+    store.mark_writing(&path, now - 1_000).await.unwrap();
+    assert_eq!(store.system().doom_stale_writing(now).await.unwrap(), 1);
+    let err = store
+        .commit_uploaded_blob(
+            &blob_id,
+            Sha256Digest::from([0xEF; 32]),
+            size,
+            &res.id,
+            cap,
+            None,
+        )
+        .await
+        .expect_err("doomed writing mark must refuse commit");
+    assert!(
+        matches!(err, StoreError::UploadGivenUp(_)),
+        "expected UploadGivenUp, got {err:?}"
+    );
+    assert_eq!(store.blob_ref_count(&blob_id).await.unwrap(), None);
+    assert_eq!(store.org_storage_counters().await.unwrap().used_bytes, 0);
+    assert!(store.release_storage_reservation(&res.id).await.unwrap());
+    test.teardown().await;
+}
+
+/// `Store::save_file_record` rejects blob-backed records so callers cannot bypass
+/// `blobs.ref_count` accounting.
+#[tokio::test]
+async fn save_file_record_rejects_blob_backed_file() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "blob-guard-user").await;
+    let ws = common::workspace(store).await;
+    let board = &common::create_test_boards(store, &ws, &user_id, 1).await[0];
+    let blob_id = new_id();
+    let record = FileRecord {
+        id: new_id(),
+        container_id: board.id.clone(),
+        stored_name: "bad.bin".to_owned(),
+        path: BlobKey::for_id(&blob_id),
+        name: "bad.bin".to_owned(),
+        extension: ".bin".to_owned(),
+        size: 16,
+        created_at: now_millis(),
+        created_by: user_id,
+        blob_id: Some(blob_id),
+        ..FileRecord::default()
+    };
+    let err = store
+        .save_file_record(&record)
+        .await
+        .expect_err("blob-backed save_file_record must fail");
+    assert!(
+        matches!(err, StoreError::InvalidInput(_)),
+        "expected InvalidInput, got {err:?}"
+    );
+    test.teardown().await;
+}
+
+/// Concurrent `add_file_version` writes on two boards sharing the same `blobs` row must not
+/// deadlock on `FOR KEY SHARE` -> `FOR UPDATE` upgrades.
+#[tokio::test]
+async fn concurrent_file_versions_sharing_blob_do_not_deadlock() {
+    let test = common::setup().await;
+    let store = &test.store;
+    let user_id = common::user(store, "ver-race-user").await;
+    let ws = common::workspace(store).await;
+    let boards = common::create_test_boards(store, &ws, &user_id, 2).await;
+    let size = 64_i64;
+    let cap = 1_000_000_i64;
+    let expires = now_millis() + 60_000;
+
+    let res = store.reserve_storage(size, cap, expires).await.unwrap();
+    let shared_blob = new_id();
+    let shared_path = BlobKey::for_id(&shared_blob);
+    store.mark_writing(&shared_path, expires).await.unwrap();
+    let base_file = FileRecord {
+        id: new_id(),
+        container_id: boards[0].id.clone(),
+        stored_name: "doc.txt".to_owned(),
+        name: "doc.txt".to_owned(),
+        extension: ".txt".to_owned(),
+        size,
+        path: shared_path.clone(),
+        created_at: now_millis(),
+        created_by: user_id.clone(),
+        ..FileRecord::default()
+    };
+    store
+        .commit_uploaded_blob(
+            &shared_blob,
+            Sha256Digest::from([0x42; 32]),
+            size,
+            &res.id,
+            cap,
+            Some(fvoci_store::CommitBlobFile {
+                file: &base_file,
+                complete_upload: None,
+            }),
+        )
+        .await
+        .unwrap();
+    // Attach the same shared blob to board[1]'s doc.txt as well.
+    let base_file_b = FileRecord {
+        id: new_id(),
+        container_id: boards[1].id.clone(),
+        blob_id: Some(shared_blob.clone()),
+        ..base_file.clone()
+    };
+    assert!(store.record_written_file(&base_file_b).await.unwrap());
+
+    for round in 1_i64..=8 {
+        let up_a = format!("up-a-{round}.txt");
+        let up_b = format!("up-b-{round}.txt");
+        for (board_idx, stored_name) in [(0, &up_a), (1, &up_b)] {
+            let staged = FileRecord {
+                id: new_id(),
+                container_id: boards[board_idx].id.clone(),
+                stored_name: stored_name.clone(),
+                name: stored_name.clone(),
+                extension: ".txt".to_owned(),
+                size,
+                path: shared_path.clone(),
+                created_at: now_millis(),
+                created_by: user_id.clone(),
+                blob_id: Some(shared_blob.clone()),
+                ..FileRecord::default()
+            };
+            assert!(store.record_written_file(&staged).await.unwrap());
+        }
+        let barrier = Arc::new(Barrier::new(2));
+        let mut tasks = Vec::new();
+        for (board_id, upload_name) in [(boards[0].id.clone(), up_a), (boards[1].id.clone(), up_b)]
+        {
+            let s = store.clone();
+            let u = user_id.clone();
+            let b = Arc::clone(&barrier);
+            tasks.push(tokio::spawn(async move {
+                b.wait().await;
+                s.add_file_version(&board_id, "doc.txt", round, &upload_name, &u)
+                    .await
+                    .expect("concurrent shared-blob version write must not deadlock")
+            }));
+        }
+        for task in tasks {
+            let added = task.await.unwrap();
+            assert!(
+                matches!(added, fvoci_store::VersionAdded::Written(_)),
+                "expected Written, got {added:?}"
+            );
+        }
+    }
+    // Each of the 2 boards has 1 head `files` row + 9 `file_versions` rows (v1..=v9) = 20 refs.
+    assert_eq!(store.blob_ref_count(&shared_blob).await.unwrap(), Some(20));
+    test.teardown().await;
+}

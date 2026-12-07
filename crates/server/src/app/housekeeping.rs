@@ -157,6 +157,34 @@ impl App {
         Ok(usize::try_from(report.orgs_fixed).unwrap_or(usize::MAX))
     }
 
+    /// Cleans up expired upload sessions and reaps expired storage reservations
+    /// (`storage_reservations`), so reservations leaked by crashes or cancelled requests
+    /// are reclaimed both at startup and on every periodic upload cleanup sweep.
+    ///
+    /// # Errors
+    ///
+    /// Returns `503` if this process does not hold the server lock, or the store's error
+    /// if expired upload sessions cannot be read.
+    pub async fn sweep_uploads(&self, now: i64) -> Result<super::uploads::CleanedUp, AppError> {
+        let mut cleaned = self.clean_up_uploads(now).await?;
+        match self.store().reap_expired_reservations(now).await {
+            Ok(reaped) => {
+                if reaped.count > 0 {
+                    tracing::info!(
+                        count = reaped.count,
+                        bytes = reaped.bytes,
+                        "reaped expired storage reservations"
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, "failed to reap expired storage reservations");
+                cleaned.left += 1;
+            }
+        }
+        Ok(cleaned)
+    }
+
     /// Closes the connections of the database, waiting for those in use to be given back.
     pub async fn close(&self) {
         self.store().close().await;

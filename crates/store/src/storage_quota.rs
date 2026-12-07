@@ -48,6 +48,15 @@ impl OrgStorageCounters {
     }
 }
 
+/// Active storage reservation `(id, cap)` settled atomically inside a commit transaction.
+#[derive(Debug, Clone, Copy)]
+pub struct SettleReservation<'a> {
+    /// Identifier of the active row in `storage_reservations`.
+    pub id: &'a str,
+    /// Effective organization logical storage ceiling in bytes.
+    pub cap: i64,
+}
+
 /// Active byte reservation issued by [`Store::reserve_storage`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StorageReservation {

@@ -533,10 +533,10 @@ async fn seed_first_version_deltas(
     scope: &mut Scope<'_>,
     file: &Head,
     bytes: NewBytes<'_>,
+    first_text: Option<diff_text::StoredFileText>,
 ) -> Result<Vec<(String, Option<String>, i64)>, StoreError> {
     let mut deltas: Vec<(String, Option<String>, i64)> = Vec::new();
-    if !has_row(scope, &file.id, Some(file.version)).await? {
-        let first_text = read_file_search_text(scope, &file.id).await?;
+    if let Some(first_text) = first_text {
         insert_row(
             scope,
             file,
@@ -573,8 +573,22 @@ async fn write(
     bytes: NewBytes<'_>,
     kept: i64,
 ) -> Result<KeptFileVersion, StoreError> {
-    let mut blob_deltas = seed_first_version_deltas(scope, file, bytes).await?;
     let version = file.version + 1;
+    let cutoff = version.saturating_sub(kept);
+    let first_text = if has_row(scope, &file.id, Some(file.version)).await? {
+        None
+    } else {
+        Some(read_file_search_text(scope, &file.id).await?)
+    };
+    let locked = head::lock_version_blobs(
+        scope,
+        &file.id,
+        file.blob_id.as_deref(),
+        bytes.blob_id,
+        cutoff,
+    )
+    .await?;
+    let mut blob_deltas = seed_first_version_deltas(scope, file, bytes, first_text).await?;
     let created_at = scope.now_millis();
     let (file_text, file_extracted, file_truncated) =
         match bytes.search_text.map(VersionSearchText::bounded) {
@@ -620,11 +634,14 @@ async fn write(
         scope,
         &file.id,
         file.org_id.as_deref(),
-        version.saturating_sub(kept),
+        cutoff,
         &mut blob_deltas,
     )
     .await?;
-    if !crate::blobs::adjust_refs_in_tx(scope, &blob_deltas).await? {
+    if crate::blobs::apply_locked_deltas_in_tx(scope, &locked, &blob_deltas)
+        .await?
+        .is_none()
+    {
         return Err(StoreError::not_found("blob"));
     }
     let used_delta = if bytes.from_deleted_upload {

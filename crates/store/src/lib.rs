@@ -159,7 +159,7 @@ pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
 pub use audit_export::AuditExportCutoff;
-pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload};
+pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload, SettleReservation};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
 };

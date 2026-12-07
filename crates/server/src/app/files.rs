@@ -233,6 +233,9 @@ impl App {
                 sources.push((file_id.to_owned(), source));
             }
         }
+        if sources.is_empty() {
+            return Ok((HashMap::new(), Vec::new(), Vec::new(), None));
+        }
         let reservation = self.reserve_org_storage(total_bytes).await?;
         let same_org = source_app.store().tenant().org_id().as_deref() == Some(target_org_id);
         let mut file_map = HashMap::with_capacity(sources.len());

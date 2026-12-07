@@ -80,6 +80,7 @@ pub struct NewContainers<'a, E = Infallible> {
     blocks: NewBlocks<'a, E>,
     body_files: NewBodyFiles,
     files: &'a [FileRecord],
+    settlement: Option<crate::SettleReservation<'a>>,
     creator: Creator,
     members: &'a [ContainerMember],
     schedules: &'a [(usize, ValidatedCourseSchedule)],
@@ -129,6 +130,7 @@ impl<'a, E> NewContainers<'a, E> {
             blocks,
             body_files: NewBodyFiles::Recorded,
             files: &[],
+            settlement: None,
             creator: Creator::Admin,
             members: &[],
             schedules: &[],
@@ -147,6 +149,12 @@ impl<'a, E> NewContainers<'a, E> {
     /// marks away.
     pub fn recording(mut self, files: &'a [FileRecord]) -> Self {
         self.files = files;
+        self
+    }
+
+    /// Atomically settles an active storage reservation inside the commit transaction.
+    pub fn settling(mut self, settlement: Option<crate::SettleReservation<'a>>) -> Self {
+        self.settlement = settlement;
         self
     }
 
@@ -251,7 +259,7 @@ impl Store {
                 .creator(Creator::Nobody);
             create_whole(scope, made, "").await?;
             loose_objects::stage_written_files(scope, files, "template").await?;
-            loose_objects::commit_written_files(scope, files).await?;
+            loose_objects::commit_written_files(scope, files, None).await?;
             Ok(Some(removed))
         })
         .await
@@ -362,6 +370,7 @@ pub(crate) async fn create_containers<E>(
         blocks,
         body_files,
         files,
+        settlement,
         creator,
         members,
         schedules,
@@ -406,7 +415,7 @@ pub(crate) async fn create_containers<E>(
     }
     insert_schedules(scope, containers, schedules).await?;
     let made_members = add_members(scope, containers, creator, members).await?;
-    loose_objects::commit_written_files(scope, files).await?;
+    loose_objects::commit_written_files(scope, files, settlement).await?;
     Ok(made_members)
 }
 

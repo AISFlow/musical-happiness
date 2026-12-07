@@ -163,6 +163,7 @@ impl Store {
         files: &[FileRecord],
         user_id: &str,
         now: i64,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<Option<Vec<ContainerMember>>, StoreError> {
         for file in files {
             files::check_new_path(&file.path)?;
@@ -213,7 +214,7 @@ impl Store {
                 containers::save_member(scope, &member).await?;
                 created_members.push(member);
             }
-            loose_objects::commit_written_files(scope, files).await?;
+            loose_objects::commit_written_files(scope, files, settlement).await?;
             Ok(Some(created_members))
         })
         .await

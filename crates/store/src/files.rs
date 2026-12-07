@@ -162,15 +162,19 @@ impl Store {
         .await
     }
 
-    /// Stores a record about a file.
+    /// Stores a record about a non-blob file.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::InvalidId`] if the record's or the board's identifier is not
-    /// one, [`StoreError::InvalidPath`] for a place spelled otherwise than the one way,
-    /// [`StoreError::NotFound`] if the board does not exist, and
-    /// [`StoreError::Database`] if the board has a file of that stored name already.
+    /// Returns [`StoreError::InvalidInput`] if `file.blob_id` is set, [`StoreError::InvalidId`]
+    /// if an identifier is invalid, [`StoreError::InvalidPath`] for a non-canonical path,
+    /// [`StoreError::NotFound`] if the board is gone, or [`StoreError::Database`] on conflict.
     pub async fn save_file_record(&self, file: &FileRecord) -> Result<(), StoreError> {
+        if file.blob_id.is_some() {
+            return Err(StoreError::InvalidInput(
+                "blob files must use record_written_file",
+            ));
+        }
         check_new_path(&file.path)?;
         self.transaction(async |scope| {
             save_file_record(scope, file).await?;
@@ -188,9 +192,7 @@ impl Store {
     pub async fn organization_storage_bytes(&self) -> Result<i64, StoreError> {
         Ok(self.org_storage_counters().await?.total_bytes())
     }
-}
 
-impl Store {
     /// Returns up to `limit` places that file records name, live or kept with a board in
     /// the trash, after `after` in their order: a page of every record the handle
     /// reaches, for the comparison of the records with the file storage.
@@ -332,7 +334,7 @@ pub(crate) async fn save_file_record_with_blob(
     scope
         .execute(sql)
         .await
-        .map_err(|error| error.missing_reference("board"))?;
+        .map_err(|e| e.missing_reference("board"))?;
     Ok(())
 }
 
@@ -514,10 +516,7 @@ mod tests {
 
     #[test]
     fn the_count_of_the_columns_is_the_columns() {
-        assert_eq!(
-            FILE_COLUMNS.split(',').count(),
-            FILE_COLUMN_COUNT,
-            "{FILE_COLUMNS}"
-        );
+        let count = FILE_COLUMNS.split(',').count();
+        assert_eq!(count, FILE_COLUMN_COUNT, "{FILE_COLUMNS}");
     }
 }

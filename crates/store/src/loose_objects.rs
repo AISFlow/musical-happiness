@@ -407,12 +407,13 @@ pub(crate) async fn stage_written_files(
 }
 
 /// Completes a batch staged with [`stage_written_files`] at the end of the transaction:
-/// takes one sorted `LockRank::Blob` pass, attaches `files.blob_id`, and updates quota.
+/// takes one sorted `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota.
 pub(crate) async fn commit_written_files(
     scope: &mut Scope<'_>,
     files: &[FileRecord],
+    settlement: Option<crate::storage_quota::SettleReservation<'_>>,
 ) -> Result<(), StoreError> {
-    crate::blobs::attach_staged_files_in_tx(scope, files).await
+    crate::blobs::attach_staged_files_in_tx(scope, files, settlement).await
 }
 
 /// Dooms the objects of records that are being removed, in the caller's transaction,

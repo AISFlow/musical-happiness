@@ -115,12 +115,47 @@ impl StorageReservationGuard {
         Ok(())
     }
 
+    /// Returns the settlement witness to pass into a store commit transaction.
+    pub(crate) fn settlement_of(
+        guard: Option<&Self>,
+    ) -> Option<fvoci_store::SettleReservation<'_>> {
+        guard.and_then(|g| {
+            g.reservation_id
+                .as_deref()
+                .map(|id| fvoci_store::SettleReservation {
+                    id,
+                    cap: g.max_storage_bytes,
+                })
+        })
+    }
+
+    /// Disarms an optional guard after its reservation was settled inside a commit tx.
+    pub(crate) fn disarm_optional(guard: Option<Self>) {
+        if let Some(mut g) = guard {
+            g.reservation_id = None;
+        }
+    }
+
+    /// Releases an optional guard asynchronously.
+    pub(crate) async fn release_optional(guard: Option<Self>) {
+        if let Some(g) = guard {
+            g.release().await;
+        }
+    }
+
     /// Explicitly releases the reservation now.
+    ///
+    /// Borrows `reservation_id` across the `.await` and clears it only once the DB release
+    /// succeeds, so dropping this future mid-flight still triggers [`Drop`] cleanup.
     pub(crate) async fn release(mut self) {
-        if let Some(res_id) = self.reservation_id.take()
-            && let Err(error) = self.app.store().release_storage_reservation(&res_id).await
-        {
+        let Some(res_id) = self.reservation_id.as_deref() else {
+            return;
+        };
+        let released = self.app.store().release_storage_reservation(res_id).await;
+        if let Err(error) = released {
             tracing::warn!(%error, reservation_id = res_id, "failed to release storage reservation");
+        } else {
+            self.reservation_id = None;
         }
     }
 }
