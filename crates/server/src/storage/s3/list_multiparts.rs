@@ -1,6 +1,7 @@
 //! Paginated S3 `ListMultipartUploads` client for sweeping orphaned multipart uploads
 //! under fvoci's configured key prefix.
 
+use std::fmt;
 use std::time::Duration;
 
 use object_store::aws::{AwsAuthorizer, AwsCredential};
@@ -22,8 +23,11 @@ pub struct OpenMultipartUpload {
     pub initiated_at: Option<i64>,
 }
 
+/// Maximum UTF-8 byte length kept from an S3 error response body in diagnostics.
+const MAX_ERROR_BODY_BYTES: usize = 200;
+
 /// Minimal HTTP client for `GET /{bucket}?uploads` with optional AWS `SigV4` signing.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(super) struct ListMultipartClient {
     http: reqwest::Client,
     base_url: String,
@@ -31,6 +35,19 @@ pub(super) struct ListMultipartClient {
     access_key_id: String,
     secret_access_key: String,
     prefix: String,
+}
+
+impl fmt::Debug for ListMultipartClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ListMultipartClient")
+            .field("http", &self.http)
+            .field("base_url", &self.base_url)
+            .field("region", &self.region)
+            .field("access_key_id", &self.access_key_id)
+            .field("secret_access_key", &"<hidden>")
+            .field("prefix", &self.prefix)
+            .finish()
+    }
 }
 
 impl ListMultipartClient {
@@ -148,11 +165,15 @@ impl ListMultipartClient {
         if !status.is_success() {
             return Err(StorageError::Io(std::io::Error::other(format!(
                 "ListMultipartUploads returned HTTP {status}: {}",
-                &text[..text.len().min(200)]
+                truncate_error_body(&text)
             ))));
         }
         Ok(text)
     }
+}
+
+fn truncate_error_body(text: &str) -> &str {
+    &text[..text.floor_char_boundary(MAX_ERROR_BODY_BYTES)]
 }
 
 fn encode_query(value: &str) -> String {
@@ -250,4 +271,89 @@ fn parse_list_multipart_xml(xml: &str, strip_prefix: &str) -> Result<ParsedPage,
         next_key_marker,
         next_upload_id_marker,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    use super::*;
+
+    #[test]
+    fn truncate_error_body_respects_utf8_char_boundaries() {
+        let mut body = "a".repeat(199);
+        body.push_str("게이트웨이 오류");
+        let truncated = truncate_error_body(&body);
+        assert_eq!(truncated.len(), 199, "splits before multi-byte char at 200");
+        assert!(truncated.bytes().all(|b| b == b'a'));
+
+        let short = "게이트웨이";
+        assert_eq!(truncate_error_body(short), short);
+
+        let mut fits_first_char = "b".repeat(197);
+        fits_first_char.push_str("게이트웨이 오류");
+        let truncated_fit = truncate_error_body(&fits_first_char);
+        assert_eq!(truncated_fit.len(), 200);
+        assert!(truncated_fit.ends_with('게'));
+    }
+
+    #[tokio::test]
+    async fn fetch_page_error_with_multibyte_body_at_byte_200_does_not_panic() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind local listener");
+        let addr = listener.local_addr().expect("local addr");
+        let mut body = "x".repeat(199);
+        body.push_str("게이트웨이 오류");
+        let response = format!(
+            "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let mut buf = [0_u8; 1024];
+            let _ = stream.read(&mut buf).await;
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("write response");
+        });
+        let config = S3Config {
+            endpoint: addr.to_string(),
+            bucket: "test-bucket".to_owned(),
+            https: false,
+            ..S3Config::default()
+        };
+        let client = ListMultipartClient::new(&config, String::new()).expect("client");
+        let err = client
+            .list_all()
+            .await
+            .expect_err("502 response must error cleanly without panicking");
+        let msg = err.to_string();
+        assert!(msg.contains("502"), "expected status in error: {msg}");
+        assert!(msg.contains(&"x".repeat(199)), "expected prefix in error");
+        server.await.expect("server task");
+    }
+
+    #[test]
+    fn debug_redacts_secret_access_key() {
+        let secret = "SUPER_SECRET_S3_KEY_VALUE";
+        let config = S3Config {
+            endpoint: "127.0.0.1:9000".to_owned(),
+            bucket: "test-bucket".to_owned(),
+            access_key_id: "AKIA_PUBLIC_ID".to_owned(),
+            secret_access_key: secret.to_owned(),
+            ..S3Config::default()
+        };
+        let client = ListMultipartClient::new(&config, "pfx".to_owned()).expect("client");
+        let formatted = format!("{client:?}");
+        assert!(
+            formatted.contains("<hidden>"),
+            "expected redacted placeholder: {formatted}"
+        );
+        assert!(
+            !formatted.contains(secret),
+            "secret_access_key leaked in Debug output: {formatted}"
+        );
+    }
 }

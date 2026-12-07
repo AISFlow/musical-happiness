@@ -37,6 +37,7 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         search_text: Some(version_text),
         blob_id: None,
         from_deleted_upload: false,
+        settlement: None,
     };
     let new_row = NewRow {
         version: 2,

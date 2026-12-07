@@ -433,29 +433,6 @@ impl Store {
         .await
     }
 
-    /// Releases one reference to `blob_id` and subtracts `logical_bytes` from
-    /// `org_storage.used_bytes` in one transaction.
-    ///
-    /// Used when a caller successfully committed a [`BlobRef`] via `StreamingBlobSink`
-    /// without attaching it in the same transaction and later rolled back. Returns
-    /// `Some(path)` if `ref_count` dropped to `0` so the caller can delete `path`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] or [`StoreError::Database`].
-    pub async fn release_unattached_blob(
-        &self,
-        blob_id: &str,
-        logical_bytes: i64,
-    ) -> Result<Option<String>, StoreError> {
-        self.transaction(async |scope| {
-            let zeroed = dec_refs_in_tx(scope, &[(blob_id.to_owned(), None)]).await?;
-            storage_quota::adjust_used_bytes_in_tx(scope, None, -logical_bytes.max(0)).await?;
-            Ok(zeroed.into_iter().next())
-        })
-        .await
-    }
-
     /// Reads the `ref_count` of `blob_id` in the handle's organization, or `None` if gone.
     ///
     /// # Errors

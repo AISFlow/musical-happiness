@@ -215,6 +215,7 @@ impl Store {
                 search_text: source_text.as_version_text(),
                 blob_id: source.blob_id.as_deref(),
                 from_deleted_upload: true,
+                settlement: None,
             };
             write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
@@ -241,6 +242,7 @@ impl Store {
         stored_name: &str,
         base: i64,
         copy: RestoredCopy<'_>,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<VersionRestored, StoreError> {
         check_new_path(copy.path)?;
         let kept = self.file_versions_kept();
@@ -274,6 +276,7 @@ impl Store {
                 search_text: copy.search_text,
                 blob_id: copy.blob_id,
                 from_deleted_upload: false,
+                settlement,
             };
             write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
@@ -480,6 +483,7 @@ struct NewBytes<'a> {
     search_text: Option<VersionSearchText<'a>>,
     blob_id: Option<&'a str>,
     from_deleted_upload: bool,
+    settlement: Option<crate::SettleReservation<'a>>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -638,19 +642,22 @@ async fn write(
         &mut blob_deltas,
     )
     .await?;
-    if crate::blobs::apply_locked_deltas_in_tx(scope, &locked, &blob_deltas)
-        .await?
-        .is_none()
-    {
-        return Err(StoreError::not_found("blob"));
-    }
-    let used_delta = if bytes.from_deleted_upload {
-        -pruned_bytes
-    } else {
-        bytes.size - pruned_bytes
-    };
-    crate::storage_quota::adjust_used_bytes_in_tx(scope, file.org_id.as_deref(), used_delta)
-        .await?;
+    head::finish_version_accounting(
+        scope,
+        &locked,
+        &blob_deltas,
+        head::VersionAccounting {
+            org_id: file.org_id.as_deref(),
+            added_bytes: if bytes.from_deleted_upload {
+                0
+            } else {
+                bytes.size
+            },
+            pruned_bytes,
+            settlement: bytes.settlement,
+        },
+    )
+    .await?;
     Ok(KeptFileVersion {
         version,
         path: bytes.path.to_owned(),

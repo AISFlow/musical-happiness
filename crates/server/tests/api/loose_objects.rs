@@ -888,9 +888,9 @@ async fn a_copy_to_a_workspace_that_fails_at_a_file_leaves_none_of_its_files() {
     ts.teardown().await;
 }
 
-/// Regression test (P1-3): purging a board or collecting unreferenced files that contain
-/// both an older unversioned blob-backed file and a newer versioned file (whose version
-/// `blob_id` > older file's `blob_id`) acquires `LockRank::Blob` in one sorted pass.
+/// Purging a board or collecting unreferenced files that contain both an older
+/// unversioned blob-backed file and a newer versioned file (whose version `blob_id`
+/// sorts after the older file's `blob_id`) acquires `LockRank::Blob` in one sorted pass.
 #[tokio::test]
 async fn purge_board_with_versioned_and_older_unversioned_file() {
     let ts = Setup::native().start().await.init_basic().await;
