@@ -910,30 +910,17 @@ impl Store {
             .await
     }
 
-    /// The workspaces of every organization that were put in the trash before
-    /// `deleted_before`, by organization and identifier: what the housekeeping removes
-    /// for good, each in its organization ([`Store::purge_workspace`]).
+    /// The workspaces of every organization put in the trash before `deleted_before`,
+    /// by organization and identifier ([`Store::purge_workspace`]).
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "lists trashed workspaces across orgs"
-    )]
     pub async fn workspaces_to_purge(
         &self,
         deleted_before: i64,
     ) -> Result<Vec<(String, String)>, StoreError> {
-        self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT org_id, id FROM workspaces WHERE is_system = false \
-                     AND deleted_at IS NOT NULL AND deleted_at < ",
-                );
-                sql.bind(Time(deleted_before)).push(" ORDER BY org_id, id");
-                scope.all(sql).await
-            })
+        self.workspaces_to_purge_with(crate::entitlements::TrashCutoff::Before(deleted_before))
             .await
     }
 

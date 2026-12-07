@@ -112,16 +112,27 @@
   title={isChapter ? m.course_delete_chapter_title() : m.course_delete_unit_title()}
   description={isChapter
     ? below > 0
-      ? forTrashDays(days, m.course_delete_chapter_below_one, m.course_delete_chapter_below, {
-          title: delTitle,
-          count: below,
-        })
-      : forTrashDays(days, m.course_delete_chapter_alone_one, m.course_delete_chapter_alone, {
-          title: delTitle,
-        })
-    : forTrashDays(days, m.course_delete_unit_info_one, m.course_delete_unit_info, {
-        title: delTitle,
-      })}
+      ? forTrashDays(
+          days,
+          m.course_delete_chapter_below_one,
+          m.course_delete_chapter_below,
+          { title: delTitle, count: below },
+          m.course_delete_chapter_below_indefinite,
+        )
+      : forTrashDays(
+          days,
+          m.course_delete_chapter_alone_one,
+          m.course_delete_chapter_alone,
+          { title: delTitle },
+          m.course_delete_chapter_alone_indefinite,
+        )
+    : forTrashDays(
+        days,
+        m.course_delete_unit_info_one,
+        m.course_delete_unit_info,
+        { title: delTitle },
+        m.course_delete_unit_info_indefinite,
+      )}
   confirmLabel={m.shared_delete()}
   destructive
   onConfirm={() => {
@@ -140,8 +151,11 @@
         bind:open={trashOpen}
         {trash}
         {workspace}
+        retentionDays={days}
         title={m.course_trash()}
-        description={m.course_trash_retention({ days: workspace.trashRetentionDays })}
+        description={days === null
+          ? m.course_trash_retention_indefinite()
+          : m.course_trash_retention({ days })}
         untitled={m.course_unit_untitled()}
         belowLabel={(count: number) => m.course_trash_below({ count })}
         testId="unit-trash"
@@ -175,9 +189,13 @@
 <ConfirmDialog
   bind:open={deleteCourseOpen}
   title={m.shell_delete_course_title()}
-  description={forTrashDays(days, m.shell_delete_course_info_one, m.shell_delete_course_info, {
-    title: store.course?.title || m.course_untitled(),
-  })}
+  description={forTrashDays(
+    days,
+    m.shell_delete_course_info_one,
+    m.shell_delete_course_info,
+    { title: store.course?.title || m.course_untitled() },
+    m.shell_delete_course_info_indefinite,
+  )}
   confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
   destructive
   onConfirm={onDeleteCourse}

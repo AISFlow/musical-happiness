@@ -70,8 +70,6 @@ pub struct BillingSelection {
     pub billing_mode: BillingMode,
     /// Licensed seat count (`Some(1..break_even)` when `per_seat`, `None` when `flat`).
     pub licensed_seats: Option<u32>,
-    /// True when a `per_seat` selection at or above break-even snapped to `flat`.
-    pub snapped_to_flat: bool,
 }
 
 impl BillingSelection {
@@ -79,7 +77,6 @@ impl BillingSelection {
     pub const FLAT: Self = Self {
         billing_mode: BillingMode::Flat,
         licensed_seats: None,
-        snapped_to_flat: false,
     };
 
     /// Constructs a selection from already-stored row columns.
@@ -90,7 +87,6 @@ impl BillingSelection {
             BillingMode::PerSeat => Self {
                 billing_mode: BillingMode::PerSeat,
                 licensed_seats,
-                snapped_to_flat: false,
             },
         }
     }
@@ -124,7 +120,12 @@ impl BillingSelection {
         break_even_seats: Option<u32>,
     ) -> Result<Self, InvalidBillingSelection> {
         match mode {
-            BillingMode::Flat => Ok(Self::FLAT),
+            BillingMode::Flat => {
+                if seats.is_some() {
+                    return Err(InvalidBillingSelection::SeatsWithoutPerSeat);
+                }
+                Ok(Self::FLAT)
+            }
             BillingMode::PerSeat => {
                 let Some(break_even) = break_even_seats.filter(|_| tier.supports_per_seat()) else {
                     return Err(InvalidBillingSelection::UnsupportedTier(tier));
@@ -136,16 +137,11 @@ impl BillingSelection {
                     return Err(InvalidBillingSelection::SeatsOutOfRange);
                 }
                 if seats >= break_even {
-                    Ok(Self {
-                        billing_mode: BillingMode::Flat,
-                        licensed_seats: None,
-                        snapped_to_flat: true,
-                    })
+                    Ok(Self::FLAT)
                 } else {
                     Ok(Self {
                         billing_mode: BillingMode::PerSeat,
                         licensed_seats: Some(seats),
-                        snapped_to_flat: false,
                     })
                 }
             }

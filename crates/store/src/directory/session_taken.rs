@@ -5,6 +5,7 @@ use fvoci_model::{OrgKind, Session, UserWorkspace, WorkspaceRole};
 
 use super::{IN_USE, org_kind, role};
 use crate::db::{Id, Scope};
+use crate::entitlements::{ORG_RETENTION_DAYS_EXPR, push_org_retention_joins};
 use crate::error::StoreError;
 
 /// How a session was made, and what it has confirmed since: all that the rule reads
@@ -180,6 +181,7 @@ pub(crate) struct Membership {
     name: String,
     role: WorkspaceRole,
     pub(crate) takes: SessionTaken,
+    trash_retention_days: Option<u32>,
 }
 
 impl Membership {
@@ -196,6 +198,7 @@ impl Membership {
             role: self.role,
             sso_required: closed && self.kind == OrgKind::Shared,
             password_required: closed && self.kind == OrgKind::Personal,
+            trash_retention_days: self.trash_retention_days,
         }
     }
 }
@@ -211,24 +214,37 @@ pub(crate) async fn memberships_of(
     let mut sql = scope.sql([
         "SELECT t.id, t.org_id, t.name, wm.role, p.id, o.kind, ",
         HAS_PASSWORD,
+        ", ",
+        ORG_RETENTION_DAYS_EXPR,
         " FROM workspace_members AS wm \
          JOIN users AS u ON u.id = wm.user_id \
          JOIN workspaces AS t ON t.id = wm.workspace_id \
-         JOIN organizations AS o ON o.id = t.org_id \
-         LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = ",
+         JOIN organizations AS o ON o.id = t.org_id",
     ]);
-    sql.bind(true)
-        .push_bind(" WHERE wm.user_id = ", Id(user_id))
-        .push(IN_USE)
-        .push(&scope.same_organization(&[("wm", "t")]))
-        .push_bind(" ORDER BY CASE WHEN o.kind = ", OrgKind::Personal.as_str())
-        .push(" THEN 1 ELSE 0 END, o.created_at, o.id, t.created_at, t.id");
+    push_org_retention_joins(&mut sql);
+    sql.push_bind(
+        " LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = ",
+        true,
+    )
+    .push_bind(" WHERE wm.user_id = ", Id(user_id))
+    .push(IN_USE)
+    .push(&scope.same_organization(&[("wm", "t")]))
+    .push_bind(" ORDER BY CASE WHEN o.kind = ", OrgKind::Personal.as_str())
+    .push(" THEN 1 ELSE 0 END, o.created_at, o.id, t.created_at, t.id");
     scope
         .fetch_all(sql)
         .await?
         .iter()
         .map(|row| {
             let kind = org_kind(row, 5)?;
+            let trash_retention_days =
+                row.opt_int(7)?
+                    .map(u32::try_from)
+                    .transpose()
+                    .map_err(|error| StoreError::Corrupt {
+                        column: "trash_retention_days",
+                        reason: error.to_string(),
+                    })?;
             Ok(Membership {
                 id: row.id(0)?,
                 org_id: row.id(1)?,
@@ -236,6 +252,7 @@ pub(crate) async fn memberships_of(
                 name: row.text(2)?,
                 role: role(row, 3)?,
                 takes: taken(kind, row.id(4)?, &row.text(6)?),
+                trash_retention_days,
             })
         })
         .collect()

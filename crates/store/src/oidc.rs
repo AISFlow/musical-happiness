@@ -138,9 +138,9 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::OverPlan`] if enabling SSO or switching to a second issuer
-    /// exceeds the organization's plan, [`StoreError::NoOrganization`] if the handle
-    /// names none, and [`StoreError::Database`] if a statement fails.
+    /// Returns [`StoreError::OverPlan`] if enabling SSO exceeds the organization's plan,
+    /// [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if a statement fails.
     pub async fn put_oidc_provider_as_read(
         &self,
         provider: &StoredProvider,
@@ -174,8 +174,8 @@ impl Store {
             {
                 return Ok(None);
             }
-            if before.as_ref().is_some_and(|b| b.issuer != provider.issuer) {
-                crate::entitlements::require_enterprise_policies(scope).await?;
+            if let Some(existing) = before.as_ref() {
+                hold_provider_row(scope, &existing.id).await?;
             }
             if provider.sso_required && !before.as_ref().is_some_and(|b| b.sso_required) {
                 crate::entitlements::require_sso_entitlement(scope).await?;

@@ -50,12 +50,6 @@ pub enum Tier {
     Enterprise,
 }
 
-/// Alias for [`Tier`] used by domain code naming an organization's capability tier.
-pub type OrgTier = Tier;
-
-/// Alias for [`Entitlements`] naming a resolved organization entitlement set.
-pub type OrgEntitlements = Entitlements;
-
 /// A word that names no tier.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("no tier is called {0:?}")]

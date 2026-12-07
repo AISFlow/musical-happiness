@@ -46,4 +46,17 @@ describe('forTrashDays', () => {
     expect(below(1)).toContain('for 1 day.');
     expect(below(7)).toContain('for 7 days.');
   });
+
+  it('uses indefinite copy when retention is null', () => {
+    const indefinite = forTrashDays(
+      null,
+      m.wiki_delete_page_alone_one,
+      m.wiki_delete_page_alone,
+      { title: 'Archive' },
+      m.wiki_delete_page_alone_indefinite,
+    );
+    expect(indefinite).toBe(
+      'Delete “Archive”? It moves to the trash and stays there until restored.',
+    );
+  });
 });

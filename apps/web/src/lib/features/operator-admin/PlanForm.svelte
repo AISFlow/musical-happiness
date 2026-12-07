@@ -359,7 +359,7 @@
 
   {#if snappedNotice}
     <p
-      class="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground"
+      class="rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground"
       role="status"
       data-testid="operator-plan-auto-snap"
     >

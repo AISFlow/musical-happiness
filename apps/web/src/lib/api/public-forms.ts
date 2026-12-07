@@ -24,6 +24,7 @@ function fieldsOf(fields: readonly Schemas['PublicFormField'][]): PublicFormFiel
 }
 
 const DEFAULT_BADGE_URL = 'https://fvoci.com';
+const BADGE_CONFIG_TIMEOUT_MS = 3_000;
 
 /** Validates a badge destination URL: plain HTTPS with no userinfo, query, or fragment. */
 function safeBadgeUrl(raw: string | undefined): string {
@@ -53,14 +54,18 @@ export class ServerPublicForms implements PublicForms {
     this.#http = http;
   }
 
-  #readBadgeUrl(): Promise<string> {
-    this.#badgeUrl ??= this.#http
-      .request<Schemas['ClientConfig']>('/api/v1/client-config')
-      .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
-      .catch(() => {
-        this.#badgeUrl = undefined;
-        return DEFAULT_BADGE_URL;
-      });
+  #readBadgeUrl(signal?: AbortSignal): Promise<string> {
+    if (!this.#badgeUrl) {
+      const timeout = AbortSignal.timeout(BADGE_CONFIG_TIMEOUT_MS);
+      const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      this.#badgeUrl = this.#http
+        .request<Schemas['ClientConfig']>('/api/v1/client-config', {}, { signal: requestSignal })
+        .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
+        .catch(() => {
+          this.#badgeUrl = undefined;
+          return DEFAULT_BADGE_URL;
+        });
+    }
     return this.#badgeUrl;
   }
 
@@ -71,7 +76,7 @@ export class ServerPublicForms implements PublicForms {
       signal ? { signal } : {},
     );
     const { consentDigest, ...asked } = form;
-    const badgeUrl = form.showBadge ? await this.#readBadgeUrl() : undefined;
+    const badgeUrl = form.showBadge ? await this.#readBadgeUrl(signal) : undefined;
     return {
       ...asked,
       fields: fieldsOf(form.fields),

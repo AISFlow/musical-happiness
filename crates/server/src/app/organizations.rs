@@ -3,7 +3,9 @@
 
 use std::net::IpAddr;
 
-use fvoci_model::{ContainerMember, ContainerRole, OrgKind, Session, UserWorkspace, WorkspaceRole};
+use fvoci_model::{
+    ContainerMember, ContainerRole, EntitlementMode, OrgKind, Session, UserWorkspace, WorkspaceRole,
+};
 use fvoci_store::{Departure, DepartureRefused, LeftFrom, RemovalRefused};
 
 use super::{App, Device};
@@ -77,6 +79,15 @@ impl App {
             device,
         )
         .await;
+        let trash_retention_days = match self.store().entitlement_mode() {
+            EntitlementMode::Off => Some(self.config().trash_retention_days),
+            EntitlementMode::On => {
+                self.in_organization(&started.org_id)?
+                    .entitlements()
+                    .await?
+                    .trash_retention_days
+            }
+        };
         Ok(UserWorkspace {
             id: started.workspace_id,
             org_id: started.org_id,
@@ -86,7 +97,23 @@ impl App {
             // An organization that was just made has no provider to require.
             sso_required: false,
             password_required: false,
+            trash_retention_days,
         })
+    }
+
+    /// Fills server-configured `trash_retention_days` on `workspaces` when entitlements
+    /// are off; when on, each entry already carries its organization's resolved retention.
+    pub(super) fn apply_workspace_retention(
+        &self,
+        mut workspaces: Vec<UserWorkspace>,
+    ) -> Vec<UserWorkspace> {
+        if self.store().entitlement_mode() == EntitlementMode::Off {
+            let days = Some(self.config().trash_retention_days);
+            for workspace in &mut workspaces {
+                workspace.trash_retention_days = days;
+            }
+        }
+        workspaces
     }
 
     /// Takes the account of `session` out of the organization `org_id` at its own

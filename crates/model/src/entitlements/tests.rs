@@ -168,14 +168,11 @@ fn auto_snap_normalizes_break_even_seats_to_flat_and_rejects_invalid_selections(
                 .expect("below break-even stays per_seat");
             assert_eq!(sel.billing_mode, BillingMode::PerSeat, "{tier:?} {seats}");
             assert_eq!(sel.licensed_seats, Some(seats), "{tier:?} {seats}");
-            assert!(!sel.snapped_to_flat, "{tier:?} {seats}");
         }
         for seats in [break_even, break_even + 1, 100] {
             let snapped = BillingSelection::normalize(tier, BillingMode::PerSeat, Some(seats))
                 .expect("at or above break-even snaps to flat");
-            assert_eq!(snapped.billing_mode, BillingMode::Flat, "{tier:?} {seats}");
-            assert_eq!(snapped.licensed_seats, None, "{tier:?} {seats}");
-            assert!(snapped.snapped_to_flat, "{tier:?} {seats}");
+            assert_eq!(snapped, BillingSelection::FLAT, "{tier:?} {seats}");
         }
         assert_eq!(
             BillingSelection::normalize(tier, BillingMode::PerSeat, None),
@@ -185,10 +182,15 @@ fn auto_snap_normalizes_break_even_seats_to_flat_and_rejects_invalid_selections(
             BillingSelection::normalize(tier, BillingMode::PerSeat, Some(0)),
             Err(InvalidBillingSelection::SeatsOutOfRange)
         );
-        // Flat mode ignores any seat count and clears it to None.
-        let flat = BillingSelection::normalize(tier, BillingMode::Flat, Some(3))
-            .expect("flat ignores seats");
-        assert_eq!(flat, BillingSelection::FLAT);
+        // Flat mode rejects an explicit seat count.
+        assert_eq!(
+            BillingSelection::normalize(tier, BillingMode::Flat, Some(3)),
+            Err(InvalidBillingSelection::SeatsWithoutPerSeat)
+        );
+        assert_eq!(
+            BillingSelection::normalize(tier, BillingMode::Flat, None),
+            Ok(BillingSelection::FLAT)
+        );
     }
     for flat_only in [Tier::Free, Tier::Edu, Tier::Enterprise] {
         assert_eq!(
@@ -213,7 +215,7 @@ fn per_seat_scaling_matches_exact_formulas_and_preserves_all_tier_capabilities()
         for seats in 1..scaling.break_even_seats {
             let sel = BillingSelection::normalize(tier, BillingMode::PerSeat, Some(seats))
                 .expect("valid per_seat");
-            let resolved = OrgEntitlements::resolve(
+            let resolved = Entitlements::resolve(
                 EntitlementMode::On,
                 OrgKind::Shared,
                 &flat,
@@ -433,6 +435,49 @@ fn grant_validation_checks_alpha_tiers_billing_and_retention_overrides() {
         Err(InvalidGrant::Billing(
             InvalidBillingSelection::SeatsWithoutPerSeat
         ))
+    );
+    let seats_with_flat = EntitlementGrantRequest {
+        tier: Some(Tier::Team),
+        billing_mode: Some(BillingMode::Flat),
+        licensed_seats: Some(3),
+        reason: "flat with seats".to_owned(),
+        ..EntitlementGrantRequest::default()
+    };
+    assert_eq!(
+        seats_with_flat.checked(),
+        Err(InvalidGrant::Billing(
+            InvalidBillingSelection::SeatsWithoutPerSeat
+        ))
+    );
+}
+
+#[test]
+fn same_tier_grant_without_billing_mode_preserves_per_seat_while_tier_change_resets_to_flat() {
+    let current = BillingSelection::from_stored(BillingMode::PerSeat, Some(3));
+    let same_tier = EntitlementGrantRequest {
+        tier: Some(Tier::Team),
+        reason: "adjust override only".to_owned(),
+        ..EntitlementGrantRequest::default()
+    }
+    .checked()
+    .expect("valid grant");
+    assert_eq!(
+        same_tier.billing_over(Tier::Team, current, Tier::Team, Some(5)),
+        Ok(current),
+        "restating the current tier without billing_mode keeps per_seat"
+    );
+
+    let changed_tier = EntitlementGrantRequest {
+        tier: Some(Tier::TeamPro),
+        reason: "upgrade tier".to_owned(),
+        ..EntitlementGrantRequest::default()
+    }
+    .checked()
+    .expect("valid grant");
+    assert_eq!(
+        changed_tier.billing_over(Tier::Team, current, Tier::TeamPro, Some(6)),
+        Ok(BillingSelection::FLAT),
+        "changing tiers without billing_mode defaults to flat"
     );
 }
 

@@ -39,6 +39,35 @@ impl Store {
         &self,
         before: i64,
     ) -> Result<Vec<FileRecord>, StoreError> {
+        self.collect_unreferenced_files_with(crate::entitlements::TrashCutoff::Before(before))
+            .await
+    }
+
+    /// Removes the records of unreferenced files whose grace period has elapsed at `now`
+    /// (using `default_retention_millis` when entitlements are off, or each
+    /// organization's resolved `trash_retention_days` when entitlements are on;
+    /// `NULL` = indefinite, never collected).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is removed then.
+    pub async fn collect_unreferenced_files_due(
+        &self,
+        now: i64,
+        default_retention_millis: i64,
+    ) -> Result<Vec<FileRecord>, StoreError> {
+        let cutoff = crate::entitlements::TrashCutoff::for_mode(
+            self.entitlement_mode(),
+            now,
+            default_retention_millis,
+        );
+        self.collect_unreferenced_files_with(cutoff).await
+    }
+
+    async fn collect_unreferenced_files_with(
+        &self,
+        cutoff: crate::entitlements::TrashCutoff,
+    ) -> Result<Vec<FileRecord>, StoreError> {
         self.transaction(async |scope| {
             // One statement decides and deletes. On PostgreSQL a record that a write
             // holds (`hold_new_body_files`) or changes is skipped, not waited for: left to
@@ -52,17 +81,17 @@ impl Store {
             let same_org = scope.same_organization(&[("r", "files")]);
             let mut sql = scope.sql(
                 "DELETE FROM files WHERE id IN (SELECT id FROM files \
-                 WHERE unreferenced_at IS NOT NULL AND unreferenced_at < ",
+                 WHERE unreferenced_at IS NOT NULL AND ",
             );
-            sql.bind(Time(before))
-                .push(
-                    " AND NOT EXISTS (SELECT 1 FROM file_refs r \
-                       WHERE r.container_id = files.container_id AND r.name = files.name",
-                )
-                .push(&same_org)
-                .push(")")
-                .push_lock(skip_held)
-                .push([") RETURNING ", FILE_COLUMNS]);
+            cutoff.push_expired(&mut sql, "files.org_id", "files.unreferenced_at");
+            sql.push(
+                " AND NOT EXISTS (SELECT 1 FROM file_refs r \
+                   WHERE r.container_id = files.container_id AND r.name = files.name",
+            )
+            .push(&same_org)
+            .push(")")
+            .push_lock(skip_held)
+            .push([") RETURNING ", FILE_COLUMNS]);
             if let Some(column) = org {
                 sql.push([", ", column]);
             }

@@ -21,14 +21,19 @@ const WRONG_SECRET: &str = "a secret the provider never issued";
 
 /// Where a trial came back to, and the session it set if it set one.
 #[derive(Debug)]
-struct Tried {
-    location: String,
-    token: Option<String>,
+pub(crate) struct Tried {
+    pub(crate) location: String,
+    pub(crate) token: Option<String>,
 }
 
 /// Tries the pending settings from `admin`'s browser, as the organization's page does,
 /// with the fake provider signing `user1` in.
-async fn try_pending(ts: &TestServer, fake: &FakeProvider, admin: &Client, org_id: &str) -> Tried {
+pub(crate) async fn try_pending(
+    ts: &TestServer,
+    fake: &FakeProvider,
+    admin: &Client,
+    org_id: &str,
+) -> Tried {
     try_as(ts, fake, admin, org_id, ADMIN_SUBJECT).await
 }
 

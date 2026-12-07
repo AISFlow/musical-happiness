@@ -182,7 +182,7 @@
         <h3 class="text-sm font-medium">{m.operator_plans_effective()}</h3>
         <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
           {#each limits as [name, value] (name)}
-            <div class="contents sm:flex sm:items-baseline sm:justify-between sm:gap-2">
+            <div class="contents sm:flex sm:items-center sm:justify-between sm:gap-3">
               <dt class="text-muted-foreground">{name}</dt>
               <dd class="tabular-nums">{value}</dd>
             </div>

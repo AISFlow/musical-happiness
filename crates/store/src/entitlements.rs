@@ -13,6 +13,7 @@ mod alert;
 mod gates;
 mod ledger;
 mod plans;
+mod retention;
 mod rows;
 
 use std::sync::atomic::Ordering;
@@ -22,9 +23,8 @@ use fvoci_model::{Capability, EntitlementMode};
 pub(crate) use alert::{FormAlert, FormAlerted, alert_form_admins};
 pub(crate) use gates::{
     can_hide_form_badge, check_audit_export, require_audit_export, require_board_automations,
-    require_enterprise_policies, require_hide_form_badge, require_org_webhooks,
-    require_sso_entitlement, room_for_member, room_for_new_member, room_for_tokens,
-    room_for_webhook,
+    require_hide_form_badge, require_org_webhooks, require_sso_entitlement, room_for_member,
+    room_for_new_member, room_for_tokens, room_for_webhook,
 };
 pub use ledger::CountedUsage;
 pub(crate) use ledger::{FormCount, count_form, over_mail_quota};
@@ -33,6 +33,7 @@ pub(crate) use plans::{
     can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
     start_plan, upgrade_free_to_edu,
 };
+pub(crate) use retention::{ORG_RETENTION_DAYS_EXPR, TrashCutoff, push_org_retention_joins};
 pub use rows::TierRow;
 
 use crate::Store;

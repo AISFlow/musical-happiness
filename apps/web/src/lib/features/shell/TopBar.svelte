@@ -386,14 +386,18 @@
 </header>
 
 {#if store && canRestoreCards}
+  {@const retentionDays = workspace.trashRetentionDays}
   <LazyDialog chunk={trashDialogChunk} bind:open={trashOpen}>
     {#snippet children(TrashDialog)}
       <TrashDialog
         bind:open={trashOpen}
         {trash}
         {workspace}
+        {retentionDays}
         title={m.shell_trash_cards()}
-        description={m.shell_trash_cards_retention({ days: workspace.trashRetentionDays })}
+        description={retentionDays === null
+          ? m.shell_trash_cards_retention_indefinite()
+          : m.shell_trash_cards_retention({ days: retentionDays })}
         untitled={m['KanbanCard.untitled']()}
         testId="card-trash"
       />

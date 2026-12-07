@@ -235,10 +235,11 @@ impl App {
         &self,
         asker: Asker<'_>,
     ) -> Result<Vec<UserWorkspace>, AppError> {
-        let workspaces = self
-            .store()
-            .workspaces_of_user(asker.user_id, asker.making)
-            .await?;
+        let workspaces = self.apply_workspace_retention(
+            self.store()
+                .workspaces_of_user(asker.user_id, asker.making)
+                .await?,
+        );
         let mut let_in = Vec::with_capacity(workspaces.len());
         for workspace in workspaces {
             match self.admit_to_workspace(asker, &workspace.id).await {
@@ -545,10 +546,8 @@ impl App {
         Ok(self.actor(user_id, workspace_id).await?.works_there())
     }
 
-    /// The workspaces the session's user is a member of, in every organization: by
-    /// organization, the oldest first, and in each the oldest workspace first. One the
-    /// session does not open says so (`UserWorkspace::sso_required`) and is listed all
-    /// the same: the user is told where to sign in through a provider.
+    /// The workspaces the session's user is a member of, in every organization: oldest
+    /// first. Closed workspaces list `sso_required` or `password_required`.
     ///
     /// # Errors
     ///
@@ -557,10 +556,11 @@ impl App {
         &self,
         session: &Session,
     ) -> Result<Vec<UserWorkspace>, AppError> {
-        Ok(self
+        let workspaces = self
             .store()
             .workspaces_of_user(&session.user_id, session.into())
-            .await?)
+            .await?;
+        Ok(self.apply_workspace_retention(workspaces))
     }
 
     /// The boards of a workspace as the user lists them, of the kinds the handle reaches

@@ -31,10 +31,10 @@ pub struct EntitlementGrantRequest {
     /// The tier; left out, the tier it has.
     pub tier: Option<Tier>,
     /// Orthogonal billing mode (`flat` or `per_seat`); left out, keeps current billing
-    /// when `tier` is also left out, or defaults to `flat` when changing tiers.
+    /// when the tier stays the same, or defaults to `flat` when changing tiers.
     pub billing_mode: Option<BillingMode>,
     /// Licensed seat count when `billingMode` is `per_seat` (auto-snaps to `flat` at or
-    /// above the tier's break-even); ignored when `billingMode` is `flat`.
+    /// above the tier's break-even); must be omitted when `billingMode` is `flat`.
     pub licensed_seats: Option<u32>,
     /// Whether the organization is an alpha early adopter (allowed on `edu_pro`, `team`,
     /// or `team_pro`; defaults to `team` when `tier` is omitted on a non-eligible tier).
@@ -122,7 +122,7 @@ fn check_billing_fields(
     licensed_seats: Option<u32>,
 ) -> Result<(), InvalidGrant> {
     match (billing_mode, licensed_seats) {
-        (None, Some(_)) => Err(InvalidGrant::Billing(
+        (None | Some(BillingMode::Flat), Some(_)) => Err(InvalidGrant::Billing(
             InvalidBillingSelection::SeatsWithoutPerSeat,
         )),
         (Some(BillingMode::PerSeat), seats) => {
@@ -143,7 +143,7 @@ fn check_billing_fields(
                 Some(_) => Ok(()),
             }
         }
-        (Some(BillingMode::Flat) | None, _) => Ok(()),
+        (Some(BillingMode::Flat) | None, None) => Ok(()),
     }
 }
 
@@ -208,7 +208,7 @@ impl EntitlementGrant {
                 break_even_seats,
             );
         }
-        let tier_changed = self.tier.is_some() || next_tier != current_tier;
+        let tier_changed = next_tier != current_tier;
         if !tier_changed
             && current_billing.billing_mode == BillingMode::PerSeat
             && next_tier.supports_per_seat()

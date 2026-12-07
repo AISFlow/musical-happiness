@@ -421,13 +421,9 @@ impl Store {
         .await
     }
 
-    /// Removes for good a workspace of the handle's organization that was put in the
-    /// trash before `deleted_before`, and everything in it: each of its boards goes into
-    /// the trash as a board that is deleted does, and from there for good with every
-    /// other board of it in the trash, as the boards of the trash go
-    /// ([`Store::purge_trash`]): their files are doomed. Then its categories, its
-    /// members and its audit log go with it. Nothing happens to a workspace that is not
-    /// there, in use, or in the trash since `deleted_before` or later.
+    /// Removes for good a workspace of the handle's organization put in the trash
+    /// before `deleted_before`, with its boards, files, categories, members, and audit
+    /// log. Nothing happens if it is in use or trashed at `deleted_before` or later.
     ///
     /// # Errors
     ///
@@ -437,23 +433,10 @@ impl Store {
         workspace_id: &str,
         deleted_before: i64,
     ) -> Result<Purged, StoreError> {
-        self.transaction(async |scope| {
-            // The organization's first, as deleting a board takes it before the board's:
-            // with a joining of the workspace that ends meanwhile (`joinings`). Its row
-            // alone: an organization no longer in use still has its trash emptied.
-            let held_org = hold_organization_row(scope).await?;
-            // Held against a restoration under way, which then finds nothing to restore.
-            let mut sql = scope.sql("SELECT id FROM workspaces WHERE id = ");
-            sql.bind(Id(workspace_id))
-                .push_bind(" AND org_id = ", scope.org()?)
-                .push(" AND deleted_at IS NOT NULL")
-                .push_bind(" AND deleted_at < ", Time(deleted_before));
-            sql.push_lock(scope.row_lock(LockRank::Workspace, workspace_id, RowLock::Update));
-            if !scope.exists(sql).await? {
-                return Ok(Purged::default());
-            }
-            remove_workspace(scope, held_org, workspace_id).await
-        })
+        self.purge_workspace_with(
+            workspace_id,
+            crate::entitlements::TrashCutoff::Before(deleted_before),
+        )
         .await
     }
 

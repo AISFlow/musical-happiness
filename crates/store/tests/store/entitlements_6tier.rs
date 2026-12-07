@@ -1,18 +1,20 @@
-//! Store integration tests for Wave 24A-2: 6-tier seeded catalog, exact binary-unit
-//! flat & per-seat pool scaling, Auto-Snap Pricing Invariant, DB CHECK constraints,
-//! 1-seat capability preservation, personal space isolation, downgrade non-eviction
-//! safety, statutory mail exemption across all 6 tiers & billing modes, and per-seat
-//! product daily stats utilization.
+//! Store integration tests for the 6-tier entitlement model: seeded catalog, exact
+//! binary-unit flat & per-seat pool scaling, Auto-Snap Pricing Invariant, DB CHECK
+//! constraints, 1-seat capability preservation, personal space isolation, downgrade
+//! non-eviction safety, statutory mail exemption across all 6 tiers & billing modes,
+//! per-seat product daily stats utilization, and per-organization `trash_retention_days`
+//! purge enforcement.
 
 use fvoci_model::product_stats::{ProductStatBucket, ProductStatMetric, UtcDay};
 use fvoci_model::{
-    BillingMode, Capability, Container, EntitlementGrantRequest, EntitlementMode, FileRecord,
-    InvalidBillingSelection, Limit, MailKind, OperatorAuditChannel, OperatorAuditOutcome, OrgRole,
-    Tier, new_id,
+    BillingMode, Block, BlockType, Capability, Container, EntitlementGrantRequest, EntitlementMode,
+    EntitlementOverrides, FileRecord, InvalidBillingSelection, Limit, MailKind,
+    OperatorAuditChannel, OperatorAuditOutcome, OrgRole, Tier, new_id,
 };
+use fvoci_store::testing::time_sql;
 use fvoci_store::{
     MailPayload, NewMail, NewOperatorAudit, OverPlan, PlanGrant, PlanGrantOutcome, StoreError,
-    Tenant,
+    Tenant, WorkspaceTrashing,
 };
 
 use crate::common::{self, TestStore};
@@ -21,6 +23,7 @@ const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 const TIB: u64 = 1024 * GIB;
 const T0: i64 = 1_800_000_000_000;
+const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 
 fn audit<'a>(actor: &'a str, org_id: &'a str, reason: &'a str) -> NewOperatorAudit<'a> {
     NewOperatorAudit {
@@ -329,8 +332,7 @@ async fn per_seat_scaling_auto_snap_and_db_checks_hold() {
         assert_tier_per_seat_and_snap(&test, &op, &case).await;
     }
 
-    // Requesting per_seat with omitted tier on a FREE org is rejected with InvalidBilling.
-    let _ = apply_grant(
+    let back_to_free = apply_grant(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -340,6 +342,11 @@ async fn per_seat_scaling_auto_snap_and_db_checks_hold() {
         },
     )
     .await;
+    assert!(
+        matches!(back_to_free, PlanGrantOutcome::Granted(_)),
+        "expected Granted, got {back_to_free:?}"
+    );
+    // Requesting per_seat with omitted tier on a FREE org is rejected with InvalidBilling.
     let invalid = apply_grant(
         &test,
         &op,
@@ -384,7 +391,7 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
     let test = common::setup().await;
     test.set_entitlement_mode(EntitlementMode::On);
     let op = common::user(&test, "founder").await;
-    let _ = apply_grant(
+    let start_team = apply_grant(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -395,6 +402,10 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
         },
     )
     .await;
+    assert!(
+        matches!(start_team, PlanGrantOutcome::Granted(_)),
+        "expected Granted, got {start_team:?}"
+    );
     let mut member_ids = vec![op.clone()];
     for i in 1..8 {
         member_ids.push(common::user(&test, &format!("team_member_{i}")).await);
@@ -402,7 +413,7 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
     assert_eq!(member_ids.len(), 8);
 
     // Downgrade to TEAM per_seat(3): all 8 existing members stay intact!
-    let _ = apply_grant(
+    let reduced = apply_grant(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -414,6 +425,10 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
         },
     )
     .await;
+    assert!(
+        matches!(reduced, PlanGrantOutcome::Granted(_)),
+        "expected Granted, got {reduced:?}"
+    );
     for uid in &member_ids {
         assert!(
             test.is_organization_member(uid)
@@ -464,7 +479,7 @@ async fn statutory_mail_stays_exempt_across_all_6_tiers_and_billing_modes() {
             workspace_mail_per_month: Some(0),
             ..fvoci_model::EntitlementOverrides::default()
         };
-        let _ = apply_grant(
+        let granted = apply_grant(
             &test,
             &op,
             EntitlementGrantRequest {
@@ -477,6 +492,10 @@ async fn statutory_mail_stays_exempt_across_all_6_tiers_and_billing_modes() {
             },
         )
         .await;
+        assert!(
+            matches!(granted, PlanGrantOutcome::Granted(_)),
+            "expected Granted for {tier} {billing_mode}, got {granted:?}"
+        );
         let payload = MailPayload::new("{}".to_owned());
         let id_inv = new_id();
         let held_inv = test
@@ -593,6 +612,375 @@ async fn product_stats_supports_new_tier_buckets_and_per_seat_utilization() {
         Some(5),
         "per-seat 120 GiB cap puts 100 GiB in 75_90: {rows:?}"
     );
+
+    test.teardown().await;
+}
+
+#[derive(Clone, Copy)]
+enum TrashWorkspace {
+    Include,
+    Omit,
+}
+
+#[derive(Clone, Copy)]
+enum ExpectedState {
+    Kept,
+    Purged,
+}
+
+struct RetentionSeed {
+    org_id: String,
+    live_board: String,
+    orphan_file: String,
+    trashed_board: String,
+    trashed_block: String,
+    trashed_ws: Option<String>,
+}
+
+async fn seed_extra_trashed_workspace(
+    test: &TestStore,
+    org_id: &str,
+    scoped: &fvoci_store::Store,
+    owner: &str,
+    mode: TrashWorkspace,
+) -> Option<String> {
+    if matches!(mode, TrashWorkspace::Omit) {
+        return None;
+    }
+    test.system()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' WHERE org_id = '{org_id}' AND user_id = '{owner}'"
+        ))
+        .await
+        .expect("promote org admin");
+    let extra_id = new_id();
+    scoped
+        .create_workspace(&fvoci_model::Workspace {
+            id: extra_id.clone(),
+            title: "Doomed WS".to_owned(),
+            ..fvoci_model::Workspace::default()
+        })
+        .await
+        .expect("extra ws");
+    assert_eq!(
+        scoped
+            .trash_workspace(&extra_id, owner)
+            .await
+            .expect("trash ws"),
+        WorkspaceTrashing::Done,
+        "extra workspace should move into trash"
+    );
+    Some(extra_id)
+}
+
+async fn stamp_seed_at_t0(test: &TestStore, seed: &RetentionSeed) {
+    let t0_sql = time_sql(T0);
+    for stmt in [
+        format!(
+            "UPDATE deleted_containers SET deleted_at = {t0_sql} WHERE id = '{}'",
+            seed.trashed_board
+        ),
+        format!(
+            "UPDATE deleted_blocks SET deleted_at = {t0_sql} WHERE id = '{}'",
+            seed.trashed_block
+        ),
+        format!(
+            "UPDATE files SET unreferenced_at = {t0_sql} WHERE id = '{}'",
+            seed.orphan_file
+        ),
+    ] {
+        test.system()
+            .execute_unchecked(&stmt)
+            .await
+            .expect("stamp T0");
+    }
+    if let Some(ws) = &seed.trashed_ws {
+        test.system()
+            .execute_unchecked(&format!(
+                "UPDATE workspaces SET deleted_at = {t0_sql} WHERE id = '{ws}'"
+            ))
+            .await
+            .expect("stamp ws T0");
+    }
+}
+
+async fn seed_trashed_items(
+    test: &TestStore,
+    org_id: &str,
+    ws_id: &str,
+    owner: &str,
+    trash_ws: TrashWorkspace,
+) -> RetentionSeed {
+    let scoped = test.for_org(org_id).expect("org scope");
+    let live_board_id = new_id();
+    let mut live_board = Container {
+        id: live_board_id.clone(),
+        workspace_id: ws_id.to_owned(),
+        title: "Live".to_owned(),
+        ..Container::default()
+    };
+    scoped
+        .insert_container(&mut live_board, owner)
+        .await
+        .expect("live board");
+
+    let trashed_block = new_id();
+    let mut card = Block {
+        id: trashed_block.clone(),
+        container_id: live_board_id.clone(),
+        block_type: BlockType::Card,
+        title: "Old Card".to_owned(),
+        ..Block::default()
+    };
+    scoped.insert_block(&mut card, owner).await.expect("card");
+    scoped
+        .delete_block(&trashed_block, owner)
+        .await
+        .expect("delete card");
+
+    let orphan_file = new_id();
+    scoped
+        .save_file_record(&FileRecord {
+            id: orphan_file.clone(),
+            container_id: live_board_id.clone(),
+            stored_name: "orphan.txt".to_owned(),
+            path: format!("{org_id}/orphan.txt"),
+            name: "orphan.txt".to_owned(),
+            extension: ".txt".to_owned(),
+            size: 128,
+            created_at: T0,
+            ..FileRecord::default()
+        })
+        .await
+        .expect("file");
+
+    let trashed_board = new_id();
+    let mut doomed_board = Container {
+        id: trashed_board.clone(),
+        workspace_id: ws_id.to_owned(),
+        title: "Trashed".to_owned(),
+        ..Container::default()
+    };
+    scoped
+        .insert_container(&mut doomed_board, owner)
+        .await
+        .expect("doomed board");
+    scoped
+        .delete_container(&trashed_board, owner)
+        .await
+        .expect("delete board");
+
+    let trashed_ws = seed_extra_trashed_workspace(test, org_id, &scoped, owner, trash_ws).await;
+    let seed = RetentionSeed {
+        org_id: org_id.to_owned(),
+        live_board: live_board_id,
+        orphan_file,
+        trashed_board,
+        trashed_block,
+        trashed_ws,
+    };
+    stamp_seed_at_t0(test, &seed).await;
+    seed
+}
+
+async fn run_due_purges(test: &TestStore, now: i64, fallback_days: i64) {
+    let fallback_ms = fallback_days * DAY_MS;
+    test.system()
+        .purge_trash_due(now, fallback_ms)
+        .await
+        .expect("purge trash due");
+    for (org_id, ws_id) in test
+        .system()
+        .workspaces_to_purge_due(now, fallback_ms)
+        .await
+        .expect("workspaces to purge due")
+    {
+        test.for_org(&org_id)
+            .expect("org")
+            .purge_workspace_due(&ws_id, now, fallback_ms)
+            .await
+            .expect("purge workspace due");
+    }
+    test.system()
+        .collect_unreferenced_files_due(now, fallback_ms)
+        .await
+        .expect("collect unreferenced due");
+}
+
+async fn assert_seed_state(
+    test: &TestStore,
+    seed: &RetentionSeed,
+    want: ExpectedState,
+    label: &str,
+) {
+    let kept = matches!(want, ExpectedState::Kept);
+    let scoped = test.for_org(&seed.org_id).expect("org");
+    assert_eq!(
+        scoped
+            .get_deleted_container(&seed.trashed_board)
+            .await
+            .is_ok(),
+        kept,
+        "{label}: deleted_container kept={kept}"
+    );
+    assert_eq!(
+        scoped.get_deleted_block(&seed.trashed_block).await.is_ok(),
+        kept,
+        "{label}: deleted_block kept={kept}"
+    );
+    let file_exists = scoped
+        .get_file_record(&seed.live_board, "orphan.txt")
+        .await
+        .is_ok();
+    assert_eq!(file_exists, kept, "{label}: orphan file kept={kept}");
+    if let Some(ws_id) = &seed.trashed_ws {
+        let ws_exists = test
+            .system()
+            .workspaces_to_purge(i64::MAX)
+            .await
+            .expect("list trashed workspaces")
+            .iter()
+            .any(|(_, id)| id == ws_id);
+        assert_eq!(ws_exists, kept, "{label}: trashed workspace kept={kept}");
+    }
+}
+
+async fn grant_retention_org(
+    test: &TestStore,
+    op: &str,
+    org_id: &str,
+    tier: Tier,
+    days: Option<u32>,
+) {
+    let req = EntitlementGrantRequest {
+        tier: Some(tier),
+        overrides: EntitlementOverrides {
+            trash_retention_days: days,
+            ..EntitlementOverrides::default()
+        },
+        reason: format!("set {tier}"),
+        ..EntitlementGrantRequest::default()
+    }
+    .checked()
+    .expect("valid grant");
+    let a = audit(op, org_id, &req.reason);
+    let outcome = test
+        .for_org(org_id)
+        .expect("org")
+        .grant_plan(&PlanGrant {
+            grant: &req,
+            granted_by: Some(op),
+            audit: &a,
+        })
+        .await
+        .expect("grant");
+    assert!(
+        matches!(outcome, PlanGrantOutcome::Granted(_)),
+        "{outcome:?}"
+    );
+}
+
+/// Under `entitlements = on`, trash and unreferenced-file cleanup enforce each org's
+/// resolved `trash_retention_days`: 8-day-old items are purged for `FREE` (7d) and
+/// personal spaces (7d), kept for `EDU` (14d), and 400-day-old items are never purged
+/// for `ENTERPRISE` (`NULL` indefinite) unless overridden; under `off`, server default runs.
+#[tokio::test]
+async fn per_org_trash_retention_enforces_tier_overrides_personal_and_indefinite() {
+    let test = common::setup().await;
+    test.set_entitlement_mode(EntitlementMode::On);
+    let unset = test.scoped(Tenant::Unset);
+    let op = common::user(&test, "retention_op").await;
+
+    let (edu_org, edu_ws) = common::organization(&unset, "edu-org").await;
+    let (ent_org, ent_ws) = common::organization(&unset, "ent-org").await;
+    let (ent_ov_org, ent_ov_ws) = common::organization(&unset, "ent-ov-org").await;
+    let (own_space, own_ws) = common::in_own_space(&test, &op).await;
+
+    grant_retention_org(&test, &op, &edu_org, Tier::Edu, None).await;
+    grant_retention_org(&test, &op, &ent_org, Tier::Enterprise, None).await;
+    grant_retention_org(&test, &op, &ent_ov_org, Tier::Enterprise, Some(30)).await;
+
+    let edu_admin = common::user(&test.for_org(&edu_org).expect("edu"), "edu_a").await;
+    let ent_admin = common::user(&test.for_org(&ent_org).expect("ent"), "ent_a").await;
+    let ent_ov_admin = common::user(&test.for_org(&ent_ov_org).expect("ov"), "ov_a").await;
+
+    let free_seed = seed_trashed_items(
+        &test,
+        &test.org_id,
+        &test.workspace_id,
+        &op,
+        TrashWorkspace::Include,
+    )
+    .await;
+    let edu_seed = seed_trashed_items(
+        &test,
+        &edu_org,
+        &edu_ws,
+        &edu_admin,
+        TrashWorkspace::Include,
+    )
+    .await;
+    let ent_seed = seed_trashed_items(
+        &test,
+        &ent_org,
+        &ent_ws,
+        &ent_admin,
+        TrashWorkspace::Include,
+    )
+    .await;
+    let ent_ov_seed = seed_trashed_items(
+        &test,
+        &ent_ov_org,
+        &ent_ov_ws,
+        &ent_ov_admin,
+        TrashWorkspace::Include,
+    )
+    .await;
+    let own_org_id = own_space.tenant().org_id().expect("own org id");
+    let own_seed = seed_trashed_items(&test, &own_org_id, &own_ws, &op, TrashWorkspace::Omit).await;
+
+    // At T0 + 8 days: FREE (7d) and Personal (7d) are purged; EDU (14d) & ENTERPRISE stay.
+    run_due_purges(&test, T0 + 8 * DAY_MS, 30).await;
+    assert_seed_state(&test, &free_seed, ExpectedState::Purged, "FREE at 8d").await;
+    assert_seed_state(&test, &own_seed, ExpectedState::Purged, "Personal at 8d").await;
+    assert_seed_state(&test, &edu_seed, ExpectedState::Kept, "EDU at 8d").await;
+    assert_seed_state(&test, &ent_seed, ExpectedState::Kept, "ENTERPRISE at 8d").await;
+    assert_seed_state(
+        &test,
+        &ent_ov_seed,
+        ExpectedState::Kept,
+        "ENTERPRISE override(30d) at 8d",
+    )
+    .await;
+
+    // At T0 + 400 days: EDU (14d) & ENTERPRISE override(30d) are purged; ENTERPRISE (NULL) stays!
+    run_due_purges(&test, T0 + 400 * DAY_MS, 30).await;
+    assert_seed_state(&test, &edu_seed, ExpectedState::Purged, "EDU at 400d").await;
+    assert_seed_state(
+        &test,
+        &ent_ov_seed,
+        ExpectedState::Purged,
+        "ENTERPRISE override(30d) at 400d",
+    )
+    .await;
+    assert_seed_state(
+        &test,
+        &ent_seed,
+        ExpectedState::Kept,
+        "ENTERPRISE indefinite at 400d",
+    )
+    .await;
+
+    // Turning entitlements OFF falls back to server-wide default (30d), purging the 400d item.
+    test.set_entitlement_mode(EntitlementMode::Off);
+    run_due_purges(&test, T0 + 400 * DAY_MS, 30).await;
+    assert_seed_state(
+        &test,
+        &ent_seed,
+        ExpectedState::Purged,
+        "entitlements=off fallback at 400d",
+    )
+    .await;
 
     test.teardown().await;
 }

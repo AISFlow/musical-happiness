@@ -181,9 +181,6 @@ impl Store {
                 Some(before) => base_now.max(before.created_at.saturating_add(1)),
                 None => base_now,
             };
-            if settings.issuer != provider.issuer {
-                crate::entitlements::require_enterprise_policies(scope).await?;
-            }
             let mut sql = scope.sql([
                 "INSERT INTO oidc_pending_providers (org_id, ",
                 PENDING_COLUMNS,
@@ -252,8 +249,7 @@ impl Store {
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::OverPlan`] if switching issuers exceeds the plan,
-    /// [`StoreError::NoOrganization`] if the handle names none, and
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
     /// [`StoreError::Database`] if a statement fails.
     pub async fn finish_oidc_trial(
         &self,
@@ -319,9 +315,6 @@ impl Store {
                     false
                 }
             };
-            if pending.issuer != before.issuer {
-                crate::entitlements::require_enterprise_policies(scope).await?;
-            }
             let mut sql = scope.sql("DELETE FROM oidc_pending_providers WHERE org_id = ");
             sql.bind(scope.org()?);
             scope.execute(sql).await?;

@@ -292,11 +292,11 @@ impl Store {
     ) -> Result<Option<NotedTest>, StoreError> {
         self.transaction(async |scope| {
             held_by_admin(scope, actor_id).await?;
+            crate::entitlements::require_org_webhooks(scope).await?;
             // The test is one that turning off parks, or none.
             if hold_endpoint(scope, endpoint_id).await? != Some(true) {
                 return Ok(None);
             }
-            crate::entitlements::require_org_webhooks(scope).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_deliveries AS d (org_id, endpoint_id, event_id, \

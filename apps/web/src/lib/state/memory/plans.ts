@@ -386,7 +386,10 @@ export function grantPlan(
       field: 'alphaEarlyAdopter',
     });
   }
-  if (request.billingMode === null && request.licensedSeats !== null) {
+  if (
+    (request.billingMode === null || request.billingMode === 'flat') &&
+    request.licensedSeats !== null
+  ) {
     fail(400, 'licensedSeats requires billingMode to be per_seat', { field: 'licensedSeats' });
   }
   for (const [name, value] of Object.entries(request.overrides)) {
@@ -420,7 +423,7 @@ export function grantPlan(
       nextBillingMode = snapped.billingMode;
       nextSeats = snapped.licensedSeats;
     }
-  } else if (request.tier === null && nextTier === plan.tier && plan.billingMode === 'per_seat') {
+  } else if (nextTier === plan.tier && plan.billingMode === 'per_seat') {
     const snapped = normalizeBilling(nextRow, 'per_seat', plan.licensedSeats);
     nextBillingMode = snapped.billingMode;
     nextSeats = snapped.licensedSeats;

@@ -12397,7 +12397,7 @@ export interface components {
             /**
              * Format: int32
              * @description Licensed seat count when `billingMode` is `per_seat` (auto-snaps to `flat` at or
-             *     above the tier's break-even); ignored when `billingMode` is `flat`.
+             *     above the tier's break-even); must be omitted when `billingMode` is `flat`.
              */
             licensedSeats?: number | null;
             /** @description The overrides, all of them: one left out is taken away. */
@@ -18782,6 +18782,14 @@ export interface components {
              *     through the provider of `orgId` opens it.
              */
             ssoRequired: boolean;
+            /**
+             * Format: int32
+             * @description Days deleted items in this workspace's organization stay in the trash before
+             *     permanent deletion, or `None` when retention is indefinite (never purged).
+             *     Reflects the server's `trash_retention_days` when entitlements are off, and
+             *     the organization's resolved plan retention when entitlements are on.
+             */
+            trashRetentionDays: number | null;
         };
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {

@@ -193,6 +193,66 @@ describe('the plans of the organizations', () => {
         reason: 'zero seats',
       }),
     ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      api.grantOrgEntitlements(orgId, {
+        tier: 'team',
+        billingMode: 'flat',
+        licensedSeats: 3,
+        reason: 'flat with seats',
+      }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    // Restating the same tier without billingMode preserves per_seat.
+    await api.grantOrgEntitlements(orgId, {
+      tier: 'team',
+      billingMode: 'per_seat',
+      licensedSeats: 3,
+      reason: 'set per-seat',
+    });
+    const kept = await api.grantOrgEntitlements(orgId, {
+      tier: 'team',
+      overrides: { ...NO_OVERRIDES, trashRetentionDays: 120 },
+      reason: 'keep per-seat',
+    });
+    expect(kept.billingMode).toBe('per_seat');
+    expect(kept.licensedSeats).toBe(3);
+  });
+
+  it('clears stale stats and statsLoaded when switching statsDays so step-up retry works', async () => {
+    const { api } = await setup();
+    let failSeven = true;
+    const wrapped: OperatorAdminApi = new Proxy(api, {
+      get(target, key) {
+        if (key === 'productStats') {
+          return (days: number) => {
+            if (days === 7 && failSeven) {
+              return Promise.reject(
+                new BackendError(403, { status: 403, reason: 'password_confirmation_required' }),
+              );
+            }
+            return target.productStats(days);
+          };
+        }
+        const value: unknown = Reflect.get(target, key, target);
+        return typeof value === 'function' ? (value as () => unknown).bind(target) : value;
+      },
+    });
+    const store = new OperatorAdminStore(wrapped);
+    await store.load();
+    await store.plans.loadStats(30);
+    expect(store.plans.statsLoaded).toBe(true);
+    expect(store.plans.stats).toBeDefined();
+
+    await store.plans.loadStats(7);
+    expect(store.plans.statsDays).toBe(7);
+    expect(store.plans.statsLoaded).toBe(false);
+    expect(store.plans.stats).toBeUndefined();
+    expect(store.stepUpModal).toBe(true);
+
+    failSeven = false;
+    await store.plans.loadStats();
+    expect(store.plans.statsLoaded).toBe(true);
+    expect(store.plans.stats).toBeDefined();
   });
 
   it('drops the plan of an organization named before', async () => {

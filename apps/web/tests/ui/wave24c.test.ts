@@ -291,7 +291,21 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
       target: { value: 'per_seat' },
     });
+    // Blank or zero seat counts in per_seat mode show a validation error instead of flat pools.
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
+    expect(screen.getByTestId('plan-calc-seats')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '0' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    // TEAM per_seat(3) scales pools to 3 members, 150 GiB, 7,500 forms/mail.
     await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '3' } });
+    expect(screen.queryByTestId('plan-calc-seats-error')).toBeNull();
     expect(screen.getByTestId('plan-calc-preview')).toHaveTextContent('7,500');
     expect(screen.queryByTestId('plan-calc-auto-snap')).toBeNull();
 
@@ -536,6 +550,6 @@ describe('/admin ProductStatsTab', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('operator-stats-suppressed').length).toBeGreaterThan(0);
     });
-    expect(screen.getByTestId('operator-stats-table')).toHaveTextContent('— (< 5)');
+    expect(screen.getByTestId('operator-stats-table')).toHaveTextContent('— (Suppressed)');
   });
 });

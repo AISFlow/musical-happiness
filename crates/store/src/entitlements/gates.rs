@@ -247,18 +247,6 @@ pub(crate) async fn require_sso_entitlement(scope: &mut Scope<'_>) -> Result<(),
     .await
 }
 
-/// Requires `can_manage_enterprise_policies` on the scope's organization (e.g. multi-IdP),
-/// holding `OrgPlan`.
-pub(crate) async fn require_enterprise_policies(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    require_flag(
-        scope,
-        PlanRead::Held,
-        Capability::CanManageEnterprisePolicies,
-        |plan| plan.can_manage_enterprise_policies,
-    )
-    .await
-}
-
 /// Whether the scope's organization currently has `can_hide_form_badge`.
 pub(crate) async fn can_hide_form_badge(
     scope: &mut Scope<'_>,

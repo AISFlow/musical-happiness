@@ -1,13 +1,13 @@
-//! API integration tests for Wave 24A-2:
+//! API integration tests for the 6-tier entitlement model:
 //! - 6 tiers + orthogonal `billingMode` (`flat` | `per_seat`) + Auto-Snap Pricing Invariant
 //! - 1-seat paid org capability non-degradation
 //! - Unified `max_members` gate (invitation creation, invitation email send, join-acceptance,
-//!   OIDC `auto_join`) + Downgrade Safety (P1 non-eviction invariant)
-//! - Domain capability gates: `can_use_board_automations` (23A), `can_use_org_webhooks` +
-//!   Slack/Discord presets + webhook test (23B + 27C), `can_require_sso` (`TEAM_PRO`+), and
-//!   `can_manage_enterprise_policies` (multi-`IdP` on `ENTERPRISE`, 1 self-serve `IdP` on `TEAM_PRO`).
+//!   OIDC `auto_join`) + Downgrade Safety (non-eviction invariant)
+//! - Domain capability gates: `can_use_board_automations`, `can_use_org_webhooks` +
+//!   Slack/Discord presets + webhook test, `can_require_sso` (`TEAM_PRO`+ with in-place
+//!   single-`IdP` rotation and carry-over), and per-organization `trash_retention_days`.
 
-use fvoci_model::{Container, OrgRole};
+use fvoci_model::{Container, OrgKind, OrgRole, UserWorkspace};
 use serde_json::{Value, json};
 
 use crate::automations::triage;
@@ -15,11 +15,13 @@ use crate::board_forms::select;
 use crate::common::{
     Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer,
 };
-use crate::fake_oidc::{FakeProvider, Person};
+use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
 use crate::fake_smtp::FakeSmtp;
 use crate::oidc::{Browser, Outcome, org_of, set_provider, with_key_and_private_addresses};
 use crate::plans::{check_plan_limit, grant, on, operator};
 use crate::sso::{Passwords, admin_through_provider, require_sso};
+use crate::sso_carry_over::{ADA, Visitor, held_page};
+use crate::sso_pending::try_pending;
 use crate::webhook_sink::with_webhooks;
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -133,6 +135,7 @@ async fn operator_grants_auto_snap_per_seat_and_expose_6tier_catalog() {
     for payload in [
         json!({"tier": "team", "billingMode": "per_seat", "reason": "missing seats"}),
         json!({"tier": "team", "billingMode": "per_seat", "licensedSeats": 0, "reason": "zero seats"}),
+        json!({"tier": "team", "billingMode": "flat", "licensedSeats": 3, "reason": "flat with seats"}),
     ] {
         let bad = grant(&op, &org_id, &payload).await;
         bad.check_bad_request();
@@ -166,6 +169,27 @@ async fn operator_grants_auto_snap_per_seat_and_expose_6tier_catalog() {
     );
     assert_eq!(team_3["entitlements"]["trashRetentionDays"], json!(90));
     assert_eq!(team_3["tiers"].as_array().expect("tiers").len(), 6);
+
+    // Restating the current tier without `billingMode` preserves `per_seat` billing.
+    let same_tier_override: Value = grant(
+        &op,
+        &org_id,
+        &json!({
+            "tier": "team",
+            "overrides": {"trashRetentionDays": 120},
+            "reason": "keep per_seat on same-tier grant",
+        }),
+    )
+    .await
+    .ok_json();
+    assert_eq!(same_tier_override["tier"], json!("team"));
+    assert_eq!(same_tier_override["billingMode"], json!("per_seat"));
+    assert_eq!(same_tier_override["licensedSeats"], json!(3));
+    assert_eq!(same_tier_override["entitlements"]["maxMembers"], json!(3));
+    assert_eq!(
+        same_tier_override["entitlements"]["trashRetentionDays"],
+        json!(120)
+    );
 
     assert_auto_snap_and_usage(&op, &org_id).await;
     ts.teardown().await;
@@ -366,7 +390,7 @@ async fn downgrade_evicts_zero_members_and_gates_invites_mail_and_joins() {
     fake.stop();
 }
 
-/// Board automations (`23A`): gated by `can_use_board_automations` (`TEAM`+, including 1-seat
+/// Board automations: gated by `can_use_board_automations` (`TEAM`+, including 1-seat
 /// `TEAM per_seat(1)`). Downgrading to `FREE`/`EDU_PRO` preserves existing rules, lets admins
 /// list/disable/delete them, and refuses creating or re-enabling rules with `403 plan_limit`.
 #[tokio::test]
@@ -430,7 +454,7 @@ async fn board_automations_gated_by_capability_and_preserved_on_downgrade() {
     ts.teardown().await;
 }
 
-/// Org webhooks & Slack/Discord presets (`23B` + `27C`): gated on `can_use_org_webhooks` and
+/// Org webhooks & Slack/Discord presets: gated on `can_use_org_webhooks` and
 /// `max_org_webhooks` at both endpoint creation and endpoint test, including 1-seat `TEAM`.
 #[tokio::test]
 async fn org_webhooks_and_presets_gated_at_create_and_test() {
@@ -509,11 +533,12 @@ async fn org_webhooks_and_presets_gated_at_create_and_test() {
     ts.teardown().await;
 }
 
-/// OIDC SSO & multi-`IdP` (`27C`): `TEAM_PRO` (including 1-seat!) gets `can_require_sso` (1
-/// self-serve `IdP` + SSO enforcement + verified domains) and refuses adding/switching to a 2nd
-/// issuer with `can_manage_enterprise_policies`; `ENTERPRISE` allows multi-`IdP` transitions.
+/// OIDC SSO and in-place single-`IdP` rotation: `FREE`/`EDU`/`EDU_PRO`/`TEAM` get
+/// `403 plan_limit` (`can_require_sso`) on SSO enforcement, while `TEAM_PRO` (including
+/// 1-seat) enables `sso_required`, claims verified domains, and rotates its single `IdP`
+/// in-place via pending provider trial + former-provider carry-over without turning SSO off.
 #[tokio::test]
-async fn team_pro_gets_single_idp_sso_and_enterprise_unlocks_multi_idp() {
+async fn team_pro_gets_single_idp_sso_and_in_place_rotation_while_sso_required() {
     let idp1 = FakeProvider::start().await;
     let idp2 = FakeProvider::start().await;
     let ts = Setup::native()
@@ -535,19 +560,26 @@ async fn team_pro_gets_single_idp_sso_and_enterprise_unlocks_multi_idp() {
         .expect("verified emails");
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &idp1).await;
+    // Member Ada signs in through `idp1` before rotation so she can carry over afterward.
+    idp1.sign_in_as(Person::new(ADA, "ada@old.example.com"));
+    let ada_before = Visitor::new(&ts, &[&idp1, &idp2]);
+    assert_eq!(ada_before.sign_in(&org_id).await, "/");
+    let ada_id = ada_before.session(&ts).expect("ada session").me().await.id;
     let admin_sso = admin_through_provider(&ts, &idp1, &org_id).await;
     let op = operator(&ts, &ts.client).await;
 
-    // TEAM still cannot enable SSO (`can_require_sso = false`).
-    grant(&op, &org_id, &json!({"tier": "team", "reason": "team"}))
-        .await
-        .check_ok();
-    check_plan_limit(
-        &require_sso(&admin_sso, &org_id, &idp1, Passwords::Refused).await,
-        "can_require_sso",
-    );
+    // FREE, EDU, EDU_PRO, and TEAM cannot enable SSO enforcement (`can_require_sso = false`).
+    for tier in ["free", "edu", "edu_pro", "team"] {
+        grant(&op, &org_id, &json!({"tier": tier, "reason": tier}))
+            .await
+            .check_ok();
+        check_plan_limit(
+            &require_sso(&admin_sso, &org_id, &idp1, Passwords::Refused).await,
+            "can_require_sso",
+        );
+    }
 
-    // 1-seat TEAM_PRO per_seat(1) enables SSO enforcement and verified domains!
+    // 1-seat TEAM_PRO per_seat(1) enables SSO enforcement and verified domains.
     grant(
         &op,
         &org_id,
@@ -571,34 +603,10 @@ async fn team_pro_gets_single_idp_sso_and_enterprise_unlocks_multi_idp() {
         .await
         .check_created();
 
-    // TEAM_PRO attempting to configure a 2nd OIDC issuer (pending multi-IdP) gets 403
-    // `can_manage_enterprise_policies`.
-    let second_idp = json!({
-        "issuer": idp2.issuer,
-        "clientId": "second-client",
-        "clientSecret": "second-secret",
-        "autoJoin": true,
-        "enabled": true,
-        "ssoRequired": true,
-    });
-    let refused_multi = admin_sso
-        .put(&format!("/org/{org_id}/oidc"), &second_idp)
-        .await;
-    check_plan_limit(&refused_multi, "can_manage_enterprise_policies");
-
-    // Upgrading to ENTERPRISE unlocks configuring a 2nd OIDC issuer (saved as pending while enforced).
-    grant(
-        &op,
-        &org_id,
-        &json!({"tier": "enterprise", "reason": "multi-idp"}),
-    )
-    .await
-    .check_ok();
-    let saved: Value = admin_sso
-        .put(&format!("/org/{org_id}/oidc"), &second_idp)
-        .await
-        .ok_json();
-    assert_eq!(saved["pending"]["issuer"], json!(idp2.issuer));
+    // TEAM_PRO rotates its single IdP in-place while `sso_required = true`: pending save,
+    // pending trial, and former-provider account carry-over all succeed without disabling SSO.
+    let admin_new =
+        rotate_idp_in_place_and_carry_over(&ts, &admin_sso, &org_id, &idp1, &idp2, &ada_id).await;
 
     // Downgrading to FREE preserves active `ssoRequired: true` so security never weakens silently.
     grant(
@@ -608,7 +616,7 @@ async fn team_pro_gets_single_idp_sso_and_enterprise_unlocks_multi_idp() {
     )
     .await
     .check_ok();
-    let current: Value = admin_sso
+    let current: Value = admin_new
         .get(&format!("/org/{org_id}/oidc"))
         .await
         .ok_json();
@@ -618,6 +626,192 @@ async fn team_pro_gets_single_idp_sso_and_enterprise_unlocks_multi_idp() {
     ts.teardown().await;
     idp1.stop();
     idp2.stop();
+}
+
+async fn rotate_idp_in_place_and_carry_over(
+    ts: &TestServer,
+    admin_sso: &Client,
+    org_id: &str,
+    idp1: &FakeProvider,
+    idp2: &FakeProvider,
+    ada_id: &str,
+) -> Client {
+    let second_idp = json!({
+        "issuer": idp2.issuer,
+        "clientId": CLIENT_ID,
+        "clientSecret": CLIENT_SECRET,
+        "autoJoin": true,
+        "enabled": true,
+        "ssoRequired": true,
+    });
+    let saved: Value = admin_sso
+        .put(&format!("/org/{org_id}/oidc"), &second_idp)
+        .await
+        .ok_json();
+    assert_eq!(
+        saved["pending"]["issuer"],
+        json!(idp2.issuer),
+        "pending provider should store new issuer"
+    );
+    let tried = try_pending(ts, idp2, admin_sso, org_id).await;
+    assert_eq!(
+        tried.location,
+        format!("/org/{org_id}?oidc_pending=applied"),
+        "pending provider trial should apply cleanly"
+    );
+    let admin_new = ts.client_with_token(&tried.token.expect("new SSO session"));
+    let rotated: Value = admin_new
+        .get(&format!("/org/{org_id}/oidc"))
+        .await
+        .ok_json();
+    assert_eq!(
+        rotated["issuer"],
+        json!(idp2.issuer),
+        "active issuer should rotate to idp2"
+    );
+    assert_eq!(
+        rotated["ssoRequired"],
+        json!(true),
+        "ssoRequired stays active across rotation"
+    );
+    assert_eq!(
+        rotated["former"]["issuer"],
+        json!(idp1.issuer),
+        "former provider should retain idp1 for carry-over"
+    );
+
+    // Existing member Ada carries her account over from `idp1` (former) to `idp2`.
+    idp2.sign_in_as(Person::new("ada-at-idp2", "ada@new.example.com"));
+    let ada_after = Visitor::new(ts, &[idp1, idp2]);
+    assert_eq!(
+        ada_after.sign_in(org_id).await,
+        held_page(org_id),
+        "unknown idp2 identity should land on held carry-over page"
+    );
+    idp1.sign_in_as(Person::new(ADA, "ada@old.example.com"));
+    assert_eq!(
+        ada_after.carry_over(org_id).await,
+        Ok("/".to_owned()),
+        "former-provider carry-over should succeed"
+    );
+    assert_eq!(
+        ada_after.session(ts).expect("carried").me().await.id,
+        ada_id,
+        "carried-over session should keep Ada's original account"
+    );
+    admin_new
+}
+
+/// Workspace listing exposes each organization's resolved `trashRetentionDays` (`null` for
+/// indefinite ENTERPRISE, `7` for FREE/personal, server fallback when entitlements are off),
+/// and server housekeeping enforces those exact per-organization retention rules.
+#[tokio::test]
+async fn workspace_listing_and_housekeeping_follow_per_org_trash_retention() {
+    const DAY_MS: i64 = 86_400_000;
+    let ts = Setup::native()
+        .configure(|c| {
+            on(c);
+            c.trash_retention_days = 30;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let op = operator(&ts, &ts.client).await;
+
+    let listed =
+        async |c: &Client| -> Vec<UserWorkspace> { c.get("/users/me/workspaces").await.ok_json() };
+    let check_retention = |workspaces: &[UserWorkspace], shared_want: Option<u32>| {
+        let shared = workspaces
+            .iter()
+            .find(|w| w.kind == OrgKind::Shared)
+            .expect("shared ws");
+        let personal = workspaces
+            .iter()
+            .find(|w| w.kind == OrgKind::Personal)
+            .expect("personal ws");
+        assert_eq!(shared.trash_retention_days, shared_want, "shared retention");
+        assert_eq!(
+            personal.trash_retention_days,
+            Some(7),
+            "personal stays FREE 7d"
+        );
+    };
+
+    check_retention(&listed(&op).await, Some(7));
+    grant(&op, &org_id, &json!({"tier": "edu", "reason": "edu"}))
+        .await
+        .check_ok();
+    check_retention(&listed(&op).await, Some(14));
+    grant(
+        &op,
+        &org_id,
+        &json!({"tier": "enterprise", "reason": "indefinite"}),
+    )
+    .await
+    .check_ok();
+    check_retention(&listed(&op).await, None);
+    grant(
+        &op,
+        &org_id,
+        &json!({
+            "tier": "enterprise",
+            "overrides": {"trashRetentionDays": 45},
+            "reason": "override retention",
+        }),
+    )
+    .await
+    .check_ok();
+    let workspaces = listed(&op).await;
+    check_retention(&workspaces, Some(45));
+    let shared_ws_id = workspaces
+        .iter()
+        .find(|w| w.kind == OrgKind::Shared)
+        .expect("shared ws")
+        .id
+        .clone();
+
+    // Server housekeeping honors the active org's resolved retention (45d override):
+    // a trashed board stays at +40d and is purged at +46d.
+    let board: Value = op
+        .post(
+            &format!("/w/{shared_ws_id}/boards"),
+            &json!({"title": "Retention Board", "visibility": "open"}),
+        )
+        .await
+        .created_json();
+    let board_id = board["id"].as_str().expect("board id");
+    op.delete(&format!("/w/{shared_ws_id}/containers/{board_id}"))
+        .await
+        .check_no_content();
+    let now = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_millis(),
+    )
+    .expect("millis");
+    ts.app
+        .purge_trash(now + 40 * DAY_MS)
+        .await
+        .expect("purge 40d");
+    let trash_40: Value = op
+        .get(&format!("/w/{shared_ws_id}/trash/containers"))
+        .await
+        .ok_json();
+    assert_eq!(trash_40.as_array().map(Vec::len), Some(1), "kept at 40d");
+    ts.app
+        .purge_trash(now + 46 * DAY_MS)
+        .await
+        .expect("purge 46d");
+    let trash_46: Value = op
+        .get(&format!("/w/{shared_ws_id}/trash/containers"))
+        .await
+        .ok_json();
+    assert_eq!(trash_46.as_array().map(Vec::len), Some(0), "purged at 46d");
+
+    ts.teardown().await;
 }
 
 async fn assert_one_seat_edu_pro_retains_audit_export(ts: &TestServer, op: &Client) {

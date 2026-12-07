@@ -1,8 +1,8 @@
 <!--
   Tab 7 of `/admin`: cookieless, de-identified daily product statistics for the
-  last 30 days (selectable 7 / 30 / 90). Any cell counting fewer than k = 5
-  organizations is suppressed on the server (`count: null`) and rendered as
-  `— (< 5)`. No identifiers, addresses, emails, or diary rows ever appear.
+  last 30 days (selectable 7 / 30 / 90). Any cell suppressed by primary or
+  secondary suppression on the server (`count: null`) is rendered as
+  `— (Suppressed)`. No identifiers, addresses, emails, or diary rows ever appear.
 -->
 <script lang="ts">
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -170,7 +170,7 @@
                 <td class="px-3 py-2 whitespace-nowrap tabular-nums">
                   {#if row.count === null}
                     <span class="text-muted-foreground" data-testid="operator-stats-suppressed">
-                      {m.operator_stats_suppressed({ k: String(threshold) })}
+                      {m.operator_stats_suppressed()}
                     </span>
                   {:else}
                     {counts.format(row.count)}

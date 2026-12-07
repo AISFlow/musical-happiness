@@ -60,7 +60,13 @@
   }
 
   function syncSnap(row: TierEntitlements | undefined, mode: BillingMode, rawSeats: string): void {
-    const normalized = normalizeBilling(row, mode, parseSeats(rawSeats));
+    const seats = parseSeats(rawSeats);
+    if (mode === 'per_seat' && seats === null) {
+      billingMode = 'per_seat';
+      snappedNotice = '';
+      return;
+    }
+    const normalized = normalizeBilling(row, mode, seats);
     if (normalized.snappedToFlat && normalized.breakEvenSeats !== null && row) {
       billingMode = 'flat';
       seatsInput = '1';
@@ -111,9 +117,14 @@
     }
   }
 
+  const parsedSeats = $derived(parseSeats(seatsInput));
+  const seatsInvalid = $derived(
+    perSeatAllowed && billingMode === 'per_seat' && parsedSeats === null,
+  );
+
   const preview = $derived.by(() => {
-    if (!selectedRow) return undefined;
-    return resolveTierPool(selectedRow, billingMode, parseSeats(seatsInput));
+    if (!selectedRow || seatsInvalid) return undefined;
+    return resolveTierPool(selectedRow, billingMode, parsedSeats);
   });
 
   const previewRows = $derived.by(() => {
@@ -137,7 +148,7 @@
     <p class="text-xs text-muted-foreground">{m.org_plan_calc_lead()}</p>
   </div>
 
-  <div class="grid items-end gap-3 sm:grid-cols-3">
+  <div class="grid items-end gap-3 sm:grid-cols-2">
     <div class="grid gap-1">
       <Label for="{uid}-tier">{m.org_plan_calc_tier()}</Label>
       <select
@@ -182,6 +193,8 @@
           id="{uid}-seats"
           inputmode="numeric"
           autocomplete="off"
+          aria-invalid={seatsInvalid}
+          aria-describedby={seatsInvalid ? `${uid}-seats-error` : undefined}
           bind:value={() => seatsInput, onSeatsChange}
           data-testid="plan-calc-seats"
           class="text-base md:text-sm roomy:h-touch"
@@ -199,9 +212,20 @@
     {/if}
   </div>
 
+  {#if seatsInvalid}
+    <p
+      id="{uid}-seats-error"
+      class="text-xs text-destructive"
+      role="alert"
+      data-testid="plan-calc-seats-error"
+    >
+      {m.org_plan_calc_seats_invalid()}
+    </p>
+  {/if}
+
   {#if snappedNotice}
     <p
-      class="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs text-foreground"
+      class="rounded-md border border-primary/30 bg-primary/10 px-3 py-2 text-xs text-foreground"
       role="status"
       data-testid="plan-calc-auto-snap"
     >
