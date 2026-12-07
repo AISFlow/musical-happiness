@@ -260,6 +260,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/subscriptions/{userId}", "getSubscriptions"),
     ("GET", "/templates", "getTemplates"),
+    ("POST", "/starter-templates", "createStarterTemplate"),
     ("GET", "/trash/containers", "getDeletedContainers"),
     ("OPTIONS", "/uploads", "tusOptions"),
     ("POST", "/uploads", "tusCreate"),
@@ -321,6 +322,36 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "POST",
         "/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/restore",
         "restorePageBodyVersion",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/pages/{pageId}/body-versions/{fromVersion}/diff/{toVersion}",
+        "getPageBodyVersionDiff",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/pages/{pageId}/seals",
+        "listPageRevisionSeals",
+    ),
+    (
+        "POST",
+        "/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal",
+        "sealPageBodyVersion",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/verify",
+        "verifyPageRevisionSeal",
+    ),
+    (
+        "POST",
+        "/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/sign-off",
+        "counterSignPageRevisionSeal",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/receipt",
+        "downloadPageRevisionSealReceipt",
     ),
     ("POST", "/wikis/{wikiId}/pages/{pageId}/move", "movePage"),
     (

@@ -19,11 +19,13 @@ mod wiki;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Instant;
 
 use fvoci_model::{BLOCK_TITLE_MAX_CHARS, PageLimits};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::bundle::{BundleEntry, SafeBundle};
+use super::bundle_stream::check_parse_deadline;
 use super::markdown_nodes::BodyBudget;
 use super::notion_csv::ParsedCsvDatabase;
 use super::staged::StagedArchive;
@@ -58,6 +60,11 @@ struct LogicalEntry<'a> {
 struct AssetLookup {
     by_logical: HashMap<String, BundleEntry>,
     md_to_block_id: HashMap<String, String>,
+    notion_id_to_block_id: HashMap<String, String>,
+    title_to_block_id: HashMap<String, String>,
+    norm_title_to_block_id: HashMap<String, String>,
+    asset_by_basename: HashMap<String, (String, BundleEntry)>,
+    asset_by_norm_basename: HashMap<String, (String, BundleEntry)>,
 }
 
 /// Pre-parsed Notion CSV databases along with claimed companion Markdown paths and item count.
@@ -80,6 +87,8 @@ pub(crate) async fn convert_notion_bundle(
     limits: &BundleLimits,
     page_limits: PageLimits,
 ) -> Result<StagedArchive, AppError> {
+    let deadline = Instant::now() + limits.parse_timeout;
+    check_parse_deadline(deadline, limits.parse_timeout)?;
     let (wrapper_title, logical_entries) = strip_single_wrapper(bundle.entries());
     let mut summary = ImportSummary::new(ImportFormat::Notion);
     for skipped in bundle.skipped() {
@@ -94,7 +103,7 @@ pub(crate) async fn convert_notion_bundle(
         claimed_mds,
         mut md_to_block_id,
         planned_items,
-    } = plan_csv_databases(csv_specs, &logical_entries, bundle, limits).await?;
+    } = plan_csv_databases(csv_specs, &logical_entries, bundle, limits, deadline).await?;
 
     let wiki_mds: Vec<&LogicalEntry<'_>> = logical_entries
         .iter()
@@ -118,19 +127,14 @@ pub(crate) async fn convert_notion_bundle(
         page_limits,
     )?;
 
-    let lookup = Arc::new(AssetLookup {
-        by_logical: logical_entries
-            .iter()
-            .map(|item| (item.logical_path.clone(), item.entry.clone()))
-            .collect(),
-        md_to_block_id,
-    });
+    let lookup = Arc::new(build_asset_lookup(&logical_entries, md_to_block_id));
     let mut containers = Vec::new();
     let mut body_budget = BodyBudget::default();
     let mut conversion = Conversion {
         bundle,
         lookup: &lookup,
         limits,
+        deadline,
         body_budget: &mut body_budget,
         summary: &mut summary,
     };
@@ -222,8 +226,98 @@ struct Conversion<'a> {
     bundle: &'a SafeBundle,
     lookup: &'a Arc<AssetLookup>,
     limits: &'a BundleLimits,
+    deadline: Instant,
     body_budget: &'a mut BodyBudget,
     summary: &'a mut ImportSummary,
+}
+
+/// Builds deterministic lookup tables for relative paths, Notion `<32hex>` page IDs,
+/// Obsidian `[[Page Title]]` wikilinks, and shortest-path local asset basenames.
+fn build_asset_lookup(
+    logical_entries: &[LogicalEntry<'_>],
+    md_to_block_id: HashMap<String, String>,
+) -> AssetLookup {
+    let by_logical: HashMap<String, BundleEntry> = logical_entries
+        .iter()
+        .map(|item| (item.logical_path.clone(), item.entry.clone()))
+        .collect();
+    let mut sorted_md: Vec<(&String, &String)> = md_to_block_id.iter().collect();
+    sorted_md.sort_by(|a, b| a.0.cmp(b.0));
+
+    let mut notion_id_to_block_id = HashMap::new();
+    let mut title_to_block_id = HashMap::new();
+    let mut norm_title_to_block_id = HashMap::new();
+    for (path, block_id) in sorted_md {
+        let stem = strip_extension(path.rsplit('/').next().unwrap_or(path));
+        if let Some(hex_id) = extract_notion_id(stem) {
+            notion_id_to_block_id
+                .entry(hex_id.to_owned())
+                .or_insert_with(|| block_id.clone());
+        }
+        let clean = strip_notion_id(stem);
+        title_to_block_id
+            .entry(clean.clone())
+            .or_insert_with(|| block_id.clone());
+        title_to_block_id
+            .entry(stem.to_owned())
+            .or_insert_with(|| block_id.clone());
+        let norm = normalize_match_key(&clean);
+        if !norm.is_empty() {
+            norm_title_to_block_id
+                .entry(norm)
+                .or_insert_with(|| block_id.clone());
+        }
+        let path_stem = strip_extension(path);
+        title_to_block_id
+            .entry(path_stem.to_owned())
+            .or_insert_with(|| block_id.clone());
+    }
+
+    let mut sorted_assets: Vec<&LogicalEntry<'_>> = logical_entries
+        .iter()
+        .filter(|item| !is_markdown_path(&item.logical_path) && !is_csv_path(&item.logical_path))
+        .collect();
+    sorted_assets.sort_by(|a, b| a.logical_path.cmp(&b.logical_path));
+    let mut asset_by_basename = HashMap::new();
+    let mut asset_by_norm_basename = HashMap::new();
+    for item in sorted_assets {
+        let base = item
+            .logical_path
+            .rsplit('/')
+            .next()
+            .unwrap_or(&item.logical_path);
+        asset_by_basename
+            .entry(base.to_owned())
+            .or_insert_with(|| (item.logical_path.clone(), item.entry.clone()));
+        let norm = normalize_match_key(base);
+        if !norm.is_empty() {
+            asset_by_norm_basename
+                .entry(norm)
+                .or_insert_with(|| (item.logical_path.clone(), item.entry.clone()));
+        }
+    }
+
+    AssetLookup {
+        by_logical,
+        md_to_block_id,
+        notion_id_to_block_id,
+        title_to_block_id,
+        norm_title_to_block_id,
+        asset_by_basename,
+        asset_by_norm_basename,
+    }
+}
+
+/// Extracts a Notion 32-lowercase-hex page identifier from a stem (either trailing
+/// `" <32hex>"` or bare `"<32hex>"`).
+pub(super) fn extract_notion_id(stem: &str) -> Option<&str> {
+    let trimmed = stem.trim();
+    let candidate = trimmed.rsplit_once(' ').map_or(trimmed, |(_, tail)| tail);
+    (candidate.len() == 32
+        && candidate
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')))
+    .then_some(candidate)
 }
 
 /// Strips Notion's trailing `" <32 lowercase hex chars>"` export suffix from a name.
@@ -246,18 +340,17 @@ pub(crate) fn strip_notion_id(name: &str) -> String {
 }
 
 fn normalize_match_key(text: &str) -> String {
-    text.nfc()
-        .map(|ch| {
-            if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                ' '
-            } else {
-                ch.to_ascii_lowercase()
+    let mut lowered = String::with_capacity(text.len());
+    for ch in text.nfc() {
+        if matches!(ch, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            lowered.push(' ');
+        } else {
+            for lc in ch.to_lowercase() {
+                lowered.push(lc);
             }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
+        }
+    }
+    lowered.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn strip_extension(path: &str) -> &str {
