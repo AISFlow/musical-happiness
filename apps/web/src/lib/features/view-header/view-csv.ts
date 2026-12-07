@@ -8,7 +8,7 @@
  * a file of them would say something else than the board does.
  */
 import { m } from '$lib/i18n/paraglide/messages.js';
-import { csvText, tableRows } from '$lib/logic/csv.ts';
+import { csvBlob, csvText, tableRows } from '$lib/logic/csv.ts';
 import type { DisplayContext } from '$lib/logic/format.ts';
 import { isGone, userDisplayName } from '$lib/logic/users.ts';
 import {
@@ -121,6 +121,6 @@ export async function saveViewCsv(
     context,
   );
   const boardTitle = board.board?.title || m['Sidebar.untitled-board']();
-  const blob = new Blob([csvText(rows)], { type: 'text/csv;charset=utf-8' });
+  const blob = csvBlob(csvText(rows));
   saveBlob(blob, csvFileName(boardTitle, viewTitle(view)));
 }

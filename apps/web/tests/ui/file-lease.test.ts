@@ -52,6 +52,7 @@ function sourceOf(me = 'me') {
       state.learned.push(...ids);
       return Promise.resolve();
     },
+    refusalOf: () => 'failed',
   };
   return { source, asked, state };
 }
@@ -415,6 +416,7 @@ function serverOf() {
         });
       },
       learnUsers: () => Promise.resolve(),
+      refusalOf: () => 'failed',
     };
     return { source, asked, fates };
   }

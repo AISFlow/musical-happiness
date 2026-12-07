@@ -18,14 +18,17 @@
     /** Who edits the file, where it is asked. */
     watch: LeaseWatch | undefined;
     /** What came of the last "Edit", if it is to be said. */
-    note: 'failed' | 'newer' | undefined;
+    note: 'failed' | 'newer' | 'plan' | undefined;
     /** The name to show for a person; undefined for someone unknown. */
     userName: (userId: string) => string | undefined;
   }
 
   let { id, watch, note, userName }: Props = $props();
 
+  const planLimited = $derived(watch?.canEditHwpStudio === false || note === 'plan');
+
   const said = $derived.by((): string => {
+    if (planLimited) return m.viewer_edit_plan_limit();
     const editor = watch?.editor;
     if (editor?.who === 'me') return m.viewer_editing_me();
     if (editor?.who === 'named') {
@@ -46,6 +49,7 @@
   role="status"
   data-testid="file-viewer-editing"
   data-editing={watch?.editing === true}
+  data-plan-limited={planLimited ? 'true' : undefined}
 >
   {said}
 </p>

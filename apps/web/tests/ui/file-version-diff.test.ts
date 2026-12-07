@@ -12,12 +12,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FileVersionDiffDialog from '$lib/components/file-viewer/FileVersionDiffDialog.svelte';
 import FileVersions from '$lib/components/file-viewer/FileVersions.svelte';
+import type { WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
 import {
   VersionsList,
   type FileVersion,
   type FileVersionDiff,
   type VersionsSource,
-  type WriteRefusal,
 } from '$lib/file-viewer/versions.svelte.ts';
 import { extractMemoryDocumentText } from '$lib/state/memory/file-versions-diff.ts';
 

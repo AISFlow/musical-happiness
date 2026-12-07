@@ -15,6 +15,9 @@ use crate::api::mcp::arguments::{
     SavePageOrUnitArguments, SaveTimeEntryArguments, SearchArguments, WorkspaceArguments,
 };
 use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnabledArguments};
+use crate::api::mcp::fsrs::{
+    CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
+};
 
 impl Tool {
     /// What a person reads it as.
@@ -34,6 +37,8 @@ impl Tool {
             Self::GetToday => "Today",
             Self::ListTimeEntries => "List time entries",
             Self::ListUnitReviews => "List unit reviews",
+            Self::ListDueReviewCards => "List due FSRS review cards",
+            Self::GetStudyUnitLinks => "Read study unit links",
             Self::ListAutomations => "List automations of a board",
             Self::SaveCard => "Save a card",
             Self::SaveCards => "Change cards alike",
@@ -42,6 +47,7 @@ impl Tool {
             Self::SaveTimeEntry => "Save a time entry",
             Self::DeleteTimeEntry => "Delete a time entry",
             Self::RecordUnitReview => "Record a unit review",
+            Self::CreateReviewCard => "Create a source-anchored FSRS review card",
             Self::SetAutomationEnabled => "Turn an automation on or off",
         }
     }
@@ -124,6 +130,16 @@ impl Tool {
                  or, when courseId is left out, pending reviews due today or overdue across every \
                  enrolled course of the workspace."
             }
+            Self::ListDueReviewCards => {
+                "The caller's own personal FSRS flashcards in the workspace (due cards by default, \
+                 or all matching cards when dueOnly is false), ordered by dueAt ascending, with \
+                 backend-computed next-interval previews for Again, Hard, Good, and Easy."
+            }
+            Self::GetStudyUnitLinks => {
+                "Read links connected to a study unit in a readable course: caller-readable \
+                 backlinks from boards, wikis, and courses, file attachments on the unit, and the \
+                 caller's own personal FSRS review cards anchored to the unit or its files."
+            }
             Self::ListAutomations => {
                 "The automations of a board, for its admins: each rule's name, whether it is on \
                  (enabled) or paused and why, what fires it (trigger), what must hold of the card \
@@ -173,6 +189,12 @@ impl Tool {
                  scheduleNextIntervalDays and returning suggestedNextIntervalDays), or schedule a \
                  new review on a live unit by unitId with intervalDays and/or scheduledDate."
             }
+            Self::CreateReviewCard => {
+                "Create a personal Q/A or {{cloze}} FSRS flashcard in the workspace, optionally \
+                 anchored to a readable wiki page, board card, study unit, file attachment (with \
+                 sourcePageNumber), or forward-compatible academic paper anchor. Requires \
+                 can_use_fsrs when entitlements are enabled; never anchors diaries."
+            }
             Self::SetAutomationEnabled => {
                 "Turn a rule of a board on or off, for its admins: turned on, it is checked against \
                  the board as it is now and runs with the caller's rights from then on; turned \
@@ -198,6 +220,8 @@ impl Tool {
             Self::GetFileText => GetFileTextArguments::schema(),
             Self::ListTimeEntries => ListTimeEntriesArguments::schema(),
             Self::ListUnitReviews => ListUnitReviewsArguments::schema(),
+            Self::ListDueReviewCards => ListDueReviewCardsArguments::schema(),
+            Self::GetStudyUnitLinks => GetStudyUnitLinksArguments::schema(),
             Self::ListAutomations => ListAutomationsArguments::schema(),
             Self::SaveCard => SaveCardArguments::schema(),
             Self::SaveCards => SaveCardsArguments::schema(),
@@ -206,6 +230,7 @@ impl Tool {
             Self::SaveTimeEntry => SaveTimeEntryArguments::schema(),
             Self::DeleteTimeEntry => DeleteTimeEntryArguments::schema(),
             Self::RecordUnitReview => RecordUnitReviewArguments::schema(),
+            Self::CreateReviewCard => CreateReviewCardArguments::schema(),
             Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
         };
         serde_json::to_value(schema).expect("a schema is JSON")

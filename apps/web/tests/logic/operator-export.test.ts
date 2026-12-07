@@ -12,7 +12,7 @@ import {
   privilegeCsvText,
 } from '$lib/features/operator-admin/operator-export.ts';
 import { setLocale } from '$lib/i18n/paraglide/runtime.js';
-import { CSV_BOM } from '$lib/logic/csv.ts';
+import { CSV_BOM, csvBlob } from '$lib/logic/csv.ts';
 import { BackendError } from '$lib/state/problems.ts';
 
 afterEach(() => {
@@ -112,6 +112,35 @@ describe('operator register CSV exports', () => {
     expect(destCsv.startsWith(CSV_BOM)).toBe(true);
     expect(destCsv).toContain('"\'\r=1+1"');
     expect(destCsv).toContain('"sessions: 2, apiTokens: 1"');
+
+    const encoder = new TextEncoder();
+    for (const csv of [privCsv, destCsv]) {
+      expect([...encoder.encode(csv).slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    }
+  });
+
+  it('encodes Korean Hangul operator CSV exports with leading EF BB BF UTF-8 BOM bytes', async () => {
+    const csv = auditCsvText([
+      {
+        id: 'audit-ko',
+        actorUserId: 'admin-1',
+        actorChannel: 'web_admin',
+        clientIp: '127.0.0.1',
+        userAgent: 'Browser',
+        action: 'grant_entitlements',
+        subjectUserId: null,
+        targetOrgId: 'org-1',
+        reason: '한글 사유 점검',
+        outcome: 'succeeded',
+        detail: null,
+        createdAt: Date.UTC(2026, 3, 1, 12, 0, 0),
+        inspectedAt: null,
+        inspectedBy: null,
+      },
+    ]);
+    const bytes = new Uint8Array(await csvBlob(csv).arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder('utf-8').decode(bytes)).toContain('한글 사유 점검');
   });
 
   it('formats destroyed item summaries consistently', () => {

@@ -49,6 +49,7 @@ mod file_lease;
 mod file_version;
 mod filename;
 mod files;
+pub mod fsrs;
 mod geo;
 mod graph;
 mod handle;
@@ -262,7 +263,7 @@ pub use course_schedule::{
     build_workspace_learning_today, distribute_units, outline_units, shift_unit_scheduled_date,
     study_dates_in_range, today_in_time_zone,
 };
-pub use csv_cell::{guarded_csv_text, runs_as_formula};
+pub use csv_cell::{CSV_UTF8_BOM, guarded_csv_text, runs_as_formula};
 pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,

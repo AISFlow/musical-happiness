@@ -20,7 +20,7 @@ use crate::workspaces::another_organization;
 const MCP: &str = "/mcp";
 
 /// The tools that write.
-const WRITES: [&str; 8] = [
+const WRITES: [&str; 9] = [
     "save_card",
     "save_cards",
     "save_page_or_unit",
@@ -29,6 +29,7 @@ const WRITES: [&str; 8] = [
     "delete_time_entry",
     "record_unit_review",
     "set_automation_enabled",
+    "create_review_card",
 ];
 
 /// Sends one JSON-RPC message to the server as `client`.
@@ -273,7 +274,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
     let writer = agent_of(&ts, &ts.client, "write", &[TEST_WORKSPACE_ID]).await;
 
     let read = tool_names(&reader).await;
-    assert_eq!(read.len(), 15, "{read:?}");
+    assert_eq!(read.len(), 17, "{read:?}");
     assert!(
         WRITES
             .iter()
@@ -281,7 +282,7 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
         "{read:?}"
     );
     let written = tool_names(&writer).await;
-    assert_eq!(written.len(), 23, "{written:?}");
+    assert_eq!(written.len(), 26, "{written:?}");
     assert!(
         WRITES
             .iter()
@@ -326,6 +327,12 @@ async fn a_token_that_reads_is_told_of_no_tool_that_writes_and_is_refused_one_it
                    "unitId": UNKNOWN_ID, "intervalDays": 1}),
         ),
         ("record_unit_review", json!({})),
+        (
+            "create_review_card",
+            json!({"workspaceId": TEST_WORKSPACE_ID, "cardKind": "qa",
+                   "front": "forced", "back": "forced"}),
+        ),
+        ("create_review_card", json!({})),
     ] {
         let problem = refused(&reader, tool, &arguments).await;
         assert_eq!(problem["status"], 403, "{tool}: {problem}");
