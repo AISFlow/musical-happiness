@@ -315,3 +315,35 @@ async fn require_flag(
         Err(OverPlan::Limit(capability).into())
     }
 }
+
+/// Whether the scope's organization currently has `can_use_fsrs`.
+pub(crate) async fn can_use_fsrs(scope: &mut Scope<'_>) -> Result<bool, StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(true);
+    }
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    Ok(read_plan(scope, &org_id, PlanRead::Read)
+        .await?
+        .resolve(mode)
+        .can_use_fsrs)
+}
+
+/// Requires `can_use_fsrs` on the scope's organization, holding `OrgPlan` against
+/// concurrent plan changes.
+pub(crate) async fn require_fsrs(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mode = scope.entitlement_mode();
+    if matches!(mode, EntitlementMode::Off) {
+        return Ok(());
+    }
+    let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+    if read_plan(scope, &org_id, PlanRead::Held)
+        .await?
+        .resolve(mode)
+        .can_use_fsrs
+    {
+        Ok(())
+    } else {
+        Err(OverPlan::Limit(Capability::CanUseFsrs).into())
+    }
+}

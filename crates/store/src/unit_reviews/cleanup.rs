@@ -2,7 +2,7 @@
 //! workspace removal, org-admin unjoining, and organization departure.
 
 use crate::course_cleanup::{self, PersonalCourseTable, UnitCourseTable};
-use crate::db::Scope;
+use crate::db::{Id, Scope};
 use crate::error::StoreError;
 
 /// Both personal learning tables cleaned up on purge and membership removal.
@@ -32,6 +32,13 @@ pub(crate) async fn forget_user_in_workspace(
     for table in TABLES {
         course_cleanup::forget_user_in_workspace(scope, table, workspace_id, user_id).await?;
     }
+    let org = scope.org()?;
+    let mut sql = scope.sql("DELETE FROM fsrs_cards WHERE user_id = ");
+    sql.changing_no_access()
+        .bind(Id(user_id))
+        .push_bind(" AND org_id = ", org)
+        .push_bind(" AND workspace_id = ", Id(workspace_id));
+    scope.execute(sql).await?;
     Ok(())
 }
 
@@ -58,5 +65,11 @@ pub(crate) async fn forget_user_in_organization(
     for table in TABLES {
         course_cleanup::forget_user_in_organization(scope, table, user_id).await?;
     }
+    let org = scope.org()?;
+    let mut sql = scope.sql("DELETE FROM fsrs_cards WHERE user_id = ");
+    sql.changing_no_access()
+        .bind(Id(user_id))
+        .push_bind(" AND org_id = ", org);
+    scope.execute(sql).await?;
     Ok(())
 }
