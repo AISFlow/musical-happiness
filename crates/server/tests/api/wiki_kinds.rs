@@ -386,8 +386,7 @@ struct Things {
     block: String,
     /// A view of the board (otherwise an unknown identifier).
     view: String,
-    /// An intake form of the board, which takes no cards (otherwise an unknown
-    /// identifier).
+    /// An intake form of the board, which takes no cards (otherwise an unknown identifier).
     form: String,
     /// A rule of the board's automations (otherwise an unknown identifier).
     automation: String,
@@ -1939,9 +1938,8 @@ async fn the_audit_names_a_wiki_as_it_names_a_board() {
     world.ts.teardown().await;
 }
 
-/// Nothing changes the kind of a board or a wiki: a patch that names a kind, its own
-/// too, is refused at `/kind` and changes nothing; a member a patch does not know is
-/// left out, as it was.
+/// Nothing changes the kind of a board or a wiki: a patch that names a kind, its own too, is
+/// refused at `/kind` and changes nothing; a member a patch does not know is left out, as it was.
 #[tokio::test]
 async fn a_patch_that_names_a_kind_is_refused() {
     let world = World::start().await;
