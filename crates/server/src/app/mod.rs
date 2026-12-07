@@ -46,6 +46,7 @@ mod doomed;
 mod download;
 mod due_automations;
 mod due_reminders;
+mod edu;
 mod email_change;
 mod export;
 mod export_markdown;
@@ -86,6 +87,7 @@ mod password_reset;
 mod plans;
 mod presence;
 mod privacy_notice;
+mod product_stats;
 mod reach;
 mod reached;
 mod reactions;
@@ -114,6 +116,7 @@ pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};
 pub(crate) use changes::Changes;
 pub use comments::is_comment_on;
 pub(crate) use download::download;
+pub use edu::AuditExportCursor;
 pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;
@@ -488,13 +491,5 @@ impl App {
     /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
     pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
         &self.inner.upload_concurrency
-    }
-
-    /// Acquires a large-upload concurrency slot (server + organization), or returns `429`.
-    pub(crate) fn try_acquire_large_upload_slot(
-        &self,
-    ) -> Result<LargeUploadSlot, crate::error::AppError> {
-        self.upload_concurrency()
-            .try_acquire_large(self.store().tenant().org_id().as_deref())
     }
 }

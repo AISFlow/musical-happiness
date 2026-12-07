@@ -37,6 +37,7 @@ pub(crate) mod delegated;
 mod diaries;
 mod diary_versions;
 pub(crate) mod disposition;
+mod edu;
 mod email_change;
 mod email_verification;
 mod etag;
@@ -247,14 +248,7 @@ fn routes() -> Routes {
         .merge(board_spreadsheet::upload_routes())
         .merge(trips::upload_routes());
     // What asks whether the server is there needs no session either.
-    let unauthenticated = OpenApiRouter::new()
-        .merge(auth::unauthenticated_routes())
-        .merge(password_reset::routes())
-        .merge(email_verification::routes())
-        .merge(email_change::routes())
-        .merge(invitations::unauthenticated_routes())
-        .merge(oidc::unauthenticated_routes())
-        .merge(system::routes());
+    let unauthenticated = unauthenticated_routes();
     Routes {
         json,
         unauthenticated,
@@ -264,6 +258,18 @@ fn routes() -> Routes {
             .merge(board_forms::public_routes()),
         mail_events: mail_events::routes(),
     }
+}
+
+fn unauthenticated_routes() -> OpenApiRouter<App> {
+    OpenApiRouter::new()
+        .merge(auth::unauthenticated_routes())
+        .merge(password_reset::routes())
+        .merge(email_verification::routes())
+        .merge(email_change::routes())
+        .merge(edu::unauthenticated_routes())
+        .merge(invitations::unauthenticated_routes())
+        .merge(oidc::unauthenticated_routes())
+        .merge(system::routes())
 }
 
 /// The routes under `/api/v1`.

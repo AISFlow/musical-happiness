@@ -136,6 +136,14 @@
         return m.audit_org_ai_updated({ actor, changes: changes(record.detail, aiChanges) });
       case 'org_geo_updated':
         return m.audit_org_geo_updated({ actor, changes: changes(record.detail, geoChanges) });
+      case 'org_audit_exported':
+        return m.audit_org_audit_exported({ actor });
+      case 'edu_verified':
+        return m.audit_edu_verified({ actor });
+      case 'form_badge_hidden':
+        return m.audit_form_badge_hidden({ actor });
+      case 'form_badge_shown':
+        return m.audit_form_badge_shown({ actor });
     }
   }
 

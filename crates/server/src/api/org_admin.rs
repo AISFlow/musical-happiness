@@ -4,21 +4,31 @@
 //! [`OrgAdmin`]: for anybody but an administrator of the organization it is not there
 //! (404).
 
-use axum::body::Bytes;
+use axum::body::{Body, Bytes};
 use axum::extract::Path;
+use axum::http::HeaderValue;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::IntoResponse as _;
+use futures_util::stream;
+use fvoci_model::product_stats::UtcDay;
 use fvoci_model::{
-    AuditRecord, OrgMember, OrgRoleChange, OrgWorkspace, Organization, OrganizationPatch,
-    WorkspaceName,
+    AuditRecord, CleanFilename, OrgMember, OrgRoleChange, OrgWorkspace, Organization,
+    OrganizationPatch, WorkspaceName,
 };
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::contract::params::{OrgId, OrgWorkspaceId, Page, PerPage, UserId};
 use super::contract::tag;
+use super::disposition::{Disposition, content_disposition};
 use super::org::OrgAdmin;
 use super::query::{PagingQuery, QueryParams};
 use super::{ApiResult, created, decode_object, json_response, no_content};
-use crate::app::App;
+use crate::app::{App, AuditExportCursor};
+use crate::error::AppError;
+
+/// Bounded number of audit rows read into memory per cursor page during NDJSON export.
+const AUDIT_EXPORT_PAGE_SIZE: i64 = 500;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
@@ -38,6 +48,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_join_org_workspace))
         .routes(routes!(handle_leave_org_workspace))
         .routes(routes!(handle_get_org_audit))
+        .routes(routes!(handle_export_org_audit))
+        .merge(super::edu::org_routes())
 }
 
 /// An organization
@@ -361,4 +373,88 @@ async fn handle_get_org_audit(
 ) -> ApiResult {
     let paging = query.into_list_page()?;
     Ok(json_response(&org.app.org_audit(paging).await?))
+}
+
+/// Export the audit log of an organization as JSON Lines
+///
+/// Streams every record of the organization's audit log up to the moment the export
+/// begins, in chronological order, as newline-delimited JSON (`application/x-ndjson`)
+/// in bounded memory. The export itself is recorded in `audit_log` (`org_audit_exported`).
+/// Requires the `can_export_audit_log` plan capability (`403 plan_limit` otherwise).
+/// Organization audit logs are never pruned on any tier.
+#[utoipa::path(
+    get,
+    path = "/org/{orgId}/audit/export",
+    operation_id = "exportOrgAudit",
+    tag = tag::ORGANIZATION,
+    params(OrgId),
+    responses((
+        status = 200,
+        description = "The organization audit log as JSON Lines.",
+        content_type = "application/x-ndjson",
+        body = String,
+    )),
+)]
+async fn handle_export_org_audit(org: OrgAdmin) -> ApiResult {
+    let cutoff = org.app.begin_org_audit_export(&org.session.user_id).await?;
+    let day = UtcDay::of_millis(cutoff.created_at).map_err(|error| {
+        AppError::internal(format_args!("audit export timestamp out of range: {error}"))
+    })?;
+    let filename = CleanFilename::parse(&format!("audit-log-{day}.jsonl"))
+        .map_err(|error| AppError::internal(format_args!("invalid export filename: {error}")))?;
+    let disposition = content_disposition(Disposition::Attachment, &filename)?;
+    let actor_user_id = org.session.user_id;
+    let app = org.app;
+    let body_stream = stream::try_unfold(
+        (app, actor_user_id, cutoff, None::<AuditExportCursor>, false),
+        |(app, actor_user_id, cutoff, cursor, done)| async move {
+            if done {
+                return Ok::<_, std::io::Error>(None);
+            }
+            let page = app
+                .org_audit_export_page(
+                    &actor_user_id,
+                    &cutoff,
+                    cursor.as_ref(),
+                    AUDIT_EXPORT_PAGE_SIZE,
+                )
+                .await
+                .map_err(|error| {
+                    tracing::warn!(%error, "streaming organization audit export failed");
+                    std::io::Error::other("audit export stream failed")
+                })?;
+            if page.is_empty() {
+                return Ok(None);
+            }
+            let next_done = i64::try_from(page.len()).unwrap_or(0) < AUDIT_EXPORT_PAGE_SIZE;
+            let next_cursor = page.last().map(|row| AuditExportCursor {
+                created_at: row.created_at,
+                id: row.id.clone(),
+            });
+            let mut chunk = Vec::with_capacity(page.len().saturating_mul(256));
+            for row in &page {
+                serde_json::to_writer(&mut chunk, row).map_err(|error| {
+                    tracing::warn!(%error, "serializing organization audit record failed");
+                    std::io::Error::other("audit export serialization failed")
+                })?;
+                chunk.push(b'\n');
+            }
+            Ok(Some((
+                Bytes::from(chunk),
+                (app, actor_user_id, cutoff, next_cursor, next_done),
+            )))
+        },
+    );
+    Ok((
+        [
+            (
+                CONTENT_TYPE,
+                HeaderValue::from_static("application/x-ndjson; charset=utf-8"),
+            ),
+            disposition,
+            (CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+        Body::from_stream(body_stream),
+    )
+        .into_response())
 }

@@ -122,7 +122,7 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 20] = [
+    const ALLOWED: [&str; 22] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
@@ -137,8 +137,10 @@ fn the_systems_reach_is_asked_for_in_few_places() {
         "store/src/directory/board_forms.rs",
         "store/src/directory/every_organization.rs",
         "store/src/directory/sign_in.rs",
+        "store/src/edu.rs",
         "store/src/operator_compliance.rs",
         "store/src/operator_records.rs",
+        "store/src/product_stats.rs",
         "store/src/signups.rs",
         "store/src/visibility.rs",
         // Its unit tests, in a file of their own: writes of no organization's handle.

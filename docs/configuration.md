@@ -406,6 +406,10 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
 |---|---|---|---|---|
 | `entitlements` | `FVOCI_ENTITLEMENTS` | 문자열 | `"off"` | 조직을 요금제(`org_entitlements`의 등급과 재정의)로 묶는가. `off`면 어느 조직도 요금제로 거절하지 않는다: 모든 수가 무제한이고 모든 `can_*`이 참이며 이 표 밖의 서버 한도(`max_file_bytes`, `max_org_storage_bytes` 등)만 건다. `on`이면 조직마다 제 요금제가 서버 한도 안에서 건다. 그 밖의 값은 시작 오류다 |
+| `edu_domains_allow` | `FVOCI_EDU_DOMAINS_ALLOW` | 문자열 목록 | `[]` | EDU 셀프 인증에서 학술 도메인으로 추가 허용할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 서버 시작 시 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로만 일치한다. 올바르지 않은 도메인 이름은 시작 오류다 |
+| `edu_domains_deny` | `FVOCI_EDU_DOMAINS_DENY` | 문자열 목록 | `[]` | 기본 학술 도메인 규칙이나 `edu_domains_allow`에 맞더라도 EDU 셀프 인증에서 거절할 DNS 접미사 목록(환경 변수에서는 쉼표 구분). 온전한 레이블 단위로 일치하며 항상 허용보다 우선한다 |
+| `edu_orgs_per_user` | `FVOCI_EDU_ORGS_PER_USER` | 정수(1–100) | `2` | 인증된 사용자 한 명 또는 학술 이메일 주소 하나가 동시에 유지할 수 있는 활성 EDU 조직의 최대 수. 0이거나 100 초과면 시작 오류다 |
+| `form_badge_url` | `FVOCI_FORM_BADGE_URL` | 문자열 | `"https://fvoci.com"` | 공개 입력 양식(`/forms/{token}`) 하단의 "Powered by fvoci" 링크 대상. 사용자 정보(`@`)·질의 문자열(`?`)·조각(`#`)·공백이 없는 `https://` URL이어야 하며, 어긋나면 시작 오류다 |
 
 요금제는 데이터다. 등급 넷(`free`, `edu`, `team`, `enterprise`)의 값은 `entitlement_tiers`에 있고(기준 SQL이 채운다), 조직마다 `org_entitlements`의 행 하나가 등급과 재정의를 든다. 조직이 쓸 수 있는 것은 서버 한도와 요금제 가운데 작은 쪽이다. 등급이 서버 한도를 넘어 올리지는 않는다.
 
@@ -418,14 +422,21 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | 워크스페이스 메일/월(`workspace_mail_per_month`) | 200 | 2000 | 15000 | 100000 |
 | SSO 강제(`can_require_sso`) | 아니오 | 아니오 | 아니오 | 예 |
 | 멤버 한 명의 API 토큰(`max_api_tokens_per_member`) | 1 | 2 | 무제한 | 무제한 |
+| 조직 웹훅(`max_org_webhooks`) | 1 | 2 | 무제한(서버 상한 10) | 무제한(서버 상한 10) |
+| 양식 배지 숨김(`can_hide_form_badge`) | 아니오 | 아니오 | 예 | 예 |
+| 감사 로그 내보내기(`can_export_audit_log`) | 아니오 | 아니오 | 예 | 예 |
 
 - **켜고 끄기.** `on`으로 바꿔도 지우거나 숨기는 것은 없다. 한도를 넘은 조직의 것(멤버, 파일, 토큰)은 그대로 남고, 늘어나는 것만 거절한다. 다시 `off`로 바꾸면 거절이 그친다. 달마다 세는 수는 `off`에서 세지 않는다: `org_usage`를 건드리지 않아 그 행의 잠금이 조직의 양식과 메일을 줄 세우지 않는다. `on`으로 바꾼 달은 그때부터 센다.
 - **시작하는 요금제.** 새 공유 조직은 FREE에서 시작한다. 사용자의 개인 공간은 `on`에서 FREE의 저장 용량과 파일 하나의 크기만 따르고 나머지는 무제한이다. 운영자가 `/admin`의 "요금제" 탭(`operatorSetOrgEntitlements`)에서 등급과 재정의를 바꾼다. 이유는 필수이고 `operator_audit_log`에 남는다. "알파 얼리 어답터"는 TEAM이다. 결제는 없다. ENTERPRISE의 수는 기본값이고 재정의가 올린다.
-- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. SSO: 켜기). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
+- **거절.** 요금제가 막으면 403이고 `reason`이 `plan_limit`, `capability`가 그 기능이다(멤버: 초대 수락, OIDC의 자동 가입. 파일 하나: 올리기. 저장 용량: 올리기·가져오기. 토큰: 만들기. 웹훅: 만들기. SSO: 켜기. 양식 배지 숨김: 조직 설정 변경. 감사 로그 내보내기: 내보내기 요청). 서버 한도에 걸린 것은 예전처럼 413이다. 가져오기도 파일 하나를 서버 한도와 요금제 가운데 작은 쪽으로 막지만, 넘으면 요금제 때문이라도 413으로 답한다: Trello·Notion·fvoci 묶음은 `archive_entry_too_large`, 위키 페이지는 `file_too_large`.
 - **SSO.** `sso_required`를 켜려면 `can_require_sso`가 필요하다. 켠 뒤에 요금제가 그 기능을 잃어도 강제는 그대로 남고, 끄기만 할 수 있다(켜 둔 조직을 잠그지 않는다).
-- **달마다 세는 수.** 양식의 카드와 워크스페이스의 메일은 `org_usage`의 (조직, UTC의 달) 행에 센 것과 같은 트랜잭션에서 센다. 달이 바뀌면 새 행이라 초기화 작업은 없다. 관리자는 `getOrgUsage`로 쓴 양과 다음 초기화 시각을 본다.
+- **EDU 셀프 인증.** 계정의 이메일이 이미 인증된(`email_verified_at` 존재) FREE 공유 조직의 관리자가 학술 이메일 주소를 입력하면(`requestEduVerification`), 서버가 `StatutoryOrSecurity` 분류(월간 워크스페이스 메일 한도 면제)의 1회용 인증 링크를 보낸다. 확인(`completeEduVerification`) 시 조직이 EDU로 전환되며, EDU는 TEAM·ENTERPRISE를 덮어쓰지 않는다. 도메인은 IDNA ASCII·소문자·끝점 제거 후 온전한 DNS 레이블 단위로 `*.edu` 또는 2글자 국가 코드 아래 `*.ac.<cc>`·`*.edu.<cc>`와 `edu_domains_allow`/`edu_domains_deny`로 판정한다. 원문 학술 주소는 EDU 표에 저장하지 않고 `FVOCI_SECRET_KEY`에서 목적 `edu-verification-address/v1`로 유도한 키의 HMAC-SHA256 다이제스트와 시각만 저장하며, 발송이 끝난 `mail_outbox.recipient`도 비운다. 한 사용자와 한 학술 주소는 각각 활성 EDU 조직을 최대 `edu_orgs_per_user`개까지만 유지할 수 있다.
+- **공개 양식 배지.** 공개 양식(`/forms/{token}`) 페이지의 응답 머리글은 `Referrer-Policy: no-referrer`를 유지하며, 배지 링크는 `form_badge_url`(질의 문자열·추적기 없음)에 `rel="noopener"`와 `referrerpolicy="no-referrer"`를 붙인다. 공개 양식 JSON에는 서버가 계산한 `showBadge`만 실리고 요금제 등급은 싣지 않는다. `can_hide_form_badge`가 허용된 조직만 조직 설정에서 배지를 숨길 수 있다.
+- **조직 감사 로그와 내보내기.** 조직 감사 로그(`audit_log`)는 현재 모든 요금제에서 자동으로 지우지 않고 그대로 보존한다. `can_export_audit_log`가 허용된 조직의 관리자는 `GET /api/v1/org/{orgId}/audit/export`로 감사 로그 전체를 제한된 메모리의 커서 스트리밍 JSON Lines(`.jsonl`)로 내려받을 수 있으며, 내보내기 자체도 `org_audit_exported`로 감사 로그에 남는다.
+- **달마다 세는 수.** 양식의 카드와 워크스페이스의 메일은 `org_usage`의 (조직, UTC의 달) 행에 센 것과 같은 트랜잭션에서 센다. 달이 바뀌면 새 행이라 초기화 작업은 없다. 관리자는 `getOrgUsage`로 쓴 양과 등급 표, 다음 초기화 시각을 본다.
   - 양식: 상한에 이르면 쓰고 있는 조직 관리자에게 그 달에 한 번 알린다(앱 알림, 그리고 서버가 메일을 보내고 관리자에게 제 주소가 있으면 메일 `form_quota`. 그 달이 지난 알림 메일은 보내지 않는다). 상한의 10%(내림)까지 더 받고, 그 뒤로는 429 `form_quota`로 거절한다. 응답자에게 요금제는 말하지 않는다. 주소마다의 속도 제한은 따로다.
-  - 메일: 워크스페이스의 일(`invitation`, `due_reminder`)만 센다. 상한을 넘은 메일은 보내지 않고 `over_quota`로 끝낸다. 법이 정한 것과 계정의 안전(비밀번호 재설정, 주소 확인·변경, 개인정보 이용 내역 통지, `form_quota`)은 세지도 막지도 않는다. 수신 거부, 속도, 주소마다의 한도는 모든 메일에 걸린다.
+  - 메일: 워크스페이스의 일(`invitation`, `due_reminder`)만 센다. 상한을 넘은 메일은 보내지 않고 `over_quota`로 끝낸다. 법이 정한 것과 계정의 안전(비밀번호 재설정, 주소 확인·변경, EDU 학술 인증, 개인정보 이용 내역 통지, `form_quota`)은 세지도 막지도 않는다. 수신 거부, 속도, 주소마다의 한도는 모든 메일에 걸린다.
+- **비식별 일별 제품 통계(`product_daily_stats`).** 서버의 주기 작업이 데이터베이스 상태에서 `(day, metric, bucket, count)` 네 열만 가진 전역 표에 공유 조직만의 하루 단위 집계(요금제별 조직 수, 저장 용량·양식·메일 사용률 구간별 조직 수, 당일 양식·MCP 활성 조직 수, EDU 전환 수)를 멱등하게 계산해 저장한다(`ON CONFLICT ... DO UPDATE`). 어제와 오늘을 함께 다시 계산해 UTC 자정 직전 활동을 놓치지 않으며, 재계산 창(`today - 2`)보다 오래된 `org_daily_activity` 행은 정리한다. 클라이언트 비콘·쿠키·이벤트 스트림을 쓰지 않으며 식별자·주소·이메일·IP·자유 텍스트를 담는 열이 없다. 개인 공간(`personal`)과 일기(`diaries`, `diary_days`)는 집계와 활동 기록에서 모두 제외된다. 조직 수가 5 미만인 셀은 1차 억제(`count = NULL`, k ≥ 5)하고, 다중 구간 지표에서는 뺄셈으로 억제된 셀을 역산할 수 없도록 숨겨진 합이 1–4일 때 가장 작은 공개 셀도 함께 2차 억제한다. 행은 영구 보관되며 운영자는 `/admin`(`GET /api/v1/operator/stats`)에서 최근 일별 집계를 본다. 위 사실에 따른 법적 분류와 고지는 운영자가 결정한다.
 
 ## 키: 조직의 웹훅
 
@@ -492,7 +503,7 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `FVOCI_BASE_PATH` | 웹앱과 API를 놓을 경로. 비거나 `/boards` 같은 절대 경로여야 한다 |
 | `FVOCI_LOG_LEVEL` | 로그의 수준과 거르개(`tracing`의 `EnvFilter` 문법, 예: `info`, `fvoci_server=debug`). 기본은 `info` |
 | `FVOCI_LOG_FORMAT` | `json`이면 로그를 줄마다 JSON으로 쓴다. 그 밖에는(없거나 비었으면도) 사람이 읽는 꼴이다. `docker/compose.yaml`은 `fvoci`와 `migrate`에 `json`을 준다(`.env`에서 바꾼다) |
-| `FVOCI_SECRET_KEY` | 서버가 DB에 봉인해 두는 값(조직 공급자의 client secret, 조직의 AI API 키, 보낼함의 봉인된 메일 링크)의 키이고, 메일 억제 목록의 주소 다이제스트의 키도 여기서 이끈다(위 "키: 메일의 반송과 수신 거부"). 32바이트를 표준 base64로 쓴 것이다(`openssl rand -base64 32`). AES-256-GCM의 키로 쓴다. 환경 변수로만 받는다: 설정 파일에 `secret_key`가 있으면 시작하지 않는다. 꼴이 틀리면 값을 되풀이하지 않는 오류로 시작하지 않는다. 로그와 `Debug` 출력에 나오지 않는다. 메일 보내기가 켜져 있으면 필수이며, 없으면 시작하지 않는다(위 "키: 메일 보내기"). 메일이 꺼진 상태에서 없으면 공급자와 조직의 AI 키를 저장할 수 없다(409, `secret-key-required`). 바꾸면 저장된 secret과 키·미발송 봉인 메일이 열리지 않으므로 다시 저장한다(열리지 않는 조직의 AI 키는 운영자의 키로 대신하지 않고 503 `ai_key_unreadable`) |
+| `FVOCI_SECRET_KEY` | 서버가 DB에 봉인해 두는 값(조직 공급자의 client secret, 조직의 AI API 키, 보낼함의 봉인된 메일 링크)의 키이고, 메일 억제 목록의 주소 다이제스트와 EDU 학술 이메일 다이제스트(`edu-verification-address/v1`)의 키도 여기서 이끈다(위 "키: 메일의 반송과 수신 거부", "키: 조직의 요금제"). 32바이트를 표준 base64로 쓴 것이다(`openssl rand -base64 32`). AES-256-GCM의 키로 쓴다. 환경 변수로만 받는다: 설정 파일에 `secret_key`가 있으면 시작하지 않는다. 꼴이 틀리면 값을 되풀이하지 않는 오류로 시작하지 않는다. 로그와 `Debug` 출력에 나오지 않는다. 메일 보내기가 켜져 있으면 필수이며, 없으면 시작하지 않는다(위 "키: 메일 보내기"). 메일이 꺼진 상태에서 없으면 공급자와 조직의 AI 키를 저장할 수 없다(409, `secret-key-required`). 바꾸면 저장된 secret과 키·미발송 봉인 메일이 열리지 않으므로 다시 저장한다(열리지 않는 조직의 AI 키는 운영자의 키로 대신하지 않고 503 `ai_key_unreadable`) |
 | `FVOCI_BUILD_HASH`, `FVOCI_BUILD_DATE` | 서버를 빌드할 때만 읽는다: 빌드한 커밋과 그 시각. `ping`의 `commit`·`buildDate`가 이것이고, 주지 않으면 빈 글이다. 이미지는 같은 이름의 빌드 인자로 받고 `cargo xtask docker`가 넘긴다(고치지 않은 것이 있는 작업 트리면 커밋 뒤에 `-dirty`) |
 | `AWS_*` | `file_storage_s3.access_key_id`가 비었을 때 S3 클라이언트가 읽는 자격과 설정(위 "S3의 예") |
 

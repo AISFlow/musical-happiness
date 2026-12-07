@@ -485,6 +485,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     webhook_tested(store, &user_id).await;
     crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
+    crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
     (card.id, user_id)
 }
 
@@ -799,15 +800,7 @@ async fn what_two_organizations_store_stays_apart_in_every_table() {
             continue;
         }
         assert!(our_rows > 0, "{table}: the test stores a row of ours");
-        // An organization, its provider, the one it moved away from, its pending settings
-        // and each row of its own (`org_*`: settings, its plan, a month's usage) are one of each.
-        let one_of_each = [
-            "organizations",
-            "oidc_providers",
-            "oidc_former_providers",
-            "oidc_pending_providers",
-        ];
-        if one_of_each.contains(&table.as_str())
+        if crate::edu_and_stats::is_one_of_each_table(table)
             || (table.starts_with("org_") && table != "org_verified_domains")
         {
             assert_eq!((our_rows, their_rows), (1, 1), "each reaches its own alone");

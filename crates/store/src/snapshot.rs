@@ -37,7 +37,9 @@ impl Store {
             {
                 Ok(mut tx) => {
                     let mut snapshot = Snapshot {
-                        scope: Scope::new(&mut tx, self.tenant, kept).with_clock(&self.inner.clock),
+                        scope: Scope::new(&mut tx, self.tenant, kept)
+                            .with_clock(&self.inner.clock)
+                            .bounded_by_plans(&self.inner.entitlements_on),
                     };
                     let res = operation(&mut snapshot).await;
                     drop(tx);

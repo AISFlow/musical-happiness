@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use fvoci_model::{
     Ceilings, ContainerKind, EntitlementMode, Entitlements, Limit, NotificationKind, OrgUsage,
-    PeriodYm, SearchKind, Session, UsageMeters,
+    PeriodYm, SearchKind, Session, TierEntitlements, UsageMeters,
 };
 use fvoci_store::{NotificationPlace, SessionTaken, StoredNotification};
 
@@ -346,6 +346,21 @@ impl App {
         let plan = self.store().org_plan().await?;
         let counted = self.store().counted_usage(period).await?;
         let storage = self.store().organization_storage_bytes().await?;
+        let tiers = self
+            .store()
+            .entitlement_tiers()
+            .await?
+            .into_iter()
+            .map(|(tier, ent)| TierEntitlements {
+                tier,
+                entitlements: self.within_server_limits(ent).into(),
+            })
+            .collect();
+        let edu_verified_at = self.store().edu_verified_at().await?;
+        let can_request_edu = plan.grantable
+            && plan.tier.can_self_verify_edu()
+            && self.config().mail_enabled()
+            && self.config().secret_key.is_some();
         Ok(OrgUsage {
             enforced: matches!(mode, EntitlementMode::On),
             tier: plan.tier,
@@ -358,6 +373,9 @@ impl App {
             },
             period: period.to_string(),
             resets_at: period.resets_at_millis(),
+            tiers,
+            can_request_edu,
+            edu_verified_at,
         })
     }
 

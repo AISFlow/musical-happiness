@@ -243,6 +243,12 @@ impl Drop for Receiving<'_> {
 }
 
 impl App {
+    /// Acquires a large-upload concurrency slot (server + organization), or returns `429`.
+    pub(crate) fn try_acquire_large_upload_slot(&self) -> Result<super::LargeUploadSlot, AppError> {
+        self.upload_concurrency()
+            .try_acquire_large(self.store().tenant().org_id().as_deref())
+    }
+
     /// Returns the user's session and the parts it has received.
     ///
     /// # Errors

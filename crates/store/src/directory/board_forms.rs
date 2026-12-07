@@ -43,7 +43,7 @@ impl Store {
             return Ok(None);
         }
         self.system()
-            .with_conn(async |scope| opened_by(scope, token).await)
+            .with_conn(async |scope| Ok(opened_by(scope, token).await?.map(|(form, _)| form)))
             .await
     }
 
@@ -74,13 +74,17 @@ impl Store {
         self.system()
             .read_snapshot(async |snapshot| {
                 let scope = snapshot.scope();
-                let Some(opened) = opened_by(scope, token).await? else {
+                let Some((opened, hide_form_badge)) = opened_by(scope, token).await? else {
                     return Ok(None);
                 };
                 let form = find_form(scope, &opened.container_id, &opened.form_id).await?;
                 let board = containers::find_container(scope, &opened.container_id).await?;
+                let can_hide =
+                    crate::entitlements::can_hide_form_badge(scope, &opened.org_id).await?;
+                let show_badge = !(can_hide && hide_form_badge);
                 Ok(form.zip(board).map(|(form, board)| {
-                    let public = PublicBoardForm::of(&form.settings, &board.card_properties);
+                    let mut public = PublicBoardForm::of(&form.settings, &board.card_properties);
+                    public.show_badge = show_badge;
                     (opened.org_id, public)
                 }))
             })
@@ -90,9 +94,12 @@ impl Store {
 
 /// The form that `token`, which is not empty, opens while it takes cards, read in
 /// `scope`, which reaches every organization.
-async fn opened_by(scope: &mut Scope<'_>, token: &str) -> Result<Option<OpenForm>, StoreError> {
+async fn opened_by(
+    scope: &mut Scope<'_>,
+    token: &str,
+) -> Result<Option<(OpenForm, bool)>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT f.org_id, f.id, f.container_id, f.token FROM board_forms AS f \
+        "SELECT f.org_id, f.id, f.container_id, f.token, o.hide_form_badge FROM board_forms AS f \
          JOIN containers AS b ON b.id = f.container_id \
          JOIN workspaces AS t ON t.id = b.workspace_id \
          JOIN organizations AS o ON o.id = t.org_id WHERE f.token = ",
@@ -112,9 +119,12 @@ async fn opened_by(scope: &mut Scope<'_>, token: &str) -> Result<Option<OpenForm
     if !held {
         return Ok(None);
     }
-    Ok(Some(OpenForm {
-        org_id: row.id(0)?,
-        form_id: row.id(1)?,
-        container_id: row.id(2)?,
-    }))
+    Ok(Some((
+        OpenForm {
+            org_id: row.id(0)?,
+            form_id: row.id(1)?,
+            container_id: row.id(2)?,
+        },
+        row.bool(4)?,
+    )))
 }
