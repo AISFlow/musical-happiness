@@ -82,12 +82,14 @@ async fn handle_get_operator_org_entitlements(
 
 /// Set an organization's plan
 ///
-/// Sets the tier and every override (one left out is taken away), with a `reason`
-/// (1-500 characters) recorded in `operator_audit_log` in the same transaction; a
-/// refused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization
-/// on TEAM, and goes with no other tier (400). An override takes its tier's value's
-/// place, raising it as well as lowering it; none (`null`) keeps the tier's. No tier
-/// or override lifts the server's own limits. Answers the plan as set.
+/// Sets the tier, orthogonal billing mode (`flat` or `per_seat` with `licensedSeats`),
+/// and every override (one left out is taken away), with a `reason` (1-500 characters)
+/// recorded in `operator_audit_log` in the same transaction; a refused or failed setting
+/// is recorded too. Per-seat seat counts at or above the tier's break-even threshold
+/// automatically snap to `flat`. `alphaEarlyAdopter` is allowed on `edu_pro`, `team`, or
+/// `team_pro` (400 otherwise). An override takes its tier's value's place, raising it as
+/// well as lowering it; none (`null`) keeps the tier's. No tier or override lifts the
+/// server's own limits. Answers the plan as set.
 #[utoipa::path(
     put,
     path = "/operator/orgs/{orgId}/entitlements",

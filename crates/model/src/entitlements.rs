@@ -1,26 +1,32 @@
-//! What an organization's plan lets it use: the tiers, the capabilities each grants,
-//! and the entitlements an organization resolves to.
+//! What an organization's plan lets it use: the 6 capability tiers, the orthogonal
+//! billing mode (`flat` | `per_seat`), the capabilities each grants, and the entitlements
+//! an organization resolves to.
 //!
 //! A tier's values are data (the table `entitlement_tiers`); an organization has one
-//! tier and, for each capability, an override that takes the tier's value's place.
-//! Code reads one resolved [`Entitlements`] and asks it, never the tier: the tier is
-//! matched or compared only in this module and in the store's `entitlements` (a guard of
-//! `cargo xtask check`).
+//! tier, one billing mode (with `licensed_seats` when `per_seat`), and, for each
+//! capability, an override that takes the tier's value's place. Code reads one resolved
+//! [`Entitlements`] and asks it, never the tier: the tier is matched or compared only in
+//! this module and in the store's `entitlements` (a guard of `cargo xtask check`).
 //!
 //! What the server's configuration allows (`max_file_bytes`, `max_org_storage_bytes`)
 //! bounds every organization whatever its plan, and is checked first, apart: a plan
 //! never lifts it, and its refusal stays the server's (413). What is resolved here is
 //! the plan's own bound, whose refusal is `403 plan_limit` naming the capability.
 
+mod billing;
+mod grant;
 mod period;
 mod wire;
 
-pub use period::{ParsePeriodError, PeriodYm};
-pub use wire::{
-    EntitlementGrant, EntitlementGrantRequest, EntitlementOverrides, EntitlementsView,
-    GRANT_REASON_LONGEST, InvalidGrant, OperatorOrgEntitlements, OrgUsage, TierEntitlements,
-    UsageMeters,
+pub use billing::{
+    BillingMode, BillingSelection, InvalidBillingSelection, ParseBillingModeError, PerSeatScaling,
 };
+pub use grant::{
+    EntitlementGrant, EntitlementGrantRequest, GRANT_REASON_LONGEST, InvalidGrant,
+    OperatorOrgEntitlements,
+};
+pub use period::{ParsePeriodError, PeriodYm};
+pub use wire::{EntitlementOverrides, EntitlementsView, OrgUsage, TierEntitlements, UsageMeters};
 
 use crate::OrgKind;
 
@@ -32,11 +38,15 @@ use crate::OrgKind;
 pub enum Tier {
     /// What every organization starts on.
     Free,
-    /// For schools.
+    /// Academic self-verified free tier.
     Edu,
-    /// For teams.
+    /// Paid academic / research lab tier (`flat` or `per_seat` up to 6 seats).
+    EduPro,
+    /// Paid team tier (`flat` or `per_seat` up to 4 seats).
     Team,
-    /// For large organizations; its numbers are defaults that an override raises.
+    /// Paid pro team tier with SSO & audit export (`flat` or `per_seat` up to 5 seats).
+    TeamPro,
+    /// Enterprise tier with multi-IdP & private policies; defaults raised via overrides.
     Enterprise,
 }
 
@@ -50,16 +60,43 @@ words!(
     ParseTierError,
     Free => "free",
     Edu => "edu",
+    EduPro => "edu_pro",
     Team => "team",
+    TeamPro => "team_pro",
     Enterprise => "enterprise",
 );
 
 impl Tier {
     /// Whether an organization on this tier may self-verify an academic address to
-    /// upgrade to EDU. Only FREE organizations may: EDU never replaces TEAM or ENTERPRISE.
+    /// upgrade to EDU. Only FREE organizations may: EDU never replaces `EDU_PRO`, TEAM,
+    /// `TEAM_PRO`, or ENTERPRISE.
     #[must_use]
     pub const fn can_self_verify_edu(self) -> bool {
         matches!(self, Self::Free)
+    }
+
+    /// Whether this tier supports orthogonal `per_seat` billing (`edu_pro`, `team`, `team_pro`).
+    #[must_use]
+    pub const fn supports_per_seat(self) -> bool {
+        matches!(self, Self::EduPro | Self::Team | Self::TeamPro)
+    }
+
+    /// Default break-even seat count at or above which `per_seat` snaps to `flat`
+    /// (mirrored by `entitlement_tiers.per_seat_break_even_seats`).
+    #[must_use]
+    pub const fn per_seat_break_even_seats(self) -> Option<u32> {
+        match self {
+            Self::EduPro => Some(7),
+            Self::Team => Some(5),
+            Self::TeamPro => Some(6),
+            Self::Free | Self::Edu | Self::Enterprise => None,
+        }
+    }
+
+    /// Whether an operator may mark an organization on this tier as an alpha early adopter.
+    #[must_use]
+    pub const fn allows_alpha_early_adopter(self) -> bool {
+        matches!(self, Self::EduPro | Self::Team | Self::TeamPro)
     }
 }
 
@@ -80,7 +117,7 @@ pub enum Capability {
     /// Messages of its workspaces' mail in a calendar month (UTC): invitations, due
     /// reminders.
     WorkspaceMailPerMonth,
-    /// It may take only sessions made through its provider (`sso_required`).
+    /// It may take only sessions made through its provider (`sso_required`) and claim SSO domains.
     CanRequireSso,
     /// Personal API tokens one member has that reach its workspaces.
     MaxApiTokensPerMember,
@@ -90,8 +127,30 @@ pub enum Capability {
     CanHideFormBadge,
     /// Its administrators may export the organization audit log as JSON Lines.
     CanExportAuditLog,
-    /// Its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio.
+    /// Days deleted items stay in the trash (`NULL` = indefinite).
+    TrashRetentionDays,
+    /// It may index embeddings using its own provider key (BYOK).
+    CanUseByokEmbeddings,
+    /// It may use platform-hosted embeddings.
+    CanUseHostedEmbeddings,
+    /// It may enforce private / on-prem embedding policies.
+    CanEnforcePrivateEmbeddings,
+    /// It may index HWP/HWPX documents for RAG.
+    CanUseHwpRag,
+    /// It may edit documents in HWP Studio.
     CanEditHwpStudio,
+    /// It may ingest academic papers by DOI / arXiv identifier.
+    CanIngestDoiArxiv,
+    /// It may use FSRS spaced-repetition scheduling.
+    CanUseFsrs,
+    /// It may seal immutable document revisions.
+    CanSealRevisions,
+    /// It may create and enable board automation rules.
+    CanUseBoardAutomations,
+    /// It may create and test organization webhook endpoints.
+    CanUseOrgWebhooks,
+    /// It may configure multi-IdP OIDC migrations and enterprise security policies.
+    CanManageEnterprisePolicies,
 }
 
 /// A word that names no capability.
@@ -112,7 +171,18 @@ words!(
     MaxOrgWebhooks => "max_org_webhooks",
     CanHideFormBadge => "can_hide_form_badge",
     CanExportAuditLog => "can_export_audit_log",
+    TrashRetentionDays => "trash_retention_days",
+    CanUseByokEmbeddings => "can_use_byok_embeddings",
+    CanUseHostedEmbeddings => "can_use_hosted_embeddings",
+    CanEnforcePrivateEmbeddings => "can_enforce_private_embeddings",
+    CanUseHwpRag => "can_use_hwp_rag",
     CanEditHwpStudio => "can_edit_hwp_studio",
+    CanIngestDoiArxiv => "can_ingest_doi_arxiv",
+    CanUseFsrs => "can_use_fsrs",
+    CanSealRevisions => "can_seal_revisions",
+    CanUseBoardAutomations => "can_use_board_automations",
+    CanUseOrgWebhooks => "can_use_org_webhooks",
+    CanManageEnterprisePolicies => "can_manage_enterprise_policies",
 );
 
 /// How many of something a plan allows: a number, or no limit. A tier keeps no limit
@@ -187,7 +257,7 @@ words!(
 /// What a plan lets an organization use, every capability resolved.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each capability flag is an independent boolean entitlement"
+    reason = "resolved capability flags for every entitlement tier"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Entitlements {
@@ -211,8 +281,30 @@ pub struct Entitlements {
     pub can_hide_form_badge: bool,
     /// [`Capability::CanExportAuditLog`].
     pub can_export_audit_log: bool,
+    /// [`Capability::TrashRetentionDays`] (`None` = indefinite).
+    pub trash_retention_days: Option<u32>,
+    /// [`Capability::CanUseByokEmbeddings`].
+    pub can_use_byok_embeddings: bool,
+    /// [`Capability::CanUseHostedEmbeddings`].
+    pub can_use_hosted_embeddings: bool,
+    /// [`Capability::CanEnforcePrivateEmbeddings`].
+    pub can_enforce_private_embeddings: bool,
+    /// [`Capability::CanUseHwpRag`].
+    pub can_use_hwp_rag: bool,
     /// [`Capability::CanEditHwpStudio`].
     pub can_edit_hwp_studio: bool,
+    /// [`Capability::CanIngestDoiArxiv`].
+    pub can_ingest_doi_arxiv: bool,
+    /// [`Capability::CanUseFsrs`].
+    pub can_use_fsrs: bool,
+    /// [`Capability::CanSealRevisions`].
+    pub can_seal_revisions: bool,
+    /// [`Capability::CanUseBoardAutomations`].
+    pub can_use_board_automations: bool,
+    /// [`Capability::CanUseOrgWebhooks`].
+    pub can_use_org_webhooks: bool,
+    /// [`Capability::CanManageEnterprisePolicies`].
+    pub can_manage_enterprise_policies: bool,
 }
 
 impl Entitlements {
@@ -228,22 +320,64 @@ impl Entitlements {
         max_org_webhooks: Limit::Unlimited,
         can_hide_form_badge: true,
         can_export_audit_log: true,
+        trash_retention_days: None,
+        can_use_byok_embeddings: true,
+        can_use_hosted_embeddings: true,
+        can_enforce_private_embeddings: true,
+        can_use_hwp_rag: true,
         can_edit_hwp_studio: true,
+        can_ingest_doi_arxiv: true,
+        can_use_fsrs: true,
+        can_seal_revisions: true,
+        can_use_board_automations: true,
+        can_use_org_webhooks: true,
+        can_manage_enterprise_policies: true,
     };
 
-    /// What an organization of `kind` on a tier whose values are `tier`, with
-    /// `overrides`, may use under `mode`.
+    /// Scales this tier's flat pools by `billing` using `per_seat` scaling, leaving
+    /// every boolean capability untouched (strict capability separation).
+    #[must_use]
+    pub fn for_billing(self, billing: BillingSelection, per_seat: Option<PerSeatScaling>) -> Self {
+        let (BillingMode::PerSeat, Some(seats), Some(scaling)) =
+            (billing.billing_mode, billing.licensed_seats, per_seat)
+        else {
+            return self;
+        };
+        if seats == 0 || seats >= scaling.break_even_seats {
+            return self;
+        }
+        let seats_u64 = u64::from(seats);
+        let scale = |per: u64, flat: Limit| Limit::AtMost(per.saturating_mul(seats_u64)).min(flat);
+        Self {
+            max_members: Limit::AtMost(seats_u64),
+            max_storage_bytes: scale(scaling.storage_bytes, self.max_storage_bytes),
+            workspace_mail_per_month: scale(scaling.mail_per_month, self.workspace_mail_per_month),
+            form_submissions_per_month: scale(
+                scaling.forms_per_month,
+                self.form_submissions_per_month,
+            ),
+            ..self
+        }
+    }
+
+    /// What an organization of `kind` on a tier whose flat values are `tier`, billed as
+    /// `billing` with `per_seat` scaling and `overrides`, may use under `mode`.
     ///
     /// - Off: everything ([`Entitlements::UNLIMITED`]).
-    /// - A shared organization: each override takes its tier's value's place, raising
-    ///   it as well as lowering it; the server's configuration bounds the result apart.
-    /// - A space (`personal`): the storage and the size of a file of its tier, which is
-    ///   FREE for every space, and nothing else bounded; overrides do not reach it.
+    /// - A shared organization: scales the tier's pool by `billing` (auto-snapping at or
+    ///   above break-even while keeping all tier boolean capabilities intact), then applies
+    ///   each override in place of the tier's value.
+    /// - A space (`personal`): uses FREE's `max_storage_bytes`, `max_file_bytes`, and
+    ///   `trash_retention_days`, disables `can_use_hosted_embeddings`, `can_require_sso`,
+    ///   `can_use_org_webhooks`, and `can_manage_enterprise_policies`, and leaves member,
+    ///   form, and mail caps unlimited; overrides do not reach it.
     #[must_use]
     pub fn resolve(
         mode: EntitlementMode,
         kind: OrgKind,
         tier: &Self,
+        billing: BillingSelection,
+        per_seat: Option<PerSeatScaling>,
         overrides: &EntitlementOverrides,
     ) -> Self {
         match (mode, kind) {
@@ -251,9 +385,17 @@ impl Entitlements {
             (EntitlementMode::On, OrgKind::Personal) => Self {
                 max_storage_bytes: tier.max_storage_bytes,
                 max_file_bytes: tier.max_file_bytes,
+                trash_retention_days: tier.trash_retention_days,
+                can_use_hosted_embeddings: false,
+                can_require_sso: false,
+                can_use_org_webhooks: false,
+                can_manage_enterprise_policies: false,
                 ..Self::UNLIMITED
             },
-            (EntitlementMode::On, OrgKind::Shared) => overrides.over(tier),
+            (EntitlementMode::On, OrgKind::Shared) => {
+                let scaled = tier.for_billing(billing, per_seat);
+                overrides.over(&scaled)
+            }
         }
     }
 

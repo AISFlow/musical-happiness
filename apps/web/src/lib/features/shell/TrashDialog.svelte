@@ -96,7 +96,9 @@
 
   /** How long one deleted at `deletedAt` has left in the trash, as of when the list was drawn. */
   function leftOf(deletedAt: number): string {
-    const days = trashDaysLeft(deletedAt, workspace.trashRetentionDays, Date.now());
+    const retention = workspace.trashRetentionDays;
+    if (retention === null) return m.shell_trash_kept_indefinitely();
+    const days = trashDaysLeft(deletedAt, retention, Date.now());
     if (days === 0) return m.shell_trash_left_today();
     return days === 1 ? m.shell_trash_left_one() : m.shell_trash_left_days({ days });
   }

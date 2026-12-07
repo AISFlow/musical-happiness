@@ -49,6 +49,11 @@ export interface WorkspaceInfo {
    * to, and makes none.
    */
   role?: WorkspaceRole;
+  /**
+   * Days deleted items stay in this workspace's organization trash (`null` = indefinite
+   * retention, never purged). Undefined on backends that use a single server default.
+   */
+  trashRetentionDays?: number | null;
 }
 
 /**

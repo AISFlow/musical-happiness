@@ -187,6 +187,7 @@ mod people;
 mod people_authors;
 mod person_names;
 mod plans;
+mod plans_6tier;
 mod plans_sso;
 mod presence;
 mod privacy_notice_outcomes;

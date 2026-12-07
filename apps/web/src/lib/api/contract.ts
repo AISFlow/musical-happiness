@@ -1078,12 +1078,14 @@ export interface paths {
         get: operations["operatorGetOrgEntitlements"];
         /**
          * Set an organization's plan
-         * @description Sets the tier and every override (one left out is taken away), with a `reason`
-         *     (1-500 characters) recorded in `operator_audit_log` in the same transaction; a
-         *     refused or failed setting is recorded too. `alphaEarlyAdopter` puts the organization
-         *     on TEAM, and goes with no other tier (400). An override takes its tier's value's
-         *     place, raising it as well as lowering it; none (`null`) keeps the tier's. No tier
-         *     or override lifts the server's own limits. Answers the plan as set.
+         * @description Sets the tier, orthogonal billing mode (`flat` or `per_seat` with `licensedSeats`),
+         *     and every override (one left out is taken away), with a `reason` (1-500 characters)
+         *     recorded in `operator_audit_log` in the same transaction; a refused or failed setting
+         *     is recorded too. Per-seat seat counts at or above the tier's break-even threshold
+         *     automatically snap to `flat`. `alphaEarlyAdopter` is allowed on `edu_pro`, `team`, or
+         *     `team_pro` (400 otherwise). An override takes its tier's value's place, raising it as
+         *     well as lowering it; none (`null`) keeps the tier's. No tier or override lifts the
+         *     server's own limits. Answers the plan as set.
          */
         put: operations["operatorSetOrgEntitlements"];
         post?: never;
@@ -10407,6 +10409,11 @@ export interface components {
             /** @enum {string} */
             kind: "today";
         };
+        /**
+         * @description How an organization's resource pools and seat cap are billed.
+         * @enum {string}
+         */
+        BillingMode: "flat" | "per_seat";
         /** @description The basic data unit of a board. */
         Block: {
             body: components["schemas"]["Body"] | null;
@@ -10790,7 +10797,7 @@ export interface components {
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
          * @enum {string}
          */
-        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log" | "can_edit_hwp_studio";
+        Capability: "max_members" | "max_storage_bytes" | "max_file_bytes" | "form_submissions_per_month" | "workspace_mail_per_month" | "can_require_sso" | "max_api_tokens_per_member" | "max_org_webhooks" | "can_hide_form_badge" | "can_export_audit_log" | "trash_retention_days" | "can_use_byok_embeddings" | "can_use_hosted_embeddings" | "can_enforce_private_embeddings" | "can_use_hwp_rag" | "can_edit_hwp_studio" | "can_ingest_doi_arxiv" | "can_use_fsrs" | "can_seal_revisions" | "can_use_board_automations" | "can_use_org_webhooks" | "can_manage_enterprise_policies";
         /** @description A card: a titled group of properties with a body on a board. */
         Card: {
             /** @description The identifier of the board the card belongs to. */
@@ -12313,14 +12320,34 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementGrantOverrides: {
-            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            /** @description Whether it may edit documents in HWP Studio. */
             canEditHwpStudio?: boolean | null;
+            /** @description Whether it may enforce private / on-prem embedding policies. */
+            canEnforcePrivateEmbeddings?: boolean | null;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog?: boolean | null;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
             canHideFormBadge?: boolean | null;
+            /** @description Whether it may ingest papers via DOI / arXiv. */
+            canIngestDoiArxiv?: boolean | null;
+            /** @description Whether it may manage multi-IdP SSO and enterprise security policies. */
+            canManageEnterprisePolicies?: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso?: boolean | null;
+            /** @description Whether it may seal immutable document revisions. */
+            canSealRevisions?: boolean | null;
+            /** @description Whether it may create and enable board automations. */
+            canUseBoardAutomations?: boolean | null;
+            /** @description Whether it may index embeddings with its own key (BYOK). */
+            canUseByokEmbeddings?: boolean | null;
+            /** @description Whether it may use FSRS spaced-repetition scheduling. */
+            canUseFsrs?: boolean | null;
+            /** @description Whether it may use platform-hosted embeddings. */
+            canUseHostedEmbeddings?: boolean | null;
+            /** @description Whether it may index HWP/HWPX documents for RAG. */
+            canUseHwpRag?: boolean | null;
+            /** @description Whether it may create and test organization webhooks. */
+            canUseOrgWebhooks?: boolean | null;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC).
@@ -12352,6 +12379,11 @@ export interface components {
              */
             maxStorageBytes?: number | null;
             /**
+             * Format: int32
+             * @description Days deleted items stay in the trash (`>= 1`).
+             */
+            trashRetentionDays?: number | null;
+            /**
              * Format: int64
              * @description Messages of its workspaces' mail in a calendar month (UTC).
              */
@@ -12363,10 +12395,17 @@ export interface components {
          */
         EntitlementGrantRequest: {
             /**
-             * @description Whether the organization is on TEAM as an early adopter of the alpha: TEAM is
-             *     set with it, and no other tier may be.
+             * @description Whether the organization is an alpha early adopter (allowed on `edu_pro`, `team`,
+             *     or `team_pro`; defaults to `team` when `tier` is omitted on a non-eligible tier).
              */
             alphaEarlyAdopter?: boolean;
+            billingMode?: components["schemas"]["BillingMode"] | null;
+            /**
+             * Format: int32
+             * @description Licensed seat count when `billingMode` is `per_seat` (auto-snaps to `flat` at or
+             *     above the tier's break-even); must be omitted when `billingMode` is `flat`.
+             */
+            licensedSeats?: number | null;
             /** @description The overrides, all of them: one left out is taken away. */
             overrides?: components["schemas"]["EntitlementGrantOverrides"];
             /** @description Why, recorded in `operator_audit_log` (1-500 chars). */
@@ -12379,14 +12418,34 @@ export interface components {
          *     (`null` or left out) keeps the tier's. An override is a number, never no limit.
          */
         EntitlementOverrides: {
-            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            /** @description Whether it may edit documents in HWP Studio. */
             canEditHwpStudio: boolean | null;
+            /** @description Whether it may enforce private / on-prem embedding policies. */
+            canEnforcePrivateEmbeddings: boolean | null;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog: boolean | null;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
             canHideFormBadge: boolean | null;
+            /** @description Whether it may ingest papers via DOI / arXiv. */
+            canIngestDoiArxiv: boolean | null;
+            /** @description Whether it may manage multi-IdP SSO and enterprise security policies. */
+            canManageEnterprisePolicies: boolean | null;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean | null;
+            /** @description Whether it may seal immutable document revisions. */
+            canSealRevisions: boolean | null;
+            /** @description Whether it may create and enable board automations. */
+            canUseBoardAutomations: boolean | null;
+            /** @description Whether it may index embeddings with its own key (BYOK). */
+            canUseByokEmbeddings: boolean | null;
+            /** @description Whether it may use FSRS spaced-repetition scheduling. */
+            canUseFsrs: boolean | null;
+            /** @description Whether it may use platform-hosted embeddings. */
+            canUseHostedEmbeddings: boolean | null;
+            /** @description Whether it may index HWP/HWPX documents for RAG. */
+            canUseHwpRag: boolean | null;
+            /** @description Whether it may create and test organization webhooks. */
+            canUseOrgWebhooks: boolean | null;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC).
@@ -12418,6 +12477,11 @@ export interface components {
              */
             maxStorageBytes: number | null;
             /**
+             * Format: int32
+             * @description Days deleted items stay in the trash (`>= 1`).
+             */
+            trashRetentionDays: number | null;
+            /**
              * Format: int64
              * @description Messages of its workspaces' mail in a calendar month (UTC).
              */
@@ -12425,14 +12489,34 @@ export interface components {
         };
         /** @description Resolved entitlements as the API writes them: a number, or `null` for no limit. */
         EntitlementsView: {
-            /** @description Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio. */
+            /** @description Whether it may edit documents in HWP Studio. */
             canEditHwpStudio: boolean;
+            /** @description Whether it may enforce private / on-prem embedding policies. */
+            canEnforcePrivateEmbeddings: boolean;
             /** @description Whether its administrators may export the organization audit log. */
             canExportAuditLog: boolean;
             /** @description Whether it may hide the "Powered by fvoci" badge on public intake forms. */
             canHideFormBadge: boolean;
+            /** @description Whether it may ingest papers via DOI / arXiv. */
+            canIngestDoiArxiv: boolean;
+            /** @description Whether it may manage multi-IdP SSO and enterprise security policies. */
+            canManageEnterprisePolicies: boolean;
             /** @description Whether it may take only sessions made through its provider. */
             canRequireSso: boolean;
+            /** @description Whether it may seal immutable document revisions. */
+            canSealRevisions: boolean;
+            /** @description Whether it may create and enable board automations. */
+            canUseBoardAutomations: boolean;
+            /** @description Whether it may index embeddings with its own key (BYOK). */
+            canUseByokEmbeddings: boolean;
+            /** @description Whether it may use FSRS spaced-repetition scheduling. */
+            canUseFsrs: boolean;
+            /** @description Whether it may use platform-hosted embeddings. */
+            canUseHostedEmbeddings: boolean;
+            /** @description Whether it may index HWP/HWPX documents for RAG. */
+            canUseHwpRag: boolean;
+            /** @description Whether it may create and test organization webhooks. */
+            canUseOrgWebhooks: boolean;
             /**
              * Format: int64
              * @description Cards its forms take in a calendar month (UTC), before the tenth more that is
@@ -12464,6 +12548,11 @@ export interface components {
              * @description Bytes of files stored across the organization, within the server's limit.
              */
             maxStorageBytes: number | null;
+            /**
+             * Format: int32
+             * @description Days deleted items stay in the trash (`null` = indefinite).
+             */
+            trashRetentionDays: number | null;
             /**
              * Format: int64
              * @description Messages of its workspaces' mail in a calendar month (UTC).
@@ -14711,8 +14800,10 @@ export interface components {
         };
         /** @description An organization's plan as its operator sees and sets it. */
         OperatorOrgEntitlements: {
-            /** @description Whether it is on TEAM as an early adopter of the alpha. */
+            /** @description Whether it is an early adopter of the alpha. */
             alphaEarlyAdopter: boolean;
+            /** @description Orthogonal billing mode (`flat` | `per_seat`). */
+            billingMode: components["schemas"]["BillingMode"];
             /**
              * @description What the organization may use with this plan, were the plans enforced, within
              *     the server's limits.
@@ -14725,6 +14816,11 @@ export interface components {
             grantedAt: number;
             /** @description Who set the plan last, if an operator did. */
             grantedBy: string | null;
+            /**
+             * Format: int32
+             * @description Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.
+             */
+            licensedSeats: number | null;
             /** @description Its name. */
             name: string;
             /** @description The organization. */
@@ -14735,6 +14831,11 @@ export interface components {
             reason: string;
             /** @description Its tier. */
             tier: components["schemas"]["Tier"];
+            /**
+             * @description Full tier catalog (from `entitlement_tiers`, within server ceilings) so `/admin`
+             *     hard-codes no tier limits or break-even thresholds.
+             */
+            tiers: components["schemas"]["TierEntitlements"][];
         };
         /**
          * @description SaaS operator compliance overview (metadata counts and policy versions only; excludes
@@ -15042,6 +15143,8 @@ export interface components {
          *     (`GET /api/v1/org/{orgId}/usage`).
          */
         OrgUsage: {
+            /** @description Orthogonal billing mode (`flat` | `per_seat`). */
+            billingMode: components["schemas"]["BillingMode"];
             /** @description Whether this organization is eligible to start EDU self-service verification. */
             canRequestEdu: boolean;
             /**
@@ -15057,6 +15160,11 @@ export interface components {
             enforced: boolean;
             /** @description What it may use, resolved. */
             entitlements: components["schemas"]["EntitlementsView"];
+            /**
+             * Format: int32
+             * @description Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.
+             */
+            licensedSeats: number | null;
             /** @description The month (UTC) the monthly meters count, `YYYY-MM`. */
             period: string;
             /**
@@ -15752,7 +15860,7 @@ export interface components {
          * @description Closed set of buckets for `ProductStatMetric`.
          * @enum {string}
          */
-        ProductStatBucket: "free" | "edu" | "team" | "enterprise" | "0_25" | "25_50" | "50_75" | "75_90" | "90_100" | "over_100" | "all";
+        ProductStatBucket: "free" | "edu" | "edu_pro" | "team" | "team_pro" | "enterprise" | "0_25" | "25_50" | "50_75" | "75_90" | "90_100" | "over_100" | "all";
         /**
          * @description Closed set of de-identified daily product metrics across live shared organizations.
          * @enum {string}
@@ -16624,11 +16732,35 @@ export interface components {
          * @description A plan an organization is on. What each grants is the table `entitlement_tiers`.
          * @enum {string}
          */
-        Tier: "free" | "edu" | "team" | "enterprise";
-        /** @description One tier row from `entitlement_tiers`, within the server's ceilings. */
+        Tier: "free" | "edu" | "edu_pro" | "team" | "team_pro" | "enterprise";
+        /**
+         * @description One tier row from `entitlement_tiers`, within the server's ceilings, including
+         *     data-driven per-seat scaling thresholds.
+         */
         TierEntitlements: {
-            /** @description What this tier grants, within the server's ceilings. */
+            /** @description What this tier grants in flat mode, within the server's ceilings. */
             entitlements: components["schemas"]["EntitlementsView"];
+            /**
+             * Format: int32
+             * @description Seat count at or above which `per_seat` snaps automatically to `flat`; `null` for
+             *     flat-only tiers (`free`, `edu`, `enterprise`).
+             */
+            perSeatBreakEvenSeats: number | null;
+            /**
+             * Format: int64
+             * @description Monthly form submissions added per licensed seat (`null` for flat-only tiers).
+             */
+            perSeatFormsPerMonth: number | null;
+            /**
+             * Format: int64
+             * @description Monthly workspace mail added per licensed seat (`null` for flat-only tiers).
+             */
+            perSeatMailPerMonth: number | null;
+            /**
+             * Format: int64
+             * @description Storage added per licensed seat in bytes (`null` for flat-only tiers).
+             */
+            perSeatStorageBytes: number | null;
             /** @description The tier. */
             tier: components["schemas"]["Tier"];
         };
@@ -18661,6 +18793,14 @@ export interface components {
              *     through the provider of `orgId` opens it.
              */
             ssoRequired: boolean;
+            /**
+             * Format: int32
+             * @description Days deleted items in this workspace's organization stay in the trash before
+             *     permanent deletion, or `None` when retention is indefinite (never purged).
+             *     Reflects the server's `trash_retention_days` when entitlements are off, and
+             *     the organization's resolved plan retention when entitlements are on.
+             */
+            trashRetentionDays: number | null;
         };
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {

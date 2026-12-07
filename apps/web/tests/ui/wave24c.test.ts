@@ -34,49 +34,156 @@ afterEach(() => {
   void setLocale('en', { reload: false });
 });
 
+const GiB = 1024 ** 3;
+const MiB = 1024 ** 2;
+
 const FREE_ENTS: EntitlementsView = {
-  maxMembers: 7,
-  maxStorageBytes: 2 * 1024 ** 3,
-  maxFileBytes: 100 * 1024 ** 2,
-  formSubmissionsPerMonth: 100,
-  workspaceMailPerMonth: 200,
+  maxMembers: 3,
+  maxStorageBytes: 2 * GiB,
+  maxFileBytes: 50 * MiB,
+  formSubmissionsPerMonth: 200,
+  workspaceMailPerMonth: 300,
   canRequireSso: false,
   maxApiTokensPerMember: 1,
-  maxOrgWebhooks: 1,
+  maxOrgWebhooks: 0,
   canHideFormBadge: false,
   canExportAuditLog: false,
+  trashRetentionDays: 7,
+  canUseByokEmbeddings: true,
+  canUseHostedEmbeddings: false,
+  canEnforcePrivateEmbeddings: false,
+  canUseHwpRag: true,
   canEditHwpStudio: false,
+  canIngestDoiArxiv: true,
+  canUseFsrs: true,
+  canSealRevisions: false,
+  canUseBoardAutomations: false,
+  canUseOrgWebhooks: false,
+  canManageEnterprisePolicies: false,
+};
+
+const EDU_PRO_ENTS: EntitlementsView = {
+  maxMembers: null,
+  maxStorageBytes: 300 * GiB,
+  maxFileBytes: 5 * GiB,
+  formSubmissionsPerMonth: 10_000,
+  workspaceMailPerMonth: 10_000,
+  canRequireSso: false,
+  maxApiTokensPerMember: 10,
+  maxOrgWebhooks: 10,
+  canHideFormBadge: true,
+  canExportAuditLog: true,
+  trashRetentionDays: 180,
+  canUseByokEmbeddings: true,
+  canUseHostedEmbeddings: true,
+  canEnforcePrivateEmbeddings: false,
+  canUseHwpRag: true,
+  canEditHwpStudio: true,
+  canIngestDoiArxiv: true,
+  canUseFsrs: true,
+  canSealRevisions: true,
+  canUseBoardAutomations: true,
+  canUseOrgWebhooks: true,
+  canManageEnterprisePolicies: false,
 };
 
 const TEAM_ENTS: EntitlementsView = {
-  maxMembers: 50,
-  maxStorageBytes: 100 * 1024 ** 3,
-  maxFileBytes: 1024 ** 3,
-  formSubmissionsPerMonth: 10_000,
-  workspaceMailPerMonth: 15_000,
+  maxMembers: null,
+  maxStorageBytes: 250 * GiB,
+  maxFileBytes: 5 * GiB,
+  formSubmissionsPerMonth: 12_500,
+  workspaceMailPerMonth: 12_500,
   canRequireSso: false,
-  maxApiTokensPerMember: null,
-  maxOrgWebhooks: null,
+  maxApiTokensPerMember: 10,
+  maxOrgWebhooks: 10,
+  canHideFormBadge: true,
+  canExportAuditLog: false,
+  trashRetentionDays: 90,
+  canUseByokEmbeddings: true,
+  canUseHostedEmbeddings: true,
+  canEnforcePrivateEmbeddings: false,
+  canUseHwpRag: true,
+  canEditHwpStudio: false,
+  canIngestDoiArxiv: true,
+  canUseFsrs: true,
+  canSealRevisions: false,
+  canUseBoardAutomations: true,
+  canUseOrgWebhooks: true,
+  canManageEnterprisePolicies: false,
+};
+
+const TEAM_PRO_ENTS: EntitlementsView = {
+  maxMembers: null,
+  maxStorageBytes: 1024 * GiB,
+  maxFileBytes: 10 * GiB,
+  formSubmissionsPerMonth: 40_000,
+  workspaceMailPerMonth: 40_000,
+  canRequireSso: true,
+  maxApiTokensPerMember: 25,
+  maxOrgWebhooks: 25,
   canHideFormBadge: true,
   canExportAuditLog: true,
+  trashRetentionDays: 365,
+  canUseByokEmbeddings: true,
+  canUseHostedEmbeddings: true,
+  canEnforcePrivateEmbeddings: true,
+  canUseHwpRag: true,
   canEditHwpStudio: true,
+  canIngestDoiArxiv: true,
+  canUseFsrs: true,
+  canSealRevisions: true,
+  canUseBoardAutomations: true,
+  canUseOrgWebhooks: true,
+  canManageEnterprisePolicies: false,
 };
 
 const SAMPLE_USAGE: OrgUsageData = {
   enforced: true,
   tier: 'free',
+  billingMode: 'flat',
+  licensedSeats: null,
   entitlements: FREE_ENTS,
   usage: {
-    members: 3,
-    storageBytes: 512 * 1024 ** 2,
+    members: 2,
+    storageBytes: 512 * MiB,
     formSubmissions: 40,
     workspaceMail: 20,
   },
   period: '2026-12',
   resetsAt: Date.UTC(2027, 0, 1),
   tiers: [
-    { tier: 'free', entitlements: FREE_ENTS },
-    { tier: 'team', entitlements: TEAM_ENTS },
+    {
+      tier: 'free',
+      entitlements: FREE_ENTS,
+      perSeatBreakEvenSeats: null,
+      perSeatStorageBytes: null,
+      perSeatMailPerMonth: null,
+      perSeatFormsPerMonth: null,
+    },
+    {
+      tier: 'edu_pro',
+      entitlements: EDU_PRO_ENTS,
+      perSeatBreakEvenSeats: 7,
+      perSeatStorageBytes: 40 * GiB,
+      perSeatMailPerMonth: 1_500,
+      perSeatFormsPerMonth: 1_500,
+    },
+    {
+      tier: 'team',
+      entitlements: TEAM_ENTS,
+      perSeatBreakEvenSeats: 5,
+      perSeatStorageBytes: 50 * GiB,
+      perSeatMailPerMonth: 2_500,
+      perSeatFormsPerMonth: 2_500,
+    },
+    {
+      tier: 'team_pro',
+      entitlements: TEAM_PRO_ENTS,
+      perSeatBreakEvenSeats: 6,
+      perSeatStorageBytes: 120 * GiB,
+      perSeatMailPerMonth: 6_000,
+      perSeatFormsPerMonth: 6_000,
+    },
   ],
   canRequestEdu: true,
   eduVerifiedAt: null,
@@ -93,13 +200,13 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
     render(OrgUsage, { props: { read: () => Promise.resolve(SAMPLE_USAGE), requestEdu } });
 
     await waitFor(() => {
-      expect(screen.getByTestId('org-usage-meter-members')).toHaveTextContent('3 of 7');
+      expect(screen.getByTestId('org-usage-meter-members')).toHaveTextContent('2 of 3');
     });
-    expect(screen.getByTestId('org-usage-meter-forms')).toHaveTextContent('40 of 100');
-    expect(screen.getByTestId('org-usage-meter-mail')).toHaveTextContent('20 of 200');
+    expect(screen.getByTestId('org-usage-meter-forms')).toHaveTextContent('40 of 200');
+    expect(screen.getByTestId('org-usage-meter-mail')).toHaveTextContent('20 of 300');
     expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('Free');
     expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('Team');
-    expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('10,000');
+    expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('12,500');
 
     // Unverified account email error
     await fireEvent.input(screen.getByTestId('org-edu-email'), {
@@ -171,6 +278,59 @@ describe('OrgUsage meters, API tier table, and EDU self-service', () => {
       },
     });
     expect(await screen.findByTestId('org-edu-verified')).toBeInTheDocument();
+  });
+
+  it('scales pools per seat and enforces the Auto-Snap Pricing Invariant in OrgPlanCalculator', async () => {
+    render(OrgUsage, {
+      props: { read: () => Promise.resolve(SAMPLE_USAGE), requestEdu: () => Promise.resolve() },
+    });
+    await screen.findByTestId('org-plan-calculator');
+
+    // TEAM per_seat(3) scales pools to 3 members, 150 GiB, 7,500 forms/mail.
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
+      target: { value: 'per_seat' },
+    });
+    // Blank or zero seat counts in per_seat mode show a validation error instead of flat pools.
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
+    expect(screen.getByTestId('plan-calc-seats')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '0' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('per_seat');
+    expect(screen.getByTestId('plan-calc-seats-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('plan-calc-preview')).toBeNull();
+
+    // TEAM per_seat(3) scales pools to 3 members, 150 GiB, 7,500 forms/mail.
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '3' } });
+    expect(screen.queryByTestId('plan-calc-seats-error')).toBeNull();
+    expect(screen.getByTestId('plan-calc-preview')).toHaveTextContent('7,500');
+    expect(screen.queryByTestId('plan-calc-auto-snap')).toBeNull();
+
+    // TEAM >= 5 snaps to flat automatically.
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '5' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('5');
+
+    // EDU_PRO >= 7 snaps to flat automatically.
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'edu_pro' } });
+    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '7' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('7');
+
+    // TEAM_PRO >= 6 snaps to flat automatically.
+    await fireEvent.change(screen.getByTestId('plan-calc-tier'), { target: { value: 'team_pro' } });
+    await fireEvent.change(screen.getByTestId('plan-calc-billing'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('plan-calc-seats'), { target: { value: '6' } });
+    expect(screen.getByTestId('plan-calc-billing')).toHaveValue('flat');
+    expect(screen.getByTestId('plan-calc-auto-snap')).toHaveTextContent('6');
   });
 });
 
@@ -344,15 +504,15 @@ describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
     expect(screen.queryByTestId('org-audit-export')).toBeNull();
     cleanup();
 
-    // On TEAM (`canExportAuditLog: true`), OrgAdmin returns the download before reload,
+    // On TEAM_PRO (`canExportAuditLog: true`), OrgAdmin returns the download before reload,
     // and reloadRecords() catches a reload failure without discarding the export.
-    const teamUsage: OrgUsageData = {
+    const teamProUsage: OrgUsageData = {
       ...SAMPLE_USAGE,
-      tier: 'team',
-      entitlements: TEAM_ENTS,
+      tier: 'team_pro',
+      entitlements: TEAM_PRO_ENTS,
       canRequestEdu: false,
     };
-    const { api: teamApi, exportAudit } = makeOrgApi(teamUsage, true);
+    const { api: teamApi, exportAudit } = makeOrgApi(teamProUsage, true);
     const teamAdmin = new OrgAdmin(teamApi, 'o1');
     await teamAdmin.load();
     await teamAdmin.usage();
@@ -390,6 +550,6 @@ describe('/admin ProductStatsTab', () => {
     await waitFor(() => {
       expect(screen.getAllByTestId('operator-stats-suppressed').length).toBeGreaterThan(0);
     });
-    expect(screen.getByTestId('operator-stats-table')).toHaveTextContent('— (< 5)');
+    expect(screen.getByTestId('operator-stats-table')).toHaveTextContent('— (Suppressed)');
   });
 });

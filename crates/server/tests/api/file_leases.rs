@@ -316,8 +316,9 @@ async fn assert_hwp_edit_refused(client: &Client, board_id: &str, file_id: &str,
 }
 
 /// Under `entitlements = on`, HWP/HWPX studio editing and version writes require
-/// `can_edit_hwp_studio` (seeded false on FREE/EDU, true on TEAM/ENTERPRISE, overridable by
-/// operator), while read/download and non-HWP files remain unrestricted.
+/// `can_edit_hwp_studio` (seeded false on `free`/`edu`, true on
+/// `edu_pro`/`team`/`team_pro`/`enterprise`, overridable by operator), while read/download and
+/// non-HWP files remain unrestricted.
 #[tokio::test]
 async fn hwp_studio_editing_is_gated_by_can_edit_hwp_studio_entitlement() {
     use crate::oidc::org_of;

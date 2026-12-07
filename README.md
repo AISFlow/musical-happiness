@@ -13,7 +13,7 @@ Distributed under the [MIT License](LICENSE). All shipped server and web depende
 | `crates/collab` | Sandboxed child-process Yjs body collaboration engine |
 | `crates/webdav` | Bounded RFC 4918/4331/5689 WebDAV parser & serializer |
 | `crates/server` | HTTP + WebSocket API, sessions/OIDC/API tokens/MCP, mail outbox, search sync, AI & geo proxies, `/metrics`, admin socket |
-| `apps/web` | Svelte 5 web app with strict lazy chunk isolation (`+0 B` on boot, pre-auth, and board closures; `+106 B` on shell/wiki closures for the single `i18n-org` capability string), 100% `ko`/`en` i18n parity, and sandboxed document viewers & studios |
+| `apps/web` | Svelte 5 web app with strict lazy chunk isolation (`+0 B` on boot, pre-auth, and board closures), 100% `ko`/`en` i18n parity, and sandboxed document viewers & studios |
 | `vendor/rhwp-studio` | MIT-licensed HWP/HWPX web editor (`@fvoci/rhwp-studio` + `@rhwp/core`), isolated in an opaque-origin `sandbox="allow-scripts"` iframe behind lazy `import()` |
 | `contracts/` | Generated `openapi.json`, WebSocket protocol (`websocket.md`, `websocket.json`), and conformance vectors |
 | `xtask` | Zero-exception static checks (`cargo xtask check`), container test runner (`cargo xtask test`), OpenAPI sync, and Docker build smoke tests |
@@ -21,7 +21,7 @@ Distributed under the [MIT License](LICENSE). All shipped server and web depende
 ## Key Invariants
 
 - **PostgreSQL 17–19 & RLS**: single-writer advisory lock per database, two-role separation (superuser `--migrate`, unprivileged runtime `fvoci` with `FORCE ROW LEVEL SECURITY` `org_wall`), and strict Personal Space / Diary isolation from org admins, webhooks, AI, and external geo (except per-trip opt-in `allow_external_geo`).
-- **Entitlements (`entitlements = off | on`)**: default `"off"` leaves all quotas unlimited and all `can_*` capabilities enabled. Under `"on"`, `can_edit_hwp_studio` defaults `false` on `free`/`edu` and `true` on `team`/`enterprise` (with per-org overrides): when `false`, HWP/HWPX files stay viewable in read-only preview mode while edit leases, version saves, and version restores return `403 plan_limit` (enforced by extension and magic-byte sniffing).
+- **Entitlements (`entitlements = off | on`)**: default `"off"` leaves all quotas unlimited and all `can_*` capabilities enabled. Under `"on"`, the 6-tier (`free`, `edu`, `edu_pro`, `team`, `team_pro`, `enterprise`) + `flat`/`per_seat` entitlement schema seeds `can_edit_hwp_studio` as `false` on `free`/`edu` and `true` on `edu_pro`/`team`/`team_pro`/`enterprise` (with per-org overrides): when `false`, HWP/HWPX files stay viewable in read-only preview mode while edit leases, version saves, and version restores return `403 plan_limit` (enforced by extension and magic-byte sniffing).
 - **Documents & Exports**: sandboxed preview for PDF/DOCX/PPTX/HWP/HWPX (`FVOCI_ALLOW_HWP_VIEWER`), lazy `rhwp-studio` editing with live design-token theme sync, and UTF-8 BOM (`EF BB BF`) + formula neutralization + RFC 6266/8187 `Content-Disposition` across server and web CSV exports.
 
 ## Quick Start & Verification

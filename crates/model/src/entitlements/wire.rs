@@ -1,9 +1,9 @@
-//! The entitlements as the API tells them: to an organization's administrators with
-//! its usage, and to the operator who sets its plan.
+//! The entitlements as the API tells them: resolved views, overrides, tier rows, and
+//! organization usage responses.
 
 use serde::{Deserialize, Serialize};
 
-use super::{Capability, Entitlements, Limit, Tier};
+use super::{BillingMode, Capability, Entitlements, Limit, PerSeatScaling, Tier};
 
 /// What an operator sets in place of the values of an organization's tier, each on its
 /// own: a value takes its tier's value's place, raising it as well as lowering it; none
@@ -31,8 +31,30 @@ pub struct EntitlementOverrides {
     pub can_hide_form_badge: Option<bool>,
     /// Whether its administrators may export the organization audit log.
     pub can_export_audit_log: Option<bool>,
-    /// Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio.
+    /// Days deleted items stay in the trash (`>= 1`).
+    pub trash_retention_days: Option<u32>,
+    /// Whether it may index embeddings with its own key (BYOK).
+    pub can_use_byok_embeddings: Option<bool>,
+    /// Whether it may use platform-hosted embeddings.
+    pub can_use_hosted_embeddings: Option<bool>,
+    /// Whether it may enforce private / on-prem embedding policies.
+    pub can_enforce_private_embeddings: Option<bool>,
+    /// Whether it may index HWP/HWPX documents for RAG.
+    pub can_use_hwp_rag: Option<bool>,
+    /// Whether it may edit documents in HWP Studio.
     pub can_edit_hwp_studio: Option<bool>,
+    /// Whether it may ingest papers via DOI / arXiv.
+    pub can_ingest_doi_arxiv: Option<bool>,
+    /// Whether it may use FSRS spaced-repetition scheduling.
+    pub can_use_fsrs: Option<bool>,
+    /// Whether it may seal immutable document revisions.
+    pub can_seal_revisions: Option<bool>,
+    /// Whether it may create and enable board automations.
+    pub can_use_board_automations: Option<bool>,
+    /// Whether it may create and test organization webhooks.
+    pub can_use_org_webhooks: Option<bool>,
+    /// Whether it may manage multi-IdP SSO and enterprise security policies.
+    pub can_manage_enterprise_policies: Option<bool>,
 }
 
 impl EntitlementOverrides {
@@ -62,7 +84,61 @@ impl EntitlementOverrides {
             can_export_audit_log: self
                 .can_export_audit_log
                 .unwrap_or(tier.can_export_audit_log),
+            trash_retention_days: self.trash_retention_days.or(tier.trash_retention_days),
+            can_use_byok_embeddings: self
+                .can_use_byok_embeddings
+                .unwrap_or(tier.can_use_byok_embeddings),
+            can_use_hosted_embeddings: self
+                .can_use_hosted_embeddings
+                .unwrap_or(tier.can_use_hosted_embeddings),
+            can_enforce_private_embeddings: self
+                .can_enforce_private_embeddings
+                .unwrap_or(tier.can_enforce_private_embeddings),
+            can_use_hwp_rag: self.can_use_hwp_rag.unwrap_or(tier.can_use_hwp_rag),
             can_edit_hwp_studio: self.can_edit_hwp_studio.unwrap_or(tier.can_edit_hwp_studio),
+            can_ingest_doi_arxiv: self
+                .can_ingest_doi_arxiv
+                .unwrap_or(tier.can_ingest_doi_arxiv),
+            can_use_fsrs: self.can_use_fsrs.unwrap_or(tier.can_use_fsrs),
+            can_seal_revisions: self.can_seal_revisions.unwrap_or(tier.can_seal_revisions),
+            can_use_board_automations: self
+                .can_use_board_automations
+                .unwrap_or(tier.can_use_board_automations),
+            can_use_org_webhooks: self
+                .can_use_org_webhooks
+                .unwrap_or(tier.can_use_org_webhooks),
+            can_manage_enterprise_policies: self
+                .can_manage_enterprise_policies
+                .unwrap_or(tier.can_manage_enterprise_policies),
+        }
+    }
+
+    /// The override of a capability that is a number, if one is set.
+    #[must_use]
+    pub fn number(&self, capability: Capability) -> Option<u64> {
+        match capability {
+            Capability::MaxMembers => self.max_members,
+            Capability::MaxStorageBytes => self.max_storage_bytes,
+            Capability::MaxFileBytes => self.max_file_bytes,
+            Capability::FormSubmissionsPerMonth => self.form_submissions_per_month,
+            Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
+            Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
+            Capability::MaxOrgWebhooks => self.max_org_webhooks,
+            Capability::TrashRetentionDays => self.trash_retention_days.map(u64::from),
+            Capability::CanRequireSso
+            | Capability::CanHideFormBadge
+            | Capability::CanExportAuditLog
+            | Capability::CanUseByokEmbeddings
+            | Capability::CanUseHostedEmbeddings
+            | Capability::CanEnforcePrivateEmbeddings
+            | Capability::CanUseHwpRag
+            | Capability::CanEditHwpStudio
+            | Capability::CanIngestDoiArxiv
+            | Capability::CanUseFsrs
+            | Capability::CanSealRevisions
+            | Capability::CanUseBoardAutomations
+            | Capability::CanUseOrgWebhooks
+            | Capability::CanManageEnterprisePolicies => None,
         }
     }
 }
@@ -70,7 +146,7 @@ impl EntitlementOverrides {
 /// Resolved entitlements as the API writes them: a number, or `null` for no limit.
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each capability flag is an independent boolean entitlement in the wire contract"
+    reason = "flat capability flags matching the OpenAPI wire contract"
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -96,8 +172,30 @@ pub struct EntitlementsView {
     pub can_hide_form_badge: bool,
     /// Whether its administrators may export the organization audit log.
     pub can_export_audit_log: bool,
-    /// Whether its members may edit and save Hangul (`.hwp`, `.hwpx`) documents in the web studio.
+    /// Days deleted items stay in the trash (`null` = indefinite).
+    pub trash_retention_days: Option<u32>,
+    /// Whether it may index embeddings with its own key (BYOK).
+    pub can_use_byok_embeddings: bool,
+    /// Whether it may use platform-hosted embeddings.
+    pub can_use_hosted_embeddings: bool,
+    /// Whether it may enforce private / on-prem embedding policies.
+    pub can_enforce_private_embeddings: bool,
+    /// Whether it may index HWP/HWPX documents for RAG.
+    pub can_use_hwp_rag: bool,
+    /// Whether it may edit documents in HWP Studio.
     pub can_edit_hwp_studio: bool,
+    /// Whether it may ingest papers via DOI / arXiv.
+    pub can_ingest_doi_arxiv: bool,
+    /// Whether it may use FSRS spaced-repetition scheduling.
+    pub can_use_fsrs: bool,
+    /// Whether it may seal immutable document revisions.
+    pub can_seal_revisions: bool,
+    /// Whether it may create and enable board automations.
+    pub can_use_board_automations: bool,
+    /// Whether it may create and test organization webhooks.
+    pub can_use_org_webhooks: bool,
+    /// Whether it may manage multi-IdP SSO and enterprise security policies.
+    pub can_manage_enterprise_policies: bool,
 }
 
 impl From<Entitlements> for EntitlementsView {
@@ -113,19 +211,60 @@ impl From<Entitlements> for EntitlementsView {
             max_org_webhooks: resolved.max_org_webhooks.get(),
             can_hide_form_badge: resolved.can_hide_form_badge,
             can_export_audit_log: resolved.can_export_audit_log,
+            trash_retention_days: resolved.trash_retention_days,
+            can_use_byok_embeddings: resolved.can_use_byok_embeddings,
+            can_use_hosted_embeddings: resolved.can_use_hosted_embeddings,
+            can_enforce_private_embeddings: resolved.can_enforce_private_embeddings,
+            can_use_hwp_rag: resolved.can_use_hwp_rag,
             can_edit_hwp_studio: resolved.can_edit_hwp_studio,
+            can_ingest_doi_arxiv: resolved.can_ingest_doi_arxiv,
+            can_use_fsrs: resolved.can_use_fsrs,
+            can_seal_revisions: resolved.can_seal_revisions,
+            can_use_board_automations: resolved.can_use_board_automations,
+            can_use_org_webhooks: resolved.can_use_org_webhooks,
+            can_manage_enterprise_policies: resolved.can_manage_enterprise_policies,
         }
     }
 }
 
-/// One tier row from `entitlement_tiers`, within the server's ceilings.
+/// One tier row from `entitlement_tiers`, within the server's ceilings, including
+/// data-driven per-seat scaling thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TierEntitlements {
     /// The tier.
     pub tier: Tier,
-    /// What this tier grants, within the server's ceilings.
+    /// What this tier grants in flat mode, within the server's ceilings.
     pub entitlements: EntitlementsView,
+    /// Seat count at or above which `per_seat` snaps automatically to `flat`; `null` for
+    /// flat-only tiers (`free`, `edu`, `enterprise`).
+    pub per_seat_break_even_seats: Option<u32>,
+    /// Storage added per licensed seat in bytes (`null` for flat-only tiers).
+    pub per_seat_storage_bytes: Option<u64>,
+    /// Monthly workspace mail added per licensed seat (`null` for flat-only tiers).
+    pub per_seat_mail_per_month: Option<u64>,
+    /// Monthly form submissions added per licensed seat (`null` for flat-only tiers).
+    pub per_seat_forms_per_month: Option<u64>,
+}
+
+impl TierEntitlements {
+    /// Builds a [`TierEntitlements`] view from a tier, resolved flat entitlements, and
+    /// optional per-seat scaling rules.
+    #[must_use]
+    pub fn from_parts(
+        tier: Tier,
+        entitlements: Entitlements,
+        per_seat: Option<PerSeatScaling>,
+    ) -> Self {
+        Self {
+            tier,
+            entitlements: entitlements.into(),
+            per_seat_break_even_seats: per_seat.map(|s| s.break_even_seats),
+            per_seat_storage_bytes: per_seat.map(|s| s.storage_bytes),
+            per_seat_mail_per_month: per_seat.map(|s| s.mail_per_month),
+            per_seat_forms_per_month: per_seat.map(|s| s.forms_per_month),
+        }
+    }
 }
 
 /// What an organization used of its entitlements.
@@ -152,6 +291,10 @@ pub struct OrgUsage {
     pub enforced: bool,
     /// The organization's tier.
     pub tier: Tier,
+    /// Orthogonal billing mode (`flat` | `per_seat`).
+    pub billing_mode: BillingMode,
+    /// Licensed seat count when `billing_mode` is `per_seat`; `null` when `flat`.
+    pub licensed_seats: Option<u32>,
     /// What it may use, resolved.
     pub entitlements: EntitlementsView,
     /// What it used.
@@ -167,164 +310,4 @@ pub struct OrgUsage {
     /// When this organization completed EDU verification, in milliseconds since the Unix
     /// epoch; `null` if it has not.
     pub edu_verified_at: Option<i64>,
-}
-
-/// OpenAPI schema for [`EntitlementGrantRequest::overrides`]: identical to
-/// [`EntitlementOverrides`], registered separately so request callers may omit any
-/// capability while response `EntitlementOverrides` keeps every field required.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct EntitlementGrantOverrides;
-
-impl utoipa::PartialSchema for EntitlementGrantOverrides {
-    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::Schema> {
-        <EntitlementOverrides as utoipa::PartialSchema>::schema()
-    }
-}
-
-impl utoipa::ToSchema for EntitlementGrantOverrides {
-    fn name() -> std::borrow::Cow<'static, str> {
-        std::borrow::Cow::Borrowed("EntitlementGrantOverrides")
-    }
-}
-
-/// What an operator sets of an organization's plan
-/// (`PUT /api/v1/operator/orgs/{orgId}/entitlements`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub struct EntitlementGrantRequest {
-    /// The tier; left out, the tier it has.
-    pub tier: Option<Tier>,
-    /// Whether the organization is on TEAM as an early adopter of the alpha: TEAM is
-    /// set with it, and no other tier may be.
-    pub alpha_early_adopter: bool,
-    /// The overrides, all of them: one left out is taken away.
-    #[schema(value_type = EntitlementGrantOverrides)]
-    pub overrides: EntitlementOverrides,
-    /// Why, recorded in `operator_audit_log` (1-500 chars).
-    pub reason: String,
-}
-
-/// The longest reason of a grant, in characters.
-pub const GRANT_REASON_LONGEST: usize = 500;
-
-/// What an operator sets of an organization's plan, checked
-/// ([`EntitlementGrantRequest::checked`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EntitlementGrant {
-    /// The tier; `None` keeps the one the organization is on.
-    pub tier: Option<Tier>,
-    /// Whether the organization is on TEAM as an early adopter of the alpha.
-    pub alpha_early_adopter: bool,
-    /// The overrides, each within what the store keeps.
-    pub overrides: EntitlementOverrides,
-    /// Why, trimmed: 1 to [`GRANT_REASON_LONGEST`] characters.
-    pub reason: String,
-}
-
-/// What makes a grant one an operator may not make.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum InvalidGrant {
-    /// No reason, or a longer one than [`GRANT_REASON_LONGEST`] characters.
-    #[error("a reason of 1 to 500 characters is required")]
-    Reason,
-    /// An early adopter of the alpha on another tier than TEAM.
-    #[error("an early adopter of the alpha is on TEAM")]
-    AlphaIsTeam,
-    /// An override the store cannot keep: no members at all, or past `i64::MAX`.
-    #[error("the override of {0} is out of range")]
-    Override(Capability),
-}
-
-impl EntitlementGrantRequest {
-    /// The grant this asks for, checked: a reason, TEAM with the alpha's toggle, and
-    /// overrides the store keeps (at least one member).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`InvalidGrant`] for the first thing that makes it none.
-    pub fn checked(self) -> Result<EntitlementGrant, InvalidGrant> {
-        let reason = self.reason.trim();
-        if reason.is_empty() || reason.chars().count() > GRANT_REASON_LONGEST {
-            return Err(InvalidGrant::Reason);
-        }
-        if self.alpha_early_adopter && self.tier.is_some_and(|tier| tier != Tier::Team) {
-            return Err(InvalidGrant::AlphaIsTeam);
-        }
-        let overrides = self.overrides;
-        if overrides.max_members == Some(0) {
-            return Err(InvalidGrant::Override(Capability::MaxMembers));
-        }
-        for capability in Capability::ALL {
-            if overrides
-                .number(capability)
-                .is_some_and(|count| i64::try_from(count).is_err())
-            {
-                return Err(InvalidGrant::Override(capability));
-            }
-        }
-        Ok(EntitlementGrant {
-            tier: self.tier,
-            alpha_early_adopter: self.alpha_early_adopter,
-            overrides,
-            reason: reason.to_owned(),
-        })
-    }
-}
-
-impl EntitlementGrant {
-    /// The tier an organization on `current` is on with this grant: TEAM for an early
-    /// adopter of the alpha, else the one asked for, else `current`.
-    #[must_use]
-    pub fn tier_over(&self, current: Tier) -> Tier {
-        if self.alpha_early_adopter {
-            Tier::Team
-        } else {
-            self.tier.unwrap_or(current)
-        }
-    }
-}
-
-impl EntitlementOverrides {
-    /// The override of a capability that is a number, if one is set.
-    #[must_use]
-    pub const fn number(&self, capability: Capability) -> Option<u64> {
-        match capability {
-            Capability::MaxMembers => self.max_members,
-            Capability::MaxStorageBytes => self.max_storage_bytes,
-            Capability::MaxFileBytes => self.max_file_bytes,
-            Capability::FormSubmissionsPerMonth => self.form_submissions_per_month,
-            Capability::WorkspaceMailPerMonth => self.workspace_mail_per_month,
-            Capability::MaxApiTokensPerMember => self.max_api_tokens_per_member,
-            Capability::MaxOrgWebhooks => self.max_org_webhooks,
-            Capability::CanRequireSso
-            | Capability::CanHideFormBadge
-            | Capability::CanExportAuditLog
-            | Capability::CanEditHwpStudio => None,
-        }
-    }
-}
-
-/// An organization's plan as its operator sees and sets it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OperatorOrgEntitlements {
-    /// The organization.
-    pub org_id: String,
-    /// Its name.
-    pub name: String,
-    /// Its tier.
-    pub tier: Tier,
-    /// Whether it is on TEAM as an early adopter of the alpha.
-    pub alpha_early_adopter: bool,
-    /// The overrides set.
-    pub overrides: EntitlementOverrides,
-    /// Who set the plan last, if an operator did.
-    pub granted_by: Option<String>,
-    /// When the plan was set last.
-    pub granted_at: i64,
-    /// Why it was set last; empty for the plan an organization starts on.
-    pub reason: String,
-    /// What the organization may use with this plan, were the plans enforced, within
-    /// the server's limits.
-    pub entitlements: EntitlementsView,
 }
