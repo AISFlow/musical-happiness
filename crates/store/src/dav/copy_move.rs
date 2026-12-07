@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use fvoci_model::dav::{DavNode, DavNodeKind, is_finder_metadata_chatter};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavWriteGuard, is_finder_metadata_chatter};
 use fvoci_model::new_id;
 
 use crate::Store;
 use crate::blobs;
 use crate::dav::DAV_NODE_COLUMNS;
+use crate::dav::guard;
 use crate::dav::nodes::find_child_in_tx;
 use crate::dav::tree::{self, Held};
 use crate::db::{Id, OptId, Param, Scope, Time};
@@ -38,6 +39,8 @@ pub struct CopyDavParams<'a> {
     pub overwrite: bool,
     /// Effective organization logical storage ceiling in bytes.
     pub storage_cap: i64,
+    /// What the request's checks found, checked again with both trees held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 /// Parameters for an atomic O(1) metadata `MOVE` transaction.
@@ -51,6 +54,8 @@ pub struct MoveDavParams<'a> {
     pub dest_name: &'a str,
     /// `true` for `Overwrite: T`, `false` for `Overwrite: F`.
     pub overwrite: bool,
+    /// What the request's checks found, checked again with both trees held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 /// Outcome of `COPY` or `MOVE`.
@@ -88,6 +93,7 @@ struct TransferSpec<'a> {
     dest_name: &'a str,
     overwrite: bool,
     mode: TransferMode,
+    guard: DavWriteGuard<'a>,
 }
 
 enum TransferPlan {
@@ -102,6 +108,7 @@ async fn prepare_transfer_in_tx(
     spec: TransferSpec<'_>,
 ) -> Result<TransferPlan, StoreError> {
     tree::lock_trees_in_tx(scope, &[spec.source_id, spec.dest_parent_id]).await?;
+    guard::check_in_tx(scope, &spec.guard).await?;
     let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id IN ("]);
     sql.bind(Id(spec.source_id))
         .push_bind(", ", Id(spec.dest_parent_id))
@@ -313,6 +320,7 @@ async fn copy_in_tx(
         dest_name: params.dest_name,
         overwrite: params.overwrite,
         mode: TransferMode::Copy,
+        guard: params.guard,
     };
     let plan = match prepare_transfer_in_tx(scope, spec).await? {
         TransferPlan::Ready(plan) => *plan,
@@ -380,6 +388,7 @@ async fn move_in_tx(
         dest_name: params.dest_name,
         overwrite: params.overwrite,
         mode: TransferMode::Move,
+        guard: params.guard,
     };
     let plan = match prepare_transfer_in_tx(scope, spec).await? {
         TransferPlan::Ready(plan) => *plan,

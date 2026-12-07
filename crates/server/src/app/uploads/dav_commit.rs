@@ -3,9 +3,10 @@
 //! transaction that settles the storage reservation and closes the upload session.
 
 use bytes::Bytes;
+use fvoci_model::dav::{DavGuardReach, DavGuardTarget, DavWriteGuard};
 use fvoci_model::{BLOB_PART_BYTES, Sha256Digest, UploadPartEtag};
-use fvoci_store::CompleteTusUpload;
 use fvoci_store::dav::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome};
+use fvoci_store::{CompleteTusUpload, StoreError};
 use sha2::Digest as _;
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt as _;
@@ -13,10 +14,25 @@ use tokio::io::AsyncWriteExt as _;
 use super::PatchLeaseGuard;
 use super::patch::{TusPatchOutcome, TusStreamState};
 use crate::app::blob_sink::cleanup_dav_outcome;
+use crate::app::dav::DavWriteError;
 use crate::app::loose_objects::Written;
 use crate::app::upload_limits::remove_local_file;
 use crate::auth::now_millis;
 use crate::error::AppError;
+
+/// Where a TUS commit settles, when, and what it checks again with the tree held.
+#[derive(Clone, Copy)]
+struct DavCommitAt<'a> {
+    res_id: &'a str,
+    cap: i64,
+    now: i64,
+    guard: DavWriteGuard<'a>,
+}
+
+/// A store failure of a TUS commit, a refusal of its guard as TUS answers it.
+fn commit_failed(error: StoreError) -> AppError {
+    DavWriteError::from(error).into_app_error()
+}
 
 impl TusStreamState<'_> {
     pub(super) async fn commit_final_dav(
@@ -39,16 +55,41 @@ impl TusStreamState<'_> {
             .ok_or_else(|| AppError::internal("dav upload missing reservation_id"))?;
         let cap = self.app.file_limits().await?.max_storage_bytes;
         let now = now_millis();
-
+        // The request checked the locks of the target before it sent the last bytes: a
+        // lock another account took since stops the commit, the uploader's own do not.
+        let tokens: Vec<String> = (self.app)
+            .list_locks_blocking_dav_target(&self.upload.container_id, &self.upload.name, now)
+            .await?
+            .into_iter()
+            .filter(|lock| lock.owner_user_id == self.upload.user_id)
+            .map(|lock| lock.token)
+            .collect();
+        let targets = [DavGuardTarget {
+            node_id: None,
+            parent_id: Some(&self.upload.container_id),
+            name: &self.upload.name,
+            membership: false,
+            reach: DavGuardReach::Place,
+            seen_etag: None,
+        }];
+        let guard = DavWriteGuard {
+            user_id: &self.upload.user_id,
+            tokens: &tokens,
+            targets: &targets,
+            now,
+        };
+        let at = DavCommitAt {
+            res_id,
+            cap,
+            now,
+            guard,
+        };
         let outcome = if self.upload.size <= part_i64 {
-            self.finalize_dav_short(blob_id, digest, res_id, cap, now)
-                .await?
+            self.finalize_dav_short(blob_id, digest, at).await?
         } else if self.app.files().multipart().is_some() {
-            self.finalize_dav_s3_multipart(blob_id, digest, res_id, cap, now)
-                .await?
+            self.finalize_dav_s3_multipart(blob_id, digest, at).await?
         } else {
-            self.finalize_dav_local_long(blob_id, digest, res_id, cap, now)
-                .await?
+            self.finalize_dav_local_long(blob_id, digest, at).await?
         };
         cleanup_dav_outcome(self.app, &outcome).await;
         if let Some(old_lease) = self.upload.tail_lease.as_deref() {
@@ -68,10 +109,14 @@ impl TusStreamState<'_> {
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        now: i64,
+        at: DavCommitAt<'_>,
     ) -> Result<PutDavOutcome, AppError> {
+        let DavCommitAt {
+            res_id,
+            cap,
+            now,
+            guard,
+        } = at;
         let complete = CompleteTusUpload {
             upload_id: &self.upload.id,
             patch_lease: &self.lease,
@@ -92,8 +137,10 @@ impl TusStreamState<'_> {
                 reservation_id: res_id,
                 cap,
                 complete_upload: Some(complete),
+                guard,
             })
-            .await?
+            .await
+            .map_err(commit_failed)?
         {
             self.buffer.clear();
             return Ok(outcome);
@@ -110,18 +157,16 @@ impl TusStreamState<'_> {
                 .await;
             return Err(error.into());
         }
-        self.commit_dav_written(blob_id, digest, res_id, cap, now)
-            .await
+        self.commit_dav_written(blob_id, digest, at).await
     }
 
     async fn finalize_dav_s3_multipart(
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        now: i64,
+        at: DavCommitAt<'_>,
     ) -> Result<PutDavOutcome, AppError> {
+        let now = at.now;
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
             .await?;
@@ -177,18 +222,21 @@ impl TusStreamState<'_> {
                 .unregister_sink_multipart(&self.multipart_id);
             self.created_uncommitted_multipart = false;
         }
-        self.commit_dav_written(blob_id, digest, res_id, cap, now)
-            .await
+        self.commit_dav_written(blob_id, digest, at).await
     }
 
     async fn finalize_dav_local_long(
         &mut self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        now: i64,
+        at: DavCommitAt<'_>,
     ) -> Result<PutDavOutcome, AppError> {
+        let DavCommitAt {
+            res_id,
+            cap,
+            now,
+            guard,
+        } = at;
         self.app
             .assert_tus_lease_held(&self.upload.id, &self.lease)
             .await?;
@@ -223,8 +271,10 @@ impl TusStreamState<'_> {
                 reservation_id: res_id,
                 cap,
                 complete_upload: Some(complete),
+                guard,
             })
-            .await?
+            .await
+            .map_err(commit_failed)?
         {
             return Ok(outcome);
         }
@@ -242,18 +292,21 @@ impl TusStreamState<'_> {
                 .await;
             return Err(error.into());
         }
-        self.commit_dav_written(blob_id, digest, res_id, cap, now)
-            .await
+        self.commit_dav_written(blob_id, digest, at).await
     }
 
     async fn commit_dav_written(
         &self,
         blob_id: &str,
         digest: Sha256Digest,
-        res_id: &str,
-        cap: i64,
-        now: i64,
+        at: DavCommitAt<'_>,
     ) -> Result<PutDavOutcome, AppError> {
+        let DavCommitAt {
+            res_id,
+            cap,
+            now,
+            guard,
+        } = at;
         match self
             .app
             .store()
@@ -274,6 +327,7 @@ impl TusStreamState<'_> {
                     expected_offset: self.upload.offset,
                     completed_at: now,
                 }),
+                guard,
             })
             .await
         {
@@ -282,7 +336,7 @@ impl TusStreamState<'_> {
                 self.app
                     .give_up_writing(&self.upload.path, Written::Settled)
                     .await;
-                Err(error.into())
+                Err(commit_failed(error))
             }
         }
     }

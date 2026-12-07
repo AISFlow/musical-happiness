@@ -7,17 +7,17 @@ mod types;
 
 use std::collections::BTreeMap;
 
-use fvoci_model::dav::{DavNode, DavProp};
+use fvoci_model::dav::{DavNode, DavProp, DavWriteGuard};
 use fvoci_model::{OrgKind, WorkspaceRole};
 use fvoci_store::StoreError;
 use fvoci_store::dav::{CopyDavParams, CopyMoveOutcome, DavPropOp, MoveDavParams, PutEmptyDav};
 use fvoci_webdav::{Depth, Overwrite};
 
-pub(crate) use self::locks::{DavCreateLock, DavLockGrant};
+pub(crate) use self::locks::{DavCreateLock, DavLockAt, DavLockGrant};
 pub use self::tokens::VerifiedDavToken;
 pub(crate) use self::types::{
     DavDeadPropOp, DavEmptyResource, DavLiveUpdate, DavProppatchOutcome, DavPutResult,
-    DavTransferOutcome, DavTransferParams, DisplayNameChange,
+    DavTransferOutcome, DavTransferParams, DavWriteError, DisplayNameChange,
 };
 use super::App;
 use crate::error::AppError;
@@ -29,6 +29,18 @@ pub(crate) struct DavRootAccess {
     pub(crate) root: DavNode,
     /// `true` if the caller may mutate resources under this root (`false` for workspace guests).
     pub(crate) can_write: bool,
+    /// Whose locks the caller may end or refresh besides their own.
+    pub(crate) lock_override: LockOverride,
+}
+
+/// Whose WebDAV locks a caller may end (`UNLOCK`) or refresh besides their own (RFC 4918
+/// §6.4: a server may let a privileged principal do so).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockOverride {
+    /// Their own alone.
+    None,
+    /// Every lock of the root: an administrator of its workspace.
+    Any,
 }
 
 /// Organization quota snapshot for RFC 4331 (`quota-used-bytes` / `quota-available-bytes`).
@@ -75,6 +87,7 @@ impl App {
         Ok(DavRootAccess {
             root,
             can_write: true,
+            lock_override: LockOverride::None,
         })
     }
 
@@ -125,6 +138,11 @@ impl App {
         Ok(DavRootAccess {
             root,
             can_write: true,
+            lock_override: if role == WorkspaceRole::Admin {
+                LockOverride::Any
+            } else {
+                LockOverride::None
+            },
         })
     }
 
@@ -266,10 +284,18 @@ impl App {
         actor_id: &str,
         display_name: Option<&str>,
         initial_props: &[(&str, &str, &str)],
-    ) -> Result<DavNode, AppError> {
+        guard: &DavWriteGuard<'_>,
+    ) -> Result<DavNode, DavWriteError> {
         Ok(self
             .store()
-            .create_dav_collection(parent_id, name, actor_id, display_name, initial_props)
+            .create_dav_collection(
+                parent_id,
+                name,
+                actor_id,
+                display_name,
+                initial_props,
+                guard,
+            )
             .await?)
     }
 
@@ -282,7 +308,7 @@ impl App {
     pub(crate) async fn put_dav_empty_resource(
         &self,
         params: DavEmptyResource<'_>,
-    ) -> Result<DavPutResult, AppError> {
+    ) -> Result<DavPutResult, DavWriteError> {
         let outcome = self
             .store()
             .put_dav_empty_resource(PutEmptyDav {
@@ -293,6 +319,7 @@ impl App {
                 mtime: params.mtime,
                 reservation: None,
                 complete_upload: None,
+                guard: params.guard,
             })
             .await?;
         self.remove_zeroed_blobs(&outcome.zeroed_blob_paths).await;
@@ -310,12 +337,13 @@ impl App {
         node_id: &str,
         ops: &[DavDeadPropOp<'_>],
         live: DavLiveUpdate<'_>,
-    ) -> Result<DavProppatchOutcome, AppError> {
+        guard: &DavWriteGuard<'_>,
+    ) -> Result<DavProppatchOutcome, DavWriteError> {
         let store_ops: Vec<DavPropOp<'_>> =
             ops.iter().copied().map(DavDeadPropOp::into_store).collect();
         match self
             .store()
-            .proppatch_dav_node(node_id, &store_ops, live.into_store())
+            .proppatch_dav_node(node_id, &store_ops, live.into_store(), guard)
             .await
         {
             Ok(_) => Ok(DavProppatchOutcome::Applied),
@@ -329,8 +357,12 @@ impl App {
     /// # Errors
     ///
     /// Returns store errors on failure.
-    pub(crate) async fn delete_dav_node(&self, node_id: &str) -> Result<(), AppError> {
-        let outcome = self.store().delete_dav_node(node_id).await?;
+    pub(crate) async fn delete_dav_node(
+        &self,
+        node_id: &str,
+        guard: &DavWriteGuard<'_>,
+    ) -> Result<(), DavWriteError> {
+        let outcome = self.store().delete_dav_node(node_id, guard).await?;
         self.remove_zeroed_blobs(&outcome.zeroed_blob_paths).await;
         Ok(())
     }
@@ -343,7 +375,7 @@ impl App {
     pub(crate) async fn copy_dav_subtree(
         &self,
         params: DavTransferParams<'_>,
-    ) -> Result<DavTransferOutcome, AppError> {
+    ) -> Result<DavTransferOutcome, DavWriteError> {
         let storage_cap = self.file_limits().await?.max_storage_bytes;
         let outcome = self
             .store()
@@ -355,6 +387,7 @@ impl App {
                 depth_zero: params.depth == Depth::Zero,
                 overwrite: params.overwrite == Overwrite::Allowed,
                 storage_cap,
+                guard: params.guard,
             })
             .await?;
         if let CopyMoveOutcome::Done {
@@ -375,7 +408,7 @@ impl App {
     pub(crate) async fn move_dav_subtree(
         &self,
         params: DavTransferParams<'_>,
-    ) -> Result<DavTransferOutcome, AppError> {
+    ) -> Result<DavTransferOutcome, DavWriteError> {
         let outcome = self
             .store()
             .move_dav_subtree(MoveDavParams {
@@ -383,6 +416,7 @@ impl App {
                 dest_parent_id: params.dest_parent_id,
                 dest_name: params.dest_name,
                 overwrite: params.overwrite == Overwrite::Allowed,
+                guard: params.guard,
             })
             .await?;
         if let CopyMoveOutcome::Done {
@@ -393,6 +427,15 @@ impl App {
             self.remove_zeroed_blobs(zeroed_blob_paths).await;
         }
         Ok(DavTransferOutcome::from(outcome))
+    }
+
+    /// The node `node_id` of the organization, if it is there.
+    ///
+    /// # Errors
+    ///
+    /// Returns store errors on failure.
+    pub(crate) async fn dav_node(&self, node_id: &str) -> Result<Option<DavNode>, AppError> {
+        Ok(self.store().get_dav_node(node_id).await?)
     }
 
     /// Opens a stored blob stream for a WebDAV `GET` (non-empty blobs only).

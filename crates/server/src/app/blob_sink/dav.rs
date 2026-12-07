@@ -6,6 +6,7 @@
 
 use bytes::Bytes;
 use fvoci_model::Sha256Digest;
+use fvoci_model::dav::DavWriteGuard;
 use fvoci_store::dav::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome, PutEmptyDav};
 use sha2::Digest as _;
 use tokio::fs::File;
@@ -14,11 +15,12 @@ use tokio::io::AsyncWriteExt as _;
 use super::StreamingBlobSink;
 use super::finalize::abort_reason_for;
 use crate::app::App;
-use crate::app::dav::DavPutResult;
+use crate::app::dav::{DavPutResult, DavWriteError};
 use crate::app::loose_objects::{WRITING_GRACE_MILLIS, Written};
 use crate::app::upload_limits::remove_local_file;
 use crate::auth::now_millis;
 use crate::error::AppError;
+use crate::metrics::UploadAbortReason;
 
 /// Target metadata for committing a streamed WebDAV `PUT` into `dav_nodes`.
 #[derive(Debug, Clone, Copy)]
@@ -33,6 +35,8 @@ pub struct DavPutTarget<'a> {
     pub actor_id: &'a str,
     /// Optional client modification time (ms since Unix epoch).
     pub mtime: Option<i64>,
+    /// What the request's checks found, checked again with the tree held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 impl StreamingBlobSink {
@@ -47,10 +51,13 @@ impl StreamingBlobSink {
     pub(crate) async fn finish_dav(
         mut self,
         target: DavPutTarget<'_>,
-    ) -> Result<DavPutResult, AppError> {
+    ) -> Result<DavPutResult, DavWriteError> {
         let result = self.finish_dav_inner(target).await;
         if let Err(error) = result {
-            let reason = abort_reason_for(&error);
+            let reason = match &error {
+                DavWriteError::Failed(failed) => abort_reason_for(failed),
+                DavWriteError::Refused(_) => UploadAbortReason::Error,
+            };
             self.abort_internal(reason).await;
             return Err(error);
         }
@@ -61,7 +68,7 @@ impl StreamingBlobSink {
     async fn finish_dav_inner(
         &mut self,
         target: DavPutTarget<'_>,
-    ) -> Result<PutDavOutcome, AppError> {
+    ) -> Result<PutDavOutcome, DavWriteError> {
         let res_id = self
             .reservation_id
             .clone()
@@ -86,7 +93,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-    ) -> Result<PutDavOutcome, AppError> {
+    ) -> Result<PutDavOutcome, DavWriteError> {
         let cap = self.limits.max_storage_bytes;
         if size == 0 {
             let outcome = self
@@ -100,6 +107,7 @@ impl StreamingBlobSink {
                     mtime: target.mtime,
                     reservation: Some((res_id, cap)),
                     complete_upload: None,
+                    guard: target.guard,
                 })
                 .await?;
             self.reservation_id = None;
@@ -121,6 +129,7 @@ impl StreamingBlobSink {
                 reservation_id: res_id,
                 cap,
                 complete_upload: None,
+                guard: target.guard,
             })
             .await?
         {
@@ -151,7 +160,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-    ) -> Result<PutDavOutcome, AppError> {
+    ) -> Result<PutDavOutcome, DavWriteError> {
         let s3 = self
             .app
             .files()
@@ -196,7 +205,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-    ) -> Result<PutDavOutcome, AppError> {
+    ) -> Result<PutDavOutcome, DavWriteError> {
         let cap = self.limits.max_storage_bytes;
         let mut temp = self
             .local_temp
@@ -228,6 +237,7 @@ impl StreamingBlobSink {
                 reservation_id: res_id,
                 cap,
                 complete_upload: None,
+                guard: target.guard,
             })
             .await?
         {
@@ -262,7 +272,7 @@ impl StreamingBlobSink {
         digest: Sha256Digest,
         size: i64,
         res_id: &str,
-    ) -> Result<PutDavOutcome, AppError> {
+    ) -> Result<PutDavOutcome, DavWriteError> {
         let outcome = match self
             .app
             .store()
@@ -278,6 +288,7 @@ impl StreamingBlobSink {
                 reservation_id: res_id,
                 cap: self.limits.max_storage_bytes,
                 complete_upload: None,
+                guard: target.guard,
             })
             .await
         {

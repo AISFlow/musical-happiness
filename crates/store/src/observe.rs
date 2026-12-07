@@ -125,6 +125,7 @@ impl Outcome {
             | StoreError::OverPlan(_)
             | StoreError::StorageFull { .. }
             | StoreError::DavPropsTooLarge { .. }
+            | StoreError::DavRefused(_)
             | StoreError::UploadOffsetConflict { .. }
             | StoreError::UploadBusy
             | StoreError::NotRestorable { .. }

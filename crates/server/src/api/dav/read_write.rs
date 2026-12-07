@@ -209,18 +209,16 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
             resolved.node.as_ref().map(|n| (n, &fallback_href)),
         ),
         fallback_href,
+        name,
     };
-    if let Err(resp) = check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
-        return resp.into_response();
-    }
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
+    let guard = checks.guard(&targets);
 
-    let content_type = req_headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
-        .unwrap_or("application/octet-stream")
-        .to_owned();
+    let content_type = put_content_type(req_headers);
     let declared_len = req_headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -235,14 +233,23 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
                 content_type: &content_type,
                 actor_id: &ctx.verified.user_id,
                 mtime: None,
+                guard,
             })
             .await
         {
             Ok(out) => out,
-            Err(err) => return err.into_response(),
+            Err(err) => return ctx.write_failed(err),
         }
     } else {
-        match stream_put_into_sink(ctx, &parent.id, name, &content_type, declared_len, body).await {
+        let target = DavPutTarget {
+            parent_id: &parent.id,
+            name,
+            content_type: &content_type,
+            actor_id: &ctx.verified.user_id,
+            mtime: None,
+            guard,
+        };
+        match stream_put_into_sink(ctx, target, declared_len, body).await {
             Ok(out) => out,
             Err(resp) => return resp.into_response(),
         }
@@ -269,11 +276,20 @@ fn put_response(ctx: &DavContext, outcome: &DavPutResult) -> Response {
     }
 }
 
+/// The media type a `PUT` stores: its `Content-Type`, if it is one to keep.
+fn put_content_type(headers: &HeaderMap) -> String {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
+        .unwrap_or("application/octet-stream")
+        .to_owned()
+}
+
 async fn stream_put_into_sink(
     ctx: &DavContext,
-    parent_id: &str,
-    name: &str,
-    content_type: &str,
+    target: DavPutTarget<'_>,
     declared_len: Option<u64>,
     body: Body,
 ) -> Result<DavPutResult, DavReject> {
@@ -293,15 +309,9 @@ async fn stream_put_into_sink(
             return Err(reject(err.into_response()));
         }
     }
-    sink.finish_dav(DavPutTarget {
-        parent_id,
-        name,
-        content_type,
-        actor_id: &ctx.verified.user_id,
-        mtime: None,
-    })
-    .await
-    .map_err(|err| reject(err.into_response()))
+    sink.finish_dav(target)
+        .await
+        .map_err(|err| reject(ctx.write_failed(err)))
 }
 
 fn download_headers(node: &DavNode, etag: &str, modtime_str: &str) -> Result<HeaderMap, AppError> {
@@ -342,9 +352,13 @@ enum ByteRange {
 }
 
 fn parse_single_range(header: &str, size: u64) -> ByteRange {
-    let Some(spec_list) = header.trim().strip_prefix("bytes=") else {
-        return ByteRange::Invalid;
+    // A range unit other than `bytes` is not understood, and so ignored (RFC 9110 §14.2).
+    let Some((unit, spec_list)) = header.trim().split_once('=') else {
+        return ByteRange::Full;
     };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return ByteRange::Full;
+    }
     let specs: Vec<&str> = spec_list
         .split(',')
         .map(str::trim)

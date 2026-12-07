@@ -4,13 +4,13 @@ use axum::body::Body;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fvoci_model::dav::DavNodeKind;
+use fvoci_model::dav::{DavNodeKind, DavWriteGuard};
 use fvoci_webdav::{
     Depth, LiveName, Method, Mkcol, MkcolType, Overwrite, Precondition, Prop, PropResult, Status,
     mkcol_response,
 };
 
-use super::if_guard::{LockTarget, check_if_and_locks, evaluate_if_only};
+use super::if_guard::{LockTarget, WriteChecks, check_if_and_locks, evaluate_if_only};
 use super::origin::{DavRoute, DestinationError, parse_destination};
 use super::propfind::node_resource_kind;
 use super::proppatch::validate_prop_change;
@@ -20,7 +20,8 @@ use super::{
     href_for_node, href_for_prefix, read_bounded_xml, reject, xml_response,
 };
 use crate::app::dav::{
-    DavDeadPropOp, DavTransferOutcome, DavTransferParams, DisplayNameChange, ResolvedDavNode,
+    DavDeadPropOp, DavTransferOutcome, DavTransferParams, DavWriteError, DisplayNameChange,
+    ResolvedDavNode,
 };
 
 /// Whether a transfer copies (`Copy`) or moves (`Move`) the source subtree.
@@ -67,21 +68,25 @@ pub(super) async fn handle_mkcol(
         check_parent_membership: true,
         href_map: ancestor_href_map(ctx, &resolved.ancestor_ids, None),
         fallback_href: target_href,
+        name,
     };
-    if let Err(resp) = check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
-        return resp.into_response();
-    }
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
+    let guard = checks.guard(&targets);
     if raw.is_empty() {
         return match ctx
             .org_app()
-            .create_dav_collection(&parent.id, name, &ctx.verified.user_id, None, &[])
+            .create_dav_collection(&parent.id, name, &ctx.verified.user_id, None, &[], &guard)
             .await
         {
             Ok(_) => StatusCode::CREATED.into_response(),
-            Err(err) => err.into_response(),
+            Err(err) => ctx.write_failed(err),
         };
     }
-    handle_extended_mkcol(ctx, &parent.id, name, req_headers, &raw).await
+    handle_extended_mkcol(ctx, &parent.id, name, req_headers, &raw, &guard).await
 }
 
 async fn handle_extended_mkcol(
@@ -90,6 +95,7 @@ async fn handle_extended_mkcol(
     name: &str,
     req_headers: &HeaderMap,
     raw: &[u8],
+    guard: &DavWriteGuard<'_>,
 ) -> Response {
     if !is_xml_content_type(req_headers) {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
@@ -150,6 +156,7 @@ async fn handle_extended_mkcol(
             &ctx.verified.user_id,
             display_name,
             &initial_props,
+            guard,
         )
         .await
     {
@@ -165,7 +172,7 @@ async fn handle_extended_mkcol(
                 .collect();
             xml_response(StatusCode::CREATED, mkcol_response(&results))
         }
-        Err(err) => err.into_response(),
+        Err(err) => ctx.write_failed(err),
     }
 }
 
@@ -215,13 +222,20 @@ pub(super) async fn handle_delete(ctx: &DavContext, req_headers: &HeaderMap) -> 
         check_parent_membership: true,
         href_map: ancestor_href_map(ctx, &resolved.ancestor_ids, Some((target, &target_href))),
         fallback_href: target_href,
+        name: &target.name,
     };
-    if let Err(resp) = check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
-        return resp.into_response();
-    }
-    match ctx.org_app().delete_dav_node(&target.id).await {
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
+    match ctx
+        .org_app()
+        .delete_dav_node(&target.id, &checks.guard(&targets))
+        .await
+    {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(err) => err.into_response(),
+        Err(err) => ctx.write_failed(err),
     }
 }
 
@@ -265,20 +279,25 @@ pub(super) async fn handle_copy_or_move(
         }
         return StatusCode::PRECONDITION_FAILED.into_response();
     }
-    if let Err(resp) = check_transfer_locks(ctx, kind, req_headers, &resolved_src, &dest).await {
-        return resp.into_response();
-    }
-    let outcome = run_transfer(
-        ctx,
-        kind,
-        &source.id,
-        &dest.parent_id,
-        &dest.dest_name,
+    let checks = match check_transfer_locks(ctx, kind, req_headers, &resolved_src, &dest).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
+    let params = DavTransferParams {
+        source_id: &source.id,
+        dest_parent_id: &dest.parent_id,
+        dest_name: &dest.dest_name,
+        actor_id: &ctx.verified.user_id,
         depth,
         overwrite,
-    )
-    .await;
-    map_transfer_outcome(outcome)
+        guard: checks.guard(&targets),
+    };
+    let outcome = match kind {
+        TransferKind::Move => ctx.org_app().move_dav_subtree(params).await,
+        TransferKind::Copy => ctx.org_app().copy_dav_subtree(params).await,
+    };
+    map_transfer_outcome(ctx, outcome)
 }
 
 struct ResolvedDestination {
@@ -295,7 +314,7 @@ async fn check_transfer_locks(
     req_headers: &HeaderMap,
     resolved_src: &ResolvedDavNode,
     dest: &ResolvedDestination,
-) -> Result<(), DavReject> {
+) -> Result<WriteChecks, DavReject> {
     let mut lock_targets = Vec::new();
     if kind == TransferKind::Move
         && let Some(src_node) = &resolved_src.node
@@ -312,6 +331,7 @@ async fn check_transfer_locks(
                 Some((src_node, &src_href)),
             ),
             fallback_href: src_href,
+            name: &src_node.name,
         });
     }
     let dest_kind = dest
@@ -343,9 +363,9 @@ async fn check_transfer_locks(
             dest.resolved.node.as_ref().map(|n| (n, &dest_href)),
         ),
         fallback_href: dest_href,
+        name: &dest.dest_name,
     });
-    let _ = check_if_and_locks(ctx, req_headers, resolved_src, &lock_targets).await?;
-    Ok(())
+    check_if_and_locks(ctx, req_headers, resolved_src, &lock_targets).await
 }
 
 async fn resolve_destination(
@@ -411,30 +431,10 @@ async fn resolve_destination(
     })
 }
 
-async fn run_transfer(
+fn map_transfer_outcome(
     ctx: &DavContext,
-    kind: TransferKind,
-    source_id: &str,
-    dest_parent_id: &str,
-    dest_name: &str,
-    depth: Depth,
-    overwrite: Overwrite,
-) -> Result<DavTransferOutcome, crate::error::AppError> {
-    let params = DavTransferParams {
-        source_id,
-        dest_parent_id,
-        dest_name,
-        actor_id: &ctx.verified.user_id,
-        depth,
-        overwrite,
-    };
-    match kind {
-        TransferKind::Move => ctx.org_app().move_dav_subtree(params).await,
-        TransferKind::Copy => ctx.org_app().copy_dav_subtree(params).await,
-    }
-}
-
-fn map_transfer_outcome(outcome: Result<DavTransferOutcome, crate::error::AppError>) -> Response {
+    outcome: Result<DavTransferOutcome, DavWriteError>,
+) -> Response {
     match outcome {
         Ok(DavTransferOutcome::Created) => StatusCode::CREATED.into_response(),
         Ok(DavTransferOutcome::Replaced) => StatusCode::NO_CONTENT.into_response(),
@@ -442,11 +442,11 @@ fn map_transfer_outcome(outcome: Result<DavTransferOutcome, crate::error::AppErr
             StatusCode::PRECONDITION_FAILED.into_response()
         }
         Ok(DavTransferOutcome::Forbidden(msg)) => dav_error_response(StatusCode::FORBIDDEN, msg),
-        Err(err) if err.status() == 507 => dav_precondition_response(
+        Err(DavWriteError::Failed(err)) if err.status() == 507 => dav_precondition_response(
             StatusCode::INSUFFICIENT_STORAGE,
             &Precondition::QuotaNotExceeded,
         ),
-        Err(err) => err.into_response(),
+        Err(err) => ctx.write_failed(err),
     }
 }
 

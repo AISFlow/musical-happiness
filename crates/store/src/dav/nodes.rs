@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 
 use fvoci_model::dav::{
-    DAV_MAX_PROPS_BYTES_PER_NODE, DavNode, DavNodeKind, DavRootKind, is_finder_metadata_chatter,
+    DAV_MAX_PROPS_BYTES_PER_NODE, DavNode, DavNodeKind, DavRootKind, DavWriteGuard,
+    is_finder_metadata_chatter,
 };
 use fvoci_model::new_id;
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
-use crate::dav::tree;
+use crate::dav::{guard, tree};
 use crate::db::{FromRow, Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 
@@ -301,6 +302,7 @@ impl Store {
         created_by: &str,
         display_name: Option<&str>,
         dead_props: &[(&str, &str, &str)],
+        guard: &DavWriteGuard<'_>,
     ) -> Result<DavNode, StoreError> {
         let total_prop_bytes: usize = dead_props.iter().map(|(_, _, xml)| xml.len()).sum();
         if total_prop_bytes > DAV_MAX_PROPS_BYTES_PER_NODE {
@@ -310,6 +312,7 @@ impl Store {
         }
         self.transaction(async |scope| {
             tree::lock_trees_in_tx(scope, &[parent_id]).await?;
+            guard::check_in_tx(scope, guard).await?;
             let locked = lock_dav_nodes_in_tx(scope, &[parent_id]).await?;
             let Some(parent) = locked.into_iter().next() else {
                 return Err(StoreError::not_found("dav_parent"));
@@ -381,9 +384,14 @@ impl Store {
     ///
     /// Returns [`StoreError::NotFound`], [`StoreError::InvalidInput`] (attempt to delete a
     /// root collection), or [`StoreError::Database`].
-    pub async fn delete_dav_node(&self, node_id: &str) -> Result<DeleteDavOutcome, StoreError> {
+    pub async fn delete_dav_node(
+        &self,
+        node_id: &str,
+        guard: &DavWriteGuard<'_>,
+    ) -> Result<DeleteDavOutcome, StoreError> {
         self.transaction(async |scope| {
             let roots = tree::lock_trees_in_tx(scope, &[node_id]).await?;
+            guard::check_in_tx(scope, guard).await?;
             if roots.iter().any(|root| root.id == node_id) {
                 return Err(StoreError::InvalidInput("cannot delete WebDAV root"));
             }

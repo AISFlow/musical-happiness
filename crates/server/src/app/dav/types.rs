@@ -1,10 +1,59 @@
 //! Logic-layer request and outcome types for WebDAV operations, keeping the HTTP layer
 //! (`api/dav/`) decoupled from `fvoci_store` types.
 
-use fvoci_model::dav::DavNode;
+use fvoci_model::dav::{DavNode, DavRefusal, DavWriteGuard};
+use fvoci_store::StoreError;
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{CopyMoveOutcome, DavPropOp, PutDavOutcome};
 use fvoci_webdav::{Depth, Overwrite};
+
+use crate::error::AppError;
+use crate::storage::StorageError;
+
+/// Why a WebDAV write did not happen: its transaction refused it, or it failed.
+#[derive(Debug)]
+pub(crate) enum DavWriteError {
+    /// The place was locked against the write or changed since the request's checks.
+    Refused(DavRefusal),
+    /// Any other failure.
+    Failed(AppError),
+}
+
+impl DavWriteError {
+    /// The failure as an answer outside WebDAV's own (`423`), as TUS gives it.
+    pub(crate) fn into_app_error(self) -> AppError {
+        match self {
+            Self::Refused(DavRefusal::Locked { .. }) => {
+                AppError::conflict("the WebDAV resource is locked")
+            }
+            Self::Refused(DavRefusal::PreconditionFailed) => {
+                AppError::precondition_failed("the WebDAV resource changed")
+            }
+            Self::Failed(error) => error,
+        }
+    }
+}
+
+impl From<StoreError> for DavWriteError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::DavRefused(refusal) => Self::Refused(refusal),
+            other => Self::Failed(other.into()),
+        }
+    }
+}
+
+impl From<AppError> for DavWriteError {
+    fn from(error: AppError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<StorageError> for DavWriteError {
+    fn from(error: StorageError) -> Self {
+        Self::Failed(error.into())
+    }
+}
 
 /// Outcome of creating or replacing a WebDAV resource via `PUT` or TUS completion.
 #[derive(Debug, Clone)]
@@ -37,6 +86,8 @@ pub(crate) struct DavEmptyResource<'a> {
     pub(crate) actor_id: &'a str,
     /// Optional client modification time (ms since Unix epoch).
     pub(crate) mtime: Option<i64>,
+    /// What the request's checks found, checked again with the tree held.
+    pub(crate) guard: DavWriteGuard<'a>,
 }
 
 /// One dead-property mutation in document order.
@@ -146,6 +197,8 @@ pub(crate) struct DavTransferParams<'a> {
     pub(crate) depth: Depth,
     /// Whether an existing destination may be overwritten.
     pub(crate) overwrite: Overwrite,
+    /// What the request's checks found, checked again with both trees held.
+    pub(crate) guard: DavWriteGuard<'a>,
 }
 
 /// Outcome of an O(1) metadata `COPY` or `MOVE`.

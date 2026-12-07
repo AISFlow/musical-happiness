@@ -47,11 +47,26 @@
   holdClose(() => (issued && !copied ? 'secret' : undefined));
   const dates = $derived(new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }));
 
+  // A read answers for the moment it started: one that a later read, or a token issued
+  // or revoked here while it was out, has overtaken is not shown, and the list is read
+  // again after such a change.
+  let reads = 0;
+  let changes = 0;
+
   async function load(): Promise<void> {
     unread = false;
+    const started = ++reads;
+    const seen = changes;
     try {
-      tokens = await read();
+      const list = await read();
+      if (started !== reads) return;
+      if (seen !== changes) {
+        await load();
+        return;
+      }
+      tokens = list;
     } catch {
+      if (started !== reads) return;
       tokens = undefined;
       unread = true;
     }
@@ -66,6 +81,7 @@
     open = false;
     copied = false;
     status = m.account_dav_tokens_made();
+    changes += 1;
     tokens = [token.davToken, ...(tokens ?? [])];
   }
 
@@ -98,6 +114,7 @@
     problem = '';
     try {
       await revoke(token.id);
+      changes += 1;
       tokens = (tokens ?? []).filter((one) => one.id !== token.id);
       if (issued?.davToken.id === token.id) issued = undefined;
       status = m.account_dav_tokens_revoked();

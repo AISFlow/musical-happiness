@@ -7,9 +7,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use axum::http::header::{IF_MATCH, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
-use fvoci_model::dav::{DavLockRecord, DavNode};
+use fvoci_model::dav::{
+    DavGuardReach, DavGuardTarget, DavLockRecord, DavNode, DavWriteGuard, first_unsatisfied_lock,
+};
 use fvoci_webdav::{
     Depth, EntityTag, Href, IfHeader, LockScope, LockToken, PathMode, Precondition, Property,
     ResourceState, ResourceTag,
@@ -34,6 +37,67 @@ pub(super) struct LockTarget<'a> {
     pub(super) fallback_href: Href,
     /// Map of known ancestor/target node IDs to their canonical hrefs.
     pub(super) href_map: BTreeMap<String, Href>,
+    /// The member's name in its parent (the last segment of its path).
+    pub(super) name: &'a str,
+}
+
+/// What a write's `If` and lock checks let through: the store checks it again in the
+/// write's own transaction, with the tree held, so that a lock taken or a change made
+/// after the checks stops the write ([`DavWriteGuard`]).
+pub(super) struct WriteChecks {
+    user_id: String,
+    tokens: Vec<String>,
+    places: Vec<Place>,
+    now: i64,
+}
+
+/// One place of [`WriteChecks`], owned.
+struct Place {
+    node_id: Option<String>,
+    parent_id: Option<String>,
+    name: String,
+    membership: bool,
+    reach: DavGuardReach,
+    /// Whether the request's conditions read the place, found holding `etag`.
+    checked: bool,
+    etag: Option<String>,
+}
+
+impl WriteChecks {
+    /// The places, as a guard borrows them.
+    pub(super) fn targets(&self) -> Vec<DavGuardTarget<'_>> {
+        self.places
+            .iter()
+            .map(|place| DavGuardTarget {
+                node_id: place.node_id.as_deref(),
+                parent_id: place.parent_id.as_deref(),
+                name: &place.name,
+                membership: place.membership,
+                reach: place.reach,
+                seen_etag: place.checked.then_some(place.etag.as_deref()),
+            })
+            .collect()
+    }
+
+    /// The guard of `targets` ([`Self::targets`]).
+    pub(super) fn guard<'a>(&'a self, targets: &'a [DavGuardTarget<'a>]) -> DavWriteGuard<'a> {
+        DavWriteGuard {
+            user_id: &self.user_id,
+            tokens: &self.tokens,
+            targets,
+            now: self.now,
+        }
+    }
+}
+
+/// Whether the request's conditions read the state of its target (`If-Match`,
+/// `If-None-Match`, or an entity tag in `If`, which is written in brackets).
+fn reads_state(headers: &HeaderMap) -> bool {
+    headers.contains_key(IF_MATCH)
+        || headers.contains_key(IF_NONE_MATCH)
+        || headers
+            .get("if")
+            .is_some_and(|raw| raw.as_bytes().contains(&b'['))
 }
 
 /// Evaluates an optional `If` header alone (for read methods or `UNLOCK`).
@@ -51,19 +115,49 @@ pub(super) async fn evaluate_if_only(
 }
 
 /// Enforces RFC 4918 `If` preconditions (`412`) FIRST and active write locks (`423`) SECOND
-/// across `targets`, returning the set of submitted lock token UUIDs.
+/// across `targets`, returning what they let through for the write to check again.
 pub(super) async fn check_if_and_locks(
     ctx: &DavContext,
     headers: &HeaderMap,
     req_resolved: &ResolvedDavNode,
     targets: &[LockTarget<'_>],
-) -> Result<BTreeSet<String>, DavReject> {
+) -> Result<WriteChecks, DavReject> {
     let now = now_millis();
     let submitted = evaluate_if_header(ctx, headers, req_resolved, now).await?;
+    let tokens: Vec<String> = submitted.into_iter().collect();
     for target in targets {
-        check_one_lock_target(ctx, target, &submitted, now).await?;
+        check_one_lock_target(ctx, target, &tokens, now).await?;
     }
-    Ok(submitted)
+    let reads_state = reads_state(headers);
+    let req_node = req_resolved.node.as_ref().map(|node| node.id.as_str());
+    let places = targets
+        .iter()
+        .map(|target| {
+            let node_id = target.node.map(|node| node.id.clone());
+            // The request's conditions are of its own target alone.
+            let is_request = node_id.as_deref() == req_node
+                && target.ancestor_ids == req_resolved.ancestor_ids.as_slice();
+            Place {
+                checked: reads_state && is_request,
+                etag: target.node.map(|node| node.etag.clone()),
+                node_id,
+                parent_id: target.ancestor_ids.last().cloned(),
+                name: target.name.to_owned(),
+                membership: target.check_parent_membership,
+                reach: if target.check_subtree {
+                    DavGuardReach::Subtree
+                } else {
+                    DavGuardReach::Place
+                },
+            }
+        })
+        .collect();
+    Ok(WriteChecks {
+        user_id: ctx.verified.user_id.clone(),
+        tokens,
+        places,
+        now,
+    })
 }
 
 /// Evaluates an optional `If` header against `req_resolved` and every `<Resource-Tag>` URI,
@@ -104,31 +198,6 @@ pub(super) async fn evaluate_if_header(
         return Err(reject(StatusCode::PRECONDITION_FAILED.into_response()));
     }
     Ok(parsed.submitted().map(|t| t.id().to_owned()).collect())
-}
-
-/// Checks RFC 4918 §6.1 / §7.6 lock satisfaction grouped by lock root node: an exclusive
-/// lock requires its exact token; shared locks on a node are satisfied when any one of that
-/// node's active shared lock tokens is submitted.
-pub(super) fn first_unsatisfied_lock_node<'a>(
-    locks: &'a [DavLockRecord],
-    submitted: &BTreeSet<String>,
-) -> Option<&'a str> {
-    let mut by_node: BTreeMap<&'a str, Vec<&'a DavLockRecord>> = BTreeMap::new();
-    for lock in locks {
-        by_node.entry(lock.node_id.as_str()).or_default().push(lock);
-    }
-    for (node_id, node_locks) in by_node {
-        let has_exclusive = node_locks.iter().any(|l| l.scope == "exclusive");
-        let satisfied = if has_exclusive {
-            node_locks.iter().all(|l| submitted.contains(&l.token))
-        } else {
-            node_locks.iter().any(|l| submitted.contains(&l.token))
-        };
-        if !satisfied {
-            return Some(node_id);
-        }
-    }
-    None
 }
 
 /// Parsed protocol fields for one active lock record, ready to borrow into [`ActiveLock`].
@@ -256,7 +325,7 @@ async fn load_tagged_if_state(
 async fn check_one_lock_target(
     ctx: &DavContext,
     target: &LockTarget<'_>,
-    submitted: &BTreeSet<String>,
+    tokens: &[String],
     now: i64,
 ) -> Result<(), DavReject> {
     let mut active: Vec<DavLockRecord> = Vec::new();
@@ -292,7 +361,7 @@ async fn check_one_lock_target(
             active.extend(sub);
         }
     }
-    if let Some(blocking_node) = first_unsatisfied_lock_node(&active, submitted) {
+    if let Some(blocking_node) = first_unsatisfied_lock(&active, tokens, &ctx.verified.user_id) {
         let href = target
             .href_map
             .get(blocking_node)

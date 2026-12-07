@@ -52,10 +52,13 @@ pub(super) async fn handle_proppatch(
         check_parent_membership: false,
         fallback_href: href.clone(),
         href_map: ancestor_href_map(ctx, &resolved.ancestor_ids, Some((target, &href))),
+        name: &target.name,
     };
-    if let Err(resp) = check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
-        return resp.into_response();
-    }
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
 
     let mut ops: Vec<DavDeadPropOp<'_>> = Vec::new();
     let mut live_display = DisplayNameChange::Keep;
@@ -74,7 +77,7 @@ pub(super) async fn handle_proppatch(
     };
     match ctx
         .org_app()
-        .proppatch_dav_node(&target.id, &ops, live_patch)
+        .proppatch_dav_node(&target.id, &ops, live_patch, &checks.guard(&targets))
         .await
     {
         Ok(DavProppatchOutcome::Applied) => {
@@ -99,7 +102,7 @@ pub(super) async fn handle_proppatch(
                 Some(&Precondition::SufficientDiskSpace),
             )
         }
-        Err(err) => err.into_response(),
+        Err(err) => ctx.write_failed(err),
     }
 }
 

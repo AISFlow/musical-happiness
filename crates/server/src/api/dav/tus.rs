@@ -3,17 +3,15 @@
 //! reservation, fenced `patch_lease`, `460` checksum verification, and strict `10 MiB`
 //! non-trailing S3 multipart engine.
 
-use std::collections::BTreeSet;
-
 use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, ETAG, LOCATION};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use fvoci_model::dav::DavNodeKind;
-use fvoci_model::{CleanFilename, UploadPurpose, new_id};
+use fvoci_model::dav::{DavNodeKind, DavRootKind, DavWriteGuard, first_unsatisfied_lock};
+use fvoci_model::{CleanFilename, Upload, UploadPurpose, new_id};
 use fvoci_webdav::{DavSegment, EntityTag, IfHeader, Precondition};
 
-use super::if_guard::{LockTarget, check_if_and_locks, first_unsatisfied_lock_node};
+use super::if_guard::{LockTarget, check_if_and_locks};
 use super::origin::ExternalOrigin;
 use super::{
     DavContext, DavReject, ancestor_href_map, dav_error_response, dav_precondition_response,
@@ -100,14 +98,18 @@ pub(super) async fn handle_tus_create(
             child_resolved.node.as_ref().map(|n| (n, &child_href)),
         ),
         fallback_href: child_href,
+        name: meta.filename.as_str(),
     };
-    if let Err(resp) = check_if_and_locks(ctx, req_headers, &child_resolved, &[lock_target]).await {
-        return resp.into_response();
-    }
+    let checks = match check_if_and_locks(ctx, req_headers, &child_resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
 
     let origin = ExternalOrigin::from_request(&ctx.root_app, req_headers, ctx.peer);
     if upload_len == 0 {
-        return create_zero_byte_tus(ctx, &parent.id, &meta, &origin).await;
+        let targets = checks.targets();
+        let guard = checks.guard(&targets);
+        return create_zero_byte_tus(ctx, &parent.id, &meta, &origin, guard).await;
     }
     create_non_empty_tus(
         ctx,
@@ -177,17 +179,23 @@ fn parse_dav_tus_metadata(headers: &HeaderMap) -> Result<DavTusMetadata, DavReje
     })
 }
 
+/// The latest client modification time kept: the end of the year 9999, in ms.
+const MAX_MTIME_MILLIS: i64 = 253_402_300_799_999;
+
+/// A client's modification time in ms since the Unix epoch, or `None` for one that is no
+/// time after 1970 and before the year 10000: it is not kept then.
 fn parse_mtime_millis(raw: &str) -> Option<i64> {
     let val = raw.trim().parse::<i64>().ok()?;
     if val <= 0 {
         return None;
     }
     // rclone sends Unix seconds (`strconv.FormatInt(t.Unix(), 10)`); tolerate ms too.
-    if val < 100_000_000_000 {
-        val.checked_mul(1_000)
+    let millis = if val < 100_000_000_000 {
+        val.checked_mul(1_000)?
     } else {
-        Some(val)
-    }
+        val
+    };
+    (millis <= MAX_MTIME_MILLIS).then_some(millis)
 }
 
 async fn create_zero_byte_tus(
@@ -195,6 +203,7 @@ async fn create_zero_byte_tus(
     parent_id: &str,
     meta: &DavTusMetadata,
     origin: &ExternalOrigin,
+    guard: DavWriteGuard<'_>,
 ) -> Response {
     let outcome = match ctx
         .org_app()
@@ -204,11 +213,12 @@ async fn create_zero_byte_tus(
             content_type: &meta.content_type,
             actor_id: &ctx.verified.user_id,
             mtime: meta.client_mtime,
+            guard,
         })
         .await
     {
         Ok(out) => out,
-        Err(err) => return err.into_response(),
+        Err(err) => return ctx.write_failed(err),
     };
     let location = origin.url_for(&format!("/dav/_tus/{}", new_id()));
     let mut headers = HeaderMap::new();
@@ -306,14 +316,9 @@ async fn create_non_empty_tus(
 }
 
 async fn handle_tus_head(verified: &VerifiedDavToken, upload_id: &str) -> Response {
-    let upload = match verified
-        .app
-        .get_tus_upload(upload_id, &verified.user_id)
-        .await
-    {
-        Ok(u) if u.purpose == UploadPurpose::Dav => u,
-        Ok(_) => return StatusCode::NOT_FOUND.into_response(),
-        Err(err) => return err.into_response(),
+    let upload = match writable_upload(verified, upload_id).await {
+        Ok(upload) => upload,
+        Err(resp) => return resp.into_response(),
     };
     let mut headers = HeaderMap::new();
     headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
@@ -345,14 +350,9 @@ async fn handle_tus_patch(
     };
     let declared = optional_content_length(req_headers);
 
-    let upload = match verified
-        .app
-        .get_tus_upload(upload_id, &verified.user_id)
-        .await
-    {
-        Ok(u) if u.purpose == UploadPurpose::Dav => u,
-        Ok(_) => return StatusCode::NOT_FOUND.into_response(),
-        Err(err) => return err.into_response(),
+    let upload = match writable_upload(verified, upload_id).await {
+        Ok(upload) => upload,
+        Err(resp) => return resp.into_response(),
     };
     if let Some(resp) = check_patch_target_locks(verified, &upload, req_headers).await {
         return resp;
@@ -391,15 +391,15 @@ async fn handle_tus_patch(
 
 async fn check_patch_target_locks(
     verified: &VerifiedDavToken,
-    upload: &fvoci_model::Upload,
+    upload: &Upload,
     req_headers: &HeaderMap,
 ) -> Option<Response> {
-    let submitted: BTreeSet<String> = match req_headers.get("if") {
+    let submitted: Vec<String> = match req_headers.get("if") {
         Some(raw) => match IfHeader::try_from(raw.as_bytes()) {
             Ok(hdr) => hdr.submitted().map(|t| t.id().to_owned()).collect(),
             Err(err) => return Some(header_error_response(&err)),
         },
-        None => BTreeSet::new(),
+        None => Vec::new(),
     };
     let locks = match verified
         .app
@@ -409,7 +409,7 @@ async fn check_patch_target_locks(
         Ok(l) => l,
         Err(err) => return Some(err.into_response()),
     };
-    if first_unsatisfied_lock_node(&locks, &submitted).is_some() {
+    if first_unsatisfied_lock(&locks, &submitted, &verified.user_id).is_some() {
         let href = fvoci_webdav::Href::resource(["dav", "_tus", upload.id.as_str()])
             .unwrap_or_else(|_| fvoci_webdav::Href::collection(["dav"]).expect("dav href"));
         return Some(dav_precondition_response(
@@ -421,14 +421,8 @@ async fn check_patch_target_locks(
 }
 
 async fn handle_tus_delete(verified: &VerifiedDavToken, upload_id: &str) -> Response {
-    match verified
-        .app
-        .get_tus_upload(upload_id, &verified.user_id)
-        .await
-    {
-        Ok(u) if u.purpose == UploadPurpose::Dav => {}
-        Ok(_) => return StatusCode::NOT_FOUND.into_response(),
-        Err(err) => return err.into_response(),
+    if let Err(resp) = writable_upload(verified, upload_id).await {
+        return resp.into_response();
     }
     match verified
         .app
@@ -442,4 +436,47 @@ async fn handle_tus_delete(verified: &VerifiedDavToken, upload_id: &str) -> Resp
         }
         Err(err) => err.into_response(),
     }
+}
+
+/// The caller's WebDAV upload `upload_id`, if the caller may still write where it goes:
+/// the root of its collection is resolved again with the presenting token, as for any
+/// request, so a member who left or became a guest, a token pinned to another workspace,
+/// or a workspace in the trash stops it (`404`/`403`).
+async fn writable_upload(
+    verified: &VerifiedDavToken,
+    upload_id: &str,
+) -> Result<Upload, DavReject> {
+    let upload = match verified
+        .app
+        .get_tus_upload(upload_id, &verified.user_id)
+        .await
+    {
+        Ok(upload) if upload.purpose == UploadPurpose::Dav => upload,
+        Ok(_) => return Err(reject(StatusCode::NOT_FOUND.into_response())),
+        Err(err) => return Err(reject(err.into_response())),
+    };
+    let parent = verified
+        .app
+        .dav_node(&upload.container_id)
+        .await
+        .map_err(|err| reject(err.into_response()))?
+        .ok_or_else(|| reject(StatusCode::NOT_FOUND.into_response()))?;
+    let access = match (parent.root_kind, parent.workspace_id.as_deref()) {
+        (DavRootKind::Workspace, Some(workspace_id)) => {
+            verified
+                .app
+                .resolve_workspace_dav_root(verified, workspace_id)
+                .await
+        }
+        _ => verified.app.resolve_personal_dav_root(verified).await,
+    }
+    .map_err(|err| reject(err.into_response()))?;
+    let same_root = match parent.root_kind {
+        DavRootKind::Personal => parent.owner_id.as_deref() == Some(verified.user_id.as_str()),
+        DavRootKind::Workspace => parent.workspace_id == access.root.workspace_id,
+    };
+    if !same_root || !access.can_write {
+        return Err(reject(StatusCode::NOT_FOUND.into_response()));
+    }
+    Ok(upload)
 }

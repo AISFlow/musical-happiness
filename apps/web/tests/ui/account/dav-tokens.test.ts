@@ -28,6 +28,7 @@ const made = (over: Partial<DavToken> = {}): DavToken => ({
 function renderSection(
   options: {
     tokens?: DavToken[];
+    read?: () => Promise<DavToken[]>;
     issue?: (token: NewDavToken) => Promise<IssuedDavToken>;
     revoke?: (tokenId: string) => Promise<void>;
   } = {},
@@ -49,7 +50,7 @@ function renderSection(
   const revoke = vi.fn(options.revoke ?? (() => Promise.resolve()));
   render(DavTokensSection, {
     props: {
-      read: () => Promise.resolve(options.tokens ?? []),
+      read: options.read ?? (() => Promise.resolve(options.tokens ?? [])),
       issue,
       revoke,
       workspaces: [{ id: 'ws-1', name: 'Studio' }],
@@ -130,6 +131,33 @@ describe('DavTokensSection', () => {
     });
     await waitFor(() => {
       expect(screen.queryByTestId('dav-token')).toBeNull();
+    });
+  });
+
+  it('keeps a token issued while the first read is out, reading the list again', async () => {
+    const answers: ((list: DavToken[]) => void)[] = [];
+    const first = new Promise<DavToken[]>((resolve) => answers.push(resolve));
+    const read = vi
+      .fn<() => Promise<DavToken[]>>()
+      .mockReturnValueOnce(first)
+      .mockResolvedValue([made({ id: 'dav-2', name: 'Zotero iPad' })]);
+    renderSection({ read });
+
+    await fireEvent.click(screen.getByTestId('dav-token-new'));
+    const nameInput = within(screen.getByTestId('dav-token-form')).getByRole('textbox');
+    await fireEvent.input(nameInput, { target: { value: 'Zotero iPad' } });
+    await fireEvent.click(screen.getByTestId('dav-token-submit'));
+    await waitFor(() => {
+      expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
+    });
+
+    // The first read started before the token was issued: its answer is not shown.
+    answers[0]?.([]);
+    await waitFor(() => {
+      expect(read).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('dav-token')).toHaveLength(1);
     });
   });
 });

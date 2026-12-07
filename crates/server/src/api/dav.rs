@@ -26,14 +26,14 @@ use axum::routing::any;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::StreamExt as _;
-use fvoci_model::dav::{DavNode, DavNodeKind, DavTokenScope};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavRefusal, DavTokenScope};
 use fvoci_webdav::{
     BodyError, HeaderError, Href, MAX_BODY_BYTES, Method, PathMode, Precondition, Status,
 };
 
 use self::origin::{DavRoute, RouteParseError, base_path_of, parse_dav_route};
 use crate::app::App;
-use crate::app::dav::{DavRootAccess, ResolvedDavNode, VerifiedDavToken};
+use crate::app::dav::{DavRootAccess, DavWriteError, ResolvedDavNode, VerifiedDavToken};
 use crate::client_address::ClientAddress;
 use crate::request_log::Peer;
 
@@ -86,6 +86,27 @@ impl DavContext {
             .resolve_dav_path(&self.root_access.root, &self.segments)
             .await
             .map_err(|err| reject(err.into_response()))
+    }
+
+    /// The answer to a write that did not happen. A refusal of the write's own
+    /// transaction names the request's URL: the lock that refused it was taken after the
+    /// request's checks, and the request knows none of its nodes.
+    pub(super) fn write_failed(&self, error: DavWriteError) -> Response {
+        match error {
+            DavWriteError::Failed(error) => error.into_response(),
+            DavWriteError::Refused(DavRefusal::PreconditionFailed) => {
+                StatusCode::PRECONDITION_FAILED.into_response()
+            }
+            DavWriteError::Refused(DavRefusal::Locked { .. }) => {
+                match href_for_node(self, &self.segments, DavNodeKind::Resource) {
+                    Ok(href) => dav_precondition_response(
+                        StatusCode::LOCKED,
+                        &Precondition::LockTokenSubmitted(href),
+                    ),
+                    Err(resp) => resp.into_response(),
+                }
+            }
+        }
     }
 }
 

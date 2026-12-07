@@ -1,3 +1,6 @@
+//! WebDAV scale proofs, in a test binary of their own and one at a time: they measure
+//! the resident memory of the process, which any test beside them would grow.
+//!
 //! Wave 25A scale proofs:
 //! - 100k-member collection `PROPFIND Depth: 1` streamed in constant memory (O(1) RSS).
 //! - 1 GiB streaming `PUT` (chunked, no `Content-Length`) and streaming `GET` in constant
@@ -17,7 +20,16 @@ use serde_json::json;
 use sha2::{Digest as _, Sha256};
 
 use crate::common::Setup;
-use crate::dav_basic::{dav_send, issue_dav_token};
+use crate::dav_client::{dav_send, issue_dav_token};
+
+#[path = "api/common.rs"]
+mod common;
+
+#[path = "api/dav_client.rs"]
+mod dav_client;
+
+/// Held by each proof while it runs, so that none measures another's memory.
+static ALONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const MIB: usize = 1024 * 1024;
 const MIB_I64: i64 = 1024 * 1024;
@@ -122,6 +134,7 @@ async fn seed_collection_members(ts: &crate::common::TestServer, token: &str, me
 
 #[tokio::test]
 async fn propfind_depth_1_streams_100k_members_in_constant_memory() {
+    let _alone = ALONE.lock().await;
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "Scale 100k"})).await;
     let member_count: usize = 100_000;
@@ -197,6 +210,7 @@ async fn count_streamed_propfind_responses(
 
 #[tokio::test]
 async fn streaming_1gb_put_get_and_o1_copy_timing_proof() {
+    let _alone = ALONE.lock().await;
     let ts = Setup::native()
         .configure(|c| {
             c.max_file_bytes = 2 * 1024 * MIB_I64;
