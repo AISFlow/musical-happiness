@@ -2962,6 +2962,7 @@
   "operator_stats_metric_mail_utilization": "워크스페이스 메일 사용률",
   "operator_stats_metric_active_orgs_forms": "활성 조직 (양식)",
   "operator_stats_metric_active_orgs_mcp": "활성 조직 (MCP)",
+  "operator_stats_metric_active_orgs_webdav": "활성 조직 (WebDAV)",
   "operator_stats_metric_edu_conversions": "교육 요금제 전환",
   "operator_stats_bucket_all": "전체",
   "operator_stats_bucket_over_100": "100% 초과",

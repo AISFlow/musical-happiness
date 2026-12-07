@@ -34,6 +34,7 @@
     mail_utilization: m.operator_stats_metric_mail_utilization,
     active_orgs_forms: m.operator_stats_metric_active_orgs_forms,
     active_orgs_mcp: m.operator_stats_metric_active_orgs_mcp,
+    active_orgs_webdav: m.operator_stats_metric_active_orgs_webdav,
     edu_conversions: m.operator_stats_metric_edu_conversions,
   };
 
