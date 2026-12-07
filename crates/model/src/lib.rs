@@ -1,10 +1,5 @@
-//! Wire types shared by the fvoci server and web client.
-//!
-//! The types here are what the server and its clients exchange as JSON (using camelCase
-//! and `snake_case` wire spellings as documented on each type). The crate does
-//! no I/O. Functions that stamp a time take the current time in milliseconds since the
-//! Unix epoch as an argument; the one place that reads a clock is [`new_id`], whose
-//! identifiers begin with the time they were made.
+//! Wire types shared by the fvoci server and web client (camelCase / `snake_case` JSON,
+//! no I/O). Functions take timestamps in ms since Unix epoch; only [`new_id`] reads a clock.
 
 #[macro_use]
 mod words;
@@ -301,7 +296,10 @@ pub use filename::{
     CleanFilename, MAX_FILENAME_BYTES, MAX_SENT_FILENAME_BYTES, UnfitFilename, is_portable_path,
     split_extension,
 };
-pub use files::{FileKey, FileRecord, ListedFile, is_storage_path};
+pub use files::{
+    BLOB_PART_BYTES, BlobKey, BlobRef, FileKey, FileRecord, ListedFile, ParseSha256Error,
+    Sha256Digest, is_storage_path,
+};
 pub use geo::{
     GEO_KEY_HINT_CHARS, GEO_MAX_API_KEY_CHARS, GEO_MAX_LANGUAGE_CHARS, GEO_MAX_PLACES_RESULTS,
     GEO_MAX_QUERY_CHARS, GEO_MAX_REGION_CHARS, GeoKeySource, GeoPoint, OrgGeoSettingsChange,
@@ -469,7 +467,7 @@ pub use unit_review::{
     UnitNoteChange, UnitNoteKind, UnitReview, course_review_intervals,
     suggested_next_interval_days,
 };
-pub use upload::{MAX_UPLOAD_PARTS, Upload, UploadPart, UploadPurpose};
+pub use upload::{MAX_UPLOAD_PARTS, Upload, UploadPartEtag, UploadPurpose};
 pub use user::{ClientStatePatch, EndedSessionScope, InstanceRole, LoginOrigin, Me, Session, User};
 pub use view_canvas::{
     CANVAS_COORDINATE_MAX, CANVAS_POSITIONS_FIELD, CANVAS_POSITIONS_MAX, CANVAS_VIEWPORT_FIELD,

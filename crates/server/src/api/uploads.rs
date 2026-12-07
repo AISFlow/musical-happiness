@@ -1,501 +1,410 @@
-//! Uploads in parts: a file of up to `max_file_bytes` sent in
-//! parts the server sizes, each checked against its SHA-256, and resumed where it
-//! stopped.
+//! TUS v1.0.0 resumable upload endpoints (`creation`, `creation-with-upload`,
+//! `checksum`, `expiration`, `termination`).
 
-use axum::body::{Body, Bytes};
-use axum::extract::{Path, State};
-use axum::http::HeaderMap;
-use axum::http::header::CONTENT_LENGTH;
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use fvoci_model::{Upload, UploadPart, UploadPurpose};
-use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+mod headers;
+
+use std::collections::HashMap;
+
+use axum::body::Body;
+use axum::extract::Path;
+use axum::http::header::{CACHE_CONTROL, LOCATION};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::IntoResponse as _;
+use fvoci_model::{CleanFilename, Problem, Upload, UploadPurpose};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::archive::require_import_access;
+use self::headers::{
+    HDR_FVOCI_UPLOAD_ID, HDR_TUS_CHECKSUM_ALGO, HDR_TUS_EXTENSION, HDR_TUS_MAX_SIZE,
+    HDR_TUS_RESUMABLE, HDR_TUS_VERSION, HDR_UPLOAD_LENGTH, check_tus_version, header_value,
+    is_offset_octet_stream, optional_content_length, parse_optional_checksum, parse_upload_length,
+    parse_upload_metadata, parse_upload_offset, tus_base_headers,
+};
 use super::contract::bodies::Binary;
 use super::contract::params::{
-    ContainerId, ContentDigest, MemberWorkspaceId, PartNumber, UploadId, WorkspaceId,
+    MemberWorkspaceId, TusResumable, UploadChecksum, UploadId, UploadLength, UploadMetadata,
+    UploadOffset,
 };
 use super::contract::tag;
-use super::files::UploadedFile;
 use super::limits::discard;
 use super::workspace::{InContainer, InWorkspace};
-use super::{
-    ApiResult, RequiredSession, body::decode_object, created, json_response, no_content,
-    require_container_permission,
+use super::{ApiResult, Delegated, PREFIX, Write, require_container_permission};
+use crate::app::{
+    App, CompletedTusFile, TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest,
 };
-use super::{Delegated, Write};
-use crate::app::{App, FileToUpload, PartDigest, upload_name};
 use crate::auth::api_token;
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
-/// What is refused to a user who may not upload files to the board.
 const DENIAL: &str = "access denied to make board changes";
 
-/// The header that carries the digest of a part (RFC 9530).
-const CONTENT_DIGEST: &str = "content-digest";
-
-/// A file to send in parts.
-#[derive(Debug, Deserialize, ToSchema)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct NewUpload {
-    /// The name of the file, as `uploadFile` takes one: its last segment, composed (NFC)
-    /// and cut to 255 bytes before its extension; one with a control or hidden character,
-    /// blank, `.` or `..` after its last `/` or `\`, or over 4096 bytes is refused. The
-    /// stored file keeps its extension, as `uploadFile` keeps it.
-    name: String,
-    /// The size of the file in bytes. More than `maxFileBytes` of `getClientConfig` is
-    /// 413 (`file_too_large`).
-    size: i64,
-    /// The content type of the file, at most 255 characters. The server does not go by
-    /// it: what a file is served as follows from its name.
-    #[serde(default)]
-    content_type: String,
-}
-
-/// An upload that is open.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-struct UploadOpened {
-    /// What the other operations of the upload take. Only the user who opened it may
-    /// use it.
-    upload_id: String,
-    /// The size of every part but the last, which has the rest.
-    part_size: i64,
-    /// How many parts the file comes in, numbered from 1: none for an empty file.
-    part_count: i64,
-    /// When the upload ends, in milliseconds since the Unix epoch: 24 hours after it was
-    /// opened. An upload that has ended is 404, and is thrown away with its parts.
-    expires_at: i64,
-}
-
-/// An upload that is open, with what it has received.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-struct UploadState {
-    /// The identifier of the upload.
-    upload_id: String,
-    /// What the upload is for: `file`, a file of a board (`completeUpload`), or
-    /// `import`, an archive to import into a workspace (`importArchive`).
-    #[schema(inline)]
-    purpose: Purpose,
-    /// The board the file is for; empty for an archive.
-    container_id: String,
-    /// The workspace the archive is for; empty for a file.
-    workspace_id: String,
-    /// The name of the file.
-    name: String,
-    /// The size of the file in bytes.
-    size: i64,
-    /// The size of every part but the last.
-    part_size: i64,
-    /// How many parts the file comes in.
-    part_count: i64,
-    /// When the upload ends, in milliseconds since the Unix epoch.
-    expires_at: i64,
-    /// The parts received, by number. A part sent again replaces the one received.
-    parts: Vec<ReceivedPart>,
-}
-
-/// What an upload is for.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-enum Purpose {
-    File,
-    Import,
-}
-
-/// A part that was received.
-#[derive(Debug, Serialize, ToSchema)]
-#[serde(rename_all = "camelCase")]
-struct ReceivedPart {
-    /// The number of the part, from 1.
-    number: i64,
-    /// Its size in bytes.
-    size: i64,
-}
-
-impl UploadOpened {
-    fn new(upload: &Upload) -> Self {
-        Self {
-            upload_id: upload.id.clone(),
-            part_size: upload.part_size,
-            part_count: upload.part_count(),
-            expires_at: upload.expires_at,
-        }
-    }
-}
-
-impl UploadState {
-    fn new(upload: Upload, parts: &[UploadPart]) -> Self {
-        let part_count = upload.part_count();
-        Self {
-            upload_id: upload.id,
-            purpose: match upload.purpose {
-                UploadPurpose::File => Purpose::File,
-                UploadPurpose::Import => Purpose::Import,
-            },
-            container_id: upload.container_id,
-            workspace_id: upload.workspace_id,
-            name: upload.name,
-            size: upload.size,
-            part_size: upload.part_size,
-            part_count,
-            expires_at: upload.expires_at,
-            parts: parts
-                .iter()
-                .map(|part| ReceivedPart {
-                    number: part.number,
-                    size: part.size,
-                })
-                .collect(),
-        }
-    }
-}
-
-/// The routes that take JSON, or nothing.
+/// All TUS v1.0.0 upload routes (mounted outside the JSON body-size cap).
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
-        .routes(routes!(handle_create_upload))
-        .routes(routes!(handle_create_import_upload))
-        .routes(routes!(handle_get_upload, handle_delete_upload))
-        .routes(routes!(handle_complete_upload))
+        .routes(routes!(handle_tus_options, handle_tus_create))
+        .routes(routes!(
+            handle_tus_head,
+            handle_tus_patch,
+            handle_tus_terminate
+        ))
 }
 
-/// The route that takes the bytes of a part, whose size the upload bounds.
-pub(super) fn part_routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new().routes(routes!(handle_put_upload_part))
-}
-
-/// Open an upload
+/// Discover TUS v1.0.0 capabilities
 ///
-/// Opens an upload of a file to the board in parts. The answer says how large the
-/// parts are and how many; send each with `putUploadPart`, in any order and again
-/// after a failure, then `completeUpload`. A file larger than `maxFileBytes` of
-/// `getClientConfig` is 413 with the reason `file_too_large`, and one that would exceed
-/// the organization's storage limit is 413 with the reason `storage_full`. A user has at most 8
-/// uploads open, holding back at most twice `maxFileBytes` together, and the server's
-/// open uploads hold back at most what it is configured for: an upload over one of
-/// these is 429, with the reason `too_many_uploads`, `uploads_pending` or
-/// `server_uploads_pending`. An upload is open until it is completed, abandoned or
-/// ends; one that ends is thrown away with its parts within the hour. For editors, as
-/// `uploadFile`.
+/// Advertises supported TUS protocol version, extensions (`creation`,
+/// `creation-with-upload`, `checksum`, `expiration`, `termination`), SHA-256 checksum
+/// algorithm, and the organization's effective `Tus-Max-Size`.
 #[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/containers/{containerId}/uploads",
-    operation_id = "createUpload",
+    options,
+    path = "/w/{workspaceId}/uploads",
+    operation_id = "tusOptions",
     tag = tag::FILES,
-    params(MemberWorkspaceId, ContainerId),
-    request_body = NewUpload,
-    responses((status = 201, description = "The upload is open.", body = UploadOpened)),
+    params(MemberWorkspaceId),
+    responses((status = 204, description = "TUS server capabilities.")),
 )]
-async fn handle_create_upload(
+async fn handle_tus_options(
     Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
-    Path((_, container_id)): Path<(String, String)>,
-    body: Bytes,
+    Path(_): Path<String>,
 ) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    require_container_permission(
-        &ws.app,
-        user_id,
-        &container_id,
-        ContainerPermission::ManageCards,
-        DENIAL,
-    )
-    .await?;
-    let NewUpload {
-        name,
-        size,
-        content_type,
-    } = decode_object(&body)?;
-    let upload = ws
-        .app
-        .create_upload(
-            user_id,
-            &container_id,
-            FileToUpload {
-                name,
-                size,
-                content_type,
-            },
-        )
-        .await?;
-    Ok(created(&UploadOpened::new(&upload)))
+    let max_size = ws.app.file_limits().await?.largest_file;
+    let mut headers = HeaderMap::new();
+    headers.insert(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE));
+    headers.insert(HDR_TUS_VERSION, HeaderValue::from_static(TUS_RESUMABLE));
+    headers.insert(HDR_TUS_EXTENSION, HeaderValue::from_static(TUS_EXTENSIONS));
+    headers.insert(
+        HDR_TUS_CHECKSUM_ALGO,
+        HeaderValue::from_static(TUS_CHECKSUM_ALGORITHM),
+    );
+    headers.insert(HDR_TUS_MAX_SIZE, HeaderValue::from(max_size));
+    Ok((StatusCode::NO_CONTENT, headers).into_response())
 }
 
-/// Open an upload of an archive
+/// Create a TUS v1.0.0 upload session
 ///
-/// Opens an upload of an archive to import into the workspace, sent in parts as a file is
-/// with `createUpload`, and imported with `importArchive` once every part is received.
-/// An archive larger than `maxImportBytes` of `getClientConfig` is 413 with the reason
-/// `archive_too_large`. It counts
-/// toward the same limits as the uploads of files, which hold back at most twice the
-/// larger of `maxFileBytes` and `maxImportBytes` for a user. For users of the workspace who
-/// are not guests, as `importArchive`.
+/// Opens a resumable upload session (`creation`) and optionally accepts initial bytes in
+/// the same request (`creation-with-upload` when `Content-Type: application/offset+octet-stream`).
+/// Rejects declared `Upload-Length` over effective `maxFileBytes` / `maxImportBytes` with
+/// `413` before reading any body bytes, and over organization storage quota with
+/// `507 storage_full`.
 #[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/archive/uploads",
-    operation_id = "createImportUpload",
-    tag = tag::ARCHIVES,
-    params(WorkspaceId),
-    request_body = NewUpload,
-    responses((status = 201, description = "The upload is open.", body = UploadOpened)),
+    post, path = "/w/{workspaceId}/uploads", operation_id = "tusCreate", tag = tag::FILES,
+    params(MemberWorkspaceId, TusResumable, UploadLength, UploadMetadata, UploadChecksum),
+    request_body(content = inline(Binary), content_type = "application/offset+octet-stream"),
+    responses(
+        (status = 201, description = "TUS upload session created."),
+        (status = 413, description = "Upload exceeds effective ceiling (`file_too_large` / `archive_too_large`).", body = Problem, content_type = "application/problem+json"),
+        (status = 429, description = "Upload limit reached (`too_many_uploads`, `uploads_pending`, `server_uploads_pending`, or `uploads_busy`).", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
+    ),
 )]
-async fn handle_create_import_upload(
-    State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+async fn handle_tus_create(
+    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
     Path(workspace_id): Path<String>,
-    body: Bytes,
-) -> ApiResult {
-    let ws = require_import_access(&app, session, workspace_id).await?;
-    let NewUpload {
-        name,
-        size,
-        content_type,
-    } = decode_object(&body)?;
-    let upload = ws
-        .app
-        .create_import_upload(
-            &ws.caller.user_id,
-            &ws.workspace_id,
-            FileToUpload {
-                name,
-                size,
-                content_type,
-            },
-        )
-        .await?;
-    Ok(created(&UploadOpened::new(&upload)))
-}
-
-/// Get an upload
-///
-/// The upload and the parts it has received: what a client that lost its place sends
-/// next. Another user's upload, and one that has ended, is 404.
-#[utoipa::path(
-    get,
-    path = "/w/{workspaceId}/uploads/{uploadId}",
-    operation_id = "getUpload",
-    tag = tag::FILES,
-    params(MemberWorkspaceId, UploadId),
-    responses((status = 200, description = "The upload.", body = UploadState)),
-)]
-async fn handle_get_upload(
-    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
-    Path((_, upload_id)): Path<(String, String)>,
-) -> ApiResult {
-    let (upload, parts) = upload_of(&ws, &upload_id).await?;
-    Ok(json_response(&UploadState::new(upload, &parts)))
-}
-
-/// Send a part
-///
-/// Sends part `partNumber` of the upload as the body, `application/octet-stream`.
-/// `Content-Length` is required and must be the part's size: `partSize`, or the rest
-/// for the last part; another length is refused with 400 before the body is looked at.
-/// What is sent of a refused part is read and thrown away, up to 16 MiB and for up to 5
-/// seconds, so that the client reads the answer; a larger or slower body is cut off.
-/// (A browser sets `Content-Length` itself.)
-/// `Content-Digest` carries the part's SHA-256. A part whose length or digest differs
-/// is 400 and is not kept; a part sent again replaces the one received. An upload that
-/// is being completed or abandoned is 409.
-#[utoipa::path(
-    put,
-    path = "/w/{workspaceId}/uploads/{uploadId}/parts/{partNumber}",
-    operation_id = "putUploadPart",
-    tag = tag::FILES,
-    params(MemberWorkspaceId, UploadId, PartNumber, ContentDigest),
-    request_body(content = inline(Binary), content_type = "application/octet-stream"),
-    responses((status = 204, description = "The part is received.")),
-)]
-async fn handle_put_upload_part(
-    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
-    Path((_, upload_id, number)): Path<(String, String, String)>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
+    if let Some(resp) = check_tus_version(&headers) {
+        return Ok(resp);
+    }
+    let size = parse_upload_length(&headers)?;
+    let meta = parse_upload_metadata(&headers)?;
+    let req = validate_create_request(&ws, &workspace_id, size, meta).await?;
+    let is_inline = is_offset_octet_stream(&headers);
+    let checksum = if is_inline {
+        parse_optional_checksum(&headers)?
+    } else {
+        None
+    };
+    let declared_body = optional_content_length(&headers);
+    if is_inline && declared_body.is_some_and(|len| len > size) {
+        discard(body.into_data_stream(), 0).await;
+        return Err(AppError::too_large(
+            "inline creation-with-upload body exceeds Upload-Length",
+            size,
+        ));
+    }
+
+    let upload = ws.app.create_tus_upload(&ws.caller.user_id, req).await?;
+    let (mut offset, mut expires_at, mut completed) = (0_i64, upload.expires_at, None);
+    if is_inline {
+        let mut stream = body.into_data_stream();
+        match ws
+            .app
+            .patch_tus_upload(
+                &upload.id,
+                &ws.caller.user_id,
+                0,
+                declared_body,
+                checksum,
+                &mut stream,
+            )
+            .await
+        {
+            Ok(outcome) => {
+                offset = outcome.offset;
+                expires_at = outcome.expires_at;
+                completed = outcome.completed_file;
+            }
+            Err(error) => {
+                discard(stream, 0).await;
+                if let Err(term_err) = ws
+                    .app
+                    .terminate_tus_upload(&upload.id, &ws.caller.user_id)
+                    .await
+                {
+                    tracing::warn!(
+                        %term_err,
+                        upload_id = upload.id,
+                        "failed to terminate TUS upload after inline creation-with-upload error"
+                    );
+                }
+                return Err(error);
+            }
+        }
+    }
+
+    let mut resp_headers = tus_base_headers(offset, expires_at, completed.as_ref())?;
+    let location = format!("{PREFIX}/w/{workspace_id}/uploads/{}", upload.id);
+    resp_headers.insert(LOCATION, header_value(&location)?);
+    resp_headers.insert(HDR_FVOCI_UPLOAD_ID, header_value(&upload.id)?);
+    Ok((StatusCode::CREATED, resp_headers).into_response())
+}
+
+/// Inspect a TUS v1.0.0 upload offset
+///
+/// Returns `Upload-Offset`, `Upload-Length`, and `Upload-Expires` for resumable recovery.
+#[utoipa::path(
+    head,
+    path = "/w/{workspaceId}/uploads/{uploadId}",
+    operation_id = "tusHead",
+    tag = tag::FILES,
+    params(MemberWorkspaceId, UploadId, TusResumable),
+    responses((status = 200, description = "Current TUS upload state.")),
+)]
+async fn handle_tus_head(
+    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
+    Path((_, upload_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> ApiResult {
+    if let Some(resp) = check_tus_version(&headers) {
+        return Ok(resp);
+    }
+    let upload = upload_of(&ws, &upload_id).await?;
+    let completed = (!upload.completed_file_id.is_empty()).then(|| CompletedTusFile {
+        file_id: upload.completed_file_id.clone(),
+        name: upload.name.clone(),
+    });
+    let mut resp_headers = tus_base_headers(upload.offset, upload.expires_at, completed.as_ref())?;
+    resp_headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp_headers.insert(HDR_UPLOAD_LENGTH, HeaderValue::from(upload.size));
+    Ok((StatusCode::OK, resp_headers).into_response())
+}
+
+/// Append bytes to a TUS v1.0.0 upload session
+///
+/// Requires `Content-Type: application/offset+octet-stream` and matching `Upload-Offset`.
+/// Concurrent `PATCH`es return `409 Conflict`; `Upload-Checksum` (`sha256 <base64>`)
+/// mismatches return `460 Checksum Mismatch` before advancing the offset or flushing parts.
+#[utoipa::path(
+    patch, path = "/w/{workspaceId}/uploads/{uploadId}", operation_id = "tusPatch", tag = tag::FILES,
+    params(MemberWorkspaceId, UploadId, TusResumable, UploadOffset, UploadChecksum),
+    request_body(content = inline(Binary), content_type = "application/offset+octet-stream"),
+    responses(
+        (status = 204, description = "Upload offset advanced."),
+        (status = 429, description = "Concurrent large-upload cap reached (`reason` is `uploads_busy`; retry after `Retry-After`).", body = Problem, content_type = "application/problem+json"),
+        (status = 460, description = "Uploaded slice did not match `Upload-Checksum`.", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
+    ),
+)]
+async fn handle_tus_patch(
+    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
+    Path((_, upload_id)): Path<(String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> ApiResult {
+    if let Some(resp) = check_tus_version(&headers) {
+        discard(body.into_data_stream(), 0).await;
+        return Ok(resp);
+    }
+    if !is_offset_octet_stream(&headers) {
+        discard(body.into_data_stream(), 0).await;
+        return Ok((
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            [(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE))],
+        )
+            .into_response());
+    }
     let mut stream = body.into_data_stream();
-    let received = async {
-        let (upload, _) = upload_of(&ws, &upload_id).await?;
-        let number: i64 = number.parse().map_err(|_| {
-            AppError::bad_request("the part number is a whole number").with_parameter("partNumber")
-        })?;
-        let length = content_length(&headers)?;
-        let digest = content_digest(&headers)?;
+    let result = async {
+        let offset = parse_upload_offset(&headers)?;
+        let checksum = parse_optional_checksum(&headers)?;
+        let declared_len = optional_content_length(&headers);
+        let upload = upload_of(&ws, &upload_id).await?;
+        if upload.purpose == UploadPurpose::File
+            && upload.closed_at.is_none()
+            && let Err(refusal) = require_container_permission(
+                &ws.app,
+                &ws.caller.user_id,
+                &upload.container_id,
+                ContainerPermission::ManageCards,
+                DENIAL,
+            )
+            .await
+        {
+            if refusal.is_client_error()
+                && let Err(term_err) = ws
+                    .app
+                    .terminate_tus_upload(&upload.id, &ws.caller.user_id)
+                    .await
+            {
+                tracing::warn!(
+                    %term_err,
+                    upload_id = upload.id,
+                    "failed to terminate TUS upload after permission refusal"
+                );
+            }
+            return Err(refusal);
+        }
         ws.app
-            .put_upload_part(&upload, number, length, &digest, &mut stream)
+            .patch_tus_upload(
+                &upload.id,
+                &ws.caller.user_id,
+                offset,
+                declared_len,
+                checksum,
+                &mut stream,
+            )
             .await
     }
     .await;
-    match received {
-        Ok(()) => Ok(no_content()),
+
+    match result {
+        Ok(outcome) => {
+            let resp_headers = tus_base_headers(
+                outcome.offset,
+                outcome.expires_at,
+                outcome.completed_file.as_ref(),
+            )?;
+            Ok((StatusCode::NO_CONTENT, resp_headers).into_response())
+        }
         Err(error) => {
-            // The client may still be sending; it reads the refusal once it is done.
             discard(stream, 0).await;
             Err(error)
         }
     }
 }
 
-/// Complete an upload
+/// Terminate a TUS v1.0.0 upload session
 ///
-/// Makes the file of the upload from its parts and ends the upload. Every part must
-/// have been received; a part missing is 400, and the upload stays open for it. The
-/// answer is the one of `uploadFile`. For editors of the board, at completion as when
-/// the upload was opened: a user who may not upload to the board any more is refused,
-/// and the upload is thrown away. An upload that is being completed is 409; an upload
-/// of an archive is 400, and is imported with `importArchive`.
-#[utoipa::path(
-    post,
-    path = "/w/{workspaceId}/uploads/{uploadId}/complete",
-    operation_id = "completeUpload",
-    tag = tag::FILES,
-    params(MemberWorkspaceId, UploadId),
-    responses((status = 201, description = "The file is stored.", body = UploadedFile)),
-)]
-async fn handle_complete_upload(
-    Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
-    Path((_, upload_id)): Path<(String, String)>,
-) -> ApiResult {
-    let user_id = ws.caller.user_id.as_str();
-    let (upload, _) = upload_of(&ws, &upload_id).await?;
-    if upload.purpose != UploadPurpose::File {
-        return Err(AppError::bad_request(
-            "the upload is of an archive; import it with importArchive",
-        )
-        .with_parameter("uploadId"));
-    }
-    if let Err(refusal) = require_container_permission(
-        &ws.app,
-        user_id,
-        &upload.container_id,
-        ContainerPermission::ManageCards,
-        DENIAL,
-    )
-    .await
-    {
-        // The user left the board, or it is gone: the upload, which cannot be completed
-        // any more, is thrown away. A completion that began before, with the permission,
-        // is let finish first: the throwing away waits for the upload's turn, and finds it gone.
-        if refusal.is_client_error() {
-            ws.app.discard_upload(&upload).await;
-        }
-        return Err(refusal);
-    }
-    let name = upload_name(&upload)?.into_string();
-    let file_id = ws.app.complete_upload(&upload).await?;
-    Ok(created(&UploadedFile { file_id, name }))
-}
-
-/// Abandon an upload
-///
-/// Ends the upload and throws its parts away. An upload that is being completed is
-/// 409.
+/// Immediately releases reserved storage quota, aborts any S3 multipart upload, and
+/// removes residual temporary files.
 #[utoipa::path(
     delete,
     path = "/w/{workspaceId}/uploads/{uploadId}",
-    operation_id = "deleteUpload",
+    operation_id = "tusTerminate",
     tag = tag::FILES,
-    params(MemberWorkspaceId, UploadId),
-    responses((status = 204, description = "The upload is gone.")),
+    params(MemberWorkspaceId, UploadId, TusResumable),
+    responses((status = 204, description = "TUS upload terminated.")),
 )]
-async fn handle_delete_upload(
+async fn handle_tus_terminate(
     Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
     Path((_, upload_id)): Path<(String, String)>,
+    headers: HeaderMap,
 ) -> ApiResult {
-    let (upload, _) = upload_of(&ws, &upload_id).await?;
-    ws.app.abandon_upload(&upload).await?;
-    Ok(no_content())
+    if let Some(resp) = check_tus_version(&headers) {
+        return Ok(resp);
+    }
+    let upload = upload_of(&ws, &upload_id).await?;
+    ws.app
+        .terminate_tus_upload(&upload.id, &ws.caller.user_id)
+        .await?;
+    Ok((
+        StatusCode::NO_CONTENT,
+        [(HDR_TUS_RESUMABLE, HeaderValue::from_static(TUS_RESUMABLE))],
+    )
+        .into_response())
 }
 
-/// The caller's upload `upload_id` of the workspace, with the parts it received. An
-/// upload of an archive is a person's, as its opening and its import are
-/// (`createImportUpload`, `importArchive`): a token that names one is refused, as those
-/// routes refuse it.
-///
-/// # Errors
-///
-/// Returns 403 with the reason `token_forbidden_endpoint` for a token and an upload of
-/// an archive, and the errors of `App::workspace_upload`.
-async fn upload_of(
-    ws: &InWorkspace,
-    upload_id: &str,
-) -> Result<(Upload, Vec<UploadPart>), AppError> {
-    let found = ws
+async fn upload_of(ws: &InWorkspace, upload_id: &str) -> Result<Upload, AppError> {
+    let upload = ws
         .app
         .workspace_upload(upload_id, &ws.caller.user_id)
         .await?;
-    if found.0.purpose == UploadPurpose::Import && ws.caller.delegation().is_some() {
+    if upload.purpose == UploadPurpose::Import && ws.caller.delegation().is_some() {
         return Err(api_token::refused_as_session());
     }
-    Ok(found)
+    Ok(upload)
 }
 
-/// The length the request declares for its body.
-fn content_length(headers: &HeaderMap) -> Result<u64, AppError> {
-    headers
-        .get(CONTENT_LENGTH)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok())
-        .ok_or_else(|| {
-            AppError::bad_request("a part needs a Content-Length").with_header("Content-Length")
-        })
-}
-
-/// The SHA-256 digest of `Content-Digest` (RFC 9530): `sha-256=:<base64>:`, among
-/// other algorithms' digests that are not looked at.
-fn content_digest(headers: &HeaderMap) -> Result<PartDigest, AppError> {
-    let refusal = || {
-        AppError::bad_request("a part needs a Content-Digest of sha-256=:<base64>:")
-            .with_header("Content-Digest")
-    };
-    let value = headers
-        .get(CONTENT_DIGEST)
-        .and_then(|value| value.to_str().ok())
-        .ok_or_else(refusal)?;
-    let encoded = value
-        .split(',')
-        .find_map(|entry| {
-            let (algorithm, digest) = entry.trim().split_once('=')?;
-            algorithm
-                .trim()
-                .eq_ignore_ascii_case("sha-256")
-                .then_some(digest.trim())
-        })
-        .and_then(|digest| digest.strip_prefix(':')?.strip_suffix(':'))
-        .ok_or_else(refusal)?;
-    let bytes = STANDARD.decode(encoded).map_err(|_| refusal())?;
-    PartDigest::try_from(bytes.as_slice()).map_err(|_| refusal())
-}
-
-#[cfg(test)]
-mod tests {
-    use axum::http::HeaderValue;
-
-    use super::*;
-
-    fn digest_of(value: &str) -> Result<PartDigest, AppError> {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_DIGEST, HeaderValue::from_str(value).unwrap());
-        content_digest(&headers)
-    }
-
-    #[test]
-    fn the_sha_256_digest_is_read_among_others() {
-        let zeros = STANDARD.encode([0_u8; 32]);
-        assert_eq!(digest_of(&format!("sha-256=:{zeros}:")).unwrap(), [0; 32]);
-        assert_eq!(
-            digest_of(&format!("sha-512=:AAAA:, SHA-256=:{zeros}:")).unwrap(),
-            [0; 32]
+async fn validate_create_request(
+    ws: &InWorkspace,
+    workspace_id: &str,
+    size: u64,
+    meta: HashMap<String, String>,
+) -> Result<TusCreateRequest, AppError> {
+    let raw_name = meta.get("filename").map(String::as_str).ok_or_else(|| {
+        AppError::bad_request("Upload-Metadata must include a filename")
+            .with_header("Upload-Metadata")
+    })?;
+    let filename = CleanFilename::parse(raw_name).map_err(|unfit| {
+        AppError::bad_request(format_args!("the upload filename {unfit}"))
+            .with_header("Upload-Metadata")
+    })?;
+    let content_type = meta.get("contentType").cloned().unwrap_or_default();
+    if content_type.len() > 255 {
+        return Err(
+            AppError::bad_request("contentType metadata must be at most 255 bytes")
+                .with_header("Upload-Metadata"),
         );
-        assert!(digest_of("sha-512=:AAAA:").is_err(), "no sha-256");
-        assert!(digest_of(&format!("sha-256={zeros}")).is_err(), "no colons");
-        assert!(digest_of("sha-256=:AAAA:").is_err(), "not 32 bytes");
-        assert!(digest_of("sha-256=:!!:").is_err(), "not base64");
-        assert!(content_digest(&HeaderMap::new()).is_err(), "no header");
     }
+    let purpose = match meta.get("purpose").map_or("file", String::as_str) {
+        "file" => UploadPurpose::File,
+        "import" => UploadPurpose::Import,
+        other => {
+            return Err(AppError::bad_request(format_args!(
+                "unsupported upload purpose {other:?}; expected 'file' or 'import'"
+            ))
+            .with_header("Upload-Metadata"));
+        }
+    };
+    let (container_id, ws_id) = match purpose {
+        UploadPurpose::File => {
+            let cid = meta
+                .get("containerId")
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .ok_or_else(|| {
+                    AppError::bad_request(
+                        "Upload-Metadata must include containerId for file uploads",
+                    )
+                    .with_header("Upload-Metadata")
+                })?;
+            require_container_permission(
+                &ws.app,
+                &ws.caller.user_id,
+                &cid,
+                ContainerPermission::ManageCards,
+                DENIAL,
+            )
+            .await?;
+            (cid, String::new())
+        }
+        UploadPurpose::Import => {
+            if ws.caller.delegation().is_some() {
+                return Err(api_token::refused_as_session());
+            }
+            if ws.role == fvoci_model::WorkspaceRole::Guest {
+                return Err(AppError::not_found("workspace"));
+            }
+            (String::new(), workspace_id.to_owned())
+        }
+    };
+    Ok(TusCreateRequest {
+        purpose,
+        container_id,
+        workspace_id: ws_id,
+        filename,
+        size,
+        content_type,
+    })
 }

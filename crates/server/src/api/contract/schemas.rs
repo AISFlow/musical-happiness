@@ -399,9 +399,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("SharedTripSnapshot", Members::AllBut(&["settlement"])),
     ("TripImportCounts", Members::All),
     ("TripImportResult", Members::All),
-    ("UploadOpened", Members::All),
-    ("UploadState", Members::All),
-    ("ReceivedPart", Members::All),
     ("UploadedFile", Members::AsWritten),
     ("User", Members::AllBut(&["deletedAt"])),
     (
@@ -666,7 +663,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewInvitation", Members::Only(&["role"])),
     ("NewMember", Members::AsWritten),
     ("NewSubscription", Members::AsWritten),
-    ("NewUpload", Members::Only(&["name", "size"])),
     ("OrganizationPatch", Members::Only(&[])),
     ("RequestEduVerification", Members::Only(&["email"])),
     ("CompleteEduVerification", Members::Only(&["token"])),

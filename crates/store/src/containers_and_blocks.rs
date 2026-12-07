@@ -80,6 +80,7 @@ pub struct NewContainers<'a, E = Infallible> {
     blocks: NewBlocks<'a, E>,
     body_files: NewBodyFiles,
     files: &'a [FileRecord],
+    settlement: Option<crate::SettleReservation<'a>>,
     creator: Creator,
     members: &'a [ContainerMember],
     schedules: &'a [(usize, ValidatedCourseSchedule)],
@@ -129,6 +130,7 @@ impl<'a, E> NewContainers<'a, E> {
             blocks,
             body_files: NewBodyFiles::Recorded,
             files: &[],
+            settlement: None,
             creator: Creator::Admin,
             members: &[],
             schedules: &[],
@@ -147,6 +149,12 @@ impl<'a, E> NewContainers<'a, E> {
     /// marks away.
     pub fn recording(mut self, files: &'a [FileRecord]) -> Self {
         self.files = files;
+        self
+    }
+
+    /// Atomically settles an active storage reservation inside the commit transaction.
+    pub fn settling(mut self, settlement: Option<crate::SettleReservation<'a>>) -> Self {
+        self.settlement = settlement;
         self
     }
 
@@ -250,14 +258,8 @@ impl Store {
                 .body_files(NewBodyFiles::Unchecked)
                 .creator(Creator::Nobody);
             create_whole(scope, made, "").await?;
-            for file in files {
-                if !loose_objects::record_written(scope, file).await? {
-                    return Err(StoreError::NotFound(format!(
-                        "mark of the template file {}",
-                        file.path
-                    )));
-                }
-            }
+            loose_objects::stage_written_files(scope, files, "template").await?;
+            loose_objects::commit_written_files(scope, files, None).await?;
             Ok(Some(removed))
         })
         .await
@@ -368,6 +370,7 @@ pub(crate) async fn create_containers<E>(
         blocks,
         body_files,
         files,
+        settlement,
         creator,
         members,
         schedules,
@@ -380,7 +383,7 @@ pub(crate) async fn create_containers<E>(
     // Taken again now that the new ones are there to be held: what is written of them
     // below finds them held.
     containers::lock_containers(scope, containers.iter().map(|made| made.id.as_str())).await?;
-    record_files(scope, files).await?;
+    loose_objects::stage_written_files(scope, files, "imported").await?;
     match blocks {
         // Parents first, wherever in the list they are: a copied board hands its blocks
         // over oldest first, and a block may be older than the block it is on.
@@ -411,7 +414,9 @@ pub(crate) async fn create_containers<E>(
         .await?;
     }
     insert_schedules(scope, containers, schedules).await?;
-    add_members(scope, containers, creator, members).await
+    let made_members = add_members(scope, containers, creator, members).await?;
+    loose_objects::commit_written_files(scope, files, settlement).await?;
+    Ok(made_members)
 }
 
 /// Makes `new`, whose blocks come whole, in the transaction of `scope`, as
@@ -498,18 +503,6 @@ fn map_stream_outcome<T, E>(
             None => Err(StreamCreateError::Store(store_error)),
         },
     }
-}
-
-async fn record_files(scope: &mut Scope<'_>, files: &[FileRecord]) -> Result<(), StoreError> {
-    for file in files {
-        if !loose_objects::record_written(scope, file).await? {
-            return Err(StoreError::NotFound(format!(
-                "mark of the imported file {}",
-                file.path
-            )));
-        }
-    }
-    Ok(())
 }
 
 /// Makes members of `containers` as `creator` says, and then of `members` each who is

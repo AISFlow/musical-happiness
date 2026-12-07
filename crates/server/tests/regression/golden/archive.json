@@ -378,7 +378,7 @@
   },
   {
     "name": "import: anonymous",
-    "request": "POST /api/v1/w/<id:1>/archive/uploads as anonymous",
+    "request": "POST /api/v1/w/<id:1>/uploads as anonymous",
     "status": 401,
     "content_type": "application/problem+json",
     "body": {

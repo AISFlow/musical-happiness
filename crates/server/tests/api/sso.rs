@@ -810,15 +810,11 @@ async fn named(ts: &TestServer, org_id: &str) -> Named {
     .await
     .value();
     let file_id = uploaded["fileId"].as_str().expect("a file").to_owned();
-    let upload = ts
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/containers/{}/uploads", board.id),
-            &json!({ "name": "later.bin", "size": 1 }),
-        )
-        .await
-        .value();
-    let upload_id = upload["uploadId"].as_str().expect("an upload").to_owned();
+    let upload =
+        crate::uploads::tus_create_file(&ts.client, ROOT_WORKSPACE_ID, &board.id, "later.bin", 1)
+            .await;
+    upload.check_created();
+    let upload_id = upload.header("fvoci-upload-id");
     // The category every user has, made when the sidebar is first read.
     let categories = ts
         .client
@@ -953,7 +949,8 @@ fn operations() -> Vec<(String, String, String)> {
 /// What one operation of the sweep was answered.
 struct Answer {
     status: StatusCode,
-    body: Value,
+    reason: String,
+    org_id: String,
     /// The operation and its answer, to be told.
     told: String,
 }
@@ -961,8 +958,8 @@ struct Answer {
 impl Answer {
     fn says_sso_required_of(&self, org_id: &str) -> bool {
         self.status == StatusCode::UNAUTHORIZED
-            && self.body["reason"] == "sso_required"
-            && self.body["orgId"] == org_id
+            && self.reason == "sso_required"
+            && self.org_id == org_id
     }
 }
 
@@ -973,20 +970,31 @@ async fn sweep(client: &Client, named: &Named) -> Vec<Answer> {
         if OPEN_TO_ANY_SESSION.contains(&operation.as_str()) {
             continue;
         }
-        let response = Client::send(
-            client
-                .request(method.parse().expect("a method"), &named.path(&template))
-                .json(&named.body(&operation)),
-        )
-        .await;
+        let req = client
+            .request(method.parse().expect("a method"), &named.path(&template))
+            .json(&named.body(&operation));
+        let response = Client::send(req).await;
         let body: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+        let read = |key, hdr| {
+            let value = if method == "HEAD" {
+                response.headers.get(hdr).and_then(|v| v.to_str().ok())
+            } else {
+                body[key].as_str()
+            };
+            value.unwrap_or_default().to_owned()
+        };
+        let (reason, org_id) = (
+            read("reason", "fvoci-problem-reason"),
+            read("orgId", "fvoci-problem-org-id"),
+        );
         answers.push(Answer {
             status: response.status,
             told: format!(
                 "{operation} ({method} {template}): {} {body}",
                 response.status
             ),
-            body,
+            reason,
+            org_id,
         });
     }
     answers
@@ -1188,18 +1196,10 @@ async fn an_import_looks_at_no_upload_for_a_session_that_opens_nothing() {
     let ts = server_for(&fake).await;
     let org_id = org_of(&ts).await;
     set_provider(&ts, &org_id, &fake).await;
-    let upload = ts
-        .client
-        .post(
-            &format!("/w/{ROOT_WORKSPACE_ID}/archive/uploads"),
-            &json!({ "name": "archive.zip", "size": 1 }),
-        )
-        .await;
+    let upload =
+        crate::uploads::tus_create_import(&ts.client, ROOT_WORKSPACE_ID, "archive.zip", 1).await;
     upload.check_created();
-    let upload_id = upload.value()["uploadId"]
-        .as_str()
-        .expect("an upload")
-        .to_owned();
+    let upload_id = upload.header("fvoci-upload-id");
     let admin = admin_through_provider(&ts, &fake, &org_id).await;
     require_sso(&admin, &org_id, &fake, Passwords::Refused)
         .await
@@ -1218,8 +1218,7 @@ async fn an_import_looks_at_no_upload_for_a_session_that_opens_nothing() {
     }
     import(&new_id(), &upload_id).await.check_not_found();
     // The upload is there as it was: its owner finds it open.
-    admin
-        .get(&format!("/w/{ROOT_WORKSPACE_ID}/uploads/{upload_id}"))
+    crate::uploads::tus_head(&admin, ROOT_WORKSPACE_ID, &upload_id)
         .await
         .check_ok();
     ts.teardown().await;

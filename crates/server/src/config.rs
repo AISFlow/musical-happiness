@@ -61,6 +61,7 @@ pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
 pub use security::SecurityContact;
 pub use settings::{OrgCreation, ServerUrl, Settings};
 pub use trusted_proxies::TrustedProxies;
+pub use upload_limits::UploadSettings;
 
 use crate::auth::sealed::SecretKey;
 
@@ -351,6 +352,9 @@ pub struct Configuration {
     /// The keys `webhook_*`: the delivery of the organizations' webhooks.
     #[serde(flatten)]
     pub webhooks: webhooks::WebhookSettings,
+    /// Streaming upload memory, concurrency, and expiration settings.
+    #[serde(flatten)]
+    pub uploads: upload_limits::UploadSettings,
     /// EDU self-service domain lists, cap, and form badge URL (`edu_*`, `form_badge_url`).
     #[serde(flatten)]
     pub edu: edu::EduAndBadgeSettings,
@@ -509,16 +513,6 @@ impl Configuration {
     /// How long a deleted board or block stays in the trash, in milliseconds.
     pub fn trash_retention_millis(&self) -> i64 {
         i64::from(self.trash_retention_days).saturating_mul(MILLIS_PER_DAY)
-    }
-
-    /// The directory of the server's temporary files: `tmp_path`, or `.tmp` under
-    /// `file_storage_path`.
-    pub fn tmp_dir(&self) -> std::path::PathBuf {
-        if self.tmp_path.is_empty() {
-            std::path::Path::new(&self.file_storage_path).join(".tmp")
-        } else {
-            std::path::PathBuf::from(&self.tmp_path)
-        }
     }
 
     /// How long an export's download may send nothing before it is given up

@@ -140,6 +140,7 @@ impl Store {
         mut blocks: Vec<Block>,
         staged_files: &[FileRecord],
         user_id: &str,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<Vec<Block>, StoreError> {
         for file in staged_files {
             files::check_new_path(&file.path)?;
@@ -155,14 +156,7 @@ impl Store {
                 .await?
                 .map_or_default(|b| b.card_properties);
             card_values::keep_cards_of_board(scope, &mut blocks, board_id, &definitions).await?;
-            for file in staged_files {
-                if !loose_objects::record_written(scope, file).await? {
-                    return Err(StoreError::NotFound(format!(
-                        "mark of the duplicated card file {}",
-                        file.path
-                    )));
-                }
-            }
+            loose_objects::stage_written_files(scope, staged_files, "duplicated card").await?;
             let renumbered =
                 place_after_source(scope, board_id, source_card_id, &mut blocks).await?;
             insert_blocks(
@@ -186,6 +180,7 @@ impl Store {
                     .push(OLDEST_FIRST);
                 blocks.extend(fetch_blocks(scope, sql).await?);
             }
+            loose_objects::commit_written_files(scope, staged_files, settlement).await?;
             Ok(blocks)
         })
         .await

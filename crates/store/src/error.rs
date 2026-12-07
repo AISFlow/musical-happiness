@@ -194,6 +194,36 @@ pub enum StoreError {
     #[error(transparent)]
     OverPlan(#[from] crate::OverPlan),
 
+    /// An atomic storage reservation or settlement would exceed the organization's
+    /// logical storage ceiling (`used_bytes + reserved_bytes + bytes > cap`).
+    #[error("organization storage quota exceeded (limit {limit} bytes)")]
+    StorageFull {
+        /// Effective logical storage ceiling in bytes that refused the write.
+        limit: i64,
+    },
+
+    /// A TUS `PATCH` request's `Upload-Offset` did not match the committed session offset.
+    #[error("upload offset mismatch: expected {expected}, got {actual}")]
+    UploadOffsetConflict {
+        /// Current committed offset stored on the session row.
+        expected: i64,
+        /// Offset supplied by the caller.
+        actual: i64,
+    },
+
+    /// Another TUS `PATCH` request is already actively writing to this upload session.
+    #[error("upload session already has an active patch in flight")]
+    UploadBusy,
+
+    /// An upload's `writing` mark in `loose_objects` expired or was doomed before commit.
+    #[error("the object at {0} was given up while it was written")]
+    UploadGivenUp(String),
+
+    /// A store operation was given disallowed input (for example, calling
+    /// `Store::save_file_record` with a blob-backed `FileRecord`).
+    #[error("{0}")]
+    InvalidInput(&'static str),
+
     /// The operation is about one organization and the store's handle names none
     /// ([`Tenant`](crate::Tenant)). A mistake of the caller: the HTTP layer answers it
     /// as a server error.

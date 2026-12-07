@@ -222,6 +222,7 @@ async fn insert_organization_of(
         .push(")");
     scope.execute(sql).await?;
     crate::entitlements::start_plan(scope, org.clone()).await?;
+    crate::storage_quota::init_org_storage(scope, org.clone()).await?;
     insert_workspace(scope, workspace, org.clone()).await?;
     let mut sql = scope.sql("UPDATE organizations SET default_workspace_id = ");
     sql.bind(Id(&workspace.id)).push_bind(" WHERE id = ", org);

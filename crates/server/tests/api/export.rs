@@ -4,11 +4,8 @@ use std::io::{Cursor, Read as _, Write as _};
 use crate::common::ROOT_WS;
 use crate::common::TEST_WS;
 use crate::common::{ApiResponse, Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use fvoci_model::{Block, BlockType, Container, ContainerVisibility, new_id};
-use reqwest::{Method, StatusCode};
-use sha2::{Digest as _, Sha256};
+use reqwest::StatusCode;
 
 /// The identifier of the first card of `board_id` of the test workspace.
 pub(crate) async fn first_card_id(client: &Client, board_id: &str) -> String {
@@ -60,32 +57,26 @@ pub(crate) async fn export_board(client: &Client, board: &Container) -> ApiRespo
         .await
 }
 
-/// Imports archive bytes into a workspace: opens an upload of the archive, sends its parts
-/// and imports it. The first answer that is not a success is returned, else the
-/// import's.
+/// Imports archive bytes into a workspace via TUS v1.0.0 (`purpose=import`) + `importArchive`.
 pub(crate) async fn import(client: &Client, workspace_id: &str, bytes: &[u8]) -> ApiResponse {
-    let opened = client
-        .post(
-            &format!("/w/{workspace_id}/archive/uploads"),
-            &serde_json::json!({"name": "archive.fvoci", "size": bytes.len()}),
-        )
-        .await;
+    let opened =
+        crate::uploads::tus_create_import(client, workspace_id, "archive.fvoci", bytes.len()).await;
     if opened.status != StatusCode::CREATED {
         return opened;
     }
-    let upload_id = opened.value()["uploadId"]
-        .as_str()
-        .expect("an upload has an identifier")
-        .to_owned();
-    let part_size = opened.value()["partSize"]
-        .as_u64()
-        .and_then(|size| usize::try_from(size).ok())
-        .expect("an upload has a part size");
-    for (index, part) in bytes.chunks(part_size).enumerate() {
-        let sent = put_part(client, workspace_id, &upload_id, index + 1, part).await;
+    let upload_id = opened.header("fvoci-upload-id");
+    let mut offset = 0usize;
+    let slices: Vec<&[u8]> = if bytes.is_empty() {
+        vec![&[]]
+    } else {
+        bytes.chunks(fvoci_model::BLOB_PART_BYTES).collect()
+    };
+    for part in slices {
+        let sent = tus_patch(client, workspace_id, &upload_id, offset, part).await;
         if sent.status != StatusCode::NO_CONTENT {
             return sent;
         }
+        offset += part.len();
     }
     import_upload(client, workspace_id, &upload_id).await
 }
@@ -104,24 +95,27 @@ pub(crate) async fn import_upload(
         .await
 }
 
-/// Sends `bytes` as part `number` of an upload, with their digest.
+/// Sends a TUS v1.0.0 `PATCH` slice at `offset` with `Upload-Checksum: sha256 <base64>`.
+pub(crate) async fn tus_patch(
+    client: &Client,
+    workspace_id: &str,
+    upload_id: &str,
+    offset: usize,
+    bytes: &[u8],
+) -> ApiResponse {
+    let cs = crate::uploads::tus_checksum(bytes);
+    crate::uploads::tus_patch(client, workspace_id, upload_id, offset, bytes, Some(&cs)).await
+}
+
+/// Compatibility alias sending a single full-body TUS `PATCH` at offset 0.
 pub(crate) async fn put_part(
     client: &Client,
     workspace_id: &str,
     upload_id: &str,
-    number: usize,
+    _n: usize,
     bytes: &[u8],
 ) -> ApiResponse {
-    let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
-    let request = client
-        .request(
-            Method::PUT,
-            &format!("/w/{workspace_id}/uploads/{upload_id}/parts/{number}"),
-        )
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Digest", digest)
-        .body(bytes.to_vec());
-    Client::send(request).await
+    tus_patch(client, workspace_id, upload_id, 0, bytes).await
 }
 
 /// Makes a board with one card for the first client.
@@ -1659,6 +1653,7 @@ async fn seed_legacy_nfd_board(ts: &TestServer) -> (Container, String) {
             search_text: String::new(),
             search_text_extracted: true,
             search_text_truncated: false,
+            blob_id: None,
         })
         .await
         .expect("save legacy NFD record");

@@ -174,6 +174,7 @@ impl Store {
                             created_by: file.created_by,
                             restored_from: None,
                             is_current: true,
+                            blob_id: file.blob_id,
                         },
                         search_text: stored.search_text,
                         search_text_truncated: stored.search_text_truncated,
@@ -194,7 +195,7 @@ impl Store {
             let same_org = scope.same_organization(&[("fv", "f")]);
             let mut sql = scope.sql(
                 "SELECT fv.version, fv.path, fv.size, fv.created_at, fv.created_by, \
-                 fv.restored_from, fv.search_text, fv.search_text_truncated \
+                 fv.restored_from, fv.search_text, fv.search_text_truncated, fv.blob_id \
                  FROM file_versions AS fv \
                  JOIN files AS f ON f.id = fv.file_id",
             );
@@ -218,6 +219,7 @@ impl Store {
                         created_by: row.id(4)?,
                         restored_from: row.opt_int(5)?,
                         is_current: version == newest,
+                        blob_id: row.opt_id(8)?,
                     },
                     search_text: row.opt_text(6)?,
                     search_text_truncated: row.bool(7)?,

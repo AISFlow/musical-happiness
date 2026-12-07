@@ -7,7 +7,7 @@ use axum::http::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use axum::http::{HeaderName, HeaderValue};
 use axum::response::IntoResponse;
 use fvoci_model::{
-    CleanFilename, Container, ContainerKind, ContainerKinds, Session, UploadPurpose,
+    CleanFilename, Container, ContainerKind, ContainerKinds, Problem, UploadPurpose,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -26,12 +26,12 @@ use crate::connection::{Breaker, Connection};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
-/// An archive or external export to import: sent in parts with `createImportUpload`.
+/// An archive or external export to import: uploaded via TUS v1.0.0 (`purpose=import`).
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportRequest {
-    /// The upload of the archive, every part of it received. It is thrown away by the
-    /// import, whether the import succeeds or not.
+    /// The TUS upload identifier of the archive, once every byte has been uploaded. It is
+    /// removed by the import, whether the import succeeds or not.
     upload_id: String,
     /// Source format of the uploaded file: `fvoci` (native archive `.fvoci`/`.zip`,
     /// default when omitted), `trello` (Trello board `.json`), or `notion` (Notion
@@ -46,21 +46,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_export_container_markdown))
         .routes(routes!(handle_export_workspace))
         .routes(routes!(handle_import))
-}
-
-/// Enters the named workspace for a member who may import into it.
-///
-/// # Errors
-///
-/// Returns 404 when the user is not a member or is a guest of the workspace.
-pub(super) async fn require_import_access(
-    app: &App,
-    session: Session,
-    workspace_id: String,
-) -> Result<InWorkspace, AppError> {
-    InWorkspace::enter_as(app, session.into(), workspace_id)
-        .await?
-        .require_no_guest()
 }
 
 /// Export a board or a wiki
@@ -296,11 +281,10 @@ async fn handle_export_workspace(
 ///
 /// Makes the boards and wikis of an archive in the workspace, with the user as their
 /// admin. The members the archive names for a board become members of it with the roles
-/// they had, where they are in the workspace. The archive is sent before in parts: open an
-/// upload with `createImportUpload`, send its parts with `putUploadPart`, then name
-/// the upload here, in place of `completeUpload`. A part missing is 400 and the upload
-/// stays open for it; otherwise the upload ends with the import, whether it succeeds or
-/// not. Another user's upload, one that has ended, and one for another workspace are
+/// they had, where they are in the workspace. The archive is sent before via TUS v1.0.0:
+/// open an upload with `tusCreate` (`purpose=import`), send its bytes with `tusPatch`,
+/// then name the upload here. Missing bytes return 400 and the upload stays open for them;
+/// otherwise the upload ends with the import, whether it succeeds or not. Another user's upload, one that has ended, and one for another workspace are
 /// 404; an upload of a file is 400. A workspace the user is not in is 404 before the
 /// body is read. For users of the workspace who are not guests, at the import as when
 /// the upload was opened: a user who may not import any more is refused, and the upload
@@ -351,26 +335,44 @@ async fn handle_export_workspace(
     tag = tag::ARCHIVES,
     params(WorkspaceId),
     request_body = ImportRequest,
-    responses((
-        status = 200,
-        description = "Summary of the boards, wikis, blocks, and files created by the import.",
-        body = ImportSummary,
-    )),
+    responses(
+        (
+            status = 200,
+            description = "Summary of the boards, wikis, blocks, and files created by the import.",
+            body = ImportSummary,
+        ),
+        (
+            status = 507,
+            description = "Organization storage quota is full (`reason` is `storage_full`).",
+            body = Problem,
+            content_type = "application/problem+json",
+        ),
+    ),
 )]
 async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
     let ws = ws.require_no_guest()?;
     let user_id = ws.caller.user_id.clone();
     // Membership is checked before reading the body; the upload belongs to this workspace.
     let ImportRequest { upload_id, format } = decode_object(&body)?;
-    let (upload, _) = ws.app.workspace_upload(&upload_id, &user_id).await?;
-    if upload.purpose != UploadPurpose::Import {
-        return Err(AppError::bad_request(
-            "the upload is of a file; complete it with completeUpload",
-        )
-        .with_field("uploadId"));
+    // Verify ownership, workspace, liveness, and purpose BEFORE acquiring an import slot
+    // so another user's upload is always 404 even when the server is busy, and a 429
+    // refusal never closes the caller's uploaded archive.
+    let preview = ws.app.workspace_upload(&upload_id, &user_id).await?;
+    if preview.closed_at.is_some() {
+        return Err(AppError::not_found("upload"));
+    }
+    if preview.purpose != UploadPurpose::Import {
+        return Err(
+            AppError::bad_request("the upload is for a file, not an archive import")
+                .with_field("uploadId"),
+        );
     }
     // Refused, the upload stays: the import can be asked for again.
     let slot = ws.app.start_import(&user_id)?;
+    let (upload, archive_path) = ws
+        .app
+        .claim_import_upload(&upload_id, &user_id, &ws.workspace_id)
+        .await?;
     let app = ws.app.clone();
     // Run inside `spawn_tracked` so a client disconnect mid-import never drops an
     // in-flight S3 multipart upload or leaves staged objects uncleaned.
@@ -378,7 +380,8 @@ async fn handle_import(InContainer(ws): InContainer, body: Bytes) -> ApiResult {
         .app
         .spawn_tracked(async move {
             let _slot = slot;
-            app.import_upload_with_format(&upload, format).await
+            app.import_upload_with_format(&upload, &archive_path, format)
+                .await
         })
         .await
         .map_err(|error| AppError::internal(format_args!("import task failed: {error}")))?

@@ -95,8 +95,8 @@ reasons! {
     UploadsPending => "uploads_pending", "Open uploads hold too much";
     /// The open uploads in parts of the whole server hold back as many bytes as they may.
     ServerUploadsPending => "server_uploads_pending", "The server's open uploads hold too much";
-    /// The file is larger than one request takes; it is to be sent in parts.
-    UploadInParts => "upload_in_parts", "File to be uploaded in parts";
+    /// Concurrent large uploads reached the server or organization cap; retry after wait.
+    UploadsBusy => "uploads_busy", "Too many concurrent large uploads";
     /// A version of a file was written from a version that is the file's newest no more.
     FileVersionStale => "file_version_stale", "The file has a newer version";
     /// A lease of a file was asked for while another is held: somebody edits it.

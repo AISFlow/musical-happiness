@@ -33,6 +33,7 @@ impl std::fmt::Debug for Configuration {
             .field("geo", &self.geo)
             .field("map_tiles", &self.map_tiles)
             .field("webhooks", &self.webhooks)
+            .field("uploads", &self.uploads)
             .field("edu", &self.edu)
             .field("server_url", &self.server_url)
             .field("port", &self.port)

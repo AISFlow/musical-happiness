@@ -20,7 +20,7 @@ pub(super) enum EnvKind {
 /// the key, for example `FVOCI_SESSION_IDLE_DAYS` and `FVOCI_FILE_STORAGE_S3_BUCKET`. The
 /// S3 credentials have none: the S3 client reads them from the `AWS_*` variables when
 /// `access_key_id` is empty.
-pub(super) const ENV_KEYS: [(&str, EnvKind); 63] = [
+pub(super) const ENV_KEYS: [(&str, EnvKind); 67] = [
     ("server_url", EnvKind::Text),
     ("port", EnvKind::Number),
     ("database_kind", EnvKind::Text),
@@ -67,6 +67,10 @@ pub(super) const ENV_KEYS: [(&str, EnvKind); 63] = [
     ("upload_part_bytes", EnvKind::Number),
     ("tmp_path", EnvKind::Text),
     ("max_pending_upload_bytes", EnvKind::Number),
+    ("max_concurrent_large_uploads", EnvKind::Number),
+    ("max_concurrent_large_uploads_per_org", EnvKind::Number),
+    ("max_in_flight_s3_parts", EnvKind::Number),
+    ("upload_expiration_seconds", EnvKind::Number),
     ("max_import_bytes", EnvKind::Number),
     ("max_comment_versions", EnvKind::Number),
     ("max_file_versions", EnvKind::Number),

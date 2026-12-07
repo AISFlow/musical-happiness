@@ -86,19 +86,52 @@ async fn atomic_card_duplicate_rolls_back_when_file_copy_fails() {
         "copied body uses new fileId"
     );
 
-    // Inject storage Copy failure on the second file copy (attachment after body file).
+    // Verify blob ref_count incremented to 2 on the happy-path same-org duplicate.
+    let orig_rec = ts
+        .app
+        .store()
+        .get_file_record(&board.id, &orig_file_id)
+        .await
+        .expect("orig record");
+    let orig_blob_id = orig_rec.blob_id.expect("blob-backed upload");
+    assert_eq!(
+        ts.app
+            .store()
+            .blob_ref_count(&orig_blob_id)
+            .await
+            .expect("ref count"),
+        Some(2),
+        "happy-path duplicate increments blob ref_count"
+    );
+
+    // Attach a non-blob FileKey attachment so pre-copy exercises storage Copy alongside blob refs.
+    attach_legacy_file(&ts, &board.id, card_id).await;
+    assert_duplicate_copy_failure_rolls_back(&ts, &board.id, card_id, &orig_file_id, &orig_blob_id)
+        .await;
+    ts.teardown().await;
+}
+
+/// Injects a storage `Copy` failure on `duplicateCard` and asserts full rollback of cards,
+/// blob `ref_count`, storage reservations, and file references.
+async fn assert_duplicate_copy_failure_rolls_back(
+    ts: &TestServer,
+    board_id: &str,
+    card_id: &str,
+    orig_file_id: &str,
+    orig_blob_id: &str,
+) {
     let faults = ts.app.files().faults().expect("faults enabled");
-    faults.fail_after(FaultyOp::Copy, 1, 1);
+    faults.fail(FaultyOp::Copy, 1);
 
     let cards_before: Vec<Value> = ts
         .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
+        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
         .await
         .ok_json();
     let failed = ts
         .client
         .post(
-            &format!("{TEST_WS}/boards/{}/cards/{card_id}/duplicate", board.id),
+            &format!("{TEST_WS}/boards/{board_id}/cards/{card_id}/duplicate"),
             &json!({}),
         )
         .await;
@@ -110,7 +143,7 @@ async fn atomic_card_duplicate_rolls_back_when_file_copy_fails() {
 
     let cards_after: Vec<Value> = ts
         .client
-        .get(&format!("{TEST_WS}/boards/{}/cards", board.id))
+        .get(&format!("{TEST_WS}/boards/{board_id}/cards"))
         .await
         .ok_json();
     assert_eq!(
@@ -118,9 +151,61 @@ async fn atomic_card_duplicate_rolls_back_when_file_copy_fails() {
         cards_before.len(),
         "no partial duplicate card committed"
     );
+    assert_eq!(
+        ts.app
+            .store()
+            .blob_ref_count(orig_blob_id)
+            .await
+            .expect("ref count after rollback"),
+        Some(2),
+        "failed duplicate leaves blob ref_count unchanged"
+    );
+    assert_eq!(
+        ts.app
+            .store()
+            .org_storage_counters()
+            .await
+            .expect("counters")
+            .reserved_bytes,
+        0,
+        "failed duplicate releases storage reservation"
+    );
+    assert_zero_cloned_refs_to_original(ts, board_id, card_id, orig_file_id).await;
+}
 
-    assert_zero_cloned_refs_to_original(&ts, &board.id, card_id, &orig_file_id).await;
-    ts.teardown().await;
+/// Writes and attaches a legacy non-blob `FileKey` file onto `card_id` so storage-copy
+/// fault injection exercises `MarkedPlace::copy_from` rollback alongside blob refs.
+async fn attach_legacy_file(ts: &TestServer, board_id: &str, card_id: &str) {
+    let legacy_secret = fvoci_server::auth::secret::new_secret();
+    let legacy_name = format!("{legacy_secret}.txt");
+    let legacy_path = crate::files::key_of(ts, board_id, &legacy_secret).await;
+    ts.app
+        .files()
+        .write(&legacy_path, &mut &b"legacy bytes"[..])
+        .await
+        .expect("legacy object");
+    ts.app
+        .store()
+        .save_file_record(&fvoci_model::FileRecord {
+            id: fvoci_model::new_id(),
+            container_id: board_id.to_owned(),
+            stored_name: legacy_name.clone(),
+            name: "legacy.txt".to_owned(),
+            extension: ".txt".to_owned(),
+            path: legacy_path,
+            size: 12,
+            created_at: fvoci_server::auth::now_millis(),
+            ..fvoci_model::FileRecord::default()
+        })
+        .await
+        .expect("legacy record");
+    ts.client
+        .post(
+            &format!("{TEST_WS}/boards/{board_id}/cards/{card_id}/attachments"),
+            &json!({"fileId": legacy_name}),
+        )
+        .await
+        .check_created();
 }
 
 /// Attaches the file to the card, under the file's name; a request that names the

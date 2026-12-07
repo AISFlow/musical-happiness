@@ -83,9 +83,8 @@ const CLEAN_UP_SESSIONS_INTERVAL: Duration = Duration::from_hours(1);
 /// How often the trash is looked through for what has been in it for too long.
 const PURGE_TRASH_INTERVAL: Duration = Duration::from_hours(1);
 
-/// How often upload sessions that have ended are thrown away, with their parts. They
-/// are refused from the moment they end; this frees the disk.
-const CLEAN_UP_UPLOADS_INTERVAL: Duration = Duration::from_hours(1);
+/// How often expired TUS uploads, reservations, and orphaned S3 multiparts are swept.
+const CLEAN_UP_UPLOADS_INTERVAL: Duration = Duration::from_mins(5);
 
 /// A server that is set up and ready to accept connections.
 #[derive(Debug)]
@@ -722,17 +721,20 @@ fn start_trash_purge(app: &App) -> RecurringTask {
             let collected = collect_unreferenced_files(&app).await;
             // After both: what they doomed is removed in the same run.
             let removed = remove_doomed_objects(&app).await;
+            #[expect(clippy::disallowed_methods, reason = "hourly storage reconciliation")]
+            if let Err(error) = app.housekeeping().reconcile_org_storage().await {
+                tracing::error!(%error, "unable to reconcile org_storage counters");
+            }
             app.metrics()
                 .job_ran(Job::PurgeTrash, purged.and(collected).and(removed));
         }
     })
 }
 
-/// Throws away the upload sessions that have ended, with their parts.
 async fn clean_up_uploads(app: &App) {
     #[expect(clippy::disallowed_methods, reason = "scheduled upload cleanup")]
     let app = &app.housekeeping();
-    let outcome = match app.clean_up_uploads(auth::now_millis()).await {
+    let outcome = match app.sweep_uploads(auth::now_millis()).await {
         Ok(cleaned) => {
             if cleaned.removed > 0 {
                 tracing::info!(
@@ -750,8 +752,6 @@ async fn clean_up_uploads(app: &App) {
     app.metrics().job_ran(Job::CleanUpUploads, outcome);
 }
 
-/// Starts the task that throws away the upload sessions that have ended. The server
-/// does it once before it serves, so the first run is an interval later.
 fn start_upload_clean_up(app: &App) -> RecurringTask {
     let app = app.clone();
     RecurringTask::spawn("cleanUpUploads", CLEAN_UP_UPLOADS_INTERVAL, move || {

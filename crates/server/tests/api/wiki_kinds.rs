@@ -93,11 +93,9 @@ const REACHED: &[(&str, Reaches)] = &[
     ("getFileLease", Reaches::EVERY),
     ("holdFileLease", Reaches::EVERY),
     ("releaseFileLease", Reaches::EVERY),
-    ("createUpload", Reaches::EVERY),
-    ("getUpload", Reaches::EVERY),
-    ("putUploadPart", Reaches::EVERY),
-    ("completeUpload", Reaches::EVERY),
-    ("deleteUpload", Reaches::EVERY),
+    ("tusHead", Reaches::EVERY),
+    ("tusPatch", Reaches::EVERY),
+    ("tusTerminate", Reaches::EVERY),
     // Whoever writes a card or a page watches it, and may stop.
     ("deleteSubscription", Reaches::WITH_BLOCKS),
     // Who may comment answers a card, a page, a unit or a comment with an emoji; a
@@ -603,12 +601,9 @@ impl World {
         )
         .await;
         uploaded.check_done();
-        let opened = client
-            .post(
-                &format!("{at}/uploads"),
-                &json!({"name": "parts.bin", "size": 4}),
-            )
-            .await;
+        let opened =
+            crate::uploads::tus_create_file(client, ROOT_WORKSPACE_ID, container, "parts.bin", 4)
+                .await;
         opened.check_done();
         let token = if ContainerKinds::LINKED.holds(kind) {
             client
@@ -622,7 +617,7 @@ impl World {
         };
         (
             text(&uploaded.value(), "fileId"),
-            text(&opened.value(), "uploadId"),
+            opened.header("fvoci-upload-id"),
             token,
         )
     }
@@ -989,24 +984,34 @@ impl World {
             return self.ts.anonymous().get(&path).await;
         }
         let request = self.ts.client.request(method.clone(), &path);
-        Client::send(match operation {
-            "uploadFile" => {
-                let file = Part::bytes(b"more".to_vec()).file_name("more.txt");
-                request.multipart(Form::new().part("file", file))
-            }
-            "importPage" => {
-                let docx = fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]);
-                let file = Part::bytes(docx).file_name("kind.docx");
-                request.multipart(Form::new().part("file", file))
-            }
+        Client::send(self.with_payload(request, operation, things)).await
+    }
+
+    fn with_payload(
+        &self,
+        req: reqwest::RequestBuilder,
+        op: &str,
+        things: &Things,
+    ) -> reqwest::RequestBuilder {
+        let part =
+            |bytes: Vec<u8>, name| Form::new().part("file", Part::bytes(bytes).file_name(name));
+        match op {
+            "uploadFile" => req.multipart(part(b"more".to_vec(), "more.txt")),
+            "importPage" => req.multipart(part(
+                fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]),
+                "kind.docx",
+            )),
             "importSpreadsheetCards" => {
-                let file = Part::bytes(b"Title\nkind test\n".to_vec()).file_name("kind.csv");
-                request.multipart(Form::new().part("file", file))
+                req.multipart(part(b"Title\nkind test\n".to_vec(), "kind.csv"))
             }
-            "putUploadPart" => request.body(b"part".to_vec()),
-            _ => request.json(&self.body(operation, things)),
-        })
-        .await
+            "tusHead" | "tusTerminate" => req.header("Tus-Resumable", "1.0.0"),
+            "tusPatch" => req
+                .header("Tus-Resumable", "1.0.0")
+                .header("Upload-Offset", "0")
+                .header("Content-Type", "application/offset+octet-stream")
+                .body(b"part".to_vec()),
+            _ => req.json(&self.body(op, things)),
+        }
     }
 
     /// The body an operation is sent with: one it takes.
@@ -1044,7 +1049,6 @@ impl World {
             }
             "setContainerTeam" => json!({"role": "editor"}),
             "setPublicLink" => json!({"enabled": false}),
-            "createUpload" => json!({"name": "more.bin", "size": 4}),
             // The file itself is no version of it: refused as what it is, where the file is.
             "addFileVersion" => json!({"baseVersion": 1, "fileId": things.file}),
             "restoreFileVersion" => json!({"baseVersion": 1}),
@@ -1223,8 +1227,10 @@ async fn every_operation_reaches_the_kinds_of_its_row_and_answers_for_the_other_
             && matches_row(ContainerKind::Trip, &of_trip);
         // A user has only so many uploads open at once.
         for things in [&board, &wiki, &course, &trip] {
-            let upload = format!("{ROOT_WS}/uploads/{}", things.upload);
-            drop(world.ts.client.delete(&upload).await);
+            drop(
+                crate::uploads::tus_terminate(&world.ts.client, ROOT_WORKSPACE_ID, &things.upload)
+                    .await,
+            );
         }
         if !right {
             wrong.push(format!(
@@ -1324,18 +1330,13 @@ async fn make_in_own_space(world: &World, own: &str) -> [Things; 4] {
         )
         .await;
         uploaded.check_done();
-        let opened = client
-            .post(
-                &format!("{at}/uploads"),
-                &json!({"name": "parts.bin", "size": 4}),
-            )
-            .await;
+        let opened = crate::uploads::tus_create_file(client, own, &container, "parts.bin", 4).await;
         opened.check_done();
         made.push(Things {
             container,
             block,
             file: text(&uploaded.value(), "fileId"),
-            upload: text(&opened.value(), "uploadId"),
+            upload: opened.header("fvoci-upload-id"),
             ..Things::nothing_in(own)
         });
     }
@@ -1391,8 +1392,7 @@ async fn a_diary_is_there_to_the_operations_of_its_rows_and_to_no_other() {
         }
         // A user has only so many uploads open at once, and a space so many diaries.
         for things in [&board, &wiki, &diary, &course] {
-            let upload = format!("/w/{own}/uploads/{}", things.upload);
-            drop(client.delete(&upload).await);
+            drop(crate::uploads::tus_terminate(client, &own, &things.upload).await);
             let at = format!("/w/{own}/containers/{}", things.container);
             drop(client.delete(&at).await);
         }

@@ -14,8 +14,8 @@
 //! which [`PLAN_KEPT`] bounds.
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
@@ -23,7 +23,6 @@ use fvoci_model::{
     NotificationKind, OrgUsage, PeriodYm, SearchKind, Session, TierEntitlements, UsageMeters,
 };
 use fvoci_store::{NotificationPlace, SessionTaken, StoredNotification};
-use tokio::sync::OwnedMutexGuard;
 
 use super::App;
 use super::files::stored_extension;
@@ -86,109 +85,95 @@ impl PlanCache {
     }
 }
 
-/// Per-organization serialization turns for storage-cap check-then-record writes.
+/// RAII guard for an atomic organization storage reservation (`storage_reservations`).
 ///
-/// One server serves a database (`docs/configuration.md`): holding a turn from the final
-/// room check until the file record commits keeps concurrent uploads, restores, copies
-/// and imports within the organization's storage limit. An entry stays in the map only
-/// while a task holds or waits for that organization's turn.
-#[derive(Debug, Default)]
-pub(crate) struct StorageTurns(Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+/// Call [`StorageReservationGuard::release`] once the transaction that adds to
+/// `org_storage.used_bytes` commits or rolls back; dropping without releasing spawns a
+/// best-effort asynchronous release so quota is never leaked on cancellation.
+#[derive(Debug)]
+#[must_use = "release the storage reservation after commit or failure"]
+pub(crate) struct StorageReservationGuard {
+    app: App,
+    reservation_id: Option<String>,
+    max_storage_bytes: i64,
+}
 
-impl StorageTurns {
-    /// Waits for `org_id`'s storage write turn and returns an owned guard that removes
-    /// the map entry when no other waiter remains.
-    pub(crate) async fn take(&self, org_id: String) -> StorageTurn {
-        let mutex = {
-            let mut turns = self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            Arc::clone(turns.entry(org_id.clone()).or_default())
+impl StorageReservationGuard {
+    /// Grows this active reservation by `additional_bytes`, returning `507 storage_full`
+    /// if the organization lacks room.
+    pub(crate) async fn grow(&mut self, additional_bytes: u64) -> Result<(), AppError> {
+        let Some(res_id) = self.reservation_id.as_deref() else {
+            return Ok(());
         };
-        let guard = {
-            let mut pending = PendingStorageTurn {
-                turns: &self.0,
-                org_id: &org_id,
-                mutex: Some(Arc::clone(&mutex)),
-            };
-            let guard = mutex.lock_owned().await;
-            pending.mutex = None;
-            guard
-        };
-        StorageTurn {
-            held: Some(HeldStorageTurn {
-                turns: Arc::clone(&self.0),
-                org_id,
-                guard,
-            }),
+        let delta = i64::try_from(additional_bytes).unwrap_or(i64::MAX);
+        if delta <= 0 {
+            return Ok(());
+        }
+        self.app
+            .store()
+            .grow_storage_reservation(res_id, delta, self.max_storage_bytes)
+            .await?;
+        Ok(())
+    }
+
+    /// Returns the settlement witness to pass into a store commit transaction.
+    pub(crate) fn settlement_of(
+        guard: Option<&Self>,
+    ) -> Option<fvoci_store::SettleReservation<'_>> {
+        guard.and_then(|g| {
+            g.reservation_id
+                .as_deref()
+                .map(|id| fvoci_store::SettleReservation {
+                    id,
+                    cap: g.max_storage_bytes,
+                })
+        })
+    }
+
+    /// Disarms an optional guard after its reservation was settled inside a commit tx.
+    pub(crate) fn disarm_optional(guard: Option<Self>) {
+        if let Some(mut g) = guard {
+            g.reservation_id = None;
         }
     }
-}
 
-/// Owned guard for one organization's storage write turn.
-#[derive(Debug)]
-#[must_use = "hold the storage turn until the file record commits"]
-pub(crate) struct StorageTurn {
-    held: Option<HeldStorageTurn>,
-}
-
-impl StorageTurn {
-    /// A no-op turn for handles not scoped to an organization.
-    fn empty() -> Self {
-        Self { held: None }
+    /// Releases an optional guard asynchronously.
+    pub(crate) async fn release_optional(guard: Option<Self>) {
+        if let Some(g) = guard {
+            g.release().await;
+        }
     }
-}
 
-impl Drop for StorageTurn {
-    fn drop(&mut self) {
-        let Some(HeldStorageTurn {
-            turns,
-            org_id,
-            guard,
-        }) = self.held.take()
-        else {
+    /// Explicitly releases the reservation now.
+    ///
+    /// Borrows `reservation_id` across the `.await` and clears it only once the DB release
+    /// succeeds, so dropping this future mid-flight still triggers [`Drop`] cleanup.
+    pub(crate) async fn release(mut self) {
+        let Some(res_id) = self.reservation_id.as_deref() else {
             return;
         };
-        let mut map = turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // The map's and this guard's: nobody else holds or waits for the turn while the
-        // map is locked.
-        if Arc::strong_count(OwnedMutexGuard::mutex(&guard)) == 2 {
-            map.remove(&org_id);
+        let released = self.app.store().release_storage_reservation(res_id).await;
+        if let Err(error) = released {
+            tracing::warn!(%error, reservation_id = res_id, "failed to release storage reservation");
+        } else {
+            self.reservation_id = None;
         }
-        drop(guard);
     }
 }
 
-#[derive(Debug)]
-struct HeldStorageTurn {
-    turns: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    org_id: String,
-    guard: OwnedMutexGuard<()>,
-}
-
-/// Removes an organization's turn entry if a waiting task is cancelled before acquiring.
-struct PendingStorageTurn<'a> {
-    turns: &'a Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-    org_id: &'a str,
-    mutex: Option<Arc<tokio::sync::Mutex<()>>>,
-}
-
-impl Drop for PendingStorageTurn<'_> {
+impl Drop for StorageReservationGuard {
     fn drop(&mut self) {
-        let Some(mutex) = self.mutex.take() else {
+        let Some(res_id) = self.reservation_id.take() else {
             return;
         };
-        let mut turns = self
-            .turns
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if Arc::strong_count(&mutex) == 2 {
-            turns.remove(self.org_id);
+        let app = self.app.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Err(error) = app.store().release_storage_reservation(&res_id).await {
+                    tracing::warn!(%error, reservation_id = res_id, "failed to release storage reservation on drop");
+                }
+            });
         }
-        drop(mutex);
     }
 }
 
@@ -217,30 +202,10 @@ pub struct FileLimits {
 }
 
 impl FileLimits {
-    /// The refusal of a file of more than [`FileLimits::largest_file`] bytes: the
-    /// plan's, or `server` (413) when the server's limit is the tighter.
-    pub(crate) fn file_refused(self, server: impl FnOnce() -> AppError) -> AppError {
-        match self.file_set_by {
-            SetBy::Plan => AppError::plan_limit(Capability::MaxFileBytes),
-            SetBy::Server => server(),
-        }
-    }
-
-    /// The refusal of more than [`FileLimits::max_storage_bytes`] bytes stored: the
-    /// plan's, or 413 `storage_full` with the server's limit.
-    pub(crate) fn storage_refused(self) -> AppError {
-        let max_bytes = self.max_storage_bytes;
-        match self.storage_set_by {
-            SetBy::Plan => AppError::plan_limit(Capability::MaxStorageBytes),
-            SetBy::Server => AppError::too_large(
-                format_args!(
-                    "storing the file would exceed the organization's storage limit of \
-                     {max_bytes} bytes"
-                ),
-                u64::try_from(max_bytes).unwrap_or(u64::MAX),
-            )
-            .with_reason(Reason::StorageFull),
-        }
+    /// The refusal of a file exceeding the effective per-file ceiling
+    /// (`FileLimits::largest_file`): always `413 Payload Too Large` (`file_too_large`).
+    pub(crate) fn file_too_large(self) -> AppError {
+        AppError::payload_too_large(self.largest_file).with_reason(Reason::FileTooLarge)
     }
 }
 
@@ -350,31 +315,32 @@ impl App {
         })
     }
 
-    /// Verifies that storing `added_bytes` more in this handle's organization stays
-    /// within its storage limit ([`App::file_limits`]) without taking a turn.
-    pub(crate) async fn check_org_storage_room(&self, added_bytes: u64) -> Result<(), AppError> {
-        let limits = self.file_limits().await?;
-        let current = self.store().organization_storage_bytes().await?;
-        let added = i64::try_from(added_bytes).unwrap_or(i64::MAX);
-        if current.saturating_add(added) > limits.max_storage_bytes {
-            return Err(limits.storage_refused());
-        }
-        Ok(())
-    }
-
-    /// Takes this handle's organization storage turn and verifies `added_bytes` stays
-    /// within [`App::file_limits`]; callers keep the returned [`StorageTurn`] until the
-    /// file record commits.
-    pub(crate) async fn lock_org_storage_room(
+    /// Atomically reserves `added_bytes` against the handle's organization storage cap
+    /// (`org_storage`), returning `507 storage_full` when full. Callers must call
+    /// [`StorageReservationGuard::release`] once the file record transaction commits or fails.
+    pub(crate) async fn reserve_org_storage(
         &self,
         added_bytes: u64,
-    ) -> Result<StorageTurn, AppError> {
-        let turn = match self.store().tenant().org_id() {
-            Some(org_id) => self.inner.storage_turns.take(org_id).await,
-            None => StorageTurn::empty(),
+    ) -> Result<StorageReservationGuard, AppError> {
+        let limits = self.file_limits().await?;
+        let Some(_) = self.store().tenant().org_id() else {
+            return Ok(StorageReservationGuard {
+                app: self.clone(),
+                reservation_id: None,
+                max_storage_bytes: limits.max_storage_bytes,
+            });
         };
-        self.check_org_storage_room(added_bytes).await?;
-        Ok(turn)
+        let bytes_i64 = i64::try_from(added_bytes).unwrap_or(i64::MAX);
+        let expires_at = now_millis().saturating_add(self.config().uploads.expiration_millis());
+        let reservation = self
+            .store()
+            .reserve_storage(bytes_i64, limits.max_storage_bytes, expires_at)
+            .await?;
+        Ok(StorageReservationGuard {
+            app: self.clone(),
+            reservation_id: Some(reservation.id),
+            max_storage_bytes: limits.max_storage_bytes,
+        })
     }
 
     /// Full tier catalog from `entitlement_tiers`, each bounded by this server's file and
@@ -394,7 +360,6 @@ impl App {
             })
             .collect())
     }
-
     /// The plan of the handle's organization, read anew, and what it used of it: for
     /// its administrators. The monthly meters are of the month (UTC) of now.
     ///
