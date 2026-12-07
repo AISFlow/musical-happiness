@@ -92,21 +92,25 @@ export class ServerFsrs implements FsrsApi {
   ): Promise<FsrsCardView> {
     const json: Schemas['PatchFsrsCard'] = request;
     return this.#ask<Schemas['FsrsCardView']>(
-      '/learning/fsrs/cards/{cardId}',
-      { workspaceId, cardId },
+      '/learning/fsrs/cards/{fsrsCardId}',
+      { workspaceId, fsrsCardId: cardId },
       { method: 'PATCH', json },
     );
   }
 
   async deleteCard(workspaceId: string, cardId: string): Promise<void> {
-    await this.#ask('/learning/fsrs/cards/{cardId}', { workspaceId, cardId }, { method: 'DELETE' });
+    await this.#ask(
+      '/learning/fsrs/cards/{fsrsCardId}',
+      { workspaceId, fsrsCardId: cardId },
+      { method: 'DELETE' },
+    );
   }
 
   reviewCard(workspaceId: string, cardId: string, rating: FsrsRating): Promise<ReviewedFsrsCard> {
     const json: Schemas['ReviewFsrsCard'] = { rating };
     return this.#ask<Schemas['ReviewedFsrsCard']>(
-      '/learning/fsrs/cards/{cardId}/review',
-      { workspaceId, cardId },
+      '/learning/fsrs/cards/{fsrsCardId}/review',
+      { workspaceId, fsrsCardId: cardId },
       { method: 'POST', json },
     );
   }
@@ -117,8 +121,8 @@ export class ServerFsrs implements FsrsApi {
     signal?: AbortSignal,
   ): Promise<FsrsSourceJump> {
     return this.#ask<Schemas['FsrsSourceJump']>(
-      '/learning/fsrs/cards/{cardId}/source',
-      { workspaceId, cardId },
+      '/learning/fsrs/cards/{fsrsCardId}/source',
+      { workspaceId, fsrsCardId: cardId },
       signal ? { signal } : {},
     );
   }

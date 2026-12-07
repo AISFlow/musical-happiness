@@ -34,14 +34,17 @@
   let loadingItems = $state(false);
   let loadGen = 0;
 
+  const sourceKind = $derived(source?.kind);
+  const sourceContainerId = $derived(source?.containerId ?? '');
+
   const containers = $derived.by(() => {
-    if (!source) return [];
+    if (!sourceKind) return [];
     const wanted =
-      source.kind === 'wiki'
+      sourceKind === 'wiki'
         ? 'wiki'
-        : source.kind === 'card'
+        : sourceKind === 'card'
           ? 'board'
-          : source.kind === 'unit'
+          : sourceKind === 'unit'
             ? 'course'
             : undefined;
     return workspace.containers.filter(
@@ -86,8 +89,8 @@
   }
 
   $effect(() => {
-    const kind = source?.kind;
-    const containerId = source?.containerId ?? '';
+    const kind = sourceKind;
+    const containerId = sourceContainerId;
     if (!kind || locked) {
       items = [];
       return;

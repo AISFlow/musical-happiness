@@ -92,10 +92,17 @@ export class FsrsStore {
     await this.load(this.#lastQuery.workspaceId, this.#lastQuery.query);
   }
 
+  #supersedeInFlightLoad(): void {
+    this.#generation += 1;
+    this.#abort?.abort();
+    this.#abort = undefined;
+  }
+
   async create(
     workspaceId: string,
     request: CreateFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
+    this.#supersedeInFlightLoad();
     this.mutating = true;
     try {
       const api = await this.#api();
@@ -104,6 +111,7 @@ export class FsrsStore {
       this.totalCount += 1;
       if (created.dueAt <= Date.now()) this.dueCount += 1;
       this.cards = [created, ...this.cards];
+      if (this.status === 'loading') this.status = 'ready';
       return created;
     } catch (error) {
       if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
@@ -118,12 +126,14 @@ export class FsrsStore {
     cardId: string,
     request: PatchFsrsCardRequest,
   ): Promise<FsrsCardView | undefined> {
+    this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
       if (!api) return undefined;
       const updated = await api.patchCard(workspaceId, cardId, request);
       this.cards = this.cards.map((card) => (card.id === cardId ? updated : card));
+      if (this.status === 'loading') this.status = 'ready';
       return updated;
     } catch (error) {
       if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);
@@ -134,6 +144,7 @@ export class FsrsStore {
   }
 
   async remove(workspaceId: string, cardId: string): Promise<boolean> {
+    this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
@@ -145,6 +156,7 @@ export class FsrsStore {
       if (existing && existing.dueAt <= Date.now()) {
         this.dueCount = Math.max(0, this.dueCount - 1);
       }
+      if (this.status === 'loading') this.status = 'ready';
       return true;
     } catch (error) {
       this.#workspace.report('save', error);
@@ -159,6 +171,7 @@ export class FsrsStore {
     cardId: string,
     rating: FsrsRating,
   ): Promise<ReviewedFsrsCard | undefined> {
+    this.#supersedeInFlightLoad();
     this.#setBusy(cardId, true);
     try {
       const api = await this.#api();
@@ -174,6 +187,7 @@ export class FsrsStore {
       } else {
         this.cards = this.cards.map((card) => (card.id === cardId ? reviewed.card : card));
       }
+      if (this.status === 'loading') this.status = 'ready';
       return reviewed;
     } catch (error) {
       if (!this.#notePlanLimit(error)) this.#workspace.report('save', error);

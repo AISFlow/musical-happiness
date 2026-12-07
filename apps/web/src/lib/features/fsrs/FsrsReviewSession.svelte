@@ -99,6 +99,9 @@
     if (document.querySelector('[role="dialog"]')) return;
 
     if (event.code === 'Space' || event.key === ' ') {
+      if (event.target instanceof Element && event.target.closest('button, a, [role="button"]')) {
+        return;
+      }
       if (!revealed) {
         event.preventDefault();
         reveal();

@@ -4223,7 +4223,7 @@
   "fsrs_create_front_qa_placeholder": "$\\sin x$의 도함수는 무엇인가요?",
   "fsrs_create_back": "뒷면 / 보충 설명",
   "fsrs_create_back_placeholder": "정답 또는 추가 메모 ($...$ 및 $$...$$ 수식 지원)",
-  "fsrs_create_wrap_cloze": "선택 영역을 {syntax}로 감싸기",
+  "fsrs_create_wrap_cloze": "선택 영역 감싸기: {syntax}",
   "fsrs_create_preview": "미리보기",
   "fsrs_create_tags": "태그 (쉼표 또는 공백 구분)",
   "fsrs_create_tags_placeholder": "미적분, 중간고사",
