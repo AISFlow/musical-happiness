@@ -183,7 +183,7 @@ async fn handle_create_fsrs_card(InLinked(ws): InLinked, body: Bytes) -> ApiResu
 /// flashcards. Requires `can_use_fsrs` when entitlements are enabled.
 #[utoipa::path(
     patch,
-    path = "/w/{workspaceId}/learning/fsrs/cards/{cardId}",
+    path = "/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}",
     operation_id = "patchFsrsCard",
     tag = tag::COURSES,
     params(MemberWorkspaceId, FsrsCardId),
@@ -210,7 +210,7 @@ async fn handle_patch_fsrs_card(
 /// Always allowed even after a plan downgrade.
 #[utoipa::path(
     delete,
-    path = "/w/{workspaceId}/learning/fsrs/cards/{cardId}",
+    path = "/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}",
     operation_id = "deleteFsrsCard",
     tag = tag::COURSES,
     params(MemberWorkspaceId, FsrsCardId),
@@ -234,7 +234,7 @@ async fn handle_delete_fsrs_card(
 /// `can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).
 #[utoipa::path(
     post,
-    path = "/w/{workspaceId}/learning/fsrs/cards/{cardId}/review",
+    path = "/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/review",
     operation_id = "reviewFsrsCard",
     tag = tag::COURSES,
     params(MemberWorkspaceId, FsrsCardId),
@@ -269,7 +269,7 @@ async fn handle_review_fsrs_card(
 /// without leaking hidden titles, quotes, or distinguishing deletion from revocation.
 #[utoipa::path(
     get,
-    path = "/w/{workspaceId}/learning/fsrs/cards/{cardId}/source",
+    path = "/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/source",
     operation_id = "resolveFsrsCardSource",
     tag = tag::COURSES,
     params(MemberWorkspaceId, FsrsCardId),

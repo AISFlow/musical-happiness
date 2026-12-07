@@ -1,50 +1,125 @@
 use super::*;
 
 #[test]
-fn round_trips_qa_and_cloze_cards_with_and_without_bom() {
+fn round_trips_latex_windows_paths_formulas_tabs_and_newlines_losslessly() {
     let tags_a = vec!["math".to_owned(), "calculus".to_owned()];
-    let tags_b = vec!["biology".to_owned()];
-    let exported = format_anki_tsv(
-        &[
-            ExportableFsrsCard {
-                card_kind: FsrsCardKind::Qa,
-                front: "Derivative of $\\sin x$?",
-                back: "$\\cos x$\nSecond line",
-                cloze_index: 1,
-                tags: &tags_a,
-            },
-            ExportableFsrsCard {
-                card_kind: FsrsCardKind::Cloze,
-                front: "Mitochondria produce {{c1::ATP}} via {{c2::oxidative phosphorylation}}.",
-                back: "Chapter 4",
-                cloze_index: 2,
-                tags: &tags_b,
-            },
-        ],
-        TsvBom::WithBom,
-    );
-    assert!(exported.starts_with(UTF8_BOM));
+    let tags_b = vec!["@mention-tag".to_owned(), "path\\tag".to_owned()];
+    let cases = [
+        ExportableFsrsCard {
+            card_kind: FsrsCardKind::Qa,
+            front: "Gradient condition: $\\nabla f = 0$",
+            back: "$a \\neq b$ and $\\nu$\nSecond line\twith tab",
+            cloze_index: 1,
+            tags: &tags_a,
+        },
+        ExportableFsrsCard {
+            card_kind: FsrsCardKind::Qa,
+            front: "C:\\new\\notes\\file.txt",
+            back: "=SUM(A1)",
+            cloze_index: 1,
+            tags: &[],
+        },
+        ExportableFsrsCard {
+            card_kind: FsrsCardKind::Qa,
+            front: "@mention",
+            back: "col1\tcol2\nrow2\tcol3",
+            cloze_index: 1,
+            tags: &tags_b,
+        },
+        ExportableFsrsCard {
+            card_kind: FsrsCardKind::Cloze,
+            front: "Mitochondria produce {{c1::ATP}} via {{c2::oxidative phosphorylation}}.",
+            back: "Chapter 4\nLine 2",
+            cloze_index: 2,
+            tags: &tags_a,
+        },
+    ];
 
-    let parsed = parse_anki_tsv(&exported, None).expect("round-trip parses");
-    assert_eq!(parsed.skipped_count, 0);
-    assert_eq!(parsed.cards.len(), 2);
-    assert_eq!(parsed.cards[0].card_kind, FsrsCardKind::Qa);
-    assert_eq!(parsed.cards[0].front, "Derivative of $\\sin x$?");
-    assert_eq!(parsed.cards[0].back, "$\\cos x$\nSecond line");
-    assert_eq!(parsed.cards[0].tags, tags_a);
-    assert_eq!(parsed.cards[1].card_kind, FsrsCardKind::Cloze);
-    assert_eq!(parsed.cards[1].cloze_index, 2);
-    assert_eq!(parsed.cards[1].back, "Chapter 4");
-    assert_eq!(parsed.cards[1].tags, tags_b);
+    for bom in [TsvBom::WithBom, TsvBom::WithoutBom] {
+        let exported = format_anki_tsv(&cases, bom);
+        assert_eq!(exported.starts_with(UTF8_BOM), bom == TsvBom::WithBom);
+        assert!(exported.contains("#html:false\n"), "{exported}");
+        assert!(exported.contains("#fvoci-escape:v1\n"), "{exported}");
+        assert!(exported.contains("\t'=SUM(A1)\t"), "{exported}");
+        assert!(exported.contains("\t'@mention\t"), "{exported}");
+
+        let parsed = parse_anki_tsv(&exported, None).expect("round-trip parses");
+        assert_eq!(parsed.skipped_count, 0, "{parsed:?}");
+        assert!(parsed.warnings.is_empty(), "{parsed:?}");
+        assert_eq!(parsed.cards.len(), cases.len());
+        for (got, want) in parsed.cards.iter().zip(cases.iter()) {
+            assert_eq!(got.card_kind, want.card_kind);
+            assert_eq!(got.front, want.front);
+            assert_eq!(got.back, want.back);
+            assert_eq!(got.cloze_index, want.cloze_index);
+            assert_eq!(got.tags, want.tags);
+        }
+    }
 }
 
 #[test]
-fn sanitizes_html_scripts_and_preserves_math_inequalities() {
-    let tsv = "<b>What</b> is <script>alert(1)</script> $x < 5$?<img src=x onerror=alert(2)>\tLine 1<br/>Line 2 &amp; &lt;ok&gt;\n";
-    let parsed = parse_anki_tsv(tsv, None).expect("parses");
+fn preserves_latex_and_backslashes_in_anki_html_and_external_plain_text() {
+    let html_tsv = concat!(
+        "#separator:tab\n",
+        "#html:true\n",
+        "<b>Gauss's law</b> <script>alert(1)</script> \\(\\nabla \\cdot E = \\rho\\) $x < 5$<img src=x onerror=alert(2)>\t",
+        "$a \\neq b$ and $\\nu$<br/>Line 2 &amp; &lt;ok&gt;\n",
+    );
+    let parsed_html = parse_anki_tsv(html_tsv, None).expect("html parses");
+    assert_eq!(parsed_html.cards.len(), 1);
+    assert_eq!(
+        parsed_html.cards[0].front,
+        "Gauss's law  \\(\\nabla \\cdot E = \\rho\\) $x < 5$"
+    );
+    assert_eq!(
+        parsed_html.cards[0].back,
+        "$a \\neq b$ and $\\nu$\nLine 2 & <ok>"
+    );
+
+    let external_plain = concat!(
+        "#separator:tab\n",
+        "#html:false\n",
+        "C:\\new\\notes\t$\\nabla f = 0$ and $a \\neq b$ and $\\nu$\n",
+    );
+    let parsed_plain = parse_anki_tsv(external_plain, None).expect("external plain parses");
+    assert_eq!(parsed_plain.cards.len(), 1);
+    assert_eq!(parsed_plain.cards[0].front, "C:\\new\\notes");
+    assert_eq!(
+        parsed_plain.cards[0].back,
+        "$\\nabla f = 0$ and $a \\neq b$ and $\\nu$"
+    );
+}
+
+#[test]
+fn rejects_tsv_cloze_rows_with_missing_or_invalid_cloze_index() {
+    let with_headers = concat!(
+        "#separator:tab\n",
+        "#html:false\n",
+        "#notetype column:1\n",
+        "#tags column:5\n",
+        "Cloze\tCells make {{c1::ATP}}.\tExtra\t3\tbio\n",
+        "Cloze\tCells make {{c1::ATP}}.\tExtra\t1\tbio\n",
+    );
+    let parsed = parse_anki_tsv(with_headers, None).expect("parses");
+    assert_eq!(parsed.skipped_count, 1);
+    assert_eq!(parsed.warnings.len(), 1);
+    assert!(
+        parsed.warnings[0].contains("clozeIndex 3"),
+        "{:?}",
+        parsed.warnings
+    );
     assert_eq!(parsed.cards.len(), 1);
-    assert_eq!(parsed.cards[0].front, "What is  $x < 5$?");
-    assert_eq!(parsed.cards[0].back, "Line 1\nLine 2 & <ok>");
+    assert_eq!(parsed.cards[0].cloze_index, 1);
+
+    let headerless = "Cells make {{c1::ATP}}.\tExtra\t3\tbio\n";
+    let parsed_headerless = parse_anki_tsv(headerless, None).expect("parses");
+    assert_eq!(parsed_headerless.skipped_count, 1);
+    assert_eq!(parsed_headerless.cards, []);
+    assert!(
+        parsed_headerless.warnings[0].contains("clozeIndex 3"),
+        "{:?}",
+        parsed_headerless.warnings
+    );
 }
 
 #[test]

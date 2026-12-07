@@ -6,9 +6,9 @@
 //! - Bounded Anki `.tsv` export/import round-trip, XSS/formula sanitization, `Content-Disposition`
 //! - Strict per-user isolation
 
-use fvoci_model::fsrs::{
-    AnkiImportResult, FsrsCardList, FsrsCardView, FsrsSourceJump, ReviewedFsrsCard, UTF8_BOM,
-};
+mod tsv_and_cloze;
+
+use fvoci_model::fsrs::{FsrsCardList, FsrsCardView, FsrsSourceJump, ReviewedFsrsCard};
 use fvoci_model::new_id;
 use reqwest::multipart::{Form, Part};
 use reqwest::{Method, StatusCode};
@@ -396,67 +396,6 @@ async fn fsrs_source_anchors_reject_diaries() {
         )
         .await
         .check_not_found();
-
-    th.teardown().await;
-}
-
-#[tokio::test]
-async fn fsrs_anki_tsv_round_trip_xss_and_content_disposition() {
-    let th = Setup::native().start().await.init_basic().await;
-
-    let raw_tsv = concat!(
-        "#separator:tab\n",
-        "#html:true\n",
-        "<b>Formula</b> <script>alert(1)</script> $x < 5$\tLine 1<br>Line 2\tmath calculus\n",
-        "Cloze {{c1::ATP}} <img src=x onerror=alert(2)>\tEnergy currency\tbio\n",
-        "=HYPERLINK(\"http://evil\",\"click\")\t+CMD|' /C calc'!A0\tsec\n",
-    );
-    let imported: AnkiImportResult = th
-        .client
-        .post(
-            &format!("{TEST_WS}/learning/fsrs/import/tsv"),
-            &json!({"content": raw_tsv}),
-        )
-        .await
-        .created_json();
-    assert_eq!(imported.imported_count, 3);
-    assert_eq!(imported.skipped_count, 0);
-    assert_eq!(imported.cards[0].card.front, "Formula  $x < 5$");
-    assert_eq!(imported.cards[0].card.back, "Line 1\nLine 2");
-    assert_eq!(imported.cards[1].card.front, "Cloze {{c1::ATP}}");
-
-    let exported = th
-        .client
-        .get(&format!("{TEST_WS}/learning/fsrs/export/tsv?bom=true"))
-        .await;
-    exported.check_status(StatusCode::OK);
-    let disposition = exported.header("content-disposition");
-    assert!(
-        disposition.contains("attachment; filename="),
-        "{disposition}"
-    );
-    assert!(disposition.contains("filename*=UTF-8''"), "{disposition}");
-    let body = exported.text();
-    assert!(body.starts_with(UTF8_BOM), "BOM prefix present");
-    assert!(body.contains("'=HYPERLINK("), "formula neutralized: {body}");
-    assert!(body.contains("'+CMD|"), "formula neutralized: {body}");
-
-    // Export without BOM and re-import round-trip.
-    let no_bom = th
-        .client
-        .get(&format!("{TEST_WS}/learning/fsrs/export/tsv?bom=false"))
-        .await;
-    no_bom.check_status(StatusCode::OK);
-    assert!(!no_bom.text().starts_with(UTF8_BOM));
-    let reimported: AnkiImportResult = th
-        .client
-        .post(
-            &format!("{TEST_WS}/learning/fsrs/import/tsv"),
-            &json!({"content": no_bom.text()}),
-        )
-        .await
-        .created_json();
-    assert_eq!(reimported.imported_count, 3);
 
     th.teardown().await;
 }

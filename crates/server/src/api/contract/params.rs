@@ -215,7 +215,7 @@ parameter!(OperatorUninspectedOnly: Query "uninspectedOnly", bool, False, "`true
 parameter!(TripStaticMapDay: Query "day", String, False, "Optional calendar date (`YYYY-MM-DD`) to restrict rendered markers and polylines to a single day.");
 parameter!(TripStaticMapWidth: Query "width", u16, False, "Image width in pixels (64-640, default 640).");
 parameter!(TripStaticMapHeight: Query "height", u16, False, "Image height in pixels (64-640, default 360).");
-parameter!(FsrsCardId: Path "cardId", String, True, "The identifier of a personal FSRS flashcard owned by the caller in the workspace.");
+parameter!(FsrsCardId: Path "fsrsCardId", String, True, "The identifier of a personal FSRS flashcard owned by the caller in the workspace.");
 parameter!(FsrsDueOnly: Query "dueOnly", bool, False, "`true` returns only FSRS flashcards currently due (`dueAt <= now`); `false` or omitted returns all matching cards.");
 parameter!(FsrsDeckContainerId: Query "deckContainerId", String, False, "Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck.");
 parameter!(FsrsSourceKindParam: Query "sourceKind", String, False, "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`.");

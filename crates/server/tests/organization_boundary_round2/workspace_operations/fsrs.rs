@@ -20,7 +20,7 @@ pub(super) async fn exercise(case: &mut Case) {
         .await
         .value();
     let card_id = case.remember(&created, "id");
-    let at_card = &[("cardId", card_id.as_str())];
+    let at_card = &[("fsrsCardId", card_id.as_str())];
 
     case.present("listFsrsCards", &[], &card_id).await;
     case.run("resolveFsrsCardSource", at_card, json!({})).await;

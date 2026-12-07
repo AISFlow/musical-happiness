@@ -7,11 +7,12 @@
 
 use fvoci_model::fsrs::{
     DEFAULT_DESIRED_RETENTION, FSRS_MAX_CARDS_PER_USER_WORKSPACE, FsrsCard, FsrsCardChange,
-    FsrsRating, FsrsReviewLog, FsrsSnapshot, FsrsState, NewFsrsCard, schedule_review,
+    FsrsRating, FsrsReviewLog, FsrsSnapshot, FsrsState, NewFsrsCard, check_cloze_front_and_index,
+    schedule_review,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
-use super::fetch_owned_card;
+use super::{decode_u64, fetch_owned_card};
 use crate::Store;
 use crate::db::{Id, LockRank, OptId, OptTime, Param, RowLock, Scope, Time};
 use crate::entitlements::require_fsrs;
@@ -110,6 +111,8 @@ impl Store {
             let next_back = change.back.as_deref().unwrap_or(&current.back);
             let next_cloze = change.cloze_index.unwrap_or(current.cloze_index);
             let next_tags = change.tags.as_ref().unwrap_or(&current.tags);
+            check_cloze_front_and_index(current.card_kind, next_front, next_cloze)
+                .map_err(StoreError::Refused)?;
 
             let mut sql = scope.sql("UPDATE fsrs_cards SET front = ");
             sql.changing_no_access()
@@ -289,8 +292,18 @@ async fn check_card_cap(
     sql.bind(Id(workspace_id))
         .push_bind(" AND user_id = ", Id(user_id))
         .push_bind(" AND org_id = ", org);
-    let existing = u64::try_from(scope.first::<i64>(sql).await?.unwrap_or(0).max(0)).unwrap_or(0);
-    let adding_u64 = u64::try_from(adding).unwrap_or(u64::MAX);
+    let raw_count = scope
+        .first::<i64>(sql)
+        .await?
+        .ok_or_else(|| StoreError::Corrupt {
+            column: "fsrs_cards.count",
+            reason: "count query returned no row".to_owned(),
+        })?;
+    let existing = decode_u64(raw_count, "fsrs_cards.count")?;
+    let adding_u64 = u64::try_from(adding).map_err(|_| StoreError::Corrupt {
+        column: "fsrs_cards.adding",
+        reason: "batch size out of u64 range".to_owned(),
+    })?;
     if existing.saturating_add(adding_u64) > FSRS_MAX_CARDS_PER_USER_WORKSPACE {
         let mut refused = Refusals::new();
         refused.refuse(

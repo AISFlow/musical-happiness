@@ -27,6 +27,7 @@ pub use self::engine::{
 pub use self::requests::{
     AnkiImportResult, CreateFsrsCard, FsrsCardChange, FsrsCardFilter, FsrsCardList, FsrsSourceJump,
     ImportAnkiTsvRequest, NewFsrsCard, PatchFsrsCard, ReviewFsrsCard, ReviewedFsrsCard,
+    check_cloze_front_and_index,
 };
 use crate::is_id;
 use crate::refusal::{RefusalReason, Refusals};

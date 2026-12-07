@@ -175,11 +175,6 @@ impl Named {
         } else {
             &self.card
         };
-        let card_id = if template.contains("/learning/fsrs/") {
-            &self.fsrs_card
-        } else {
-            &self.card
-        };
         template
             .trim_start_matches("/api/v1")
             .replace("{workspaceId}", &self.workspace)
@@ -189,7 +184,8 @@ impl Named {
             .replace("{viewId}", &self.view)
             .replace("{formId}", &self.form)
             .replace("{automationId}", &self.automation)
-            .replace("{cardId}", card_id)
+            .replace("{cardId}", &self.card)
+            .replace("{fsrsCardId}", &self.fsrs_card)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
