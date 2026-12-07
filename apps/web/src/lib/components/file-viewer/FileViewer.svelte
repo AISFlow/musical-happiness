@@ -33,7 +33,8 @@
   the header says who edits the file; "Edit" stays where it is meanwhile,
   unavailable and described by that line, so that a focus on it stays.
 
-  It is mounted for one file and closed by unmounting it.
+  It is mounted for one file and closed by unmounting it, which takes the
+  frame out of the page and stops whatever the frame was doing.
 -->
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
@@ -99,12 +100,8 @@
     new ViewerSession(viewed, {
       theme: () => display.resolved.theme,
       lang: getLocale,
-      onKey: (key) => {
-        command(key);
-      },
-      onDownload: () => {
-        download();
-      },
+      onKey: command,
+      onDownload: download,
     });
 
   /** The list of versions, read as the viewer opens: the file is read by what it says. */
@@ -115,9 +112,17 @@
   let session = $state.raw(untrack(() => sessionOf(opening())));
   let listed = $state(false);
   let panel = $state<HTMLElement>();
-  /** Who edits the file, asked of a Hangul document whose versions the reader sees, where it opens. */
-  const watch = untrack(() =>
-    versions && isHangulName(file.name) && !hangulRefused() ? new LeaseWatch(versions) : undefined,
+  const status = $derived(session.status);
+  /** True once bytes are sniffed as Hangul (catches HWP/HWPX renamed as `.docx` or `.bin`). */
+  const sniffedHangul = $derived(
+    (status.name === 'opening' || status.name === 'shown') &&
+      (status.format === 'hwp' || status.format === 'hwpx'),
+  );
+  /** Who edits the file and whether the plan allows Hangul editing, asked by name or sniffed bytes. */
+  const watch = $derived(
+    versions && !hangulRefused() && (isHangulName(file.name) || sniffedHangul)
+      ? new LeaseWatch(versions)
+      : undefined,
   );
   $effect(() => watch?.watch(untrack(() => released)));
   /** "Edit" is under way: its lease is asked for. */
@@ -167,9 +172,15 @@
 
   const address = frameAddress(document);
   const compact = $derived(page.stage === 'compact');
-  const status = $derived(session.status);
   const framed = $derived(status.name === 'opening' || status.name === 'shown');
-  const hwpPlanLimited = $derived(watch?.canEditHwpStudio === false || editNote === 'plan');
+  const hwpPlanLimited = $derived(
+    (isHangulName(file.name) || sniffedHangul) &&
+      (watch?.canEditHwpStudio === false || editNote === 'plan'),
+  );
+  /**
+   * What "Edit" opens the editor on: the Hangul document on screen, for who may write its
+   * versions, once shown with a known version (a new version is written from it; not an earlier one).
+   */
   const editable = $derived.by(() => {
     if (!onEdit || !versions?.canWrite || hwpPlanLimited || status.name !== 'shown' || older)
       return undefined;
@@ -212,12 +223,7 @@
     },
   );
   // Narrow, the list is over the document: back shows the document again.
-  closeOnBack(
-    () => compact && listed,
-    () => {
-      closeVersions();
-    },
-  );
+  closeOnBack(() => compact && listed, closeVersions);
 
   $effect(() => {
     const theme = display.resolved.theme;
@@ -309,29 +315,14 @@
   }
 
   function command(key: string): boolean {
-    switch (key) {
-      case 'ArrowLeft':
-        session.turn(-1);
-        return true;
-      case 'ArrowRight':
-        session.turn(1);
-        return true;
-      case '+':
-      case '=':
-        session.zoomBy(1);
-        return true;
-      case '-':
-        session.zoomBy(-1);
-        return true;
-      case '0':
-        session.zoomBy(0);
-        return true;
-      case 'Escape':
-        onClose();
-        return true;
-      default:
-        return false;
-    }
+    if (key === 'ArrowLeft') session.turn(-1);
+    else if (key === 'ArrowRight') session.turn(1);
+    else if (key === '+' || key === '=') session.zoomBy(1);
+    else if (key === '-') session.zoomBy(-1);
+    else if (key === '0') session.zoomBy(0);
+    else if (key === 'Escape') onClose();
+    else return false;
+    return true;
   }
 
   function onkeydown(event: KeyboardEvent): void {
@@ -423,7 +414,7 @@
     {#if status.name === 'shown' && order}
       <SlideCount {session} {order} />
     {/if}
-    {#if watch}
+    {#if watch ?? editNote}
       <EditingNote
         id="{uid}-editing"
         {watch}

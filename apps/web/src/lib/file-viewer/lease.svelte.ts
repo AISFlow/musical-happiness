@@ -45,6 +45,13 @@ export interface HeldFileLease {
   seconds: number;
 }
 
+/**
+ * Why a write or lease request did not go through: the file got a newer version meanwhile
+ * (`stale`), the version to go back to is kept no more (`gone`), the file picked cannot be
+ * a version of this one (`unusable`), the organization's plan forbids it (`plan`), or it failed.
+ */
+export type WriteRefusal = 'stale' | 'gone' | 'unusable' | 'plan' | 'failed';
+
 /** What a file's lease is reached through: the file's versions (versions.svelte.ts). */
 export interface LeaseSource {
   /** Who the reader is, where known. */
@@ -56,8 +63,8 @@ export interface LeaseSource {
   releaseLease(leaseId: string, keepalive: boolean): Promise<void>;
   /** Reads the names of those it names. */
   learnUsers(userIds: string[]): Promise<void>;
-  /** Classifies a write/lease refusal (e.g. `'plan'` on `403 plan_limit`), when known. */
-  refusalOf?(error: unknown): string;
+  /** Classifies a write/lease refusal (e.g. `'plan'` on `403 plan_limit`). */
+  refusalOf(error: unknown): WriteRefusal;
 }
 
 export interface LeaseTimes {
@@ -147,7 +154,7 @@ export class EditLease {
     try {
       held = await this.#source.holdLease('');
     } catch (error) {
-      return this.#source.refusalOf?.(error) === 'plan' ? 'plan' : 'failed';
+      return this.#source.refusalOf(error) === 'plan' ? 'plan' : 'failed';
     }
     if (held === 'editing') return 'editing';
     this.#have(held);

@@ -139,9 +139,15 @@ export const LAZY_SPLIT_MODULES = [
 ] as const;
 
 /**
- * Features fetched only when they are opened, kept out by folder: no module of one
- * is in the static closure of boot, a pre-auth entry, or `WorkspaceShellHost`; pages
- * that open one hold only the modules listed in `opens`, never the feature itself.
+ * Features fetched only when they are opened (a body's `/`, a board's insights), kept out
+ * by folder: no module of one is in the static closure of the boot or a pre-auth entry
+ * (`PREAUTH_ENTRIES`) or of `WorkspaceShellHost`; the pages that open one (`BoardPage`,
+ * `WikiPage`, `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
+ * and its opener), never the feature itself. The board's insights and its automations have
+ * no opener of their own: `BoardPage` imports their dialog on demand, as the organization's
+ * screen (`OrgHost`) does its webhooks. A module of a feature kept outside its folder
+ * (`elsewhere`) is kept out the same way, and a pre-auth entry names it to preload for
+ * nothing it imports on demand either.
  */
 export const LAZY_FEATURES: readonly {
   directory: string;

@@ -206,13 +206,50 @@ const isDimension = (value: unknown): value is number =>
 function tokensOf(data: unknown): EditorTokens | undefined {
   const fields = exactly(data, EDITOR_TOKEN_KEYS);
   if (!fields) return undefined;
-  const tokens = {} as EditorTokens;
-  for (const key of EDITOR_TOKEN_KEYS) {
-    const value = fields[key];
-    if (!isTokenValue(value)) return undefined;
-    tokens[key] = value;
+  const {
+    background,
+    foreground,
+    card,
+    muted,
+    mutedForeground,
+    border,
+    inputBorder,
+    accent,
+    primary,
+    primaryForeground,
+    ring,
+    destructive,
+  } = fields;
+  if (
+    !isTokenValue(background) ||
+    !isTokenValue(foreground) ||
+    !isTokenValue(card) ||
+    !isTokenValue(muted) ||
+    !isTokenValue(mutedForeground) ||
+    !isTokenValue(border) ||
+    !isTokenValue(inputBorder) ||
+    !isTokenValue(accent) ||
+    !isTokenValue(primary) ||
+    !isTokenValue(primaryForeground) ||
+    !isTokenValue(ring) ||
+    !isTokenValue(destructive)
+  ) {
+    return undefined;
   }
-  return tokens;
+  return {
+    background,
+    foreground,
+    card,
+    muted,
+    mutedForeground,
+    border,
+    inputBorder,
+    accent,
+    primary,
+    primaryForeground,
+    ring,
+    destructive,
+  };
 }
 
 function lossOf(data: unknown): Loss | undefined {

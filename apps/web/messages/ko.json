@@ -3183,6 +3183,7 @@
   "documentStudio_no_drafts": "일기나 내 공간의 파일이라 이 기기에 임시 본문을 남기지 않습니다.",
   "documentStudio_read_only": "이 파일을 읽을 수는 있지만 새 버전을 저장할 수는 없습니다.",
   "documentStudio_hwp_read_only": "이 조직의 요금제에는 한글 편집이 포함되어 있지 않습니다. 읽기 전용 미리보기 모드로 열었습니다.",
+  "documentStudio_hwp_plan_check_failed": "조직 요금제의 한글 편집 허용 여부를 확인하지 못했습니다. 이 문서를 읽기 전용 모드로 열었습니다.",
   "documentStudio_loading": "문서를 여는 중…",
   "documentStudio_failed_missing": "이 파일이 없거나 열 수 없습니다.",
   "documentStudio_failed_unreadable": "파일을 읽지 못했습니다.",

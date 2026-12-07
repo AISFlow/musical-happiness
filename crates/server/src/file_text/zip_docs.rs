@@ -7,8 +7,10 @@ use zip::ZipArchive;
 use super::normalize::TextCollector;
 use super::xml::{TagKind, TextMode, XmlHandler, local_name, parse_xml};
 
-/// Maximum ZIP directory entries accepted before refusing an archive.
+/// Maximum ZIP directory entries accepted before refusing an archive during text extraction.
 pub(crate) const MAX_ZIP_ENTRIES: usize = 4_096;
+/// Maximum ZIP directory entries accepted by the HWPX sniffer, matching `zip-directory.ts`.
+const MAX_SNIFF_ZIP_ENTRIES: usize = 10_000;
 
 /// Main `WordprocessingML` document part inside a `.docx` archive.
 pub(crate) const DOCX_MAIN: &str = "word/document.xml";
@@ -50,10 +52,32 @@ pub(crate) fn extract_zip_document(
     false
 }
 
+/// Whether `bytes` is a ZIP archive identifying itself as HWPX via `mimetype`
+/// (`application/hwp+zip`) or `Contents/content.hpf`, matching `formats.ts`.
+pub(crate) fn is_hwpx_bytes(bytes: &[u8]) -> bool {
+    let Ok(mut archive) = ZipArchive::new(Cursor::new(bytes)) else {
+        return false;
+    };
+    if archive.len() > MAX_SNIFF_ZIP_ENTRIES {
+        return false;
+    }
+    if archive
+        .file_names()
+        .any(|name| matches!(name, Ok(entry) if entry == HWPX_PACKAGE))
+    {
+        return true;
+    }
+    has_hwpx_mimetype(&mut archive)
+}
+
 fn is_hwpx(archive: &mut ZipArchive<Cursor<&[u8]>>, names: &[String]) -> bool {
     if names.iter().any(|name| name == HWPX_PACKAGE) {
         return true;
     }
+    has_hwpx_mimetype(archive)
+}
+
+fn has_hwpx_mimetype(archive: &mut ZipArchive<Cursor<&[u8]>>) -> bool {
     let Ok(entry) = archive.by_name("mimetype") else {
         return false;
     };

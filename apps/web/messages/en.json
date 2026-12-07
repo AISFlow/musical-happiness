@@ -3183,6 +3183,7 @@
   "documentStudio_no_drafts": "No draft of this file is kept on this device: it is in a diary or your own space.",
   "documentStudio_read_only": "You can read this file, but not save versions of it.",
   "documentStudio_hwp_read_only": "Hangul editing is not included in this organization's plan. This document is open in read-only preview mode.",
+  "documentStudio_hwp_plan_check_failed": "Could not verify whether your organization's plan allows Hangul editing. This document is open in read-only mode.",
   "documentStudio_loading": "Opening the document…",
   "documentStudio_failed_missing": "This file is not here, or you may not open it.",
   "documentStudio_failed_unreadable": "The file could not be read.",

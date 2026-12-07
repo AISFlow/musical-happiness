@@ -10,7 +10,8 @@
  * kept (`apart`) for the reader to attach on its own instead, or to let go.
  */
 
-import type { LeaseSource } from './lease.svelte.ts';
+import type { LeaseSource, WriteRefusal } from './lease.svelte.ts';
+export type { WriteRefusal };
 
 /** A version kept of a file. */
 export interface FileVersion {
@@ -96,20 +97,11 @@ export interface VersionsSource extends LeaseSource {
   restore(version: number, baseVersion: number): Promise<FileVersion>;
   /** Attaches an uploaded file where the file is attached, as a file of its own. */
   attachApart(upload: VersionUpload): Promise<void>;
-  /** Why a write that threw `error` did not go through. */
-  refusalOf(error: unknown): WriteRefusal;
   /** The name to show for who wrote a version; undefined for someone unknown. */
   userName(userId: string): string | undefined;
   /** Reads the names of those the list names. */
   learnUsers(userIds: string[]): Promise<void>;
 }
-
-/**
- * Why a write did not go through: the file got a newer version meanwhile
- * (`stale`), the version to go back to is kept no more (`gone`), the file
- * picked cannot be a version of this one (`unusable`), or it failed.
- */
-export type WriteRefusal = 'stale' | 'gone' | 'unusable' | 'plan' | 'failed';
 
 export class VersionsList {
   status = $state<'loading' | 'ready' | 'failed'>('loading');

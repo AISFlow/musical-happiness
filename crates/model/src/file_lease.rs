@@ -16,16 +16,6 @@ pub struct FileLease {
     pub can_edit_hwp_studio: bool,
 }
 
-impl Default for FileLease {
-    fn default() -> Self {
-        Self {
-            editing: false,
-            editor_id: String::new(),
-            can_edit_hwp_studio: true,
-        }
-    }
-}
-
 /// The lease a caller asks to hold: one held already, to be held on, or none.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]

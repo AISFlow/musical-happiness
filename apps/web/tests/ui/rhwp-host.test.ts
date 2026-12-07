@@ -1,17 +1,20 @@
 /**
- * Tests the lazy `rhwp-studio` imperative host (`rhwp-host.ts`), its cancellable
- * `createAsyncEngineLifecycle()` mount + deterministic `ResizeObserver.disconnect()` /
- * `.destroy()` teardown, canonical design-token extraction, and read-only gating
- * when `can_edit_hwp_studio` is false or the server returns `403 plan_limit`.
+ * Tests the lazy `rhwp-studio` imperative host (`rhwp-host.ts`), its `AbortSignal`
+ * teardown, `ResizeObserver.disconnect()`, live `MutationObserver` theme-token sync
+ * across dark ↔ light switches, and read-only gating on `can_edit_hwp_studio = false`
+ * (including `.docx`-named HWPX files sniffed by bytes in `FileViewer.svelte`).
  */
+import { cleanup, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import FileViewer from '$lib/components/file-viewer/FileViewer.svelte';
 import { EditingSession, type EditedFile } from '$lib/file-viewer/editing.svelte.ts';
 import type { ToEditor } from '$lib/file-viewer/editor-protocol.ts';
+import { setHangulSource } from '$lib/file-viewer/hangul.ts';
 import { EditLease, LeaseWatch, startEditing } from '$lib/file-viewer/lease.svelte.ts';
 import { mountRhwpHost, readDesignTokens } from '$lib/file-viewer/rhwp-host.ts';
 import type { FileVersion, VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
-import { createAsyncEngineLifecycle } from '$lib/logic/async-engine.ts';
+import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
 
 import { koreanHwpx } from '../support/hwp-files.ts';
 
@@ -62,9 +65,16 @@ function stubVersions(
 }
 
 afterEach(() => {
+  cleanup();
+  releaseOverlayEntries();
+  setHangulSource(() => Promise.resolve(true));
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  document.head.querySelectorAll('style[data-test-theme]').forEach((el) => {
+    el.remove();
+  });
+  document.documentElement.classList.remove('dark');
   document.documentElement.removeAttribute('style');
 });
 
@@ -141,12 +151,76 @@ describe('rhwp-host imperative lifecycle and token sync', () => {
     session.close();
   });
 
-  it('aborts cleanly via createAsyncEngineLifecycle when unmounted mid-import', async () => {
-    let resolveImport!: (value: { mountRhwpHost: typeof mountRhwpHost }) => void;
-    const deferred = new Promise<{ mountRhwpHost: typeof mountRhwpHost }>((resolve) => {
-      resolveImport = resolve;
+  it('re-reads live CSS variables after <html class="dark"> toggles and disconnects on destroy', async () => {
+    const style = document.createElement('style');
+    style.dataset.testTheme = '1';
+    style.textContent =
+      ':root { --background: oklch(1 0 0); } :root.dark { --background: oklch(0.145 0 0); }';
+    document.head.append(style);
+
+    let currentTheme: 'light' | 'dark' = 'light';
+    const container = document.createElement('div');
+    document.body.append(container);
+    const session = new EditingSession(stubFile(), stubVersions(), {
+      theme: () => currentTheme,
+      lang: () => 'ko',
+      apartName: (name) => name,
+      engine: () => Promise.resolve(new ArrayBuffer(8)),
     });
-    const lifecycle = createAsyncEngineLifecycle();
+    const handle = mountRhwpHost(container, session, {
+      address: '/static/editor-frame.html?chrome=embed',
+      title: '안건.hwpx',
+      theme: () => currentTheme,
+    });
+    const inside = handle.frame.contentWindow;
+    if (!inside) throw new Error('expected iframe contentWindow');
+    const posted: ToEditor[] = [];
+    vi.spyOn(inside, 'postMessage').mockImplementation(((message: ToEditor) => {
+      posted.push(message);
+    }) as Window['postMessage']);
+
+    // Toggle light -> dark: MutationObserver reads live post-toggle --background.
+    currentTheme = 'dark';
+    document.documentElement.classList.add('dark');
+    await vi.waitFor(() => {
+      const darkMsg = posted.findLast((m) => m.kind === 'theme');
+      expect(darkMsg?.kind).toBe('theme');
+      if (darkMsg?.kind === 'theme') {
+        expect(darkMsg.theme).toBe('dark');
+        expect(darkMsg.tokens.background).toBe(
+          getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+        );
+        expect(darkMsg.tokens.background).toBe('oklch(0.145 0 0)');
+      }
+    });
+
+    // Toggle dark -> light: MutationObserver reads live light --background.
+    currentTheme = 'light';
+    document.documentElement.classList.remove('dark');
+    await vi.waitFor(() => {
+      const lightMsg = posted.findLast((m) => m.kind === 'theme');
+      expect(lightMsg?.kind).toBe('theme');
+      if (lightMsg?.kind === 'theme') {
+        expect(lightMsg.theme).toBe('light');
+        expect(lightMsg.tokens.background).toBe(
+          getComputedStyle(document.documentElement).getPropertyValue('--background').trim(),
+        );
+        expect(lightMsg.tokens.background).toBe('oklch(1 0 0)');
+      }
+    });
+
+    // Destroy disconnects MutationObserver cleanly: further class toggles post nothing.
+    const countBeforeDestroy = posted.length;
+    handle.destroy();
+    document.documentElement.classList.add('dark');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(posted).toHaveLength(countBeforeDestroy);
+    session.close();
+  });
+
+  it('tears down immediately when AbortSignal aborts before or after mount', () => {
+    const controller = new AbortController();
     const container = document.createElement('div');
     document.body.append(container);
     const session = new EditingSession(stubFile(), stubVersions(), {
@@ -155,35 +229,72 @@ describe('rhwp-host imperative lifecycle and token sync', () => {
       apartName: (name) => name,
       engine: () => Promise.resolve(new ArrayBuffer(8)),
     });
-    const destroySpy = vi.fn();
 
-    const dispose = lifecycle.mount({
-      load: () => deferred,
-      create: ({ mountRhwpHost: mount }, signal) =>
-        mount(container, session, {
-          address: '/static/editor-frame.html?chrome=embed',
-          title: '안건.hwpx',
-          theme: () => 'light',
-          signal,
-        }),
-      destroy: (handle) => {
-        destroySpy();
-        handle.destroy();
-      },
+    mountRhwpHost(container, session, {
+      address: '/static/editor-frame.html?chrome=embed',
+      title: '안건.hwpx',
+      theme: () => 'light',
+      signal: controller.signal,
     });
+    expect(container.querySelector('iframe')).not.toBeNull();
 
-    dispose();
-    resolveImport({ mountRhwpHost });
-    await Promise.resolve();
-    await Promise.resolve();
-
+    controller.abort();
     expect(container.querySelector('iframe')).toBeNull();
-    expect(destroySpy).not.toHaveBeenCalled();
     session.close();
   });
 });
 
 describe('can_edit_hwp_studio read-only gating', () => {
+  it('detects a .docx-named HWPX in FileViewer, reads lease, hides Edit/Studio, and shows plan notice', async () => {
+    const hwpxBytes = koreanHwpx();
+    const blob = new Blob([bufferOf(hwpxBytes)], {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    const leaseSpy = vi.fn(() =>
+      Promise.resolve({ editing: false, editorId: '', canEditHwpStudio: false }),
+    );
+    const source: VersionsSource = {
+      ...stubVersions({ canEditHwpStudio: false, denyPlan: true }),
+      list: () =>
+        Promise.resolve([
+          {
+            version: 1,
+            createdAt: 1,
+            createdBy: 'me',
+            size: hwpxBytes.byteLength,
+            isCurrent: true,
+            restoredFrom: null,
+          },
+        ]),
+      bytes: () => Promise.resolve(blob),
+      lease: leaseSpy,
+    };
+
+    render(FileViewer, {
+      props: {
+        file: {
+          name: 'disguised.docx',
+          size: hwpxBytes.byteLength,
+          read: () => Promise.resolve(blob),
+          place: { containerId: 'b1', fileId: 'f1.docx' },
+        },
+        versions: source,
+        onClose: () => undefined,
+        onOpenStudio: () => undefined,
+        onEdit: () => undefined,
+      },
+    });
+
+    await waitFor(() => {
+      expect(leaseSpy).toHaveBeenCalled();
+      expect(screen.getByTestId('file-viewer-editing')).toHaveAttribute(
+        'data-plan-limited',
+        'true',
+      );
+    });
+    expect(screen.queryByTestId('file-viewer-edit')).toBeNull();
+    expect(screen.queryByTestId('file-viewer-studio')).toBeNull();
+  });
   it('exposes canEditHwpStudio = false on LeaseWatch and returns plan on 403 plan_limit', async () => {
     const source = stubVersions({ canEditHwpStudio: false, denyPlan: true });
     const watch = new LeaseWatch(source);

@@ -1,7 +1,8 @@
 /**
- * Imperative sandboxed host for `vendor/rhwp-studio`, dynamically imported behind
- * `createAsyncEngineLifecycle()` so the editor frame bridge stays strictly lazy
- * and deterministically tears down its `ResizeObserver` and iframe on unmount.
+ * Imperative sandboxed host for `vendor/rhwp-studio`, dynamically imported from
+ * `FileEditor.svelte` so the editor frame bridge stays strictly lazy and
+ * deterministically tears down its `ResizeObserver`, theme `MutationObserver`,
+ * and iframe on unmount.
  */
 import type { EditingSession } from './editing.svelte.ts';
 import type { EditorTokenKey, EditorTokens } from './editor-protocol.ts';
@@ -49,7 +50,7 @@ export interface RhwpHostOptions {
   title: string;
   /** Current resolved host theme (`light` or `dark`). */
   theme: () => Theme;
-  /** Optional abort signal from `createAsyncEngineLifecycle()`. */
+  /** Optional abort signal cancelling the host cleanly on unmount. */
   signal?: AbortSignal | undefined;
 }
 
@@ -60,7 +61,7 @@ export interface RhwpHostHandle {
   syncTheme(theme: Theme): void;
   /** Reveals or hides the iframe while the document opens. */
   setVisible(visible: boolean): void;
-  /** Deterministically disconnects the `ResizeObserver`, detaches listeners, and removes the iframe. */
+  /** Deterministically disconnects observers, detaches listeners, and removes the iframe. */
   destroy(): void;
 }
 
@@ -103,6 +104,20 @@ export function mountRhwpHost(
     observer.observe(container);
   }
 
+  let themeObserver: MutationObserver | undefined;
+  if (typeof MutationObserver !== 'undefined') {
+    // Re-read CSS design tokens AFTER `<html class="dark">` or root inline styles mutate so
+    // the sandboxed frame never receives stale pre-toggle variables from an earlier `$effect`.
+    themeObserver = new MutationObserver(() => {
+      if (destroyed) return;
+      session.syncTheme(options.theme(), readDesignTokens(doc));
+    });
+    themeObserver.observe(doc.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'style'],
+    });
+  }
+
   const syncTheme = (theme: Theme): void => {
     if (destroyed) return;
     session.syncTheme(theme, readDesignTokens(doc));
@@ -119,6 +134,8 @@ export function mountRhwpHost(
     options.signal?.removeEventListener('abort', destroy);
     observer?.disconnect();
     observer = undefined;
+    themeObserver?.disconnect();
+    themeObserver = undefined;
     detachSession();
     frame.src = 'about:blank';
     frame.remove();

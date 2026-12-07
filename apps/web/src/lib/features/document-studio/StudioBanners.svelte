@@ -175,6 +175,8 @@
   {/if}
   {#if doc.status.name === 'ready' && doc.hwpPlanLimited}
     {@render line('note', 'studio-hwp-read-only', m.documentStudio_hwp_read_only())}
+  {:else if doc.status.name === 'ready' && doc.hwpPlanCheckFailed}
+    {@render line('warn', 'studio-hwp-plan-check-failed', m.documentStudio_hwp_plan_check_failed())}
   {:else if doc.status.name === 'ready' && !doc.canWrite}
     {@render line('note', 'studio-read-only', m.documentStudio_read_only())}
   {:else if doc.status.name === 'ready' && !keepsDrafts}

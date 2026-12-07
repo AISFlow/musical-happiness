@@ -61,6 +61,20 @@ enum SectionStatus {
     Corrupt,
 }
 
+/// Whether `bytes` is an OLE2 CFB file whose `FileHeader` stream starts with
+/// [`HWP_SIGNATURE`], matching `apps/web/src/lib/file-viewer/formats.ts`.
+pub(crate) fn is_hwp_bytes(bytes: &[u8]) -> bool {
+    let Some(cfb) = Cfb::parse(bytes) else {
+        return false;
+    };
+    let Some(header_idx) = cfb.root_stream("FileHeader") else {
+        return false;
+    };
+    let mut budget = u64::try_from(HWP_SIGNATURE.len()).unwrap_or(32);
+    cfb.read_stream(header_idx, &mut budget)
+        .is_some_and(|header| header.starts_with(HWP_SIGNATURE))
+}
+
 /// Detects and extracts text from an HWP 5.0 compound file.
 ///
 /// Returns `true` if `cfb` is an HWP 5.0 file (even if encrypted or empty), or `false`

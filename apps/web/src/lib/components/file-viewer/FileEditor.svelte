@@ -44,7 +44,6 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
-  import { createAsyncEngineLifecycle } from '$lib/logic/async-engine.ts';
   import { humanFileSize } from '$lib/logic/format.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -93,9 +92,7 @@
 
   const address = editorAddress(document);
   const compact = $derived(page.stage === 'compact');
-  let frameHost = $state<HTMLDivElement | undefined>(undefined);
   let editorHandle = $state.raw<RhwpHostHandle | undefined>(undefined);
-  const lifecycle = createAsyncEngineLifecycle();
   /** Short of the widest screens, what the editor says has a line of its own, whole. */
   // What the lease says is long: a line of its own, whole, on the widest screens too.
   const sayApart = $derived(
@@ -108,33 +105,36 @@
   const failed = $derived(status.name === 'failed');
   const saving = $derived(session.saving);
 
-  $effect(() => {
-    const container = frameHost;
-    if (!container || failed) return;
-    const title = m.file_editor_frame_title({ name: file.name });
-    return untrack(() =>
-      lifecycle.mount({
-        load: () => import('$lib/file-viewer/rhwp-host.ts'),
-        create: ({ mountRhwpHost }, signal) => {
-          const handle = mountRhwpHost(container, session, {
-            address,
-            title,
-            theme: () => display.resolved.theme,
-            signal,
-          });
-          editorHandle = handle;
-          return handle;
-        },
-        destroy: (handle) => {
-          handle.destroy();
-          if (editorHandle === handle) editorHandle = undefined;
-        },
-        onError: () => {
-          session.failStart();
-        },
-      }),
-    );
-  });
+  /**
+   * Lazily imports `rhwp-host.ts` and mounts the sandboxed editor iframe directly inside
+   * `FileEditor`'s own lazy chunk (via `{@attach}` + local `AbortController`, avoiding a
+   * shared `async-engine.ts` chunk edge in `App`/`BoardPage` `__vite__mapDeps`).
+   */
+  function mountHost(container: HTMLDivElement): () => void {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let handle: RhwpHostHandle | undefined;
+    const title = untrack(() => m.file_editor_frame_title({ name: file.name }));
+    void import('$lib/file-viewer/rhwp-host.ts')
+      .then(({ mountRhwpHost }) => {
+        if (signal.aborted) return;
+        handle = mountRhwpHost(container, session, {
+          address,
+          title,
+          theme: () => display.resolved.theme,
+          signal,
+        });
+        editorHandle = handle;
+      })
+      .catch(() => {
+        if (!signal.aborted) session.failStart();
+      });
+    return () => {
+      controller.abort();
+      handle?.destroy();
+      if (handle && editorHandle === handle) editorHandle = undefined;
+    };
+  }
 
   $effect(() => {
     const handle = editorHandle;
@@ -313,7 +313,7 @@
 
     <div class="relative min-h-0 flex-1 bg-muted">
       {#if !failed}
-        <div bind:this={frameHost} class="size-full" data-testid="file-editor-host"></div>
+        <div {@attach mountHost} class="size-full" data-testid="file-editor-host"></div>
       {/if}
       {#if status.name === 'opening'}
         <p

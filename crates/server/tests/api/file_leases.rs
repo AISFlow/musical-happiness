@@ -408,3 +408,113 @@ async fn hwp_studio_editing_is_unrestricted_when_entitlements_are_off() {
     release(&ts.client, &board.id, &hwpx, &held_id).await;
     ts.teardown().await;
 }
+
+/// Under `entitlements = on`, HWPX disguised as `.docx` and HWP disguised as `.bin` are
+/// rejected by content sniffing with `403 plan_limit` on `FREE` across lease hold, version
+/// save (both head and replacement upload), and version restore (both head and restored
+/// version), while genuine `.docx` files stay editable.
+#[tokio::test]
+async fn renamed_hwp_and_hwpx_files_are_gated_by_content_bytes_on_free() {
+    use fvoci_server::file_text::fixtures::{
+        build_simple_docx, build_simple_hwp, build_simple_hwpx,
+    };
+
+    use crate::oidc::org_of;
+    use crate::plans::{check_plan_limit, grant, on, operator};
+
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+
+    let zip_hwpx = build_simple_hwpx(&["회의록 본문"]);
+    let ole_hwp = build_simple_hwp(&["안건 내용"]);
+    let docx_v1 = build_simple_docx(&["Real Word v1"]);
+    let docx_v2 = build_simple_docx(&["Real Word v2"]);
+
+    let fake_docx = uploaded_id(&upload(&ts.client, &board.id, "disguised.docx", &zip_hwpx).await);
+    let fake_bin = uploaded_id(&upload(&ts.client, &board.id, "legacy.bin", &ole_hwp).await);
+    let real_docx = uploaded_id(&upload(&ts.client, &board.id, "real.docx", &docx_v1).await);
+
+    // 1. Disguised .docx (HWPX bytes) and .bin (HWP bytes) are refused on FREE.
+    assert_hwp_edit_refused(&ts.client, &board.id, &fake_docx, "docx").await;
+    assert_hwp_edit_refused(&ts.client, &board.id, &fake_bin, "bin").await;
+
+    // 2. Real .docx stays editable on FREE: lease hold, version save, and restore all succeed.
+    let held = lease_id(&hold(&ts.client, &board.id, &real_docx, "").await);
+    release(&ts.client, &board.id, &real_docx, &held).await;
+
+    let real_next = uploaded_id(&upload(&ts.client, &board.id, "next.docx", &docx_v2).await);
+    ts.client
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{real_docx}/versions",
+                board.id
+            ),
+            &json!({"baseVersion": 1, "fileId": real_next}),
+        )
+        .await
+        .check_created();
+
+    ts.client
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{real_docx}/versions/1/restore",
+                board.id
+            ),
+            &json!({"baseVersion": 2}),
+        )
+        .await
+        .check_ok();
+
+    // 3. Replacement upload check: saving HWPX bytes onto a real .docx head is refused on FREE.
+    let smuggled = uploaded_id(&upload(&ts.client, &board.id, "smuggled.docx", &zip_hwpx).await);
+    let refused_replacement = ts
+        .client
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{real_docx}/versions",
+                board.id
+            ),
+            &json!({"baseVersion": 3, "fileId": smuggled}),
+        )
+        .await;
+    check_plan_limit(&refused_replacement, "can_edit_hwp_studio");
+
+    // 4. Restored version check: upgrade to TEAM, overwrite disguised.docx (v1 HWPX) with
+    // real DOCX (v2), downgrade back to FREE -> restoring v1 HWPX must still be refused!
+    let op = operator(&ts, &ts.client).await;
+    let to_team = json!({"tier": "team", "overrides": {}, "reason": "Allow version setup"});
+    grant(&op, &org_id, &to_team).await.check_ok();
+    let clean_v2 = uploaded_id(&upload(&op, &board.id, "clean.docx", &docx_v2).await);
+    op.post(
+        &format!(
+            "{TEST_WS}/containers/{}/files/{fake_docx}/versions",
+            board.id
+        ),
+        &json!({"baseVersion": 1, "fileId": clean_v2}),
+    )
+    .await
+    .check_created();
+
+    let to_free = json!({"tier": "free", "overrides": {}, "reason": "Downgrade to FREE"});
+    grant(&op, &org_id, &to_free).await.check_ok();
+    let refused_old_hwp = op
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{fake_docx}/versions/1/restore",
+                board.id
+            ),
+            &json!({"baseVersion": 2}),
+        )
+        .await;
+    check_plan_limit(&refused_old_hwp, "can_edit_hwp_studio");
+
+    ts.teardown().await;
+}

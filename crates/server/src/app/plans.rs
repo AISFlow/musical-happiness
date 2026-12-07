@@ -19,8 +19,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use fvoci_model::{
-    Capability, Ceilings, ContainerKind, EntitlementMode, Entitlements, Limit, NotificationKind,
-    OrgUsage, PeriodYm, SearchKind, Session, TierEntitlements, UsageMeters,
+    Capability, Ceilings, ContainerKind, EntitlementMode, Entitlements, FileRecord, Limit,
+    NotificationKind, OrgUsage, PeriodYm, SearchKind, Session, TierEntitlements, UsageMeters,
 };
 use fvoci_store::{NotificationPlace, SessionTaken, StoredNotification};
 use tokio::sync::OwnedMutexGuard;
@@ -282,15 +282,40 @@ impl App {
         self.inner.plans.forget();
     }
 
-    /// Requires `can_edit_hwp_studio` when modifying a Hangul (`.hwp` / `.hwpx`) file.
+    /// Requires `can_edit_hwp_studio` when modifying a Hangul document (`.hwp` / `.hwpx`
+    /// by extension or sniffed bytes).
     pub(super) async fn require_hwp_studio_edit(
+        &self,
+        record: &FileRecord,
+    ) -> Result<(), AppError> {
+        self.require_hwp_studio_edit_object(
+            &record.name,
+            &record.stored_name,
+            &record.path,
+            record.size,
+        )
+        .await
+    }
+
+    /// Requires `can_edit_hwp_studio` for a stored file or version identified by its name,
+    /// stored identifier, object path, and byte size.
+    pub(super) async fn require_hwp_studio_edit_object(
         &self,
         name: &str,
         file_id: &str,
+        path: &str,
+        size: i64,
     ) -> Result<(), AppError> {
-        let is_hwp = matches!(stored_extension(name).as_str(), ".hwp" | ".hwpx")
-            || matches!(stored_extension(file_id).as_str(), ".hwp" | ".hwpx");
-        if is_hwp && !self.entitlements().await?.can_edit_hwp_studio {
+        // Check entitlement first so enabled plans and `entitlements = off` do zero storage I/O.
+        if self.entitlements().await?.can_edit_hwp_studio {
+            return Ok(());
+        }
+        if matches!(stored_extension(name).as_str(), ".hwp" | ".hwpx")
+            || matches!(stored_extension(file_id).as_str(), ".hwp" | ".hwpx")
+        {
+            return Err(AppError::plan_limit(Capability::CanEditHwpStudio));
+        }
+        if self.is_stored_hangul_document(path, size).await? {
             return Err(AppError::plan_limit(Capability::CanEditHwpStudio));
         }
         Ok(())

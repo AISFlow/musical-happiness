@@ -305,13 +305,19 @@ impl App {
             .file_record(container_id, file_id)
             .await?
             .ok_or_else(|| AppError::not_found(FILE))?;
-        self.require_hwp_studio_edit(&head.name, file_id).await?;
+        self.require_hwp_studio_edit(&head).await?;
         if head.version != base {
             return Err(stale(base, head.version));
         }
-        let added_bytes = if upload != file_id
-            && let Some(source) = self.file_record(container_id, upload).await?
-        {
+        let replacement = if upload == file_id {
+            None
+        } else {
+            self.file_record(container_id, upload).await?
+        };
+        if let Some(ref source) = replacement {
+            self.require_hwp_studio_edit(source).await?;
+        }
+        let added_bytes = if let Some(source) = replacement {
             // `organization_storage_bytes` sums `files.size` and `file_versions.size`:
             // the first version also records the v1 head in `file_versions` when kept > 1,
             // while later versions grow the total at most by the head size increase.
@@ -370,7 +376,7 @@ impl App {
             .file_record(container_id, file_id)
             .await?
             .ok_or_else(|| AppError::not_found(FILE))?;
-        self.require_hwp_studio_edit(&head.name, file_id).await?;
+        self.require_hwp_studio_edit(&head).await?;
         let kept = self.kept_file_versions(container_id, file_id).await?;
         let current = kept
             .iter()
@@ -385,6 +391,8 @@ impl App {
         if source.is_current {
             return Ok(described(source.clone()));
         }
+        self.require_hwp_studio_edit_object(&head.name, file_id, &source.path, source.size)
+            .await?;
         let size = u64::try_from(source.size).unwrap_or(0);
         // `organization_storage_bytes` sums both `files.size` and `file_versions.size`, so
         // restoring a larger older version grows the total by its size plus the head delta.
