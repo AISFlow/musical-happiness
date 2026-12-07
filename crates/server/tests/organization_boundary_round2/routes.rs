@@ -689,13 +689,8 @@ impl Items<'_> {
     /// every parameter filled in.
     fn path(&self, template: &str, workspace: &str, about: About) -> String {
         let absent = about == About::Nothing;
-        let pick = |there: &str, nothing: &'static str| -> String {
+        let pick = |there: &str, nothing: &str| -> String {
             if absent { nothing } else { there }.to_owned()
-        };
-        let subscriber = if absent {
-            self.subscriber.1
-        } else {
-            self.subscriber.0
         };
         let comment_id = if template.contains("/courses/") {
             &self.unit_comment.id
@@ -713,6 +708,8 @@ impl Items<'_> {
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{fsrsCardId}", UNKNOWN_ID)
+            .replace("{routineId}", UNKNOWN_ID)
+            .replace("{logDate}", "2026-07-10")
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
@@ -751,7 +748,7 @@ impl Items<'_> {
             .replace(
                 "{userId}",
                 &if template.contains("/subscriptions/") {
-                    subscriber.to_owned()
+                    pick(self.subscriber.0, self.subscriber.1)
                 } else {
                     pick(self.user, UNKNOWN_ID)
                 },

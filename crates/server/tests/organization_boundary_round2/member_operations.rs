@@ -49,6 +49,8 @@ struct Named {
     review: String,
     note: String,
     fsrs_card: String,
+    /// A routine of the workspace the member made, with a day of today.
+    routine: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
     file: String,
@@ -127,6 +129,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitReview"
         | "deleteUnitNote"
         | "deleteFsrsCard"
+        | "deleteRoutine"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -148,6 +151,13 @@ fn operations() -> Vec<(String, String, String)> {
     };
     operations.sort_by_key(|(_, _, id)| rank(id));
     operations
+}
+
+/// Today in UTC, the time zone of a member who set none and whose device says none.
+fn today_in_utc() -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let millis = i64::try_from(now.expect("after 1970").as_millis()).expect("millis");
+    fvoci_model::day_at(millis, &fvoci_model::TimeZone::default()).expect("a day")
 }
 
 impl Named {
@@ -186,6 +196,8 @@ impl Named {
             .replace("{automationId}", &self.automation)
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
+            .replace("{routineId}", &self.routine)
+            .replace("{logDate}", &today_in_utc())
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -268,6 +280,9 @@ impl Named {
             "createFsrsCard" => json!({ "cardKind": "qa", "front": "Q", "back": "A" }),
             "reviewFsrsCard" => json!({ "rating": "good" }),
             "importAnkiTsv" => json!({ "content": "Q\tA\n" }),
+            "createRoutine" => json!({ "title": "R", "kind": "check" }),
+            "patchRoutine" => json!({ "title": "R" }),
+            "putRoutineLog" => json!({ "value": 1 }),
             "startTimeEntry" => {
                 json!({ "workspaceId": self.workspace, "blockId": self.card, "kind": "work" })
             }
@@ -447,6 +462,14 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
+    let routine = json!({"title": "R", "kind": "check"});
+    let routine = text(
+        &member
+            .post(&format!("{at}/routines"), &routine)
+            .await
+            .value(),
+        "id",
+    );
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -486,6 +509,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         review,
         note,
         fsrs_card,
+        routine,
         team,
         notification,
         time_entry,

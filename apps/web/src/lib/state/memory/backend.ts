@@ -78,6 +78,7 @@ import { MemoryWikis } from './wikis.ts';
 import type { World } from './world.ts';
 import type { Trips } from '../trip-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
+import type { RoutinesApi } from '../routine-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -105,6 +106,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(
       ({ MemoryFsrs }) => new MemoryFsrs(this.world, this.userId, () => this.gate('fsrs')),
+    ));
+  #routines: Promise<RoutinesApi> | undefined;
+  /** Built on demand (`routines.ts`), with the routines page or Today's strip. */
+  readonly routines = (): Promise<RoutinesApi> =>
+    (this.#routines ??= import('./routines.ts').then(
+      ({ MemoryRoutines }) =>
+        new MemoryRoutines(this.world, this.userId, () => this.gate('routines')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

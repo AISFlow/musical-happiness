@@ -611,6 +611,26 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/learning/today", "getWorkspaceLearningToday"),
     ("GET", "/today", "getWorkspaceToday"),
+    ("GET", "/today/routines", "getTodayRoutines"),
+    ("GET", "/routines", "listRoutines"),
+    ("POST", "/routines", "createRoutine"),
+    ("PATCH", "/routines/{routineId}", "patchRoutine"),
+    ("DELETE", "/routines/{routineId}", "deleteRoutine"),
+    (
+        "PUT",
+        "/routines/{routineId}/logs/{logDate}",
+        "putRoutineLog",
+    ),
+    (
+        "DELETE",
+        "/routines/{routineId}/logs/{logDate}",
+        "deleteRoutineLog",
+    ),
+    (
+        "GET",
+        "/routines/{routineId}/participants",
+        "listRoutineParticipants",
+    ),
     (
         "GET",
         "/containers/{containerId}/my-permissions",

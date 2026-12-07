@@ -3751,6 +3751,87 @@ ALTER TABLE fsrs_review_logs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON fsrs_review_logs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Daily routines of a workspace: a habit checked off (`check`) or a quantity logged
+-- (`metric`) toward `target_value` on `target_days_per_week` days of each ISO week. In a
+-- shared workspace every member sees them and logs their own days; in a user's own space
+-- they are the owner's. At most 100 are active (`archived_at IS NULL`) per workspace and
+-- 500 in all, held by the store under the workspace's row lock.
+CREATE TABLE routines (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    created_by uuid,
+    title text NOT NULL,
+    icon text NOT NULL DEFAULT '',
+    color text NOT NULL DEFAULT 'green',
+    kind text NOT NULL,
+    unit text NOT NULL DEFAULT '',
+    target_value double precision NOT NULL DEFAULT 1,
+    target_days_per_week smallint NOT NULL DEFAULT 5,
+    sort_order integer NOT NULL DEFAULT 0,
+    archived_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT routines_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT routines_title_check CHECK (char_length(title) BETWEEN 1 AND 80),
+    CONSTRAINT routines_icon_check CHECK (char_length(icon) <= 16),
+    CONSTRAINT routines_color_check CHECK (color IN (
+        'green', 'teal', 'blue', 'violet', 'rose', 'amber', 'slate')),
+    CONSTRAINT routines_kind_check CHECK (kind IN ('check', 'metric')),
+    CONSTRAINT routines_unit_check CHECK (char_length(unit) <= 24),
+    CONSTRAINT routines_target_value_check CHECK (target_value > 0 AND target_value <= 1000000),
+    CONSTRAINT routines_target_days_check CHECK (target_days_per_week BETWEEN 1 AND 7),
+    CONSTRAINT routines_check_target_check CHECK (kind = 'metric' OR target_value = 1),
+    CONSTRAINT routines_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routines_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX routines_workspace_order_idx
+    ON routines (org_id, workspace_id, sort_order, created_at, id);
+CREATE INDEX routines_created_by_idx ON routines (created_by) WHERE created_by IS NOT NULL;
+ALTER TABLE routines ENABLE ROW LEVEL SECURITY;
+ALTER TABLE routines FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON routines USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- One member's day of a routine (`log_date` `YYYY-MM-DD` in their time zone): the value
+-- (`1` for a habit checked off) and a short note. A value of 0 is no row: unchecking
+-- deletes it. `workspace_id` is the routine's, copied in by the one statement that
+-- writes a row. Each member reads and writes only their own; teammates see values,
+-- never notes.
+CREATE TABLE routine_logs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    routine_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    log_date text NOT NULL,
+    value double precision NOT NULL,
+    note text NOT NULL DEFAULT '',
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT routine_logs_pkey PRIMARY KEY (org_id, routine_id, user_id, log_date),
+    CONSTRAINT routine_logs_date_check CHECK (log_date ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'),
+    CONSTRAINT routine_logs_value_check CHECK (value >= 0 AND value <= 1000000),
+    CONSTRAINT routine_logs_note_check CHECK (char_length(note) <= 280),
+    CONSTRAINT routine_logs_routine_org_fkey
+        FOREIGN KEY (org_id, routine_id) REFERENCES routines (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routine_logs_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT routine_logs_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+CREATE INDEX routine_logs_workspace_user_date_idx
+    ON routine_logs (org_id, workspace_id, user_id, log_date DESC);
+CREATE INDEX routine_logs_routine_date_idx
+    ON routine_logs (org_id, routine_id, log_date DESC);
+CREATE INDEX routine_logs_user_idx ON routine_logs (user_id);
+ALTER TABLE routine_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE routine_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON routine_logs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

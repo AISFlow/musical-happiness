@@ -4924,6 +4924,54 @@
         ],
         "type": "object"
       },
+      "CreateRoutine": {
+        "additionalProperties": false,
+        "description": "A routine to make.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/RoutineColor",
+            "description": "Its color (default `green`)."
+          },
+          "icon": {
+            "description": "Its icon: an emoji or a short token (at most 16 characters).",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RoutineKind",
+            "description": "What it counts: a habit checked off, or a quantity."
+          },
+          "targetDaysPerWeek": {
+            "description": "On how many days of a week it is to be done (1–7, default 5).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "targetValue": {
+            "description": "The value that makes a day of a metric done (greater than 0, at most 1,000,000;\ndefault 1). A habit's is 1.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its title (1–80 characters).",
+            "type": "string"
+          },
+          "unit": {
+            "description": "The unit of a metric (at most 24 characters); a habit has none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "kind"
+        ],
+        "type": "object"
+      },
       "CreateTimeEntryRequest": {
         "additionalProperties": false,
         "description": "Request body for manually logging a completed time entry (`POST /users/me/time/entries`).",
@@ -12210,6 +12258,77 @@
         },
         "type": "object"
       },
+      "PatchRoutine": {
+        "additionalProperties": false,
+        "description": "What changes of a routine. What it counts does not: its days would mean another thing.",
+        "properties": {
+          "archived": {
+            "description": "`true` archives it, `false` brings it back.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoutineColor",
+                "description": "A new color."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "description": "A new icon.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sortOrder": {
+            "description": "A new place among the workspace's routines.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "targetDaysPerWeek": {
+            "description": "A new number of target days of a week.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "targetValue": {
+            "description": "A new target value (a metric's alone).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "A new title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unit": {
+            "description": "A new unit (a metric's alone).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PatchUnitNote": {
         "additionalProperties": false,
         "description": "Request body for updating a personal note on a course unit.\n\nOmitted fields leave the stored value unchanged; `null` is refused.",
@@ -13928,6 +14047,25 @@
         ],
         "type": "object"
       },
+      "PutRoutineLog": {
+        "additionalProperties": false,
+        "description": "One member's day of a routine to write.",
+        "properties": {
+          "note": {
+            "description": "A note of the day (at most 280 characters).",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`\ntakes the day away, its note with it.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
       "RandomAssignment": {
         "additionalProperties": false,
         "description": "An option of a `select` property that the server draws for every card a form makes,\nfrom a source of secrets: the group a respondent is put in, which they are not told.",
@@ -14435,6 +14573,337 @@
         "required": [
           "card",
           "log"
+        ],
+        "type": "object"
+      },
+      "RoutineColor": {
+        "description": "The color of a routine: the key of a semantic token of the web's palette.",
+        "enum": [
+          "green",
+          "teal",
+          "blue",
+          "violet",
+          "rose",
+          "amber",
+          "slate"
+        ],
+        "type": "string"
+      },
+      "RoutineKind": {
+        "description": "What a routine counts.",
+        "enum": [
+          "check",
+          "metric"
+        ],
+        "type": "string"
+      },
+      "RoutineList": {
+        "description": "The routines of a workspace, with the reader's days.",
+        "properties": {
+          "from": {
+            "description": "The first day of `logs`.",
+            "type": "string"
+          },
+          "routines": {
+            "description": "The routines: those not archived first, by `sortOrder`, then the archived.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineView"
+            },
+            "type": "array"
+          },
+          "shared": {
+            "description": "Whether the workspace is shared, and its routines have a team.",
+            "type": "boolean"
+          },
+          "to": {
+            "description": "The last day of `logs`.",
+            "type": "string"
+          },
+          "today": {
+            "description": "Today in the reader's time zone, `YYYY-MM-DD`: the day a client writes as today.",
+            "type": "string"
+          },
+          "weekStart": {
+            "description": "The Monday of this ISO week.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "routines",
+          "shared",
+          "to",
+          "today",
+          "weekStart"
+        ],
+        "type": "object"
+      },
+      "RoutineLog": {
+        "description": "One day of a routine of the reader's.",
+        "properties": {
+          "date": {
+            "description": "The day, `YYYY-MM-DD` in the reader's time zone.",
+            "type": "string"
+          },
+          "note": {
+            "description": "The reader's note of the day, or empty.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The value: `1` for a habit checked off, the quantity of a metric.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "note",
+          "value"
+        ],
+        "type": "object"
+      },
+      "RoutineParticipant": {
+        "description": "One member of a shared workspace who does a routine.",
+        "properties": {
+          "checkedInToday": {
+            "description": "Whether their today is done.",
+            "type": "boolean"
+          },
+          "days": {
+            "description": "Their days of the last 30 with a value, oldest first; no notes.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineTeamDay"
+            },
+            "type": "array"
+          },
+          "thisWeekDone": {
+            "description": "The days of this week they did it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "userId": {
+            "description": "The member.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "checkedInToday",
+          "days",
+          "thisWeekDone",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "RoutineParticipants": {
+        "description": "Who of a shared workspace does a routine lately.",
+        "properties": {
+          "from": {
+            "description": "The first day of the rows.",
+            "type": "string"
+          },
+          "participants": {
+            "description": "The members who logged it in the last 30 days, the most recently active first,\nat most 200.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineParticipant"
+            },
+            "type": "array"
+          },
+          "today": {
+            "description": "Today in the reader's time zone, `YYYY-MM-DD`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from",
+          "participants",
+          "today"
+        ],
+        "type": "object"
+      },
+      "RoutineTeam": {
+        "description": "How a shared workspace's members do a routine.",
+        "properties": {
+          "checkedInToday": {
+            "description": "Members whose today is done.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "participants": {
+            "description": "Members who logged it in the last 30 days.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checkedInToday",
+          "participants"
+        ],
+        "type": "object"
+      },
+      "RoutineTeamDay": {
+        "description": "A value of one day on a team's row.",
+        "properties": {
+          "date": {
+            "description": "The day, `YYYY-MM-DD`.",
+            "type": "string"
+          },
+          "value": {
+            "description": "The member's value that day.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "value"
+        ],
+        "type": "object"
+      },
+      "RoutineView": {
+        "description": "A routine as its workspace's members read it, with the reader's days and streak.",
+        "properties": {
+          "archivedAt": {
+            "description": "When it was archived; left out while it is not.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bestWeeklyStreak": {
+            "description": "The reader's longest run of weeks met in the last two years.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "canEdit": {
+            "description": "Whether the reader may change it: its maker, a workspace admin, or the owner of\nthe space.",
+            "type": "boolean"
+          },
+          "color": {
+            "$ref": "#/components/schemas/RoutineColor",
+            "description": "Its color."
+          },
+          "createdAt": {
+            "description": "When it was made.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who made it; left out once that account is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currentWeeklyStreak": {
+            "description": "ISO weeks in a row the reader met its target, this week counted once met.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icon": {
+            "description": "Its icon, or empty.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RoutineKind",
+            "description": "What it counts."
+          },
+          "logs": {
+            "description": "The reader's days of it in the range asked for, oldest first; none for one that\nis archived.",
+            "items": {
+              "$ref": "#/components/schemas/RoutineLog"
+            },
+            "type": "array"
+          },
+          "sortOrder": {
+            "description": "Its place among the workspace's routines.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "targetDaysPerWeek": {
+            "description": "On how many days of a week it is to be done.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "targetValue": {
+            "description": "The value that makes a day done.",
+            "format": "double",
+            "type": "number"
+          },
+          "team": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoutineTeam",
+                "description": "How the team does it; in a shared workspace alone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thisWeekDone": {
+            "description": "The days of this week the reader did it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "todayLog": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoutineLog",
+                "description": "The reader's day of it today; left out when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unit": {
+            "description": "The unit of a metric, or empty.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "The workspace it is in.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "bestWeeklyStreak",
+          "canEdit",
+          "color",
+          "createdAt",
+          "currentWeeklyStreak",
+          "icon",
+          "id",
+          "kind",
+          "logs",
+          "sortOrder",
+          "targetDaysPerWeek",
+          "targetValue",
+          "thisWeekDone",
+          "title",
+          "unit",
+          "updatedAt",
+          "workspaceId"
         ],
         "type": "object"
       },
@@ -15961,6 +16430,98 @@
           "unitId",
           "unitTitle",
           "updatedAt"
+        ],
+        "type": "object"
+      },
+      "TodayRoutine": {
+        "description": "A routine on the reader's Today.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/RoutineColor",
+            "description": "Its color."
+          },
+          "currentWeeklyStreak": {
+            "description": "ISO weeks in a row the reader met its target.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "icon": {
+            "description": "Its icon, or empty.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RoutineKind",
+            "description": "What it counts."
+          },
+          "targetDaysPerWeek": {
+            "description": "On how many days of a week it is to be done.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "targetValue": {
+            "description": "The value that makes a day done.",
+            "format": "double",
+            "type": "number"
+          },
+          "thisWeekDone": {
+            "description": "The days of this week the reader did it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "todayValue": {
+            "description": "The reader's value today, 0 for none.",
+            "format": "double",
+            "type": "number"
+          },
+          "unit": {
+            "description": "The unit of a metric, or empty.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "color",
+          "currentWeeklyStreak",
+          "icon",
+          "id",
+          "kind",
+          "targetDaysPerWeek",
+          "targetValue",
+          "thisWeekDone",
+          "title",
+          "todayValue",
+          "unit"
+        ],
+        "type": "object"
+      },
+      "TodayRoutines": {
+        "description": "The routines of a workspace that are not archived, as the reader's Today shows them.",
+        "properties": {
+          "routines": {
+            "description": "The routines, by `sortOrder`.",
+            "items": {
+              "$ref": "#/components/schemas/TodayRoutine"
+            },
+            "type": "array"
+          },
+          "today": {
+            "description": "Today in the reader's time zone, `YYYY-MM-DD`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "routines",
+          "today"
         ],
         "type": "object"
       },
@@ -41523,6 +42084,459 @@
         "x-fvoci-api-token": "read"
       }
     },
+    "/api/v1/w/{workspaceId}/routines": {
+      "get": {
+        "description": "The workspace's routines, those not archived first by `sortOrder` and then the\narchived, each with the reader's days from `from` to `to` (by default this ISO week\nand the 52 before it, to today; at most 371 days), the reader's day of today, their\nweekly streak (ISO weeks, Monday first, that met the target; this week counted once\nmet, never breaking the streak before) and, in a shared workspace, how many members\ndid it in the last 30 days and today. Today is the day in the reader's time zone, as\n`getAccountToday` reads it. 404 for a guest.",
+        "operationId": "listRoutines",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.",
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last day of the logs read, `YYYY-MM-DD`; with `from`.",
+            "in": "query",
+            "name": "to",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineList"
+                }
+              }
+            },
+            "description": "The routines and the reader's days."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The routines of a workspace",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "post": {
+        "description": "Makes a habit (`check`) or a metric in the workspace, last of its routines. A\nworkspace has at most 100 routines that are not archived, 500 in all (400, member\n`routines`). 404 for a guest.",
+        "operationId": "createRoutine",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRoutine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineView"
+                }
+              }
+            },
+            "description": "The routine made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make a routine",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/routines/{routineId}": {
+      "delete": {
+        "description": "Takes the routine away for good, with every member's days of it. Who may change it\nmay take it away (403 for anybody else).",
+        "operationId": "deleteRoutine",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a routine of the workspace.",
+            "in": "path",
+            "name": "routineId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The routine was taken away."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Take a routine away",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "patch": {
+        "description": "Changes what the body names of a routine; what it counts (`kind`) stays. Its maker\nchanges it, an admin of the workspace, or the owner of the space (403 for anybody\nelse). `archived` archives it or brings it back, within the workspace's cap. Answers\nthe routine with the reader's streak and their day of today alone in `logs`.",
+        "operationId": "patchRoutine",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a routine of the workspace.",
+            "in": "path",
+            "name": "routineId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchRoutine"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineView"
+                }
+              }
+            },
+            "description": "The routine as changed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a routine",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/routines/{routineId}/logs/{logDate}": {
+      "delete": {
+        "description": "Unchecks the reader's `logDate` of a routine, its note with it, as a value of `0`\ndoes; a day there is not is no error. Answers as `putRoutineLog`.",
+        "operationId": "deleteRoutineLog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a routine of the workspace.",
+            "in": "path",
+            "name": "routineId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.",
+            "in": "path",
+            "name": "logDate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineView"
+                }
+              }
+            },
+            "description": "The routine without the day."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Take my day of a routine away",
+        "tags": [
+          "workspaces"
+        ]
+      },
+      "put": {
+        "description": "Writes the reader's value and note of `logDate` for a routine that is not archived,\nthe same however often it is sent: a habit's day is `1` (checked) or `0`; `0` takes\nthe day away. `logDate` is today or one of the 13 days before it, in the reader's\ntime zone (400 otherwise). Answers the routine with that day alone in `logs` and the\nstreak as it is now.",
+        "operationId": "putRoutineLog",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a routine of the workspace.",
+            "in": "path",
+            "name": "routineId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.",
+            "in": "path",
+            "name": "logDate",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutRoutineLog"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineView"
+                }
+              }
+            },
+            "description": "The routine with the day written."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Write my day of a routine",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/routines/{routineId}/participants": {
+      "get": {
+        "description": "The members of a shared workspace, no guests, who logged the routine in the last 30\ndays, the most recently active first (at most 200): each one's values of those days,\nthe days of this ISO week done, and whether today is. No notes. 404 in a user's own\nspace and for a guest.",
+        "operationId": "listRoutineParticipants",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a routine of the workspace.",
+            "in": "path",
+            "name": "routineId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutineParticipants"
+                }
+              }
+            },
+            "description": "The team's rows."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Who of the team does a routine",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
     "/api/v1/w/{workspaceId}/search": {
       "get": {
         "description": "The cards of the boards, the pages of the wikis and the units of the courses of the\nworkspace that the user has a role on, their own or a team's, the pages of its open\nwikis and the units of its open courses for who works there (an open board they have\nnot joined is not searched), and, in the workspace of the user's own space, the\nentries of its diaries, whose title and body together hold every word of `q`. When\n`q` is `#` followed only by ASCII digits (such as `#12`, or `#00012` normalized to\n`12`) and `kind` is omitted or `card`, it matches non-template cards across every\nreadable board of the workspace whose `number` equals that positive integer; any\nother text (including non-digits mixed in) or other `kind` runs ordinary word search. The\ntitle of an entry is its day (`2026-11-21`). Chapters, comments, property values and\nattached files are not searched, and neither are templates. How words match depends\non the server: with a search server, Korean is matched by its words, whatever\nparticles and endings they carry, and a compound by its parts too (\"환불 규정\" finds\n\"환불규정을\"); without one, each word (what is between white space) is in the title\nor the body as it is written there, ASCII letters in either case (\"환불\" finds\n\"환불규정을\", \"배포하다\" does not find \"배포합니다\"). Each hit is the card, the page,\nthe entry or the unit as it is now: its `kind`, its `title`, the container it is in\n(`containerId`, `containerKind`, and `containerTitle`, by which a client tells their\naddresses and names apart),\nand `snippet`, a piece of its body in stretches of plain text, those that matched\nmarked; the snippet is empty for a body that changed a moment ago, or has nothing to\nshow. The best match first (without a search server: those whose title holds every\nword, then the most recently changed). Nothing says how many match in all: fewer than\n`limit` means that no more of what the user reads matches (for a user with a role on\nmore containers than a search names, 1,000 with a search server and 10,000 without:\namong the 10,000 best matches of the workspace).\n\nA `q` of more than 200 characters, a `kind` that is none and a `limit` outside 1\nto 50 are 400; a `q` that is empty finds nothing. A user who searches more often\nthan the server lets one is told to wait (429, `Retry-After`). While the search\nserver does not answer, where it cannot hold its index, or where a search takes more\nthan three seconds, the answer is 503 with the reason `search_unavailable`: nothing\nelse of the server waits for it, and the database does not stand in for a search\nserver.\n\nA personal API token is taken, of either scope (`read` or `write`).",
@@ -42224,6 +43238,58 @@
           "workspaces"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/today/routines": {
+      "get": {
+        "description": "The workspace's routines that are not archived, by `sortOrder`, each with the\nreader's value of today, the days of this ISO week done and the weekly streak: what\nToday shows to check in with one tap. Empty for a workspace without routines. 404\nfor a guest.",
+        "operationId": "getTodayRoutines",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.",
+            "in": "header",
+            "name": "X-Fvoci-Time-Zone",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TodayRoutines"
+                }
+              }
+            },
+            "description": "Today's routines."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "My routines of today",
+        "tags": [
+          "workspaces"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/trash/containers": {

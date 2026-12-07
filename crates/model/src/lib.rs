@@ -79,6 +79,7 @@ mod reaction;
 mod recurrence;
 mod refusal;
 mod relation;
+pub mod routine;
 mod search;
 mod serde_util;
 mod settings;

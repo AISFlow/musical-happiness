@@ -113,6 +113,7 @@ mod restored_boards;
 mod restored_dependencies;
 mod revision_sources;
 mod revisions;
+mod routines;
 mod search_outbox;
 mod session_origin;
 mod sessions;

@@ -23,6 +23,7 @@ import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { RoutinesApi } from '../state/routine-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -158,6 +159,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** The routines of a workspace, fetched as their own chunk on first use (`routines.ts`). */
+  readonly routines = (): Promise<RoutinesApi> =>
+    (this.#routines ??= import('./routines.ts').then(
+      ({ ServerRoutines }) => new ServerRoutines(this.#http),
+      (error: unknown) => {
+        this.#routines = undefined;
+        throw error;
+      },
+    ));
+  #routines: Promise<RoutinesApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

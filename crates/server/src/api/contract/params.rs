@@ -226,3 +226,7 @@ parameter!(FsrsSourceTargetId: Query "sourceTargetId", String, False, "Optional 
 parameter!(FsrsTagFilter: Query "tag", String, False, "Optional exact tag filter for personal FSRS flashcards.");
 parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashcards returned (1-500, default 100).");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(RoutineId: Path "routineId", String, True, "The identifier of a routine of the workspace.");
+parameter!(RoutineLogDate: Path "logDate", String, True, "A day, `YYYY-MM-DD`: today or one of the 13 days before it, in the reader's time zone.");
+parameter!(RoutineFrom: Query "from", String, False, "The first day of the logs read, `YYYY-MM-DD`; with `to`, at most 371 days before it. Without both, this ISO week and the 52 before it, to today.");
+parameter!(RoutineTo: Query "to", String, False, "The last day of the logs read, `YYYY-MM-DD`; with `from`.");

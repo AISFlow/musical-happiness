@@ -80,6 +80,7 @@ mod query;
 mod reactions;
 mod recovery;
 mod references;
+mod routines;
 mod search;
 mod session;
 mod shared;
@@ -190,6 +191,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(routines::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())

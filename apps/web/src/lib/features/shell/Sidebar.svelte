@@ -18,6 +18,7 @@
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
+  import SproutIcon from '@lucide/svelte/icons/sprout';
   import SunIcon from '@lucide/svelte/icons/sun';
   import WaypointsIcon from '@lucide/svelte/icons/waypoints';
   import XIcon from '@lucide/svelte/icons/x';
@@ -58,6 +59,8 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     /** The knowledge graph of the workspace; none of an own space. */
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    /** The routines of the workspace, own space included. */
+    routines?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -75,7 +78,7 @@
     /** Fetches ahead what the search needs to open. */
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'routines') => void) | undefined;
   }
 
   let {
@@ -86,6 +89,7 @@
     onOpenTime,
     todayHub,
     graph,
+    routines,
     containerHref,
     favoritePlaces,
     beside,
@@ -139,6 +143,7 @@
   /** Today and the graph, each where the reader has it: side by side in a drawer with both. */
   const hubShown = $derived(Boolean(todayHub && workspace.me?.id));
   const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
+  const routinesShown = $derived(Boolean(routines && workspace.me?.id));
 
   const firstDiaryOffered = $derived(
     ownSpace &&
@@ -297,14 +302,28 @@
     />
   {/if}
 {/snippet}
+{#snippet routinesButton()}
+  {#if routines}
+    <SidebarNavButton
+      testId="open-routines"
+      active={routines.active}
+      label={m.shell_routines()}
+      onclick={routines.onOpen}
+      onWarm={() => onWarm?.('routines')}
+      icon={SproutIcon}
+    />
+  {/if}
+{/snippet}
 {#if !beside && hubShown && graphShown}
   <div class="grid shrink-0 grid-cols-2 gap-1 px-2 pb-1">
     {@render hub()}
     {@render graphButton()}
+    {#if routinesShown}{@render routinesButton()}{/if}
   </div>
 {:else}
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
+  {#if routinesShown}<div class="shrink-0 px-2 pb-1">{@render routinesButton()}</div>{/if}
 {/if}
 
 {#snippet tools(part: 'diary' | 'rest' | 'drawer')}

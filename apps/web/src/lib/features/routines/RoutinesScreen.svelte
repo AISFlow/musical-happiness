@@ -1,0 +1,274 @@
+<!--
+  The routines of a workspace (`/w/{workspaceId}/routines`): the reader's
+  habits and metrics as cards (RoutineCard.svelte), those archived listed
+  under them to bring back, and in a shared workspace the team's challenge
+  beside them on a wide page and under them otherwise. A new routine, a
+  change and a day are edited over the page (RoutineEditor, RoutineDayEditor).
+  The team docks beside the cards once the page is wide, and the cards stand
+  in two columns once there is room beside it: measured, not queried, so the
+  app's stylesheet gains no rule for it.
+-->
+<script lang="ts">
+  import './routine-hues.css';
+
+  import { onDestroy } from 'svelte';
+
+  import PlusIcon from '@lucide/svelte/icons/plus';
+
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import type { RoutineView } from '$lib/state/routine-types.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
+  import { Button } from '$lib/ui/button/index.js';
+
+  import RoutineCard from './RoutineCard.svelte';
+  import RoutineDayEditor from './RoutineDayEditor.svelte';
+  import RoutineEditor from './RoutineEditor.svelte';
+  import RoutineTeamPanel from './RoutineTeamPanel.svelte';
+  import { RoutinesStore } from './routines.svelte.ts';
+
+  let { workspace, workspaceId }: { workspace: Workspace; workspaceId: string } = $props();
+
+  /** Pixels: where the team docks, its column with the gap, and where cards pair up. */
+  const TEAM_DOCKS_AT = 1100;
+  const TEAM_WIDTH = 336;
+  const TWO_COLUMNS_AT = 780;
+
+  // The screen is made anew for another workspace (`RoutinesPage` keys it).
+  // svelte-ignore state_referenced_locally
+  const store = new RoutinesStore(workspace, workspaceId);
+  void store.load();
+  onDestroy(() => {
+    store.dispose();
+  });
+  nameWindow(() => [m.routine_title()]);
+
+  const locale = getLocale();
+  let editing = $state(false);
+  let edited = $state<RoutineView | undefined>();
+  let opener: HTMLElement | undefined;
+  let dayOpen = $state(false);
+  let day = $state<{ routineId: string; date: string } | undefined>();
+
+  const list = $derived(store.list);
+  const active = $derived(list?.routines.filter((one) => !one.archivedAt) ?? []);
+  const archived = $derived(list?.routines.filter((one) => one.archivedAt) ?? []);
+  const dayRoutine = $derived(day && store.routine(day.routineId));
+  /** The width of the page's content, measured. */
+  let width = $state(0);
+  const teamed = $derived(Boolean(list?.shared) && active.length > 0);
+  const docked = $derived(teamed && width >= TEAM_DOCKS_AT);
+  const twoColumns = $derived((docked ? width - TEAM_WIDTH : width) >= TWO_COLUMNS_AT);
+
+  function edit(routine: RoutineView | undefined, from: HTMLElement): void {
+    edited = routine;
+    opener = from;
+    editing = true;
+  }
+</script>
+
+<div class="screen routine-hues" data-testid="routines-page">
+  <div class="inner" bind:clientWidth={width}>
+    <header class="head">
+      <div>
+        <h1>{m.routine_title()}</h1>
+        <p>{m.routine_subtitle()}</p>
+      </div>
+      <Button
+        class="roomy:min-h-touch"
+        data-testid="routine-new"
+        onclick={(event: MouseEvent) => {
+          edit(undefined, event.currentTarget as HTMLElement);
+        }}
+      >
+        <PlusIcon class="size-4" aria-hidden="true" />
+        {m.routine_new()}
+      </Button>
+    </header>
+
+    {#if store.writeFailed}
+      <p class="notice" role="alert" data-testid="routine-write-failed">
+        {m.routine_write_failed()}
+      </p>
+    {/if}
+
+    {#if store.status === 'failed' && !list}
+      <div class="empty" role="alert">
+        <p>{m.routine_failed()}</p>
+        <Button variant="outline" onclick={() => void store.load()}>{m.routine_retry()}</Button>
+      </div>
+    {:else if !list}
+      <p class="empty" role="status">{m.app_loading()}</p>
+    {:else}
+      <div class="layout" class:docked>
+        <div class="main">
+          {#if active.length === 0}
+            <div class="empty" data-testid="routines-empty">
+              <h2>{m.routine_empty_title()}</h2>
+              <p>{m.routine_empty_body()}</p>
+            </div>
+          {:else}
+            <div class="cards" class:two={twoColumns}>
+              {#each active as routine (routine.id)}
+                <RoutineCard
+                  {store}
+                  {routine}
+                  today={list.today}
+                  {locale}
+                  onEdit={edit}
+                  onPickDay={(picked: RoutineView, date: string) => {
+                    day = { routineId: picked.id, date };
+                    dayOpen = true;
+                  }}
+                />
+              {/each}
+            </div>
+          {/if}
+          {#if archived.length > 0}
+            <section class="archived" aria-labelledby="routines-archived">
+              <h2 id="routines-archived">{m.routine_archived_heading()}</h2>
+              <ul>
+                {#each archived as routine (routine.id)}
+                  <li data-hue={routine.color} data-testid="routine-archived">
+                    <span class="title">{routine.icon} {routine.title}</span>
+                    {#if routine.canEdit}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        class="roomy:min-h-touch"
+                        data-testid="routine-unarchive"
+                        onclick={() => void store.patch(routine.id, { archived: false })}
+                      >
+                        {m.routine_unarchive()}
+                      </Button>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/if}
+        </div>
+        {#if teamed}
+          <aside class="team">
+            <RoutineTeamPanel {workspace} {store} routines={active} today={list.today} {locale} />
+          </aside>
+        {/if}
+      </div>
+    {/if}
+  </div>
+</div>
+
+<RoutineEditor bind:open={editing} {store} routine={edited} returnFocus={() => opener} />
+{#if day}
+  <RoutineDayEditor bind:open={dayOpen} {store} routine={dayRoutine} date={day.date} {locale} />
+{/if}
+
+<style>
+  .screen {
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 1rem 1rem calc(1rem + var(--safe-bottom) + var(--keyboard));
+  }
+
+  .inner {
+    display: grid;
+    max-width: 112rem;
+    gap: 1.25rem;
+    margin-inline: auto;
+  }
+
+  .head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  h1 {
+    font-size: 1.375rem;
+    font-weight: 700;
+  }
+
+  .head p,
+  .empty p {
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+  }
+
+  .notice {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+    background: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  .empty {
+    display: grid;
+    justify-items: center;
+    gap: 0.5rem;
+    padding: 3rem 1rem;
+    border: 1px dashed var(--border);
+    border-radius: 0.75rem;
+    text-align: center;
+  }
+
+  .empty h2 {
+    font-size: 1.0625rem;
+    font-weight: 600;
+  }
+
+  .layout,
+  .main,
+  .cards {
+    display: grid;
+    min-width: 0;
+    align-items: start;
+    gap: 1rem;
+  }
+
+  .archived {
+    display: grid;
+    gap: 0.5rem;
+  }
+
+  .archived h2 {
+    color: var(--muted-foreground);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .archived li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 0.5rem;
+  }
+
+  .archived .title {
+    overflow: hidden;
+    min-width: 0;
+    color: var(--muted-foreground);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .layout.docked {
+    grid-template-columns: minmax(0, 1fr) 20rem;
+  }
+
+  .docked .team {
+    position: sticky;
+    top: 0;
+  }
+
+  .cards.two {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+</style>
