@@ -8,6 +8,7 @@
  */
 import type { CalculationId } from './calculations.ts';
 import { cardUpdatedAt } from './card-time.ts';
+import { computedOf, displayComputed, exportComputed } from './computed.svelte.ts';
 import { dateOfInstant, daysOf, type CalendarDate, type DatePoint } from './dates.ts';
 import { diagnostics } from './diagnostics.ts';
 import { displayCalendarDate, displayDateTime, type DisplayContext } from './format.ts';
@@ -212,13 +213,26 @@ const dayOfMoment = (
 const UNKNOWN_BEHAVIOR = behavior({});
 
 /**
+ * A formula or a rollup: computed by the server for each card and read from
+ * what the open board read (`computedOf`), never stored on the card or edited.
+ */
+const COMPUTED_BEHAVIOR = behavior({
+  isReadOnly: true,
+  calculationOptions: ['none'],
+  displayValue: (_value, card, template, context) =>
+    displayComputed(computedOf(card.id, template.id), context),
+  exportValue: (_value, card, template, context) =>
+    exportComputed(computedOf(card.id, template.id), context),
+});
+
+/**
  * The behaviour of every kind of property. `file` has none of its own and behaves as
  * unknown, but in a CSV file, which names its files.
  */
 export const PROPERTY_BEHAVIORS: Record<PropertyType, PropertyBehavior> = {
-  // Computed by the server, never stored on a card: nothing of the card's own to show.
-  formula: UNKNOWN_BEHAVIOR,
-  rollup: UNKNOWN_BEHAVIOR,
+  // Computed by the server for each card, never stored on it.
+  formula: COMPUTED_BEHAVIOR,
+  rollup: COMPUTED_BEHAVIOR,
   text: textLike,
   url: textLike,
   email: textLike,
@@ -327,4 +341,6 @@ export const SELECTABLE_PROPERTY_TYPES: readonly PropertyType[] = [
   'updatedTime',
   'updatedBy',
   'relation',
+  'formula',
+  'rollup',
 ];

@@ -94,6 +94,22 @@ export async function renameProperty(
 }
 
 /**
+ * Changes what a property computes, or where the whole days of a date property end
+ * as deadlines: its `formula`, its `rollup`, its `deadlineTzMode`. A setting the
+ * server refuses (a formula that reads in a circle) leaves the board as it was.
+ */
+export async function setPropertySettings(
+  board: BoardStore,
+  propertyId: string,
+  settings: Pick<PropertyTemplate, 'formula' | 'rollup' | 'deadlineTzMode'>,
+): Promise<void> {
+  await board.changeBoard(
+    withTemplate(propertyId, (template) => ({ ...template, ...settings })),
+    'changePropertySettings',
+  );
+}
+
+/**
  * Whether the server takes `value` written under a property of the kind
  * `type`: a date value under a date, any other value under any other kind.
  * A card relation takes a list of identifiers, but checks each card it names

@@ -1,0 +1,167 @@
+/** The computed values of an open board: read when held, again after changes, dropped when let go. */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  computedNumber,
+  computedOf,
+  displayComputed,
+  exportComputed,
+  type ComputedCards,
+} from '$lib/logic/computed.svelte.ts';
+import type { Change } from '$lib/state/changes.ts';
+import type { Computed } from '$lib/state/computed-types.ts';
+import { COMPUTED_REREAD_MS, ComputedValues } from '$lib/state/computed-values.svelte.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+/** A workspace whose backend answers `values` with what the test hands it, one reading at a time. */
+function fakeWorkspace() {
+  const answers: ((cards: ComputedCards) => void)[] = [];
+  const listeners = new Set<(change: Change) => void>();
+  const values = vi.fn(
+    () =>
+      new Promise<ComputedCards>((resolve) => {
+        answers.push(resolve);
+      }),
+  );
+  const computed: Computed = { values, preview: vi.fn() };
+  const workspace = {
+    info: { id: 'ws' },
+    backend: {
+      computed: () => Promise.resolve(computed),
+      watchContainer: (_id: string, listener: (change: Change) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  } as unknown as Workspace;
+  const tell = (kind: Change['kind']) => {
+    for (const listener of listeners) listener({ kind } as Change);
+  };
+  return { workspace, values, answers, listeners, tell };
+}
+
+const flush = async () => {
+  for (let i = 0; i < 5; i += 1) await Promise.resolve();
+};
+
+const ESTIMATE = { c1: { double: { type: 'number', value: 6 } } } satisfies ComputedCards;
+
+describe('the computed values of a board', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('are read when held, once again after a burst of changes, and forgotten when let go', async () => {
+    const { workspace, values, answers, listeners, tell } = fakeWorkspace();
+    const board = new ComputedValues(workspace, 'b1');
+    const release = board.retain();
+    await flush();
+    expect(values).toHaveBeenCalledOnce();
+    answers[0]?.(ESTIMATE);
+    await flush();
+    expect(computedNumber('c1', 'double')).toBe(6);
+
+    tell('blocks');
+    tell('container');
+    tell('members');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS - 1);
+    expect(values).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(2);
+    answers[1]?.({ c1: { double: { type: 'error', value: 'divisionByZero' } } });
+    await flush();
+    expect(computedOf('c1', 'double')).toEqual({ type: 'error', value: 'divisionByZero' });
+
+    release();
+    release();
+    expect(computedOf('c1', 'double')).toBeUndefined();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('drop a reading a later one overtook', async () => {
+    const { workspace, answers, tell } = fakeWorkspace();
+    const board = new ComputedValues(workspace, 'b2');
+    const release = board.retain();
+    await flush();
+    tell('resync');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    answers[1]?.({ c2: { sum: { type: 'number', value: 2 } } });
+    await flush();
+    answers[0]?.({ c2: { sum: { type: 'number', value: 1 } } });
+    await flush();
+    expect(computedNumber('c2', 'sum')).toBe(2);
+    release();
+  });
+
+  it('stop while the board is parked, and read again for their holders when it is back', async () => {
+    const { workspace, values, answers, listeners } = fakeWorkspace();
+    const board = new ComputedValues(workspace, 'b3');
+    const release = board.retain();
+    await flush();
+    answers[0]?.({ c3: { n: { type: 'number', value: 3 } } });
+    await flush();
+
+    board.pause();
+    expect(computedOf('c3', 'n')).toBeUndefined();
+    expect(listeners.size).toBe(0);
+    board.reread();
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    expect(values).toHaveBeenCalledOnce();
+
+    board.resume();
+    await flush();
+    expect(values).toHaveBeenCalledTimes(2);
+    answers[1]?.({ c3: { n: { type: 'number', value: 4 } } });
+    await flush();
+    expect(computedNumber('c3', 'n')).toBe(4);
+    release();
+    board.resume();
+    await flush();
+    expect(values).toHaveBeenCalledTimes(2);
+  });
+
+  it('keep nothing of a card no longer in the answer', async () => {
+    const { workspace, answers, tell } = fakeWorkspace();
+    const board = new ComputedValues(workspace, 'b4');
+    const release = board.retain();
+    await flush();
+    answers[0]?.({
+      gone: { n: { type: 'number', value: 1 } },
+      kept: { n: { type: 'number', value: 2 } },
+    });
+    await flush();
+    tell('blocksDeleted');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    answers[1]?.({ kept: { n: { type: 'number', value: 2 } } });
+    await flush();
+    expect(computedOf('gone', 'n')).toBeUndefined();
+    expect(computedNumber('kept', 'n')).toBe(2);
+    release();
+  });
+});
+
+describe('a computed value as text', () => {
+  const context = { locale: 'en-US', timeZone: 'UTC', now: Date.UTC(2026, 11, 8) };
+
+  it('is written as the reader writes it, a fault as a spreadsheet writes one', () => {
+    expect(displayComputed({ type: 'number', value: 1234.5 }, context)).toBe('1,234.5');
+    expect(displayComputed({ type: 'bool', value: true }, context)).toBe('✓');
+    expect(displayComputed({ type: 'text', value: 'late' }, context)).toBe('late');
+    expect(displayComputed({ type: 'date', value: { from: '2026-12-31' } }, context)).toBe(
+      'December 31',
+    );
+    expect(displayComputed({ type: 'error', value: 'divisionByZero' }, context)).toBe('#DIV/0!');
+    expect(displayComputed(undefined, context)).toBe('');
+  });
+
+  it('goes into a CSV file as the server writes it: a number as it is, a fault blank', () => {
+    expect(exportComputed({ type: 'number', value: 1234.5 }, context)).toBe(1234.5);
+    expect(exportComputed({ type: 'error', value: 'notFinite' }, context)).toBe('');
+  });
+});

@@ -27,6 +27,7 @@ import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
+import type { Computed } from '../state/computed-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
@@ -148,6 +149,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
+  /** What boards compute, fetched as its own chunk the first time one is open (`computed.ts`). */
+  readonly computed = (): Promise<Computed> =>
+    (this.#computed ??= import('./computed.ts').then(
+      ({ ServerComputed }) => new ServerComputed(this.#http),
+      (error: unknown) => {
+        this.#computed = undefined;
+        throw error;
+      },
+    ));
+  #computed: Promise<Computed> | undefined;
   /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(
