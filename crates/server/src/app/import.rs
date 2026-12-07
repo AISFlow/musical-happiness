@@ -17,6 +17,7 @@ use fvoci_model::{
     ContainersAndBlocks, PageLimits, Upload, WorkspaceRole,
 };
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::App;
 use super::export::ARCHIVE_VERSION;
@@ -353,10 +354,8 @@ pub(super) fn drop_orphans(containers_and_blocks: &mut ContainersAndBlocks) -> u
     before - blocks.len()
 }
 
-/// The names a board line gives the files of its directory (`fileNames`, by the names
-/// of their entries), read as an upload's name is ([`CleanFilename::parse`]), with the
-/// extension of the entry's name. A name that is none, or of another extension, is left
-/// out: its file is stored under the name of its entry ([`name_in`]).
+/// The names a board line gives the files of its directory (`fileNames`, keyed in NFC to
+/// match [`entry_name`]), parsed via [`CleanFilename::parse`] with matching extension.
 fn file_names_of(board: &Value) -> FileNames {
     let Some(names) = board.get("fileNames").and_then(Value::as_object) else {
         return FileNames::new();
@@ -366,12 +365,12 @@ fn file_names_of(board: &Value) -> FileNames {
         let Some(name) = name.as_str() else {
             continue;
         };
+        let nfc_entry: String = entry.nfc().collect();
         match CleanFilename::parse(name) {
-            Ok(name) if stored_extension(name.as_str()) == stored_extension(entry) => {
-                kept.insert(entry.clone(), name);
+            Ok(name) if stored_extension(name.as_str()) == stored_extension(&nfc_entry) => {
+                kept.insert(nfc_entry, name);
             }
             Ok(_) => {}
-            // The entry's stored name stays out of the log: it is what the file is asked for by.
             Err(unfit) => {
                 tracing::debug!(%unfit, "a name of fileNames is no file's; its entry's is kept");
             }
@@ -380,8 +379,7 @@ fn file_names_of(board: &Value) -> FileNames {
     kept
 }
 
-/// The stored names a board line says the export did not find (`missingFiles`): the
-/// strings of the list, anything else in it left out.
+/// The stored names a board line says the export did not find (`missingFiles`, in NFC).
 fn missing_files_of(board: &Value) -> HashSet<String> {
     board
         .get("missingFiles")
@@ -389,7 +387,7 @@ fn missing_files_of(board: &Value) -> HashSet<String> {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(str::to_owned)
+        .map(|name| name.nfc().collect())
         .collect()
 }
 
@@ -466,6 +464,7 @@ fn clear_values_of_another_kind(containers_and_blocks: &mut ContainersAndBlocks)
 mod archive;
 mod bundle;
 mod bundle_path;
+mod bundle_stream;
 mod document;
 #[cfg(test)]
 mod external_tests;
@@ -481,11 +480,14 @@ mod places;
 mod pointing;
 mod spreadsheet;
 mod staged;
+mod staged_blobs;
 mod summary;
 #[cfg(test)]
 mod tests;
 mod trello;
 mod trello_wire;
+#[cfg(test)]
+mod wave27b_tests;
 mod zip_name;
 
 pub use spreadsheet::{

@@ -1,11 +1,7 @@
 //! Server-side `CommonMark` + GFM to fvoci [`Body`](fvoci_model::Body) converter.
 //!
-//! Converts Markdown text from Trello cards/comments and Notion pages into `ProseMirror`
-//! JSON documents validated against [`Body::parse`](fvoci_model::Body::parse) (and
-//! therefore the allowlist in `fvoci_model::allowlist`). Never fetches remote URLs:
-//! external image URLs become plain links, disallowed link schemes drop their target, and
-//! local images or files are emitted only when an [`AssetResolver`] confirms they exist
-//! inside the uploaded bundle.
+//! Converts Markdown into `ProseMirror` JSON validated against `Body::parse` (never
+//! fetching remote URLs; local assets resolve strictly via [`AssetResolver`]).
 
 use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, is_id};
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
@@ -27,7 +23,7 @@ use crate::error::AppError;
 mod fvoci;
 mod table;
 mod toggles;
-pub(crate) use fvoci::fvoci_markdown_to_blocks;
+pub(crate) use fvoci::{fvoci_markdown_to_blocks, markdown_to_blocks_with_wikilinks};
 
 /// Early cap on raw inline/cell items before merging to prevent unbounded vector growth.
 const MAX_RAW_INLINES: usize = BODY_MAX_NODES * 4;
@@ -608,6 +604,9 @@ impl<'r> Converter<'r> {
         else {
             return Ok(());
         };
+        if wiki && !self.options.contains(Options::ENABLE_MATH) {
+            return self.finish_external_wikilink(&dest, inlines);
+        }
         if wiki && !is_id(&dest) {
             return self.push_text(&format!("[[{}]]", collect_plain_text(&inlines)));
         }

@@ -6,10 +6,7 @@
 //! The schema is this server's own: a list of migrations applied by sqlx's migrator.
 //!
 //! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! the types of `db.rs`, and `clippy.toml` refuses `leak`s.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -140,6 +137,7 @@ mod webhook_deliveries;
 mod webhook_endpoints;
 mod webhook_outbox;
 mod welcome;
+pub mod wiki_seals;
 mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;

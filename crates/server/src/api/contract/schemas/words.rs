@@ -61,4 +61,13 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("WorkspaceRole", Members::AsWritten),
     ("OrgRole", Members::AsWritten),
     ("OrgKind", Members::AsWritten),
+    ("WikiRevisionDiff", Members::All),
+    ("CreateRevisionSealRequest", Members::AsWritten),
+    ("CounterSignSealRequest", Members::AsWritten),
+    ("SealSignOff", Members::All),
+    ("WikiRevisionSeal", Members::All),
+    ("SealVerification", Members::All),
+    ("StarterTemplatePreset", Members::AsWritten),
+    ("CreateStarterTemplateRequest", Members::AsWritten),
+    ("StarterTemplateCreated", Members::All),
 ];

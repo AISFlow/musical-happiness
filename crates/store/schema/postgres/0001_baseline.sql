@@ -3623,6 +3623,106 @@ CREATE TABLE product_daily_stats (
             AND bucket = 'all')),
     CONSTRAINT product_daily_stats_k_anonymity_check CHECK (count IS NULL OR count >= 5)
 );
+
+-- Wave 27B: PG17-19 compressed wiki revisions (`body_versions.body`) and immutable
+-- append-only ELN SHA-256 revision sealing (`wiki_revision_seals`) with reviewer/PI
+-- counter-sign (`wiki_revision_seal_signoffs`).
+ALTER TABLE body_versions ALTER COLUMN body SET STORAGE EXTENDED;
+
+CREATE FUNCTION wiki_revision_seals_are_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.org_id) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a sealed wiki revision record is immutable and cannot be changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION wiki_revision_seals_are_kept() FROM PUBLIC;
+
+CREATE FUNCTION wiki_revision_seal_signoffs_are_kept() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND NOT EXISTS (SELECT 1 FROM organizations WHERE id = OLD.org_id) THEN
+        RETURN OLD;
+    END IF;
+    RAISE EXCEPTION 'a wiki revision seal counter-sign record is immutable and cannot be changed or removed'
+        USING ERRCODE = 'restrict_violation';
+END $$;
+REVOKE ALL ON FUNCTION wiki_revision_seal_signoffs_are_kept() FROM PUBLIC;
+
+CREATE TABLE wiki_revision_seals (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    id uuid NOT NULL,
+    wiki_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    version bigint NOT NULL,
+    content_sha256 text NOT NULL,
+    attachment_digests jsonb NOT NULL DEFAULT '[]'::jsonb,
+    sealed_by uuid NOT NULL,
+    sealed_at timestamptz NOT NULL,
+    note text NOT NULL DEFAULT '',
+    CONSTRAINT wiki_revision_seals_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT wiki_revision_seals_block_version_key UNIQUE (org_id, block_id, version),
+    CONSTRAINT wiki_revision_seals_sha256_check CHECK (content_sha256 ~ '^[0-9a-f]{64}$'),
+    CONSTRAINT wiki_revision_seals_note_len_check CHECK (char_length(note) <= 500),
+    CONSTRAINT wiki_revision_seals_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT wiki_revision_seals_sealed_by_fkey
+        FOREIGN KEY (sealed_by) REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX wiki_revision_seals_org_wiki_idx
+    ON wiki_revision_seals (org_id, wiki_id, sealed_at DESC);
+CREATE INDEX wiki_revision_seals_org_block_version_idx
+    ON wiki_revision_seals (org_id, block_id, version DESC);
+CREATE INDEX wiki_revision_seals_sealed_by_idx
+    ON wiki_revision_seals (sealed_by);
+CREATE TRIGGER wiki_revision_seals_are_kept
+    BEFORE UPDATE OR DELETE ON wiki_revision_seals
+    FOR EACH ROW EXECUTE FUNCTION wiki_revision_seals_are_kept();
+ALTER TABLE wiki_revision_seals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wiki_revision_seals FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON wiki_revision_seals USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE wiki_revision_seal_signoffs (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    id uuid NOT NULL,
+    seal_id uuid NOT NULL,
+    reviewer_id uuid NOT NULL,
+    signed_at timestamptz NOT NULL,
+    note text NOT NULL DEFAULT '',
+    CONSTRAINT wiki_revision_seal_signoffs_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT wiki_revision_seal_signoffs_seal_reviewer_key
+        UNIQUE (org_id, seal_id, reviewer_id),
+    CONSTRAINT wiki_revision_seal_signoffs_note_len_check CHECK (char_length(note) <= 500),
+    CONSTRAINT wiki_revision_seal_signoffs_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT wiki_revision_seal_signoffs_seal_org_fkey
+        FOREIGN KEY (org_id, seal_id) REFERENCES wiki_revision_seals (org_id, id)
+        ON DELETE CASCADE,
+    CONSTRAINT wiki_revision_seal_signoffs_reviewer_id_fkey
+        FOREIGN KEY (reviewer_id) REFERENCES users (id) ON DELETE RESTRICT
+);
+CREATE INDEX wiki_revision_seal_signoffs_seal_idx
+    ON wiki_revision_seal_signoffs (org_id, seal_id, signed_at);
+CREATE INDEX wiki_revision_seal_signoffs_reviewer_idx
+    ON wiki_revision_seal_signoffs (reviewer_id);
+CREATE TRIGGER wiki_revision_seal_signoffs_are_kept
+    BEFORE UPDATE OR DELETE ON wiki_revision_seal_signoffs
+    FOR EACH ROW EXECUTE FUNCTION wiki_revision_seal_signoffs_are_kept();
+ALTER TABLE wiki_revision_seal_signoffs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

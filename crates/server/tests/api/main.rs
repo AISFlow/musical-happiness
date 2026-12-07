@@ -288,6 +288,7 @@ mod users;
 mod view_writes;
 mod visibility;
 mod wave24c;
+mod wave27b_notion_eln_templates;
 mod webhook_presets;
 mod webhook_sink;
 mod websocket;

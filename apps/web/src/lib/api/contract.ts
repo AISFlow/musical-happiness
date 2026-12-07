@@ -8111,6 +8111,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/starter-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an atomic 1-click starter template kit (`EDU`, `IRB`, `TEAM`)
+         * @description Materializes a multi-container workspace starter kit (`edu_lab_seminar`,
+         *     `irb_recruitment`, or `team_project`) in a single atomic transaction, localized to the
+         *     caller's language (`ko`/`en`). `irb_recruitment` includes a non-PII screening board and
+         *     preconfigured immutable-consent intake form (`board_form_consents` + `409 consent_changed`)
+         *     and requires a shared organization workspace.
+         */
+        post: operations["createStarterTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/subscriptions": {
         parameters: {
             query?: never;
@@ -9334,6 +9358,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{fromVersion}/diff/{toVersion}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Line-by-line Markdown diff between two kept revisions of a wiki page
+         * @description Compares the canonical Markdown rendering of `fromVersion` and `toVersion` stored in
+         *     PostgreSQL `body_versions`, returning unified diff hunks (`equal`, `added`, `removed`).
+         *     For whoever reads the wiki; 404 when either revision is missing.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getPageBodyVersionDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}": {
         parameters: {
             query?: never;
@@ -9378,6 +9426,95 @@ export interface paths {
          *     any more, or names a file (an image, a file block) the wiki no longer has, is 409.
          */
         post: operations["restorePageBodyVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Seal a kept wiki page revision with an immutable SHA-256 digest
+         * @description Computes and appends an immutable `SHA-256` timestamp seal covering the revision's
+         *     canonical NFC Markdown, lexicographically sorted attachment blob digests, UTC timestamp,
+         *     and author identifier. Requires `can_seal_revisions` (`403 plan_limit` when disabled).
+         */
+        post: operations["sealPageBodyVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a printable HTML verification receipt for a sealed revision
+         * @description Re-verifies the seal and returns a self-contained HTML receipt with RFC 6266/8187
+         *     `Content-Disposition` attachment headers. Available on all plans.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["downloadPageRevisionSealReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/sign-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Counter-sign a sealed wiki revision as a reviewer or PI
+         * @description Records an immutable append-only reviewer/PI counter-sign (`점검자 확인`) distinct from
+         *     the sealing author. Requires `can_seal_revisions` (`403 plan_limit` when disabled).
+         */
+        post: operations["counterSignPageRevisionSeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/body-versions/{version}/seal/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deterministically verify a sealed wiki page revision
+         * @description Recomputes the canonical `SHA-256` digest from stored revision content and attachment
+         *     blobs and confirms whether it still matches the immutable seal. Available on all plans.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["verifyPageRevisionSeal"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -9587,6 +9724,30 @@ export interface paths {
          *     below it, and of each page numbered anew to leave it room.
          */
         post: operations["restorePage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/seals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Immutable ELN revision seals on a wiki page
+         * @description Lists every SHA-256 timestamp seal and reviewer/PI counter-sign recorded on this page,
+         *     newest revision first. Readable across all plans so audit history never degrades after
+         *     a plan change.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["listPageRevisionSeals"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11727,6 +11888,11 @@ export interface components {
             /** @description Optional custom title for the copied container; defaults to a localized copy title. */
             title?: string | null;
         };
+        /** @description Request body for a reviewer or PI counter-signing a sealed wiki revision. */
+        CounterSignSealRequest: {
+            /** @description Optional bounded inspection note (at most 500 characters). */
+            note?: string;
+        };
         /**
          * @description A course exam with the caller's own score (if any) and aggregate statistics across
          *     active enrolled course members.
@@ -11929,6 +12095,17 @@ export interface components {
             todayCount: number;
             /** @description Live units of the course in outline tree order (chapters and trashed units excluded). */
             units: components["schemas"]["ScheduledUnit"][];
+        };
+        /** @description Request body for creating an immutable SHA-256 seal on a kept wiki revision. */
+        CreateRevisionSealRequest: {
+            /** @description Optional bounded seal note (at most 500 characters). */
+            note?: string;
+        };
+        /** @description Request payload for creating a 1-click atomic starter template kit in a workspace. */
+        CreateStarterTemplateRequest: {
+            /** @description Starter kit preset to materialize atomically. */
+            preset: components["schemas"]["StarterTemplatePreset"];
+            visibility?: components["schemas"]["ContainerVisibility"] | null;
         };
         /** @description Request body for manually logging a completed time entry (`POST /users/me/time/entries`). */
         CreateTimeEntryRequest: {
@@ -16193,6 +16370,41 @@ export interface components {
             /** @description Identifier of the unit block. */
             unitId: string;
         };
+        /** @description An immutable reviewer/PI counter-sign (`점검자 확인`) on a sealed wiki revision. */
+        SealSignOff: {
+            /** @description Unique identifier of this counter-sign record. */
+            id: string;
+            /** @description Optional bounded inspection note recorded at sign-off time. */
+            note: string;
+            /** @description User identifier of the reviewer or PI who counter-signed. */
+            reviewerId: string;
+            /**
+             * Format: int64
+             * @description When the reviewer counter-signed, in milliseconds since the Unix epoch.
+             */
+            signedAt: number;
+        };
+        /** @description Deterministic cryptographic verification outcome for a sealed wiki revision. */
+        SealVerification: {
+            /** @description Number of attachment blob digests included in the seal. */
+            attachmentCount: number;
+            /** @description Digest freshly recomputed from stored content, or `null` if revision/attachments are missing. */
+            computedSha256: string | null;
+            /** @description Cryptographic algorithm (`SHA-256`). */
+            digestAlgorithm: string;
+            /** @description Canonical byte framing version (`fvoci-eln-seal-v1`). */
+            digestVersion: string;
+            /** @description Digest recorded when the revision was sealed. */
+            expectedSha256: string;
+            /** @description Stored names of any referenced attachments missing during verification. */
+            missingAttachments: string[];
+            /** @description The sealed revision record and its reviewer/PI counter-signs. */
+            seal: components["schemas"]["WikiRevisionSeal"];
+            /** @description RFC3339 millisecond UTC timestamp encoded in the canonical digest. */
+            sealedAtRfc3339: string;
+            /** @description `true` iff the stored revision body and all referenced attachments recompute to `expectedSha256`. */
+            verified: boolean;
+        };
         /** @description One thing a search found: the user reads it now. */
         SearchHit: {
             /** @description The identifier of the board, wiki, diary or course the match is in. */
@@ -16510,6 +16722,19 @@ export interface components {
              */
             stopped?: components["schemas"]["TimeEntry"];
         };
+        /** @description Containers and optional intake form atomically materialized by a starter template. */
+        StarterTemplateCreated: {
+            /** @description Newly created containers in creation order (primary board first, followed by wiki). */
+            containers: components["schemas"]["Container"][];
+            form: components["schemas"]["BoardForm"] | null;
+            /** @description The preset that was materialized. */
+            preset: components["schemas"]["StarterTemplatePreset"];
+        };
+        /**
+         * @description Built-in multi-container starter template presets created atomically in one click.
+         * @enum {string}
+         */
+        StarterTemplatePreset: "edu_lab_seminar" | "irb_recruitment" | "team_project";
         /** @description A subscription to the changes of a block. */
         Subscription: {
             /** @description The identifier of the block subscribed to. */
@@ -18885,6 +19110,62 @@ export interface components {
         WelcomeBoard: {
             /** @description The identifier of the new board. */
             boardId: string;
+        };
+        /** @description Line-by-line Markdown diff between two kept revisions of a wiki page. */
+        WikiRevisionDiff: {
+            /**
+             * Format: int32
+             * @description Total number of `added` lines across all returned hunks.
+             */
+            addedLines: number;
+            /**
+             * Format: int64
+             * @description Base revision number compared from.
+             */
+            fromVersion: number;
+            /** @description Changed unified diff hunks with surrounding context lines. */
+            hunks: components["schemas"]["FileVersionDiffHunk"][];
+            /**
+             * Format: int32
+             * @description Total number of `removed` lines across all returned hunks.
+             */
+            removedLines: number;
+            /**
+             * Format: int64
+             * @description Target revision number compared to.
+             */
+            toVersion: number;
+            /** @description Whether either side or the diff computation hit safety limits and was truncated. */
+            truncated: boolean;
+        };
+        /** @description An immutable SHA-256 timestamp seal (`연구노트 시점 봉인`) on a wiki page revision. */
+        WikiRevisionSeal: {
+            /** @description Lexicographically sorted lowercase hex SHA-256 digests of attachments referenced by the revision. */
+            attachmentDigests: string[];
+            /** @description Canonical lowercase hex SHA-256 digest covering content, attachments, timestamp, and author. */
+            contentSha256: string;
+            /** @description Unique identifier of this seal record. */
+            id: string;
+            /** @description Optional bounded note recorded when sealing. */
+            note: string;
+            /** @description Identifier of the wiki page. */
+            pageId: string;
+            /**
+             * Format: int64
+             * @description When the revision was sealed, in milliseconds since the Unix epoch.
+             */
+            sealedAt: number;
+            /** @description User identifier of the author who created the seal. */
+            sealedBy: string;
+            /** @description Immutable reviewer/PI counter-sign records, oldest first. */
+            signOffs: components["schemas"]["SealSignOff"][];
+            /**
+             * Format: int64
+             * @description Kept body version number that was sealed.
+             */
+            version: number;
+            /** @description Identifier of the wiki holding the page. */
+            wikiId: string;
         };
         /** @description A workspace of an organization. */
         Workspace: {
@@ -31867,6 +32148,54 @@ export interface operations {
             };
         };
     };
+    createStarterTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateStarterTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description The created starter template containers and optional intake form. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterTemplateCreated"];
+                };
+            };
+            /** @description IRB starter template requested inside a personal space. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     createSubscription: {
         parameters: {
             query?: never;
@@ -34790,6 +35119,46 @@ export interface operations {
             };
         };
     };
+    getPageBodyVersionDiff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+                /** @description The base revision number of the wiki page to compare from. */
+                fromVersion: number;
+                /** @description The target revision number of the wiki page to compare to. */
+                toVersion: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unified line-by-line Markdown diff between the two kept revisions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionDiff"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getPageBodyVersion: {
         parameters: {
             query?: never;
@@ -34853,6 +35222,205 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sealPageBodyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+                /** @description The number of the version of the page's body, as `getPageBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRevisionSealRequest"];
+            };
+        };
+        responses: {
+            /** @description The immutable revision seal. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"];
+                };
+            };
+            /** @description Plan does not include `can_seal_revisions` (`plan_limit`) or caller cannot edit the wiki. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Revision is already sealed or references a missing attachment. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadPageRevisionSealReceipt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+                /** @description The number of the version of the page's body, as `getPageBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Printable HTML verification receipt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    counterSignPageRevisionSeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+                /** @description The number of the version of the page's body, as `getPageBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CounterSignSealRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated seal including the recorded counter-sign. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"];
+                };
+            };
+            /** @description Plan lacks `can_seal_revisions`, caller cannot edit the wiki, or caller is the sealing author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This reviewer has already counter-signed this seal. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyPageRevisionSeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+                /** @description The number of the version of the page's body, as `getPageBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deterministic verification result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SealVerification"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -35199,6 +35767,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listPageRevisionSeals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immutable seals recorded on the page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"][];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -27,6 +27,7 @@ import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
+import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
 import { ServerApiTokens } from './api-tokens.ts';
@@ -147,6 +148,33 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
+  /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
+  readonly wikiRevisions = (): Promise<WikiRevisions> =>
+    (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(
+      ({ ServerWikiRevisions }) =>
+        new ServerWikiRevisions(
+          (path, params, options) => this.inWorkspace(path, params, options),
+          (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
+        ),
+      (error: unknown) => {
+        this.#wikiRevisions = undefined;
+        throw error;
+      },
+    ));
+  #wikiRevisions: Promise<WikiRevisions> | undefined;
+  /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
+  readonly starterTemplates = (): Promise<StarterTemplates> =>
+    (this.#starterTemplates ??= import('./starter-templates.ts').then(
+      ({ ServerStarterTemplates }) =>
+        new ServerStarterTemplates(this.#http, (made) => {
+          this.learnPlaces(made);
+        }),
+      (error: unknown) => {
+        this.#starterTemplates = undefined;
+        throw error;
+      },
+    ));
+  #starterTemplates: Promise<StarterTemplates> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

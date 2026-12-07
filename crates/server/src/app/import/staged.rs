@@ -10,6 +10,7 @@
 //! back the database transaction so nothing is left behind.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use fvoci_model::{
     Block, BlockType, CleanFilename, Container, ContainerKind, ContainersAndBlocks,
@@ -17,7 +18,7 @@ use fvoci_model::{
 };
 
 use super::bundle::{BundleEntry, SafeBundle};
-use super::files::StagedFiles;
+use super::staged_blobs::StagedBlobs;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
 use super::zip_name::spelled;
 use super::{ImportOptions, clear_values_of_another_kind, drop_orphans, places};
@@ -53,10 +54,10 @@ pub(crate) struct StagedArchive {
     pub(crate) summary: ImportSummary,
 }
 
-/// File prepared for writing to `FileBackend` before the single DB commit transaction.
-struct PreparedFile {
-    record: FileRecord,
-    entry: BundleEntry,
+/// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
+pub(super) struct PreparedFile {
+    pub(super) record: FileRecord,
+    pub(super) entry: BundleEntry,
 }
 
 impl App {
@@ -125,25 +126,21 @@ impl App {
             self.require_makes(container)?;
         }
 
-        let total_new_bytes = prepared_files.iter().fold(0_u64, |acc, file| {
-            acc.saturating_add(u64::try_from(file.record.size).unwrap_or(0))
-        });
-        let reservation = self.reserve_org_storage(total_new_bytes).await?;
-
-        let staged_files = self
-            .write_staged_files(
-                bundle,
-                &mut prepared_files,
-                limits.max_file_bytes,
-                reservation,
-            )
-            .await?;
+        let deadline = Instant::now() + limits.parse_timeout;
+        let staged_blobs = StagedBlobs::stream_bundle_files(
+            self,
+            bundle,
+            &mut prepared_files,
+            limits.max_file_bytes,
+            deadline,
+        )
+        .await?;
 
         let records: Vec<FileRecord> = prepared_files.into_iter().map(|file| file.record).collect();
         let commit_result = self
             .store()
             .create_containers(
-                NewContainers::whole(&mut combined).recording(&records),
+                NewContainers::whole(&mut combined).recording_committed_blobs(&records),
                 &options.modified_by,
             )
             .await
@@ -151,11 +148,11 @@ impl App {
 
         let members = match commit_result {
             Ok(members) => {
-                staged_files.settle().await;
+                staged_blobs.settle();
                 members
             }
             Err(error) => {
-                staged_files.give_up().await;
+                staged_blobs.give_up().await;
                 return Err(AppError::from(error).context("error committing staged import"));
             }
         };
@@ -173,59 +170,6 @@ impl App {
             .collect();
         Ok(summary)
     }
-
-    /// Streams every prepared file from `bundle` to `FileBackend` under `writing` marks,
-    /// populating bounded extracted `search_text` outside any database transaction.
-    /// Gives up every file written on the first failure.
-    async fn write_staged_files(
-        &self,
-        bundle: Option<&SafeBundle>,
-        files: &mut [PreparedFile],
-        max_file_bytes: u64,
-        reservation: crate::app::plans::StorageReservationGuard,
-    ) -> Result<StagedFiles, AppError> {
-        let mut staged = StagedFiles::with_reservation(self, reservation);
-        if files.is_empty() {
-            return Ok(staged);
-        }
-        let Some(bundle) = bundle else {
-            staged.give_up().await;
-            return Err(AppError::internal(
-                "staged import declared files without a source bundle",
-            ));
-        };
-        for prepared in files {
-            if let Err(error) =
-                write_one_staged_file(&mut staged, bundle, prepared, max_file_bytes).await
-            {
-                staged.give_up().await;
-                return Err(error);
-            }
-        }
-        Ok(staged)
-    }
-}
-
-async fn write_one_staged_file(
-    staged: &mut StagedFiles,
-    bundle: &SafeBundle,
-    prepared: &mut PreparedFile,
-    max_file_bytes: u64,
-) -> Result<(), AppError> {
-    let unpacked = staged.unpacked().await?;
-    let written_bytes = bundle
-        .unpack_to_file(&prepared.entry, max_file_bytes, &unpacked)
-        .await?;
-    if written_bytes > max_file_bytes {
-        return Err(AppError::too_large(
-            format_args!("staged file exceeds {max_file_bytes} bytes"),
-            max_file_bytes,
-        )
-        .with_reason(Reason::ArchiveEntryTooLarge));
-    }
-    let stored = staged.store(&prepared.record.path).await?;
-    crate::app::files::apply_text_extraction(&mut prepared.record, stored.extraction);
-    Ok(())
 }
 
 /// Runs [`prepare_staged_for_commit`] off the async runtime so validating and renewing IDs

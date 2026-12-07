@@ -100,6 +100,8 @@ mod server_lock;
 mod slots;
 mod snapshots;
 pub(crate) mod stamped;
+mod starter_templates;
+mod wiki_seals;
 
 pub use about::ServerMetadata;
 pub use accept_language::Device;

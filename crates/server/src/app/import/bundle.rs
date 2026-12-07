@@ -12,6 +12,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -21,6 +22,7 @@ use super::archive::{
 use super::bundle_path::{
     PathCheck, has_drive_prefix, is_control_or_bidi, join_bundle_prefix, validate_bundle_path,
 };
+use super::bundle_stream::{check_parse_deadline, parse_timeout_error, remaining_timeout};
 use super::summary::BundleLimits;
 use super::zip_name::{EntryName, EntryPath, EntryPaths, Head, entry_name, is_apple_double_name};
 use crate::app::doomed::Doomed;
@@ -33,7 +35,7 @@ const STREAM_CHUNK_BYTES: usize = 64 * 1024;
 /// An opened ZIP archive paired with its actual backing file byte length and raw-read
 /// byte counter so compression ratios never trust spoofable ZIP header metadata.
 #[derive(Debug, Clone)]
-struct OpenedArchive {
+pub(super) struct OpenedArchive {
     archive: Archive,
     file_len: u64,
     bytes_read: Arc<AtomicU64>,
@@ -52,6 +54,12 @@ pub(crate) struct BundleEntry {
     pub(crate) unpacked_bytes: u64,
 }
 
+impl BundleEntry {
+    pub(super) const fn entry_index(&self) -> usize {
+        self.entry_index
+    }
+}
+
 /// A validated, read-only handle to a ZIP bundle and any safely unpacked nested ZIPs.
 ///
 /// Temporary files holding nested ZIPs live under `_workdir` and are deleted on drop.
@@ -67,7 +75,7 @@ pub(crate) struct SafeBundle {
 
 /// Shared accounting budget across outer and nested ZIP archives.
 #[derive(Debug, Default)]
-struct BundleBudget {
+pub(super) struct BundleBudget {
     entries: u64,
     total_unpacked: u64,
     outer_file_len: u64,
@@ -78,27 +86,34 @@ struct BundleBudget {
 impl SafeBundle {
     /// Opens, scans, and validates a ZIP bundle at `path` off the async runtime.
     ///
-    /// Nested `.zip` archives are unpacked into sequentially named files inside a
-    /// temporary directory under `temp_root` (up to `limits.max_nested_zip_depth`,
-    /// `limits.max_nested_zips`, and `limits.max_total_nested_zip_bytes`) and validated
-    /// under the same global entry, decompressed-byte, and compression-ratio budget.
-    ///
     /// # Errors
     ///
-    /// Returns a 400 error for invalid ZIPs, path traversal, symlinks/special modes,
-    /// encrypted entries, excessive path depth/name length, or excessive nested ZIP depth;
-    /// and a 413 error for entry count, nested ZIP count/size, entry size, total unpacked
-    /// size, or per-entry/global compression ratio violations.
+    /// Returns 400 for invalid ZIPs, traversal, symlinks/special modes, encrypted entries,
+    /// excessive path depth/name length, nested ZIP depth, or parse timeout; and 413 for
+    /// entry count, nested ZIP count/size, entry/total byte, or compression ratio bounds.
     pub(crate) async fn open(
         path: &Path,
         temp_root: &Path,
         limits: BundleLimits,
     ) -> Result<Self, AppError> {
+        let deadline = Instant::now() + limits.parse_timeout;
+        let remain = remaining_timeout(deadline, limits.parse_timeout)?;
         let path = path.to_owned();
         let temp_root = temp_root.to_owned();
-        tokio::task::spawn_blocking(move || open_blocking(&path, &temp_root, limits))
+        let task =
+            tokio::task::spawn_blocking(move || open_blocking(&path, &temp_root, limits, deadline));
+        tokio::time::timeout(remain, task)
             .await
+            .map_err(|_| parse_timeout_error(limits.parse_timeout))?
             .map_err(|error| AppError::internal(format_args!("bundle scan task failed: {error}")))?
+    }
+
+    pub(super) fn opened_archive(&self, entry: &BundleEntry) -> OpenedArchive {
+        self.archives[entry.archive_index].clone()
+    }
+
+    pub(super) const fn limits(&self) -> BundleLimits {
+        self.limits
     }
 
     /// All validated regular file entries in deterministic bundle order.
@@ -114,22 +129,33 @@ impl SafeBundle {
         &self.skipped
     }
 
-    /// Reads a text entry (`.md`, `.csv`, `.json`) into memory up to `limit` bytes,
-    /// rejecting invalid UTF-8 and U+0000 characters.
+    /// Reads a text entry (`.md`, `.csv`, `.json`) into memory up to `limit` bytes.
     ///
     /// # Errors
     ///
-    /// Returns a 413 error if the entry exceeds `limit` or compression ratio bounds, and
-    /// a 400 error if the entry cannot be decompressed, is not UTF-8, or holds U+0000.
+    /// Returns 413 on byte/ratio bounds, and 400 on decompression, UTF-8, NUL, or timeout.
+    #[cfg(test)]
     pub(crate) async fn read_text(
         &self,
         entry: &BundleEntry,
         limit: u64,
     ) -> Result<String, AppError> {
+        let deadline = Instant::now() + self.limits.parse_timeout;
+        self.read_text_before(entry, limit, deadline).await
+    }
+
+    /// Reads a text entry up to `limit` bytes, enforcing a shared `deadline`.
+    pub(crate) async fn read_text_before(
+        &self,
+        entry: &BundleEntry,
+        limit: u64,
+        deadline: Instant,
+    ) -> Result<String, AppError> {
+        let remain = remaining_timeout(deadline, self.limits.parse_timeout)?;
         let mut opened = self.archives[entry.archive_index].clone();
         let entry_index = entry.entry_index;
         let limits = self.limits;
-        tokio::task::spawn_blocking(move || {
+        let task = tokio::task::spawn_blocking(move || {
             let mut bytes = Vec::new();
             let mut budget = BundleBudget::default();
             stream_decompress(
@@ -137,6 +163,7 @@ impl SafeBundle {
                 entry_index,
                 limit,
                 &limits,
+                deadline,
                 &mut budget,
                 &mut bytes,
             )?;
@@ -151,52 +178,11 @@ impl SafeBundle {
                 ));
             }
             Ok(text)
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("bundle read task failed: {error}")))?
-    }
-
-    /// Streams a validated entry directly to a file at `dest` without buffering it in RAM.
-    ///
-    /// # Errors
-    ///
-    /// Returns a 413 error if the entry exceeds `limit` or compression ratio bounds, a 400
-    /// error if decompression fails, or a 500 error if writing `dest` fails.
-    pub(crate) async fn unpack_to_file(
-        &self,
-        entry: &BundleEntry,
-        limit: u64,
-        dest: &Path,
-    ) -> Result<u64, AppError> {
-        let mut opened = self.archives[entry.archive_index].clone();
-        let entry_index = entry.entry_index;
-        let limits = self.limits;
-        let dest = dest.to_owned();
-        tokio::task::spawn_blocking(move || {
-            let file = std::fs::File::create(&dest).map_err(|error| {
-                AppError::internal(format_args!(
-                    "cannot create temporary file for entry: {error}"
-                ))
-            })?;
-            let mut out = io::BufWriter::new(file);
-            let mut budget = BundleBudget::default();
-            let written = stream_decompress(
-                &mut opened,
-                entry_index,
-                limit,
-                &limits,
-                &mut budget,
-                &mut out,
-            )?;
-            out.flush().map_err(|error| {
-                AppError::internal(format_args!(
-                    "cannot flush temporary file for entry: {error}"
-                ))
-            })?;
-            Ok(written)
-        })
-        .await
-        .map_err(|error| AppError::internal(format_args!("bundle unpack task failed: {error}")))?
+        });
+        tokio::time::timeout(remain, task)
+            .await
+            .map_err(|_| parse_timeout_error(self.limits.parse_timeout))?
+            .map_err(|error| AppError::internal(format_args!("bundle read task failed: {error}")))?
     }
 }
 
@@ -208,6 +194,7 @@ struct ScanState {
     paths: EntryPaths,
     skipped: Vec<String>,
     workdir: Option<Doomed>,
+    deadline: Instant,
 }
 
 /// Blocking implementation of [`SafeBundle::open`].
@@ -215,7 +202,9 @@ fn open_blocking(
     path: &Path,
     temp_root: &Path,
     limits: BundleLimits,
+    deadline: Instant,
 ) -> Result<SafeBundle, AppError> {
+    check_parse_deadline(deadline, limits.parse_timeout)?;
     let mut state = ScanState {
         budget: BundleBudget::default(),
         archives: Vec::new(),
@@ -223,6 +212,7 @@ fn open_blocking(
         paths: EntryPaths::default(),
         skipped: Vec::new(),
         workdir: None,
+        deadline,
     };
 
     let root = EntryPath::default();
@@ -261,6 +251,7 @@ fn scan_zip(
     }
     let mut retained_index: Option<usize> = None;
     for entry_index in 0..opened.archive.len() {
+        check_parse_deadline(state.deadline, limits.parse_timeout)?;
         state.budget.entries = state.budget.entries.saturating_add(1);
         if state.budget.entries > limits.max_entries {
             return Err(too_many_bundle_entries(limits.max_entries));
@@ -276,6 +267,7 @@ fn scan_zip(
                     entry_index,
                     limits.max_text_entry_bytes,
                     limits,
+                    state.deadline,
                     &mut state.budget,
                     &mut io::sink(),
                 )?;
@@ -312,6 +304,7 @@ fn scan_zip(
             entry_index,
             entry_limit,
             limits,
+            state.deadline,
             &mut state.budget,
             &mut head,
         )?;
@@ -389,6 +382,7 @@ fn scan_nested_zip(
             entry_index,
             nested_entry_limit,
             limits,
+            state.deadline,
             &mut state.budget,
             &mut out,
         )?;
@@ -482,14 +476,14 @@ fn validate_entry_metadata(
     Err(prefix.refused(&name, refused))
 }
 
-/// Streaming decompression enforcing per-entry byte limit, global decompressed byte budget,
-/// per-entry actual-bytes-read compression ratio, and overall outer-file compression ratio.
-/// Never trusts ZIP header `size()` or `compressed_size()`.
-fn stream_decompress(
+/// Streaming decompression enforcing `Read::take`, per-entry and global byte budgets,
+/// per-entry/global compression ratios, and `deadline`. Never trusts ZIP size headers.
+pub(super) fn stream_decompress(
     opened: &mut OpenedArchive,
     index: usize,
     entry_limit: u64,
     limits: &BundleLimits,
+    deadline: Instant,
     budget: &mut BundleBudget,
     out: &mut impl io::Write,
 ) -> Result<u64, AppError> {
@@ -499,10 +493,12 @@ fn stream_decompress(
         .by_index(index)
         .map_err(|error| zip_error(&error))?;
     let header_compressed = entry.compressed_size().min(opened.file_len);
+    let mut limited = entry.by_ref().take(entry_limit.saturating_add(1));
     let mut buf = vec![0_u8; STREAM_CHUNK_BYTES];
     let mut entry_read: u64 = 0;
     loop {
-        let count = match entry.read(&mut buf) {
+        check_parse_deadline(deadline, limits.parse_timeout)?;
+        let count = match limited.read(&mut buf) {
             Ok(0) => break,
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
