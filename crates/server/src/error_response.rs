@@ -5,12 +5,17 @@
 use axum::body::Body;
 use axum::extract::Request;
 use axum::http::header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use fvoci_model::{PROBLEM_MEDIA_TYPE, Problem};
 
 use crate::error::{AppError, ErrorKind};
+
+/// Mirrors `Problem.reason` for bodyless `HEAD` error responses (e.g. `tusHead`).
+const FVOCI_PROBLEM_REASON: HeaderName = HeaderName::from_static("fvoci-problem-reason");
+/// Mirrors `Problem.orgId` for bodyless `HEAD` error responses (e.g. `sso_required`).
+const FVOCI_PROBLEM_ORG_ID: HeaderName = HeaderName::from_static("fvoci-problem-org-id");
 
 /// The response with `problem` as its body, as `application/problem+json`.
 fn problem_response(problem: &Problem) -> Response {
@@ -88,6 +93,16 @@ impl IntoResponse for AppError {
             response
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from(seconds));
+        }
+        if let Some(reason) = body.reason.as_deref()
+            && let Ok(val) = HeaderValue::from_str(reason)
+        {
+            response.headers_mut().insert(FVOCI_PROBLEM_REASON, val);
+        }
+        if let Some(org_id) = body.org_id.as_deref()
+            && let Ok(val) = HeaderValue::from_str(org_id)
+        {
+            response.headers_mut().insert(FVOCI_PROBLEM_ORG_ID, val);
         }
         response.extensions_mut().insert(ReportedError(body));
         response
@@ -189,6 +204,12 @@ mod tests {
                 "too many attempts; try again later",
             ),
             (
+                AppError::checksum_mismatch("digest mismatch"),
+                460,
+                "checksum-mismatch",
+                "digest mismatch",
+            ),
+            (
                 AppError::internal("the disk is on fire at /var/lib"),
                 500,
                 "internal",
@@ -199,6 +220,12 @@ mod tests {
                 503,
                 "service-unavailable",
                 "not ready: database",
+            ),
+            (
+                AppError::new(ErrorKind::InsufficientStorage, "storage full"),
+                507,
+                "insufficient-storage",
+                "storage full",
             ),
         ];
         assert_eq!(cases.len(), ErrorKind::ALL.len(), "a case for every kind");

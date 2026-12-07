@@ -5,7 +5,7 @@
 use std::fmt::Display;
 use std::time::Duration;
 
-use prometheus::{IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry};
+use prometheus::{IntCounter, IntCounterVec, IntGauge, IntGaugeVec, Opts, Registry};
 
 use super::{Metrics, PREFIX, ScrapeRead};
 
@@ -119,6 +119,49 @@ pub(crate) struct OpenUploads {
     pub(crate) bytes: i64,
 }
 
+/// Why an upload or multipart upload was aborted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UploadAbortReason {
+    /// Client disconnected mid-upload before completion.
+    ClientDisconnect,
+    /// Upload exceeded the effective per-file byte ceiling (413).
+    PayloadTooLarge,
+    /// Organization storage quota refused the upload (507).
+    QuotaFull,
+    /// Client explicitly terminated a TUS session (`DELETE`).
+    Terminated,
+    /// Background reaper expired a stale TUS session past `Upload-Expires`.
+    Expired,
+    /// Background sweep aborted an orphan S3 multipart upload with no live upload row.
+    OrphanMultipart,
+    /// Upload failed due to storage, checksum, or I/O error.
+    Error,
+}
+
+impl UploadAbortReason {
+    const ALL: [Self; 7] = [
+        Self::ClientDisconnect,
+        Self::PayloadTooLarge,
+        Self::QuotaFull,
+        Self::Terminated,
+        Self::Expired,
+        Self::OrphanMultipart,
+        Self::Error,
+    ];
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::ClientDisconnect => "client_disconnect",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::QuotaFull => "quota_full",
+            Self::Terminated => "terminated",
+            Self::Expired => "expired",
+            Self::OrphanMultipart => "orphan_multipart",
+            Self::Error => "error",
+        }
+    }
+}
+
 /// The metrics of the database and the files.
 #[derive(Debug)]
 pub(super) struct StorageMetrics {
@@ -129,6 +172,9 @@ pub(super) struct StorageMetrics {
     uploads_open_bytes: IntGauge,
     /// The scrapes' reads of the open uploads.
     uploads_read: ScrapeRead,
+    uploads_aborted: IntCounterVec,
+    org_storage_drift_bytes: IntGauge,
+    org_storage_drift_fixes: IntCounter,
     archives: IntGaugeVec,
     copied: IntCounterVec,
 }
@@ -206,6 +252,8 @@ impl StorageMetrics {
                     .reset();
             }
         }
+        let (uploads_aborted, org_storage_drift_bytes, org_storage_drift_fixes) =
+            register_streaming_metrics(registry)?;
         Ok(Self {
             pool_connections,
             pool_idle,
@@ -213,10 +261,54 @@ impl StorageMetrics {
             uploads_open,
             uploads_open_bytes,
             uploads_read,
+            uploads_aborted,
+            org_storage_drift_bytes,
+            org_storage_drift_fixes,
             archives,
             copied,
         })
     }
+}
+
+fn register_streaming_metrics(
+    registry: &Registry,
+) -> prometheus::Result<(IntCounterVec, IntGauge, IntCounter)> {
+    let uploads_aborted = IntCounterVec::new(
+        Opts::new(
+            "uploads_aborted_total",
+            "Total uploads and orphan multipart uploads aborted, by reason.",
+        )
+        .namespace(PREFIX),
+        &["reason"],
+    )?;
+    registry.register(Box::new(uploads_aborted.clone()))?;
+    for reason in UploadAbortReason::ALL {
+        uploads_aborted
+            .with_label_values(&[reason.as_str()])
+            .reset();
+    }
+    let org_storage_drift_bytes = IntGauge::with_opts(
+        Opts::new(
+            "org_storage_drift_bytes",
+            "Total absolute byte drift detected and repaired across org_storage counters during \
+             the last housekeeping reconciliation pass.",
+        )
+        .namespace(PREFIX),
+    )?;
+    registry.register(Box::new(org_storage_drift_bytes.clone()))?;
+    let org_storage_drift_fixes = IntCounter::with_opts(
+        Opts::new(
+            "org_storage_drift_fixes_total",
+            "Total organization storage counter rows repaired by housekeeping reconciliation.",
+        )
+        .namespace(PREFIX),
+    )?;
+    registry.register(Box::new(org_storage_drift_fixes.clone()))?;
+    Ok((
+        uploads_aborted,
+        org_storage_drift_bytes,
+        org_storage_drift_fixes,
+    ))
 }
 
 impl Metrics {
@@ -255,6 +347,29 @@ impl Metrics {
         storage.pool_connections.set(i64::from(pool.connections));
         storage.pool_idle.set(i64::from(pool.idle));
         storage.pool_max.set(i64::from(pool.max_connections));
+    }
+
+    /// Counts an aborted upload or swept orphan multipart upload by `reason`.
+    pub(crate) fn upload_aborted(&self, reason: UploadAbortReason) {
+        if let Some(kept) = &self.kept {
+            kept.storage
+                .uploads_aborted
+                .with_label_values(&[reason.as_str()])
+                .inc();
+        }
+    }
+
+    /// Records the byte drift and repaired organization count from housekeeping storage
+    /// counter reconciliation.
+    pub(crate) fn record_storage_drift(&self, total_abs_drift_bytes: i64, orgs_fixed: u64) {
+        if let Some(kept) = &self.kept {
+            kept.storage
+                .org_storage_drift_bytes
+                .set(total_abs_drift_bytes);
+            if orgs_fixed > 0 {
+                kept.storage.org_storage_drift_fixes.inc_by(orgs_fixed);
+            }
+        }
     }
 
     /// Sets the open uploads to what `read` answers, for a scrape. `read` is what asks

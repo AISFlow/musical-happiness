@@ -21,8 +21,13 @@ import type { DisplayContext } from './format.ts';
 import { propertyBehavior, type ExportCell } from './properties.ts';
 import { cardProperty, type Card, type PropertyTemplate, type ViewQuery } from './wire.ts';
 
-/** The mark at the start of the file that says it is UTF-8. */
-export const CSV_BOM = '﻿';
+/** The mark at the start of the file that says it is UTF-8 (`EF BB BF`); owned by `csvText`. */
+export const CSV_BOM = '\uFEFF';
+
+/** Wraps UTF-8 BOM CSV text from `csvText` as a `text/csv;charset=utf-8` Blob. */
+export function csvBlob(csv: string): Blob {
+  return new Blob([csv], { type: 'text/csv;charset=utf-8' });
+}
 
 /** How a text a spreadsheet would take for a formula starts, once what it passes by is gone. */
 const FORMULA_START = /^[=+\-@]/;

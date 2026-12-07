@@ -17,7 +17,7 @@ use fvoci_model::{
     Block, BlockType, Category, Container, ContainerMember, ContainerVisibility, OrgKind,
     UserWorkspace, Workspace, WorkspaceRole, new_id,
 };
-use fvoci_server::app::{App, ChangeNotification, FileToUpload};
+use fvoci_server::app::{App, ChangeNotification};
 use fvoci_store::Tenant;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -122,13 +122,11 @@ impl Space {
             .save_file(&mut data, &board.id, "secret.txt")
             .await
             .expect("its file");
-        let upload = FileToUpload {
-            name: format!("{SECRET}.txt"),
-            size: 0,
-            content_type: String::new(),
-        };
         let upload = app
-            .create_upload(&owner_id, &board.id, upload)
+            .create_tus_upload(
+                &owner_id,
+                crate::tus_file_request(&board.id, &format!("{SECRET}.txt")),
+            )
             .await
             .expect("an upload of the owner's");
         let category = app
@@ -1771,11 +1769,12 @@ async fn a_provider_session_opens_nothing_of_a_space_whose_account_has_a_passwor
     by_provider.get(&format!("/w/{root}")).await.check_ok();
 
     for (method, suffix, operation) in WORKSPACE_ROUTES {
-        let method = method.parse().expect("an HTTP method");
+        let parsed_method: reqwest::Method = method.parse().expect("an HTTP method");
         let path = format!("/w/{}{}", space.workspace.id, fill_with_nothing(suffix));
-        let refused = Client::send(by_provider.request(method, &path).json(&json!({}))).await;
+        let refused =
+            Client::send(by_provider.request(parsed_method, &path).json(&json!({}))).await;
         if refused.status != StatusCode::UNAUTHORIZED
-            || refused.error_reason() != "password_sign_in_required"
+            || (*method != "HEAD" && refused.error_reason() != "password_sign_in_required")
             || space.named_in(&refused.text())
         {
             violations.push(format!("{operation}: {:?}", answer(&refused)));

@@ -139,7 +139,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "getFileVersions",
     "getFileVersion",
     "getFileVersionDiff",
-    "getUpload",
+    "tusHead",
     "getSharedContainer",
     "getSharedCards",
     "getSharedPageTree",

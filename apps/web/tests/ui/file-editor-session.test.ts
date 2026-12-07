@@ -13,11 +13,11 @@ import {
   type EditLimits,
 } from '$lib/file-viewer/editing.svelte.ts';
 import type { FromEditor, Loss, Recount, ToEditor } from '$lib/file-viewer/editor-protocol.ts';
+import type { WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
 import type {
   FileVersion,
   VersionsSource,
   VersionUpload,
-  WriteRefusal,
 } from '$lib/file-viewer/versions.svelte.ts';
 import { cleanFilename } from '$lib/save.ts';
 

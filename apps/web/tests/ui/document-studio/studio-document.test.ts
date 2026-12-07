@@ -246,3 +246,65 @@ describe('a document the studio does not open', () => {
     expect(doc.document?.blocks.map((block) => block.text)).toEqual(['flat']);
   });
 });
+
+describe('Hangul studio plan gating and fail-closed lease check', () => {
+  it('opens a .docx-named HWPX read-only when canEditHwpStudio is false', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(
+      board.id,
+      new File([bytesOf(hangulDocument('위장 문서'))], 'disguised.docx'),
+    );
+    const originalLease = made.backend.fileVersions.lease.bind(made.backend.fileVersions);
+    made.backend.fileVersions.lease = async (containerId, id) => ({
+      ...(await originalLease(containerId, id)),
+      canEditHwpStudio: false,
+    });
+    const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
+    await doc.open();
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.document?.format).toBe('hwpx');
+    expect(doc.hwpPlanLimited).toBe(true);
+    expect(doc.hwpPlanCheckFailed).toBe(false);
+    expect(doc.canWrite).toBe(false);
+  });
+
+  it('fails closed to read-only with plan-check notice when lease() fails', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(
+      board.id,
+      new File([bytesOf(hangulDocument('오류 확인'))], 'check.hwpx'),
+    );
+    made.backend.fileVersions.lease = () => Promise.reject(new BackendError(503));
+    const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
+    await doc.open();
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.canWrite).toBe(false);
+    expect(doc.hwpPlanLimited).toBe(false);
+    expect(doc.hwpPlanCheckFailed).toBe(true);
+  });
+
+  it('marks hwpPlanLimited when lease() fails with 403 plan_limit', async () => {
+    const made = setup();
+    await made.workspace.load();
+    const board = made.workspace.containers.find((container) => container.kind === 'board');
+    if (!board) throw new Error('the seed has no board');
+    const { fileId } = await made.backend.upload(
+      board.id,
+      new File([bytesOf(hangulDocument('요금제 제한'))], 'gated.docx'),
+    );
+    made.backend.fileVersions.lease = () =>
+      Promise.reject(new BackendError(403, { reason: 'plan_limit' }));
+    const doc = new StudioDocument(made.workspace, { containerId: board.id, fileId }, true);
+    await doc.open();
+    expect(doc.status).toEqual({ name: 'ready' });
+    expect(doc.canWrite).toBe(false);
+    expect(doc.hwpPlanLimited).toBe(true);
+    expect(doc.hwpPlanCheckFailed).toBe(false);
+  });
+});

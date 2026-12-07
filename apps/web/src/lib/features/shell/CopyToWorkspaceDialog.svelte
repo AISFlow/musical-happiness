@@ -112,7 +112,7 @@
         errorMessage = m.app_problem_plan_limit();
       } else if (
         isBackendError(error) &&
-        (error.status === 413 || error.reason === 'storage_full')
+        (error.status === 507 || error.reason === 'storage_full')
       ) {
         errorMessage = m.shell_copy_to_workspace_storage_full();
       } else {

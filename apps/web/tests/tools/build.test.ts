@@ -1005,8 +1005,8 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
     }
   });
 
-  it('rejects any static leak of katex or FSRS modules into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
-    const baseChunks: ChunkGraphNode[] = [
+  function isolationBaseChunks(): ChunkGraphNode[] {
+    return [
       {
         fileName: 'static/index-0000000000000001.js',
         imports: [],
@@ -1059,6 +1059,40 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       },
       ...linkPageChunks(0x20),
     ];
+  }
+
+  it('rejects any static leak of rhwp-studio, @rhwp/core, editor-frame, FileEditor, editing, or rhwp-host into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    const mutations: readonly [string, string][] = [
+      ['SignInPage', '/repo/apps/web/src/lib/components/file-viewer/FileEditor.svelte'],
+      ['App', '/repo/apps/web/src/lib/file-viewer/rhwp-host.ts'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/file-viewer/editing.svelte.ts'],
+      ['BoardPage', '/repo/apps/web/src/editor-frame/main.ts'],
+      ['WikiPage', '/repo/vendor/rhwp-studio/upstream/rhwp-studio/src/main.ts'],
+      [
+        'FileViewer',
+        '/repo/apps/web/node_modules/@fvoci/rhwp-studio/upstream/rhwp-studio/src/main.ts',
+      ],
+      ['FileViewer', '/repo/apps/web/node_modules/@rhwp/core/pkg/rhwp.js'],
+      ['FileViewer', '/repo/apps/web/src/lib/file-viewer/rhwp-host.ts'],
+      ['Kanban', '/repo/apps/web/node_modules/@rhwp/core/pkg/rhwp.js'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
+
+  it('rejects any static leak of katex or FSRS modules into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
     expect(verifyChunkIsolation(baseChunks)).toEqual([]);
 
     const mutations: readonly [string, string][] = [

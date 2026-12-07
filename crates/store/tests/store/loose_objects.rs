@@ -373,13 +373,12 @@ async fn what_holds_an_object() {
         container_id: live_board.clone(),
         name: "a.bin".to_owned(),
         size: 1,
-        part_size: 1,
         created_at: 1,
         expires_at: i64::MAX,
         path: "boards/uploading".to_owned(),
         ..Upload::default()
     };
-    test.create_upload(&upload)
+    test.create_tus_upload(&upload, None)
         .await
         .expect("an upload is opened");
 
@@ -563,14 +562,13 @@ async fn a_place_is_taken_and_compared_in_one_spelling() {
         container_id: board_id.clone(),
         name: "x.png".to_owned(),
         size: 3,
-        part_size: 3,
         expires_at: i64::MAX,
         multipart_id: "multipart".to_owned(),
         path: alias.clone(),
         ..Upload::default()
     };
     let error = test
-        .create_upload(&upload)
+        .create_tus_upload(&upload, None)
         .await
         .expect_err("a session of another spelling");
     assert!(is_invalid_path(&error), "{error:?}");

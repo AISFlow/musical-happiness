@@ -156,8 +156,8 @@ test('a card does not close at once while an image is still going up for its bod
   const released = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route('**/uploads/*/complete', async (route) => {
-    await released;
+  await page.route(/\/api\/v1\/w\/[^/]+\/uploads\/[^/]+$/, async (route) => {
+    if (route.request().method() === 'PATCH') await released;
     await route.continue();
   });
   const editor = page.getByTestId('card-body').locator('[contenteditable]').first();
@@ -170,7 +170,10 @@ test('a card does not close at once while an image is still going up for its bod
       new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
     );
   }, PNG);
-  await page.waitForRequest('**/uploads/*/complete');
+  await page.waitForRequest(
+    (request) =>
+      request.method() === 'PATCH' && /\/api\/v1\/w\/[^/]+\/uploads\/[^/]+$/.test(request.url()),
+  );
 
   // Closing once is held: the image would be given up.
   await page.keyboard.press('Escape');
@@ -235,9 +238,11 @@ test('an image going up lands where it was put while somebody else writes above 
     release = resolve;
   });
   let held = 0;
-  await first.route('**/uploads/*/complete', async (route) => {
-    held += 1;
-    await released;
+  await first.route(/\/api\/v1\/w\/[^/]+\/uploads\/[^/]+$/, async (route) => {
+    if (route.request().method() === 'PATCH') {
+      held += 1;
+      await released;
+    }
     await route.continue();
   });
 

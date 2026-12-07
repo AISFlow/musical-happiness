@@ -20,10 +20,10 @@
 //! that no block shows any more.
 
 mod diff_text;
+mod head;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::sync::atomic::Ordering;
 
 use fvoci_model::{BlockType, SearchKind};
@@ -32,6 +32,7 @@ use self::diff_text::read_file_search_text;
 pub use self::diff_text::{
     FileVersionPair, FileVersionText, MAX_VERSION_SEARCH_TEXT_BYTES, VersionSearchText,
 };
+pub(crate) use self::head::forget;
 use crate::Store;
 use crate::containers;
 use crate::db::{Id, LockRank, OptId, Param, Row, RowLock, Scope, SqlFragment, Time};
@@ -41,9 +42,6 @@ use crate::loose_objects::{self, LooseState};
 
 /// How many versions of a file the store keeps unless told otherwise.
 pub const DEFAULT_FILE_VERSIONS_KEPT: u32 = 50;
-
-/// How many records one statement of [`forget`] names.
-const FORGET_BATCH: usize = 300;
 
 /// A version of a file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +61,8 @@ pub struct KeptFileVersion {
     pub restored_from: Option<i64>,
     /// Whether it is the file's newest: what the file is read as.
     pub is_current: bool,
+    /// Content-addressed blob identifier when backed by `blobs`, or `None` for legacy files.
+    pub blob_id: Option<String>,
 }
 
 /// Why an uploaded file cannot become a version of another.
@@ -113,7 +113,7 @@ pub enum VersionRestored {
 
 /// An older version's bytes, copied to a place marked as being written
 /// ([`Store::mark_writing`]), to become a file's new version.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 pub struct RestoredCopy<'a> {
     /// The version the bytes were copied from.
     pub from: i64,
@@ -124,18 +124,8 @@ pub struct RestoredCopy<'a> {
     /// Extracted plain text and truncation state of the restored version; `None` when
     /// extraction could not complete and should be retried lazily later.
     pub search_text: Option<VersionSearchText<'a>>,
-}
-
-impl fmt::Debug for RestoredCopy<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("RestoredCopy")
-            .field("from", &self.from)
-            .field("path", &self.path)
-            .field("by", &self.by)
-            .field("search_text", &self.search_text)
-            .finish()
-    }
+    /// Blob identifier when restoring a same-org deduplicated blob without copying bytes.
+    pub blob_id: Option<&'a str>,
 }
 
 impl Store {
@@ -223,6 +213,9 @@ impl Store {
                 by: user_id,
                 restored_from: None,
                 search_text: source_text.as_version_text(),
+                blob_id: source.blob_id.as_deref(),
+                from_deleted_upload: true,
+                settlement: None,
             };
             write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
@@ -249,6 +242,7 @@ impl Store {
         stored_name: &str,
         base: i64,
         copy: RestoredCopy<'_>,
+        settlement: Option<crate::SettleReservation<'_>>,
     ) -> Result<VersionRestored, StoreError> {
         check_new_path(copy.path)?;
         let kept = self.file_versions_kept();
@@ -264,13 +258,15 @@ impl Store {
                 .into_iter()
                 .find(|kept| kept.version == copy.from)
                 .ok_or_else(|| StoreError::not_found("version"))?;
-            let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
-            sql.bind(copy.path)
-                .push_bind(" AND state = ", LooseState::Writing.as_str());
-            if scope.execute(sql).await? == 0 {
-                // Doomed while it was copied, and perhaps removed since.
-                loose_objects::doom(scope, &[(copy.path.to_owned(), file.org_id.clone())]).await?;
-                return Ok(VersionRestored::GivenUp);
+            if copy.blob_id.is_none() {
+                let mut sql = scope.sql("DELETE FROM loose_objects WHERE path = ");
+                sql.bind(copy.path)
+                    .push_bind(" AND state = ", LooseState::Writing.as_str());
+                if scope.execute(sql).await? == 0 {
+                    loose_objects::doom(scope, &[(copy.path.to_owned(), file.org_id.clone())])
+                        .await?;
+                    return Ok(VersionRestored::GivenUp);
+                }
             }
             let bytes = NewBytes {
                 path: copy.path,
@@ -278,6 +274,9 @@ impl Store {
                 by: copy.by,
                 restored_from: Some(copy.from),
                 search_text: copy.search_text,
+                blob_id: copy.blob_id,
+                from_deleted_upload: false,
+                settlement,
             };
             write(scope, container_id, stored_name, &file, bytes, kept)
                 .await
@@ -288,7 +287,7 @@ impl Store {
 }
 
 /// The record of a file, as far as its versions go (without reading TOAST `search_text`).
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 struct Head {
     id: String,
     version: i64,
@@ -297,32 +296,14 @@ struct Head {
     created_at: i64,
     created_by: String,
     extension: String,
-    /// The organization of the record, where the rows this handle writes must name it
-    /// ([`loose_objects::org_column`]).
+    blob_id: Option<String>,
     org_id: Option<String>,
-}
-
-impl fmt::Debug for Head {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("Head")
-            .field("id", &self.id)
-            .field("version", &self.version)
-            .field("path", &self.path)
-            .field("size", &self.size)
-            .field("created_at", &self.created_at)
-            .field("created_by", &self.created_by)
-            .field("extension", &self.extension)
-            .field("org_id", &self.org_id)
-            .finish()
-    }
 }
 
 impl Head {
     const COLUMNS: &'static str =
-        "name, id, version, path, size, created_at, created_by, extension";
-    /// Where the organization's column is read, when it is: after [`Self::COLUMNS`].
-    const ORG_COLUMN: usize = 8;
+        "name, id, version, path, size, created_at, created_by, extension, blob_id";
+    const ORG_COLUMN: usize = 9;
 
     async fn read(
         scope: &mut Scope<'_>,
@@ -366,6 +347,7 @@ impl Head {
                 created_at: row.time(5)?,
                 created_by: row.id(6)?,
                 extension: row.text(7)?,
+                blob_id: row.opt_id(8)?,
                 org_id,
             },
         ))
@@ -456,7 +438,7 @@ async fn versions_of(
     file: &Head,
 ) -> Result<Vec<KeptFileVersion>, StoreError> {
     let mut sql = scope.sql(
-        "SELECT version, path, size, created_at, created_by, restored_from \
+        "SELECT version, path, size, created_at, created_by, restored_from, blob_id \
          FROM file_versions WHERE file_id = ",
     );
     sql.bind(Id(&file.id)).push(" ORDER BY version DESC");
@@ -470,10 +452,9 @@ async fn versions_of(
             created_by: file.created_by.clone(),
             restored_from: None,
             is_current: true,
+            blob_id: file.blob_id.clone(),
         }]);
     }
-    // The newest row is the file's version, whatever the record said when it was
-    // read: a version written since is in the rows.
     let newest = rows.first().map(|row| row.int(0)).transpose()?;
     rows.iter()
         .map(|row| {
@@ -486,36 +467,26 @@ async fn versions_of(
                 created_by: row.id(4)?,
                 restored_from: row.opt_int(5)?,
                 is_current: Some(version) == newest,
+                blob_id: row.opt_id(6)?,
             })
         })
         .collect()
 }
 
 /// The bytes of a new version.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct NewBytes<'a> {
     path: &'a str,
     size: i64,
     by: &'a str,
     restored_from: Option<i64>,
     search_text: Option<VersionSearchText<'a>>,
+    blob_id: Option<&'a str>,
+    from_deleted_upload: bool,
+    settlement: Option<crate::SettleReservation<'a>>,
 }
 
-impl fmt::Debug for NewBytes<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("NewBytes")
-            .field("path", &self.path)
-            .field("size", &self.size)
-            .field("by", &self.by)
-            .field("restored_from", &self.restored_from)
-            .field("search_text", &self.search_text)
-            .finish()
-    }
-}
-
-/// One row of `file_versions` to put down.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct NewRow<'a> {
     version: i64,
     path: &'a str,
@@ -524,21 +495,7 @@ struct NewRow<'a> {
     created_by: &'a str,
     restored_from: Option<i64>,
     search_text: Option<VersionSearchText<'a>>,
-}
-
-impl fmt::Debug for NewRow<'_> {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("NewRow")
-            .field("version", &self.version)
-            .field("path", &self.path)
-            .field("size", &self.size)
-            .field("created_at", &self.created_at)
-            .field("created_by", &self.created_by)
-            .field("restored_from", &self.restored_from)
-            .field("search_text", &self.search_text)
-            .finish()
-    }
+    blob_id: Option<&'a str>,
 }
 
 async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Result<(), StoreError> {
@@ -548,7 +505,7 @@ async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Resu
     };
     let mut sql = scope.sql(
         "INSERT INTO file_versions \
-         (file_id, version, path, size, created_at, created_by, restored_from, search_text, search_text_truncated",
+         (file_id, version, path, size, created_at, created_by, restored_from, search_text, search_text_truncated, blob_id",
     );
     sql.push(if file.org_id.is_some() {
         ", org_id) VALUES ("
@@ -566,13 +523,47 @@ async fn insert_row(scope: &mut Scope<'_>, file: &Head, row: NewRow<'_>) -> Resu
         None => sql.push(", NULL"),
     };
     sql.push_bind(", ", Param::OptText(bounded_text))
-        .push_bind(", ", truncated);
+        .push_bind(", ", truncated)
+        .push_bind(", ", OptId(row.blob_id.unwrap_or_default()));
     if let Some(org_id) = &file.org_id {
         sql.push_bind(", ", Id(org_id));
     }
     sql.push(")");
     scope.execute(sql).await?;
     Ok(())
+}
+
+async fn seed_first_version_deltas(
+    scope: &mut Scope<'_>,
+    file: &Head,
+    bytes: NewBytes<'_>,
+    first_text: Option<diff_text::StoredFileText>,
+) -> Result<Vec<(String, Option<String>, i64)>, StoreError> {
+    let mut deltas: Vec<(String, Option<String>, i64)> = Vec::new();
+    if let Some(first_text) = first_text {
+        insert_row(
+            scope,
+            file,
+            NewRow {
+                version: file.version,
+                path: &file.path,
+                size: file.size,
+                created_at: file.created_at,
+                created_by: &file.created_by,
+                restored_from: None,
+                search_text: first_text.as_version_text(),
+                blob_id: file.blob_id.as_deref(),
+            },
+        )
+        .await?;
+    } else if let Some(old_blob) = &file.blob_id {
+        deltas.push((old_blob.clone(), file.org_id.clone(), -1));
+    }
+    if let Some(new_blob) = bytes.blob_id {
+        let inc = if bytes.from_deleted_upload { 1 } else { 2 };
+        deltas.push((new_blob.to_owned(), file.org_id.clone(), inc));
+    }
+    Ok(deltas)
 }
 
 /// Writes `bytes` as the new version of a held file ([`hold`]), forgets the versions past
@@ -586,70 +577,87 @@ async fn write(
     bytes: NewBytes<'_>,
     kept: i64,
 ) -> Result<KeptFileVersion, StoreError> {
-    // The bytes the record names are a version from now on: its row, if this is the
-    // first write of the file.
-    if !has_row(scope, &file.id, Some(file.version)).await? {
-        let first_text = read_file_search_text(scope, &file.id).await?;
-        let first = NewRow {
-            version: file.version,
-            path: &file.path,
-            size: file.size,
-            created_at: file.created_at,
-            created_by: &file.created_by,
-            restored_from: None,
-            search_text: first_text.as_version_text(),
-        };
-        insert_row(scope, file, first).await?;
-    }
     let version = file.version + 1;
+    let cutoff = version.saturating_sub(kept);
+    let first_text = if has_row(scope, &file.id, Some(file.version)).await? {
+        None
+    } else {
+        Some(read_file_search_text(scope, &file.id).await?)
+    };
+    let locked = head::lock_version_blobs(
+        scope,
+        &file.id,
+        file.blob_id.as_deref(),
+        bytes.blob_id,
+        cutoff,
+    )
+    .await?;
+    let mut blob_deltas = seed_first_version_deltas(scope, file, bytes, first_text).await?;
     let created_at = scope.now_millis();
     let (file_text, file_extracted, file_truncated) =
         match bytes.search_text.map(VersionSearchText::bounded) {
             Some(bounded) => (bounded.text, true, bounded.truncated),
             None => ("", false, false),
         };
-    let row = NewRow {
-        version,
-        path: bytes.path,
-        size: bytes.size,
-        created_at,
-        created_by: bytes.by,
-        restored_from: bytes.restored_from,
-        search_text: file_extracted.then_some(VersionSearchText {
-            text: file_text,
-            truncated: file_truncated,
-        }),
-    };
-    insert_row(scope, file, row).await?;
-    let mut sql = scope.sql("UPDATE files SET version = ");
-    sql.bind(version)
-        .push_bind(", path = ", bytes.path)
-        .push_bind(", size = ", bytes.size)
-        .push_bind(", updated_at = ", Time(created_at))
-        .push_bind(", search_text = ", file_text)
-        .push_bind(", search_text_extracted = ", file_extracted)
-        .push_bind(", search_text_truncated = ", file_truncated)
-        .push_bind(" WHERE id = ", Id(&file.id))
-        .push_bind(" AND version = ", file.version);
-    if scope.execute(sql).await? != 1 {
-        // The record is held, and was read at that version.
-        return Err(StoreError::Corrupt {
-            column: "version",
-            reason: format!("the record of file {} changed while it was held", file.id),
-        });
-    }
+    insert_row(
+        scope,
+        file,
+        NewRow {
+            version,
+            path: bytes.path,
+            size: bytes.size,
+            created_at,
+            created_by: bytes.by,
+            restored_from: bytes.restored_from,
+            search_text: file_extracted.then_some(VersionSearchText {
+                text: file_text,
+                truncated: file_truncated,
+            }),
+            blob_id: bytes.blob_id,
+        },
+    )
+    .await?;
+    head::update_file_head(
+        scope,
+        &head::HeadUpdate {
+            file_id: &file.id,
+            prev_version: file.version,
+            next_version: version,
+            path: bytes.path,
+            size: bytes.size,
+            updated_at: created_at,
+            search_text: file_text,
+            search_text_extracted: file_extracted,
+            search_text_truncated: file_truncated,
+            blob_id: bytes.blob_id,
+        },
+    )
+    .await?;
     note_referencing_blocks(scope, container_id, stored_name).await?;
-    let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id = ");
-    sql.bind(Id(&file.id))
-        .push_bind(" AND version <= ", version.saturating_sub(kept))
-        .push(" RETURNING path");
-    let doomed: Vec<(String, Option<String>)> = scope
-        .fetch_all(sql)
-        .await?
-        .iter()
-        .map(|row| Ok((row.text(0)?, file.org_id.clone())))
-        .collect::<Result<_, StoreError>>()?;
-    loose_objects::doom(scope, &doomed).await?;
+    let pruned_bytes = head::prune_old_versions(
+        scope,
+        &file.id,
+        file.org_id.as_deref(),
+        cutoff,
+        &mut blob_deltas,
+    )
+    .await?;
+    head::finish_version_accounting(
+        scope,
+        &locked,
+        &blob_deltas,
+        head::VersionAccounting {
+            org_id: file.org_id.as_deref(),
+            added_bytes: if bytes.from_deleted_upload {
+                0
+            } else {
+                bytes.size
+            },
+            pruned_bytes,
+            settlement: bytes.settlement,
+        },
+    )
+    .await?;
     Ok(KeptFileVersion {
         version,
         path: bytes.path.to_owned(),
@@ -658,6 +666,7 @@ async fn write(
         created_by: bytes.by.to_owned(),
         restored_from: bytes.restored_from,
         is_current: true,
+        blob_id: bytes.blob_id.map(str::to_owned),
     })
 }
 
@@ -722,29 +731,6 @@ async fn note_referencing_blocks(
     if !block_ids.is_empty() {
         let refs: Vec<&str> = block_ids.iter().map(String::as_str).collect();
         crate::search_outbox::note_blocks(scope, &refs).await?;
-    }
-    Ok(())
-}
-
-/// Forgets the versions of files whose records go for good, and dooms their objects,
-/// in the transaction that removes the records: nothing else says where the bytes of
-/// an older version are.
-pub(crate) async fn forget(scope: &mut Scope<'_>, file_ids: &[&str]) -> Result<(), StoreError> {
-    let org = loose_objects::org_column(scope);
-    for batch in file_ids.chunks(FORGET_BATCH) {
-        let mut sql = scope.sql("DELETE FROM file_versions WHERE file_id IN (");
-        sql.bind_list(batch.iter().map(|id| Id(id)))
-            .push(") RETURNING path");
-        if let Some(column) = org {
-            sql.push([", ", column]);
-        }
-        let doomed: Vec<(String, Option<String>)> = scope
-            .fetch_all(sql)
-            .await?
-            .iter()
-            .map(|row| Ok((row.text(0)?, org.map(|_| row.id(1)).transpose()?)))
-            .collect::<Result<_, StoreError>>()?;
-        loose_objects::doom(scope, &doomed).await?;
     }
     Ok(())
 }

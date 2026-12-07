@@ -15,6 +15,7 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         created_by: "user-1".to_owned(),
         restored_from: None,
         is_current: true,
+        blob_id: None,
     };
     let file_version_text = FileVersionText {
         version: kept,
@@ -26,6 +27,7 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         path: "org/board/restored",
         by: "user-1",
         search_text: Some(version_text),
+        blob_id: None,
     };
     let new_bytes = NewBytes {
         path: "org/board/v2",
@@ -33,6 +35,9 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         by: "user-1",
         restored_from: None,
         search_text: Some(version_text),
+        blob_id: None,
+        from_deleted_upload: false,
+        settlement: None,
     };
     let new_row = NewRow {
         version: 2,
@@ -42,6 +47,7 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         created_by: "user-1",
         restored_from: None,
         search_text: Some(version_text),
+        blob_id: None,
     };
     let head = Head {
         id: "file-1".to_owned(),
@@ -51,6 +57,7 @@ fn debug_formatting_redacts_search_text_on_version_types() {
         created_at: 1_700_000_000_000,
         created_by: "user-1".to_owned(),
         extension: ".docx".to_owned(),
+        blob_id: None,
         org_id: None,
     };
 

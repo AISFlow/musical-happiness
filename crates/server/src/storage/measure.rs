@@ -75,7 +75,8 @@ fn outcome_of<T>(result: &Result<T, StorageError>) -> FilesOutcome {
         StorageError::InvalidPath(_)
         | StorageError::Config(_)
         | StorageError::Io(_)
-        | StorageError::ObjectStore(_) => FilesOutcome::Failed,
+        | StorageError::ObjectStore(_)
+        | StorageError::InvalidPart(_) => FilesOutcome::Failed,
     }
 }
 

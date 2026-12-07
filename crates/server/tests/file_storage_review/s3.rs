@@ -8,8 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use bytes::Bytes;
-use fvoci_model::{ContainerVisibility, new_id};
-use fvoci_server::app::{App, CLOSED_UPLOAD_GRACE_MILLIS, FileToUpload};
+use fvoci_model::{CleanFilename, ContainerVisibility, Sha256Digest, UploadPurpose, new_id};
+use fvoci_server::app::{App, CLOSED_UPLOAD_GRACE_MILLIS, TusCreateRequest};
 use fvoci_server::auth::now_millis;
 use fvoci_server::config::{Configuration, S3Config};
 use fvoci_store::{Call, Observer, Store};
@@ -76,28 +76,20 @@ async fn with_s3_a_completion_cannot_record_an_object_another_cleaner_removed() 
     let bytes = Bytes::from_static(b"multipart bytes");
     let upload = ts
         .app
-        .create_upload(
+        .create_tus_upload(
             &user_id,
-            &board.id,
-            FileToUpload {
-                name: "multipart.txt".to_owned(),
-                size: i64::try_from(bytes.len()).expect("small file"),
+            TusCreateRequest {
+                purpose: UploadPurpose::File,
+                container_id: board.id.clone(),
+                workspace_id: String::new(),
+                filename: CleanFilename::parse("multipart.txt").expect("valid name"),
+                size: u64::try_from(bytes.len()).expect("small file"),
                 content_type: String::new(),
             },
         )
         .await
-        .expect("a real multipart session");
-    let digest: [u8; 32] = Sha256::digest(&bytes).into();
-    ts.app
-        .put_upload_part(
-            &upload,
-            1,
-            u64::try_from(bytes.len()).expect("small file"),
-            &digest,
-            futures_util::stream::iter([Ok::<_, std::io::Error>(bytes)]),
-        )
-        .await
-        .expect("the real part is stored");
+        .expect("a real TUS session");
+    let digest = Sha256Digest::from(<[u8; 32]>::from(Sha256::digest(&bytes)));
 
     // The completion of the server pauses before its file is recorded.
     let (entered, reached) = oneshot::channel();
@@ -108,10 +100,22 @@ async fn with_s3_a_completion_cannot_record_an_object_another_cleaner_removed() 
         resume: Mutex::new(wait),
     })));
     let completing = ts.app.clone();
-    let completing_upload = upload.clone();
+    let completing_id = upload.id.clone();
+    let completing_user = user_id.clone();
     let runtime = tokio::runtime::Handle::current();
     let completion = tokio::task::spawn_blocking(move || {
-        runtime.block_on(async move { completing.complete_upload(&completing_upload).await })
+        runtime.block_on(async move {
+            completing
+                .patch_tus_upload(
+                    &completing_id,
+                    &completing_user,
+                    0,
+                    Some(u64::try_from(bytes.len()).expect("len")),
+                    Some(digest),
+                    futures_util::stream::iter([Ok::<_, std::io::Error>(bytes)]),
+                )
+                .await
+        })
     });
     tokio::time::timeout(Duration::from_secs(20), reached)
         .await

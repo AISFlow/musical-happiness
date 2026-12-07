@@ -516,27 +516,35 @@ async fn a_token_is_held_to_its_requests_a_minute_and_its_owner_is_not() {
 #[tokio::test]
 async fn a_token_is_refused_an_upload_of_an_archive() {
     let ts = Setup::native().start().await.init_basic().await;
-    let opened = ts
-        .client
-        .post(
-            &format!("/w/{TEST_WORKSPACE_ID}/archive/uploads"),
-            &json!({"name": "archive.fvoci", "size": 10}),
-        )
-        .await;
+    let opened =
+        crate::uploads::tus_create_import(&ts.client, TEST_WORKSPACE_ID, "archive.fvoci", 10).await;
     opened.check_created();
-    let upload = format!(
-        "/w/{TEST_WORKSPACE_ID}/uploads/{}",
-        opened.value()["uploadId"].as_str().expect("an upload")
-    );
+    let upload_id = opened.header("fvoci-upload-id");
     let agent = agent_writing(&ts, &ts.client).await;
+    let head = crate::uploads::tus_head(&agent, TEST_WORKSPACE_ID, &upload_id).await;
+    assert_eq!(head.status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        head.header("fvoci-problem-reason"),
+        "token_forbidden_endpoint"
+    );
     for refused in [
-        agent.get(&upload).await,
-        agent.post(&format!("{upload}/complete"), &json!({})).await,
-        agent.delete(&upload).await,
+        crate::uploads::tus_create_import(&agent, TEST_WORKSPACE_ID, "archive.fvoci", 10).await,
+        crate::uploads::tus_patch(
+            &agent,
+            TEST_WORKSPACE_ID,
+            &upload_id,
+            0,
+            b"1234567890",
+            None,
+        )
+        .await,
+        crate::uploads::tus_terminate(&agent, TEST_WORKSPACE_ID, &upload_id).await,
     ] {
         check_refused(&refused, StatusCode::FORBIDDEN, "token_forbidden_endpoint");
     }
-    ts.client.get(&upload).await.check_ok();
+    crate::uploads::tus_head(&ts.client, TEST_WORKSPACE_ID, &upload_id)
+        .await
+        .check_ok();
 
     ts.teardown().await;
 }

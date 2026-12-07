@@ -18,8 +18,8 @@ async fn starting_a_second_server_preserves_the_first_servers_active_local_write
         .await;
     let app = ts.app.clone();
     let (mut writer, mut reader) = tokio::io::duplex(64);
-    let saving =
-        tokio::spawn(async move { app.save_file(&mut reader, &board.id, "in-flight.txt").await });
+    let path = format!("boards/{}/in-flight.txt", board.id);
+    let saving = tokio::spawn(async move { app.files().write(&path, &mut reader).await });
     writer.write_all(b"in-flight bytes").await.expect("sent");
     let writing = Path::new(&ts.app.config().file_storage_path).join(WRITING_DIR);
     tokio::time::timeout(Duration::from_secs(10), async {

@@ -10,7 +10,7 @@
 //! status line and headers, is made in `error_response`: this module knows a status
 //! as a number and nothing else of HTTP.
 
-use fvoci_model::{BlockError, ContainerError, InvalidInput, Problem, Refusals, json_pointer};
+use fvoci_model::{BlockError, ContainerError, InvalidInput, Problem, json_pointer};
 use fvoci_store::StoreError;
 
 /// Where the server describes its kinds of problem: `/problems/<name>` is the `type`
@@ -43,10 +43,14 @@ pub enum ErrorKind {
     UnprocessableEntity,
     /// Too many attempts; try again later: 429.
     RateLimited,
+    /// A TUS `PATCH` body did not match its `Upload-Checksum` header: 460.
+    ChecksumMismatch,
     /// The server's own fault: 500. The cause is logged and not sent to the client.
     Internal,
     /// The server cannot serve for now, through no fault of the request's: 503.
     ServiceUnavailable,
+    /// The organization's logical storage quota is full: 507.
+    InsufficientStorage,
 }
 
 impl ErrorKind {
@@ -64,13 +68,15 @@ impl ErrorKind {
             Self::RangeNotSatisfiable => 416,
             Self::UnprocessableEntity => 422,
             Self::RateLimited => 429,
+            Self::ChecksumMismatch => 460,
             Self::Internal => 500,
             Self::ServiceUnavailable => 503,
+            Self::InsufficientStorage => 507,
         }
     }
 
     /// Every kind, in the order of the statuses.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::BadRequest,
         Self::Unauthorized,
         Self::Forbidden,
@@ -82,8 +88,10 @@ impl ErrorKind {
         Self::RangeNotSatisfiable,
         Self::UnprocessableEntity,
         Self::RateLimited,
+        Self::ChecksumMismatch,
         Self::Internal,
         Self::ServiceUnavailable,
+        Self::InsufficientStorage,
     ];
 
     /// The kind of error a status is of; `None` for a status the API does not answer
@@ -107,8 +115,10 @@ impl ErrorKind {
             Self::RangeNotSatisfiable => "range-not-satisfiable",
             Self::UnprocessableEntity => "unprocessable-entity",
             Self::RateLimited => "rate-limited",
+            Self::ChecksumMismatch => "checksum-mismatch",
             Self::Internal => "internal",
             Self::ServiceUnavailable => "service-unavailable",
+            Self::InsufficientStorage => "insufficient-storage",
         }
     }
 
@@ -126,8 +136,10 @@ impl ErrorKind {
             Self::RangeNotSatisfiable => "Range not satisfiable",
             Self::UnprocessableEntity => "Unprocessable entity",
             Self::RateLimited => "Too many requests",
+            Self::ChecksumMismatch => "Checksum mismatch",
             Self::Internal => "Internal server error",
             Self::ServiceUnavailable => "Service unavailable",
+            Self::InsufficientStorage => "Insufficient storage",
         }
     }
 }
@@ -234,7 +246,7 @@ impl std::error::Error for AppError {
 }
 
 impl AppError {
-    fn new(kind: ErrorKind, message: impl std::fmt::Display) -> Self {
+    pub(crate) fn new(kind: ErrorKind, message: impl std::fmt::Display) -> Self {
         Self {
             kind,
             message: message.to_string(),
@@ -442,8 +454,7 @@ impl AppError {
         error
     }
 
-    /// A 413 error for what the request names, not its body, being over `limit`: an
-    /// archive's entries, for one.
+    /// A 413 error for what the request names, not its body, being over `limit`.
     pub fn too_large(message: impl std::fmt::Display, limit: u64) -> Self {
         let mut error = Self::new(ErrorKind::PayloadTooLarge, message);
         error.more().limit = Some(limit);
@@ -874,45 +885,23 @@ impl From<StoreError> for AppError {
             StoreError::NotRestorable { source, .. } => Self::conflict(format_args!(
                 "the block cannot come back where it was: {source}"
             )),
-            // The message names no times: the client has the time it read the block
-            // at, and reads the block again for the one it has now.
+            StoreError::StorageFull { limit } => {
+                Self::storage_full(u64::try_from(limit).unwrap_or(u64::MAX))
+            }
+            StoreError::UploadOffsetConflict { expected, actual } => {
+                Self::conflict(format_args!("Upload-Offset {actual} != {expected}"))
+            }
+            StoreError::UploadBusy => Self::conflict("another PATCH is active on this upload"),
             StoreError::Stale { .. } => {
                 Self::conflict("the block has changed since it was read").context(error)
             }
-            // Another process wrote the document (or a write of this one was stored
-            // though its answer never came): the next try finds what is stored.
             StoreError::DocumentWritten { .. } => Self::service_unavailable(
                 "what is stored of the document was written since this server read it",
             )
             .with_reason(Reason::DocumentUnavailable)
             .context(error),
-            // A statement the database did not take in time is told apart there too.
             other => Self::from(anyhow::Error::from(other)),
         }
-    }
-}
-
-impl From<Refusals> for AppError {
-    /// A bad request that lists every member the check refused, each with its own
-    /// words and cause.
-    fn from(refusals: Refusals) -> Self {
-        let mut error = if refusals.len() > MAX_ENTRIES {
-            Self::bad_request(format_args!(
-                "{refusals}; the first {MAX_ENTRIES} are listed"
-            ))
-        } else {
-            Self::bad_request(&refusals)
-        };
-        error.refused = refusals
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .map(|refusal| Refused {
-                place: Place::Body(refusal.pointer),
-                detail: Some(refusal.detail),
-                reason: Some(refusal.reason.as_str()),
-            })
-            .collect();
-        error
     }
 }
 

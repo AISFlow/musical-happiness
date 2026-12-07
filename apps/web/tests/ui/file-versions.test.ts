@@ -7,11 +7,11 @@ import { cleanup, render, screen, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import FileVersions from '$lib/components/file-viewer/FileVersions.svelte';
+import type { WriteRefusal } from '$lib/file-viewer/lease.svelte.ts';
 import {
   VersionsList,
   type FileVersion,
   type VersionsSource,
-  type WriteRefusal,
 } from '$lib/file-viewer/versions.svelte.ts';
 
 const version = (number: number, more: Partial<FileVersion> = {}): FileVersion => ({

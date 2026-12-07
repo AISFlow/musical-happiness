@@ -6,7 +6,7 @@
 //! Every check of a route that names a board asks [`App::container_access`], and decides by
 //! the [`Grant`] it gives; nothing else reads a membership to decide what a user may do.
 
-use fvoci_model::{Container, ContainerMember, ContainerRole, Upload, UploadPart, UploadPurpose};
+use fvoci_model::{Container, ContainerMember, ContainerRole, Upload, UploadPurpose};
 use fvoci_store::DeletedContainer;
 
 use super::App;
@@ -166,7 +166,7 @@ impl App {
     }
 
     /// The user's upload that is still going and the parts it has received, as
-    /// [`App::upload`] gives them, if it is of this handle's workspace: the workspace an
+    /// [`App::get_tus_upload`] gives them, if it is of this handle's workspace: the workspace an
     /// archive is imported into, or the one of the board a file is for, in the trash too.
     /// An upload for a board that is gone altogether is of no workspace, and its owner
     /// ends it under any. For a handle of every workspace, any of the user's uploads.
@@ -174,15 +174,15 @@ impl App {
     /// # Errors
     ///
     /// Returns a not-found error for an upload of another workspace and whatever
-    /// [`App::upload`] returns.
+    /// [`App::get_tus_upload`] returns.
     pub async fn workspace_upload(
         &self,
         upload_id: &str,
         user_id: &str,
-    ) -> Result<(Upload, Vec<UploadPart>), AppError> {
-        let (upload, parts) = self.upload(upload_id, user_id).await?;
+    ) -> Result<Upload, AppError> {
+        let upload = self.get_tus_upload(upload_id, user_id).await?;
         if self.reach.workspace.is_none() {
-            return Ok((upload, parts));
+            return Ok(upload);
         }
         let reached = match upload.purpose {
             UploadPurpose::Import => self.reaches_workspace(&upload.workspace_id),
@@ -196,7 +196,7 @@ impl App {
             },
         };
         if reached {
-            Ok((upload, parts))
+            Ok(upload)
         } else {
             Err(AppError::not_found("upload"))
         }

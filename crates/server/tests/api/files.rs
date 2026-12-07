@@ -1639,14 +1639,13 @@ async fn save_raw_file_record(
             search_text: String::new(),
             search_text_extracted: true,
             search_text_truncated: false,
+            blob_id: None,
         })
         .await
         .expect("save raw file record");
 }
 
-/// Legacy raw NFD records planted directly in the DB still serve NFC `Content-Disposition`
-/// headers across `getFile`, `getFileVersion`, and `getSharedFile`, as well as NFC names
-/// in `getFileRecord` and `ListedFile`.
+/// Legacy raw NFD records still serve NFC `Content-Disposition` headers and NFC names.
 #[tokio::test]
 async fn legacy_nfd_db_record_downloads_and_metadata_normalize_to_nfc() {
     let ts = Setup::local_mode().start().await.init_basic().await;

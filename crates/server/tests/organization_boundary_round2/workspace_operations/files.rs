@@ -63,25 +63,38 @@ pub(super) async fn exercise(case: &mut Case, board: &str, card: &str) {
         "file metadata matches its contents"
     );
     versions(case, board, &file, &payload).await;
+    tus_uploads(case, board).await;
+    archives(case, board).await;
+}
+
+/// Resumable TUS v1.0.0 upload and termination in the founder's own workspace.
+async fn tus_uploads(case: &mut Case, board: &str) {
     let payload = format!("{} private multipart file", case.label).into_bytes();
-    let upload = case
-        .run(
-            "createUpload",
-            at,
-            json!({"name": "parts.txt", "size": payload.len()}),
-        )
-        .await
-        .value();
-    let upload = case.remember(&upload, "uploadId");
+    let meta = format!(
+        "purpose {},containerId {},filename {}",
+        STANDARD.encode("file"),
+        STANDARD.encode(board),
+        STANDARD.encode("parts.txt"),
+    );
+    let opts = case.request("tusOptions", &[]);
+    case.send("tusOptions", opts).await;
+    let create = case
+        .request("tusCreate", &[])
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", payload.len().to_string())
+        .header("Upload-Metadata", meta);
+    let created = case.send("tusCreate", create).await;
+    let upload = created.header("fvoci-upload-id");
+    case.identifiers.push(upload.clone());
     let upload_at = &[("uploadId", upload.as_str())];
-    let state = case.present("getUpload", upload_at, &upload).await.value();
-    assert_eq!(state["containerId"], board, "upload belongs to this board");
-    part(case, &upload, &payload).await;
-    let completed = case
-        .run("completeUpload", upload_at, json!({}))
-        .await
-        .value();
-    let file = case.remember(&completed, "fileId");
+    let head_req = case
+        .request("tusHead", upload_at)
+        .header("Tus-Resumable", "1.0.0");
+    let head = case.send("tusHead", head_req).await;
+    assert_eq!(head.header("upload-offset"), "0", "TUS starts at 0");
+    let completed = part(case, &upload, &payload).await;
+    let file = completed.header("fvoci-file-id");
+    case.identifiers.push(file.clone());
     let received = case
         .run(
             "getFile",
@@ -93,18 +106,26 @@ pub(super) async fn exercise(case: &mut Case, board: &str, card: &str) {
         received.body, payload,
         "completed parts remain in their organization"
     );
+    let ab_meta = format!(
+        "purpose {},containerId {},filename {}",
+        STANDARD.encode("file"),
+        STANDARD.encode(board),
+        STANDARD.encode("abandoned.txt"),
+    );
+    let ab_req = case
+        .request("tusCreate", &[])
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", "1")
+        .header("Upload-Metadata", ab_meta);
     let abandoned = case
-        .run(
-            "createUpload",
-            at,
-            json!({"name": "abandoned.txt", "size": 0}),
-        )
+        .send("tusCreate", ab_req)
         .await
-        .value();
-    let abandoned = case.remember(&abandoned, "uploadId");
-    case.run("deleteUpload", &[("uploadId", &abandoned)], json!({}))
-        .await;
-    archives(case, board).await;
+        .header("fvoci-upload-id");
+    case.identifiers.push(abandoned.clone());
+    let term_req = case
+        .request("tusTerminate", &[("uploadId", &abandoned)])
+        .header("Tus-Resumable", "1.0.0");
+    case.send("tusTerminate", term_req).await;
 }
 
 /// The versions of the file: another upload becomes its second, the first is read and
@@ -169,17 +190,16 @@ async fn lease(case: &mut Case, file_at: Parameters<'_>) {
     case.run("releaseFileLease", lease_at, json!({})).await;
 }
 
-async fn part(case: &mut Case, upload: &str, bytes: &[u8]) {
-    let digest = format!("sha-256=:{}:", STANDARD.encode(Sha256::digest(bytes)));
+async fn part(case: &mut Case, upload: &str, bytes: &[u8]) -> crate::common::ApiResponse {
+    let checksum = format!("sha256 {}", STANDARD.encode(Sha256::digest(bytes)));
     let request = case
-        .request(
-            "putUploadPart",
-            &[("uploadId", upload), ("partNumber", "1")],
-        )
-        .header("Content-Type", "application/octet-stream")
-        .header("Content-Digest", digest)
+        .request("tusPatch", &[("uploadId", upload)])
+        .header("Tus-Resumable", "1.0.0")
+        .header("Content-Type", "application/offset+octet-stream")
+        .header("Upload-Offset", "0")
+        .header("Upload-Checksum", checksum)
         .body(bytes.to_vec());
-    case.send("putUploadPart", request).await;
+    case.send("tusPatch", request).await
 }
 
 async fn archives(case: &mut Case, board: &str) {
@@ -205,15 +225,21 @@ async fn archives(case: &mut Case, board: &str) {
         "a board's Markdown is a ZIP"
     );
     check_archive(case, &markdown.body);
+    let meta = format!(
+        "purpose {},filename {}",
+        STANDARD.encode("import"),
+        STANDARD.encode("parity.fvoci"),
+    );
+    let create = case
+        .request("tusCreate", &[])
+        .header("Tus-Resumable", "1.0.0")
+        .header("Upload-Length", archive.body.len().to_string())
+        .header("Upload-Metadata", meta);
     let upload = case
-        .run(
-            "createImportUpload",
-            &[],
-            json!({"name": "parity.fvoci", "size": archive.body.len()}),
-        )
+        .send("tusCreate", create)
         .await
-        .value();
-    let upload = case.remember(&upload, "uploadId");
+        .header("fvoci-upload-id");
+    case.identifiers.push(upload.clone());
     part(case, &upload, &archive.body).await;
     case.run("importArchive", &[], json!({"uploadId": upload}))
         .await;

@@ -1,23 +1,9 @@
-//! The table of roles: what every operation on one board or wiki, its people, its
-//! sharing, its files, its place in the sidebar and the trash, and a page's comments and
-//! versions, answers to every kind of person, a board's and a wiki's each pinned in a
-//! file of `role_table/`.
+//! Role permission matrix for board and wiki operations, pinned in `role_table/`.
 //!
-//! The people are the roles on a container for the invited only (admin, editor,
-//! commenter, viewer), a member of the workspace without a role on it and on an open
-//! one, a guest invited to it and one on an open one, the workspace's administrator
-//! who only manages it, the organization's administrator who is not in the workspace,
-//! and a member of another workspace on an open one, who asks under the workspace they
-//! work in. The two who are not in the workspace are answered exactly as for nothing:
-//! their cells say so (`=`), compared with the same question about identifiers of
-//! nothing. Another organization is asked with real identifiers in the comparison of
-//! two organizations (`organization_boundary_round2`, PostgreSQL only). Every answer is
-//! asked of a container as it was made: one that an answer changed is made anew.
-//!
-//! A board and a wiki answer alike but where an open wiki is read without joining it
-//! ([`the_wiki_differs_from_the_board_only_where_an_open_wiki_is_read`]).
-//!
-//! With `FVOCI_REGRESSION_UPDATE=1` the files are written anew instead of compared.
+//! Covers invited container roles (admin, editor, commenter, viewer), workspace members
+//! and guests (invited & open), workspace/org admins, and cross-workspace members (`=`
+//! denotes responses identical to unknown-identifier lookups). Cross-org checks live in
+//! `organization_boundary_round2`. Set `FVOCI_REGRESSION_UPDATE=1` to update snapshots.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -106,6 +92,7 @@ enum Body {
     None,
     Json(fn(&Things, &People) -> Value),
     File,
+    TusFile,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -301,12 +288,7 @@ fn holding_ops() -> Vec<Op> {
             "/containers/{c}/files/{f}/versions/1/restore",
             Json(|_, _| json!({"baseVersion": 1})),
         ),
-        op(
-            "uploads: open",
-            Method::POST,
-            "/containers/{c}/uploads",
-            Json(|_, _| json!({"name": "parts.bin", "size": 4})),
-        ),
+        op("uploads: open", Method::POST, "/uploads", Body::TusFile),
         op(
             "sidebar: category",
             Method::POST,
@@ -1071,17 +1053,25 @@ async fn ask(
     Client::send(match op.body {
         Body::None => request,
         Body::Json(body) => request.json(&body(things, people)),
-        Body::File => {
-            let file = Part::bytes(b"more".to_vec()).file_name("more.txt");
-            request.multipart(Form::new().part("file", file))
-        }
+        Body::File => request.multipart(
+            Form::new().part("file", Part::bytes(b"more".to_vec()).file_name("more.txt")),
+        ),
+        Body::TusFile => request
+            .header("Tus-Resumable", "1.0.0")
+            .header("Upload-Length", "4")
+            .header(
+                "Upload-Metadata",
+                crate::uploads::tus_metadata(&[
+                    ("purpose", "file"),
+                    ("containerId", &things.container),
+                    ("filename", "parts.bin"),
+                ]),
+            ),
     })
     .await
 }
 
-/// What one answer is in the table: its status; for the trash whether it lists the
-/// container (`+`) or not (`-`), and for references whether they name the block; and
-/// `=` after an answer that is to the letter the one about identifiers of nothing.
+/// Cell summary for the table (status, trash `+`/`-`, reference check, and `=` for identical answers).
 fn cell(op: &Op, answer: &ApiResponse, things: &Things, nothing: Option<&ApiResponse>) -> String {
     let status = answer.status.as_u16();
     let named = match op.row {

@@ -1,8 +1,6 @@
 //! File upload and download, including byte-range and conditional request handling.
 
 use axum::body::Body;
-use std::io;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, SystemTime};
 
 use axum::extract::multipart::{Field, MultipartRejection};
@@ -13,11 +11,9 @@ use axum::http::header::{
 };
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::IntoResponse;
-use futures_util::stream;
 use fvoci_model::{CleanFilename, FileRecord, Problem};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
-use tokio_util::io::StreamReader;
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -33,8 +29,9 @@ use super::workspace::InContainer;
 use super::{Delegated, Read, Write};
 
 use super::{ApiResult, created, json_response, require_container_permission, require_granted};
-use crate::app::{App, FILE, FileLimits};
-use crate::error::{AppError, Reason};
+use crate::app::{App, BlobCapture, FILE, StreamingBlobSink};
+use crate::error::AppError;
+use crate::metrics::UploadAbortReason;
 use crate::permissions::ContainerPermission;
 use crate::storage::StorageError;
 
@@ -237,21 +234,13 @@ pub(super) async fn container_file_record(
 
 /// Upload a file
 ///
-/// Stores a file with the board. The request is a `multipart/form-data` form whose
-/// part `file` carries the file and its name, of which what follows its last `/` or `\`
-/// is kept, composed (NFC), and cut to 255 bytes of UTF-8 between its characters before its
-/// extension. A name with a control character in it, or one that shows nothing or turns
-/// the text around (a bidirectional override or isolate, a zero-width mark, a soft hyphen),
-/// is 400, as is one whose last segment is blank (`dir/`), `.` or `..`, and one longer
-/// than 4096 bytes. The file is limited to one part of an
-/// upload in parts (8 MiB unless the server is configured otherwise), and to the
-/// `maxFileBytes` of `getClientConfig` where that is less; a larger one is 413. Where
-/// the limit is the part, the refusal has the reason `upload_in_parts`: a file within
-/// `maxFileBytes` can be sent with `createUpload`. Where it is `maxFileBytes`, the
-/// reason is `file_too_large`; where storing the file would exceed the organization's
-/// storage limit, the refusal is 413 with the reason `storage_full`. A file that is refused or cut off is not kept. The `fileId` of the answer ends in the extension of the file name, in lower
-/// case, with `.jpeg` written `.jpg`; an extension of more than 17 bytes, or with
-/// anything but letters and digits in it, is left off. For editors.
+/// Stores a file with the board via constant-memory streaming (`StreamingBlobSink`).
+/// The request is a `multipart/form-data` form whose part `file` carries the file and its
+/// name (`CleanFilename`). A file over the effective `maxFileBytes` is refused with `413`
+/// (`file_too_large`) before reading when declared, or mid-stream at the first byte over
+/// the ceiling. Storing over the organization's storage quota is refused with `507`
+/// (`storage_full`). Concurrent large uploads over the server or organization cap return
+/// `429` with `Retry-After`. For editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files",
@@ -259,7 +248,11 @@ pub(super) async fn container_file_record(
     tag = tag::FILES,
     params(MemberWorkspaceId, ContainerId),
     request_body(content = FileForm, content_type = "multipart/form-data"),
-    responses((status = 201, description = "The file is stored.", body = UploadedFile)),
+    responses(
+        (status = 201, description = "The file is stored.", body = UploadedFile),
+        (status = 413, description = "The file exceeds effective `maxFileBytes` (`reason` is `file_too_large`).", body = Problem, content_type = "application/problem+json"),
+        (status = 507, description = "Organization storage quota is full (`reason` is `storage_full`).", body = Problem, content_type = "application/problem+json"),
+    ),
 )]
 async fn handle_upload_file(
     Delegated(InContainer(ws), ..): Delegated<Write, InContainer>,
@@ -276,18 +269,34 @@ async fn handle_upload_file(
         "access denied to make board changes",
     )
     .await?;
-    let limit = SingleUploadLimit::of(&ws.app, ws.app.file_limits().await?);
+    let file_limits = ws.app.file_limits().await?;
     let mut multipart = multipart.map_err(|_| AppError::bad_request(NOT_MULTIPART))?;
     let declared = headers
         .get(CONTENT_LENGTH)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok());
-    if declared.is_some_and(|length| length > limit.bytes.saturating_add(FORM_ALLOWANCE)) {
+    if declared
+        .is_some_and(|length| length > file_limits.largest_file.saturating_add(FORM_ALLOWANCE))
+    {
         if !limits::waits_to_send(&headers) {
             limits::discard(&mut multipart, 0).await;
         }
-        return Err(limit.refusal());
+        return Err(file_limits.file_too_large());
     }
+    let part_u64 = u64::try_from(fvoci_model::BLOB_PART_BYTES).unwrap_or(10 * 1024 * 1024);
+    let mut pre_slot = if declared.is_some_and(|length| length > part_u64) {
+        match ws.app.try_acquire_large_upload_slot() {
+            Ok(slot) => Some(slot),
+            Err(error) => {
+                if !limits::waits_to_send(&headers) {
+                    limits::discard(&mut multipart, 0).await;
+                }
+                return Err(error);
+            }
+        }
+    } else {
+        None
+    };
 
     let stored = loop {
         let field = tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, multipart.next_field())
@@ -309,12 +318,19 @@ async fn handle_upload_file(
         };
         // The stored name is what a reader asks for the file by; it stays out of the log.
         tracing::debug!(%filename, "uploadFile");
-        break store_field(&ws.app, &container_id, &filename, field, limit, user_id)
-            .await
-            .map(|file_id| UploadedFile {
-                file_id,
-                name: filename.into_string(),
-            });
+        break store_field(
+            &ws.app,
+            &container_id,
+            &filename,
+            field,
+            user_id,
+            pre_slot.take(),
+        )
+        .await
+        .map(|file_id| UploadedFile {
+            file_id,
+            name: filename.into_string(),
+        });
     };
     match stored {
         Ok(uploaded) => Ok(created(&uploaded)),
@@ -330,134 +346,38 @@ async fn handle_upload_file(
 /// request that declares more than the file's limit and this is refused unread.
 const FORM_ALLOWANCE: u64 = 64 * 1024;
 
-/// How the reading of the file went, for telling why storing it failed. Kept in an
-/// [`AtomicU8`]: the reader the storage takes must be `Send`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Reading {
-    /// Nothing went wrong with the reading.
-    Fine,
-    /// The file passed the limit.
-    TooLarge,
-    /// The form could not be read.
-    Unreadable,
-}
-
-impl Reading {
-    fn load(state: &AtomicU8) -> Self {
-        match state.load(Ordering::Relaxed) {
-            1 => Self::TooLarge,
-            2 => Self::Unreadable,
-            _ => Self::Fine,
-        }
-    }
-
-    fn value(self) -> u8 {
-        match self {
-            Self::Fine => 0,
-            Self::TooLarge => 1,
-            Self::Unreadable => 2,
-        }
-    }
-
-    fn store(self, state: &AtomicU8) {
-        state.store(self.value(), Ordering::Relaxed);
-    }
-}
-
-/// The largest file `uploadFile` takes, and how a larger one is refused.
-#[derive(Debug, Clone, Copy)]
-struct SingleUploadLimit {
-    bytes: u64,
-    /// What sets the largest file; none where a larger one could be sent in parts.
-    files: Option<FileLimits>,
-}
-
-impl SingleUploadLimit {
-    /// One part of an upload in parts, or the largest file
-    /// where that is less.
-    fn of(app: &App, files: FileLimits) -> Self {
-        let part = app.config().upload_part_bytes;
-        let largest = files.largest_file;
-        if part < largest {
-            Self {
-                bytes: part,
-                files: None,
-            }
-        } else {
-            Self {
-                bytes: largest,
-                files: Some(files),
-            }
-        }
-    }
-
-    /// The refusal of a larger file: 413 `upload_in_parts` where it could be sent in
-    /// parts, 413 `file_too_large` where the server stores none as large, and 403
-    /// `plan_limit` where the organization's plan stores none as large.
-    fn refusal(self) -> AppError {
-        let too_large = AppError::payload_too_large(self.bytes);
-        match self.files {
-            None => too_large.with_reason(Reason::UploadInParts),
-            Some(files) => files.file_refused(|| too_large.with_reason(Reason::FileTooLarge)),
-        }
-    }
-}
-
-/// Stores the file a form's part carries, as `filename`, if it is within the limit.
+/// Streams a multipart form field directly into [`StreamingBlobSink`] with O(1) memory,
+/// enforcing `max_file_bytes` at the first byte over the ceiling and cleaning up
+/// multipart parts, temp files, and storage reservations on any error or client disconnect.
 async fn store_field(
     app: &App,
     container_id: &str,
     filename: &CleanFilename,
-    field: Field<'_>,
-    limit: SingleUploadLimit,
+    mut field: Field<'_>,
     user_id: &str,
+    large_slot: Option<crate::app::LargeUploadSlot>,
 ) -> Result<String, AppError> {
-    let state = std::sync::Arc::new(AtomicU8::new(Reading::Fine.value()));
-    let state_in_stream = std::sync::Arc::clone(&state);
-    let bytes = stream::unfold((field, 0_u64), move |(mut field, mut received)| {
-        let state = std::sync::Arc::clone(&state_in_stream);
-        async move {
-            let next =
-                match tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk()).await {
-                    Ok(Ok(Some(chunk))) => chunk,
-                    Ok(Ok(None)) => return None,
-                    Ok(Err(error)) => {
-                        Reading::Unreadable.store(&state);
-                        return Some((Err(io::Error::other(error)), (field, received)));
-                    }
-                    Err(_) => {
-                        Reading::Unreadable.store(&state);
-                        return Some((
-                            Err(io::Error::new(
-                                io::ErrorKind::TimedOut,
-                                "the upload timed out waiting for data",
-                            )),
-                            (field, received),
-                        ));
-                    }
-                };
-            received = received.saturating_add(u64::try_from(next.len()).unwrap_or(u64::MAX));
-            if received > limit.bytes {
-                Reading::TooLarge.store(&state);
-                return Some((
-                    Err(io::Error::other("the file is larger than the limit")),
-                    (field, received),
+    let mut sink = StreamingBlobSink::begin(app.clone(), None, BlobCapture::Enabled).await?;
+    sink.set_large_slot(large_slot);
+    loop {
+        match tokio::time::timeout(crate::app::PART_IDLE_TIMEOUT, field.chunk()).await {
+            Ok(Ok(Some(chunk))) => sink.write(&chunk).await?,
+            Ok(Ok(None)) => break,
+            Ok(Err(_)) => {
+                sink.abort_with_reason(UploadAbortReason::ClientDisconnect)
+                    .await;
+                return Err(AppError::bad_request("the file could not be read"));
+            }
+            Err(_) => {
+                sink.abort_with_reason(UploadAbortReason::ClientDisconnect)
+                    .await;
+                return Err(AppError::bad_request(
+                    "the upload timed out waiting for data",
                 ));
             }
-            Some((Ok(next), (field, received)))
         }
-    });
-    let mut reader = StreamReader::new(Box::pin(bytes));
-    // What fails is not kept: the storage writes a file whole or not at all.
-    let saved = app
-        .save_file_by(&mut reader, container_id, filename, user_id)
-        .await;
-    match (saved, Reading::load(&state)) {
-        (Ok(file_id), _) => Ok(file_id),
-        (Err(_), Reading::TooLarge) => Err(limit.refusal()),
-        (Err(_), Reading::Unreadable) => Err(AppError::bad_request("the file could not be read")),
-        (Err(error), Reading::Fine) => Err(error),
     }
+    sink.finish_file(container_id, filename, user_id).await
 }
 
 /// A refused form, read field by field to be thrown away.

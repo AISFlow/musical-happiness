@@ -1,7 +1,8 @@
 /**
- * Declarative chunk-isolation ruleset enforced by `chunk-isolation.ts`:
- * boot modulepreload allowlist, pre-authentication entry boundaries, lazy-split
- * module denylists, and lazy-feature directory boundaries.
+ * Chunk isolation boundaries for `fvoci:check-chunk-isolation`: allowed boot
+ * preloads, pre-authentication entry stems, lazy-split modules, and lazy
+ * feature folders that must never leak into boot, pre-auth, shell, board,
+ * wiki, or file-viewer static closures.
  */
 
 /** Exact set of chunk stems allowed in `index.html` `<link rel="modulepreload">`. */
@@ -67,6 +68,9 @@ export const FORBIDDEN_PREAUTH_MODULES = [
   'src/lib/state/operator-mail.svelte.ts',
   'src/lib/features/operator-admin/MailSuppressionsTab.svelte',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
+  'src/lib/components/file-viewer/FileEditor.svelte',
+  'src/lib/file-viewer/editing.svelte.ts',
+  'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
@@ -84,6 +88,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/features/shell/NewOrganizationDialog.svelte',
   'src/lib/features/shell/ShortcutsDialogBody.svelte',
   'src/lib/components/file-viewer/FileVersionDiffDialog.svelte',
+  'src/lib/components/file-viewer/FileEditor.svelte',
+  'src/lib/file-viewer/editing.svelte.ts',
+  'src/lib/file-viewer/rhwp-host.ts',
   'src/lib/features/wiki/ImportDocumentDialog.svelte',
   'src/lib/features/board-import/ImportSpreadsheetDialog.svelte',
   'src/lib/features/board-import/spreadsheet-mapping.ts',
@@ -136,17 +143,15 @@ export const LAZY_SPLIT_MODULES = [
 ] as const;
 
 /**
- * Features fetched only when they are opened (a body's `/`, a board's
- * insights), kept out by folder: no module of one is in the static closure
- * of the boot or a pre-auth entry (`PREAUTH_ENTRIES`) or of
- * `WorkspaceShellHost`; the pages that open one (`BoardPage`, `WikiPage`,
- * `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
- * and its opener), never the feature itself. The board's insights and its
- * automations have no opener of their own: `BoardPage` imports their dialog on
- * demand, as the organization's screen (`OrgHost`) does its webhooks. A module
- * of a feature kept outside its folder (`elsewhere`) is kept out the same way,
- * and a pre-auth entry names it to preload for nothing it imports on demand
- * either.
+ * Features fetched only when they are opened (a body's `/`, a board's insights), kept out
+ * by folder: no module of one is in the static closure of the boot or a pre-auth entry
+ * (`PREAUTH_ENTRIES`) or of `WorkspaceShellHost`; the pages that open one (`BoardPage`,
+ * `WikiPage`, `FileViewer`, `OrgHost`) hold only the modules that open it (`opens`, a host
+ * and its opener), never the feature itself. The board's insights and its automations have
+ * no opener of their own: `BoardPage` imports their dialog on demand, as the organization's
+ * screen (`OrgHost`) does its webhooks. A module of a feature kept outside its folder
+ * (`elsewhere`) is kept out the same way, and a pre-auth entry names it to preload for
+ * nothing it imports on demand either.
  */
 export const LAZY_FEATURES: readonly {
   directory: string;
@@ -173,6 +178,12 @@ export const LAZY_FEATURES: readonly {
   { directory: 'src/lib/features/views/map/', opens: [] },
   { directory: 'node_modules/maplibre-gl/', opens: [] },
   { directory: 'node_modules/pmtiles/', opens: [] },
+  // Sandboxed HWP/HWPX web studio (`vendor/rhwp-studio` + `@rhwp/core`): isolated inside
+  // `editor-frame.html` and reached only behind dynamic `import()` of `FileEditor`.
+  { directory: 'src/editor-frame/', opens: [] },
+  { directory: 'vendor/rhwp-studio/', opens: [] },
+  { directory: 'node_modules/@fvoci/rhwp-studio/', opens: [] },
+  { directory: 'node_modules/@rhwp/core/', opens: [] },
   // Strictly lazy KaTeX renderer and FSRS flashcard feature: never statically bundled
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },

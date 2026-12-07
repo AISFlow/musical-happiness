@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Whether somebody has a file open in the editor now, and who.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, utoipa::ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FileLease {
     /// Whether somebody holds the file's lease: has it open in the editor.
@@ -11,6 +11,9 @@ pub struct FileLease {
     /// Who holds it, where the caller may see who that is (the caller included); empty
     /// for nobody, and for somebody the caller does not see.
     pub editor_id: String,
+    /// Whether the organization's plan allows Hangul (`.hwp`, `.hwpx`) web studio editing
+    /// (`can_edit_hwp_studio`). Always `true` when entitlements are off or for personal spaces.
+    pub can_edit_hwp_studio: bool,
 }
 
 /// The lease a caller asks to hold: one held already, to be held on, or none.

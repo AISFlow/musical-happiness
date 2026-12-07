@@ -131,8 +131,7 @@ parameter!(FavoriteTargetId: Path "targetId", String, True, "The identifier of w
 parameter!(NotificationId: Path "notificationId", String, True, "The identifier of the notification: one of the user of the session.");
 parameter!(TimeEntryId: Path "entryId", String, True, "The identifier of the time entry: one of the user of the session.");
 parameter!(SubscribedUserId: Path "userId", String, True, "The identifier of the user: the user of the session.");
-parameter!(UploadId: Path "uploadId", String, True, "The identifier of the upload, as opening it answered. Only the user who opened it may use it.");
-parameter!(PartNumber: Path "partNumber", i64, True, "The number of the part, from 1 to the `partCount` of the upload.");
+parameter!(UploadId: Path "uploadId", String, True, "The identifier of the TUS upload session. Only the user who created it may access it.");
 parameter!(OrgId: Path "orgId", String, True, "The identifier of the organization. 404 unless the user of the session administers it; and 404 for the user's own space, which nobody administers.");
 parameter!(MemberOrgId: Path "orgId", String, True, "The identifier of an organization that people work in together. 404 unless the user of the session is a member of it (a guest of its workspaces is none); and 404 for the user's own space, which nobody is a member of.");
 parameter!(OrgWorkspaceId: Path "workspaceId", String, True, "The identifier of a workspace of the organization. 404 for one of no other organization.");
@@ -146,7 +145,11 @@ parameter!(AcceptLanguage: Header "Accept-Language", String, False, "The languag
 parameter!(DeviceTimeZone: Header "X-Fvoci-Time-Zone", String, False, "The IANA name of the time zone of the device the request comes from (`Asia/Seoul`), as the browser says it. Read where the user's settings leave their time zone to the device (`auto`): the days a welcome board or a copy of a built-in template is moved to, and the day a course schedule, the learning of today, the Today hub and a learner's reviews count as today, are the days it is in that zone, and in UTC where the header is left out. A name that is no zone of the server's database is ignored, and the request goes on.");
 parameter!(SnapshotIfNoneMatch: Header "If-None-Match", String, False, "The `ETag` of the snapshot the client keeps, as an answer of this operation told it to the same user: where the snapshot reads the same now, it is answered 304 with no body, and the client shows the one it keeps. A list of tags is compared with each, and `W/` before one is not looked at.");
 parameter!(SnsMessageType: Header "x-amz-sns-message-type", SnsMessageTypes, True, "The message's `Type`, as SNS names it; a message without it, or naming another type than its body's, is refused.");
-parameter!(ContentDigest: Header "Content-Digest", String, True, "The SHA-256 digest of the part, as RFC 9530 writes it: `sha-256=:<base64 of the 32 bytes>:`. Other algorithms in the header are not looked at.");
+parameter!(TusResumable: Header "Tus-Resumable", String, True, "TUS protocol version (`1.0.0`).");
+parameter!(UploadLength: Header "Upload-Length", u64, True, "Total upload size in bytes.");
+parameter!(UploadMetadata: Header "Upload-Metadata", String, True, "Comma-separated `key base64value` pairs (`filename`, `containerId` or `purpose=import`, optional `contentType`).");
+parameter!(UploadOffset: Header "Upload-Offset", i64, True, "Current byte offset for a TUS `PATCH` request.");
+parameter!(UploadChecksum: Header "Upload-Checksum", String, False, "Optional per-PATCH checksum (`sha256 <base64>`). Mismatch answers 460 before advancing offset.");
 
 // -- in the query ----------------------------------------------------------------------
 

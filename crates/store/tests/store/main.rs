@@ -119,6 +119,7 @@ mod sessions;
 mod setup;
 mod signup_lock_order;
 mod signups;
+mod storage_quota_and_blobs;
 mod subscriptions;
 mod table_owner;
 mod tenancy;

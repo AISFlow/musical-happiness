@@ -35,7 +35,7 @@ pub struct NewFileVersion {
     /// `getFileVersions` gave it when the bytes were read.
     pub base_version: i64,
     /// The identifier of the uploaded file whose bytes become the version, as
-    /// `uploadFile` or `completeUpload` answered it.
+    /// `uploadFile` or `tusCreate`/`tusPatch` answered it.
     pub file_id: String,
 }
 

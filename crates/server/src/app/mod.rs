@@ -15,6 +15,7 @@ mod audience;
 mod auth;
 mod automations;
 mod background;
+mod blob_sink;
 mod blocks;
 mod board_forms;
 mod board_ops;
@@ -151,6 +152,7 @@ mod trip_xlsx;
 mod trips;
 mod unit_progress;
 mod unit_reviews;
+mod upload_limits;
 mod uploads;
 mod users;
 mod webhook_drain;
@@ -163,6 +165,7 @@ mod workspaces;
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
+pub use blob_sink::{BlobCapture, SinkOutcome, StreamingBlobSink};
 pub use blocks::ChangeNotification;
 pub use board_forms::OpenBoardForm;
 pub(crate) use body_markdown::comment_text_of_markdown;
@@ -223,11 +226,13 @@ pub use teams::members_as_told;
 pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
+pub(crate) use upload_limits::LargeUploadSlot;
+pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
-    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, FileToUpload, MAX_OPEN_UPLOADS, PARTS_IN_MEMORY,
-    PartDigest, UPLOAD_LIFETIME_MILLIS,
+    CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, CompletedTusFile, MAX_OPEN_UPLOADS,
+    TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome,
+    UPLOAD_LIFETIME_MILLIS,
 };
-pub(crate) use uploads::{PART_IDLE_TIMEOUT, upload_name};
 pub use users::sanitize;
 pub use workspace_graph::GraphAsked;
 pub use workspaces::Entered;
@@ -291,8 +296,8 @@ struct Inner {
     /// Held while a user's default category is looked for and created, so that two
     /// requests of a new user do not each create one.
     default_category: tokio::sync::Mutex<()>,
-    /// Held while the limits on open uploads are checked and a session is stored, so
-    /// that sessions opened at the same moment do not pass the limits together.
+    /// Held while an upload session is opened (`uploads::create_tus_upload`) so pending
+    /// session-count and byte-share checks stay serialized with row insertion.
     opening_upload: tokio::sync::Mutex<()>,
     /// Held while the list of whom to tell is worked off (`notifications::tend`): one
     /// run at a time.
@@ -300,13 +305,8 @@ struct Inner {
     /// The turns of telling the reactions to a block (`reactions::TellingTurns`): what
     /// is read last of a block is told last.
     telling_reactions: reactions::TellingTurns,
-    /// The uploads' turns (`uploads::UploadTurns`).
-    upload_turns: uploads::UploadTurns,
-    /// Active `(upload_id, part_number)` receivers and per-user concurrency caps.
-    receiving_parts: uploads::ReceivingParts,
-    /// The memory the parts of uploads to the object store may take while they are
-    /// received, in KiB (`uploads::PARTS_IN_MEMORY`).
-    part_memory: Arc<tokio::sync::Semaphore>,
+    /// Per-server & per-org large upload caps, in-flight S3 part semaphore, and active sink tracking.
+    upload_concurrency: upload_limits::UploadConcurrency,
     /// Bounded concurrency slots for heavy file-version text extraction and diffing.
     file_version_diffs: Arc<tokio::sync::Semaphore>,
     /// The last answer of the readiness checks.
@@ -327,8 +327,6 @@ struct Inner {
     form_submissions: FormSubmissions,
     /// The plans of the organizations read, kept (`plans::PlanCache`).
     plans: plans::PlanCache,
-    /// Per-organization serialization turns for storage-cap checks and file commits.
-    storage_turns: plans::StorageTurns,
     /// Revision-exact cache for workspace entry, API token reach, and container access.
     request_wall: request_wall::RequestWall,
     /// Who has which file open in the editor (`file_leases`).
@@ -467,23 +465,13 @@ impl App {
         self.inner.default_category.lock().await
     }
 
-    /// Waits for the turn to check the limits on open uploads and store a session.
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
     pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.inner.opening_upload.lock().await
     }
 
-    /// The turns of the uploads.
-    pub(crate) fn upload_turns(&self) -> &uploads::UploadTurns {
-        &self.inner.upload_turns
-    }
-
-    /// Active part-upload guards and per-user concurrency semaphores.
-    pub(crate) fn receiving_parts(&self) -> &uploads::ReceivingParts {
-        &self.inner.receiving_parts
-    }
-
-    /// The memory parts of uploads to the object store may take, in KiB.
-    pub(crate) fn part_memory(&self) -> &Arc<tokio::sync::Semaphore> {
-        &self.inner.part_memory
+    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
+    pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
+        &self.inner.upload_concurrency
     }
 }

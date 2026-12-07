@@ -21,13 +21,15 @@ mod xlsx_structured;
 mod xml;
 mod xml_strict;
 mod zip_docs;
+pub(crate) mod zip_sniff;
 
 use std::fmt;
 
 use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
-pub(crate) use capture::{CaptureReader, CapturedUpload};
+pub(crate) use capture::{CaptureSpill, CapturedUpload, TempSpillFile};
+pub(crate) use cfb::{HEADER_SIZE as CFB_HEADER_SIZE, parse_header as parse_cfb_header};
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
     MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
@@ -36,10 +38,12 @@ pub use document::{
     DocBlock, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
     ExtractedDocument, extract_document,
 };
+pub(crate) use hwp::is_hwp_bytes;
 pub use normalize::MAX_EXTRACTED_BYTES;
 pub(crate) use xlsx_structured::{
     ReadWorkbookError, is_compound_file, is_encrypted_workbook, read_workbook,
 };
+pub(crate) use zip_docs::HWPX_MIME_TYPE;
 
 /// Cumulative decompressed/stream-read byte budget per file (32 MiB).
 pub const MAX_UNPACKED_BYTES: u64 = 32 * 1024 * 1024;
@@ -56,6 +60,10 @@ pub const MAGIC_PREFIX_LEN: usize = 8;
 const ZIP_LOCAL_HEADER: [u8; 4] = [0x50, 0x4B, 0x03, 0x04];
 /// ZIP empty-archive EOCD signature (`PK\x05\x06`).
 const ZIP_EMPTY_ARCHIVE: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
+
+/// Largest stored file inspected by magic bytes for the HWP studio plan gate, matching
+/// the web viewer's `VIEW_LIMIT_BYTES` (50 MiB).
+pub(crate) const HWP_SNIFF_LIMIT_BYTES: u64 = 50 * 1024 * 1024;
 
 /// Whether `prefix` begins with a ZIP or OLE2 Compound File signature that could belong
 /// to a supported document format (`.docx`, `.hwpx`, `.hwp`, `.doc`).
@@ -221,6 +229,85 @@ pub(crate) async fn extract_file_text_async_with_status(
     tokio::task::spawn_blocking(move || extract_file_text_with_status(&bytes)).await
 }
 
+/// Extracts searchable plain text directly from a spilled temporary file on a blocking
+/// worker thread, keeping ZIP extraction O(1) in memory and unlinking the temp file on drop.
+///
+/// # Errors
+///
+/// Returns `Err` only if the blocking worker task panicked or was cancelled.
+pub(crate) async fn extract_file_text_from_spill_async(
+    spill: TempSpillFile,
+) -> Result<ExtractedText, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || {
+        extract_from_path_sync(spill.path(), u64::try_from(spill.len()).unwrap_or(u64::MAX))
+    })
+    .await
+}
+
+/// Extracts searchable plain text directly from an already-staged local file on a blocking
+/// worker thread without copying or deleting `path`.
+///
+/// # Errors
+///
+/// Returns `Err` only if the blocking worker task panicked or was cancelled.
+pub(crate) async fn extract_file_text_from_path_async(
+    path: std::path::PathBuf,
+    len: u64,
+) -> Result<ExtractedText, tokio::task::JoinError> {
+    tokio::task::spawn_blocking(move || extract_from_path_sync(&path, len)).await
+}
+
+fn extract_from_path_sync(path: &std::path::Path, len: u64) -> ExtractedText {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+
+    if len < 4 {
+        return ExtractedText::EMPTY;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return ExtractedText::EMPTY;
+    };
+    let mut head = [0_u8; MAGIC_PREFIX_LEN];
+    let mut head_len = 0;
+    while head_len < MAGIC_PREFIX_LEN {
+        match file.read(&mut head[head_len..]) {
+            Ok(0) => break,
+            Ok(n) => head_len += n,
+            Err(_) => return ExtractedText::EMPTY,
+        }
+    }
+    if len > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
+        return ExtractedText {
+            text: String::new(),
+            truncated: may_have_extractable_text(&head[..head_len]),
+        };
+    }
+    if file.seek(SeekFrom::Start(0)).is_err() {
+        return ExtractedText::EMPTY;
+    }
+    if head_len >= 4 && (head[..4] == ZIP_LOCAL_HEADER || head[..4] == ZIP_EMPTY_ARCHIVE) {
+        let mut budget = MAX_UNPACKED_BYTES;
+        let mut out = TextCollector::new();
+        if zip_docs::extract_zip_reader(file, &mut budget, &mut out) {
+            return finished(out, budget);
+        }
+        return ExtractedText::EMPTY;
+    }
+    if head_len >= CFB_SIGNATURE.len() && head[..8] == CFB_SIGNATURE {
+        let cap = usize::try_from(len)
+            .unwrap_or(MAX_EXTRACT_INPUT_BYTES)
+            .min(MAX_EXTRACT_INPUT_BYTES);
+        let mut bytes = Vec::with_capacity(cap);
+        if file
+            .take(u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX))
+            .read_to_end(&mut bytes)
+            .is_ok()
+        {
+            return extract_file_text_with_status(&bytes);
+        }
+    }
+    ExtractedText::EMPTY
+}
+
 #[cfg(test)]
 mod document_tests;
 #[cfg(any(test, feature = "test-util"))]
@@ -229,3 +316,5 @@ pub mod fixtures;
 mod tests;
 #[cfg(any(test, feature = "test-util"))]
 pub mod xlsx_fixtures;
+#[cfg(test)]
+mod zip_sniff_tests;

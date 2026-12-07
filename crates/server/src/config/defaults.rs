@@ -125,6 +125,7 @@ impl Default for Configuration {
             geo: super::geo::GeoSettings::default(),
             map_tiles: super::map_tiles::MapTilesSettings::default(),
             webhooks: super::webhooks::WebhookSettings::default(),
+            uploads: super::upload_limits::UploadSettings::default(),
             edu: super::edu::EduAndBadgeSettings::default(),
             skip_template_init: false,
             skip_websocket_pings: false,
