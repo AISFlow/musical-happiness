@@ -68,6 +68,11 @@ impl App {
     ) -> Result<IssuedWebhookEndpoint, AppError> {
         new.validate()?;
         self.refuse_own_space().await?;
+        if !self.entitlements().await?.can_use_org_webhooks {
+            return Err(AppError::plan_limit(
+                fvoci_model::Capability::CanUseOrgWebhooks,
+            ));
+        }
         let id = new_id();
         let secret = new_signing_secret();
         // Before the address is resolved: a server without its key asks nothing of DNS.

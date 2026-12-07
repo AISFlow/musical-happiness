@@ -207,11 +207,17 @@ async fn org_usage_returns_api_tier_rows_and_hides_from_members() {
         .iter()
         .map(|row| row["tier"].as_str().expect("tier name"))
         .collect();
-    assert_eq!(names, ["free", "edu", "team", "enterprise"]);
+    assert_eq!(
+        names,
+        ["free", "edu", "edu_pro", "team", "team_pro", "enterprise"]
+    );
     assert_eq!(tiers[0]["entitlements"]["canHideFormBadge"], false);
     assert_eq!(tiers[0]["entitlements"]["canExportAuditLog"], false);
     assert_eq!(tiers[2]["entitlements"]["canHideFormBadge"], true);
     assert_eq!(tiers[2]["entitlements"]["canExportAuditLog"], true);
+    assert_eq!(tiers[3]["entitlements"]["canHideFormBadge"], true);
+    assert_eq!(tiers[3]["entitlements"]["canExportAuditLog"], false);
+    assert_eq!(tiers[4]["entitlements"]["canExportAuditLog"], true);
 
     // Plain member gets 404.
     let member_resp = ts.client2.get(&format!("/org/{org_id}/usage")).await;
@@ -229,8 +235,9 @@ async fn post_hook(client: &Client, org_id: &str, url: &str) -> ApiResponse {
         .await
 }
 
-/// `max_org_webhooks` is enforced at webhook creation (`POST /org/{orgId}/webhooks`):
-/// FREE (1) allows 1 and refuses the 2nd; EDU (2) allows the 2nd and refuses the 3rd with 403 `plan_limit`.
+/// `can_use_org_webhooks` and `max_org_webhooks` are enforced at webhook creation:
+/// FREE refuses (`can_use_org_webhooks`), TEAM with an override of 1 allows 1 and refuses 2nd
+/// (`max_org_webhooks`), and raising the override to 2 allows the 2nd and refuses the 3rd.
 #[tokio::test]
 async fn max_org_webhooks_enforced_at_webhook_creation() {
     let ts = Setup::native()
@@ -244,16 +251,35 @@ async fn max_org_webhooks_enforced_at_webhook_creation() {
         .await;
     let org_id = org_of(&ts).await;
 
-    let h1 = post_hook(&ts.client, &org_id, "https://127.0.0.1/h1").await;
-    assert_eq!(h1.status.as_u16(), 201, "{}", h1.text());
-    let refused_free = post_hook(&ts.client, &org_id, "https://127.0.0.1/h2").await;
-    check_plan_limit(&refused_free, "max_org_webhooks");
+    let refused_free = post_hook(&ts.client, &org_id, "https://127.0.0.1/h1").await;
+    check_plan_limit(&refused_free, "can_use_org_webhooks");
 
     let op = operator(&ts, &ts.client).await;
     grant(
         &op,
         &org_id,
-        &json!({"tier": "edu", "reason": "test webhook cap"}),
+        &json!({
+            "tier": "team",
+            "overrides": {"maxOrgWebhooks": 1},
+            "reason": "test webhook cap 1",
+        }),
+    )
+    .await
+    .check_ok();
+
+    let h1 = post_hook(&op, &org_id, "https://127.0.0.1/h1").await;
+    assert_eq!(h1.status.as_u16(), 201, "{}", h1.text());
+    let refused_second = post_hook(&op, &org_id, "https://127.0.0.1/h2").await;
+    check_plan_limit(&refused_second, "max_org_webhooks");
+
+    grant(
+        &op,
+        &org_id,
+        &json!({
+            "tier": "team",
+            "overrides": {"maxOrgWebhooks": 2},
+            "reason": "test webhook cap 2",
+        }),
     )
     .await
     .check_ok();
@@ -548,12 +574,12 @@ async fn org_audit_export_capability_ndjson_and_self_audit() {
     let denied = ts.client.get(&format!("/org/{org_id}/audit/export")).await;
     check_plan_limit(&denied, "can_export_audit_log");
 
-    // Plain member gets 404 even after upgrade.
+    // TEAM_PRO grants audit export; plain member still gets 404.
     let op = operator(&ts, &ts.client).await;
     grant(
         &op,
         &org_id,
-        &json!({"tier": "team", "reason": "enable audit export"}),
+        &json!({"tier": "team_pro", "reason": "enable audit export"}),
     )
     .await
     .check_ok();

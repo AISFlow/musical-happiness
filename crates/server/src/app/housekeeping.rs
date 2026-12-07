@@ -63,20 +63,24 @@ impl App {
         }
     }
 
-    /// Removes for good the workspaces of every organization that have been in the
-    /// trash since before `deleted_before`, each in its organization, with what is in
-    /// them. Returns how many boards and blocks went, how many files were doomed, and
-    /// how many workspaces could not be removed: one that fails is logged and left for
-    /// the next run, and the others go. For the housekeeping, whose reach this is.
+    /// Removes for good the workspaces of every organization whose trash retention has
+    /// elapsed at `now` (milliseconds since the Unix epoch), each in its organization,
+    /// with what is in them. Uses the server's `trash_retention_days` when entitlements
+    /// are off, and each organization's resolved `trash_retention_days` when on.
     ///
     /// # Errors
     ///
     /// Returns the store's error if the workspaces to remove cannot be read.
-    pub async fn purge_workspaces(&self, deleted_before: i64) -> Result<TrashPurged, AppError> {
+    pub async fn purge_workspaces(&self, now: i64) -> Result<TrashPurged, AppError> {
+        let fallback = self.config().trash_retention_millis();
         let mut done = TrashPurged::default();
-        for (org_id, workspace_id) in self.store().workspaces_to_purge(deleted_before).await? {
+        for (org_id, workspace_id) in self.store().workspaces_to_purge_due(now, fallback).await? {
             let purged = match self.store().for_org(&org_id) {
-                Ok(store) => store.purge_workspace(&workspace_id, deleted_before).await,
+                Ok(store) => {
+                    store
+                        .purge_workspace_due(&workspace_id, now, fallback)
+                        .await
+                }
                 Err(error) => Err(error),
             };
             match purged {
@@ -108,15 +112,18 @@ impl App {
         Ok(count)
     }
 
-    /// Removes for good the boards and blocks that have been in the trash since before
-    /// `deleted_before`, of every organization the handle reaches, and dooms the objects
-    /// of their files.
+    /// Removes for good the boards and blocks whose trash retention has elapsed at `now`
+    /// (server `trash_retention_days` when entitlements are off, each organization's
+    /// resolved `trash_retention_days` when on), and dooms the objects of their files.
     ///
     /// # Errors
     ///
     /// Returns the store's error if the trash cannot be purged; nothing went then.
-    pub async fn purge_trash(&self, deleted_before: i64) -> Result<TrashPurged, AppError> {
-        let purged = self.store().purge_trash(deleted_before).await?;
+    pub async fn purge_trash(&self, now: i64) -> Result<TrashPurged, AppError> {
+        let purged = self
+            .store()
+            .purge_trash_due(now, self.config().trash_retention_millis())
+            .await?;
         Ok(TrashPurged {
             records: purged.records,
             files: purged.files.len(),
@@ -124,14 +131,19 @@ impl App {
         })
     }
 
-    /// Removes the records of the files that no block, live or in the trash, has shown
-    /// since before `before`, and dooms their objects. Returns how many went.
+    /// Removes the records of unreferenced files whose grace period has elapsed at `now`
+    /// (server `trash_retention_days` when entitlements are off, each organization's
+    /// resolved `trash_retention_days` when on), and dooms their objects.
     ///
     /// # Errors
     ///
     /// Returns the store's error if the files cannot be collected.
-    pub async fn collect_unreferenced_files(&self, before: i64) -> Result<usize, AppError> {
-        Ok(self.store().collect_unreferenced_files(before).await?.len())
+    pub async fn collect_unreferenced_files(&self, now: i64) -> Result<usize, AppError> {
+        Ok(self
+            .store()
+            .collect_unreferenced_files_due(now, self.config().trash_retention_millis())
+            .await?
+            .len())
     }
 
     /// Recomputes `org_storage` (`used_bytes`, `reserved_bytes`) from the authoritative

@@ -76,6 +76,7 @@ async fn a_user_lists_the_workspaces_they_are_a_member_of() {
             "role": "admin",
             "ssoRequired": false,
             "passwordRequired": false,
+            "trashRetentionDays": 30,
         }),
         "the members of a workspace in the list"
     );

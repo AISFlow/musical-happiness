@@ -175,6 +175,7 @@ impl Store {
     ) -> Result<EndpointMade, StoreError> {
         self.transaction(async |scope| {
             org_admin::held_by_admin(scope, actor_id).await?;
+            crate::entitlements::room_for_webhook(scope).await?;
             let mut sql = scope.sql("SELECT COUNT(*) FROM webhook_endpoints WHERE org_id = ");
             sql.bind(scope.org()?);
             let count = scope.fetch_optional(sql).await?.map(|row| row.int(0));
@@ -182,7 +183,6 @@ impl Store {
             if count.transpose()?.unwrap_or(0) >= limit {
                 return Ok(EndpointMade::TooMany);
             }
-            crate::entitlements::room_for_webhook(scope).await?;
             let now = scope.now_millis();
             let mut sql = scope.sql(
                 "INSERT INTO webhook_endpoints (id, org_id, workspace_id, url, description, \

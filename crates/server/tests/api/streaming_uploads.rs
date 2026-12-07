@@ -132,7 +132,11 @@ async fn delete_and_purge(ts: &TestServer, board_id: &str) {
         .delete(&format!("{TEST_WS}/containers/{board_id}"))
         .await
         .check_no_content();
-    ts.app.purge_trash(i64::MAX).await.expect("purge trash");
+    ts.app
+        .store()
+        .purge_trash(i64::MAX)
+        .await
+        .expect("purge trash");
     ts.app
         .remove_doomed_objects(i64::MAX)
         .await

@@ -598,8 +598,8 @@ async fn purge_trash(app: &App) -> JobOutcome {
         tracing::warn!(%error, "the trash is not purged");
         return JobOutcome::Failed;
     }
-    let deleted_before = auth::now_millis().saturating_sub(app.config().trash_retention_millis());
-    let containers = match app.purge_trash(deleted_before).await {
+    let now = auth::now_millis();
+    let containers = match app.purge_trash(now).await {
         Ok(purged) => {
             if purged.records > 0 || purged.files > 0 {
                 tracing::info!(
@@ -617,7 +617,7 @@ async fn purge_trash(app: &App) -> JobOutcome {
     };
     // A workspace in the trash goes as its boards do: they go into the trash with it
     // and from there for good, with their files doomed.
-    let workspaces = match app.purge_workspaces(deleted_before).await {
+    let workspaces = match app.purge_workspaces(now).await {
         Ok(done) => {
             if done.records > 0 || done.files > 0 {
                 tracing::info!(
@@ -646,8 +646,7 @@ async fn collect_unreferenced_files(app: &App) -> JobOutcome {
         tracing::warn!(%error, "the files no block shows are not collected");
         return JobOutcome::Failed;
     }
-    let before = auth::now_millis().saturating_sub(app.config().trash_retention_millis());
-    match app.collect_unreferenced_files(before).await {
+    match app.collect_unreferenced_files(auth::now_millis()).await {
         Ok(files) => {
             if files > 0 {
                 tracing::info!(

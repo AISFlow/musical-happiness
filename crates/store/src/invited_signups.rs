@@ -91,9 +91,11 @@ impl Store {
                 org_id,
             };
             signups::hold_names(scope, signup, skip_handle).await?;
-            // A full organization refuses the newcomer now, before the link's use is
+            // A full organization refuses a member newcomer now, before the link's use is
             // spent or a message is queued; the confirmation asks the plan again.
-            entitlements::room_for_member(scope, &signup.id).await?;
+            if link.role == WorkspaceRole::Member {
+                entitlements::room_for_member(scope, &signup.id).await?;
+            }
             take_use(scope, &link.id).await?;
             if let Some(mail) = mail {
                 mail_outbox::insert_mail(scope, mail).await?;

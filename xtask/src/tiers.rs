@@ -30,7 +30,7 @@ pub(crate) const GUARD: Guard = Guard {
 };
 
 /// The variants of `fvoci_model::Tier`.
-const VARIANTS: [&str; 4] = ["Free", "Edu", "Team", "Enterprise"];
+const VARIANTS: [&str; 6] = ["Free", "Edu", "EduPro", "Team", "TeamPro", "Enterprise"];
 
 /// The plans' own modules, where a tier is matched and compared: a file of the name
 /// with `.rs`, or a file under the directory of the name.
@@ -441,19 +441,21 @@ mod tests {
     fn transitive_renames_aliases_raw_idents_and_macro_qself_are_found() {
         let a = probe(
             "crates/server/src/a.rs",
-            "pub use fvoci_model::Tier as PlanTier;\n",
+            "pub use fvoci_model::Tier as PlanTier;\n\
+             pub type OrgTier = fvoci_model::Tier;\n",
         );
         let b = probe(
             "crates/server/src/b.rs",
-            "use crate::a::PlanTier as Paid;\n\
+            "use crate::a::{OrgTier, PlanTier as Paid};\n\
              type Level = Paid;\n\
              type Rank = Level;\n\
              fn a(t: Rank) -> bool { t == Rank::Enterprise }\n\
              fn b(t: Tier) -> bool { matches!(t, <Tier>::Team | <fvoci_model::Tier>::Edu) }\n\
-             fn c(t: Tier) -> bool { t == r#Tier::r#Free || matches!(t, r#Tier::r#Team) }\n",
+             fn c(t: Tier) -> bool { t == r#Tier::r#Free || matches!(t, r#Tier::r#Team) }\n\
+             fn d(t: OrgTier) -> bool { matches!(t, OrgTier::EduPro | OrgTier::TeamPro) }\n",
         );
         let names = tier_names(&[&a, &b]);
         let lines: Vec<usize> = find(&b, &names).iter().map(|place| place.line).collect();
-        assert_eq!(lines, [4, 5, 6]);
+        assert_eq!(lines, [4, 5, 6, 7]);
     }
 }
