@@ -14,7 +14,7 @@ use fvoci_model::fsrs::{
 use fvoci_model::{BlockType, CleanFilename, ContainerKind, is_id};
 
 use super::App;
-use crate::error::AppError;
+use crate::error::{AppError, ErrorKind};
 
 const DEFAULT_EXPORT_NAME: &str = "fsrs-cards.tsv";
 
@@ -94,7 +94,8 @@ impl App {
             .store()
             .get_my_fsrs_card(workspace_id, user_id, card_id)
             .await?;
-        let change = patch.check_request(existing.card_kind)?;
+        let change =
+            patch.check_request(existing.card_kind, &existing.front, existing.cloze_index)?;
         let updated = self
             .store()
             .patch_fsrs_card(workspace_id, user_id, card_id, &change, now_ms)
@@ -340,11 +341,17 @@ async fn resolve_live_anchor(
             if container.kind != expected_kind {
                 return Ok(FsrsSourceJump::unavailable("unavailable"));
             }
-            let Ok(block) = app
+            let block = match app
                 .block_of_board(cid, &anchor.target_id, expected_block)
                 .await
-            else {
-                return Ok(FsrsSourceJump::unavailable("unavailable"));
+            {
+                Ok(block) => block,
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::Forbidden) =>
+                {
+                    return Ok(FsrsSourceJump::unavailable("unavailable"));
+                }
+                Err(error) => return Err(error),
             };
             Ok(available_jump(
                 anchor,

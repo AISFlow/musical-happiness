@@ -7859,7 +7859,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}": {
         parameters: {
             query?: never;
             header?: never;
@@ -7885,7 +7885,7 @@ export interface paths {
         patch: operations["patchFsrsCard"];
         trace?: never;
     };
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/review": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/review": {
         parameters: {
             query?: never;
             header?: never;
@@ -7908,7 +7908,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/source": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/source": {
         parameters: {
             query?: never;
             header?: never;
@@ -32060,7 +32060,7 @@ export interface operations {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
                 /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
-                cardId: string;
+                fsrsCardId: string;
             };
             cookie?: never;
         };
@@ -32092,7 +32092,7 @@ export interface operations {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
                 /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
-                cardId: string;
+                fsrsCardId: string;
             };
             cookie?: never;
         };
@@ -32130,7 +32130,7 @@ export interface operations {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
                 /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
-                cardId: string;
+                fsrsCardId: string;
             };
             cookie?: never;
         };
@@ -32168,7 +32168,7 @@ export interface operations {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
                 /** @description The identifier of a personal FSRS flashcard owned by the caller in the workspace. */
-                cardId: string;
+                fsrsCardId: string;
             };
             cookie?: never;
         };

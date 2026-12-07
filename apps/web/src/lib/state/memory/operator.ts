@@ -26,7 +26,11 @@ import {
   type PrivacyDestructionPage,
   type User,
 } from '../backend.ts';
-import type { EntitlementGrantRequest, OperatorOrgEntitlements } from '../plan-types.ts';
+import type {
+  EntitlementGrantRequest,
+  OperatorOrgEntitlements,
+  OperatorProductStats,
+} from '../plan-types.ts';
 
 import {
   liftSuppression,
@@ -41,7 +45,7 @@ import {
   REASON_MAX_CHARS,
 } from './operator-shared.ts';
 import { buildPersonalDataPackage, sharedOrgsOf } from './privacy.ts';
-import { grantPlan, grantRequestOf, operatorPlan, sharedOrgOf } from './plans.ts';
+import { grantPlan, grantRequestOf, operatorPlan, productStatsOf, sharedOrgOf } from './plans.ts';
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
 import { eraseUser as eraseMemoryUser } from './users.ts';
@@ -192,15 +196,11 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     const uninspectedAuditCount = this.#world.operatorAuditLog.filter(
       (entry) => entry.inspectedAt === null || entry.inspectedAt === undefined,
     ).length;
-    let lastAuditInspectedAt: number | null = null;
-    for (const entry of this.#world.operatorAuditLog) {
-      if (
-        typeof entry.inspectedAt === 'number' &&
-        (lastAuditInspectedAt === null || entry.inspectedAt > lastAuditInspectedAt)
-      ) {
-        lastAuditInspectedAt = entry.inspectedAt;
-      }
-    }
+    const inspectedTimes = this.#world.operatorAuditLog
+      .map((entry) => entry.inspectedAt)
+      .filter((t): t is number => typeof t === 'number');
+    const lastAuditInspectedAt = inspectedTimes.length > 0 ? Math.max(...inspectedTimes) : null;
+    const { termsVersion, privacyVersion, policyUpdatedAt = null } = this.#world.policies;
     return Promise.resolve({
       activeUserCount,
       suspendedUserCount,
@@ -208,30 +208,27 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
       sharedOrganizationCount: sharedOrgIds.size,
       uninspectedAuditCount,
       lastAuditInspectedAt,
-      termsVersion: this.#world.policies.termsVersion,
-      privacyVersion: this.#world.policies.privacyVersion,
-      policyUpdatedAt: this.#world.policies.policyUpdatedAt ?? null,
+      termsVersion,
+      privacyVersion,
+      policyUpdatedAt,
     });
   }
 
   async updatePolicies(request: OperatorPoliciesRequest): Promise<OperatorPolicies> {
     this.#requireStepUp();
     const reason = checkTextField('reason', request.reason, REASON_MAX_CHARS, true);
-    const termsVersion = checkTextField(
-      'termsVersion',
-      request.termsVersion,
-      POLICY_MAX_CHARS,
-      false,
-    );
-    const privacyVersion = checkTextField(
+    const terms = checkTextField('termsVersion', request.termsVersion, POLICY_MAX_CHARS, false);
+    const privacy = checkTextField(
       'privacyVersion',
       request.privacyVersion,
       POLICY_MAX_CHARS,
       false,
     );
     const now = this.#world.now();
-    this.#world.policies = { termsVersion, privacyVersion, policyUpdatedAt: now };
-    this.#recordAudit('update_policies', reason, { detail: { termsVersion, privacyVersion } });
+    this.#world.policies = { termsVersion: terms, privacyVersion: privacy, policyUpdatedAt: now };
+    this.#recordAudit('update_policies', reason, {
+      detail: { termsVersion: terms, privacyVersion: privacy },
+    });
     return Promise.resolve(copy(this.#world.policies));
   }
 
@@ -402,6 +399,11 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     return Promise.resolve(set);
   }
 
+  async productStats(days = 30): Promise<OperatorProductStats> {
+    this.#requireStepUp();
+    return Promise.resolve(productStatsOf(this.#world, days));
+  }
+
   async listAudit(query: OperatorAuditQuery = {}): Promise<OperatorAuditPage> {
     this.#requireStepUp();
     const source = query.uninspectedOnly
@@ -487,13 +489,12 @@ export class MemoryOperatorAdmin implements OperatorAdminApi {
     this.#requireStepUp();
     const validReason = checkTextField('reason', reason, REASON_MAX_CHARS, true);
     const lifted = liftSuppression(this.#world, suppressionId);
-    this.#recordAudit('lift_mail_suppression', validReason, {
-      detail: {
-        addressRef: lifted.addressRef,
-        suppressionId: lifted.id,
-        suppressionReason: lifted.reason,
-      },
-    });
+    const detail = {
+      addressRef: lifted.addressRef,
+      suppressionId: lifted.id,
+      suppressionReason: lifted.reason,
+    };
+    this.#recordAudit('lift_mail_suppression', validReason, { detail });
     return Promise.resolve(lifted);
   }
 }

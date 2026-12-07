@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, has_cloze};
+use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices};
 use super::engine::FsrsRating;
 use super::{
     FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind, FsrsCardView,
@@ -115,13 +115,7 @@ impl CreateFsrsCard {
                 "clozeIndex must be between 1 and 50",
             );
         }
-        if self.card_kind == FsrsCardKind::Cloze && !front.is_empty() && !has_cloze(&front) {
-            refused.refuse(
-                "front",
-                RefusalReason::InvalidFormat,
-                "cloze card must contain at least one {{c1::...}} or {{...}} deletion",
-            );
-        }
+        check_cloze_combination(self.card_kind, &front, cloze_index, &mut refused);
         let deck_container_id = self
             .deck_container_id
             .as_deref()
@@ -184,12 +178,20 @@ pub struct FsrsCardChange {
 }
 
 impl PatchFsrsCard {
-    /// Validates the card patch fields against `card_kind`.
+    /// Validates the card patch fields against `card_kind` and the existing card's
+    /// `(current_front, current_cloze_index)` so the resulting Cloze card always targets
+    /// a deletion that exists in `front`.
     ///
     /// # Errors
     ///
-    /// Returns [`Refusals`] if any provided field is invalid.
-    pub fn check_request(&self, card_kind: FsrsCardKind) -> Result<FsrsCardChange, Refusals> {
+    /// Returns [`Refusals`] if any provided field is invalid or if the resulting
+    /// `(front, clozeIndex)` pair does not match an actual Cloze deletion.
+    pub fn check_request(
+        &self,
+        card_kind: FsrsCardKind,
+        current_front: &str,
+        current_cloze_index: i32,
+    ) -> Result<FsrsCardChange, Refusals> {
         let mut refused = Refusals::new();
         let front = self
             .front
@@ -213,16 +215,10 @@ impl PatchFsrsCard {
                 "clozeIndex must be between 1 and 50",
             );
         }
-        if card_kind == FsrsCardKind::Cloze
-            && let Some(ref f) = front
-            && !f.is_empty()
-            && !has_cloze(f)
-        {
-            refused.refuse(
-                "front",
-                RefusalReason::InvalidFormat,
-                "cloze card must contain at least one {{c1::...}} or {{...}} deletion",
-            );
+        if front.is_some() || self.cloze_index.is_some() {
+            let next_front = front.as_deref().unwrap_or(current_front);
+            let next_cloze_index = self.cloze_index.unwrap_or(current_cloze_index);
+            check_cloze_combination(card_kind, next_front, next_cloze_index, &mut refused);
         }
         let tags = self
             .tags
@@ -235,6 +231,56 @@ impl PatchFsrsCard {
             cloze_index: self.cloze_index,
             tags,
         })
+    }
+}
+
+/// Verifies that a Cloze flashcard's `front` contains valid deletions and includes
+/// `cloze_index`. No-op for Q/A cards.
+///
+/// # Errors
+///
+/// Returns [`Refusals`] naming `front` or `clozeIndex` when the Cloze invariant fails.
+pub fn check_cloze_front_and_index(
+    card_kind: FsrsCardKind,
+    front: &str,
+    cloze_index: i32,
+) -> Result<(), Refusals> {
+    let mut refused = Refusals::new();
+    if !(MIN_CLOZE_INDEX..=MAX_CLOZE_INDEX).contains(&cloze_index) {
+        refused.refuse(
+            "clozeIndex",
+            RefusalReason::Invalid,
+            "clozeIndex must be between 1 and 50",
+        );
+    }
+    check_cloze_combination(card_kind, front, cloze_index, &mut refused);
+    refused.into_result()
+}
+
+fn check_cloze_combination(
+    card_kind: FsrsCardKind,
+    front: &str,
+    cloze_index: i32,
+    refused: &mut Refusals,
+) {
+    if card_kind != FsrsCardKind::Cloze || front.is_empty() {
+        return;
+    }
+    let indices = cloze_indices(front);
+    if indices.is_empty() {
+        refused.refuse(
+            "front",
+            RefusalReason::InvalidFormat,
+            "cloze card must contain at least one {{c1::...}} or {{...}} deletion",
+        );
+    } else if (MIN_CLOZE_INDEX..=MAX_CLOZE_INDEX).contains(&cloze_index)
+        && !indices.contains(&cloze_index)
+    {
+        refused.refuse(
+            "clozeIndex",
+            RefusalReason::Invalid,
+            format!("clozeIndex {cloze_index} does not match any cloze deletion in front"),
+        );
     }
 }
 
@@ -387,3 +433,6 @@ fn check_tags(raw: &[String], refused: &mut Refusals) -> Vec<String> {
     }
     tags
 }
+
+#[cfg(test)]
+mod tests;

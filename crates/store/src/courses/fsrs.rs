@@ -297,8 +297,8 @@ async fn count_user_cards(
         .fetch_optional(sql)
         .await?
         .ok_or_else(|| StoreError::not_found("fsrs card counts"))?;
-    let due = u64::try_from(row.int(0)?.max(0)).unwrap_or(0);
-    let total = u64::try_from(row.int(1)?.max(0)).unwrap_or(0);
+    let due = decode_u64(row.int(0)?, "fsrs_cards.due_count")?;
+    let total = decode_u64(row.int(1)?, "fsrs_cards.total_count")?;
     Ok((due, total))
 }
 
@@ -313,10 +313,7 @@ impl FromRow for FsrsCard {
                 })?;
         let tags = decode_tags(&row.json(7, "fsrs_cards.tags")?)?;
         let source = decode_source(row)?;
-        let state_raw = i16::try_from(row.int(14)?).map_err(|_| StoreError::Corrupt {
-            column: "fsrs_cards.state",
-            reason: "state out of i16 range".to_owned(),
-        })?;
+        let state_raw = decode_i16(row.int(14)?, "fsrs_cards.state")?;
         let state = FsrsState::from_code(state_raw).map_err(|error| StoreError::Corrupt {
             column: "fsrs_cards.state",
             reason: error.to_string(),
@@ -328,7 +325,7 @@ impl FromRow for FsrsCard {
             card_kind,
             front: row.text(4)?,
             back: row.text(5)?,
-            cloze_index: i32::try_from(row.int(6)?).unwrap_or(1),
+            cloze_index: decode_i32(row.int(6)?, "fsrs_cards.cloze_index")?,
             tags,
             source,
             state,
@@ -336,8 +333,8 @@ impl FromRow for FsrsCard {
             difficulty: row.float(16)?,
             elapsed_days: row.float(17)?,
             scheduled_days: row.float(18)?,
-            reps: i32::try_from(row.int(19)?).unwrap_or(0),
-            lapses: i32::try_from(row.int(20)?).unwrap_or(0),
+            reps: decode_i32(row.int(19)?, "fsrs_cards.reps")?,
+            lapses: decode_i32(row.int(20)?, "fsrs_cards.lapses")?,
             due_at: row.time(21)?,
             last_review_at: row.opt_time(22)?,
             created_at: row.time(23)?,
@@ -348,18 +345,18 @@ impl FromRow for FsrsCard {
 
 impl FromRow for FsrsReviewLog {
     fn from_row(row: &Row) -> Result<Self, StoreError> {
-        let rating_raw = i16::try_from(row.int(2)?).unwrap_or(0);
+        let rating_raw = decode_i16(row.int(2)?, "fsrs_review_logs.rating")?;
         let rating = FsrsRating::from_code(rating_raw).map_err(|error| StoreError::Corrupt {
             column: "fsrs_review_logs.rating",
             reason: error.to_string(),
         })?;
-        let state_before_raw = i16::try_from(row.int(3)?).unwrap_or(-1);
+        let state_before_raw = decode_i16(row.int(3)?, "fsrs_review_logs.state_before")?;
         let state_before =
             FsrsState::from_code(state_before_raw).map_err(|error| StoreError::Corrupt {
                 column: "fsrs_review_logs.state_before",
                 reason: error.to_string(),
             })?;
-        let state_after_raw = i16::try_from(row.int(4)?).unwrap_or(-1);
+        let state_after_raw = decode_i16(row.int(4)?, "fsrs_review_logs.state_after")?;
         let state_after =
             FsrsState::from_code(state_after_raw).map_err(|error| StoreError::Corrupt {
                 column: "fsrs_review_logs.state_after",
@@ -412,7 +409,10 @@ fn decode_source(row: &Row) -> Result<Option<FsrsSourceAnchor>, StoreError> {
         column: "fsrs_cards.source_target_id",
         reason: "source_target_id missing when source_kind is set".to_owned(),
     })?;
-    let page_number = row.opt_int(11)?.map(|val| i32::try_from(val).unwrap_or(1));
+    let page_number = row
+        .opt_int(11)?
+        .map(|val| decode_i32(val, "fsrs_cards.source_page_number"))
+        .transpose()?;
     Ok(Some(FsrsSourceAnchor {
         kind,
         container_id: row.opt_id(9)?,
@@ -421,4 +421,25 @@ fn decode_source(row: &Row) -> Result<Option<FsrsSourceAnchor>, StoreError> {
         section_anchor: row.text(12)?,
         quote: row.text(13)?,
     }))
+}
+
+fn decode_i16(value: i64, column: &'static str) -> Result<i16, StoreError> {
+    i16::try_from(value).map_err(|_| StoreError::Corrupt {
+        column,
+        reason: format!("value {value} out of i16 range"),
+    })
+}
+
+fn decode_i32(value: i64, column: &'static str) -> Result<i32, StoreError> {
+    i32::try_from(value).map_err(|_| StoreError::Corrupt {
+        column,
+        reason: format!("value {value} out of i32 range"),
+    })
+}
+
+pub(super) fn decode_u64(value: i64, column: &'static str) -> Result<u64, StoreError> {
+    u64::try_from(value).map_err(|_| StoreError::Corrupt {
+        column,
+        reason: format!("value {value} out of u64 range"),
+    })
 }

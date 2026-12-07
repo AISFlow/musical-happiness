@@ -14,7 +14,7 @@ use thiserror::Error;
 
 pub use self::sanitize::{TsvFieldFormat, sanitize_import_field};
 use self::sanitize::{sanitize_export_cell, strip_control_chars};
-use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices, has_cloze};
+use super::cloze::{MAX_CLOZE_INDEX, MIN_CLOZE_INDEX, cloze_indices};
 use super::{
     FSRS_CARD_TEXT_MAX_CHARS, FSRS_MAX_TAGS, FSRS_TAG_MAX_CHARS, FsrsCardKind, NewFsrsCard,
 };
@@ -93,6 +93,7 @@ pub struct ParsedAnkiTsv {
 #[derive(Debug, Clone, Copy)]
 struct TsvDirectives {
     html_mode: bool,
+    fvoci_escape: bool,
     tags_column: Option<usize>,
     notetype_column: Option<usize>,
 }
@@ -101,6 +102,7 @@ impl Default for TsvDirectives {
     fn default() -> Self {
         Self {
             html_mode: true,
+            fvoci_escape: false,
             tags_column: None,
             notetype_column: None,
         }
@@ -188,7 +190,9 @@ pub fn format_anki_tsv(cards: &[ExportableFsrsCard<'_>], bom: TsvBom) -> String 
     if bom == TsvBom::WithBom {
         out.push_str(UTF8_BOM);
     }
-    out.push_str("#separator:tab\n#html:false\n#notetype column:1\n#tags column:5\n");
+    out.push_str(
+        "#separator:tab\n#html:false\n#fvoci-escape:v1\n#notetype column:1\n#tags column:5\n",
+    );
     for card in cards {
         let kind_word = match card.card_kind {
             FsrsCardKind::Qa => "Basic",
@@ -219,6 +223,9 @@ fn apply_directive(directives: &mut TsvDirectives, raw: &str) -> Result<(), Anki
         "html" => {
             directives.html_mode = value != "false";
         }
+        "fvoci-escape" => {
+            directives.fvoci_escape = value == "v1";
+        }
         "tags column" => {
             if let Ok(col) = value.parse::<usize>()
                 && (1..=ANKI_TSV_MAX_COLUMNS).contains(&col)
@@ -236,6 +243,20 @@ fn apply_directive(directives: &mut TsvDirectives, raw: &str) -> Result<(), Anki
         _ => {}
     }
     Ok(())
+}
+
+struct RowContext<'a> {
+    field_cols: Vec<&'a str>,
+    tags_raw: Option<&'a str>,
+    format: TsvFieldFormat,
+    deck_container_id: Option<&'a str>,
+    line_no: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClozeColMode {
+    Dedicated,
+    Optional,
 }
 
 fn parse_tsv_row(
@@ -269,6 +290,8 @@ fn parse_tsv_row(
 
     let format = if directives.html_mode {
         TsvFieldFormat::Html
+    } else if directives.fvoci_escape {
+        TsvFieldFormat::FvociEscaped
     } else {
         TsvFieldFormat::PlainText
     };
@@ -292,35 +315,126 @@ fn parse_tsv_row(
         return Vec::new();
     }
 
-    let explicit_cloze_index = field_cols
-        .get(2)
-        .and_then(|value| value.trim().parse::<i32>().ok())
-        .filter(|n| (MIN_CLOZE_INDEX..=MAX_CLOZE_INDEX).contains(n));
-    let tags_source = tags_raw.or_else(|| {
-        field_cols
-            .get(if explicit_cloze_index.is_some() { 3 } else { 2 })
-            .copied()
-    });
-    let tags = parse_tags(tags_source.unwrap_or(""));
-
-    if (!explicit_qa || explicit_cloze) && has_cloze(&front) {
-        return expand_cloze_row(
-            deck_container_id,
-            &front,
-            &back,
-            explicit_cloze_index,
-            &tags,
-        );
-    }
-    if back.is_empty() {
+    let ctx = RowContext {
+        field_cols,
+        tags_raw,
+        format,
+        deck_container_id,
+        line_no,
+    };
+    let indices = cloze_indices(&front);
+    if explicit_cloze && indices.is_empty() {
         push_warning(
             warnings,
-            format!("line {line_no}: skipped Q/A card with empty back field"),
+            format!(
+                "line {line_no}: skipped cloze card without a {{{{c1::...}}}} or {{{{...}}}} deletion"
+            ),
         );
         return Vec::new();
     }
+    if (!explicit_qa || explicit_cloze) && !indices.is_empty() {
+        return build_cloze_cards(&ctx, &front, &back, &indices, warnings);
+    }
+    build_qa_card(&ctx, front, back, warnings)
+}
+
+fn build_cloze_cards(
+    ctx: &RowContext<'_>,
+    front: &str,
+    back: &str,
+    indices: &[i32],
+    warnings: &mut Vec<String>,
+) -> Vec<NewFsrsCard> {
+    let raw_third = ctx
+        .field_cols
+        .get(2)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
+    let mode = if ctx.tags_raw.is_some() || ctx.field_cols.len() >= 4 {
+        ClozeColMode::Dedicated
+    } else {
+        ClozeColMode::Optional
+    };
+    let explicit_cloze_index = match parse_cloze_index_col(raw_third, mode) {
+        Ok(index) => index,
+        Err(bad) => {
+            push_warning(
+                warnings,
+                format!(
+                    "line {}: skipped cloze card with invalid clozeIndex {bad:?}",
+                    ctx.line_no
+                ),
+            );
+            return Vec::new();
+        }
+    };
+    if let Some(index) = explicit_cloze_index
+        && !indices.contains(&index)
+    {
+        push_warning(
+            warnings,
+            format!(
+                "line {}: skipped cloze card with clozeIndex {index} not present in front",
+                ctx.line_no
+            ),
+        );
+        return Vec::new();
+    }
+    let tags_source = ctx.tags_raw.or_else(|| {
+        ctx.field_cols
+            .get(if explicit_cloze_index.is_some() { 3 } else { 2 })
+            .copied()
+    });
+    let tags = parse_row_tags(tags_source, ctx.format);
+    let chosen: Vec<i32> = explicit_cloze_index.map_or_else(|| indices.to_vec(), |i| vec![i]);
+    chosen
+        .into_iter()
+        .map(|cloze_index| NewFsrsCard {
+            deck_container_id: ctx.deck_container_id.map(str::to_owned),
+            card_kind: FsrsCardKind::Cloze,
+            front: front.to_owned(),
+            back: back.to_owned(),
+            cloze_index,
+            tags: tags.clone(),
+            source: None,
+        })
+        .collect()
+}
+
+fn build_qa_card(
+    ctx: &RowContext<'_>,
+    front: String,
+    back: String,
+    warnings: &mut Vec<String>,
+) -> Vec<NewFsrsCard> {
+    if back.is_empty() {
+        push_warning(
+            warnings,
+            format!(
+                "line {}: skipped Q/A card with empty back field",
+                ctx.line_no
+            ),
+        );
+        return Vec::new();
+    }
+    let raw_third = ctx
+        .field_cols
+        .get(2)
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty());
+    let tags_source = ctx.tags_raw.or_else(|| {
+        let idx = if ctx.field_cols.len() >= 4
+            && raw_third.and_then(|v| v.parse::<i32>().ok()).is_some()
+        {
+            3
+        } else {
+            2
+        };
+        ctx.field_cols.get(idx).copied()
+    });
+    let tags = parse_row_tags(tags_source, ctx.format);
     vec![NewFsrsCard {
-        deck_container_id: deck_container_id.map(str::to_owned),
+        deck_container_id: ctx.deck_container_id.map(str::to_owned),
         card_kind: FsrsCardKind::Qa,
         front,
         back,
@@ -330,26 +444,29 @@ fn parse_tsv_row(
     }]
 }
 
-fn expand_cloze_row(
-    deck_container_id: Option<&str>,
-    front: &str,
-    back: &str,
-    explicit_cloze_index: Option<i32>,
-    tags: &[String],
-) -> Vec<NewFsrsCard> {
-    let indices = explicit_cloze_index.map_or_else(|| cloze_indices(front), |i| vec![i]);
-    indices
-        .into_iter()
-        .map(|cloze_index| NewFsrsCard {
-            deck_container_id: deck_container_id.map(str::to_owned),
-            card_kind: FsrsCardKind::Cloze,
-            front: front.to_owned(),
-            back: back.to_owned(),
-            cloze_index,
-            tags: tags.to_vec(),
-            source: None,
-        })
-        .collect()
+fn parse_cloze_index_col(raw: Option<&str>, mode: ClozeColMode) -> Result<Option<i32>, &str> {
+    let Some(value) = raw else {
+        return Ok(None);
+    };
+    if let Ok(parsed) = value.parse::<i32>() {
+        return Ok(Some(parsed));
+    }
+    match mode {
+        ClozeColMode::Dedicated => Err(value),
+        ClozeColMode::Optional => Ok(None),
+    }
+}
+
+fn parse_row_tags(tags_source: Option<&str>, format: TsvFieldFormat) -> Vec<String> {
+    let Some(raw) = tags_source else {
+        return Vec::new();
+    };
+    if format == TsvFieldFormat::FvociEscaped {
+        let decoded = sanitize_import_field(raw, TsvFieldFormat::FvociEscaped);
+        parse_tags(&decoded)
+    } else {
+        parse_tags(raw)
+    }
 }
 
 fn push_warning(warnings: &mut Vec<String>, message: String) {

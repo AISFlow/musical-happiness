@@ -40428,7 +40428,7 @@
         ]
       }
     },
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}": {
       "delete": {
         "description": "Permanently deletes one of the caller's personal FSRS flashcards and its review log.\nAlways allowed even after a plan downgrade.",
         "operationId": "deleteFsrsCard",
@@ -40445,7 +40445,7 @@
           {
             "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
             "in": "path",
-            "name": "cardId",
+            "name": "fsrsCardId",
             "required": true,
             "schema": {
               "type": "string"
@@ -40488,7 +40488,7 @@
           {
             "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
             "in": "path",
-            "name": "cardId",
+            "name": "fsrsCardId",
             "required": true,
             "schema": {
               "type": "string"
@@ -40533,7 +40533,7 @@
         ]
       }
     },
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/review": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/review": {
       "post": {
         "description": "Runs the deterministic pure-Rust FSRS-5 scheduler for `again`, `hard`, `good`, or\n`easy`, atomically updates the card's scheduling state, appends a review log entry,\nand returns the updated card with refreshed next-interval previews. Requires\n`can_use_fsrs` when entitlements are enabled (`403 plan_limit` otherwise).",
         "operationId": "reviewFsrsCard",
@@ -40550,7 +40550,7 @@
           {
             "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
             "in": "path",
-            "name": "cardId",
+            "name": "fsrsCardId",
             "required": true,
             "schema": {
               "type": "string"
@@ -40595,7 +40595,7 @@
         ]
       }
     },
-    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{cardId}/source": {
+    "/api/v1/w/{workspaceId}/learning/fsrs/cards/{fsrsCardId}/source": {
       "get": {
         "description": "Re-verifies that the anchored wiki page, board card, study unit, file attachment, or\npaper container still exists and remains readable by the caller. If the source was\ndeleted or access was revoked, returns `available: false` with `reason: \"unavailable\"`\nwithout leaking hidden titles, quotes, or distinguishing deletion from revocation.",
         "operationId": "resolveFsrsCardSource",
@@ -40612,7 +40612,7 @@
           {
             "description": "The identifier of a personal FSRS flashcard owned by the caller in the workspace.",
             "in": "path",
-            "name": "cardId",
+            "name": "fsrsCardId",
             "required": true,
             "schema": {
               "type": "string"

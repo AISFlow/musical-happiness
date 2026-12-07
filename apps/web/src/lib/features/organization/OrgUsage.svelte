@@ -1,8 +1,9 @@
 <!--
   The organization's plan and what it used, on the organization screen: the tier,
-  each limit the plan sets beside what was used of it, whether it may require single
-  sign-on, and when the monthly counts start anew, in the reader's own time. Where the
-  server bounds no organization by its plan, a line says so: nothing here is refused.
+  visual meters for metered capabilities beside the limits, what every tier gives
+  (strictly from the API tier rows), EDU self-service verification for eligible
+  FREE organizations, and when the monthly counts start anew in the viewer's own
+  time zone. Where the server bounds no organization by its plan, a line says so.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -10,23 +11,39 @@
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/file-size.ts';
-  import type { OrgUsage } from '$lib/state/plan-types.ts';
-  import { Button } from '$lib/ui/button/index.js';
-
+  import { isBackendError } from '$lib/state/backend.ts';
+  import type { EntitlementsView, OrgUsage } from '$lib/state/plan-types.ts';
   import { CAPABILITY_NAMES, limitText, tierName } from '$lib/state/plan-words.ts';
+  import { Badge } from '$lib/ui/badge/index.js';
+  import { Button } from '$lib/ui/button/index.js';
+  import { Input } from '$lib/ui/input/index.js';
+  import { Label } from '$lib/ui/label/index.js';
 
   interface Props {
     read: () => Promise<OrgUsage>;
+    requestEdu?: (email: string) => Promise<void>;
   }
 
-  let { read }: Props = $props();
+  let { read, requestEdu }: Props = $props();
 
+  const uid = $props.id();
   let usage = $state.raw<OrgUsage | undefined>(undefined);
   let unread = $state(false);
+  let eduEmail = $state('');
+  let eduSending = $state(false);
+  let eduSent = $state(false);
+  let eduProblem = $state('');
 
   const counts = $derived(new Intl.NumberFormat(getLocale()));
   const times = $derived(
-    new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }),
+    new Intl.DateTimeFormat(getLocale(), {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+      timeZoneName: 'short',
+    }),
   );
 
   async function load(): Promise<void> {
@@ -42,38 +59,139 @@
     void load();
   });
 
-  /** `used` of `most`, or `used` and that nothing bounds it, each `format`ted. */
   function ofMost(used: number, most: number | null, format: (value: number) => string): string {
     return most === null
       ? `${format(used)} · ${limitText(most, format)}`
       : m.org_usage_of({ used: format(used), most: format(most) });
   }
 
-  const count = (value: number): string => counts.format(value);
+  function percentOf(used: number, most: number | null): number | undefined {
+    if (most === null) return undefined;
+    if (most <= 0) return used > 0 ? 100 : 0;
+    return Math.min(100, Math.round((used / most) * 100));
+  }
 
-  const rows = $derived.by(() => {
+  const count = (value: number): string => counts.format(value);
+  const boolText = (allowed: boolean): string =>
+    allowed ? m.org_usage_allowed() : m.org_usage_not_allowed();
+
+  const meters = $derived.by(() => {
     if (!usage) return [];
     const { entitlements: most, usage: used } = usage;
     const names = CAPABILITY_NAMES;
     return [
-      [names.maxMembers(), ofMost(used.members, most.maxMembers, count)],
-      [names.maxStorageBytes(), ofMost(used.storageBytes, most.maxStorageBytes, humanFileSize)],
+      {
+        key: 'members',
+        name: names.maxMembers(),
+        text: ofMost(used.members, most.maxMembers, count),
+        percent: percentOf(used.members, most.maxMembers),
+        over: most.maxMembers !== null && used.members >= most.maxMembers,
+      },
+      {
+        key: 'storage',
+        name: names.maxStorageBytes(),
+        text: ofMost(used.storageBytes, most.maxStorageBytes, humanFileSize),
+        percent: percentOf(used.storageBytes, most.maxStorageBytes),
+        over: most.maxStorageBytes !== null && used.storageBytes >= most.maxStorageBytes,
+      },
+      {
+        key: 'forms',
+        name: names.formSubmissionsPerMonth(),
+        text: ofMost(used.formSubmissions, most.formSubmissionsPerMonth, count),
+        percent: percentOf(used.formSubmissions, most.formSubmissionsPerMonth),
+        over:
+          most.formSubmissionsPerMonth !== null &&
+          used.formSubmissions >= most.formSubmissionsPerMonth,
+      },
+      {
+        key: 'mail',
+        name: names.workspaceMailPerMonth(),
+        text: ofMost(used.workspaceMail, most.workspaceMailPerMonth, count),
+        percent: percentOf(used.workspaceMail, most.workspaceMailPerMonth),
+        over:
+          most.workspaceMailPerMonth !== null && used.workspaceMail >= most.workspaceMailPerMonth,
+      },
+    ];
+  });
+
+  const staticCapabilities = $derived.by(() => {
+    if (!usage) return [];
+    const most = usage.entitlements;
+    const names = CAPABILITY_NAMES;
+    return [
       [names.maxFileBytes(), limitText(most.maxFileBytes, humanFileSize)],
+      [names.maxApiTokensPerMember(), limitText(most.maxApiTokensPerMember, count)],
+      [names.maxOrgWebhooks(), limitText(most.maxOrgWebhooks, count)],
+      [names.canRequireSso(), boolText(most.canRequireSso)],
+      [names.canUseFsrs(), boolText(most.canUseFsrs)],
+      [names.canHideFormBadge(), boolText(most.canHideFormBadge)],
+      [names.canExportAuditLog(), boolText(most.canExportAuditLog)],
+    ] as const;
+  });
+
+  const tierCapabilities = $derived.by(() => {
+    const names = CAPABILITY_NAMES;
+    return [
+      [names.maxMembers(), (e: EntitlementsView) => limitText(e.maxMembers, count)],
+      [
+        names.maxStorageBytes(),
+        (e: EntitlementsView) => limitText(e.maxStorageBytes, humanFileSize),
+      ],
+      [names.maxFileBytes(), (e: EntitlementsView) => limitText(e.maxFileBytes, humanFileSize)],
       [
         names.formSubmissionsPerMonth(),
-        ofMost(used.formSubmissions, most.formSubmissionsPerMonth, count),
+        (e: EntitlementsView) => limitText(e.formSubmissionsPerMonth, count),
       ],
       [
         names.workspaceMailPerMonth(),
-        ofMost(used.workspaceMail, most.workspaceMailPerMonth, count),
+        (e: EntitlementsView) => limitText(e.workspaceMailPerMonth, count),
       ],
-      [names.maxApiTokensPerMember(), limitText(most.maxApiTokensPerMember, count)],
       [
-        names.canRequireSso(),
-        most.canRequireSso ? m.org_usage_allowed() : m.org_usage_not_allowed(),
+        names.maxApiTokensPerMember(),
+        (e: EntitlementsView) => limitText(e.maxApiTokensPerMember, count),
       ],
+      [names.maxOrgWebhooks(), (e: EntitlementsView) => limitText(e.maxOrgWebhooks, count)],
+      [names.canRequireSso(), (e: EntitlementsView) => boolText(e.canRequireSso)],
+      [names.canUseFsrs(), (e: EntitlementsView) => boolText(e.canUseFsrs)],
+      [names.canHideFormBadge(), (e: EntitlementsView) => boolText(e.canHideFormBadge)],
+      [names.canExportAuditLog(), (e: EntitlementsView) => boolText(e.canExportAuditLog)],
     ] as const;
   });
+
+  function eduProblemOf(error: unknown): string {
+    if (!isBackendError(error)) return m.org_edu_err_failed();
+    if (error.status === 400 || error.refusalAt('/email')) return m.org_edu_err_email();
+    if (error.status === 403 && error.reason === 'email_unverified') {
+      return m.org_edu_err_unverified();
+    }
+    if (error.reason === 'edu_not_eligible') return m.org_edu_err_not_eligible();
+    if (error.reason === 'edu_limit_reached') return m.org_edu_err_limit();
+    if (error.status === 409) return m.org_edu_err_mail_off();
+    if (error.status === 429) return m.org_edu_err_rate_limited();
+    return m.org_edu_err_failed();
+  }
+
+  async function submitEdu(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (!requestEdu || eduSending) return;
+    const address = eduEmail.trim();
+    if (!address) {
+      eduProblem = m.org_edu_err_email();
+      return;
+    }
+    eduSending = true;
+    eduSent = false;
+    eduProblem = '';
+    try {
+      await requestEdu(address);
+      eduSent = true;
+      eduEmail = '';
+    } catch (error) {
+      eduProblem = eduProblemOf(error);
+    } finally {
+      eduSending = false;
+    }
+  }
 </script>
 
 <section class="flex flex-col gap-3" aria-labelledby="org-usage" data-testid="org-usage">
@@ -94,15 +212,130 @@
         {m.org_usage_not_enforced()}
       </p>
     {/if}
-    <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm">
-      {#each rows as [name, value] (name)}
-        <dt class="text-muted-foreground">{name}</dt>
-        <dd class="tabular-nums">{value}</dd>
+
+    <div class="grid gap-3 rounded-md border p-3">
+      {#each meters as meter (meter.key)}
+        <div class="flex flex-col gap-1" data-testid="org-usage-meter-{meter.key}">
+          <div class="flex items-baseline justify-between gap-2 text-sm">
+            <span class="text-muted-foreground">{meter.name}</span>
+            <span class="tabular-nums">{meter.text}</span>
+          </div>
+          {#if meter.percent !== undefined}
+            <div
+              role="progressbar"
+              aria-label={meter.name}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={meter.percent}
+              aria-valuetext={meter.text}
+              class="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+            >
+              <div
+                class={[
+                  'h-full rounded-full transition-[width] duration-200 motion-reduce:transition-none',
+                  meter.over ? 'bg-destructive' : 'bg-primary',
+                ]}
+                style:width="{meter.percent}%"
+              ></div>
+            </div>
+          {/if}
+        </div>
       {/each}
-    </dl>
+
+      <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 border-t pt-2 text-sm">
+        {#each staticCapabilities as [name, value] (name)}
+          <dt class="text-muted-foreground">{name}</dt>
+          <dd class="tabular-nums">{value}</dd>
+        {/each}
+      </dl>
+    </div>
+
     <p class="text-xs text-muted-foreground" data-testid="org-usage-resets">
       {m.org_usage_resets({ at: times.format(usage.resetsAt) })}
     </p>
+
+    {#if usage.tier === 'edu' && usage.eduVerifiedAt}
+      <p class="text-xs text-muted-foreground" data-testid="org-edu-verified">
+        {m.org_edu_verified_at({ at: times.format(usage.eduVerifiedAt) })}
+      </p>
+    {:else if usage.canRequestEdu && requestEdu}
+      <form
+        class="grid gap-2 rounded-md border p-3"
+        onsubmit={submitEdu}
+        data-testid="org-edu-form"
+      >
+        <h3 class="text-sm font-medium">{m.org_edu_title()}</h3>
+        <p class="text-xs text-muted-foreground">{m.org_edu_lead()}</p>
+        <div class="flex flex-wrap items-end gap-2">
+          <div class="grid min-w-0 flex-1 gap-1">
+            <Label for="{uid}-edu-email">{m.org_edu_email_label()}</Label>
+            <Input
+              id="{uid}-edu-email"
+              type="email"
+              autocomplete="email"
+              placeholder={m.org_edu_email_placeholder()}
+              bind:value={eduEmail}
+              disabled={eduSending}
+              class="text-base md:text-sm roomy:h-touch"
+              data-testid="org-edu-email"
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="outline"
+            class="roomy:min-h-touch"
+            disabled={eduSending}
+            data-testid="org-edu-submit"
+          >
+            {eduSending ? m.org_edu_sending() : m.org_edu_submit()}
+          </Button>
+        </div>
+        {#if eduProblem}
+          <p class="text-xs text-destructive" role="alert" data-testid="org-edu-problem">
+            {eduProblem}
+          </p>
+        {:else if eduSent}
+          <p class="text-xs" role="status" data-testid="org-edu-sent">{m.org_edu_sent()}</p>
+        {/if}
+      </form>
+    {/if}
+
+    {#if usage.tiers.length > 0}
+      <div class="grid gap-2" data-testid="org-usage-tiers">
+        <h3 class="text-sm font-medium">{m.org_usage_tiers_title()}</h3>
+        <div class="overflow-x-auto rounded-md border" style="-webkit-overflow-scrolling: touch">
+          <table class="w-full border-collapse text-left text-xs">
+            <thead class="border-b bg-muted/50 text-muted-foreground">
+              <tr>
+                <th class="px-3 py-2 font-medium">{m.org_usage_tier_capability()}</th>
+                {#each usage.tiers as row (row.tier)}
+                  <th class="px-3 py-2 font-medium whitespace-nowrap">
+                    <span>{tierName(row.tier)}</span>
+                    {#if row.tier === usage.tier}
+                      <Badge variant="secondary" class="ml-1">
+                        {m.org_usage_tier_current()}
+                      </Badge>
+                    {/if}
+                  </th>
+                {/each}
+              </tr>
+            </thead>
+            <tbody class="divide-y">
+              {#each tierCapabilities as [label, format] (label)}
+                <tr>
+                  <td class="px-3 py-2 text-muted-foreground">{label}</td>
+                  {#each usage.tiers as row (row.tier)}
+                    <td class="px-3 py-2 whitespace-nowrap tabular-nums">
+                      {format(row.entitlements)}
+                    </td>
+                  {/each}
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    {/if}
   {:else}
     <p class="text-sm text-muted-foreground" role="status">{m.app_loading()}</p>
   {/if}

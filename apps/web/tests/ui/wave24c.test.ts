@@ -1,0 +1,395 @@
+/**
+ * Wave 24C UI tests:
+ * - OrgUsage meters, timezone reset text, API-driven tier table, EDU self-service errors & success
+ * - OrgPolicy hideFormBadge toggle visibility gated by `canHideFormBadge`
+ * - FormApp "Powered by fvoci" link (`rel="noopener"`, `referrerpolicy="no-referrer"`, hidden when `showBadge: false`)
+ * - ConfirmEmailPage EDU confirmation mode (`?edu=1`)
+ * - AuditList export button (success and 403 `plan_limit`)
+ * - ProductStatsTab 30-day de-identified stats table and `k >= 5` suppression display
+ */
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import AuditList from '$lib/components/audit/AuditList.svelte';
+import ConfirmEmailPage from '$lib/features/account/ConfirmEmailPage.svelte';
+import FormApp from '$lib/features/forms/FormApp.svelte';
+import OperatorAdminPage from '$lib/features/operator-admin/OperatorAdminPage.svelte';
+import OrgPage from '$lib/features/organization/OrgPage.svelte';
+import OrgPolicy from '$lib/features/organization/OrgPolicy.svelte';
+import OrgUsage from '$lib/features/organization/OrgUsage.svelte';
+import { setLocale } from '$lib/i18n/paraglide/runtime.js';
+import { releaseOverlayEntries } from '$lib/layout/back.svelte.ts';
+import type { PublicForm, PublicForms } from '$lib/state/board-form-types.ts';
+import { ensureSeedComplianceLogs, MemoryOperatorAdmin } from '$lib/state/memory/operator.ts';
+import { loadTemplates, seedWorld } from '$lib/state/memory/seed.ts';
+import { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
+import { OrgAdmin } from '$lib/state/org-admin.svelte.ts';
+import type { Organization, Organizations } from '$lib/state/organization.ts';
+import type { EntitlementsView, OrgUsage as OrgUsageData } from '$lib/state/plan-types.ts';
+import { BackendError } from '$lib/state/problems.ts';
+
+afterEach(() => {
+  cleanup();
+  releaseOverlayEntries();
+  void setLocale('en', { reload: false });
+});
+
+const FREE_ENTS: EntitlementsView = {
+  maxMembers: 7,
+  maxStorageBytes: 2 * 1024 ** 3,
+  maxFileBytes: 100 * 1024 ** 2,
+  formSubmissionsPerMonth: 100,
+  workspaceMailPerMonth: 200,
+  canRequireSso: false,
+  canUseFsrs: false,
+  maxApiTokensPerMember: 1,
+  maxOrgWebhooks: 1,
+  canHideFormBadge: false,
+  canExportAuditLog: false,
+};
+
+const TEAM_ENTS: EntitlementsView = {
+  maxMembers: 50,
+  maxStorageBytes: 100 * 1024 ** 3,
+  maxFileBytes: 1024 ** 3,
+  formSubmissionsPerMonth: 10_000,
+  workspaceMailPerMonth: 15_000,
+  canRequireSso: false,
+  canUseFsrs: true,
+  maxApiTokensPerMember: null,
+  maxOrgWebhooks: null,
+  canHideFormBadge: true,
+  canExportAuditLog: true,
+};
+
+const SAMPLE_USAGE: OrgUsageData = {
+  enforced: true,
+  tier: 'free',
+  entitlements: FREE_ENTS,
+  usage: {
+    members: 3,
+    storageBytes: 512 * 1024 ** 2,
+    formSubmissions: 40,
+    workspaceMail: 20,
+  },
+  period: '2026-12',
+  resetsAt: Date.UTC(2027, 0, 1),
+  tiers: [
+    { tier: 'free', entitlements: FREE_ENTS },
+    { tier: 'team', entitlements: TEAM_ENTS },
+  ],
+  canRequestEdu: true,
+  eduVerifiedAt: null,
+};
+
+describe('OrgUsage meters, API tier table, and EDU self-service', () => {
+  it('renders progress meters, API tier rows, and EDU verification flow', async () => {
+    const requestEdu = vi
+      .fn<(email: string) => Promise<void>>()
+      .mockRejectedValueOnce(new BackendError(403, { reason: 'email_unverified' }))
+      .mockRejectedValueOnce(new BackendError(409, { reason: 'edu_limit_reached' }))
+      .mockResolvedValueOnce(undefined);
+
+    render(OrgUsage, { props: { read: () => Promise.resolve(SAMPLE_USAGE), requestEdu } });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage-meter-members')).toHaveTextContent('3 of 7');
+    });
+    expect(screen.getByTestId('org-usage-meter-forms')).toHaveTextContent('40 of 100');
+    expect(screen.getByTestId('org-usage-meter-mail')).toHaveTextContent('20 of 200');
+    expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('Free');
+    expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('Team');
+    expect(screen.getByTestId('org-usage-tiers')).toHaveTextContent('10,000');
+
+    // Unverified account email error
+    await fireEvent.input(screen.getByTestId('org-edu-email'), {
+      target: { value: 'alice@snu.ac.kr' },
+    });
+    await fireEvent.click(screen.getByTestId('org-edu-submit'));
+    expect(await screen.findByTestId('org-edu-problem')).toHaveTextContent(/Verify your own/);
+
+    // Anti-Sybil cap error
+    await fireEvent.click(screen.getByTestId('org-edu-submit'));
+    expect(await screen.findByTestId('org-edu-problem')).toHaveTextContent(
+      /limit has been reached/,
+    );
+
+    // Success
+    await fireEvent.click(screen.getByTestId('org-edu-submit'));
+    expect(await screen.findByTestId('org-edu-sent')).toHaveTextContent(/Verification link sent/);
+    expect(requestEdu).toHaveBeenCalledTimes(3);
+  });
+
+  it('shows eduVerifiedAt only while the organization tier is edu', async () => {
+    const historicalTs = Date.UTC(2026, 10, 1);
+
+    // Downgraded to free with a historical eduVerifiedAt: hides EDU badge, shows form again.
+    render(OrgUsage, {
+      props: {
+        read: () => Promise.resolve({ ...SAMPLE_USAGE, tier: 'free', eduVerifiedAt: historicalTs }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Free');
+    });
+    expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    expect(screen.getByTestId('org-edu-form')).toBeInTheDocument();
+    cleanup();
+
+    // Upgraded to team with a historical eduVerifiedAt: hides EDU badge.
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'team',
+            entitlements: TEAM_ENTS,
+            canRequestEdu: false,
+            eduVerifiedAt: historicalTs,
+          }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('org-usage-tier')).toHaveTextContent('Plan: Team');
+    });
+    expect(screen.queryByTestId('org-edu-verified')).toBeNull();
+    cleanup();
+
+    // Active edu tier with eduVerifiedAt: displays EDU verified timestamp.
+    render(OrgUsage, {
+      props: {
+        read: () =>
+          Promise.resolve({
+            ...SAMPLE_USAGE,
+            tier: 'edu',
+            canRequestEdu: false,
+            eduVerifiedAt: historicalTs,
+          }),
+        requestEdu: () => Promise.resolve(),
+      },
+    });
+    expect(await screen.findByTestId('org-edu-verified')).toBeInTheDocument();
+  });
+});
+
+describe('OrgPolicy hideFormBadge capability gate', () => {
+  it('shows the hideFormBadge toggle only when canHideFormBadge is true', async () => {
+    const makeAdmin = async (canHideFormBadge: boolean) => {
+      let org: Organization = {
+        id: 'o1',
+        name: 'Acme',
+        publicLinks: true,
+        allowCopyOut: true,
+        allowApiTokens: false,
+        hideFormBadge: false,
+        canHideFormBadge,
+        defaultWorkspaceId: 'w1',
+      };
+      const api = {
+        organization: () => Promise.resolve({ ...org }),
+        workspaces: () => Promise.resolve([]),
+        members: () => Promise.resolve([]),
+        records: () => Promise.resolve([]),
+        changeOrganization: (_id: string, patch: Partial<Organization>) => {
+          org = { ...org, ...patch };
+          return Promise.resolve({ ...org });
+        },
+      } as unknown as Organizations;
+      const admin = new OrgAdmin(api, 'o1');
+      await admin.load();
+      return admin;
+    };
+
+    const freeAdmin = await makeAdmin(false);
+    render(OrgPolicy, { props: { admin: freeAdmin } });
+    expect(screen.queryByTestId('org-hide-form-badge')).toBeNull();
+    cleanup();
+
+    const teamAdmin = await makeAdmin(true);
+    render(OrgPolicy, { props: { admin: teamAdmin } });
+    const toggle = screen.getByTestId('org-hide-form-badge');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    await fireEvent.click(toggle);
+    await waitFor(() => {
+      expect(screen.getByTestId('org-hide-form-badge')).toHaveAttribute('aria-checked', 'true');
+    });
+  });
+});
+
+describe('FormApp Powered by fvoci badge', () => {
+  const baseForm: PublicForm = {
+    title: 'Feedback',
+    description: '',
+    titleFieldLabel: 'Title',
+    submitLabel: '',
+    thankYouMessage: '',
+    consentRequired: false,
+    consentText: '',
+    fields: [],
+    showBadge: true,
+    badgeUrl: 'https://fvoci.com/',
+  };
+
+  it('renders plain no-referrer link when showBadge is true and hides it when false', async () => {
+    const forms: PublicForms = {
+      read: () => Promise.resolve(baseForm),
+      submit: () => Promise.resolve({ thankYouMessage: '' }),
+    };
+    render(FormApp, { props: { forms: Promise.resolve(forms), token: 'secret-tok' } });
+    const link = await screen.findByTestId('form-powered-by');
+    expect(link).toHaveAttribute('href', 'https://fvoci.com/');
+    expect(link).toHaveAttribute('rel', 'noopener');
+    expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(link).toHaveTextContent('Powered by fvoci');
+
+    cleanup();
+    const hiddenForms: PublicForms = {
+      read: () => Promise.resolve({ ...baseForm, showBadge: false, badgeUrl: undefined }),
+      submit: () => Promise.resolve({ thankYouMessage: '' }),
+    };
+    render(FormApp, { props: { forms: Promise.resolve(hiddenForms), token: 'secret-tok' } });
+    await screen.findByRole('heading', { name: 'Feedback' });
+    expect(screen.queryByTestId('form-powered-by')).toBeNull();
+  });
+});
+
+describe('ConfirmEmailPage EDU mode and AuditList export button', () => {
+  it('completes EDU verification on click and surfaces EDU errors', async () => {
+    const confirm = vi
+      .fn<(token: string) => Promise<void>>()
+      .mockRejectedValueOnce(new BackendError(409, { reason: 'edu_limit_reached' }));
+    render(ConfirmEmailPage, {
+      props: { token: 'edu-tok', mode: 'edu', confirm, homeHref: '/' },
+    });
+    expect(screen.getByRole('heading', { name: 'Verify Education plan' })).toBeInTheDocument();
+    await fireEvent.click(screen.getByTestId('confirm-email-submit'));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/limit has been reached/);
+
+    cleanup();
+    const okConfirm = vi.fn(() => Promise.resolve());
+    render(ConfirmEmailPage, {
+      props: { token: 'edu-tok-2', mode: 'edu', confirm: okConfirm, homeHref: '/' },
+    });
+    await fireEvent.click(screen.getByTestId('confirm-email-submit'));
+    expect(await screen.findByTestId('confirm-email-done')).toHaveTextContent(
+      /Education verification complete/,
+    );
+  });
+
+  it('exports audit log and reports plan_limit outcome', async () => {
+    const onExport = vi
+      .fn<() => Promise<'ok' | 'plan_limit' | 'failed'>>()
+      .mockResolvedValueOnce('plan_limit')
+      .mockResolvedValueOnce('ok');
+    render(AuditList, { props: { records: [], locale: 'en-US', onExport } });
+    await fireEvent.click(screen.getByTestId('org-audit-export'));
+    expect(await screen.findByTestId('org-audit-export-problem')).toHaveTextContent(
+      /not included in this organization's plan/,
+    );
+    await fireEvent.click(screen.getByTestId('org-audit-export'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('org-audit-export-problem')).toBeNull();
+    });
+    expect(onExport).toHaveBeenCalledTimes(2);
+  });
+
+  it('gates AuditList export by canExportAuditLog and keeps export when reload fails', async () => {
+    const makeOrgApi = (usageData: OrgUsageData, failReload = false) => {
+      let recordReads = 0;
+      const org: Organization = {
+        id: 'o1',
+        name: 'Acme',
+        publicLinks: true,
+        allowCopyOut: true,
+        allowApiTokens: false,
+        hideFormBadge: false,
+        canHideFormBadge: usageData.entitlements.canHideFormBadge,
+        defaultWorkspaceId: 'w1',
+      };
+      const exportAudit = vi.fn(() =>
+        Promise.resolve({ bytes: new Blob(['{}\n']), name: 'audit-log-2026-12-06.jsonl' }),
+      );
+      const api = {
+        organization: () => Promise.resolve(org),
+        workspaces: () => Promise.resolve([]),
+        members: () => Promise.resolve([]),
+        records: () => {
+          recordReads += 1;
+          if (failReload && recordReads > 1) return Promise.reject(new BackendError(500));
+          return Promise.resolve([]);
+        },
+        oidcProvider: () => Promise.resolve(undefined),
+        usage: () => Promise.resolve(usageData),
+        exportAudit,
+      } as unknown as Organizations;
+      return { api, exportAudit };
+    };
+
+    // On FREE (`canExportAuditLog: false`), OrgPage hides the export button.
+    const freeAdmin = new OrgAdmin(makeOrgApi(SAMPLE_USAGE).api, 'o1');
+    await freeAdmin.load();
+    render(OrgPage, {
+      props: {
+        admin: freeAdmin,
+        locale: 'en-US',
+        meId: 'u1',
+        homeHref: '/',
+        workspaceHref: (id: string) => `/w/${id}`,
+        onSsoSignIn: () => Promise.resolve(),
+      },
+    });
+    await screen.findByTestId('org-usage-tier');
+    expect(screen.queryByTestId('org-audit-export')).toBeNull();
+    cleanup();
+
+    // On TEAM (`canExportAuditLog: true`), OrgAdmin returns the download before reload,
+    // and reloadRecords() catches a reload failure without discarding the export.
+    const teamUsage: OrgUsageData = {
+      ...SAMPLE_USAGE,
+      tier: 'team',
+      entitlements: TEAM_ENTS,
+      canRequestEdu: false,
+    };
+    const { api: teamApi, exportAudit } = makeOrgApi(teamUsage, true);
+    const teamAdmin = new OrgAdmin(teamApi, 'o1');
+    await teamAdmin.load();
+    await teamAdmin.usage();
+    expect(teamAdmin.canExportAuditLog).toBe(true);
+    const downloaded = await teamAdmin.exportAudit();
+    expect(downloaded.name).toBe('audit-log-2026-12-06.jsonl');
+    expect(exportAudit).toHaveBeenCalledOnce();
+    expect(await teamAdmin.reloadRecords()).toBe(false);
+    expect(teamAdmin.status).toBe('ready');
+  });
+});
+
+describe('/admin ProductStatsTab', () => {
+  it('loads 30-day de-identified stats and renders k < 5 suppression', async () => {
+    const { world, readerId } = seedWorld(await loadTemplates());
+    world.passwords.set(readerId, 'operator-pass-1234');
+    world.passwordConfirmedAt.set(readerId, world.now());
+    ensureSeedComplianceLogs(world, readerId);
+    const store = new OperatorAdminStore(new MemoryOperatorAdmin(world, readerId));
+    await store.load();
+    render(OperatorAdminPage, {
+      props: {
+        store,
+        username: 'hana',
+        hasPassword: true,
+        locale: 'en',
+        timeZone: 'UTC',
+        homeHref: '/',
+        onGoHome: () => undefined,
+        onConfirmPassword: () => Promise.resolve(),
+      },
+    });
+    await fireEvent.click(screen.getByTestId('operator-tab-stats'));
+    expect(await screen.findByTestId('operator-stats-tab')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByTestId('operator-stats-suppressed').length).toBeGreaterThan(0);
+    });
+    expect(screen.getByTestId('operator-stats-table')).toHaveTextContent('— (< 5)');
+  });
+});

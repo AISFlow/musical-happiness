@@ -712,6 +712,7 @@ impl Items<'_> {
             .replace("{formId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{fsrsCardId}", UNKNOWN_ID)
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))

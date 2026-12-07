@@ -1,16 +1,16 @@
 //! Single-pass HTML sanitization and cell normalization for Anki `.tsv` import/export.
 
-use crate::csv_cell::guarded_csv_text;
+use crate::csv_cell::{guarded_csv_text, runs_as_formula};
 
-/// Sanitizes an exported TSV cell: converts newlines to `\n` escape sequences, replaces tabs
-/// with spaces, strips disallowed control characters, and neutralizes spreadsheet formula
-/// prefixes via [`guarded_csv_text`].
+/// Sanitizes an exported TSV cell for `#fvoci-escape:v1`: escapes backslashes, newlines,
+/// and tabs before neutralizing spreadsheet formula prefixes via [`guarded_csv_text`].
 #[must_use]
 pub(super) fn sanitize_export_cell(raw: &str) -> String {
     let mut single_line = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     while let Some(ch) = chars.next() {
         match ch {
+            '\\' => single_line.push_str("\\\\"),
             '\r' => {
                 if chars.peek() == Some(&'\n') {
                     let _ = chars.next();
@@ -18,7 +18,7 @@ pub(super) fn sanitize_export_cell(raw: &str) -> String {
                 single_line.push_str("\\n");
             }
             '\n' => single_line.push_str("\\n"),
-            '\t' => single_line.push(' '),
+            '\t' => single_line.push_str("\\t"),
             c if c.is_control() => {}
             c => single_line.push(c),
         }
@@ -26,24 +26,36 @@ pub(super) fn sanitize_export_cell(raw: &str) -> String {
     guarded_csv_text(&single_line).into_owned()
 }
 
-/// Whether imported TSV cells may carry Anki HTML markup that must be stripped.
+/// How imported TSV cells should be decoded and sanitized.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TsvFieldFormat {
     /// Strip HTML tags, scripts, styles, and decode HTML entities in one pass.
     Html,
-    /// Treat cells as plain text, decoding only `\n` escape sequences.
+    /// Treat cells as literal plain text (external `#html:false` without fvoci escaping).
     PlainText,
+    /// Decode fvoci's lossless `#fvoci-escape:v1` escaping and formula-guard prefix.
+    FvociEscaped,
 }
 
-/// Sanitizes one imported TSV field into safe plain text: unquotes Anki CSV quotes,
-/// converts escaped `\n` / `<br>` breaks into newlines, strips all HTML tags and
-/// `<script>`/`<style>` bodies in a single pass, and removes disallowed control characters.
+/// Sanitizes one imported TSV field into safe plain text: strips HTML tags/scripts/styles
+/// in HTML mode, preserves literal backslashes in external plain-text mode, decodes only
+/// fvoci's own escape pairs (`\\`, `\n`, `\t`) and formula-guard apostrophe in
+/// `#fvoci-escape:v1` mode, and removes disallowed control characters.
 #[must_use]
 pub fn sanitize_import_field(raw: &str, format: TsvFieldFormat) -> String {
-    let unquoted = unquote_tsv_cell(raw);
     let text = match format {
-        TsvFieldFormat::Html => strip_html_single_pass(&unquoted),
-        TsvFieldFormat::PlainText => decode_escaped_newlines(&unquoted),
+        TsvFieldFormat::Html => {
+            let unquoted = unquote_tsv_cell(raw);
+            strip_html_single_pass(&unquoted)
+        }
+        TsvFieldFormat::PlainText => unquote_tsv_cell(raw),
+        TsvFieldFormat::FvociEscaped => {
+            let unguarded = raw
+                .strip_prefix('\'')
+                .filter(|rest| runs_as_formula(rest))
+                .unwrap_or(raw);
+            decode_fvoci_escapes(unguarded)
+        }
     };
     strip_control_chars(&text).trim().to_owned()
 }
@@ -72,13 +84,20 @@ fn unquote_tsv_cell(raw: &str) -> String {
     }
 }
 
-fn decode_escaped_newlines(input: &str) -> String {
+fn decode_fvoci_escapes(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
-    let mut chars = input.chars().peekable();
+    let mut chars = input.chars();
     while let Some(ch) = chars.next() {
-        if ch == '\\' && chars.peek() == Some(&'n') {
-            let _ = chars.next();
-            out.push('\n');
+        if ch == '\\' {
+            match chars.next() {
+                Some('\\') | None => out.push('\\'),
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some(other) => {
+                    out.push('\\');
+                    out.push(other);
+                }
+            }
         } else {
             out.push(ch);
         }
@@ -98,11 +117,6 @@ fn strip_html_single_pass(input: &str) -> String {
     let mut i = 0;
 
     while i < bytes.len() {
-        if bytes[i] == b'\\' && i + 1 < bytes.len() && bytes[i + 1] == b'n' {
-            out.push('\n');
-            i += 2;
-            continue;
-        }
         if bytes[i] == b'<'
             && let Some((next_i, emit_newline)) = consume_html_construct(input, i)
         {

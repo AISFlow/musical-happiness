@@ -40,4 +40,9 @@ export class ServerEmailChange implements EmailChange {
     );
     return answer.email ?? undefined;
   }
+
+  async completeEdu(token: string): Promise<void> {
+    const json: Schemas['CompleteEduVerification'] = { token };
+    await this.#http.request('/api/v1/edu-verification/complete', {}, { method: 'POST', json });
+  }
 }

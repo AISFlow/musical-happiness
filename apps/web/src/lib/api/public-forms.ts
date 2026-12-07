@@ -23,11 +23,45 @@ function fieldsOf(fields: readonly Schemas['PublicFormField'][]): PublicFormFiel
   return asked;
 }
 
+const DEFAULT_BADGE_URL = 'https://fvoci.com';
+
+/** Validates a badge destination URL: plain HTTPS with no userinfo, query, or fragment. */
+function safeBadgeUrl(raw: string | undefined): string {
+  if (!raw) return DEFAULT_BADGE_URL;
+  try {
+    const parsed = new URL(raw);
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.search !== '' ||
+      parsed.hash !== ''
+    ) {
+      return DEFAULT_BADGE_URL;
+    }
+    return parsed.href;
+  } catch {
+    return DEFAULT_BADGE_URL;
+  }
+}
+
 export class ServerPublicForms implements PublicForms {
   readonly #http: Http;
+  #badgeUrl: Promise<string> | undefined;
 
   constructor(http: Http) {
     this.#http = http;
+  }
+
+  #readBadgeUrl(): Promise<string> {
+    this.#badgeUrl ??= this.#http
+      .request<Schemas['ClientConfig']>('/api/v1/client-config')
+      .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
+      .catch(() => {
+        this.#badgeUrl = undefined;
+        return DEFAULT_BADGE_URL;
+      });
+    return this.#badgeUrl;
   }
 
   async read(token: string, signal?: AbortSignal): Promise<PublicForm> {
@@ -37,11 +71,13 @@ export class ServerPublicForms implements PublicForms {
       signal ? { signal } : {},
     );
     const { consentDigest, ...asked } = form;
+    const badgeUrl = form.showBadge ? await this.#readBadgeUrl() : undefined;
     return {
       ...asked,
       fields: fieldsOf(form.fields),
       // Told only while the form asks for consent.
       ...(consentDigest ? { consentDigest } : {}),
+      ...(badgeUrl ? { badgeUrl } : {}),
     };
   }
 
