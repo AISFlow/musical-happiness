@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use fvoci_model::{MailKind, MailLane, MailOutcome};
 
-use super::{lane_of, parse, push_outcome};
+use super::{parse, push_outcome};
 use crate::Store;
 use crate::db::{Id, RowLock, Time};
 use crate::error::StoreError;
@@ -37,6 +37,14 @@ pub struct PrunedMail {
 /// The most rows one pass of [`Store::prune_mail_outbox_batch`] deletes or gives up in a
 /// transaction.
 const PRUNE_BATCH: i64 = 1000;
+
+/// The lane the store keeps as `number`.
+fn lane_of(number: i64) -> Result<MailLane, StoreError> {
+    [MailLane::Recovery, MailLane::Invitations, MailLane::Notices]
+        .into_iter()
+        .find(|lane| i64::from(lane.number()) == number)
+        .ok_or_else(|| StoreError::Schema(format!("no mail lane {number}")))
+}
 
 impl Store {
     /// When the next message that waits in `lanes`, passing over `passing`, is due, if
@@ -145,7 +153,10 @@ impl Store {
             .with_write_conn(async |scope| {
                 let mut sql = scope.sql("UPDATE mail_outbox SET ");
                 push_outcome(&mut sql, MailOutcome::GivenUp, now);
-                sql.push_bind(
+                sql.push(
+                    ", recipient = CASE WHEN kind = 'edu_verification' THEN '' ELSE recipient END",
+                )
+                .push_bind(
                     " WHERE id = ANY(ARRAY(SELECT id FROM mail_outbox \
                      WHERE outcome IS NULL AND created_at < ",
                     Time(before),

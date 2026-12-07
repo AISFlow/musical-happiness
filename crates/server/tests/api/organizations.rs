@@ -31,7 +31,10 @@ async fn refusal(setup: Setup) -> String {
 /// policy holds, and says why; as a role the policies hold, it starts.
 #[tokio::test]
 async fn a_server_for_several_organizations_does_not_start_past_the_wall() {
-    let refusal = refusal(Setup::native().connecting_as_superuser().configure(open)).await;
+    let refusal = Box::pin(refusal(
+        Setup::native().connecting_as_superuser().configure(open),
+    ))
+    .await;
     assert!(
         refusal.contains("superuser") && refusal.contains("org_creation"),
         "the refusal says why: {refusal}"
@@ -155,9 +158,9 @@ async fn a_server_of_one_organization_starts_past_the_wall_and_works() {
 /// `org_creation` is `first_user_only` or `open`: any other word is refused.
 #[tokio::test]
 async fn org_creation_is_one_of_two_words() {
-    let refusal = refusal(Setup::native().configure(|config| {
+    let refusal = Box::pin(refusal(Setup::native().configure(|config| {
         "everybody".clone_into(&mut config.org_creation);
-    }))
+    })))
     .await;
     assert!(
         refusal.contains("org_creation") && refusal.contains("first_user_only"),

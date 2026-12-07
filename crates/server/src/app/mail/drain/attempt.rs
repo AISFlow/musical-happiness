@@ -318,6 +318,11 @@ impl App {
                     .write_form_quota(mail)
                     .await
             }
+            MailKind::EduVerification => {
+                self.in_mail_organization(mail)?
+                    .write_edu_verification(mail, fence)
+                    .await
+            }
         }
     }
 

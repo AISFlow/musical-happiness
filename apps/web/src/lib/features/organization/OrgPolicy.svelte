@@ -102,4 +102,13 @@
       (on) => admin.setAllowApiTokens(on),
     )}
   {/if}
+  {#if admin.organization?.canHideFormBadge}
+    {@render policy(
+      m.org_hide_form_badge(),
+      m.org_hide_form_badge_hint(),
+      admin.organization.hideFormBadge,
+      'org-hide-form-badge',
+      (on) => admin.setHideFormBadge(on),
+    )}
+  {/if}
 </section>

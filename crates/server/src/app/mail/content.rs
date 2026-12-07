@@ -239,7 +239,7 @@ impl Content {
         )
     }
 
-    fn link(
+    pub(crate) fn link(
         subject: &'static str,
         intro: &str,
         ending: &str,

@@ -245,3 +245,11 @@ pub(crate) async fn open_seekable_file(
         .map_err(|e| AppError::internal(format_args!("tus staging seek: {e}")))?;
     Ok(file)
 }
+
+impl super::App {
+    /// Acquires a large-upload concurrency slot (server + organization), or returns `429`.
+    pub(crate) fn try_acquire_large_upload_slot(&self) -> Result<LargeUploadSlot, AppError> {
+        self.upload_concurrency()
+            .try_acquire_large(self.store().tenant().org_id().as_deref())
+    }
+}

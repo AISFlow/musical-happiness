@@ -30,6 +30,7 @@ mod check;
 mod client_log;
 pub mod collab;
 mod defaults;
+pub mod edu;
 mod environment;
 pub mod geo;
 mod keys;
@@ -52,6 +53,7 @@ pub mod webhooks;
 pub mod wiki;
 
 pub use client_log::ClientLog;
+pub use edu::{EduAndBadge, FormBadgeUrl};
 use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
@@ -353,13 +355,16 @@ pub struct Configuration {
     /// Streaming upload memory, concurrency, and expiration settings.
     #[serde(flatten)]
     pub uploads: upload_limits::UploadSettings,
-    /// Skip built-in template seeding (test-only).
+    /// EDU self-service domain lists, cap, and form badge URL (`edu_*`, `form_badge_url`).
+    #[serde(flatten)]
+    pub edu: edu::EduAndBadgeSettings,
+    /// Whether to skip importing the built-in templates at startup (test harness only).
     #[serde(skip)]
     pub skip_template_init: bool,
-    /// Skip websocket keepalive pings (test-only).
+    /// Whether the websockets go unpinged, whatever `websocket_ping_seconds` says (test harness).
     #[serde(skip)]
     pub skip_websocket_pings: bool,
-    /// Disable background notification dispatch (test-only).
+    /// Whether notification tending runs manually via `app::tend_notifications` (tests).
     #[serde(skip)]
     pub notifications_by_hand: bool,
     /// The keys of the file that no setting reads. Last: it takes what the others,
@@ -508,16 +513,6 @@ impl Configuration {
     /// How long a deleted board or block stays in the trash, in milliseconds.
     pub fn trash_retention_millis(&self) -> i64 {
         i64::from(self.trash_retention_days).saturating_mul(MILLIS_PER_DAY)
-    }
-
-    /// The directory of the server's temporary files: `tmp_path`, or `.tmp` under
-    /// `file_storage_path`.
-    pub fn tmp_dir(&self) -> std::path::PathBuf {
-        if self.tmp_path.is_empty() {
-            std::path::Path::new(&self.file_storage_path).join(".tmp")
-        } else {
-            std::path::PathBuf::from(&self.tmp_path)
-        }
     }
 
     /// How long an export's download may send nothing before it is given up

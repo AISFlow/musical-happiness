@@ -704,10 +704,7 @@ fn start_session_clean_up(app: &App) -> RecurringTask {
             app.end_lapsed_former_providers().await;
             app.erase_due_accounts().await;
             app.forget_old_notifications().await;
-            if let Err(error) = app.notify_upcoming_meetings(auth::now_millis()).await {
-                tracing::warn!(%error, "upcoming course meeting notifications were not sent");
-            }
-            app.notify_due_reviews_upkeep().await;
+            app.run_periodic_upkeep().await;
             app.metrics().job_ran(Job::CleanUpSessions, cleaned);
         }
     })

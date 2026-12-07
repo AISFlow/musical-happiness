@@ -318,6 +318,15 @@ impl App {
             Err(error) => tracing::error!(%error, "unable to send due unit review notifications"),
         }
     }
+
+    /// Runs the periodic course-meeting, due-review, and daily product statistics upkeep.
+    pub(crate) async fn run_periodic_upkeep(&self) {
+        if let Err(error) = self.notify_upcoming_meetings(now_millis()).await {
+            tracing::warn!(%error, "upcoming course meeting notifications were not sent");
+        }
+        self.notify_due_reviews_upkeep().await;
+        self.refresh_product_daily_stats_upkeep().await;
+    }
 }
 
 /// The entries of a directory with their names; none if it cannot be read.

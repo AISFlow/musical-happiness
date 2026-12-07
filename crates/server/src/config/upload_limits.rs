@@ -168,6 +168,16 @@ impl Configuration {
         self.collab.check()?;
         Ok(Largest { file, import })
     }
+
+    /// The directory of the server's temporary files: `tmp_path`, or `.tmp` under
+    /// `file_storage_path`.
+    pub fn tmp_dir(&self) -> std::path::PathBuf {
+        if self.tmp_path.is_empty() {
+            std::path::Path::new(&self.file_storage_path).join(".tmp")
+        } else {
+            std::path::PathBuf::from(&self.tmp_path)
+        }
+    }
 }
 
 #[cfg(test)]

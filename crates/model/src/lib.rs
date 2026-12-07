@@ -42,6 +42,7 @@ mod date_value;
 mod deleted_item;
 mod diary;
 mod digest;
+mod edu;
 mod entitlements;
 mod favorite;
 mod file_lease;
@@ -70,6 +71,7 @@ mod page_tree;
 mod person_name;
 mod personal_data;
 mod problem;
+pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
@@ -273,11 +275,15 @@ pub use diary::{
     is_empty_entry,
 };
 pub use digest::{lower_hex, sha256_hex};
+pub use edu::{
+    AcademicDomain, AcademicEmail, CompleteEduVerification, EduDomainRules, ParseDomainError,
+    RequestEduVerification,
+};
 pub use entitlements::{
     Capability, Ceilings, EntitlementGrant, EntitlementGrantRequest, EntitlementMode,
     EntitlementOverrides, Entitlements, EntitlementsView, GRANT_REASON_LONGEST, InvalidGrant,
     Limit, OperatorOrgEntitlements, OrgUsage, ParseCapabilityError, ParseEntitlementModeError,
-    ParsePeriodError, ParseTierError, PeriodYm, Tier, UsageMeters, form_grace,
+    ParsePeriodError, ParseTierError, PeriodYm, Tier, TierEntitlements, UsageMeters, form_grace,
 };
 pub use favorite::{Favorite, FavoriteKind, MAX_FAVORITES, UnknownFavoriteKind};
 pub use file_lease::{FileLease, FileLeaseRequest, HeldFileLease};

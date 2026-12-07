@@ -71,14 +71,6 @@ pub struct TusCreateRequest {
 }
 
 impl App {
-    /// Eagerly acquires a large-upload (`> 10 MiB`) concurrency slot for the current org.
-    pub(crate) fn try_acquire_large_upload_slot(
-        &self,
-    ) -> Result<crate::app::upload_limits::LargeUploadSlot, AppError> {
-        self.upload_concurrency()
-            .try_acquire_large(self.store().tenant().org_id().as_deref())
-    }
-
     /// Opens a TUS v1.0.0 upload session, checking effective per-file / archive ceilings
     /// (`413`), pending-session limits (`429`) serialized under the upload-opening turn,
     /// and reserving logical storage quota up front (`507 storage_full`) in the same

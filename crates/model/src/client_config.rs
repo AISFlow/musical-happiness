@@ -49,6 +49,8 @@ pub struct ClientConfig {
     /// edited (`allow_hwp_viewer`, on unless the server is configured otherwise). Off, a
     /// client offers them as downloads only.
     pub allow_hwp_viewer: bool,
+    /// Target URL for the "Powered by fvoci" link on public intake forms (`form_badge_url`).
+    pub form_badge_url: String,
     /// Same-origin path prefix where self-hosted vector basemap assets (`.pmtiles`, PBF
     /// glyphs, sprites) are served (`map_base_path`, default `"/api/geo"`, switchable to
     /// `"/tiles"` behind a Cloudflare R2 route, or empty when disabled).

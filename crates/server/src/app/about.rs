@@ -47,6 +47,7 @@ impl App {
             terms_version: String::new(),
             privacy_version: String::new(),
             allow_hwp_viewer: config.legal.allow_hwp_viewer,
+            form_badge_url: self.settings().form_badge_url().as_str().to_owned(),
             map_base_path: self.settings().map_tiles().base_path.clone(),
             map_basemap_available: self.settings().map_tiles().basemap_available(),
         }

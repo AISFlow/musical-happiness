@@ -361,6 +361,10 @@ reasons! {
     GeoRateLimited => "geo_rate_limited", "Too many geo proxy requests";
     /// Google Maps Platform did not answer or returned an invalid response.
     GeoUnavailable => "geo_unavailable", "Geo proxy unavailable";
+    /// Only free shared organizations can self-verify for the EDU plan.
+    EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
+    /// The verified account or academic email address has reached the active EDU organization cap.
+    EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
 }
 
 impl Reason {

@@ -13,6 +13,8 @@ pub(crate) enum SecretPage {
     VerifyEmail,
     /// Confirming a new address of an account.
     ConfirmEmail,
+    /// Confirming an academic email address for EDU self-service.
+    ConfirmEdu,
     /// Taking back the change of an account's address.
     RevertEmail,
 }
@@ -23,6 +25,7 @@ impl SecretPage {
             Self::ResetPassword => "/reset-password",
             Self::VerifyEmail => "/verify-email",
             Self::ConfirmEmail => "/confirm-email",
+            Self::ConfirmEdu => "/confirm-email?edu=1",
             Self::RevertEmail => "/revert-email",
         }
     }

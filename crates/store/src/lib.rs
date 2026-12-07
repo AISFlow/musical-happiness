@@ -18,6 +18,7 @@ mod account_origin;
 mod accounts;
 mod api_tokens;
 mod audit;
+mod audit_export;
 mod blobs;
 mod block_derived;
 mod blocks;
@@ -61,6 +62,7 @@ mod courses;
 mod db;
 mod diaries;
 mod directory;
+mod edu;
 mod email_change;
 mod email_revert;
 mod entitlements;
@@ -106,6 +108,7 @@ mod pages;
 mod password_reset;
 mod person_names;
 mod privacy_notices;
+mod product_stats;
 mod public_links;
 mod reactions;
 mod revisions;
@@ -155,6 +158,7 @@ pub use account_erasure::{
 pub use accounts::{Founding, FoundingPolicy, OwnSpace, StartedOrganization};
 pub use api_tokens::{GrantedWorkspace, Issuance, LiveApiToken, TokenReach, TokenToIssue};
 pub use audit::{AuditEntry, AuditPlace};
+pub use audit_export::AuditExportCutoff;
 pub use blobs::{BlobCommitOutcome, CommitBlobFile, CompleteTusUpload};
 pub use blocks::{
     BlockFilter, BodyPreview, CopyChanges, CopyTitles, ListedBlock, Paging, Previews,
@@ -190,6 +194,10 @@ pub use diaries::{DiaryMade, EntryMade};
 pub use directory::{
     Looking, Making, OpenForm, Reach, SYSTEM_ORG_ID, SYSTEM_WORKSPACE_ID, SessionTaken,
     SharedContainer, Sight, WorkspaceAccess,
+};
+pub use edu::{
+    EDU_LINK_LIFETIME_MILLIS, EDU_REQUEST_LIFETIME_MILLIS, EduConfirmOutcome, EduRequestOutcome,
+    EduRequestRefusal, EduVerificationRequest,
 };
 pub use email_change::{
     EMAIL_CHANGE_LIFETIME_MILLIS, EMAIL_CHANGE_LINK_LIFETIME_MILLIS, EmailChanged,
@@ -460,42 +468,6 @@ struct Inner {
 }
 
 impl Store {
-    /// Connects to the database of the server's `database_connection` setting and brings its schema up to date, as
-    /// [`Store::migrate`] does: an empty database gets the whole schema, an older one the
-    /// migrations it lacks. A role that does not own the tables opens only a schema that
-    /// is up to date.
-    ///
-    /// The tables have fixed names. To keep them apart from other tables in one
-    /// database, give the server a schema of its own with `search_path` in
-    /// `database_connection`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Config`] if `database_connection` cannot be used or the
-    /// database server runs a PostgreSQL older than 17, [`StoreError::Schema`] if the database is not this server's to open (one with this
-    /// server's tables but no migration record, one migrated by a newer server) or the
-    /// role may not read and write its tables, [`StoreError::SchemaNotOwned`] if the
-    /// schema is to be changed and the role does not own the tables, and
-    /// [`StoreError::Database`] if the database cannot be reached.
-    pub async fn connect(connection: &str) -> Result<Self, StoreError> {
-        Self::connect_with_max_connections(connection, DEFAULT_MAX_CONNECTIONS).await
-    }
-
-    /// Connects to the database with an explicit pool size limit (`max_connections`) and
-    /// brings its schema up to date.
-    ///
-    /// # Errors
-    ///
-    /// As [`Store::connect`].
-    pub async fn connect_with_max_connections(
-        connection: &str,
-        max_connections: u32,
-    ) -> Result<Self, StoreError> {
-        let store = Self::open_with_max_connections(connection, max_connections).await?;
-        store.migrate().await?;
-        Ok(store)
-    }
-
     /// Returns the store's shared monotonic [`Clock`].
     #[must_use]
     pub fn clock(&self) -> &clock::Clock {

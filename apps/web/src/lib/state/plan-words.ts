@@ -17,18 +17,18 @@ export function tierName(tier: Tier): string {
   return TIER_NAMES[tier]();
 }
 
-/** The name of each thing a plan bounds that the screens show (webhooks: none yet). */
-export const CAPABILITY_NAMES: Record<
-  Exclude<keyof EntitlementsView, 'maxOrgWebhooks'>,
-  () => string
-> = {
+/** The name of each capability a plan grants or bounds. */
+export const CAPABILITY_NAMES: Record<keyof EntitlementsView, () => string> = {
   maxMembers: m.org_usage_members,
   maxStorageBytes: m.org_usage_storage,
   maxFileBytes: m.org_usage_file,
   formSubmissionsPerMonth: m.org_usage_forms,
   workspaceMailPerMonth: m.org_usage_mail,
   maxApiTokensPerMember: m.org_usage_tokens,
+  maxOrgWebhooks: m.org_usage_webhooks,
   canRequireSso: m.org_usage_sso,
+  canHideFormBadge: m.org_usage_hide_form_badge,
+  canExportAuditLog: m.org_usage_export_audit,
 };
 
 /** A limit as it is read: `format`ted, or that there is none (`null`). */

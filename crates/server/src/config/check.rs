@@ -75,6 +75,7 @@ impl Configuration {
             &self.file_storage_s3,
         )?;
         self.webhooks.check()?;
+        let edu = self.edu.check()?;
         self.wiki.check()?;
         self.metrics_listen_address()?;
         self.check_metrics_token()?;
@@ -98,6 +99,7 @@ impl Configuration {
             largest_file: largest.file,
             largest_import: largest.import,
             legal,
+            edu,
             map_tiles,
         };
         Ok((Settings::new(self, read), warnings))
