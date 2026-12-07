@@ -129,15 +129,8 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteFsrsCard"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
-        | "deleteTripStop"
-        | "demoteTripStop"
-        | "deleteTripWishlistItem"
-        | "promoteTripWishlistItem"
-        | "deleteTripBooking"
+        | "deleteTripNote"
         | "deleteTripExpense"
-        | "deleteTripTask"
-        | "deleteTripPackingItem"
-        | "deleteTripContact"
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
@@ -165,6 +158,8 @@ impl Named {
         };
         let comment = if template.contains("/courses/") {
             &self.course_comment
+        } else if template.contains("/trips/") {
+            &self.trip.note_comment
         } else if template.contains("/cards/") {
             &self.card_comment
         } else {
@@ -197,32 +192,17 @@ impl Named {
             .replace("{meetingId}", &self.meeting)
             .replace("{examId}", &self.exam)
             .replace("{reviewId}", &self.review)
-            .replace("{noteId}", &self.note)
+            .replace(
+                "{noteId}",
+                if template.contains("/trips/") {
+                    &self.trip.note
+                } else {
+                    &self.note
+                },
+            )
             .replace("{tripId}", &self.trip.trip)
             .replace("{travelerId}", &self.trip.traveler)
-            .replace(
-                "{stopId}",
-                if template.ends_with("/demote") {
-                    &self.trip.stop_demote
-                } else {
-                    &self.trip.stop
-                },
-            )
-            .replace("{dayDate}", "2026-07-10")
-            .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &self.trip.packing
-                } else if template.ends_with("/promote") {
-                    &self.trip.wishlist_promote
-                } else {
-                    &self.trip.wishlist
-                },
-            )
-            .replace("{bookingId}", &self.trip.booking)
             .replace("{expenseId}", &self.trip.expense)
-            .replace("{taskId}", &self.trip.task)
-            .replace("{contactId}", &self.trip.contact)
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
             .replace("{diaryId}", &self.board)
@@ -283,8 +263,6 @@ impl Named {
             "aiAssist" => {
                 json!({ "containerId": self.board, "blockId": self.card, "action": "summarize" })
             }
-            "shiftTripDay" => json!({ "fromStopId": self.trip.stop, "deltaMinutes": 10 }),
-            "promoteTripWishlistItem" => json!({ "dayDate": "2026-07-11" }),
             "parseTripLocation" => json!({ "text": "36.1069, -112.1129" }),
             "searchTripPlaces" => json!({ "query": "Grand Canyon" }),
             "computeTripRoute" => json!({
@@ -588,15 +566,11 @@ async fn course_with_a_unit(
 struct TripFixtures {
     trip: String,
     traveler: String,
-    stop: String,
-    stop_demote: String,
-    wishlist: String,
-    wishlist_promote: String,
-    booking: String,
+    /// A note of the founder's, with a body written whole (a version of it is kept),
+    /// and a comment of the founder's on it.
+    note: String,
+    note_comment: String,
     expense: String,
-    task: String,
-    packing: String,
-    contact: String,
 }
 
 async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures {
@@ -609,38 +583,34 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         .value();
     let trip = text(&trip, "id");
     let base = format!("{at}/trips/{trip}");
-    let post = async |suffix: &str, body: Value| -> String {
-        text(
-            &founder
-                .post(&format!("{base}/{suffix}"), &body)
-                .await
-                .value(),
-            "id",
-        )
+    let post = async |suffix: &str, body: Value| -> Value {
+        founder
+            .post(&format!("{base}/{suffix}"), &body)
+            .await
+            .value()
     };
-    let traveler = post("travelers", json!({"name": format!("{name} traveler")})).await;
-    let stop = post(
-        "stops",
-        json!({
-            "dayDate": "2026-07-10",
-            "title": format!("{name} stop"),
-            "arriveTime": "09:00",
-            "departTime": "10:00",
-            "lat": 36.1069,
-            "lng": -112.1129
-        }),
+    let traveler = text(
+        &post("travelers", json!({"name": format!("{name} traveler")})).await,
+        "id",
+    );
+    let note = post(
+        "notes",
+        json!({"title": format!("{name} day"), "dayDate": "2026-07-10"}),
     )
     .await;
-    let stop_demote = post(
-        "stops",
-        json!({"dayDate": "2026-07-10", "title": format!("{name} stop demote")}),
-    )
-    .await;
-    let wishlist = post("wishlist", json!({"title": format!("{name} wish")})).await;
-    let wishlist_promote = post("wishlist", json!({"title": format!("{name} wish promote")})).await;
-    let booking = post(
-        "bookings",
-        json!({"bookingKind": "lodging", "provider": format!("{name} hotel")}),
+    let note_id = text(&note, "id");
+    founder
+        .patch(
+            &format!("{base}/notes/{note_id}"),
+            &json!({"readAt": note["updatedAt"], "body": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "09:00 36.1069, -112.1129"}]}]}}),
+        )
+        .await
+        .check_ok();
+    let comment = post(
+        &format!("notes/{note_id}/comments"),
+        json!({"body": {"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "a comment"}]}]}}),
     )
     .await;
     let expense = post(
@@ -653,25 +623,12 @@ async fn trip_with_items(founder: &Client, at: &str, name: &str) -> TripFixtures
         }),
     )
     .await;
-    let task = post("tasks", json!({"title": format!("{name} task")})).await;
-    let packing = post("packing", json!({"title": format!("{name} pack")})).await;
-    let contact = post(
-        "contacts",
-        json!({"name": format!("{name} contact"), "phone": "+1-555-0100"}),
-    )
-    .await;
     TripFixtures {
         trip,
         traveler,
-        stop,
-        stop_demote,
-        wishlist,
-        wishlist_promote,
-        booking,
-        expense,
-        task,
-        packing,
-        contact,
+        note: note_id,
+        note_comment: text(&comment, "id"),
+        expense: text(&expense, "id"),
     }
 }
 

@@ -273,7 +273,7 @@ pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
 pub use trash::{DeletedBlock, DeletedContainer, Purged};
-pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead};
+pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData, TripRead, is_trip_note};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};
 pub use users::AdminChange;

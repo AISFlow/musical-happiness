@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Store;
-use crate::db::{Id, Scope};
+use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
 
 /// A trip as one statement reads it.
@@ -124,11 +124,8 @@ fn part<T: for<'de> Deserialize<'de>>(value: Value, column: &'static str) -> Res
     })
 }
 
-/// Reads the trip `trip_id` whole in one statement ([`TripRead`]).
-pub(super) async fn read_trip(
-    scope: &mut Scope<'_>,
-    trip_id: &str,
-) -> Result<TripRead, StoreError> {
+/// The one statement that reads the trip `trip_id` whole.
+pub(crate) fn read_trip_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, StoreError> {
     let mut sql = scope.sql([
         "SELECT ", SETTINGS, ", ", TRAVELERS, ", ", NOTES, ", ", EXPENSES,
     ]);
@@ -136,6 +133,15 @@ pub(super) async fn read_trip(
         .bind(Id(trip_id))
         .push_bind(" AND t.org_id = ", scope.org()?)
         .push(" AND t.kind = 'trip'");
+    Ok(sql)
+}
+
+/// Reads the trip `trip_id` whole in one statement ([`TripRead`]).
+pub(super) async fn read_trip(
+    scope: &mut Scope<'_>,
+    trip_id: &str,
+) -> Result<TripRead, StoreError> {
+    let sql = read_trip_sql(scope, trip_id)?;
     let row = scope
         .fetch_optional(sql)
         .await?

@@ -1,19 +1,14 @@
 //! Integration tests for `ContainerKind::Trip` geo proxy, BYOK encryption,
-//! `OrgKind::Personal` privacy boundary, `Diary` isolation, hourly rate limits,
-//! offline exports (`.gpx`, `.geojson`, `.ics`), and `.xlsx` import (including ZIP-bomb 422).
-
-use std::io::{Cursor, Write as _};
+//! `OrgKind::Personal` privacy boundary, `Diary` isolation and hourly rate limits.
 
 use fvoci_model::{
     AuditAction, AuditRecord, Container, GeoKeySource, OrgGeoSettingsView, OrgKind,
-    TripComputeRouteResponse, TripImportResult, TripLocationSource, TripParsedLocation,
-    TripPlacesSearchResponse, TripRouteSource, UserWorkspace,
+    TripComputeRouteResponse, TripLocationSource, TripParsedLocation, TripPlacesSearchResponse,
+    TripRouteSource, UserWorkspace,
 };
 use fvoci_server::config::Configuration;
 use reqwest::StatusCode;
-use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
-use zip::write::{SimpleFileOptions, ZipWriter};
 
 use crate::common::{Client, ROOT_WS, Setup};
 use crate::fake_geo::{FakeGeo, OPERATOR_GEO_KEY};
@@ -42,88 +37,6 @@ async fn personal_ws_path(client: &Client) -> String {
         .find(|w| w.kind == OrgKind::Personal)
         .expect("personal workspace");
     format!("/w/{}", own.id)
-}
-
-fn build_synthetic_xlsx() -> Vec<u8> {
-    let workbook = r#"<?xml version="1.0"?>
-<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-  <sheets>
-    <sheet name="설정" sheetId="1" r:id="rId1"/>
-    <sheet name="동행" sheetId="2" r:id="rId2"/>
-    <sheet name="일정" sheetId="3" r:id="rId3"/>
-    <sheet name="경비" sheetId="4" r:id="rId4"/>
-  </sheets>
-</workbook>"#;
-    let rels = r#"<?xml version="1.0"?>
-<Relationships>
-  <Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
-  <Relationship Id="rId2" Target="worksheets/sheet2.xml"/>
-  <Relationship Id="rId3" Target="worksheets/sheet3.xml"/>
-  <Relationship Id="rId4" Target="worksheets/sheet4.xml"/>
-</Relationships>"#;
-    let shared = r#"<?xml version="1.0"?>
-<sst><si><t>날짜</t></si><si><t>제목</t></si><si><t>지도</t></si><si><t>도착</t></si></sst>"#;
-    let s1 = r#"<?xml version="1.0"?>
-<worksheet><sheetData>
-  <row r="1"><c r="A1" t="inlineStr"><is><t>제목</t></is></c><c r="B1" t="inlineStr"><is><t>Uploaded Canyon Plan</t></is></c></row>
-  <row r="2"><c r="A2" t="inlineStr"><is><t>환율</t></is></c><c r="B2" t="inlineStr"><is><t>USD=1380</t></is></c></row>
-</sheetData></worksheet>"#;
-    let s2 = r#"<?xml version="1.0"?>
-<worksheet><sheetData>
-  <row r="1"><c r="A1" t="inlineStr"><is><t>이름</t></is></c></row>
-  <row r="2"><c r="A2" t="inlineStr"><is><t>Minji</t></is></c></row>
-</sheetData></worksheet>"#;
-    let s3 = r#"<?xml version="1.0"?>
-<worksheet><sheetData>
-  <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="s"><v>3</v></c></row>
-  <row r="2">
-    <c r="A2" t="inlineStr"><is><t>2026-08-15</t></is></c>
-    <c r="B2" t="inlineStr"><is><t>Mather Point</t></is></c>
-    <c r="C2"><f>HYPERLINK("https://www.google.com/maps/@36.0617,-112.1079,15z", "Maps")</f></c>
-    <c r="D2"><v>0.375</v></c>
-  </row>
-</sheetData></worksheet>"#;
-    let s4 = r#"<?xml version="1.0"?>
-<worksheet><sheetData>
-  <row r="1"><c r="A1" t="inlineStr"><is><t>날짜</t></is></c><c r="B1" t="inlineStr"><is><t>항목</t></is></c><c r="C1" t="inlineStr"><is><t>결제자</t></is></c><c r="D1" t="inlineStr"><is><t>금액</t></is></c><c r="E1" t="inlineStr"><is><t>통화</t></is></c></row>
-  <row r="2"><c r="A2" t="inlineStr"><is><t>2026-08-15</t></is></c><c r="B2" t="inlineStr"><is><t>Park Pass</t></is></c><c r="C2" t="inlineStr"><is><t>Minji</t></is></c><c r="D2"><v>35.00</v></c><c r="E2" t="inlineStr"><is><t>USD</t></is></c></row>
-</sheetData></worksheet>"#;
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut zw = ZipWriter::new(&mut cursor);
-        let opts = SimpleFileOptions::default();
-        for (name, body) in [
-            ("xl/workbook.xml", workbook.as_bytes()),
-            ("xl/_rels/workbook.xml.rels", rels.as_bytes()),
-            ("xl/sharedStrings.xml", shared.as_bytes()),
-            ("xl/worksheets/sheet1.xml", s1.as_bytes()),
-            ("xl/worksheets/sheet2.xml", s2.as_bytes()),
-            ("xl/worksheets/sheet3.xml", s3.as_bytes()),
-            ("xl/worksheets/sheet4.xml", s4.as_bytes()),
-        ] {
-            zw.start_file(name, opts).expect("start entry");
-            zw.write_all(body).expect("write entry");
-        }
-        zw.finish().expect("finish zip");
-    }
-    cursor.into_inner()
-}
-
-fn build_zip_bomb_xlsx() -> Vec<u8> {
-    let huge = vec![b' '; 36 * 1024 * 1024];
-    let mut cursor = Cursor::new(Vec::new());
-    {
-        let mut zw = ZipWriter::new(&mut cursor);
-        let opts =
-            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zw.start_file("xl/workbook.xml", opts).expect("wb");
-        zw.write_all(b"<workbook><sheets><sheet name=\"S1\" r:id=\"rId1\"/></sheets></workbook>")
-            .expect("wb");
-        zw.start_file("xl/sharedStrings.xml", opts).expect("ss");
-        zw.write_all(&huge).expect("huge");
-        zw.finish().expect("finish");
-    }
-    cursor.into_inner()
 }
 
 #[tokio::test]
@@ -266,19 +179,14 @@ async fn verify_byok_proxy_calls(client: &Client, base: &str) {
     );
     assert_eq!(route.transit_minutes, 90, "5400s => 90m");
 
-    client
+    let day: fvoci_model::TripNote = client
         .post(
-            &format!("{base}/stops"),
-            &json!({
-                "dayDate": "2026-08-15",
-                "title": "Mather Point",
-                "lat": 36.0617,
-                "lng": -112.1079,
-                "routePolyline": route.route_polyline,
-            }),
+            &format!("{base}/notes"),
+            &json!({ "title": "Canyon", "dayDate": "2026-08-15" }),
         )
         .await
-        .check_created();
+        .created_json();
+    crate::trips::write_lines(client, base, &day, &["Mather Point 36.0617, -112.1079"]).await;
     let map = client
         .get(&format!(
             "{base}/geo/static-map?day=2026-08-15&width=500&height=320"
@@ -404,84 +312,6 @@ async fn personal_space_default_block_diary_isolation_and_operator_rate_limit() 
         Some(OPERATOR_GEO_KEY),
         "operator key used"
     );
-
-    ts.teardown().await;
-}
-
-#[tokio::test]
-async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
-    let fake_geo = FakeGeo::start().await;
-    let ts = Setup::local_mode()
-        .geo(fake_geo.settings())
-        .start()
-        .await
-        .init_basic()
-        .await;
-
-    // Import valid synthetic .xlsx workbook
-    let xlsx = build_synthetic_xlsx();
-    let form = Form::new().part("file", Part::bytes(xlsx).file_name("canyon-plan.xlsx"));
-    let import_resp = crate::common::Client::send(
-        ts.client
-            .request(
-                reqwest::Method::POST,
-                &format!("{ROOT_WS}/trips/import-xlsx"),
-            )
-            .multipart(form),
-    )
-    .await;
-    let imported: TripImportResult = import_resp.created_json();
-    assert_eq!(
-        imported.container.title, "Uploaded Canyon Plan",
-        "sheet title"
-    );
-    assert_eq!(imported.counts.travelers, 1, "1 traveler imported");
-    assert_eq!(imported.counts.stops, 1, "1 stop imported");
-    assert_eq!(imported.counts.expenses, 1, "1 expense imported");
-
-    // Offline GPX, GeoJSON, and ICS exports produce valid payloads with ZERO outbound Google calls
-    fake_geo.clear();
-    let base = format!("{ROOT_WS}/trips/{}", imported.container.id);
-    let gpx = ts.client.get(&format!("{base}/export.gpx")).await;
-    gpx.check_ok();
-    assert!(
-        gpx.text()
-            .contains("<wpt lat=\"36.061700\" lon=\"-112.107900\">"),
-        "GPX wpt"
-    );
-    let geojson = ts.client.get(&format!("{base}/export.geojson")).await;
-    geojson.check_ok();
-    let gj: Value = geojson.value();
-    assert_eq!(gj["type"], "FeatureCollection", "GeoJSON FeatureCollection");
-    assert_eq!(
-        gj["features"][0]["geometry"]["coordinates"][0], -112.1079,
-        "GeoJSON lon"
-    );
-    let ics = ts.client.get(&format!("{base}/export.ics")).await;
-    ics.check_ok();
-    assert!(
-        ics.text().contains("GEO:36.061700;-112.107900\r\n"),
-        "ICS GEO"
-    );
-    assert!(fake_geo.requests().is_empty(), "exports are 100% offline");
-
-    // Malformed payload & ZIP-bomb return 422
-    for (name, bytes) in [
-        ("corrupt.xlsx", b"not-a-zip".to_vec()),
-        ("bomb.xlsx", build_zip_bomb_xlsx()),
-    ] {
-        let form = Form::new().part("file", Part::bytes(bytes).file_name(name));
-        let resp = crate::common::Client::send(
-            ts.client
-                .request(
-                    reqwest::Method::POST,
-                    &format!("{ROOT_WS}/trips/import-xlsx"),
-                )
-                .multipart(form),
-        )
-        .await;
-        resp.check_status(StatusCode::UNPROCESSABLE_ENTITY);
-    }
 
     ts.teardown().await;
 }

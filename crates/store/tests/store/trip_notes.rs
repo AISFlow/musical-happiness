@@ -1,0 +1,286 @@
+//! Store tests for trips: the notes a trip starts with and where a new note goes, what
+//! else a trip refuses to hold, the one statement that reads a trip and its plan, and a
+//! workbook written over a trip.
+
+use fvoci_model::{
+    Block, BlockError, BlockType, Body, Container, ContainerKind, ContainerVisibility,
+    NewTripExpense, NewTripNote, NewTripTraveler, TripNote, TripNoteSeed, TripSectionKind,
+    TripSeedLanguage, TripSettings, TripTraveler, new_id, note_field_map, seed_trip_notes,
+};
+use fvoci_store::{ExternalGeoDefault, Store, StoreError, TripImportBundle};
+use serde_json::json;
+
+use crate::boards::new_board;
+use crate::common;
+
+const DAY: TripSectionKind = TripSectionKind::Day;
+
+async fn a_trip(store: &Store, workspace_id: &str, user_id: &str) -> Container {
+    let mut trip = Container {
+        kind: ContainerKind::Trip,
+        title: "Trip".to_owned(),
+        ..new_board(&new_id(), workspace_id, ContainerVisibility::Private)
+    };
+    store
+        .insert_container_with_admin(&mut trip, user_id)
+        .await
+        .expect("trip stored");
+    trip
+}
+
+/// The section and day of each note, in their order.
+fn sections(notes: &[TripNote]) -> Vec<(TripSectionKind, Option<&str>)> {
+    notes
+        .iter()
+        .map(|note| (note.section_kind, note.day_date.as_deref()))
+        .collect()
+}
+
+fn ids(notes: &[TripNote]) -> Vec<&str> {
+    notes.iter().map(|note| note.id.as_str()).collect()
+}
+
+fn block_error<T: std::fmt::Debug>(result: Result<T, StoreError>) -> BlockError {
+    match result {
+        Err(StoreError::InvalidBlock { source, .. }) => source,
+        other => panic!("expected StoreError::InvalidBlock, got {other:?}"),
+    }
+}
+
+fn said(text: &str) -> Body {
+    Body::from_stored(json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "text", "text": text}]}]}))
+}
+
+#[tokio::test]
+async fn a_trip_starts_with_its_notes_once_and_is_read_in_one_statement_by_its_indexes() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let trip = a_trip(&test, &workspace_id, &user_id).await;
+    let (start, end) = (Some("2026-07-10"), Some("2026-07-12"));
+    let seeds = seed_trip_notes(start, end, TripSeedLanguage::English);
+    let blocked = ExternalGeoDefault::Blocked;
+    let (settings, notes) = test
+        .init_trip(&trip.id, blocked, (start, end), &seeds, &user_id)
+        .await
+        .expect("trip begun");
+    assert_eq!(settings.start_date.as_deref(), start);
+    assert_eq!(
+        notes.len(),
+        5,
+        "an overview, a note for each day and the Plan B"
+    );
+    let (_, again) = test
+        .init_trip(&trip.id, blocked, (start, end), &seeds, &user_id)
+        .await
+        .expect("trip begun again");
+    assert!(again.is_empty(), "a trip with notes gets no more");
+
+    let alice = NewTripTraveler {
+        name: "Alice".to_owned(),
+        ..NewTripTraveler::default()
+    };
+    let alice = test
+        .create_trip_traveler(&trip.id, &alice)
+        .await
+        .expect("traveler");
+    let lunch = NewTripExpense {
+        expense_date: "2026-07-10".to_owned(),
+        title: "Lunch".to_owned(),
+        amount_minor: 2500,
+        currency: "USD".to_owned(),
+        paid_by_traveler_id: Some(alice.id.clone()),
+        ..NewTripExpense::default()
+    };
+    test.create_trip_expense(&trip.id, &lunch)
+        .await
+        .expect("expense");
+
+    let read = test.read_trip(&trip.id).await.expect("trip read");
+    assert_eq!(
+        sections(&read.notes),
+        [
+            (TripSectionKind::Overview, None),
+            (DAY, Some("2026-07-10")),
+            (DAY, Some("2026-07-11")),
+            (DAY, Some("2026-07-12")),
+            (TripSectionKind::PlanB, None),
+        ]
+    );
+    assert_eq!(read.settings.end_date.as_deref(), end);
+    assert_eq!(read.travelers, [alice]);
+    assert_eq!(read.expenses.len(), 1);
+    assert_eq!(read.expenses[0].title, "Lunch");
+
+    let plan = test
+        .plan_of_the_trip_read(&trip.id)
+        .await
+        .expect("explained")
+        .join("\n");
+    assert!(!plan.contains("Seq Scan"), "no table read whole:\n{plan}");
+    assert!(
+        matches!(
+            test.read_trip(&new_id()).await,
+            Err(StoreError::NotFound(_))
+        ),
+        "no trip of that identifier"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_note_goes_where_it_is_put_and_a_trip_holds_nothing_but_notes() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let trip = a_trip(&test, &workspace_id, &user_id).await;
+    let seeds = seed_trip_notes(None, None, TripSeedLanguage::Korean);
+    let (_, notes) = test
+        .init_trip(
+            &trip.id,
+            ExternalGeoDefault::Blocked,
+            (None, None),
+            &seeds,
+            &user_id,
+        )
+        .await
+        .expect("trip begun");
+    let [overview, day, plan_b] = [&notes[0].id, &notes[1].id, &notes[2].id];
+
+    let second = NewTripNote {
+        title: "Day 2".to_owned(),
+        section_kind: Some(DAY),
+        day_date: Some("2026-07-11".to_owned()),
+        after: Some(day.clone()),
+    };
+    let made = test
+        .create_trip_note(&trip.id, &second, None, &user_id)
+        .await
+        .expect("note added")
+        .first;
+    let read = test.read_trip(&trip.id).await.expect("trip read");
+    assert_eq!(ids(&read.notes), [overview, day, &made.id, plan_b]);
+    let moved = test
+        .move_trip_note(&trip.id, plan_b, "", &user_id)
+        .await
+        .expect("note moved");
+    assert_eq!(&moved.first.id, plan_b);
+    let read = test.read_trip(&trip.id).await.expect("trip read");
+    assert_eq!(ids(&read.notes), [plan_b, overview, day, &made.id]);
+
+    let on_trip = |block_type, parent: &str, fields| Block {
+        id: new_id(),
+        container_id: trip.id.clone(),
+        parent_id: parent.to_owned(),
+        block_type,
+        title: "x".to_owned(),
+        fields,
+        ..Block::default()
+    };
+    let mut card = on_trip(BlockType::Card, "", Default::default());
+    let refused = block_error(test.insert_block(&mut card, &user_id).await);
+    assert_eq!(refused, BlockError::NotNoteOnTrip);
+    let mut below = on_trip(BlockType::Page, day, note_field_map(DAY, None));
+    let refused = block_error(test.insert_block(&mut below, &user_id).await);
+    assert_eq!(refused, BlockError::NoteBelowBlock);
+    let mut fields = note_field_map(TripSectionKind::Overview, None);
+    fields.insert("dayDate".to_owned(), json!("2026-07-10"));
+    let mut dated = on_trip(BlockType::Page, "", fields);
+    let refused = block_error(test.insert_block(&mut dated, &user_id).await);
+    assert!(
+        matches!(
+            refused,
+            BlockError::InvalidNoteField {
+                field: "dayDate",
+                ..
+            }
+        ),
+        "{refused:?}"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbooks_order() {
+    let test = common::setup().await;
+    let user_id = common::user(&test, "traveler").await;
+    let workspace_id = common::workspace_of(&test, &[&user_id]).await;
+    let trip = a_trip(&test, &workspace_id, &user_id).await;
+    let (start, end) = (Some("2026-07-10"), Some("2026-07-11"));
+    let seeds = seed_trip_notes(start, end, TripSeedLanguage::English);
+    let allowed = ExternalGeoDefault::Allowed;
+    let (settings, _) = test
+        .init_trip(&trip.id, allowed, (start, end), &seeds, &user_id)
+        .await
+        .expect("trip begun");
+    let old = NewTripTraveler {
+        name: "Old".to_owned(),
+        ..NewTripTraveler::default()
+    };
+    test.create_trip_traveler(&trip.id, &old)
+        .await
+        .expect("traveler");
+    let before = test.read_trip(&trip.id).await.expect("trip read").notes;
+    let [overview, day_10, day_11, plan_b] = [0, 1, 2, 3].map(|at| before[at].id.as_str());
+
+    let seed = |section, day: Option<&str>, text: &str| TripNoteSeed {
+        title: text.to_owned(),
+        section_kind: section,
+        day_date: day.map(str::to_owned),
+        body: Some(said(text)),
+    };
+    let bundle = TripImportBundle {
+        title: "Ignored".to_owned(),
+        settings: TripSettings {
+            start_date: Some("2026-07-10".to_owned()),
+            end_date: Some("2026-07-12".to_owned()),
+            ..TripSettings::default()
+        },
+        travelers: vec![TripTraveler {
+            id: "alice".to_owned(),
+            name: "Alice".to_owned(),
+            ..TripTraveler::default()
+        }],
+        notes: vec![
+            seed(TripSectionKind::Overview, None, "new overview"),
+            seed(DAY, Some("2026-07-10"), "canyon"),
+            seed(DAY, Some("2026-07-12"), "added day"),
+            seed(TripSectionKind::PlanB, None, "rain"),
+        ],
+        expenses: Vec::new(),
+    };
+    let (written, trashed) = test
+        .replace_trip_from_bundle(&trip.id, &bundle, &user_id)
+        .await
+        .expect("workbook written over the trip");
+    assert_eq!(written.len(), 4);
+    let trashed: Vec<&str> = trashed.iter().map(|note| note.id.as_str()).collect();
+    assert_eq!(trashed, [day_11], "the day the workbook has none for");
+
+    let read = test.read_trip(&trip.id).await.expect("trip read");
+    let after = ids(&read.notes);
+    assert_eq!(
+        [after[0], after[1], after[3]],
+        [overview, day_10, plan_b],
+        "each note of the workbook over the trip's of its section and day"
+    );
+    assert_eq!(
+        sections(&read.notes)[2],
+        (DAY, Some("2026-07-12")),
+        "the added day where the workbook has it, before the Plan B"
+    );
+    let titles: Vec<&str> = read.notes.iter().map(|note| note.title.as_str()).collect();
+    assert_eq!(titles, ["new overview", "canyon", "added day", "rain"]);
+    let overview_body = serde_json::to_string(&read.notes[0].body).expect("body");
+    assert!(overview_body.contains("new overview"), "{overview_body}");
+    let names: Vec<&str> = read.travelers.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Alice"], "travelers anew");
+    assert_eq!(read.settings.end_date.as_deref(), Some("2026-07-12"));
+    assert_eq!(
+        read.settings.allow_external_geo, settings.allow_external_geo,
+        "the trip keeps its own map setting"
+    );
+    assert!(read.settings.allow_external_geo);
+    test.teardown().await;
+}

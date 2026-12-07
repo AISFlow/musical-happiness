@@ -186,68 +186,6 @@ pub(super) fn parse_cell_date(cell: &XlsxCell) -> Option<String> {
     None
 }
 
-/// Converts a booking's start or end cell into `YYYY-MM-DD` or `YYYY-MM-DDTHH:MM`: text
-/// `YYYY-MM-DD` followed by nothing, by `THH:MM` or by a space and `HH:MM` (seconds
-/// dropped), or an Excel serial whose fraction is the time of day. A serial on the minute
-/// of midnight is the day alone, as Excel writes a date; a time that is not one is
-/// dropped and the day kept.
-pub(super) fn parse_cell_date_time(cell: &XlsxCell) -> Option<String> {
-    let s = cell.text.trim();
-    if cell.is_numeric
-        && let Ok(serial) = s.parse::<f64>()
-    {
-        return serial_date_time(serial);
-    }
-    let day = parse_cell_date(cell)?;
-    let clock = s
-        .get(10..)
-        .and_then(|rest| {
-            rest.strip_prefix(['T', 't'])
-                .or_else(|| rest.starts_with(char::is_whitespace).then_some(rest))
-        })
-        .and_then(|time| clock_of(time.trim()));
-    Some(match clock {
-        Some(hhmm) => format!("{day}T{hhmm}"),
-        None => day,
-    })
-}
-
-/// An Excel 1900 serial as `YYYY-MM-DD`, with `THH:MM` unless it falls on midnight: the
-/// whole serial is rounded to the minute first, so `23:59:59.9` is the next day.
-fn serial_date_time(serial: f64) -> Option<String> {
-    if !(1.0..=100_000.0).contains(&serial) {
-        return None;
-    }
-    let minutes: i64 = format!("{:.0}", (serial * 1440.0).round()).parse().ok()?;
-    let day = add_days("1899-12-30", minutes.div_euclid(1440))?;
-    let of_day = minutes.rem_euclid(1440);
-    if of_day == 0 {
-        return Some(day);
-    }
-    let hhmm = format_hhmm(i32::try_from(of_day).ok()?)?;
-    Some(format!("{day}T{hhmm}"))
-}
-
-/// `H:MM` or `HH:MM`, with or without `:SS` (and a fraction of a second), as `HH:MM`.
-fn clock_of(text: &str) -> Option<String> {
-    let digits = |part: &str, len: std::ops::RangeInclusive<usize>| {
-        len.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
-    };
-    let mut parts = text.split(':');
-    let (hour, minute) = (parts.next()?, parts.next()?);
-    if let Some(second) = parts.next() {
-        let whole = second.split_once('.').map_or(second, |(whole, _)| whole);
-        if !digits(whole, 2..=2) {
-            return None;
-        }
-    }
-    if parts.next().is_some() || !digits(hour, 1..=2) || !digits(minute, 2..=2) {
-        return None;
-    }
-    let (hh, mm): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
-    (hh < 24 && mm < 60).then(|| format!("{hh:02}:{mm:02}"))
-}
-
 /// Converts `HH:MM`, `H:MM`, or Excel fractional-day float (`0.375` -> `"09:00"`) into `HH:MM`.
 pub(super) fn parse_cell_time(cell: &XlsxCell) -> Option<String> {
     let s = cell.text.trim();

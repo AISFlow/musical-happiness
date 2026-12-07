@@ -6,7 +6,7 @@
 
 use fvoci_model::{
     Block, BlockType, Body, JsonMap, NewTripNote, PAGE_ORDER_FIELD, PageLimits, TripList,
-    TripNoteSeed, TripSettings, new_id, note_field_map, order_between, spread_orders,
+    TripNoteSeed, TripSettings, new_id, note_field_map, spread_orders,
 };
 use serde_json::Value;
 
@@ -45,7 +45,7 @@ impl Store {
             if !page_tree(scope, trip_id).await?.is_empty() {
                 return Ok((settings, Vec::new()));
             }
-            let notes = insert_notes(scope, trip_id, seeds, None, user_id).await?;
+            let notes = insert_notes(scope, trip_id, seeds, user_id).await?;
             Ok((settings, notes))
         })
         .await
@@ -126,8 +126,9 @@ impl Store {
     }
 }
 
-/// Whether `block` is a note of a trip: a page at the top of it.
-pub(crate) fn is_note(block: &Block) -> bool {
+/// Whether `block`, a block of a trip, is a note of it: a page at the top of it.
+#[must_use]
+pub fn is_note(block: &Block) -> bool {
     block.block_type == BlockType::Page && block.parent_id.is_empty()
 }
 
@@ -144,33 +145,28 @@ fn note_block(trip_id: &str, title: &str, fields: JsonMap, body: Option<Body>) -
     }
 }
 
-/// Writes `seeds` as notes of `trip_id`, in their order, after the note whose order is
-/// `after_order`, or as the only notes, under the trip's lock. Returns them as stored.
+/// Writes `seeds` as the notes of `trip_id`, in their order, under the trip's lock.
+/// Returns them as stored.
 pub(super) async fn insert_notes(
     scope: &mut Scope<'_>,
     trip_id: &str,
     seeds: &[TripNoteSeed],
-    after_order: Option<String>,
     user_id: &str,
 ) -> Result<Vec<Block>, StoreError> {
-    let orders = match after_order {
-        None => spread_orders(seeds.len()),
-        Some(after) => {
-            let mut orders: Vec<String> = Vec::with_capacity(seeds.len());
-            for _ in seeds {
-                let previous = orders.last().unwrap_or(&after);
-                let next =
-                    order_between(Some(previous), None).map_err(|error| StoreError::Corrupt {
-                        column: "fields",
-                        reason: error.to_string(),
-                    })?;
-                orders.push(next);
-            }
-            orders
-        }
-    };
-    let mut written = Vec::with_capacity(seeds.len());
-    for (seed, order) in seeds.iter().zip(orders) {
+    let placed: Vec<_> = seeds.iter().zip(spread_orders(seeds.len())).collect();
+    insert_notes_at(scope, trip_id, &placed, user_id).await
+}
+
+/// Writes each seed of `placed` as a note of `trip_id` at its order, under the trip's
+/// lock. Returns them as stored.
+pub(super) async fn insert_notes_at(
+    scope: &mut Scope<'_>,
+    trip_id: &str,
+    placed: &[(&TripNoteSeed, String)],
+    user_id: &str,
+) -> Result<Vec<Block>, StoreError> {
+    let mut written = Vec::with_capacity(placed.len());
+    for (seed, order) in placed {
         let mut note = note_block(
             trip_id,
             &seed.title,
@@ -178,7 +174,7 @@ pub(super) async fn insert_notes(
             seed.body.clone(),
         );
         note.fields
-            .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order));
+            .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order.as_str()));
         blocks::insert_block(scope, &mut note, user_id).await?;
         written.push(note);
     }

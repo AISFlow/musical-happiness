@@ -91,8 +91,11 @@ mod templates;
 mod time_entries;
 mod today;
 mod trash;
+mod trip_expenses;
 mod trip_geo;
-mod trip_tabs;
+mod trip_note_items;
+mod trip_notes;
+mod trip_xlsx;
 mod trips;
 mod unit_comments;
 mod unit_progress;
@@ -227,7 +230,10 @@ fn routes() -> Routes {
         .merge(org_webhooks::routes())
         .merge(ai::routes())
         .merge(trips::routes())
-        .merge(trip_tabs::routes())
+        .merge(trip_expenses::routes())
+        .merge(trip_notes::routes())
+        .merge(trip_note_items::routes())
+        .merge(trip_xlsx::routes())
         .merge(trip_geo::routes())
         .merge(organizations::routes())
         .merge(overview::routes())
@@ -249,7 +255,7 @@ fn routes() -> Routes {
         .merge(uploads::routes())
         .merge(wikis::upload_routes())
         .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes());
+        .merge(trip_xlsx::upload_routes());
     // What asks whether the server is there needs no session either.
     let unauthenticated = unauthenticated_routes();
     Routes {

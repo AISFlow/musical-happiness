@@ -227,7 +227,8 @@ fn check_type(block: BlockPlace<'_>, kind: ContainerKind) -> Result<(), AppError
         | (ContainerKind::Diary, BlockType::Entry) => None,
         (ContainerKind::Course, _) => Some(BlockError::NotUnitOnCourse),
         (ContainerKind::Diary, _) => Some(BlockError::NotEntryOnDiary),
-        (ContainerKind::Trip, _) => Some(BlockError::BlockOnTrip),
+        (ContainerKind::Trip, BlockType::Page | BlockType::Comment) => None,
+        (ContainerKind::Trip, _) => Some(BlockError::NotNoteOnTrip),
         (ContainerKind::Board | ContainerKind::Wiki, BlockType::Entry) => {
             Some(BlockError::EntryOffDiary)
         }

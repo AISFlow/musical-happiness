@@ -398,7 +398,7 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns 400 on invalid `day` or when no geocoded stops exist, 403 (`external_geo_disabled`)
+    /// Returns 400 on invalid `day` or when the notes name no place, 403 (`external_geo_disabled`)
     /// or access denial, 404 if trip missing, 429 (`geo_rate_limited`), or
     /// 503 (`geo_not_configured`, `geo_key_unreadable`, `geo_unavailable`).
     pub async fn trip_static_map(
@@ -420,27 +420,22 @@ impl App {
         on.require(ContainerPermission::View, TRIP_GEO_READ_DENIED)?;
         let settings = self.store().get_trip_settings(container_id).await?;
         let key = self.require_active_geo_key(user_id, &settings).await?;
-        let stops = self.store().list_trip_stops(container_id).await?;
-        let mut markers = Vec::new();
-        let mut polylines = Vec::new();
-        for stop in stops {
-            if day_date.is_some_and(|day| stop.day_date != day) {
-                continue;
-            }
-            if let (Some(lat), Some(lng)) = (stop.lat, stop.lng) {
-                markers.push(GeoPoint { lat, lng });
-            }
-            if let Some(poly) = stop.route_polyline
-                && !poly.is_empty()
-            {
-                polylines.push(poly);
-            }
-        }
-        if markers.is_empty() && polylines.is_empty() {
+        let read = self.store().read_trip(container_id).await?;
+        let markers: Vec<GeoPoint> = fvoci_model::extract_trip_note_places(&read.notes)
+            .places
+            .into_iter()
+            .filter(|place| day_date.is_none_or(|day| place.day_date.as_deref() == Some(day)))
+            .map(|place| GeoPoint {
+                lat: place.place.lat,
+                lng: place.place.lng,
+            })
+            .collect();
+        if markers.is_empty() {
             return Err(AppError::bad_request(
-                "no geocoded stops or polylines are available to render a map",
+                "the trip's notes name no place to render a map of",
             ));
         }
+        let polylines = Vec::new();
         let spec = StaticMapSpec {
             width,
             height,

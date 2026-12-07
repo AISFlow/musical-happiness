@@ -262,38 +262,24 @@ const REACHED: &[(&str, Reaches)] = &[
     ("createTripTraveler", Reaches::TRIPS),
     ("patchTripTraveler", Reaches::TRIPS),
     ("deleteTripTraveler", Reaches::TRIPS),
-    ("listTripStops", Reaches::TRIPS),
-    ("createTripStop", Reaches::TRIPS),
-    ("patchTripStop", Reaches::TRIPS),
-    ("deleteTripStop", Reaches::TRIPS),
-    ("shiftTripDay", Reaches::TRIPS),
-    ("demoteTripStop", Reaches::TRIPS),
-    ("listTripWishlist", Reaches::TRIPS),
-    ("createTripWishlistItem", Reaches::TRIPS),
-    ("patchTripWishlistItem", Reaches::TRIPS),
-    ("deleteTripWishlistItem", Reaches::TRIPS),
-    ("promoteTripWishlistItem", Reaches::TRIPS),
-    ("listTripBookings", Reaches::TRIPS),
-    ("createTripBooking", Reaches::TRIPS),
-    ("patchTripBooking", Reaches::TRIPS),
-    ("deleteTripBooking", Reaches::TRIPS),
+    ("createTripNote", Reaches::TRIPS),
+    ("patchTripNote", Reaches::TRIPS),
+    ("deleteTripNote", Reaches::TRIPS),
+    ("getTripNoteComments", Reaches::TRIPS),
+    ("createTripNoteComment", Reaches::TRIPS),
+    ("patchTripNoteComment", Reaches::TRIPS),
+    ("deleteTripNoteComment", Reaches::TRIPS),
+    ("restoreTripNoteComment", Reaches::TRIPS),
+    ("getTripNoteCommentVersions", Reaches::TRIPS),
+    ("getTripNoteBodyVersions", Reaches::TRIPS),
+    ("keepTripNoteBodyVersion", Reaches::TRIPS),
+    ("getTripNoteBodyVersion", Reaches::TRIPS),
+    ("restoreTripNoteBodyVersion", Reaches::TRIPS),
     ("listTripExpenses", Reaches::TRIPS),
     ("createTripExpense", Reaches::TRIPS),
     ("patchTripExpense", Reaches::TRIPS),
     ("deleteTripExpense", Reaches::TRIPS),
     ("getTripSettlement", Reaches::TRIPS),
-    ("listTripTasks", Reaches::TRIPS),
-    ("createTripTask", Reaches::TRIPS),
-    ("patchTripTask", Reaches::TRIPS),
-    ("deleteTripTask", Reaches::TRIPS),
-    ("listTripPackingItems", Reaches::TRIPS),
-    ("createTripPackingItem", Reaches::TRIPS),
-    ("patchTripPackingItem", Reaches::TRIPS),
-    ("deleteTripPackingItem", Reaches::TRIPS),
-    ("listTripContacts", Reaches::TRIPS),
-    ("createTripContact", Reaches::TRIPS),
-    ("patchTripContact", Reaches::TRIPS),
-    ("deleteTripContact", Reaches::TRIPS),
     ("parseTripLocation", Reaches::TRIPS),
     ("searchTripPlaces", Reaches::TRIPS),
     ("computeTripRoute", Reaches::TRIPS),
@@ -301,6 +287,8 @@ const REACHED: &[(&str, Reaches)] = &[
     ("exportTripGpx", Reaches::TRIPS),
     ("exportTripGeoJson", Reaches::TRIPS),
     ("exportTripIcs", Reaches::TRIPS),
+    ("exportTripXlsx", Reaches::TRIPS),
+    ("replaceTripFromXlsx", Reaches::TRIPS),
     // What names a card, page or unit from a body.
     ("getReferencesTo", Reaches::WITH_BLOCKS),
     // What the holder of a read token reads.
@@ -318,7 +306,7 @@ const REACHED: &[(&str, Reaches)] = &[
 ];
 
 /// The parameters of a path that name a container or something that is of one.
-const NAMING: [&str; 25] = [
+const NAMING: [&str; 20] = [
     "{diaryId}",
     "{entryId}",
     "{courseId}",
@@ -329,12 +317,7 @@ const NAMING: [&str; 25] = [
     "{noteId}",
     "{tripId}",
     "{travelerId}",
-    "{stopId}",
-    "{itemId}",
-    "{bookingId}",
     "{expenseId}",
-    "{taskId}",
-    "{contactId}",
     "{containerId}",
     "{boardId}",
     "{wikiId}",
@@ -346,29 +329,23 @@ const NAMING: [&str; 25] = [
     "{fileId}",
 ];
 
+/// What a trip holds: a traveler, an expense, and a day's note with a body and a
+/// comment of its own.
 #[derive(Debug, Clone)]
 struct TripIds {
     traveler: String,
-    stop: String,
-    wishlist: String,
-    booking: String,
     expense: String,
-    task: String,
-    packing: String,
-    contact: String,
+    note: String,
+    comment: String,
 }
 
 impl TripIds {
     fn unknown() -> Self {
         Self {
             traveler: UNKNOWN_ID.to_owned(),
-            stop: UNKNOWN_ID.to_owned(),
-            wishlist: UNKNOWN_ID.to_owned(),
-            booking: UNKNOWN_ID.to_owned(),
             expense: UNKNOWN_ID.to_owned(),
-            task: UNKNOWN_ID.to_owned(),
-            packing: UNKNOWN_ID.to_owned(),
-            contact: UNKNOWN_ID.to_owned(),
+            note: UNKNOWN_ID.to_owned(),
+            comment: UNKNOWN_ID.to_owned(),
         }
     }
 }
@@ -638,30 +615,12 @@ impl World {
     async fn trip_fixtures(&self, trip: &str) -> TripIds {
         let client = &self.ts.client;
         let base = format!("{ROOT_WS}/trips/{trip}");
-        let post = async |suffix: &str, body: Value| -> String {
+        let post = async |suffix: &str, body: Value| -> Value {
             let res = client.post(&format!("{base}/{suffix}"), &body).await;
             res.check_done();
-            text(&res.value(), "id")
+            res.value()
         };
         let traveler = post("travelers", json!({"name": "Alex"})).await;
-        let stop = post(
-            "stops",
-            json!({
-                "dayDate": "2026-07-10",
-                "title": "Trailhead",
-                "arriveTime": "09:00",
-                "departTime": "10:00",
-                "lat": 36.1069,
-                "lng": -112.1129
-            }),
-        )
-        .await;
-        let wishlist = post("wishlist", json!({"title": "Cafe"})).await;
-        let booking = post(
-            "bookings",
-            json!({"bookingKind": "lodging", "provider": "Lodge"}),
-        )
-        .await;
         let expense = post(
             "expenses",
             json!({
@@ -672,22 +631,26 @@ impl World {
             }),
         )
         .await;
-        let task = post("tasks", json!({"title": "Passport"})).await;
-        let packing = post("packing", json!({"title": "Jacket"})).await;
-        let contact = post(
-            "contacts",
-            json!({"name": "Ranger", "phone": "+1-555-0100"}),
+        let note = post("notes", json!({"title": "Canyon", "dayDate": "2026-07-10"})).await;
+        let note_id = text(&note, "id");
+        // A body written to the note is a version of it, as a page's is.
+        client
+            .patch(
+                &format!("{base}/notes/{note_id}"),
+                &json!({"readAt": note["updatedAt"], "body": said()}),
+            )
+            .await
+            .check_ok();
+        let comment = post(
+            &format!("notes/{note_id}/comments"),
+            json!({"body": said()}),
         )
         .await;
         TripIds {
-            traveler,
-            stop,
-            wishlist,
-            booking,
-            expense,
-            task,
-            packing,
-            contact,
+            traveler: text(&traveler, "id"),
+            expense: text(&expense, "id"),
+            note: note_id,
+            comment: text(&comment, "id"),
         }
     }
 
@@ -881,6 +844,13 @@ impl World {
                 );
                 self.ts.client.delete(&unit).await
             }
+            "restoreTripNoteComment" => {
+                let comment = format!(
+                    "{ROOT_WS}/trips/{}/notes/{}/comments/{}",
+                    things.container, things.trip.note, things.trip.comment
+                );
+                self.ts.client.delete(&comment).await
+            }
             "restoreUnitComment" => {
                 let comment = format!(
                     "{ROOT_WS}/courses/{}/units/{}/comments/{}",
@@ -914,23 +884,17 @@ impl World {
             .replace("{meetingId}", &things.meeting)
             .replace("{examId}", &things.exam)
             .replace("{reviewId}", &things.review)
-            .replace("{noteId}", &things.note)
-            .replace("{tripId}", &things.container)
-            .replace("{travelerId}", &things.trip.traveler)
-            .replace("{stopId}", &things.trip.stop)
-            .replace("{dayDate}", "2026-07-10")
             .replace(
-                "{itemId}",
-                if template.contains("/packing/") {
-                    &things.trip.packing
+                "{noteId}",
+                if template.contains("/trips/") {
+                    &things.trip.note
                 } else {
-                    &things.trip.wishlist
+                    &things.note
                 },
             )
-            .replace("{bookingId}", &things.trip.booking)
+            .replace("{tripId}", &things.container)
+            .replace("{travelerId}", &things.trip.traveler)
             .replace("{expenseId}", &things.trip.expense)
-            .replace("{taskId}", &things.trip.task)
-            .replace("{contactId}", &things.trip.contact)
             .replace("{monthDay}", "11-21")
             .replace("{boardId}", &things.container)
             .replace("{wikiId}", &things.container)
@@ -941,7 +905,14 @@ impl World {
             .replace("{attachmentId}", &things.attachment)
             .replace("{blockId}", block)
             .replace("{pageId}", block)
-            .replace("{commentId}", &things.comment)
+            .replace(
+                "{commentId}",
+                if template.contains("/trips/") {
+                    &things.trip.comment
+                } else {
+                    &things.comment
+                },
+            )
             .replace("{fileId}", &things.file)
             .replace("{uploadId}", &things.upload)
             .replace(
@@ -1000,6 +971,10 @@ impl World {
             "importPage" => req.multipart(part(
                 fvoci_server::file_text::fixtures::build_simple_docx(&["kind test"]),
                 "kind.docx",
+            )),
+            "replaceTripFromXlsx" => req.multipart(part(
+                fvoci_server::app::trip_template_xlsx().expect("the template"),
+                "trip.xlsx",
             )),
             "importSpreadsheetCards" => {
                 req.multipart(part(b"Title\nkind test\n".to_vec(), "kind.csv"))
@@ -1072,10 +1047,16 @@ impl World {
             "createCardAttachment" => json!({"fileId": things.file, "title": "kept.txt"}),
             "appendCardMarkdown" => json!({"markdown": "said"}),
             "copyContainerToWorkspace" => json!({"targetWorkspaceId": things.workspace}),
-            "createCardComment" | "createPageComment" | "createUnitComment" => {
+            "createCardComment"
+            | "createPageComment"
+            | "createUnitComment"
+            | "createTripNoteComment" => {
                 json!({"body": said()})
             }
-            "patchCardComment" | "patchPageComment" | "patchUnitComment" => {
+            "patchCardComment"
+            | "patchPageComment"
+            | "patchUnitComment"
+            | "patchTripNoteComment" => {
                 json!({"body": said(), "readAt": 1})
             }
             "putTripSettings" => {
@@ -1083,15 +1064,8 @@ impl World {
             }
             "createTripTraveler" => json!({"name": "Sam"}),
             "patchTripTraveler" => json!({"name": "Alex Updated"}),
-            "createTripStop" => json!({"dayDate": "2026-07-10", "title": "Viewpoint"}),
-            "patchTripStop" => json!({"title": "Trailhead Updated"}),
-            "shiftTripDay" => json!({"fromStopId": things.trip.stop, "deltaMinutes": 15}),
-            "demoteTripStop" => json!({"category": "attraction"}),
-            "createTripWishlistItem" => json!({"title": "Backup Museum"}),
-            "patchTripWishlistItem" => json!({"title": "Cafe Updated"}),
-            "promoteTripWishlistItem" => json!({"dayDate": "2026-07-11"}),
-            "createTripBooking" => json!({"bookingKind": "lodging", "provider": "Cabin"}),
-            "patchTripBooking" => json!({"provider": "Lodge Updated"}),
+            "createTripNote" => json!({"title": "Rest day", "dayDate": "2026-07-11"}),
+            "patchTripNote" => json!({"title": "Canyon Updated"}),
             "createTripExpense" => json!({
                 "expenseDate": "2026-07-10",
                 "title": "Coffee",
@@ -1099,12 +1073,6 @@ impl World {
                 "currency": "USD"
             }),
             "patchTripExpense" => json!({"title": "Lunch Updated"}),
-            "createTripTask" => json!({"title": "Visa"}),
-            "patchTripTask" => json!({"done": true}),
-            "createTripPackingItem" => json!({"title": "Sunscreen"}),
-            "patchTripPackingItem" => json!({"packed": true}),
-            "createTripContact" => json!({"name": "Clinic", "phone": "+1-555-0199"}),
-            "patchTripContact" => json!({"name": "Ranger Updated"}),
             "parseTripLocation" => json!({"text": "36.1069, -112.1129"}),
             "searchTripPlaces" => json!({"query": "Grand Canyon"}),
             "computeTripRoute" => json!({

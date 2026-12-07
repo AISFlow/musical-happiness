@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 
 use fvoci_model::{
     Block, BlockPatch, BodyChange, Container, ContainerKind, ContainerMember, ContainerRole,
-    ContainerVisibility, TripExpense, TripExpenseSplit, TripImportCounts, TripNoteSeed,
-    TripSettings, TripTraveler, new_id, note_field_map, note_fields,
+    ContainerVisibility, PAGE_ORDER_FIELD, TripExpense, TripExpenseSplit, TripImportCounts,
+    TripNoteSeed, TripSettings, TripTraveler, new_id, note_field_map, note_fields, spread_orders,
 };
+use serde_json::Value;
 
 use super::TripRawData;
 use super::expenses::insert_expense_with_splits;
 use super::guards::{Attach, put_record_files};
-use super::notes::{insert_notes, is_note};
+use super::notes::{insert_notes, insert_notes_at, is_note};
 use crate::Store;
 use crate::blocks::{self, patch_block};
 use crate::body_versions::BodyWrite;
@@ -261,7 +262,7 @@ impl Store {
             let admin = ContainerMember::new(&container_id, creator_id, ContainerRole::Admin);
             containers::save_member(scope, &admin).await?;
             clone_raw_data(scope, &container_id, &raw_of(bundle)).await?;
-            let notes = insert_notes(scope, &container_id, &bundle.notes, None, creator_id).await?;
+            let notes = insert_notes(scope, &container_id, &bundle.notes, creator_id).await?;
             Ok((container, notes))
         })
         .await
@@ -348,16 +349,20 @@ async fn write_notes_over(
         .collect();
     existing.sort_by(|a, b| order_of(a).cmp(&order_of(b)).then_with(|| a.id.cmp(&b.id)));
     let pairs = pair_notes(&existing, seeds);
+    // Every note takes the workbook's place: a note added between two goes there.
+    let orders = spread_orders(seeds.len());
     let mut written = Vec::new();
     let mut added = Vec::new();
-    for (seed, found) in seeds.iter().zip(&pairs) {
+    for ((seed, found), order) in seeds.iter().zip(&pairs).zip(orders) {
         let Some(index) = found else {
-            added.push(seed.clone());
+            added.push((seed, order));
             continue;
         };
+        let mut updated_fields = note_field_map(seed.section_kind, seed.day_date.as_deref());
+        updated_fields.insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order));
         let patch = BlockPatch {
             title: Some(seed.title.clone()),
-            updated_fields: note_field_map(seed.section_kind, seed.day_date.as_deref()),
+            updated_fields,
             deleted_fields: if seed.day_date.is_none() {
                 vec![fvoci_model::TRIP_DAY_DATE_FIELD.to_owned()]
             } else {
@@ -376,8 +381,7 @@ async fn write_notes_over(
             trashed.extend(trash::delete_block(scope, &note.id, user_id).await?);
         }
     }
-    let last = written.iter().chain(&existing).map(order_of).max();
-    written.extend(insert_notes(scope, trip_id, &added, last, user_id).await?);
+    written.extend(insert_notes_at(scope, trip_id, &added, user_id).await?);
     Ok((written, trashed))
 }
 
