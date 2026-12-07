@@ -28,6 +28,7 @@
     const date = day ? displayDayWithYear(day, workspace.locale) : item.title;
     return item.mood ? `${date} · ${MOOD_FACES[item.mood].name()}` : date;
   }
+  const days = $derived(workspace.trashRetentionDays);
 </script>
 
 <LazyDialog chunk={trashDialogChunk} bind:open>
@@ -37,7 +38,9 @@
       {trash}
       {workspace}
       title={m.diary_trash()}
-      description={m.diary_trash_retention({ days: workspace.trashRetentionDays })}
+      description={days === null
+        ? m.diary_trash_retention_indefinite()
+        : m.diary_trash_retention({ days })}
       untitled={m.diary_untitled()}
       nameItem={nameOf}
       testId="entry-trash"

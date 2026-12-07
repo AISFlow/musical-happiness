@@ -4,16 +4,22 @@
  * (`Organizations.usage`, `getOrgUsage`), and what an operator reads and sets of it
  * (`OperatorAdminApi.orgEntitlements`, `grantOrgEntitlements`). What a plan lets an
  * organization use is the server's to resolve: the app names a tier and shows the
- * numbers, and decides nothing by which tier it is.
+ * numbers served by the API, and hard-codes no plan limits.
  */
 
-/** A plan an organization is on. */
-export type Tier = 'free' | 'edu' | 'team' | 'enterprise';
+/** A capability tier an organization is on. */
+export type Tier = 'free' | 'edu' | 'edu_pro' | 'team' | 'team_pro' | 'enterprise';
 
 /** Every tier, in the order an operator picks from. */
-export const TIERS: readonly Tier[] = ['free', 'edu', 'team', 'enterprise'];
+export const TIERS: readonly Tier[] = ['free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise'];
 
-/** What a plan grants: a number of something, or a thing it lets an organization do. */
+/** Orthogonal billing axis for an organization's resource pools and seat cap. */
+export type BillingMode = 'flat' | 'per_seat';
+
+/** Every billing mode. */
+export const BILLING_MODES: readonly BillingMode[] = ['flat', 'per_seat'];
+
+/** What a plan grants: a number of something, retention days, or a boolean capability. */
 export type Capability =
   | 'max_members'
   | 'max_storage_bytes'
@@ -24,11 +30,23 @@ export type Capability =
   | 'max_api_tokens_per_member'
   | 'max_org_webhooks'
   | 'can_hide_form_badge'
-  | 'can_export_audit_log';
+  | 'can_export_audit_log'
+  | 'trash_retention_days'
+  | 'can_use_byok_embeddings'
+  | 'can_use_hosted_embeddings'
+  | 'can_enforce_private_embeddings'
+  | 'can_use_hwp_rag'
+  | 'can_edit_hwp_studio'
+  | 'can_ingest_doi_arxiv'
+  | 'can_use_fsrs'
+  | 'can_seal_revisions'
+  | 'can_use_board_automations'
+  | 'can_use_org_webhooks'
+  | 'can_manage_enterprise_policies';
 
 /**
  * What an organization may use, resolved within the server's limits: a number, or
- * `null` for no limit but the server's.
+ * `null` for no limit / indefinite retention.
  */
 export interface EntitlementsView {
   maxMembers: number | null;
@@ -41,11 +59,23 @@ export interface EntitlementsView {
   maxOrgWebhooks: number | null;
   canHideFormBadge: boolean;
   canExportAuditLog: boolean;
+  trashRetentionDays: number | null;
+  canUseByokEmbeddings: boolean;
+  canUseHostedEmbeddings: boolean;
+  canEnforcePrivateEmbeddings: boolean;
+  canUseHwpRag: boolean;
+  canEditHwpStudio: boolean;
+  canIngestDoiArxiv: boolean;
+  canUseFsrs: boolean;
+  canSealRevisions: boolean;
+  canUseBoardAutomations: boolean;
+  canUseOrgWebhooks: boolean;
+  canManageEnterprisePolicies: boolean;
 }
 
 /**
  * What an operator sets in place of a tier's values, each on its own: `null` keeps
- * the tier's. An override is a number, never no limit.
+ * the tier's.
  */
 export interface EntitlementOverrides {
   maxMembers: number | null;
@@ -58,6 +88,18 @@ export interface EntitlementOverrides {
   maxOrgWebhooks: number | null;
   canHideFormBadge: boolean | null;
   canExportAuditLog: boolean | null;
+  trashRetentionDays: number | null;
+  canUseByokEmbeddings: boolean | null;
+  canUseHostedEmbeddings: boolean | null;
+  canEnforcePrivateEmbeddings: boolean | null;
+  canUseHwpRag: boolean | null;
+  canEditHwpStudio: boolean | null;
+  canIngestDoiArxiv: boolean | null;
+  canUseFsrs: boolean | null;
+  canSealRevisions: boolean | null;
+  canUseBoardAutomations: boolean | null;
+  canUseOrgWebhooks: boolean | null;
+  canManageEnterprisePolicies: boolean | null;
 }
 
 /** The overrides of none: every value the tier's. */
@@ -72,6 +114,18 @@ export const NO_OVERRIDES: EntitlementOverrides = {
   maxOrgWebhooks: null,
   canHideFormBadge: null,
   canExportAuditLog: null,
+  trashRetentionDays: null,
+  canUseByokEmbeddings: null,
+  canUseHostedEmbeddings: null,
+  canEnforcePrivateEmbeddings: null,
+  canUseHwpRag: null,
+  canEditHwpStudio: null,
+  canIngestDoiArxiv: null,
+  canUseFsrs: null,
+  canSealRevisions: null,
+  canUseBoardAutomations: null,
+  canUseOrgWebhooks: null,
+  canManageEnterprisePolicies: null,
 };
 
 /** What an organization used: now, and in the month its counts are of. */
@@ -86,6 +140,10 @@ export interface UsageMeters {
 export interface TierEntitlements {
   tier: Tier;
   entitlements: EntitlementsView;
+  perSeatBreakEvenSeats: number | null;
+  perSeatStorageBytes: number | null;
+  perSeatMailPerMonth: number | null;
+  perSeatFormsPerMonth: number | null;
 }
 
 /** An organization's plan and what it used, as its administrators read them. */
@@ -93,13 +151,15 @@ export interface OrgUsage {
   /** Whether the server bounds the organizations by their plans; off, nothing is refused. */
   enforced: boolean;
   tier: Tier;
+  billingMode: BillingMode;
+  licensedSeats: number | null;
   entitlements: EntitlementsView;
   usage: UsageMeters;
   /** The month (UTC) the monthly counts are of: `YYYY-MM`. */
   period: string;
   /** When the monthly counts start anew: the first instant of the next month (UTC). */
   resetsAt: number;
-  /** Every tier's values within the server's ceilings, in display order. */
+  /** Every tier's values and per-seat scaling within the server's ceilings, in display order. */
   tiers: TierEntitlements[];
   /** Whether this organization may start EDU self-service verification. */
   canRequestEdu: boolean;
@@ -121,7 +181,9 @@ export type ProductStatMetric =
 export type ProductStatBucket =
   | 'free'
   | 'edu'
+  | 'edu_pro'
   | 'team'
+  | 'team_pro'
   | 'enterprise'
   | '0_25'
   | '25_50'
@@ -151,7 +213,9 @@ export interface OperatorOrgEntitlements {
   orgId: string;
   name: string;
   tier: Tier;
-  /** On TEAM as an early adopter of the alpha. */
+  billingMode: BillingMode;
+  licensedSeats: number | null;
+  /** On a paid self-serve tier as an early adopter of the alpha. */
   alphaEarlyAdopter: boolean;
   overrides: EntitlementOverrides;
   /** Who set it last, if an operator did. */
@@ -161,15 +225,19 @@ export interface OperatorOrgEntitlements {
   reason: string;
   /** What it lets the organization use were the plans enforced. */
   entitlements: EntitlementsView;
+  /** Full tier catalog from the server so `/admin` hard-codes no tier limits or thresholds. */
+  tiers: TierEntitlements[];
 }
 
 /**
- * What an operator sets of an organization's plan: the tier (none keeps it), the
- * alpha's toggle (TEAM, with no other tier), every override (one left out is taken
- * away), and why, which the server records.
+ * What an operator sets of an organization's plan: the tier (none keeps it), orthogonal
+ * billing mode and licensed seats, alpha early adopter toggle, every override (one left
+ * out is taken away), and why, which the server records.
  */
 export interface EntitlementGrantRequest {
   tier?: Tier | null;
+  billingMode?: BillingMode | null;
+  licensedSeats?: number | null;
   /** Left out: false. */
   alphaEarlyAdopter?: boolean;
   /** Left out, each or all: none, which keeps the tier's value. */

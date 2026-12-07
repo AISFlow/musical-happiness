@@ -245,7 +245,7 @@ export class WorkspaceSession {
       const { me, workspaces, settings, retentionDays } = bootstrap;
       store.me = me;
       store.workspaces = workspaces;
-      store.trashRetentionDays = retentionDays;
+      store.defaultTrashRetentionDays = retentionDays;
       this.#takeSettings(settings);
       if (leaves?.(settings)) return;
       this.#stopWatching?.();

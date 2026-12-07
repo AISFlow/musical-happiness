@@ -21,11 +21,9 @@ impl App {
     /// Queues individual messages carrying this workspace's existing invitation.
     ///
     /// # Errors
-    /// Returns 404 without mail or a usable link in this workspace, 403 when the
-    /// sender cannot invite, 400 if any recipient is not a single email address or
-    /// there are more than `invitation_mail_recipients`, and 429 when the workspace's or
-    /// the organization's hourly limit would be passed. Any refusal queues none of the
-    /// messages.
+    /// Returns 404 without mail or a usable link, 403 when the sender cannot invite or the
+    /// organization's plan is full (`max_members`), 400 on bad recipients, and 429 on
+    /// hourly quota. Any refusal queues none of the messages.
     pub async fn email_invitation(
         &self,
         workspace_id: &str,
@@ -42,8 +40,6 @@ impl App {
         let limit = self.config().smtp.invitation_mail_recipients;
         // Distinct recipients are no more than those named, which fit in the limit.
         let count = u32::try_from(recipients.len()).unwrap_or(limit);
-        // The handle is the organization's the workspace is in: what it holds of the
-        // mail is counted under it, at its own limit.
         let Some(org) = self.store().tenant().org_id() else {
             return Err(AppError::internal(
                 "invitation mail outside an organization",
@@ -58,17 +54,16 @@ impl App {
                 self.limits().invitation_mail_per_hour,
                 count,
             )
-            .map_err(|refused| match refused {
-                InvitationRefusal::WorkspaceHourlyLimit(wait) => AppError::quota_reached(
-                    "the workspace sent its hourly invitation mail; try again later",
+            .map_err(|refused| {
+                let (who, wait) = match refused {
+                    InvitationRefusal::WorkspaceHourlyLimit(wait) => ("workspace", wait),
+                    InvitationRefusal::OrgHourlyLimit(wait) => ("organization", wait),
+                };
+                AppError::quota_reached(
+                    format!("the {who} sent its hourly invitation mail; try again later"),
                     Reason::InvitationMailLimit,
                     wait,
-                ),
-                InvitationRefusal::OrgHourlyLimit(wait) => AppError::quota_reached(
-                    "the organization sent its hourly invitation mail; try again later",
-                    Reason::InvitationMailLimit,
-                    wait,
-                ),
+                )
             })?;
         request.recipients = recipients;
         let admitted = self
@@ -103,16 +98,15 @@ impl App {
                 now,
             })
             .collect();
-        let held_list = match self.store().queue_mail(&mails).await {
-            Ok(held_list) => held_list,
-            Err(error) => {
-                refund_quotas();
-                return Err(error.into());
-            }
+        let queued = if invitation.role == WorkspaceRole::Member {
+            self.store().queue_member_invitation_mail(&mails).await
+        } else {
+            self.store().queue_mail(&mails).await
         };
+        let held_list = queued.inspect_err(|_| refund_quotas())?;
         for held in held_list {
-            let outcome = MailOutcome::OverQuota.as_str();
-            self.metrics().mail_outcome(held.as_str(), outcome);
+            self.metrics()
+                .mail_outcome(held.as_str(), MailOutcome::OverQuota.as_str());
         }
         // Only spawn pace-parity pass turns for throttled recipients once queuing commits.
         for allowed in &admitted {
@@ -196,9 +190,7 @@ impl App {
         sender: &str,
         digest: &str,
     ) -> Result<Invitation, AppError> {
-        // A member link is mailed as it is, so it must let somebody in still; a guest
-        // link is only what each recipient's own link is made like, and goes out after
-        // it was used too (while it is neither revoked nor ended).
+        // A member link is mailed as it is; a guest link spawns per-recipient child links.
         let invitation = self
             .store()
             .unended_invitation(digest, now_millis())

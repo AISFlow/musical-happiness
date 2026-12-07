@@ -98,6 +98,9 @@ export class OrgAdmin {
   canExportAuditLog = $state(false);
 
   readonly #shell: Shell | undefined;
+  #loadSeq = 0;
+  #recordsSeq = 0;
+  #usageSeq = 0;
 
   /**
    * `shell` is told of a read refused because the session is over: one that
@@ -118,6 +121,8 @@ export class OrgAdmin {
   );
 
   async load(): Promise<void> {
+    const loadSeq = ++this.#loadSeq;
+    const recordsSeq = ++this.#recordsSeq;
     try {
       const [organization, workspaces, members, records] = await Promise.all([
         this.#api.organization(this.orgId),
@@ -125,13 +130,18 @@ export class OrgAdmin {
         this.#api.members(this.orgId),
         this.#api.records(this.orgId),
       ]);
-      this.organization = organization;
-      noteCopyOut(organization.id, organization.allowCopyOut);
-      this.workspaces = workspaces;
-      this.members = members;
-      this.records = records;
-      this.status = 'ready';
+      if (loadSeq === this.#loadSeq) {
+        this.organization = organization;
+        noteCopyOut(organization.id, organization.allowCopyOut);
+        this.workspaces = workspaces;
+        this.members = members;
+        this.status = 'ready';
+      }
+      if (recordsSeq === this.#recordsSeq) {
+        this.records = records;
+      }
     } catch (error) {
+      if (loadSeq !== this.#loadSeq) return;
       if (ssoOrgOf(error) !== undefined) {
         this.status = 'sso';
         this.#shell?.evictOrg?.(this.orgId);
@@ -329,19 +339,24 @@ export class OrgAdmin {
    * appears, catching reload errors separately so a completed download is never lost.
    */
   async reloadRecords(): Promise<boolean> {
+    const seq = ++this.#recordsSeq;
     try {
-      this.records = await this.#api.records(this.orgId);
+      const records = await this.#api.records(this.orgId);
+      if (seq === this.#recordsSeq) this.records = records;
       return true;
     } catch (error) {
-      if (isSignedOut(error)) this.#shell?.report('load', error);
+      if (seq === this.#recordsSeq && isSignedOut(error)) this.#shell?.report('load', error);
       return false;
     }
   }
 
   /** Its plan, and what it used of it. */
   async usage(): Promise<OrgUsage> {
+    const seq = ++this.#usageSeq;
     const data = await this.#api.usage(this.orgId);
-    this.canExportAuditLog = data.entitlements.canExportAuditLog;
+    if (seq === this.#usageSeq) {
+      this.canExportAuditLog = data.entitlements.canExportAuditLog;
+    }
     return data;
   }
 

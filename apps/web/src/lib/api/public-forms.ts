@@ -24,6 +24,7 @@ function fieldsOf(fields: readonly Schemas['PublicFormField'][]): PublicFormFiel
 }
 
 const DEFAULT_BADGE_URL = 'https://fvoci.com';
+const BADGE_CONFIG_TIMEOUT_MS = 3_000;
 
 /** Validates a badge destination URL: plain HTTPS with no userinfo, query, or fragment. */
 function safeBadgeUrl(raw: string | undefined): string {
@@ -54,13 +55,26 @@ export class ServerPublicForms implements PublicForms {
   }
 
   #readBadgeUrl(): Promise<string> {
-    this.#badgeUrl ??= this.#http
-      .request<Schemas['ClientConfig']>('/api/v1/client-config')
-      .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
-      .catch(() => {
-        this.#badgeUrl = undefined;
-        return DEFAULT_BADGE_URL;
-      });
+    if (!this.#badgeUrl) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort();
+      }, BADGE_CONFIG_TIMEOUT_MS);
+      this.#badgeUrl = this.#http
+        .request<Schemas['ClientConfig']>(
+          '/api/v1/client-config',
+          {},
+          { signal: controller.signal },
+        )
+        .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
+        .catch(() => {
+          this.#badgeUrl = undefined;
+          return DEFAULT_BADGE_URL;
+        })
+        .finally(() => {
+          clearTimeout(timer);
+        });
+    }
     return this.#badgeUrl;
   }
 

@@ -110,4 +110,30 @@ describe('PlansTab', () => {
       expect(screen.getByTestId('operator-plan-last-set')).toHaveTextContent(readerId);
     });
   });
+
+  it('supports per-seat billing and enforces Auto-Snap Pricing Invariant in PlanForm', async () => {
+    const { orgId } = await openTab();
+    await readPlan(orgId);
+
+    // Switch to TEAM + per_seat(3) and save.
+    await fireEvent.change(screen.getByTestId('operator-plan-tier'), { target: { value: 'team' } });
+    await fireEvent.change(screen.getByTestId('operator-plan-billing-mode'), {
+      target: { value: 'per_seat' },
+    });
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '3' },
+    });
+    await save('3-seat pilot');
+    await waitFor(() => {
+      expect(screen.getByTestId('operator-plan-saved')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('operator-plan-billing-shown')).toHaveTextContent('3 seats');
+
+    // Entering break-even seats (5 on TEAM) snaps back to flat immediately.
+    await fireEvent.input(screen.getByTestId('operator-plan-licensed-seats'), {
+      target: { value: '5' },
+    });
+    expect(screen.getByTestId('operator-plan-billing-mode')).toHaveValue('flat');
+    expect(screen.getByTestId('operator-plan-auto-snap')).toHaveTextContent('5');
+  });
 });

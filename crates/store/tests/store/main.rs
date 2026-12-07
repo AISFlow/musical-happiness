@@ -62,6 +62,7 @@ mod email_change;
 mod email_revert;
 mod entitlement_gates;
 mod entitlement_ledger;
+mod entitlements_6tier;
 mod favorites;
 mod files;
 mod foreign_key_indexes;

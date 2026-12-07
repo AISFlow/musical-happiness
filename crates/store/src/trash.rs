@@ -34,7 +34,6 @@ pub(crate) use memberships::{
     TrashedRoles, change_member_of_deleted_containers, hold_deleted_containers,
 };
 pub use purge::Purged;
-use purge::remove_blocks;
 pub(crate) use purge::{Trashed, remove_containers, remove_what_they_left};
 pub(crate) use reactions::{KeptReactions, forget_reactions_of_organization};
 pub(crate) use watchers::{
@@ -49,7 +48,7 @@ use crate::Store;
 use crate::blocks::{self, Paging, parents_first};
 use crate::card_hierarchy;
 use crate::containers;
-use crate::db::{Id, Row, Scope, SqlFragment, Time};
+use crate::db::{Id, Row, Scope, SqlFragment};
 use crate::error::StoreError;
 use crate::org_admin;
 
@@ -435,15 +434,8 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if a statement fails; nothing is removed then.
     pub async fn purge_trash(&self, deleted_before: i64) -> Result<Purged, StoreError> {
-        self.transaction(async |scope| {
-            let mut purged = remove_containers(scope, Trashed::Before(deleted_before)).await?;
-            let mut sql = scope.sql("DELETE FROM deleted_blocks WHERE deleted_at < ");
-            sql.bind(Time(deleted_before)).push(" RETURNING id");
-            purged.records += remove_blocks(scope, sql).await?;
-            purged.records += remove_what_they_left(scope).await?;
-            Ok(purged)
-        })
-        .await
+        self.purge_trash_with(crate::entitlements::TrashCutoff::Before(deleted_before))
+            .await
     }
 }
 

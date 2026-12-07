@@ -1,9 +1,9 @@
 <!--
   The organization's plan and what it used, on the organization screen: the tier,
-  visual meters for metered capabilities beside the limits, what every tier gives
-  (strictly from the API tier rows), EDU self-service verification for eligible
-  FREE organizations, and when the monthly counts start anew in the viewer's own
-  time zone. Where the server bounds no organization by its plan, a line says so.
+  orthogonal billing mode, visual meters for metered capabilities beside the limits,
+  retention and included capabilities, an interactive API-driven seat/flat calculator
+  with Auto-Snap, the 6-tier comparison table (strictly from the API tier rows), EDU
+  self-service verification for eligible FREE organizations, and monthly reset time.
 -->
 <script lang="ts">
   import { onMount } from 'svelte';
@@ -12,12 +12,20 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { humanFileSize } from '$lib/logic/file-size.ts';
   import { isBackendError } from '$lib/state/backend.ts';
-  import type { EntitlementsView, OrgUsage } from '$lib/state/plan-types.ts';
-  import { CAPABILITY_NAMES, limitText, tierName } from '$lib/state/plan-words.ts';
+  import type { EntitlementsView, OrgUsage, TierEntitlements } from '$lib/state/plan-types.ts';
+  import {
+    billingSummary,
+    CAPABILITY_NAMES,
+    limitText,
+    retentionText,
+    tierName,
+  } from '$lib/state/plan-words.ts';
   import { Badge } from '$lib/ui/badge/index.js';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
+
+  import OrgPlanCalculator from './OrgPlanCalculator.svelte';
 
   interface Props {
     read: () => Promise<OrgUsage>;
@@ -34,9 +42,10 @@
   let eduSent = $state(false);
   let eduProblem = $state('');
 
-  const counts = $derived(new Intl.NumberFormat(getLocale()));
+  const locale = $derived(getLocale());
+  const counts = $derived(new Intl.NumberFormat(locale));
   const times = $derived(
-    new Intl.DateTimeFormat(getLocale(), {
+    new Intl.DateTimeFormat(locale, {
       year: 'numeric',
       month: 'short',
       day: 'numeric',
@@ -74,6 +83,14 @@
   const count = (value: number): string => counts.format(value);
   const boolText = (allowed: boolean): string =>
     allowed ? m.org_usage_allowed() : m.org_usage_not_allowed();
+
+  function perSeatText(row: TierEntitlements): string {
+    if (row.perSeatBreakEvenSeats === null) return m.plan_billing_flat_only();
+    return m.plan_billing_break_even({
+      max: count(row.perSeatBreakEvenSeats - 1),
+      breakEven: count(row.perSeatBreakEvenSeats),
+    });
+  }
 
   const meters = $derived.by(() => {
     if (!usage) return [];
@@ -120,11 +137,23 @@
     const names = CAPABILITY_NAMES;
     return [
       [names.maxFileBytes(), limitText(most.maxFileBytes, humanFileSize)],
+      [names.trashRetentionDays(), retentionText(most.trashRetentionDays, counts)],
       [names.maxApiTokensPerMember(), limitText(most.maxApiTokensPerMember, count)],
       [names.maxOrgWebhooks(), limitText(most.maxOrgWebhooks, count)],
+      [names.canUseBoardAutomations(), boolText(most.canUseBoardAutomations)],
+      [names.canUseOrgWebhooks(), boolText(most.canUseOrgWebhooks)],
       [names.canRequireSso(), boolText(most.canRequireSso)],
+      [names.canManageEnterprisePolicies(), boolText(most.canManageEnterprisePolicies)],
       [names.canHideFormBadge(), boolText(most.canHideFormBadge)],
       [names.canExportAuditLog(), boolText(most.canExportAuditLog)],
+      [names.canSealRevisions(), boolText(most.canSealRevisions)],
+      [names.canUseByokEmbeddings(), boolText(most.canUseByokEmbeddings)],
+      [names.canUseHostedEmbeddings(), boolText(most.canUseHostedEmbeddings)],
+      [names.canEnforcePrivateEmbeddings(), boolText(most.canEnforcePrivateEmbeddings)],
+      [names.canUseHwpRag(), boolText(most.canUseHwpRag)],
+      [names.canEditHwpStudio(), boolText(most.canEditHwpStudio)],
+      [names.canIngestDoiArxiv(), boolText(most.canIngestDoiArxiv)],
+      [names.canUseFsrs(), boolText(most.canUseFsrs)],
     ] as const;
   });
 
@@ -146,13 +175,34 @@
         (e: EntitlementsView) => limitText(e.workspaceMailPerMonth, count),
       ],
       [
+        names.trashRetentionDays(),
+        (e: EntitlementsView) => retentionText(e.trashRetentionDays, counts),
+      ],
+      [
         names.maxApiTokensPerMember(),
         (e: EntitlementsView) => limitText(e.maxApiTokensPerMember, count),
       ],
       [names.maxOrgWebhooks(), (e: EntitlementsView) => limitText(e.maxOrgWebhooks, count)],
+      [names.canUseBoardAutomations(), (e: EntitlementsView) => boolText(e.canUseBoardAutomations)],
+      [names.canUseOrgWebhooks(), (e: EntitlementsView) => boolText(e.canUseOrgWebhooks)],
       [names.canRequireSso(), (e: EntitlementsView) => boolText(e.canRequireSso)],
+      [
+        names.canManageEnterprisePolicies(),
+        (e: EntitlementsView) => boolText(e.canManageEnterprisePolicies),
+      ],
       [names.canHideFormBadge(), (e: EntitlementsView) => boolText(e.canHideFormBadge)],
       [names.canExportAuditLog(), (e: EntitlementsView) => boolText(e.canExportAuditLog)],
+      [names.canSealRevisions(), (e: EntitlementsView) => boolText(e.canSealRevisions)],
+      [names.canUseByokEmbeddings(), (e: EntitlementsView) => boolText(e.canUseByokEmbeddings)],
+      [names.canUseHostedEmbeddings(), (e: EntitlementsView) => boolText(e.canUseHostedEmbeddings)],
+      [
+        names.canEnforcePrivateEmbeddings(),
+        (e: EntitlementsView) => boolText(e.canEnforcePrivateEmbeddings),
+      ],
+      [names.canUseHwpRag(), (e: EntitlementsView) => boolText(e.canUseHwpRag)],
+      [names.canEditHwpStudio(), (e: EntitlementsView) => boolText(e.canEditHwpStudio)],
+      [names.canIngestDoiArxiv(), (e: EntitlementsView) => boolText(e.canIngestDoiArxiv)],
+      [names.canUseFsrs(), (e: EntitlementsView) => boolText(e.canUseFsrs)],
     ] as const;
   });
 
@@ -202,9 +252,14 @@
       </Button>
     </div>
   {:else if usage}
-    <p class="text-sm" data-testid="org-usage-tier">
-      {m.org_usage_tier({ tier: tierName(usage.tier) })}
-    </p>
+    <div class="flex flex-wrap items-center gap-2">
+      <p class="text-sm" data-testid="org-usage-tier">
+        {m.org_usage_tier({ tier: tierName(usage.tier) })}
+      </p>
+      <Badge variant="outline" data-testid="org-usage-billing">
+        {billingSummary(usage.billingMode, usage.licensedSeats, counts)}
+      </Badge>
+    </div>
     {#if !usage.enforced}
       <p class="text-sm text-muted-foreground" data-testid="org-usage-not-enforced">
         {m.org_usage_not_enforced()}
@@ -299,6 +354,14 @@
     {/if}
 
     {#if usage.tiers.length > 0}
+      <OrgPlanCalculator
+        tiers={usage.tiers}
+        initialTier={usage.tier}
+        initialBillingMode={usage.billingMode}
+        initialSeats={usage.licensedSeats}
+        {locale}
+      />
+
       <div class="grid gap-2" data-testid="org-usage-tiers">
         <h3 class="text-sm font-medium">{m.org_usage_tiers_title()}</h3>
         <div class="overflow-x-auto rounded-md border" style="-webkit-overflow-scrolling: touch">
@@ -319,6 +382,12 @@
               </tr>
             </thead>
             <tbody class="divide-y">
+              <tr>
+                <td class="px-3 py-2 text-muted-foreground">{m.org_usage_per_seat_row()}</td>
+                {#each usage.tiers as row (row.tier)}
+                  <td class="px-3 py-2 whitespace-nowrap tabular-nums">{perSeatText(row)}</td>
+                {/each}
+              </tr>
               {#each tierCapabilities as [label, format] (label)}
                 <tr>
                   <td class="px-3 py-2 text-muted-foreground">{label}</td>
