@@ -946,6 +946,7 @@ async fn purge_board_with_versioned_and_older_unversioned_file() {
                 .check_no_content();
             ts.app
                 .housekeeping()
+                .store()
                 .purge_trash(i64::MAX)
                 .await
                 .expect("purge trash without Blob lock inversion");
@@ -953,9 +954,11 @@ async fn purge_board_with_versioned_and_older_unversioned_file() {
             let collected = ts
                 .app
                 .housekeeping()
+                .store()
                 .collect_unreferenced_files(i64::MAX)
                 .await
-                .expect("collect unreferenced without Blob lock inversion");
+                .expect("collect unreferenced without Blob lock inversion")
+                .len();
             assert_eq!(collected, 2, "both files collected");
         }
     }
