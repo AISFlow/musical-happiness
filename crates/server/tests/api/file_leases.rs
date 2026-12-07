@@ -518,3 +518,293 @@ async fn renamed_hwp_and_hwpx_files_are_gated_by_content_bytes_on_free() {
 
     ts.teardown().await;
 }
+
+/// Prepends `prefix` to a ZIP archive and shifts EOCD `cd_offset` plus every central
+/// directory `local_header_offset` by `+prefix.len()` (`zip -A` layout opened by web's
+/// `zip-directory.ts`).
+fn prefix_zip_adjusted(prefix: &[u8], zip_bytes: &[u8]) -> Vec<u8> {
+    let read_u16 = |buf: &[u8], at: usize| u16::from_le_bytes([buf[at], buf[at + 1]]);
+    let read_u32 = |buf: &[u8], at: usize| {
+        u32::from_le_bytes([buf[at], buf[at + 1], buf[at + 2], buf[at + 3]])
+    };
+    let shift = u32::try_from(prefix.len()).expect("prefix fits u32");
+    let eocd_pos = zip_bytes
+        .windows(4)
+        .rposition(|window| window == [0x50, 0x4B, 0x05, 0x06])
+        .expect("zip has EOCD");
+    let count = usize::from(read_u16(zip_bytes, eocd_pos + 10));
+    let cd_offset = usize::try_from(read_u32(zip_bytes, eocd_pos + 16)).expect("cd fits usize");
+
+    let mut out = Vec::with_capacity(prefix.len() + zip_bytes.len());
+    out.extend_from_slice(prefix);
+    out.extend_from_slice(zip_bytes);
+
+    let adj_cd = u32::try_from(cd_offset)
+        .expect("cd fits u32")
+        .checked_add(shift)
+        .expect("adjusted cd fits u32");
+    let eocd_at = prefix.len() + eocd_pos;
+    out[eocd_at + 16..eocd_at + 20].copy_from_slice(&adj_cd.to_le_bytes());
+
+    let mut pos = prefix.len() + cd_offset;
+    for _ in 0..count {
+        assert_eq!(
+            &out[pos..pos + 4],
+            &[0x50, 0x4B, 0x01, 0x02],
+            "expected central directory entry signature at {pos}"
+        );
+        let local_offset = read_u32(&out, pos + 42);
+        let adj_local = local_offset.checked_add(shift).expect("adjusted local");
+        out[pos + 42..pos + 46].copy_from_slice(&adj_local.to_le_bytes());
+        let name_len = usize::from(read_u16(&out, pos + 28));
+        let extra_len = usize::from(read_u16(&out, pos + 30));
+        let comment_len = usize::from(read_u16(&out, pos + 32));
+        pos += 46 + name_len + extra_len + comment_len;
+    }
+    out
+}
+
+fn build_stored_mimetype_only_hwpx(padding_bytes: usize) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("mimetype", stored)
+            .expect("mimetype starts");
+        writer
+            .write_all(b"application/hwp+zip")
+            .expect("mimetype writes");
+        if padding_bytes > 0 {
+            writer
+                .start_file("media/blob.bin", stored)
+                .expect("blob starts");
+            writer
+                .write_all(&vec![0xCD; padding_bytes])
+                .expect("blob writes");
+        }
+        writer.finish().expect("zip finishes");
+    }
+    cursor.into_inner()
+}
+
+fn build_large_docx(payload_bytes: usize, extra_parts: u32) -> Vec<u8> {
+    use std::io::{Cursor, Write as _};
+
+    use zip::ZipWriter;
+    use zip::write::SimpleFileOptions;
+
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut writer = ZipWriter::new(&mut cursor);
+        let stored =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        writer
+            .start_file("word/document.xml", stored)
+            .expect("doc starts");
+        writer
+            .write_all(b"<w:document><w:body><w:p><w:r><w:t>Large Word</w:t></w:r></w:p></w:body></w:document>")
+            .expect("doc writes");
+        writer
+            .start_file("word/media/large.bin", stored)
+            .expect("media starts");
+        writer
+            .write_all(&vec![0x42; payload_bytes])
+            .expect("media writes");
+        for idx in 0..extra_parts {
+            let name = format!("word/embeddings/very-long-embedded-part-name-number-{idx:04}.xml");
+            writer.start_file(name, stored).expect("part starts");
+            writer.write_all(b"x").expect("part writes");
+        }
+        writer.finish().expect("docx finishes");
+    }
+    cursor.into_inner()
+}
+
+/// A 20-byte-prefixed HWPX ZIP (`zip -A` adjusted EOCD/CD offsets, matching web's
+/// `zip-directory.ts`) renamed `.docx` must return `403 plan_limit` on `FREE` across lease
+/// hold, version add (both head and replacement upload), and version restore — for both
+/// manifest-bearing (`Contents/content.hpf`) and `mimetype`-only archives.
+#[tokio::test]
+async fn prefixed_hwpx_zip_named_docx_is_gated_on_free_across_hold_add_and_restore() {
+    use fvoci_server::file_text::fixtures::{build_simple_docx, build_simple_hwpx};
+
+    use crate::oidc::org_of;
+    use crate::plans::{check_plan_limit, grant, on, operator};
+
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+
+    let prefix = b"01234567890123456789";
+    let prefixed_manifest = prefix_zip_adjusted(prefix, &build_simple_hwpx(&["프리픽스 본문"]));
+    let prefixed_mime_only =
+        prefix_zip_adjusted(prefix, &build_stored_mimetype_only_hwpx(96 * 1024));
+    assert_ne!(&prefixed_manifest[..4], &[0x50, 0x4B, 0x03, 0x04]);
+    assert_ne!(&prefixed_mime_only[..4], &[0x50, 0x4B, 0x03, 0x04]);
+
+    let docx_clean = build_simple_docx(&["Clean Word"]);
+    let disguised_manifest =
+        uploaded_id(&upload(&ts.client, &board.id, "prefixed.docx", &prefixed_manifest).await);
+    let disguised_mime =
+        uploaded_id(&upload(&ts.client, &board.id, "mimeonly.docx", &prefixed_mime_only).await);
+    let real_docx = uploaded_id(&upload(&ts.client, &board.id, "real.docx", &docx_clean).await);
+
+    // 1. Direct hold, version add, and restore are refused with 403 plan_limit on FREE.
+    assert_hwp_edit_refused(&ts.client, &board.id, &disguised_manifest, "docx").await;
+    assert_hwp_edit_refused(&ts.client, &board.id, &disguised_mime, "docx").await;
+
+    // 2. Replacement upload: smuggling prefixed HWPX onto a clean .docx is refused on FREE.
+    let smuggled =
+        uploaded_id(&upload(&ts.client, &board.id, "smuggled.docx", &prefixed_mime_only).await);
+    let refused_add = ts
+        .client
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{real_docx}/versions",
+                board.id
+            ),
+            &json!({"baseVersion": 1, "fileId": smuggled}),
+        )
+        .await;
+    check_plan_limit(&refused_add, "can_edit_hwp_studio");
+
+    // 3. Restored older version: upgrade to TEAM, add clean .docx v2 over v1 prefixed HWPX,
+    // downgrade to FREE -> restoring v1 prefixed HWPX is refused with 403 plan_limit.
+    let op = operator(&ts, &ts.client).await;
+    grant(
+        &op,
+        &org_id,
+        &json!({"tier": "team", "overrides": {}, "reason": "Allow setup"}),
+    )
+    .await
+    .check_ok();
+    let v2_clean = uploaded_id(&upload(&op, &board.id, "clean-v2.docx", &docx_clean).await);
+    op.post(
+        &format!(
+            "{TEST_WS}/containers/{}/files/{disguised_manifest}/versions",
+            board.id
+        ),
+        &json!({"baseVersion": 1, "fileId": v2_clean}),
+    )
+    .await
+    .check_created();
+
+    grant(
+        &op,
+        &org_id,
+        &json!({"tier": "free", "overrides": {}, "reason": "Return to FREE"}),
+    )
+    .await
+    .check_ok();
+    let refused_restore = op
+        .post(
+            &format!(
+                "{TEST_WS}/containers/{}/files/{disguised_manifest}/versions/1/restore",
+                board.id
+            ),
+            &json!({"baseVersion": 2}),
+        )
+        .await;
+    check_plan_limit(&refused_restore, "can_edit_hwp_studio");
+
+    ts.teardown().await;
+}
+
+/// Sniffing a large `.docx` on `FREE` reads only bounded tail + central directory byte
+/// ranges (never opening the entire object with `range: None`) and caches the verdict so
+/// repeated lease holds perform zero storage reads.
+#[tokio::test]
+async fn large_docx_sniff_uses_only_range_reads_and_caches_repeated_holds() {
+    use crate::plans::on;
+
+    let ts = Setup::native()
+        .configure(on)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let board = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+
+    let compact_docx = build_large_docx(1024 * 1024, 0);
+    let wide_docx = build_large_docx(1024 * 1024, 900);
+    let compact_id =
+        uploaded_id(&upload(&ts.client, &board.id, "compact.docx", &compact_docx).await);
+    let wide_id = uploaded_id(&upload(&ts.client, &board.id, "wide.docx", &wide_docx).await);
+
+    let faults = ts.app.files().faults().expect("test-util backend");
+    faults.record_opens();
+
+    // 1. Compact CD (> 1 MiB file, CD fits inside 64 KiB tail): single bounded tail range read.
+    let lease_compact = lease_id(&hold(&ts.client, &board.id, &compact_id, "").await);
+    let opens = faults.take_opens();
+    assert_eq!(opens.len(), 1, "expected 1 tail range read: {opens:?}");
+    let range = opens[0]
+        .range
+        .as_ref()
+        .expect("must use a bounded range read, never None");
+    assert_eq!(
+        range.end - range.start,
+        65_557,
+        "only tail window read: {range:?}"
+    );
+
+    // Repeated lease renewals + release + fresh hold hit the immutable-path cache: 0 reads!
+    let renewed = lease_id(&hold(&ts.client, &board.id, &compact_id, &lease_compact).await);
+    assert_eq!(renewed, lease_compact);
+    release(&ts.client, &board.id, &compact_id, &lease_compact).await;
+    let reheld = lease_id(&hold(&ts.client, &board.id, &compact_id, "").await);
+    release(&ts.client, &board.id, &compact_id, &reheld).await;
+    assert!(
+        faults.take_opens().is_empty(),
+        "cached holds must perform zero storage reads"
+    );
+
+    // 2. Wide CD (> 1 MiB file, > 64 KiB CD): exactly tail + central directory range reads.
+    let lease_wide = lease_id(&hold(&ts.client, &board.id, &wide_id, "").await);
+    let wide_opens = faults.take_opens();
+    assert_eq!(
+        wide_opens.len(),
+        2,
+        "expected tail + CD range reads only: {wide_opens:?}"
+    );
+    let mut total_bytes = 0_u64;
+    for open in &wide_opens {
+        let range = open
+            .range
+            .as_ref()
+            .expect("must use bounded range reads, never full-object None");
+        total_bytes += range.end - range.start;
+    }
+    let wide_len = u64::try_from(wide_docx.len()).expect("len fits u64");
+    assert!(
+        total_bytes < 200_000 && total_bytes < wide_len / 5,
+        "expected O(tail + CD) reads, got {total_bytes} B of {wide_len} B ({wide_opens:?})"
+    );
+    release(&ts.client, &board.id, &wide_id, &lease_wide).await;
+
+    // Subsequent hold on the wide .docx is also cached: 0 storage reads!
+    let reheld_wide = lease_id(&hold(&ts.client, &board.id, &wide_id, "").await);
+    release(&ts.client, &board.id, &wide_id, &reheld_wide).await;
+    assert!(
+        faults.take_opens().is_empty(),
+        "cached wide-CD holds must perform zero storage reads"
+    );
+
+    ts.teardown().await;
+}

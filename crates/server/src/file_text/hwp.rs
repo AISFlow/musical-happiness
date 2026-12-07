@@ -4,7 +4,7 @@ use std::io::Read;
 
 use flate2::read::DeflateDecoder;
 
-use super::cfb::{Cfb, read_u32_le};
+use super::cfb::{Cfb, MAX_CFB_SNIFF_ENTRIES, read_u32_le};
 use super::normalize::{TextCollector, decode_utf16le_at};
 
 /// Prefix of the HWP 5.0 `FileHeader` stream.
@@ -62,9 +62,10 @@ enum SectionStatus {
 }
 
 /// Whether `bytes` is an OLE2 CFB file whose `FileHeader` stream starts with
-/// [`HWP_SIGNATURE`], matching `apps/web/src/lib/file-viewer/formats.ts`.
+/// [`HWP_SIGNATURE`], matching `apps/web/src/lib/file-viewer/formats.ts` (up to
+/// [`MAX_CFB_SNIFF_ENTRIES`] directory slots).
 pub(crate) fn is_hwp_bytes(bytes: &[u8]) -> bool {
-    let Some(cfb) = Cfb::parse(bytes) else {
+    let Some(cfb) = Cfb::parse_with_entry_limit(bytes, MAX_CFB_SNIFF_ENTRIES) else {
         return false;
     };
     let Some(header_idx) = cfb.root_stream("FileHeader") else {

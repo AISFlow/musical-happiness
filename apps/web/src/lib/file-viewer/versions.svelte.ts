@@ -11,7 +11,6 @@
  */
 
 import type { LeaseSource, WriteRefusal } from './lease.svelte.ts';
-export type { WriteRefusal };
 
 /** A version kept of a file. */
 export interface FileVersion {

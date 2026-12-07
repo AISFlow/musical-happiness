@@ -26,7 +26,7 @@ use tokio::io::AsyncRead;
 
 pub use basemap::{BasemapMeta, BasemapStore, OpenedBasemap};
 #[cfg(feature = "test-util")]
-pub use faults::{Faults, FaultyOp};
+pub use faults::{Faults, FaultyOp, RecordedOpen};
 pub use local::{LocalFiles, WRITING_DIR};
 pub use s3::S3Files;
 
@@ -373,7 +373,7 @@ impl FileBackend {
                     Self::Local(files) => files.open(path, range).await,
                     Self::S3(files) => files.open(path, range).await,
                     #[cfg(feature = "test-util")]
-                    Self::Faulty(inner, _, _) => Box::pin(inner.open(path, range)).await,
+                    Self::Faulty(inner, faults, _) => faults.open(inner, path, range).await,
                 }
             })
             .await;

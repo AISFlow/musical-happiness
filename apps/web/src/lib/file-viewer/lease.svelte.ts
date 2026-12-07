@@ -359,6 +359,9 @@ export async function startEditing(
 export class LeaseWatch {
   /** As last read; undefined until it is, and when it could not be. */
   lease = $state.raw<FileLease>();
+  /** True after an edit attempt returned 403 `plan_limit`, until a newer poll allows editing. */
+  #planRefused = $state(false);
+  #epoch = 0;
 
   readonly #source: LeaseSource;
   readonly #every: number;
@@ -375,7 +378,13 @@ export class LeaseWatch {
 
   /** Whether the organization's plan allows Hangul web studio editing; defaults to true until denied. */
   get canEditHwpStudio(): boolean {
-    return this.lease?.canEditHwpStudio !== false;
+    return !this.#planRefused && this.lease?.canEditHwpStudio !== false;
+  }
+
+  /** Records a 403 `plan_limit` refusal and invalidates any older in-flight lease poll. */
+  markPlanRefused(): void {
+    this.#epoch += 1;
+    this.#planRefused = true;
   }
 
   /** Who: the reader (in another window), somebody named, or somebody else. */
@@ -389,15 +398,18 @@ export class LeaseWatch {
 
   /** Asks again, and learns the name of who is named. */
   async read(): Promise<void> {
+    const epoch = this.#epoch;
     try {
       const lease = await this.#source.lease();
       const { editorId } = lease;
       if (editorId !== '' && editorId !== this.#source.me) {
         await this.#source.learnUsers([editorId]).catch(() => undefined);
       }
+      if (epoch !== this.#epoch) return;
       this.lease = lease;
+      if (lease.canEditHwpStudio === true) this.#planRefused = false;
     } catch {
-      this.lease = undefined;
+      if (epoch === this.#epoch) this.lease = undefined;
     }
   }
 

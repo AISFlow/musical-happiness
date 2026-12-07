@@ -175,7 +175,7 @@ export const LAZY_FEATURES: readonly {
   { directory: 'node_modules/maplibre-gl/', opens: [] },
   { directory: 'node_modules/pmtiles/', opens: [] },
   // Sandboxed HWP/HWPX web studio (`vendor/rhwp-studio` + `@rhwp/core`): isolated inside
-  // `editor-frame.html` and reached only behind dynamic `import()` of `FileEditor` + `rhwp-host`.
+  // `editor-frame.html` and reached only behind dynamic `import()` of `FileEditor`.
   { directory: 'src/editor-frame/', opens: [] },
   { directory: 'vendor/rhwp-studio/', opens: [] },
   { directory: 'node_modules/@fvoci/rhwp-studio/', opens: [] },

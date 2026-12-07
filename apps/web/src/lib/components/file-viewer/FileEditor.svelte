@@ -38,7 +38,7 @@
     type SaveFailure,
   } from '$lib/file-viewer/editing.svelte.ts';
   import { IDLE_AFTER, type EditLease } from '$lib/file-viewer/lease.svelte.ts';
-  import type { RhwpHostHandle } from '$lib/file-viewer/rhwp-host.ts';
+  import { mountRhwpHost, type RhwpHostHandle } from '$lib/file-viewer/rhwp-host.ts';
   import type { VersionsSource } from '$lib/file-viewer/versions.svelte.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
@@ -106,33 +106,24 @@
   const saving = $derived(session.saving);
 
   /**
-   * Lazily imports `rhwp-host.ts` and mounts the sandboxed editor iframe directly inside
-   * `FileEditor`'s own lazy chunk (via `{@attach}` + local `AbortController`, avoiding a
-   * shared `async-engine.ts` chunk edge in `App`/`BoardPage` `__vite__mapDeps`).
+   * Mounts the sandboxed editor iframe directly inside `FileEditor`'s lazy chunk via
+   * `{@attach}` + local `AbortController`, starting `session.attach` and its `ready`
+   * timeout immediately while keeping boot, pre-auth, and board closures at `+0 B`.
    */
   function mountHost(container: HTMLDivElement): () => void {
     const controller = new AbortController();
-    const { signal } = controller;
-    let handle: RhwpHostHandle | undefined;
     const title = untrack(() => m.file_editor_frame_title({ name: file.name }));
-    void import('$lib/file-viewer/rhwp-host.ts')
-      .then(({ mountRhwpHost }) => {
-        if (signal.aborted) return;
-        handle = mountRhwpHost(container, session, {
-          address,
-          title,
-          theme: () => display.resolved.theme,
-          signal,
-        });
-        editorHandle = handle;
-      })
-      .catch(() => {
-        if (!signal.aborted) session.failStart();
-      });
+    const handle = mountRhwpHost(container, session, {
+      address,
+      title,
+      theme: () => display.resolved.theme,
+      signal: controller.signal,
+    });
+    editorHandle = handle;
     return () => {
       controller.abort();
-      handle?.destroy();
-      if (handle && editorHandle === handle) editorHandle = undefined;
+      handle.destroy();
+      if (editorHandle === handle) editorHandle = undefined;
     };
   }
 

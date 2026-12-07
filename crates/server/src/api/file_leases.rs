@@ -61,9 +61,9 @@ async fn handle_get_file_lease(
 /// editor is open). A lease that ended and that nobody else took meanwhile is taken
 /// anew, under a new `leaseId`. A lease is one editor's: the caller's other window is
 /// refused as anybody else is. 409 with the reason `file_being_edited` while another
-/// lease of the file is held; `getFileLease` then says who. For Hangul (`.hwp`, `.hwpx`)
-/// files under `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit`
-/// otherwise). For editors.
+/// lease of the file is held; `getFileLease` then says who. For Hangul documents
+/// (`.hwp`/`.hwpx` by extension or sniffed bytes) under `entitlements = on`, requires
+/// `can_edit_hwp_studio` (403 `plan_limit` otherwise). For editors.
 #[utoipa::path(
     put,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/lease",

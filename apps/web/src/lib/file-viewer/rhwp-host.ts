@@ -1,6 +1,6 @@
 /**
- * Imperative sandboxed host for `vendor/rhwp-studio`, dynamically imported from
- * `FileEditor.svelte` so the editor frame bridge stays strictly lazy and
+ * Imperative sandboxed host for `vendor/rhwp-studio`, bundled inside the lazy
+ * `FileEditor.svelte` chunk so the editor frame bridge stays strictly lazy and
  * deterministically tears down its `ResizeObserver`, theme `MutationObserver`,
  * and iframe on unmount.
  */

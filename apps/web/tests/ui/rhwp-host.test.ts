@@ -295,6 +295,45 @@ describe('can_edit_hwp_studio read-only gating', () => {
     expect(screen.queryByTestId('file-viewer-edit')).toBeNull();
     expect(screen.queryByTestId('file-viewer-studio')).toBeNull();
   });
+
+  it('clears a plan-limit refusal on LeaseWatch once a newer poll reports canEditHwpStudio = true', async () => {
+    let allowed = false;
+    let resolveSlowPoll: (() => void) | undefined;
+    let calls = 0;
+    const source: VersionsSource = {
+      ...stubVersions({ canEditHwpStudio: false, denyPlan: true }),
+      lease: async () => {
+        calls += 1;
+        if (calls === 1) {
+          await new Promise<void>((resolve) => {
+            resolveSlowPoll = resolve;
+          });
+          // Stale response from before the downgrade / refusal.
+          return { editing: false, editorId: '', canEditHwpStudio: true };
+        }
+        return { editing: false, editorId: '', canEditHwpStudio: allowed };
+      },
+    };
+
+    const watch = new LeaseWatch(source);
+    const stalePoll = watch.read();
+    watch.markPlanRefused();
+    expect(watch.canEditHwpStudio).toBe(false);
+
+    // Even when an older in-flight poll resolves with true, the refusal stays enforced.
+    resolveSlowPoll?.();
+    await stalePoll;
+    expect(watch.canEditHwpStudio).toBe(false);
+
+    // A fresh poll while still on FREE keeps canEditHwpStudio = false.
+    await watch.read();
+    expect(watch.canEditHwpStudio).toBe(false);
+
+    // After upgrade, a subsequent poll returning canEditHwpStudio = true recovers editing.
+    allowed = true;
+    await watch.read();
+    expect(watch.canEditHwpStudio).toBe(true);
+  });
   it('exposes canEditHwpStudio = false on LeaseWatch and returns plan on 403 plan_limit', async () => {
     const source = stubVersions({ canEditHwpStudio: false, denyPlan: true });
     const watch = new LeaseWatch(source);

@@ -13,7 +13,7 @@ Distributed under the [MIT License](LICENSE). All shipped server and web depende
 | `crates/collab` | Sandboxed child-process Yjs body collaboration engine |
 | `crates/webdav` | Bounded RFC 4918/4331/5689 WebDAV parser & serializer |
 | `crates/server` | HTTP + WebSocket API, sessions/OIDC/API tokens/MCP, mail outbox, search sync, AI & geo proxies, `/metrics`, admin socket |
-| `apps/web` | Svelte 5 web app with strict lazy chunk isolation (`+0 B` on pre-auth/entry/board/shell closures), 100% `ko`/`en` i18n parity, and sandboxed document viewers & studios |
+| `apps/web` | Svelte 5 web app with strict lazy chunk isolation (`+0 B` on boot, pre-auth, and board closures; `+106 B` on shell/wiki closures for the single `i18n-org` capability string), 100% `ko`/`en` i18n parity, and sandboxed document viewers & studios |
 | `vendor/rhwp-studio` | MIT-licensed HWP/HWPX web editor (`@fvoci/rhwp-studio` + `@rhwp/core`), isolated in an opaque-origin `sandbox="allow-scripts"` iframe behind lazy `import()` |
 | `contracts/` | Generated `openapi.json`, WebSocket protocol (`websocket.md`, `websocket.json`), and conformance vectors |
 | `xtask` | Zero-exception static checks (`cargo xtask check`), container test runner (`cargo xtask test`), OpenAPI sync, and Docker build smoke tests |
@@ -41,6 +41,7 @@ pnpm --filter web run e2e
 ```bash
 # Docker Compose deployment
 cp docker/.env.example docker/.env
+# Populate required secrets (POSTGRES_PASSWORD, FVOCI_DB_PASSWORD, FVOCI_SECRET_KEY) per HANDOFF.md §3.3
 docker compose -f docker/compose.yaml up -d --wait
 ```
 

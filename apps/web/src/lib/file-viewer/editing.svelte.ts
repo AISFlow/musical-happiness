@@ -477,11 +477,6 @@ export class EditingSession {
     }
   }
 
-  /** Marks startup failed when the lazy host module could not be loaded. */
-  failStart(): void {
-    if (this.status.name === 'opening') this.#fail('unstarted');
-  }
-
   /** Stops the timers; the frame goes with the component that holds it. A save under way goes on. */
   close(): void {
     this.#closed = true;

@@ -268,7 +268,8 @@
     if (started.as !== 'held') {
       if (closed) return;
       if (started.as === 'newer' && list.current) view(list.current);
-      if (started.as !== 'editing') editNote = started.as;
+      if (started.as === 'plan' && watch) watch.markPlanRefused();
+      else if (started.as !== 'editing') editNote = started.as;
       void watch?.read();
       return;
     }

@@ -21,6 +21,7 @@ mod xlsx_structured;
 mod xml;
 mod xml_strict;
 mod zip_docs;
+pub(crate) mod zip_sniff;
 
 use std::fmt;
 
@@ -28,6 +29,7 @@ use cfb::{CFB_SIGNATURE, Cfb};
 use normalize::TextCollector;
 
 pub(crate) use capture::{CaptureReader, CapturedUpload};
+pub(crate) use cfb::{HEADER_SIZE as CFB_HEADER_SIZE, parse_header as parse_cfb_header};
 pub use diff::{
     DIFF_CONTEXT_LINES, DiffSummary, MAX_DIFF_EDIT_DISTANCE, MAX_DIFF_INPUT_BYTES, MAX_DIFF_LINES,
     MAX_DIFF_OPS, MAX_DIFF_OUTPUT_LINES, compute_line_diff, is_text_diffable_extension,
@@ -36,10 +38,12 @@ pub use document::{
     DocBlock, DocTableCell, DocTableData, DocTableRow, DocumentFormat, ExtractDocumentError,
     ExtractedDocument, extract_document,
 };
+pub(crate) use hwp::is_hwp_bytes;
 pub use normalize::MAX_EXTRACTED_BYTES;
 pub(crate) use xlsx_structured::{
     ReadWorkbookError, is_compound_file, is_encrypted_workbook, read_workbook,
 };
+pub(crate) use zip_docs::HWPX_MIME_TYPE;
 
 /// Cumulative decompressed/stream-read byte budget per file (32 MiB).
 pub const MAX_UNPACKED_BYTES: u64 = 32 * 1024 * 1024;
@@ -60,27 +64,6 @@ const ZIP_EMPTY_ARCHIVE: [u8; 4] = [0x50, 0x4B, 0x05, 0x06];
 /// Largest stored file inspected by magic bytes for the HWP studio plan gate, matching
 /// the web viewer's `VIEW_LIMIT_BYTES` (50 MiB).
 pub(crate) const HWP_SNIFF_LIMIT_BYTES: u64 = 50 * 1024 * 1024;
-
-/// Whether `prefix` begins with a ZIP local header (`PK\x03\x04`) or OLE2 CFB signature
-/// (`D0 CF 11 E0 A1 B1 1A E1`) that could hold an HWPX or HWP document.
-#[must_use]
-pub(crate) fn may_be_hangul_container(prefix: &[u8]) -> bool {
-    prefix.get(..4) == Some(ZIP_LOCAL_HEADER.as_slice())
-        || prefix.get(..CFB_SIGNATURE.len()) == Some(CFB_SIGNATURE.as_slice())
-}
-
-/// Whether `bytes` is an HWPX or HWP document by internal package/stream structure,
-/// matching `apps/web/src/lib/file-viewer/formats.ts`.
-#[must_use]
-pub(crate) fn is_hangul_document(bytes: &[u8]) -> bool {
-    if bytes.get(..4) == Some(ZIP_LOCAL_HEADER.as_slice()) {
-        return zip_docs::is_hwpx_bytes(bytes);
-    }
-    if bytes.get(..CFB_SIGNATURE.len()) == Some(CFB_SIGNATURE.as_slice()) {
-        return hwp::is_hwp_bytes(bytes);
-    }
-    false
-}
 
 /// Whether `prefix` begins with a ZIP or OLE2 Compound File signature that could belong
 /// to a supported document format (`.docx`, `.hwpx`, `.hwp`, `.doc`).
@@ -254,3 +237,5 @@ pub mod fixtures;
 mod tests;
 #[cfg(any(test, feature = "test-util"))]
 pub mod xlsx_fixtures;
+#[cfg(test)]
+mod zip_sniff_tests;

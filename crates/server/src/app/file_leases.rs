@@ -11,11 +11,12 @@
 //! A lease keeps nobody from writing a version: a write is held to the version it was
 //! made from (`file_versions`), and that is all that keeps one from going over another.
 
+mod sniff;
+
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use futures_util::StreamExt as _;
 use fvoci_model::{FileLease, FileRecord, HeldFileLease, WorkspaceRole, new_id};
 use fvoci_store::Tenant;
 use tokio::time::Instant;
@@ -23,10 +24,6 @@ use tokio::time::Instant;
 use super::App;
 use super::files::FILE;
 use crate::error::{AppError, Reason};
-use crate::file_text::{
-    HWP_SNIFF_LIMIT_BYTES, MAGIC_PREFIX_LEN, is_hangul_document, may_be_hangul_container,
-};
-use crate::storage::{FileStream, StorageError};
 
 /// How long a lease lasts from when it was taken or held on to last. Three times the
 /// web app's 30 seconds between holding on, as with presence: a browser wakes the
@@ -51,10 +48,12 @@ struct Lease {
     until: Instant,
 }
 
-/// The leases held on the server's files.
+/// The leases held on the server's files, together with the bounded Hangul sniff cache
+/// and concurrency gate.
 #[derive(Debug, Default)]
 pub(crate) struct FileLeases {
     held: Mutex<HashMap<LeasedFile, Lease>>,
+    sniff: sniff::HangulSniff,
 }
 
 /// Why a lease was not given: somebody else holds the file's.
@@ -112,6 +111,10 @@ impl FileLeases {
         held.get(file)
             .filter(|lease| lease.until > now)
             .map(|lease| lease.user_id.clone())
+    }
+
+    fn hangul_sniff(&self) -> &sniff::HangulSniff {
+        &self.sniff
     }
 }
 
@@ -218,62 +221,6 @@ impl App {
             record,
         ))
     }
-
-    /// Sniffs a stored object in bounded memory to detect renamed HWP/HWPX files: reads
-    /// only the first 8 bytes first and inspects the full payload (up to 50 MiB) only when
-    /// the prefix is a ZIP local header or OLE2 CFB signature.
-    pub(super) async fn is_stored_hangul_document(
-        &self,
-        path: &str,
-        declared_size: i64,
-    ) -> Result<bool, AppError> {
-        let prefix_len = u64::try_from(MAGIC_PREFIX_LEN).unwrap_or(8);
-        let Ok(size) = u64::try_from(declared_size) else {
-            return Ok(false);
-        };
-        if size < prefix_len || size > HWP_SNIFF_LIMIT_BYTES {
-            return Ok(false);
-        }
-        let opened = self.files().open(path, Some(0..prefix_len)).await?;
-        if opened.size < prefix_len || opened.size > HWP_SNIFF_LIMIT_BYTES {
-            return Ok(false);
-        }
-        let Some(prefix) = read_stream_within(opened.stream, MAGIC_PREFIX_LEN).await? else {
-            return Ok(false);
-        };
-        if !may_be_hangul_container(&prefix) {
-            return Ok(false);
-        }
-        let full = self.files().open(path, None).await?;
-        if full.size > HWP_SNIFF_LIMIT_BYTES {
-            return Ok(false);
-        }
-        let max_bytes = usize::try_from(HWP_SNIFF_LIMIT_BYTES).unwrap_or(usize::MAX);
-        let Some(bytes) = read_stream_within(full.stream, max_bytes).await? else {
-            return Ok(false);
-        };
-        tokio::task::spawn_blocking(move || is_hangul_document(&bytes))
-            .await
-            .map_err(|error| {
-                tracing::error!(%error, "hwp studio format inspection worker failed");
-                AppError::internal("failed to inspect file format")
-            })
-    }
-}
-
-async fn read_stream_within(
-    mut stream: FileStream,
-    limit: usize,
-) -> Result<Option<Vec<u8>>, StorageError> {
-    let mut buf = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let bytes = chunk?;
-        if buf.len().saturating_add(bytes.len()) > limit {
-            return Ok(None);
-        }
-        buf.extend_from_slice(&bytes);
-    }
-    Ok(Some(buf))
 }
 
 #[cfg(test)]

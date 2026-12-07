@@ -161,9 +161,9 @@ async fn handle_get_file_version_diff(
 ///
 /// The uploaded file is one that no block shows and that has no versions of its own,
 /// and its `fileId` ends in the same extension as the file's; any other, and one the
-/// board does not have, is 400 at `/fileId`. For Hangul (`.hwp`, `.hwpx`) files under
-/// `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise).
-/// For editors.
+/// board does not have, is 400 at `/fileId`. For Hangul documents (`.hwp`/`.hwpx` by
+/// extension or sniffed bytes) under `entitlements = on`, requires `can_edit_hwp_studio`
+/// (403 `plan_limit` otherwise). For editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions",
@@ -212,8 +212,9 @@ async fn handle_add_file_version(
 /// version is the answer. `baseVersion` is the file's newest version as the caller
 /// read it; if the file has a newer one by now, nothing changes: 409 with the reason
 /// `file_version_stale`. A number the file has no version of, or has none of any more,
-/// is 404. For Hangul (`.hwp`, `.hwpx`) files under `entitlements = on`, requires
-/// `can_edit_hwp_studio` (403 `plan_limit` otherwise). For editors.
+/// is 404. For Hangul documents (`.hwp`/`.hwpx` by extension or sniffed bytes) under
+/// `entitlements = on`, requires `can_edit_hwp_studio` (403 `plan_limit` otherwise). For
+/// editors.
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/containers/{containerId}/files/{fileId}/versions/{version}/restore",

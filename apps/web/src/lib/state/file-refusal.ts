@@ -3,7 +3,7 @@
  * wherever versions are written, from a card's attachment or from the
  * document studio.
  */
-import type { WriteRefusal } from '../file-viewer/versions.svelte.ts';
+import type { WriteRefusal } from '../file-viewer/lease.svelte.ts';
 
 import { FILE_VERSION_STALE } from './file-versions.ts';
 import { isBackendError } from './problems.ts';
