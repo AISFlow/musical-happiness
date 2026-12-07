@@ -33,7 +33,7 @@ pub(crate) use plans::{
     can_self_verify_edu, count_active_edu_orgs_by_digest, count_active_edu_orgs_by_user,
     start_plan, upgrade_free_to_edu,
 };
-pub(crate) use retention::{ORG_RETENTION_DAYS_EXPR, TrashCutoff, push_org_retention_joins};
+pub(crate) use retention::{TrashCutoff, push_org_retention_days, push_org_retention_joins};
 pub use rows::TierRow;
 
 use crate::Store;

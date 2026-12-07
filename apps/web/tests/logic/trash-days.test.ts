@@ -30,7 +30,13 @@ describe('trashDaysLeft', () => {
 describe('forTrashDays', () => {
   it('says a single day in the form for one, and every other count with the days', () => {
     const one = (days: number): string =>
-      forTrashDays(days, m.wiki_delete_page_alone_one, m.wiki_delete_page_alone, { title: 'Plan' });
+      forTrashDays(
+        days,
+        m.wiki_delete_page_alone_one,
+        m.wiki_delete_page_alone,
+        { title: 'Plan' },
+        m.wiki_delete_page_alone_indefinite,
+      );
     expect(one(1)).toBe('Delete “Plan”? It moves to the trash and can be restored for 1 day.');
     expect(one(30)).toBe('Delete “Plan”? It moves to the trash and can be restored for 30 days.');
     expect(one(0)).toContain('for 0 days.');
@@ -38,10 +44,16 @@ describe('forTrashDays', () => {
 
   it('passes the other inputs on to both forms', () => {
     const below = (days: number): string =>
-      forTrashDays(days, m.wiki_delete_page_below_one, m.wiki_delete_page_below, {
-        title: 'Plan',
-        count: 3,
-      });
+      forTrashDays(
+        days,
+        m.wiki_delete_page_below_one,
+        m.wiki_delete_page_below,
+        {
+          title: 'Plan',
+          count: 3,
+        },
+        m.wiki_delete_page_below_indefinite,
+      );
     expect(below(1)).toContain('The pages below it (3) go with it.');
     expect(below(1)).toContain('for 1 day.');
     expect(below(7)).toContain('for 7 days.');

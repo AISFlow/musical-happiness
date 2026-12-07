@@ -378,8 +378,12 @@ CREATE TABLE instance (
     terms_version text NOT NULL DEFAULT '',
     privacy_version text NOT NULL DEFAULT '',
     policy_updated_at timestamptz,
+    entitlements_mode text,
+    entitlements_mode_changed_at timestamptz,
     CONSTRAINT instance_pkey PRIMARY KEY (id),
-    CONSTRAINT instance_id_check CHECK (id = 1)
+    CONSTRAINT instance_id_check CHECK (id = 1),
+    CONSTRAINT instance_entitlements_mode_check
+        CHECK (entitlements_mode IS NULL OR entitlements_mode IN ('off', 'on'))
 );
 
 CREATE TABLE users (
@@ -3304,6 +3308,7 @@ CREATE TABLE org_entitlements (
     can_hide_form_badge boolean,
     can_export_audit_log boolean,
     trash_retention_days integer,
+    retention_lowered_at timestamptz,
     can_use_byok_embeddings boolean,
     can_use_hosted_embeddings boolean,
     can_enforce_private_embeddings boolean,

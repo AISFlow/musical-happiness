@@ -56,11 +56,8 @@ impl Store {
         now: i64,
         default_retention_millis: i64,
     ) -> Result<Vec<FileRecord>, StoreError> {
-        let cutoff = crate::entitlements::TrashCutoff::for_mode(
-            self.entitlement_mode(),
-            now,
-            default_retention_millis,
-        );
+        let cutoff =
+            crate::entitlements::TrashCutoff::observe(self, now, default_retention_millis).await?;
         self.collect_unreferenced_files_with(cutoff).await
     }
 

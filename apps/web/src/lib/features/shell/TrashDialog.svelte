@@ -41,8 +41,6 @@
     belowLabel?: ((count: number) => string) | undefined;
     /** What a row is called, where its title is not its name (a diary's entry, titled with its day). */
     nameItem?: ((item: DeletedItem) => string) | undefined;
-    /** Active organization's trash retention in days (`null` = indefinite); defaults to workspace's. */
-    retentionDays?: number | null | undefined;
     testId: string;
   }
 
@@ -55,7 +53,6 @@
     untitled,
     belowLabel = (count: number) => m.shell_trash_below({ count }),
     nameItem,
-    retentionDays,
     testId,
   }: Props = $props();
 
@@ -97,12 +94,9 @@
     (buttons[Math.min(at, buttons.length - 1)] ?? closer)?.focus();
   }
 
-  const retention = $derived(
-    retentionDays !== undefined ? retentionDays : workspace.trashRetentionDays,
-  );
-
   /** How long one deleted at `deletedAt` has left in the trash, as of when the list was drawn. */
   function leftOf(deletedAt: number): string {
+    const retention = workspace.trashRetentionDays;
     if (retention === null) return m.shell_trash_kept_indefinitely();
     const days = trashDaysLeft(deletedAt, retention, Date.now());
     if (days === 0) return m.shell_trash_left_today();

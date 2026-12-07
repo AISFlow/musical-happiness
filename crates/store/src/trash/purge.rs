@@ -132,24 +132,8 @@ impl Store {
         now: i64,
         default_retention_millis: i64,
     ) -> Result<Purged, StoreError> {
-        let cutoff = TrashCutoff::for_mode(self.entitlement_mode(), now, default_retention_millis);
+        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
         self.purge_trash_with(cutoff).await
-    }
-
-    /// Lists `(org_id, workspace_id)` pairs of trashed workspaces whose retention has
-    /// elapsed at `now` (using `default_retention_millis` when plans are off, or each
-    /// organization's resolved `trash_retention_days` when plans are on).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::Database`] if the query fails.
-    pub async fn workspaces_to_purge_due(
-        &self,
-        now: i64,
-        default_retention_millis: i64,
-    ) -> Result<Vec<(String, String)>, StoreError> {
-        let cutoff = TrashCutoff::for_mode(self.entitlement_mode(), now, default_retention_millis);
-        self.workspaces_to_purge_with(cutoff).await
     }
 
     /// Removes for good one trashed workspace of the handle's organization if its
@@ -165,26 +149,8 @@ impl Store {
         now: i64,
         default_retention_millis: i64,
     ) -> Result<Purged, StoreError> {
-        let cutoff = TrashCutoff::for_mode(self.entitlement_mode(), now, default_retention_millis);
+        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
         self.purge_workspace_with(workspace_id, cutoff).await
-    }
-
-    pub(crate) async fn workspaces_to_purge_with(
-        &self,
-        cutoff: TrashCutoff,
-    ) -> Result<Vec<(String, String)>, StoreError> {
-        #[expect(clippy::disallowed_methods, reason = "lists trashed workspaces")]
-        self.system()
-            .with_conn(async |scope| {
-                let mut sql = scope.sql(
-                    "SELECT org_id, id FROM workspaces WHERE is_system = false \
-                     AND deleted_at IS NOT NULL AND ",
-                );
-                cutoff.push_expired(&mut sql, "workspaces.org_id", "workspaces.deleted_at");
-                sql.push(" ORDER BY org_id, id");
-                scope.all(sql).await
-            })
-            .await
     }
 
     pub(crate) async fn purge_workspace_with(
@@ -193,7 +159,11 @@ impl Store {
         cutoff: TrashCutoff,
     ) -> Result<Purged, StoreError> {
         self.transaction(async |scope| {
+            // The organization's first, as deleting a board takes it before the board's:
+            // with a joining of the workspace that ends meanwhile (`joinings`). Its row
+            // alone: an organization no longer in use still has its trash emptied.
             let held_org = org_admin::hold_organization_row(scope).await?;
+            // Held against a restoration under way, which then finds nothing to restore.
             let mut sql = scope.sql("SELECT id FROM workspaces WHERE id = ");
             sql.bind(Id(workspace_id))
                 .push_bind(" AND org_id = ", scope.org()?)

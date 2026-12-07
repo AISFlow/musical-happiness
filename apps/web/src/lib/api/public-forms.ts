@@ -54,16 +54,25 @@ export class ServerPublicForms implements PublicForms {
     this.#http = http;
   }
 
-  #readBadgeUrl(signal?: AbortSignal): Promise<string> {
+  #readBadgeUrl(): Promise<string> {
     if (!this.#badgeUrl) {
-      const timeout = AbortSignal.timeout(BADGE_CONFIG_TIMEOUT_MS);
-      const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+      const controller = new AbortController();
+      const timer = setTimeout(() => {
+        controller.abort();
+      }, BADGE_CONFIG_TIMEOUT_MS);
       this.#badgeUrl = this.#http
-        .request<Schemas['ClientConfig']>('/api/v1/client-config', {}, { signal: requestSignal })
+        .request<Schemas['ClientConfig']>(
+          '/api/v1/client-config',
+          {},
+          { signal: controller.signal },
+        )
         .then((cfg) => safeBadgeUrl(cfg.formBadgeUrl))
         .catch(() => {
           this.#badgeUrl = undefined;
           return DEFAULT_BADGE_URL;
+        })
+        .finally(() => {
+          clearTimeout(timer);
         });
     }
     return this.#badgeUrl;
@@ -76,7 +85,7 @@ export class ServerPublicForms implements PublicForms {
       signal ? { signal } : {},
     );
     const { consentDigest, ...asked } = form;
-    const badgeUrl = form.showBadge ? await this.#readBadgeUrl(signal) : undefined;
+    const badgeUrl = form.showBadge ? await this.#readBadgeUrl() : undefined;
     return {
       ...asked,
       fields: fieldsOf(form.fields),

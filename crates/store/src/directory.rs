@@ -24,6 +24,7 @@ use crate::Store;
 use crate::container_kinds;
 use crate::container_team_access;
 use crate::db::{Id, Scope, Sql, Time};
+use crate::entitlements::TrashCutoff;
 use crate::error::StoreError;
 use crate::files;
 use crate::loose_objects::LooseState;
@@ -320,10 +321,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "directory search spans visible orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "searches visible org users")]
     pub async fn search_users_in_sight(
         &self,
         sight: Sight<'_>,
@@ -346,10 +344,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "directory lookup spans visible orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "looks up visible org users")]
     pub async fn get_users_in_sight(
         &self,
         sight: Sight<'_>,
@@ -373,10 +368,7 @@ impl Store {
     ///
     /// Returns [`StoreError::InvalidId`] if the workspace's identifier is not one, and
     /// [`StoreError::Database`] if a statement fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "org creation writes global directory"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "writes global org directory")]
     pub async fn create_organization(
         &self,
         name: &str,
@@ -433,10 +425,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "resolves user personal space org"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "resolves personal space org")]
     pub(crate) async fn space_of(&self, user_id: &str) -> Result<Option<String>, StoreError> {
         self.system()
             .with_conn(async |scope| space_of(scope, user_id).await)
@@ -507,10 +496,7 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
     /// if a stored role is none.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "lists user workspaces across orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "lists user workspaces")]
     pub async fn workspaces_of_user(
         &self,
         user_id: &str,
@@ -576,10 +562,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "counts active uploads across orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "counts server open uploads")]
     pub async fn open_uploads(&self, now: i64) -> Result<OpenUploads, StoreError> {
         self.system()
             .with_conn(async |scope| {
@@ -609,10 +592,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "counts user upload usage across orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "counts user upload usage")]
     pub async fn upload_usage(&self, user_id: &str, now: i64) -> Result<UploadUsage, StoreError> {
         self.system()
             .with_conn(async |scope| {
@@ -644,10 +624,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "checks legacy file path spellings"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "checks legacy file paths")]
     pub async fn other_spellings_stored(&self) -> Result<bool, StoreError> {
         let found = self
             .inner
@@ -684,10 +661,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "checks held file paths across orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "checks held paths across orgs")]
     pub async fn held_objects(
         &self,
         paths: &[&str],
@@ -748,10 +722,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "lists user containers across orgs"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "lists user containers")]
     pub async fn container_memberships_of_user(
         &self,
         user_id: &str,
@@ -816,10 +787,7 @@ impl Store {
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if the query fails.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "resolves shared container via token"
-    )]
+    #[expect(clippy::disallowed_methods, reason = "resolves shared container")]
     pub async fn shared_container(
         &self,
         container_id: &str,
@@ -910,8 +878,9 @@ impl Store {
             .await
     }
 
-    /// The workspaces of every organization put in the trash before `deleted_before`,
-    /// by organization and identifier ([`Store::purge_workspace`]).
+    /// The workspaces of every organization that were put in the trash before
+    /// `deleted_before`, by organization and identifier: what the housekeeping removes
+    /// for good, each in its organization ([`Store::purge_workspace`]).
     ///
     /// # Errors
     ///
@@ -920,7 +889,40 @@ impl Store {
         &self,
         deleted_before: i64,
     ) -> Result<Vec<(String, String)>, StoreError> {
-        self.workspaces_to_purge_with(crate::entitlements::TrashCutoff::Before(deleted_before))
+        self.workspaces_to_purge_with(TrashCutoff::Before(deleted_before))
+            .await
+    }
+
+    /// As [`Store::workspaces_to_purge`], applying `default_retention_millis` when plans
+    /// are off or each organization's resolved `trash_retention_days` at `now` when on.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn workspaces_to_purge_due(
+        &self,
+        now: i64,
+        default_retention_millis: i64,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        let cutoff = TrashCutoff::observe(self, now, default_retention_millis).await?;
+        self.workspaces_to_purge_with(cutoff).await
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "lists trashed workspaces")]
+    async fn workspaces_to_purge_with(
+        &self,
+        cutoff: TrashCutoff,
+    ) -> Result<Vec<(String, String)>, StoreError> {
+        self.system()
+            .with_conn(async |scope| {
+                let mut sql = scope.sql(
+                    "SELECT org_id, id FROM workspaces WHERE is_system = false \
+                     AND deleted_at IS NOT NULL AND ",
+                );
+                cutoff.push_expired(&mut sql, "workspaces.org_id", "workspaces.deleted_at");
+                sql.push(" ORDER BY org_id, id");
+                scope.all(sql).await
+            })
             .await
     }
 

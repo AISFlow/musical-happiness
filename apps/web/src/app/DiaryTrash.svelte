@@ -37,7 +37,6 @@
       bind:open
       {trash}
       {workspace}
-      retentionDays={days}
       title={m.diary_trash()}
       description={days === null
         ? m.diary_trash_retention_indefinite()

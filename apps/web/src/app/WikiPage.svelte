@@ -441,7 +441,6 @@
           bind:open={trashOpen}
           {trash}
           {workspace}
-          retentionDays={days}
           title={m.wiki_trash()}
           description={wikiTrashCopy(days)}
           untitled={m.wiki_page_untitled()}

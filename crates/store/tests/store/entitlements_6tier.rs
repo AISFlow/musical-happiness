@@ -57,6 +57,17 @@ async fn apply_grant(
     .expect("grant_plan")
 }
 
+async fn grant_ok(
+    test: &TestStore,
+    actor: &str,
+    req: EntitlementGrantRequest,
+) -> fvoci_store::OrgPlan {
+    match apply_grant(test, actor, req).await {
+        PlanGrantOutcome::Granted(plan) => *plan,
+        other => panic!("expected Granted, got {other:?}"),
+    }
+}
+
 /// Verifies `FREE` and `EDU` seeded rows in `entitlement_tiers` plus personal space isolation.
 #[tokio::test]
 async fn seeded_free_edu_and_personal_isolation_hold() {
@@ -197,7 +208,7 @@ struct PerSeatCase {
 async fn assert_tier_per_seat_and_snap(test: &TestStore, op: &str, case: &PerSeatCase) {
     let tier = case.tier;
     for seats in [1_u32, case.max_seats] {
-        let outcome = apply_grant(
+        let plan = grant_ok(
             test,
             op,
             EntitlementGrantRequest {
@@ -209,9 +220,6 @@ async fn assert_tier_per_seat_and_snap(test: &TestStore, op: &str, case: &PerSea
             },
         )
         .await;
-        let PlanGrantOutcome::Granted(plan) = outcome else {
-            panic!("expected Granted, got {outcome:?}");
-        };
         assert_eq!(
             (plan.tier, plan.billing_mode, plan.licensed_seats),
             (tier, BillingMode::PerSeat, Some(seats)),
@@ -258,7 +266,7 @@ async fn assert_tier_per_seat_and_snap(test: &TestStore, op: &str, case: &PerSea
         );
     }
 
-    let snapped = apply_grant(
+    let plan = grant_ok(
         test,
         op,
         EntitlementGrantRequest {
@@ -270,9 +278,6 @@ async fn assert_tier_per_seat_and_snap(test: &TestStore, op: &str, case: &PerSea
         },
     )
     .await;
-    let PlanGrantOutcome::Granted(plan) = snapped else {
-        panic!("expected snapped Granted, got {snapped:?}");
-    };
     assert_eq!(
         (plan.billing_mode, plan.licensed_seats),
         (BillingMode::Flat, None),
@@ -332,7 +337,7 @@ async fn per_seat_scaling_auto_snap_and_db_checks_hold() {
         assert_tier_per_seat_and_snap(&test, &op, &case).await;
     }
 
-    let back_to_free = apply_grant(
+    grant_ok(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -342,10 +347,6 @@ async fn per_seat_scaling_auto_snap_and_db_checks_hold() {
         },
     )
     .await;
-    assert!(
-        matches!(back_to_free, PlanGrantOutcome::Granted(_)),
-        "expected Granted, got {back_to_free:?}"
-    );
     // Requesting per_seat with omitted tier on a FREE org is rejected with InvalidBilling.
     let invalid = apply_grant(
         &test,
@@ -391,7 +392,7 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
     let test = common::setup().await;
     test.set_entitlement_mode(EntitlementMode::On);
     let op = common::user(&test, "founder").await;
-    let start_team = apply_grant(
+    grant_ok(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -402,10 +403,6 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
         },
     )
     .await;
-    assert!(
-        matches!(start_team, PlanGrantOutcome::Granted(_)),
-        "expected Granted, got {start_team:?}"
-    );
     let mut member_ids = vec![op.clone()];
     for i in 1..8 {
         member_ids.push(common::user(&test, &format!("team_member_{i}")).await);
@@ -413,7 +410,7 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
     assert_eq!(member_ids.len(), 8);
 
     // Downgrade to TEAM per_seat(3): all 8 existing members stay intact!
-    let reduced = apply_grant(
+    grant_ok(
         &test,
         &op,
         EntitlementGrantRequest {
@@ -425,10 +422,6 @@ async fn downgrade_below_headcount_preserves_members_and_blocks_direct_add() {
         },
     )
     .await;
-    assert!(
-        matches!(reduced, PlanGrantOutcome::Granted(_)),
-        "expected Granted, got {reduced:?}"
-    );
     for uid in &member_ids {
         assert!(
             test.is_organization_member(uid)
@@ -479,7 +472,7 @@ async fn statutory_mail_stays_exempt_across_all_6_tiers_and_billing_modes() {
             workspace_mail_per_month: Some(0),
             ..fvoci_model::EntitlementOverrides::default()
         };
-        let granted = apply_grant(
+        grant_ok(
             &test,
             &op,
             EntitlementGrantRequest {
@@ -492,10 +485,6 @@ async fn statutory_mail_stays_exempt_across_all_6_tiers_and_billing_modes() {
             },
         )
         .await;
-        assert!(
-            matches!(granted, PlanGrantOutcome::Granted(_)),
-            "expected Granted for {tier} {billing_mode}, got {granted:?}"
-        );
         let payload = MailPayload::new("{}".to_owned());
         let id_inv = new_id();
         let held_inv = test
@@ -673,38 +662,33 @@ async fn seed_extra_trashed_workspace(
     Some(extra_id)
 }
 
-async fn stamp_seed_at_t0(test: &TestStore, seed: &RetentionSeed) {
-    let t0_sql = time_sql(T0);
-    for stmt in [
+async fn stamp_seed_at(test: &TestStore, seed: &RetentionSeed, ts: i64) {
+    let t = time_sql(ts);
+    let mut stmts = vec![
         format!(
-            "UPDATE deleted_containers SET deleted_at = {t0_sql} WHERE id = '{}'",
+            "UPDATE deleted_containers SET deleted_at = {t} WHERE id = '{}'",
             seed.trashed_board
         ),
         format!(
-            "UPDATE deleted_blocks SET deleted_at = {t0_sql} WHERE id = '{}'",
+            "UPDATE deleted_blocks SET deleted_at = {t} WHERE id = '{}'",
             seed.trashed_block
         ),
         format!(
-            "UPDATE files SET unreferenced_at = {t0_sql} WHERE id = '{}'",
+            "UPDATE files SET unreferenced_at = {t} WHERE id = '{}'",
             seed.orphan_file
         ),
-    ] {
-        test.system()
-            .execute_unchecked(&stmt)
-            .await
-            .expect("stamp T0");
-    }
+    ];
     if let Some(ws) = &seed.trashed_ws {
-        test.system()
-            .execute_unchecked(&format!(
-                "UPDATE workspaces SET deleted_at = {t0_sql} WHERE id = '{ws}'"
-            ))
-            .await
-            .expect("stamp ws T0");
+        stmts.push(format!(
+            "UPDATE workspaces SET deleted_at = {t} WHERE id = '{ws}'"
+        ));
+    }
+    for stmt in stmts {
+        test.system().execute_unchecked(&stmt).await.expect("stamp");
     }
 }
 
-async fn seed_trashed_items(
+async fn seed_trash(
     test: &TestStore,
     org_id: &str,
     ws_id: &str,
@@ -779,7 +763,7 @@ async fn seed_trashed_items(
         trashed_block,
         trashed_ws,
     };
-    stamp_seed_at_t0(test, &seed).await;
+    stamp_seed_at(test, &seed, T0).await;
     seed
 }
 
@@ -807,12 +791,7 @@ async fn run_due_purges(test: &TestStore, now: i64, fallback_days: i64) {
         .expect("collect unreferenced due");
 }
 
-async fn assert_seed_state(
-    test: &TestStore,
-    seed: &RetentionSeed,
-    want: ExpectedState,
-    label: &str,
-) {
+async fn assert_seed(test: &TestStore, seed: &RetentionSeed, want: ExpectedState, label: &str) {
     let kept = matches!(want, ExpectedState::Kept);
     let scoped = test.for_org(&seed.org_id).expect("org");
     assert_eq!(
@@ -821,27 +800,30 @@ async fn assert_seed_state(
             .await
             .is_ok(),
         kept,
-        "{label}: deleted_container kept={kept}"
+        "{label}: board"
     );
     assert_eq!(
         scoped.get_deleted_block(&seed.trashed_block).await.is_ok(),
         kept,
-        "{label}: deleted_block kept={kept}"
+        "{label}: block"
     );
-    let file_exists = scoped
-        .get_file_record(&seed.live_board, "orphan.txt")
-        .await
-        .is_ok();
-    assert_eq!(file_exists, kept, "{label}: orphan file kept={kept}");
+    assert_eq!(
+        scoped
+            .get_file_record(&seed.live_board, "orphan.txt")
+            .await
+            .is_ok(),
+        kept,
+        "{label}: file"
+    );
     if let Some(ws_id) = &seed.trashed_ws {
-        let ws_exists = test
+        let exists = test
             .system()
             .workspaces_to_purge(i64::MAX)
             .await
-            .expect("list trashed workspaces")
+            .expect("list trashed ws")
             .iter()
             .any(|(_, id)| id == ws_id);
-        assert_eq!(ws_exists, kept, "{label}: trashed workspace kept={kept}");
+        assert_eq!(exists, kept, "{label}: workspace");
     }
 }
 
@@ -851,7 +833,7 @@ async fn grant_retention_org(
     org_id: &str,
     tier: Tier,
     days: Option<u32>,
-) {
+) -> i64 {
     let req = EntitlementGrantRequest {
         tier: Some(tier),
         overrides: EntitlementOverrides {
@@ -874,18 +856,20 @@ async fn grant_retention_org(
         })
         .await
         .expect("grant");
-    assert!(
-        matches!(outcome, PlanGrantOutcome::Granted(_)),
-        "{outcome:?}"
-    );
+    let PlanGrantOutcome::Granted(plan) = outcome else {
+        panic!("expected Granted, got {outcome:?}");
+    };
+    plan.granted_at
 }
 
 /// Under `entitlements = on`, trash and unreferenced-file cleanup enforce each org's
-/// resolved `trash_retention_days`: 8-day-old items are purged for `FREE` (7d) and
-/// personal spaces (7d), kept for `EDU` (14d), and 400-day-old items are never purged
-/// for `ENTERPRISE` (`NULL` indefinite) unless overridden; under `off`, server default runs.
+/// resolved `trash_retention_days`; switching `on -> off` grants a full server-default
+/// grace window before purging items previously held indefinitely.
 #[tokio::test]
 async fn per_org_trash_retention_enforces_tier_overrides_personal_and_indefinite() {
+    use ExpectedState::{Kept, Purged};
+    use TrashWorkspace::{Include, Omit};
+
     let test = common::setup().await;
     test.set_entitlement_mode(EntitlementMode::On);
     let unset = test.scoped(Tenant::Unset);
@@ -900,87 +884,117 @@ async fn per_org_trash_retention_enforces_tier_overrides_personal_and_indefinite
     grant_retention_org(&test, &op, &ent_org, Tier::Enterprise, None).await;
     grant_retention_org(&test, &op, &ent_ov_org, Tier::Enterprise, Some(30)).await;
 
-    let edu_admin = common::user(&test.for_org(&edu_org).expect("edu"), "edu_a").await;
-    let ent_admin = common::user(&test.for_org(&ent_org).expect("ent"), "ent_a").await;
-    let ent_ov_admin = common::user(&test.for_org(&ent_ov_org).expect("ov"), "ov_a").await;
+    let edu_a = common::user(&test.for_org(&edu_org).expect("edu"), "edu_a").await;
+    let ent_a = common::user(&test.for_org(&ent_org).expect("ent"), "ent_a").await;
+    let ov_a = common::user(&test.for_org(&ent_ov_org).expect("ov"), "ov_a").await;
 
-    let free_seed = seed_trashed_items(
-        &test,
-        &test.org_id,
-        &test.workspace_id,
-        &op,
-        TrashWorkspace::Include,
-    )
-    .await;
-    let edu_seed = seed_trashed_items(
-        &test,
-        &edu_org,
-        &edu_ws,
-        &edu_admin,
-        TrashWorkspace::Include,
-    )
-    .await;
-    let ent_seed = seed_trashed_items(
-        &test,
-        &ent_org,
-        &ent_ws,
-        &ent_admin,
-        TrashWorkspace::Include,
-    )
-    .await;
-    let ent_ov_seed = seed_trashed_items(
-        &test,
-        &ent_ov_org,
-        &ent_ov_ws,
-        &ent_ov_admin,
-        TrashWorkspace::Include,
-    )
-    .await;
-    let own_org_id = own_space.tenant().org_id().expect("own org id");
-    let own_seed = seed_trashed_items(&test, &own_org_id, &own_ws, &op, TrashWorkspace::Omit).await;
+    let free = seed_trash(&test, &test.org_id, &test.workspace_id, &op, Include).await;
+    let edu = seed_trash(&test, &edu_org, &edu_ws, &edu_a, Include).await;
+    let ent = seed_trash(&test, &ent_org, &ent_ws, &ent_a, Include).await;
+    let ov = seed_trash(&test, &ent_ov_org, &ent_ov_ws, &ov_a, Include).await;
+    let own_org = own_space.tenant().org_id().expect("own org id");
+    let own = seed_trash(&test, &own_org, &own_ws, &op, Omit).await;
 
-    // At T0 + 8 days: FREE (7d) and Personal (7d) are purged; EDU (14d) & ENTERPRISE stay.
+    // At T0 + 8d: FREE (7d) and Personal (7d) are purged; EDU (14d) & ENTERPRISE stay.
     run_due_purges(&test, T0 + 8 * DAY_MS, 30).await;
-    assert_seed_state(&test, &free_seed, ExpectedState::Purged, "FREE at 8d").await;
-    assert_seed_state(&test, &own_seed, ExpectedState::Purged, "Personal at 8d").await;
-    assert_seed_state(&test, &edu_seed, ExpectedState::Kept, "EDU at 8d").await;
-    assert_seed_state(&test, &ent_seed, ExpectedState::Kept, "ENTERPRISE at 8d").await;
-    assert_seed_state(
-        &test,
-        &ent_ov_seed,
-        ExpectedState::Kept,
-        "ENTERPRISE override(30d) at 8d",
-    )
-    .await;
+    assert_seed(&test, &free, Purged, "FREE 8d").await;
+    assert_seed(&test, &own, Purged, "Personal 8d").await;
+    assert_seed(&test, &edu, Kept, "EDU 8d").await;
+    assert_seed(&test, &ent, Kept, "ENT 8d").await;
+    assert_seed(&test, &ov, Kept, "ENT(30d) 8d").await;
 
-    // At T0 + 400 days: EDU (14d) & ENTERPRISE override(30d) are purged; ENTERPRISE (NULL) stays!
+    // At T0 + 400d: EDU (14d) & ENTERPRISE(30d) are purged; ENTERPRISE (NULL) stays.
     run_due_purges(&test, T0 + 400 * DAY_MS, 30).await;
-    assert_seed_state(&test, &edu_seed, ExpectedState::Purged, "EDU at 400d").await;
-    assert_seed_state(
-        &test,
-        &ent_ov_seed,
-        ExpectedState::Purged,
-        "ENTERPRISE override(30d) at 400d",
-    )
-    .await;
-    assert_seed_state(
-        &test,
-        &ent_seed,
-        ExpectedState::Kept,
-        "ENTERPRISE indefinite at 400d",
-    )
-    .await;
+    assert_seed(&test, &edu, Purged, "EDU 400d").await;
+    assert_seed(&test, &ov, Purged, "ENT(30d) 400d").await;
+    assert_seed(&test, &ent, Kept, "ENT indefinite 400d").await;
 
-    // Turning entitlements OFF falls back to server-wide default (30d), purging the 400d item.
+    // Switching On -> Off at T0 + 400d keeps ent for a 30d grace window, then purges at +431d.
     test.set_entitlement_mode(EntitlementMode::Off);
     run_due_purges(&test, T0 + 400 * DAY_MS, 30).await;
-    assert_seed_state(
-        &test,
-        &ent_seed,
-        ExpectedState::Purged,
-        "entitlements=off fallback at 400d",
-    )
-    .await;
+    assert_seed(&test, &ent, Kept, "On->Off grace 400d").await;
+    run_due_purges(&test, T0 + 431 * DAY_MS, 30).await;
+    assert_seed(&test, &ent, Purged, "On->Off after grace").await;
+
+    test.teardown().await;
+}
+
+/// Switching `off -> on` grants a non-retroactive grace window equal to each org's/personal
+/// space's resolved `trash_retention_days` so 15-day-old items survive the switch.
+#[tokio::test]
+async fn entitlement_mode_off_to_on_grants_non_retroactive_grace_window() {
+    use ExpectedState::{Kept, Purged};
+    use TrashWorkspace::{Include, Omit};
+
+    let test = common::setup().await;
+    let op = common::user(&test, "switch_op").await;
+    let (own_space, own_ws) = common::in_own_space(&test, &op).await;
+    let own_org = own_space.tenant().org_id().expect("own org id");
+
+    let free = seed_trash(&test, &test.org_id, &test.workspace_id, &op, Include).await;
+    let own = seed_trash(&test, &own_org, &own_ws, &op, Omit).await;
+
+    // Observe `off` at T0 + 15d (items are 15d old < 30d server default -> kept).
+    let t_switch = T0 + 15 * DAY_MS;
+    run_due_purges(&test, t_switch, 30).await;
+    assert_seed(&test, &free, Kept, "FREE off 15d").await;
+    assert_seed(&test, &own, Kept, "Personal off 15d").await;
+
+    // Switch Off -> On at T_switch: items >7d old must still be KEPT during the 7d grace window.
+    test.set_entitlement_mode(EntitlementMode::On);
+    run_due_purges(&test, t_switch, 30).await;
+    assert_seed(&test, &free, Kept, "FREE Off->On").await;
+    assert_seed(&test, &own, Kept, "Personal Off->On").await;
+
+    // After 8d (past 7d grace), both FREE and personal items are purged.
+    run_due_purges(&test, t_switch + 8 * DAY_MS, 30).await;
+    assert_seed(&test, &free, Purged, "FREE switch+8d").await;
+    assert_seed(&test, &own, Purged, "Personal switch+8d").await;
+
+    test.teardown().await;
+}
+
+/// Downgrading from ENTERPRISE (`NULL`) or `TEAM_PRO` (`365d`) to FREE (`7d`) stamps
+/// `retention_lowered_at` so 100-day-old trash survives until 7 days after the downgrade.
+#[tokio::test]
+async fn plan_downgrade_grants_non_retroactive_trash_retention_grace_window() {
+    use ExpectedState::{Kept, Purged};
+    use TrashWorkspace::Include;
+
+    let test = common::setup().await;
+    test.set_entitlement_mode(EntitlementMode::On);
+    let unset = test.scoped(Tenant::Unset);
+    let op = common::user(&test, "downgrade_op").await;
+
+    let (ent_org, ent_ws) = common::organization(&unset, "dg-ent").await;
+    let (tp_org, tp_ws) = common::organization(&unset, "dg-tp").await;
+    grant_retention_org(&test, &op, &ent_org, Tier::Enterprise, None).await;
+    grant_retention_org(&test, &op, &tp_org, Tier::TeamPro, None).await;
+    let ent_a = common::user(&test.for_org(&ent_org).expect("ent"), "dg_ea").await;
+    let tp_a = common::user(&test.for_org(&tp_org).expect("tp"), "dg_ta").await;
+
+    let ent = seed_trash(&test, &ent_org, &ent_ws, &ent_a, Include).await;
+    let tp = seed_trash(&test, &tp_org, &tp_ws, &tp_a, Include).await;
+
+    // Downgrade both orgs to FREE (7d) and stamp their trashed items 100d before downgrade.
+    let t1 = grant_retention_org(&test, &op, &ent_org, Tier::Free, None).await;
+    let t2 = grant_retention_org(&test, &op, &tp_org, Tier::Free, None).await;
+    let t_dg = t1.max(t2);
+    stamp_seed_at(&test, &ent, t_dg - 100 * DAY_MS).await;
+    stamp_seed_at(&test, &tp, t_dg - 100 * DAY_MS).await;
+
+    // Immediately after downgrade (and at +6d): 100d-old items stay protected by the 7d grace.
+    run_due_purges(&test, t_dg, 30).await;
+    assert_seed(&test, &ent, Kept, "ENT->FREE 0d").await;
+    assert_seed(&test, &tp, Kept, "TP->FREE 0d").await;
+    run_due_purges(&test, t_dg + 6 * DAY_MS, 30).await;
+    assert_seed(&test, &ent, Kept, "ENT->FREE +6d").await;
+    assert_seed(&test, &tp, Kept, "TP->FREE +6d").await;
+
+    // At T_downgrade + 8d: grace elapsed -> both are purged.
+    run_due_purges(&test, t_dg + 8 * DAY_MS, 30).await;
+    assert_seed(&test, &ent, Purged, "ENT->FREE +8d").await;
+    assert_seed(&test, &tp, Purged, "TP->FREE +8d").await;
 
     test.teardown().await;
 }

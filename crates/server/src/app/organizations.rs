@@ -79,15 +79,7 @@ impl App {
             device,
         )
         .await;
-        let trash_retention_days = match self.store().entitlement_mode() {
-            EntitlementMode::Off => Some(self.config().trash_retention_days),
-            EntitlementMode::On => {
-                self.in_organization(&started.org_id)?
-                    .entitlements()
-                    .await?
-                    .trash_retention_days
-            }
-        };
+        let trash_retention_days = self.trash_retention_in(&started.org_id).await?;
         Ok(UserWorkspace {
             id: started.workspace_id,
             org_id: started.org_id,

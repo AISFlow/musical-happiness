@@ -151,7 +151,6 @@
         bind:open={trashOpen}
         {trash}
         {workspace}
-        retentionDays={days}
         title={m.course_trash()}
         description={days === null
           ? m.course_trash_retention_indefinite()

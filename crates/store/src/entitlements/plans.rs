@@ -190,6 +190,7 @@ impl Store {
                 };
             write_grant(scope, &org_id, grant, tier, billing).await?;
             let set = read_plan(scope, &org_id, PlanRead::Read).await?;
+            update_retention_lowered_at(scope, &org_id, &current, &set).await?;
             // The record says the plan before and after, as they were in this
             // transaction: a grant that keeps the tier, or auto-snaps seats, says which.
             let mut audit = grant.audit.clone();
@@ -199,6 +200,39 @@ impl Store {
         })
         .await
     }
+}
+
+/// Stamps `retention_lowered_at` when a grant shortens resolved trash retention so
+/// already-trashed items keep a full non-retroactive grace window, clears it when
+/// switching to indefinite (`NULL`) retention, and leaves it untouched otherwise.
+async fn update_retention_lowered_at(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    before: &OrgPlan,
+    after: &OrgPlan,
+) -> Result<(), StoreError> {
+    let old_days = before.resolve(EntitlementMode::On).trash_retention_days;
+    let new_days = after.resolve(EntitlementMode::On).trash_retention_days;
+    let lowered = match (old_days, new_days) {
+        (None, Some(_)) => true,
+        (Some(old), Some(new)) => new < old,
+        (_, None) => false,
+    };
+    if lowered {
+        let mut sql = scope.sql("UPDATE org_entitlements SET retention_lowered_at = ");
+        sql.changing_no_access()
+            .bind(Time(after.granted_at))
+            .push_bind(" WHERE org_id = ", Id(org_id));
+        scope.execute(sql).await?;
+    } else if new_days.is_none() {
+        let mut sql =
+            scope.sql("UPDATE org_entitlements SET retention_lowered_at = NULL WHERE org_id = ");
+        sql.changing_no_access()
+            .bind(Id(org_id))
+            .push(" AND retention_lowered_at IS NOT NULL");
+        scope.execute(sql).await?;
+    }
+    Ok(())
 }
 
 /// Reads `per_seat_break_even_seats` of `tier` from `entitlement_tiers`.

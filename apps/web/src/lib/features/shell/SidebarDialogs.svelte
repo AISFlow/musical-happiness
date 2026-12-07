@@ -83,7 +83,6 @@
       bind:open={trashOpen}
       {trash}
       {workspace}
-      retentionDays={days}
       title={m.shell_trash()}
       description={days === null
         ? m.shell_trash_boards_retention_indefinite()

@@ -393,7 +393,6 @@
         bind:open={trashOpen}
         {trash}
         {workspace}
-        {retentionDays}
         title={m.shell_trash_cards()}
         description={retentionDays === null
           ? m.shell_trash_cards_retention_indefinite()

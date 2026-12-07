@@ -23,8 +23,8 @@ export function forTrashDays<Inputs extends object>(
   one: (inputs: Inputs) => string,
   other: (inputs: Inputs & { days: number }) => string,
   inputs: Inputs,
-  indefinite?: (inputs: Inputs) => string,
+  indefinite: (inputs: Inputs) => string,
 ): string {
-  if (days === null) return indefinite ? indefinite(inputs) : '';
+  if (days === null) return indefinite(inputs);
   return days === 1 ? one(inputs) : other({ ...inputs, days });
 }

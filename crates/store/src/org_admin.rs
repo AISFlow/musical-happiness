@@ -421,9 +421,13 @@ impl Store {
         .await
     }
 
-    /// Removes for good a workspace of the handle's organization put in the trash
-    /// before `deleted_before`, with its boards, files, categories, members, and audit
-    /// log. Nothing happens if it is in use or trashed at `deleted_before` or later.
+    /// Removes for good a workspace of the handle's organization that was put in the
+    /// trash before `deleted_before`, and everything in it: each of its boards goes into
+    /// the trash as a board that is deleted does, and from there for good with every
+    /// other board of it in the trash, as the boards of the trash go
+    /// ([`Store::purge_trash`]): their files are doomed. Then its categories, its
+    /// members and its audit log go with it. Nothing happens to a workspace that is not
+    /// there, in use, or in the trash since `deleted_before` or later.
     ///
     /// # Errors
     ///

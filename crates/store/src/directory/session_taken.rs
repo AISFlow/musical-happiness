@@ -5,7 +5,7 @@ use fvoci_model::{OrgKind, Session, UserWorkspace, WorkspaceRole};
 
 use super::{IN_USE, org_kind, role};
 use crate::db::{Id, Scope};
-use crate::entitlements::{ORG_RETENTION_DAYS_EXPR, push_org_retention_joins};
+use crate::entitlements::{push_org_retention_days, push_org_retention_joins};
 use crate::error::StoreError;
 
 /// How a session was made, and what it has confirmed since: all that the rule reads
@@ -214,13 +214,15 @@ pub(crate) async fn memberships_of(
     let mut sql = scope.sql([
         "SELECT t.id, t.org_id, t.name, wm.role, p.id, o.kind, ",
         HAS_PASSWORD,
-        ", ",
-        ORG_RETENTION_DAYS_EXPR,
-        " FROM workspace_members AS wm \
+        ", (",
+    ]);
+    push_org_retention_days(&mut sql, "o");
+    sql.push(
+        ")::bigint FROM workspace_members AS wm \
          JOIN users AS u ON u.id = wm.user_id \
          JOIN workspaces AS t ON t.id = wm.workspace_id \
          JOIN organizations AS o ON o.id = t.org_id",
-    ]);
+    );
     push_org_retention_joins(&mut sql);
     sql.push_bind(
         " LEFT JOIN oidc_providers AS p ON p.org_id = t.org_id AND p.sso_required = ",
