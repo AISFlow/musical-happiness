@@ -119,6 +119,12 @@ async fn handle_dav(
         Some(Method::Put | Method::Mkcol | Method::Proppatch | Method::Lock) => PathMode::Write,
         _ => PathMode::Lookup,
     };
+    if orig_uri.to_string().contains('#') {
+        return dav_error_response(
+            StatusCode::BAD_REQUEST,
+            "request URI must not contain a '#' fragment",
+        );
+    }
     let route = match parse_dav_route(orig_uri.path(), &base_path, path_mode) {
         Ok(r) => r,
         Err(RouteParseError::NotUnderDav) => return StatusCode::NOT_FOUND.into_response(),

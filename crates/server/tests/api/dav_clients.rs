@@ -513,6 +513,45 @@ async fn verify_tus_errors_and_locks(ts: &TestServer, token: &str) {
     let gone = send_abs("HEAD", &loc, token, &[("tus-resumable", "1.0.0")], vec![]).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND, "terminated -> 404");
 
+    verify_tus_expiry_and_locks(ts, token).await;
+}
+
+async fn verify_tus_expiry_and_locks(ts: &TestServer, token: &str) {
+    // Stale DAV TUS upload session is swept after expiry (and releases its quota).
+    let stale_meta = encode_tus_meta(&[("filename", "stale-dav.bin")]);
+    let stale = dav_send(
+        &ts.base_url,
+        "POST",
+        "/dav/personal/",
+        Some(token),
+        &[
+            ("tus-resumable", "1.0.0"),
+            ("upload-length", "32"),
+            ("upload-metadata", &stale_meta),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(stale.status, StatusCode::CREATED, "open stale DAV TUS");
+    let stale_loc = stale.header("location").expect("stale loc").to_owned();
+    let far_future = fvoci_server::auth::now_millis() + 24 * 60 * 60 * 1_000;
+    let swept = ts
+        .app
+        .housekeeping()
+        .clean_up_uploads(far_future)
+        .await
+        .expect("sweep stale DAV TUS");
+    assert!(swept.removed >= 1, "expired DAV TUS must be swept");
+    let swept_head = send_abs(
+        "HEAD",
+        &stale_loc,
+        token,
+        &[("tus-resumable", "1.0.0")],
+        vec![],
+    )
+    .await;
+    assert_eq!(swept_head.status, StatusCode::NOT_FOUND, "swept -> 404");
+
     // Locked target refuses TUS POST with 423 Locked.
     assert_eq!(
         dav_send(
