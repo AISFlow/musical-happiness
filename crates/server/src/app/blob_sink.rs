@@ -11,7 +11,10 @@
 //! - Reservation lives inside the sink; dropping an unfinished sink immediately aborts
 //!   multipart, removes temp files, releases the reservation, and counts the abort metric.
 
+mod dav;
 mod finalize;
+
+pub use self::dav::DavPutTarget;
 
 use std::path::PathBuf;
 

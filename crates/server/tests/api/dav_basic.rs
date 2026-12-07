@@ -1,0 +1,787 @@
+//! Integration tests for core WebDAV (RFC 4918 Class 1 & 3, RFC 4331 quota, RFC 5689
+//! extended `MKCOL`), device token lifecycle, HTTP Basic auth isolation, streaming `PUT` /
+//! `GET` / `Range` / `Content-Range` refusal, HTML/SVG sandboxing, and trusted-proxy
+//! `Destination` handling.
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use fvoci_model::dav::{DavToken, DavTokenScope, IssuedDavToken};
+use reqwest::{Method, StatusCode};
+use serde_json::json;
+
+use crate::common::{Client, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+
+/// Raw HTTP response from a WebDAV request.
+pub(crate) struct DavResp {
+    pub(crate) status: StatusCode,
+    pub(crate) headers: reqwest::header::HeaderMap,
+    pub(crate) body: Vec<u8>,
+}
+
+impl DavResp {
+    pub(crate) fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    pub(crate) fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).and_then(|v| v.to_str().ok())
+    }
+}
+
+/// Issues a WebDAV device token via the session REST API.
+pub(crate) async fn issue_dav_token(client: &Client, payload: serde_json::Value) -> IssuedDavToken {
+    let resp = client.post("/users/me/dav-tokens", &payload).await;
+    resp.check_created();
+    resp.value()
+        .as_object()
+        .expect("issued dav token json object");
+    serde_json::from_slice(&resp.body).expect("parse IssuedDavToken")
+}
+
+/// Sends an HTTP/WebDAV request authenticated with HTTP Basic (`user:token`).
+pub(crate) async fn dav_send(
+    base_url: &str,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    extra_headers: &[(&str, &str)],
+    body: Vec<u8>,
+) -> DavResp {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("http client");
+    let m = Method::from_bytes(method.as_bytes()).expect("valid method");
+    let mut req = http.request(m, format!("{base_url}{path}")).body(body);
+    if let Some(secret) = token {
+        let cred = STANDARD.encode(format!("davuser:{secret}"));
+        req = req.header("authorization", format!("Basic {cred}"));
+    }
+    for &(k, v) in extra_headers {
+        req = req.header(k, v);
+    }
+    let resp = req.send().await.expect("send dav request");
+    let status = resp.status();
+    let headers = resp.headers().clone();
+    let bytes = resp.bytes().await.expect("read dav body").to_vec();
+    DavResp {
+        status,
+        headers,
+        body: bytes,
+    }
+}
+
+#[tokio::test]
+async fn dav_tokens_lifecycle_basic_auth_isolation_and_rate_limit() {
+    let ts = Setup::native()
+        .configure(|cfg| {
+            cfg.login_address_attempts_per_minute = 8;
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+
+    let personal = issue_dav_token(&ts.client, json!({"name": "Mac Finder"})).await;
+    let listed: Vec<DavToken> = ts.client.get("/users/me/dav-tokens").await.ok_json();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, personal.dav_token.id);
+    assert!(listed[0].token_prefix.starts_with("fvoci_dav_"));
+
+    // Missing auth -> 401 Basic challenge; session cookie NEVER authenticates /dav/**.
+    let unauth = dav_send(&ts.base_url, "OPTIONS", "/dav/personal/", None, &[], vec![]).await;
+    assert_eq!(unauth.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        unauth.header("www-authenticate"),
+        Some(r#"Basic realm="fvoci WebDAV", charset="UTF-8""#)
+    );
+    let cookie_header = format!("fvoci_session={}", ts.client.token);
+    let with_cookie = dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        "/dav/personal/",
+        None,
+        &[("cookie", &cookie_header), ("depth", "0")],
+        vec![],
+    )
+    .await;
+    assert_eq!(with_cookie.status, StatusCode::UNAUTHORIZED);
+
+    // Valid Basic auth succeeds on OPTIONS & PROPFIND.
+    let ok_opts = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some(&personal.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(ok_opts.status, StatusCode::OK);
+    assert_eq!(ok_opts.header("dav"), Some("1, 2, 3, extended-mkcol"));
+    assert_eq!(ok_opts.header("ms-author-via"), Some("DAV"));
+
+    // library_sync-only token rejected on /dav/** with 403, but accepted by verify_dav_token.
+    let lib_tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "Zotero Sync", "scopes": ["library_sync"]}),
+    )
+    .await;
+    let denied = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some(&lib_tok.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(denied.status, StatusCode::FORBIDDEN);
+    let verified = ts
+        .app
+        .verify_dav_token(&lib_tok.token, DavTokenScope::LibrarySync, None)
+        .await
+        .expect("library_sync verifies outside /dav/**");
+    assert_eq!(verified.token_id, lib_tok.dav_token.id);
+
+    verify_workspace_scope_revocation_and_rate_limit(&ts, &personal).await;
+    ts.teardown().await;
+}
+
+async fn verify_workspace_scope_revocation_and_rate_limit(
+    ts: &TestServer,
+    personal: &IssuedDavToken,
+) {
+    let ws_token = issue_dav_token(
+        &ts.client,
+        json!({"name": "Workspace rclone", "workspaceId": TEST_WORKSPACE_ID}),
+    )
+    .await;
+    let allowed = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        &format!("/dav/w/{TEST_WORKSPACE_ID}/"),
+        Some(&ws_token.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        allowed.status,
+        StatusCode::OK,
+        "workspace token opens its ws"
+    );
+    let ws_personal = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some(&ws_token.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        ws_personal.status,
+        StatusCode::FORBIDDEN,
+        "workspace-pinned token cannot open /dav/personal/"
+    );
+    let ws_other = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        &format!("/dav/w/{ROOT_WORKSPACE_ID}/"),
+        Some(&ws_token.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        ws_other.status,
+        StatusCode::FORBIDDEN,
+        "workspace-pinned token cannot open another workspace"
+    );
+
+    // Revoke token -> immediate 401.
+    ts.client
+        .delete(&format!("/users/me/dav-tokens/{}", personal.dav_token.id))
+        .await
+        .check_no_content();
+    let revoked = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some(&personal.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(revoked.status, StatusCode::UNAUTHORIZED, "revoked -> 401");
+
+    // Failed Basic auth guesses rate-limit per IP with 429 + Retry-After
+    // (`revoked` above already counted as guess #1 out of 8).
+    for _ in 0..7 {
+        let bad = dav_send(
+            &ts.base_url,
+            "OPTIONS",
+            "/dav/personal/",
+            Some("fvoci_dav_invalid_guess"),
+            &[],
+            vec![],
+        )
+        .await;
+        assert_eq!(bad.status, StatusCode::UNAUTHORIZED, "bad guess -> 401");
+    }
+    let limited = dav_send(
+        &ts.base_url,
+        "OPTIONS",
+        "/dav/personal/",
+        Some("fvoci_dav_invalid_guess"),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        limited.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "4th bad guess hits per-IP rate limit"
+    );
+    assert!(
+        limited.header("retry-after").is_some(),
+        "429 carries Retry-After"
+    );
+}
+
+#[tokio::test]
+async fn dav_put_get_head_range_sandbox_content_range_and_dedup_race() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(&ts.client, json!({"name": "Client"})).await;
+
+    // 0-byte PUT succeeds without touching S3, then full PUT replaces it (204).
+    let empty = dav_send(
+        &ts.base_url,
+        "PUT",
+        "/dav/personal/hello.txt",
+        Some(&tok.token),
+        &[("content-type", "text/plain")],
+        vec![],
+    )
+    .await;
+    assert_eq!(empty.status, StatusCode::CREATED);
+    assert!(empty.header("etag").is_some());
+    let get_empty = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/hello.txt",
+        Some(&tok.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(get_empty.status, StatusCode::OK);
+    assert_eq!(get_empty.body, Vec::<u8>::new());
+
+    let put = dav_send(
+        &ts.base_url,
+        "PUT",
+        "/dav/personal/hello.txt",
+        Some(&tok.token),
+        &[("content-type", "text/plain")],
+        b"0123456789".to_vec(),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::NO_CONTENT);
+    let etag = put.header("etag").expect("etag").to_owned();
+
+    // Content-Range on PUT is refused with 400 and preserves existing content untouched.
+    let partial_put = dav_send(
+        &ts.base_url,
+        "PUT",
+        "/dav/personal/hello.txt",
+        Some(&tok.token),
+        &[("content-range", "bytes 0-3/10")],
+        b"XXXX".to_vec(),
+    )
+    .await;
+    assert_eq!(partial_put.status, StatusCode::BAD_REQUEST);
+    let intact = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/hello.txt",
+        Some(&tok.token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(intact.body, b"0123456789");
+
+    verify_ranges_sandbox_and_dedup_race(&ts, &tok.token, &etag).await;
+    ts.teardown().await;
+}
+
+async fn verify_ranges_sandbox_and_dedup_race(ts: &TestServer, token: &str, etag: &str) {
+    let head = dav_send(
+        &ts.base_url,
+        "HEAD",
+        "/dav/personal/hello.txt",
+        Some(token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(head.status, StatusCode::OK, "HEAD 200");
+    assert_eq!(head.header("content-length"), Some("10"), "HEAD length");
+    assert_eq!(head.header("accept-ranges"), Some("bytes"), "Accept-Ranges");
+    assert_eq!(head.body, Vec::<u8>::new(), "HEAD has empty body");
+
+    let range = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/hello.txt",
+        Some(token),
+        &[("range", "bytes=2-5"), ("if-range", etag)],
+        vec![],
+    )
+    .await;
+    assert_eq!(range.status, StatusCode::PARTIAL_CONTENT, "206 slice");
+    assert_eq!(range.header("content-range"), Some("bytes 2-5/10"), "CR");
+    assert_eq!(range.body, b"2345", "slice bytes");
+
+    let mismatch_if_range = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/hello.txt",
+        Some(token),
+        &[("range", "bytes=2-5"), ("if-range", "\"stale\"")],
+        vec![],
+    )
+    .await;
+    assert_eq!(
+        mismatch_if_range.status,
+        StatusCode::OK,
+        "stale If-Range serves full 200"
+    );
+    assert_eq!(mismatch_if_range.body, b"0123456789", "full body");
+
+    let bad_range = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/hello.txt",
+        Some(token),
+        &[("range", "bytes=50-60")],
+        vec![],
+    )
+    .await;
+    assert_eq!(bad_range.status, StatusCode::RANGE_NOT_SATISFIABLE, "416");
+    assert_eq!(
+        bad_range.header("content-range"),
+        Some("bytes */10"),
+        "*/10"
+    );
+
+    verify_html_svg_sandbox_and_dedup_race(ts, token).await;
+}
+
+async fn verify_html_svg_sandbox_and_dedup_race(ts: &TestServer, token: &str) {
+    // HTML and SVG downloads carry CSP: sandbox and nosniff.
+    for (name, ct, payload) in [
+        (
+            "page.html",
+            "text/html",
+            b"<script>alert(1)</script>".as_slice(),
+        ),
+        (
+            "pic.svg",
+            "image/svg+xml",
+            b"<svg onload='alert(1)'/>".as_slice(),
+        ),
+    ] {
+        let p = dav_send(
+            &ts.base_url,
+            "PUT",
+            &format!("/dav/personal/{name}"),
+            Some(token),
+            &[("content-type", ct)],
+            payload.to_vec(),
+        )
+        .await;
+        assert_eq!(p.status, StatusCode::CREATED, "put {name}");
+        let g = dav_send(
+            &ts.base_url,
+            "GET",
+            &format!("/dav/personal/{name}"),
+            Some(token),
+            &[],
+            vec![],
+        )
+        .await;
+        assert_eq!(g.status, StatusCode::OK, "get {name}");
+        assert_eq!(
+            g.header("content-security-policy"),
+            Some("sandbox; frame-ancestors 'none'"),
+            "{name} must be sandboxed"
+        );
+        assert_eq!(
+            g.header("x-content-type-options"),
+            Some("nosniff"),
+            "{name} must carry nosniff"
+        );
+    }
+
+    // Two identical PUTs racing concurrently share one deduplicated blob cleanly.
+    let shared_bytes = vec![0xAB_u8; 32 * 1024];
+    let (r1, r2) = tokio::join!(
+        dav_send(
+            &ts.base_url,
+            "PUT",
+            "/dav/personal/race-a.bin",
+            Some(token),
+            &[],
+            shared_bytes.clone(),
+        ),
+        dav_send(
+            &ts.base_url,
+            "PUT",
+            "/dav/personal/race-b.bin",
+            Some(token),
+            &[],
+            shared_bytes.clone(),
+        ),
+    );
+    assert_eq!(r1.status, StatusCode::CREATED, "race-a created");
+    assert_eq!(r2.status, StatusCode::CREATED, "race-b created");
+    let g1 = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/race-a.bin",
+        Some(token),
+        &[],
+        vec![],
+    )
+    .await;
+    let g2 = dav_send(
+        &ts.base_url,
+        "GET",
+        "/dav/personal/race-b.bin",
+        Some(token),
+        &[],
+        vec![],
+    )
+    .await;
+    assert_eq!(g1.body, shared_bytes, "race-a bytes intact");
+    assert_eq!(g2.body, shared_bytes, "race-b bytes intact");
+}
+
+#[tokio::test]
+async fn dav_mkcol_propfind_quota_proppatch_copy_move_and_proxy_destination() {
+    let ts = Setup::native()
+        .configure(|cfg| {
+            cfg.trusted_proxies = vec!["127.0.0.1".to_owned(), "::1".to_owned()];
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "WS Client", "workspaceId": TEST_WORKSPACE_ID}),
+    )
+    .await;
+    let base = format!("/dav/w/{TEST_WORKSPACE_ID}");
+
+    // Plain MKCOL + duplicate 405 + missing parent 409 + non-XML 415.
+    assert_eq!(
+        dav_send(
+            &ts.base_url,
+            "MKCOL",
+            &format!("{base}/docs"),
+            Some(&tok.token),
+            &[],
+            vec![]
+        )
+        .await
+        .status,
+        StatusCode::CREATED
+    );
+    assert_eq!(
+        dav_send(
+            &ts.base_url,
+            "MKCOL",
+            &format!("{base}/docs"),
+            Some(&tok.token),
+            &[],
+            vec![]
+        )
+        .await
+        .status,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        dav_send(
+            &ts.base_url,
+            "MKCOL",
+            &format!("{base}/missing/sub"),
+            Some(&tok.token),
+            &[],
+            vec![]
+        )
+        .await
+        .status,
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        dav_send(
+            &ts.base_url,
+            "MKCOL",
+            &format!("{base}/bad"),
+            Some(&tok.token),
+            &[("content-type", "text/plain")],
+            b"not xml".to_vec()
+        )
+        .await
+        .status,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+    );
+
+    verify_extended_mkcol(&ts, &base, &tok.token).await;
+    verify_propfind_and_proppatch(&ts, &base, &tok.token).await;
+    verify_copy_move_delete(&ts, &base, &tok.token).await;
+
+    // Shared org WebDAV activity recorded in org_daily_activity (product stats).
+    let day = fvoci_model::product_stats::UtcDay::from(jiff::Timestamp::now());
+    ts.app
+        .store()
+        .compute_product_daily_stats(day, ts.app.config().max_org_storage_bytes)
+        .await
+        .expect("product stats recompute succeeds");
+    let rows = ts
+        .app
+        .store()
+        .product_daily_stats(day)
+        .await
+        .expect("product stats read succeeds");
+    assert!(
+        rows.iter()
+            .any(|r| r.metric == fvoci_model::product_stats::ProductStatMetric::ActiveOrgsWebdav),
+        "product_daily_stats must include active_orgs_webdav"
+    );
+    ts.teardown().await;
+}
+
+async fn verify_extended_mkcol(ts: &TestServer, base: &str, token: &str) {
+    // Extended MKCOL (RFC 5689): valid, unsupported resourcetype (403), unclosed XML (400).
+    let ext_ok = br#"<?xml version="1.0"?>
+        <D:mkcol xmlns:D="DAV:" xmlns:x="urn:x">
+          <D:set><D:prop>
+            <D:resourcetype><D:collection/></D:resourcetype>
+            <x:tag>alpha</x:tag>
+          </D:prop></D:set>
+        </D:mkcol>"#;
+    let mk_ext = dav_send(
+        &ts.base_url,
+        "MKCOL",
+        &format!("{base}/ext"),
+        Some(token),
+        &[("content-type", "application/xml")],
+        ext_ok.to_vec(),
+    )
+    .await;
+    assert_eq!(mk_ext.status, StatusCode::CREATED, "extended MKCOL 201");
+    assert!(
+        mk_ext.text().contains("mkcol-response"),
+        "mkcol-response body"
+    );
+
+    let ext_bad_rt = br#"<?xml version="1.0"?>
+        <D:mkcol xmlns:D="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav">
+          <D:set><D:prop>
+            <D:resourcetype><D:collection/><C:calendar/></D:resourcetype>
+          </D:prop></D:set>
+        </D:mkcol>"#;
+    let bad_rt = dav_send(
+        &ts.base_url,
+        "MKCOL",
+        &format!("{base}/cal"),
+        Some(token),
+        &[("content-type", "application/xml")],
+        ext_bad_rt.to_vec(),
+    )
+    .await;
+    assert_eq!(bad_rt.status, StatusCode::FORBIDDEN, "bad resourcetype 403");
+    assert!(
+        bad_rt.text().contains("valid-resourcetype"),
+        "valid-resourcetype precondition"
+    );
+
+    let unclosed = dav_send(
+        &ts.base_url,
+        "MKCOL",
+        &format!("{base}/broken"),
+        Some(token),
+        &[("content-type", "application/xml")],
+        b"<D:mkcol xmlns:D=\"DAV:\">".to_vec(),
+    )
+    .await;
+    assert_eq!(unclosed.status, StatusCode::BAD_REQUEST, "unclosed XML 400");
+}
+
+async fn verify_propfind_and_proppatch(ts: &TestServer, base: &str, token: &str) {
+    let put = dav_send(
+        &ts.base_url,
+        "PUT",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[],
+        b"hello world".to_vec(),
+    )
+    .await;
+    assert_eq!(put.status, StatusCode::CREATED, "put a.txt");
+
+    // PROPFIND Depth: infinity -> 403 <D:propfind-finite-depth/>; Depth: 1 + RFC 4331 quota.
+    let inf = dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        &format!("{base}/docs/"),
+        Some(token),
+        &[("depth", "infinity")],
+        vec![],
+    )
+    .await;
+    assert_eq!(inf.status, StatusCode::FORBIDDEN, "Depth: infinity refused");
+    assert!(
+        inf.text().contains("propfind-finite-depth"),
+        "finite depth precondition"
+    );
+
+    let quota_body = br#"<?xml version="1.0"?>
+        <D:propfind xmlns:D="DAV:">
+          <D:prop><D:quota-used-bytes/><D:quota-available-bytes/><D:getetag/></D:prop>
+        </D:propfind>"#;
+    let pf = dav_send(
+        &ts.base_url,
+        "PROPFIND",
+        &format!("{base}/docs/"),
+        Some(token),
+        &[("depth", "1")],
+        quota_body.to_vec(),
+    )
+    .await;
+    assert_eq!(pf.status, StatusCode::MULTI_STATUS, "PROPFIND 207");
+    let pf_text = pf.text();
+    assert!(pf_text.contains("quota-used-bytes"), "{pf_text}");
+    assert!(pf_text.contains("a.txt"), "{pf_text}");
+
+    // PROPPATCH sets dead property, then rejects protected property atomically (403 + 424).
+    let patch_ok = br#"<?xml version="1.0"?>
+        <D:propertyupdate xmlns:D="DAV:" xmlns:x="urn:x">
+          <D:set><D:prop><x:note>kept</x:note></D:prop></D:set>
+        </D:propertyupdate>"#;
+    let pp1 = dav_send(
+        &ts.base_url,
+        "PROPPATCH",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[],
+        patch_ok.to_vec(),
+    )
+    .await;
+    assert_eq!(pp1.status, StatusCode::MULTI_STATUS, "PROPPATCH 207");
+    assert!(pp1.text().contains("200 OK"), "{}", pp1.text());
+
+    let patch_protected = br#"<?xml version="1.0"?>
+        <D:propertyupdate xmlns:D="DAV:" xmlns:x="urn:x">
+          <D:set><D:prop>
+            <x:note>should-rollback</x:note>
+            <D:getetag>fake</D:getetag>
+          </D:prop></D:set>
+        </D:propertyupdate>"#;
+    let pp2 = dav_send(
+        &ts.base_url,
+        "PROPPATCH",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[],
+        patch_protected.to_vec(),
+    )
+    .await;
+    assert_eq!(pp2.status, StatusCode::MULTI_STATUS, "protected 207");
+    let pp2_text = pp2.text();
+    assert!(
+        pp2_text.contains("cannot-modify-protected-property"),
+        "{pp2_text}"
+    );
+    assert!(pp2_text.contains("424 Failed Dependency"), "{pp2_text}");
+}
+
+async fn verify_copy_move_delete(ts: &TestServer, base: &str, token: &str) {
+    // Trusted-proxy HTTPS Destination succeeds on COPY; Overwrite: F -> 412; foreign host -> 502.
+    let copy = dav_send(
+        &ts.base_url,
+        "COPY",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[
+            ("x-forwarded-proto", "https"),
+            ("x-forwarded-host", "dav.example.com"),
+            (
+                "destination",
+                &format!("https://dav.example.com{base}/docs/b.txt"),
+            ),
+            ("overwrite", "F"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(copy.status, StatusCode::CREATED, "proxy COPY 201");
+
+    let no_overwrite = dav_send(
+        &ts.base_url,
+        "COPY",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[
+            ("destination", &format!("{base}/docs/b.txt")),
+            ("overwrite", "F"),
+        ],
+        vec![],
+    )
+    .await;
+    assert_eq!(no_overwrite.status, StatusCode::PRECONDITION_FAILED, "412");
+
+    let foreign = dav_send(
+        &ts.base_url,
+        "COPY",
+        &format!("{base}/docs/a.txt"),
+        Some(token),
+        &[(
+            "destination",
+            &format!("https://evil.example{base}/docs/c.txt"),
+        )],
+        vec![],
+    )
+    .await;
+    assert_eq!(foreign.status, StatusCode::BAD_GATEWAY, "foreign host 502");
+
+    let moved = dav_send(
+        &ts.base_url,
+        "MOVE",
+        &format!("{base}/docs/b.txt"),
+        Some(token),
+        &[("destination", &format!("{base}/docs/c.txt"))],
+        vec![],
+    )
+    .await;
+    assert_eq!(moved.status, StatusCode::CREATED, "MOVE 201");
+    assert_eq!(
+        dav_send(
+            &ts.base_url,
+            "DELETE",
+            &format!("{base}/docs/c.txt"),
+            Some(token),
+            &[],
+            vec![]
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT,
+        "DELETE 204"
+    );
+}

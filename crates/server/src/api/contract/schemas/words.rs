@@ -61,4 +61,12 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("WorkspaceRole", Members::AsWritten),
     ("OrgRole", Members::AsWritten),
     ("OrgKind", Members::AsWritten),
+    ("DavTokenScope", Members::AsWritten),
+    ("FavoriteKind", Members::AsWritten),
+    ("ImportFormat", Members::AsWritten),
+    ("ImportWarningCode", Members::AsWritten),
+    ("SearchKind", Members::AsWritten),
+    ("BodyVersionCause", Members::AsWritten),
+    ("KeptOutcome", Members::AsWritten),
+    ("ViewType", Members::AsWritten),
 ];
