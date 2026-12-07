@@ -3753,10 +3753,11 @@ CREATE POLICY org_wall ON fsrs_review_logs USING (
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 -- Immutable ELN revision seals: a SHA-256 digest over a kept body version of a wiki
--- page and the file versions it shows (`wiki_revision_seals`), and the counter-signs
--- of reviewers (`wiki_revision_seal_signoffs`). Neither row changes or goes, except
--- with its organization. A sealed body version and a sealed file version are never
--- pruned (`forget_past`, `prune_old_versions`), so each page holds a bounded number.
+-- page and the file versions it shows (`wiki_revision_seals`, a row of
+-- `wiki_revision_seal_files` for each file version), and the counter-signs of
+-- reviewers (`wiki_revision_seal_signoffs`). No row changes or goes, except with its
+-- organization. A sealed body version and a sealed file version are never pruned
+-- (`forget_past`, `prune_old_versions`), so each page holds a bounded number.
 
 CREATE FUNCTION wiki_revision_seals_are_kept() RETURNS trigger
     LANGUAGE plpgsql
@@ -3806,10 +3807,6 @@ CREATE TABLE wiki_revision_seals (
     CONSTRAINT wiki_revision_seals_sealed_by_fkey
         FOREIGN KEY (sealed_by) REFERENCES users (id) ON DELETE RESTRICT
 );
--- Whether a file version is sealed, asked by every write of a file's versions before
--- it prunes: `attachments @> '[{"fileId": ..., "fileVersion": ...}]'`.
-CREATE INDEX wiki_revision_seals_attachments_idx
-    ON wiki_revision_seals USING gin (attachments jsonb_path_ops);
 CREATE INDEX wiki_revision_seals_sealed_by_idx
     ON wiki_revision_seals (sealed_by);
 CREATE TRIGGER wiki_revision_seals_are_kept
@@ -3818,6 +3815,32 @@ CREATE TRIGGER wiki_revision_seals_are_kept
 ALTER TABLE wiki_revision_seals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE wiki_revision_seals FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seals USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The file versions a seal names, a row each. Every write of a file's versions asks
+-- whether a version it would prune is sealed, by equality on the primary key: behind
+-- the wall an index serves only a leakproof operator, and no operator of jsonb is one,
+-- so the seal's own `attachments` cannot answer it without reading every seal.
+CREATE TABLE wiki_revision_seal_files (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    seal_id uuid NOT NULL,
+    file_id uuid NOT NULL,
+    file_version bigint NOT NULL,
+    CONSTRAINT wiki_revision_seal_files_pkey
+        PRIMARY KEY (org_id, file_id, file_version, seal_id),
+    CONSTRAINT wiki_revision_seal_files_seal_org_fkey
+        FOREIGN KEY (org_id, seal_id) REFERENCES wiki_revision_seals (org_id, id)
+        ON DELETE CASCADE
+);
+CREATE INDEX wiki_revision_seal_files_seal_idx
+    ON wiki_revision_seal_files (org_id, seal_id);
+CREATE TRIGGER wiki_revision_seal_files_are_kept
+    BEFORE UPDATE OR DELETE ON wiki_revision_seal_files
+    FOR EACH ROW EXECUTE FUNCTION wiki_revision_seals_are_kept();
+ALTER TABLE wiki_revision_seal_files ENABLE ROW LEVEL SECURITY;
+ALTER TABLE wiki_revision_seal_files FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON wiki_revision_seal_files USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

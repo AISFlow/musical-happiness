@@ -145,6 +145,7 @@ test('diffs and restores wiki revisions, seals with SHA-256, downloads receipt, 
   await expect(rows(authorPage)).toHaveCount(2);
 
   await rows(authorPage).first().click();
+  await authorPage.getByTestId('wiki-rev-tab-diff').click();
   await expect(authorPage.getByTestId('wiki-diff-hunks')).toBeVisible();
   await expect(authorPage.getByTestId('wiki-diff-stats')).toContainText('+1 / -1');
   await expect(authorPage.getByTestId('wiki-line-diff')).toContainText('Initial buffer pH 7.0');

@@ -1,18 +1,19 @@
 //! Store tests for immutable ELN wiki revision seals, reviewer/PI counter-signs,
 //! immutability trigger matrix (refusing UPDATE/DELETE while permitting PIPA org cascade),
-//! pruning protection for sealed revisions, a prune racing a seal, and the per-page cap.
+//! pruning protection for sealed revisions and sealed file versions, a prune racing a
+//! seal, and the per-page cap.
 
 use std::time::Duration;
 
-use fvoci_model::wiki_seal::MAX_SEALS_PER_PAGE;
+use fvoci_model::wiki_seal::{MAX_SEALS_PER_PAGE, SealedAttachment};
 use fvoci_model::{
     Block, BlockPatch, BlockType, Body, BodyChange, Container, ContainerKind, ContainerVisibility,
-    new_id, sha256_hex,
+    FileRecord, new_id, sha256_hex,
 };
 use fvoci_store::wiki_seals::{
     AddSignOffOutcome, CreateSealOutcome, NewRevisionSeal, NewSealSignOff,
 };
-use fvoci_store::{Store, StoreError};
+use fvoci_store::{Store, StoreError, VersionAdded};
 use sqlx::postgres::PgConnection;
 use sqlx::types::Uuid;
 
@@ -71,8 +72,41 @@ async fn create_wiki_page_v1(
     (wiki.id, page.id, version)
 }
 
-/// Seeds one `wiki_revision_seals` row and one `wiki_revision_seal_signoffs` row in
-/// `store`'s organization for `what_two_organizations_store_stays_apart_in_every_table`.
+/// A file of the wiki `wiki_id` stored as `stored_name`, at its first version.
+fn file_record(wiki_id: &str, stored_name: &str) -> FileRecord {
+    FileRecord {
+        id: new_id(),
+        container_id: wiki_id.to_owned(),
+        stored_name: stored_name.to_owned(),
+        created_at: 1,
+        path: format!("boards/{wiki_id}/{stored_name}"),
+        name: "assay.csv".to_owned(),
+        extension: ".csv".to_owned(),
+        size: 7,
+        ..FileRecord::default()
+    }
+}
+
+/// Stores a file of the wiki `wiki_id` and answers it as a seal names it: its first
+/// version, outside the blob store.
+async fn a_file_to_seal(store: &Store, wiki_id: &str, stored_name: &str) -> SealedAttachment {
+    let record = file_record(wiki_id, stored_name);
+    store
+        .save_file_record(&record)
+        .await
+        .expect("a file of the wiki is stored");
+    SealedAttachment {
+        name: stored_name.to_owned(),
+        file_id: record.id,
+        file_version: 1,
+        blob_id: None,
+        sha256: sha256_hex(stored_name.as_bytes()),
+    }
+}
+
+/// Seeds one row each of `wiki_revision_seals`, `wiki_revision_seal_files` and
+/// `wiki_revision_seal_signoffs` in `store`'s organization for
+/// `what_two_organizations_store_stays_apart_in_every_table`.
 pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id: &str) {
     let (wiki_id, page_id, version) = create_wiki_page_v1(
         store,
@@ -82,6 +116,7 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
         "Initial experimental observation.",
     )
     .await;
+    let attachment = a_file_to_seal(store, &wiki_id, "7observation.csv").await;
     let seal_id = new_id();
     let digest = sha256_hex(b"Initial experimental observation.");
     let outcome = store
@@ -91,7 +126,7 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
             block_id: &page_id,
             version,
             content_sha256: &digest,
-            attachments: &[],
+            attachments: std::slice::from_ref(&attachment),
             sealed_by: user_id,
             sealed_at: 1000,
             note: "Initial seal",
@@ -119,6 +154,19 @@ pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id:
 }
 
 async fn assert_seal_and_signoff_immutable(org_store: &Store, seal_id: &str, signoff_id: &str) {
+    for refused in [
+        format!("UPDATE wiki_revision_seal_files SET file_version = 2 WHERE seal_id = '{seal_id}'"),
+        format!("DELETE FROM wiki_revision_seal_files WHERE seal_id = '{seal_id}'"),
+    ] {
+        let error = org_store
+            .execute_unchecked(&refused)
+            .await
+            .expect_err("a sealed file version's row must stay as it is");
+        assert!(
+            is_restrict_violation(&error),
+            "expected 23001, got {error:?}"
+        );
+    }
     let upd_seal = org_store
         .execute_unchecked(&format!(
             "UPDATE wiki_revision_seals SET note = 'tampered' WHERE id = '{seal_id}'"
@@ -193,6 +241,7 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
         "Measurement 42.0",
     )
     .await;
+    let attachment = a_file_to_seal(&org_store, &wiki_id, "7calibration.csv").await;
 
     let seal_id = new_id();
     let digest = sha256_hex(b"Measurement 42.0");
@@ -203,7 +252,7 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
             block_id: &page_id,
             version,
             content_sha256: &digest,
-            attachments: &[],
+            attachments: std::slice::from_ref(&attachment),
             sealed_by: &author_id,
             sealed_at: 1_765_000_000_000,
             note: "Signed lab run",
@@ -262,8 +311,14 @@ async fn trigger_matrix_blocks_update_and_delete_but_allows_pipa_org_cascade() {
         .count_rows("wiki_revision_seal_signoffs")
         .await
         .expect("count signoffs");
+    let remaining_files: i64 = test
+        .system()
+        .count_rows("wiki_revision_seal_files")
+        .await
+        .expect("count sealed file versions");
     assert_eq!(remaining_seals, 0, "cascaded seal removed");
     assert_eq!(remaining_signoffs, 0, "cascaded signoff removed");
+    assert_eq!(remaining_files, 0, "cascaded sealed file version removed");
 
     test.teardown().await;
 }
@@ -347,6 +402,86 @@ async fn sealed_body_versions_are_never_pruned_by_count_or_byte_limits() {
         "sealed revision v1 body remains readable"
     );
 
+    test.teardown().await;
+}
+
+/// A file version a seal names stays past the count kept, and the prune finds it by
+/// the key of `wiki_revision_seal_files` through the store's own role, behind the wall:
+/// by equality on the key, never by reading every organization's seals (no operator of
+/// jsonb is leakproof, so the wall keeps an index from answering one).
+#[tokio::test]
+async fn a_prune_finds_a_sealed_file_version_by_its_key_behind_the_wall() {
+    let test = common::setup().await;
+    test.set_file_versions_kept(1);
+    let user_id = common::user(&test, "sealer").await;
+    let (wiki_id, page_id, v1) =
+        create_wiki_page_v1(&test, &test.workspace_id, &user_id, "Assay Wiki", "assay").await;
+    let sealed = a_file_to_seal(&test, &wiki_id, "7assay.csv").await;
+    let outcome = test
+        .create_wiki_revision_seal(&NewRevisionSeal {
+            id: &new_id(),
+            wiki_id: &wiki_id,
+            block_id: &page_id,
+            version: v1,
+            content_sha256: &sha256_hex(b"assay"),
+            attachments: std::slice::from_ref(&sealed),
+            sealed_by: &user_id,
+            sealed_at: 1_765_000_000_000,
+            note: "",
+        })
+        .await
+        .expect("the seal");
+    assert!(
+        matches!(outcome, CreateSealOutcome::Created(_)),
+        "expected Created, got {outcome:?}"
+    );
+    for (base, upload) in [(1, "7assay-2.csv"), (2, "7assay-3.csv")] {
+        test.save_file_record(&file_record(&wiki_id, upload))
+            .await
+            .expect("an upload");
+        let added = test
+            .add_file_version(&wiki_id, "7assay.csv", base, upload, &user_id)
+            .await
+            .expect("a version");
+        assert!(matches!(added, VersionAdded::Written(_)), "{added:?}");
+    }
+    let kept = async || -> Vec<i64> {
+        let versions = test.file_versions(&wiki_id, "7assay.csv").await;
+        versions
+            .expect("the versions")
+            .iter()
+            .map(|v| v.version)
+            .collect()
+    };
+    assert_eq!(
+        kept().await,
+        [3, 1],
+        "the sealed version stays, the other goes"
+    );
+
+    // The prune of a write at version 3 again: only the sealed version is under it.
+    let plan = test
+        .plan_of_a_prune(&sealed.file_id, 2)
+        .await
+        .expect("the plan");
+    let shown = plan.join("\n");
+    let key = plan
+        .iter()
+        .position(|line| line.contains("using wiki_revision_seal_files_pkey on"))
+        .unwrap_or_else(|| panic!("the key of the sealed versions is read:\n{shown}"));
+    let condition = plan.get(key + 1).map_or("", String::as_str);
+    assert!(
+        condition.contains("Index Cond")
+            && condition.contains("org_id = file_versions.org_id")
+            && condition.contains("file_id = ")
+            && condition.contains("file_version = file_versions.version"),
+        "the key is asked by the organization, the file and its version:\n{shown}"
+    );
+    assert!(
+        !shown.contains("Seq Scan on wiki_revision_seal") && !shown.contains("wiki_revision_seals"),
+        "no seal is read past the key:\n{shown}"
+    );
+    assert_eq!(kept().await, [3, 1], "the prune that was planned kept it");
     test.teardown().await;
 }
 

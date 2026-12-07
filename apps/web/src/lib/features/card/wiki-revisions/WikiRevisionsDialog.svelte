@@ -62,7 +62,8 @@
   const current = $derived(reading?.content?.isCurrent ?? chosen?.isCurrent ?? false);
 
   type Mode = 'diff' | 'preview' | 'seal';
-  let mode = $state<Mode>('diff');
+  // A chosen version is read first, as on a card; the line diff and the seal are a tab away.
+  let mode = $state<Mode>('preview');
   let asking = $state(false);
   let diffFrom = $state(0);
   let diffTo = $state(0);

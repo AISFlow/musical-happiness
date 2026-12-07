@@ -210,6 +210,12 @@ describe('WikiRevisionsDialog (diff, restore, ELN seal & PI sign-off)', () => {
     const v2Button = screen.getByTestId('body-versions-list').querySelector('[data-version="2"]');
     if (!(v2Button instanceof HTMLButtonElement)) throw new Error('missing v2 button');
     await fireEvent.click(v2Button);
+    // A chosen version is read first; its line diff is one tab away.
+    expect(await screen.findByTestId('wiki-rev-tab-preview')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await fireEvent.click(screen.getByTestId('wiki-rev-tab-diff'));
 
     await waitFor(() => {
       expect(screen.getByTestId('wiki-diff-hunks')).toBeInTheDocument();

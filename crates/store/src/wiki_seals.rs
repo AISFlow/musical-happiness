@@ -156,7 +156,8 @@ impl Store {
     /// Holds the wiki as every write that prunes body or file versions does
     /// (`containers::lock_container`), before it looks at what it seals: a prune either
     /// committed first, and the version or file version is found gone here, or waits for
-    /// this transaction and then sees the seal.
+    /// this transaction and then sees the seal, and the row of `wiki_revision_seal_files`
+    /// stored with it for each file version it names.
     ///
     /// # Errors
     ///
@@ -189,6 +190,18 @@ impl Store {
                 .push(") ON CONFLICT (org_id, block_id, version) DO NOTHING");
             if scope.execute(ins).await? == 0 {
                 return Ok(CreateSealOutcome::AlreadySealed);
+            }
+            if !seal.attachments.is_empty() {
+                let mut files = scope.sql(
+                    "INSERT INTO wiki_revision_seal_files (seal_id, file_id, file_version) \
+                     SELECT DISTINCT ",
+                );
+                files
+                    .bind(Id(seal.id))
+                    .push(", a.\"fileId\", a.\"fileVersion\" FROM jsonb_to_recordset(")
+                    .bind(Param::jsonb(&seal.attachments)?)
+                    .push(") AS a(\"fileId\" uuid, \"fileVersion\" bigint)");
+                scope.execute(files).await?;
             }
             Ok(CreateSealOutcome::Created(Box::new(WikiRevisionSeal {
                 id: seal.id.to_owned(),
