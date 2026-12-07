@@ -398,6 +398,11 @@ async fn validate_create_request(
             }
             (String::new(), workspace_id.to_owned())
         }
+        UploadPurpose::Dav => {
+            return Err(AppError::bad_request(
+                "WebDAV uploads must be created on a /dav/ collection",
+            ));
+        }
     };
     Ok(TusCreateRequest {
         purpose,

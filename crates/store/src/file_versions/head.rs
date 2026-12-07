@@ -28,7 +28,7 @@ pub(super) async fn lock_version_blobs(
     old_blob: Option<&str>,
     new_blob: Option<&str>,
     cutoff: i64,
-) -> Result<Vec<(String, String, i64)>, StoreError> {
+) -> Result<Vec<(String, String, i64, i64)>, StoreError> {
     let mut sql = scope.sql("SELECT blob_id FROM file_versions WHERE file_id = ");
     sql.bind(Id(file_id))
         .push_bind(" AND version <= ", cutoff)
@@ -44,7 +44,7 @@ pub(super) async fn lock_version_blobs(
     lock_ids.extend(new_blob);
     let locked = crate::blobs::lock_blobs_in_tx(scope, &lock_ids).await?;
     if let Some(id) = new_blob
-        && !locked.iter().any(|(blob_id, _, _)| blob_id == id)
+        && !locked.iter().any(|(blob_id, _, _, _)| blob_id == id)
     {
         return Err(StoreError::not_found("blob"));
     }
@@ -118,7 +118,7 @@ pub(super) struct VersionAccounting<'a> {
 /// Applies locked blob reference deltas and settles storage accounting in the caller's tx.
 pub(super) async fn finish_version_accounting(
     scope: &mut Scope<'_>,
-    locked: &[(String, String, i64)],
+    locked: &[(String, String, i64, i64)],
     blob_deltas: &[(String, Option<String>, i64)],
     accounting: VersionAccounting<'_>,
 ) -> Result<(), StoreError> {

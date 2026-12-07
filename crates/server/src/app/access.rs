@@ -194,6 +194,7 @@ impl App {
                     .is_none_or(|deleted| self.reaches_container(&deleted.container)),
                 Err(error) => return Err(error.into()),
             },
+            UploadPurpose::Dav => false,
         };
         if reached {
             Ok(upload)

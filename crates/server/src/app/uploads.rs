@@ -87,7 +87,7 @@ impl App {
         req: TusCreateRequest,
     ) -> Result<Upload, AppError> {
         let storage_cap = match req.purpose {
-            UploadPurpose::File => {
+            UploadPurpose::File | UploadPurpose::Dav => {
                 let limits = self.file_limits().await?;
                 if req.size > limits.largest_file {
                     return Err(limits.file_too_large());
@@ -107,7 +107,7 @@ impl App {
             }
         };
         let (blob_id, path) = match req.purpose {
-            UploadPurpose::File => {
+            UploadPurpose::File | UploadPurpose::Dav => {
                 let id = new_id();
                 let key = BlobKey::for_id(&id);
                 (Some(id), key)
@@ -148,6 +148,7 @@ impl App {
             tail_lease: None,
             tail_sha256: None,
             completed_file_id: String::new(),
+            client_mtime: None,
         };
         let created = self.store().create_tus_upload(&upload, storage_cap).await?;
         Ok(created)

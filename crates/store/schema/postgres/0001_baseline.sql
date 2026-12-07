@@ -243,6 +243,14 @@ BEGIN
             RAISE foreign_key_violation USING
                 MESSAGE = 'the workspace of an import is not one of its organization';
         END IF;
+    ELSIF NEW.purpose = 'dav' THEN
+        IF NOT EXISTS (
+            SELECT 1 FROM dav_nodes
+            WHERE id = NEW.container_id AND org_id = NEW.org_id AND kind = 'collection'
+        ) THEN
+            RAISE foreign_key_violation USING
+                MESSAGE = 'the WebDAV collection of an upload is not one of its organization';
+        END IF;
     ELSIF NOT EXISTS (
         SELECT 1 FROM containers WHERE id = NEW.container_id AND org_id = NEW.org_id
     ) THEN
@@ -3450,6 +3458,8 @@ ALTER TABLE uploads
     ADD COLUMN tail_lease uuid,
     ADD COLUMN tail_sha256 bytea,
     ADD COLUMN completed_file_id text NOT NULL DEFAULT '',
+    ADD COLUMN client_mtime timestamptz,
+    ADD CONSTRAINT uploads_purpose_check CHECK (purpose IN ('file', 'import', 'dav')),
     ADD CONSTRAINT uploads_offset_check CHECK (upload_offset >= 0 AND upload_offset <= size),
     ADD CONSTRAINT uploads_staged_tail_check CHECK (staged_tail_bytes >= 0 AND staged_tail_bytes < 10485760),
     ADD CONSTRAINT uploads_tail_lease_check CHECK (staged_tail_bytes = 0 OR tail_lease IS NOT NULL),
@@ -3580,14 +3590,14 @@ CREATE POLICY org_wall ON edu_verifications USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
--- Per-organization UTC calendar day surface activity (`forms`, `mcp`),
+-- Per-organization UTC calendar day surface activity (`forms`, `mcp`, `webdav`),
 -- holding no user, IP, or content identifiers and never written for personal spaces or diaries.
 CREATE TABLE org_daily_activity (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
     day date NOT NULL,
     surface text NOT NULL,
     CONSTRAINT org_daily_activity_pkey PRIMARY KEY (org_id, day, surface),
-    CONSTRAINT org_daily_activity_surface_check CHECK (surface IN ('forms', 'mcp')),
+    CONSTRAINT org_daily_activity_surface_check CHECK (surface IN ('forms', 'mcp', 'webdav')),
     CONSTRAINT org_daily_activity_org_id_fkey
         FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE
 );
@@ -3609,7 +3619,7 @@ CREATE TABLE product_daily_stats (
     CONSTRAINT product_daily_stats_pkey PRIMARY KEY (day, metric, bucket),
     CONSTRAINT product_daily_stats_metric_check CHECK (metric IN (
         'orgs_by_tier', 'storage_utilization', 'forms_utilization', 'mail_utilization',
-        'active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')),
+        'active_orgs_forms', 'active_orgs_mcp', 'active_orgs_webdav', 'edu_conversions')),
     CONSTRAINT product_daily_stats_bucket_check CHECK (bucket IN (
         'free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise',
         '0_25', '25_50', '50_75', '75_90', '90_100', 'over_100',
@@ -3619,10 +3629,246 @@ CREATE TABLE product_daily_stats (
             AND bucket IN ('free', 'edu', 'edu_pro', 'team', 'team_pro', 'enterprise'))
         OR (metric IN ('storage_utilization', 'forms_utilization', 'mail_utilization')
             AND bucket IN ('0_25', '25_50', '50_75', '75_90', '90_100', 'over_100'))
-        OR (metric IN ('active_orgs_forms', 'active_orgs_mcp', 'edu_conversions')
+        OR (metric IN ('active_orgs_forms', 'active_orgs_mcp', 'active_orgs_webdav',
+                       'edu_conversions')
             AND bucket = 'all')),
     CONSTRAINT product_daily_stats_k_anonymity_check CHECK (count IS NULL OR count >= 5)
 );
+
+-- ============================================================================
+-- WebDAV (RFC 4918 / 4331 / 5689) and shared Zotero/library metadata base
+-- ============================================================================
+
+-- Per-user, organization-scoped WebDAV and library-sync device tokens.
+-- Stored as raw 32-byte SHA-256 digests and compared in constant time; never accepts
+-- browser session cookies on `/dav/**`.
+CREATE TABLE dav_tokens (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    user_id uuid NOT NULL,
+    workspace_id uuid,
+    name text NOT NULL,
+    token_prefix text NOT NULL,
+    token_hash bytea NOT NULL,
+    scopes jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    last_used_at timestamptz,
+    expires_at timestamptz,
+    revoked_at timestamptz,
+    CONSTRAINT dav_tokens_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT dav_tokens_id_key UNIQUE (id),
+    CONSTRAINT dav_tokens_hash_key UNIQUE (token_hash),
+    CONSTRAINT dav_tokens_hash_len_check CHECK (octet_length(token_hash) = 32),
+    CONSTRAINT dav_tokens_name_check CHECK (char_length(btrim(name)) BETWEEN 1 AND 80),
+    CONSTRAINT dav_tokens_scopes_check CHECK (
+        jsonb_typeof(scopes) = 'array' AND jsonb_array_length(scopes) > 0
+        AND scopes <@ '["dav", "library_sync"]'::jsonb),
+    CONSTRAINT dav_tokens_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT dav_tokens_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT dav_tokens_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX dav_tokens_user_id_idx ON dav_tokens (user_id, created_at DESC);
+CREATE INDEX dav_tokens_workspace_idx ON dav_tokens (org_id, workspace_id)
+    WHERE workspace_id IS NOT NULL;
+ALTER TABLE dav_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dav_tokens FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON dav_tokens USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Hierarchical WebDAV tree (collections and resources) backed by the organization's
+-- content-addressed `blobs` table. Root rows (`parent_id IS NULL`) anchor each member's
+-- private personal root and each shared workspace root.
+CREATE TABLE dav_nodes (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    root_kind text NOT NULL,
+    owner_id uuid,
+    workspace_id uuid,
+    parent_id uuid,
+    name text NOT NULL,
+    kind text NOT NULL,
+    blob_id uuid,
+    size bigint NOT NULL DEFAULT 0,
+    etag text NOT NULL,
+    content_type text NOT NULL DEFAULT 'application/octet-stream',
+    display_name text,
+    is_metadata_hidden boolean NOT NULL DEFAULT false,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT dav_nodes_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT dav_nodes_parent_name_key UNIQUE (org_id, parent_id, name),
+    CONSTRAINT dav_nodes_root_kind_check CHECK (
+        (root_kind = 'personal' AND owner_id IS NOT NULL AND workspace_id IS NULL)
+        OR (root_kind = 'workspace' AND owner_id IS NULL AND workspace_id IS NOT NULL)),
+    CONSTRAINT dav_nodes_kind_check CHECK (
+        (kind = 'collection' AND blob_id IS NULL AND size = 0)
+        OR (kind = 'resource' AND parent_id IS NOT NULL AND blob_id IS NOT NULL AND size >= 0)),
+    CONSTRAINT dav_nodes_name_check CHECK (
+        (parent_id IS NULL AND name = '')
+        OR (parent_id IS NOT NULL AND octet_length(name) BETWEEN 1 AND 255)),
+    CONSTRAINT dav_nodes_metadata_hidden_check CHECK (
+        is_metadata_hidden = (parent_id IS NOT NULL AND (name = '.DS_Store' OR name LIKE '._%'))),
+    CONSTRAINT dav_nodes_etag_check CHECK (char_length(etag) BETWEEN 1 AND 128),
+    CONSTRAINT dav_nodes_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT dav_nodes_parent_org_fkey
+        FOREIGN KEY (org_id, parent_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT dav_nodes_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT dav_nodes_blob_org_fkey
+        FOREIGN KEY (org_id, blob_id) REFERENCES blobs (org_id, blob_id),
+    CONSTRAINT dav_nodes_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT dav_nodes_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE UNIQUE INDEX dav_nodes_personal_root_key
+    ON dav_nodes (org_id, owner_id)
+    WHERE parent_id IS NULL AND root_kind = 'personal';
+CREATE UNIQUE INDEX dav_nodes_workspace_root_key
+    ON dav_nodes (org_id, workspace_id)
+    WHERE parent_id IS NULL AND root_kind = 'workspace';
+CREATE INDEX dav_nodes_blob_idx ON dav_nodes (org_id, blob_id) WHERE blob_id IS NOT NULL;
+CREATE INDEX dav_nodes_workspace_idx ON dav_nodes (org_id, workspace_id)
+    WHERE workspace_id IS NOT NULL;
+CREATE INDEX dav_nodes_owner_idx ON dav_nodes (owner_id) WHERE owner_id IS NOT NULL;
+CREATE INDEX dav_nodes_created_by_idx ON dav_nodes (created_by) WHERE created_by IS NOT NULL;
+ALTER TABLE dav_nodes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dav_nodes FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON dav_nodes USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Namespaced dead properties on WebDAV nodes (at most 16 KiB per property and 64 KiB
+-- total per node, enforced atomically during PROPPATCH and extended MKCOL).
+CREATE TABLE dav_props (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    node_id uuid NOT NULL,
+    namespace text NOT NULL,
+    local_name text NOT NULL,
+    value_xml text NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT dav_props_pkey PRIMARY KEY (org_id, node_id, namespace, local_name),
+    CONSTRAINT dav_props_value_len_check CHECK (octet_length(value_xml) BETWEEN 1 AND 16384),
+    CONSTRAINT dav_props_local_name_check CHECK (char_length(local_name) BETWEEN 1 AND 255),
+    CONSTRAINT dav_props_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT dav_props_node_org_fkey
+        FOREIGN KEY (org_id, node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE
+);
+ALTER TABLE dav_props ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dav_props FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON dav_props USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- RFC 4918 Class 2 write locks (exclusive and shared, Depth 0 or infinity).
+CREATE TABLE dav_locks (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    token uuid NOT NULL,
+    node_id uuid NOT NULL,
+    owner_user_id uuid NOT NULL,
+    scope text NOT NULL,
+    depth text NOT NULL,
+    owner_xml text,
+    timeout_secs integer NOT NULL,
+    created_at timestamptz NOT NULL,
+    expires_at timestamptz NOT NULL,
+    CONSTRAINT dav_locks_pkey PRIMARY KEY (org_id, token),
+    CONSTRAINT dav_locks_scope_check CHECK (scope IN ('exclusive', 'shared')),
+    CONSTRAINT dav_locks_depth_check CHECK (depth IN ('0', 'infinity')),
+    CONSTRAINT dav_locks_owner_xml_len_check
+        CHECK (owner_xml IS NULL OR octet_length(owner_xml) BETWEEN 1 AND 16384),
+    CONSTRAINT dav_locks_timeout_check CHECK (timeout_secs BETWEEN 1 AND 86400),
+    CONSTRAINT dav_locks_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT dav_locks_node_org_fkey
+        FOREIGN KEY (org_id, node_id) REFERENCES dav_nodes (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT dav_locks_owner_user_fkey
+        FOREIGN KEY (owner_user_id) REFERENCES users (id) ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02);
+CREATE INDEX dav_locks_node_idx ON dav_locks (org_id, node_id, expires_at);
+CREATE INDEX dav_locks_expires_at_idx ON dav_locks (expires_at);
+CREATE INDEX dav_locks_owner_user_idx ON dav_locks (owner_user_id);
+ALTER TABLE dav_locks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE dav_locks FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON dav_locks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Quarantine guard: macOS Finder AppleDouble (`._*`) and `.DS_Store` nodes can never
+-- back a bibliographic `library_items` record.
+CREATE FUNCTION library_items_reject_hidden_metadata() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+BEGIN
+    IF NEW.dav_node_id IS NOT NULL THEN
+        IF EXISTS (
+            SELECT 1 FROM dav_nodes
+            WHERE org_id = NEW.org_id AND id = NEW.dav_node_id AND is_metadata_hidden
+        ) THEN
+            RAISE EXCEPTION 'quarantined Finder metadata node cannot back a library item'
+                USING ERRCODE = 'check_violation';
+        END IF;
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION library_items_reject_hidden_metadata() FROM PUBLIC;
+
+-- Shared bibliographic library base table built on by Waves 25B (paper RAG) and
+-- 25C (Zotero metadata sync), keyed by `(org_id, owner_id, item_key)`.
+CREATE TABLE library_items (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    owner_id uuid NOT NULL,
+    item_key text NOT NULL,
+    visibility text NOT NULL DEFAULT 'owner',
+    workspace_id uuid,
+    title text,
+    authors jsonb,
+    year integer,
+    doi text,
+    venue text,
+    citekey text,
+    dav_node_id uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT library_items_pkey PRIMARY KEY (org_id, owner_id, item_key),
+    CONSTRAINT library_items_key_check CHECK (item_key ~ '^[A-Z0-9]{8}$'),
+    CONSTRAINT library_items_visibility_check CHECK (
+        (visibility = 'owner' AND workspace_id IS NULL)
+        OR (visibility = 'workspace' AND workspace_id IS NOT NULL)),
+    CONSTRAINT library_items_authors_check
+        CHECK (authors IS NULL OR jsonb_typeof(authors) = 'array'),
+    CONSTRAINT library_items_year_check CHECK (year IS NULL OR year BETWEEN 0 AND 9999),
+    CONSTRAINT library_items_org_id_fkey
+        FOREIGN KEY (org_id) REFERENCES organizations (id) ON DELETE CASCADE,
+    CONSTRAINT library_items_owner_id_fkey
+        FOREIGN KEY (owner_id) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT library_items_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT library_items_dav_node_org_fkey
+        FOREIGN KEY (org_id, dav_node_id) REFERENCES dav_nodes (org_id, id)
+        ON DELETE SET NULL (dav_node_id)
+);
+CREATE INDEX library_items_owner_idx ON library_items (owner_id, updated_at DESC);
+CREATE INDEX library_items_workspace_idx ON library_items (org_id, workspace_id, updated_at DESC)
+    WHERE workspace_id IS NOT NULL;
+CREATE INDEX library_items_dav_node_idx ON library_items (org_id, dav_node_id)
+    WHERE dav_node_id IS NOT NULL;
+CREATE TRIGGER library_items_reject_hidden_metadata
+    BEFORE INSERT OR UPDATE OF org_id, dav_node_id ON library_items
+    FOR EACH ROW EXECUTE FUNCTION library_items_reject_hidden_metadata();
+ALTER TABLE library_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE library_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON library_items USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

@@ -124,6 +124,7 @@ impl Outcome {
             | StoreError::NoLongerWorksIn(_)
             | StoreError::OverPlan(_)
             | StoreError::StorageFull { .. }
+            | StoreError::DavPropsTooLarge { .. }
             | StoreError::UploadOffsetConflict { .. }
             | StoreError::UploadBusy
             | StoreError::NotRestorable { .. }
