@@ -93,6 +93,7 @@ mod reach;
 mod reached;
 mod reactions;
 mod readiness;
+mod reader;
 mod reconcile;
 mod references;
 mod request_wall;
@@ -337,6 +338,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the reader: the pages and feeds the workspaces' members name.
+    reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.

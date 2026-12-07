@@ -28,6 +28,9 @@ mod fake_smtp;
 #[path = "api/fake_sns.rs"]
 mod fake_sns;
 
+#[path = "api/fake_web.rs"]
+mod fake_web;
+
 #[path = "organization_boundary_round2/leaving.rs"]
 mod leaving;
 

@@ -10,6 +10,8 @@ mod fsrs;
 mod identity;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
+#[path = "workspace_operations/reader.rs"]
+mod reader;
 #[path = "workspace_operations/service.rs"]
 mod service;
 #[path = "workspace_operations/shared.rs"]
@@ -306,6 +308,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = Setup::local_mode()
         .trusting_oidc_provider(&fake.certificate_der)
         .smtp(smtp.settings())
@@ -318,6 +321,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         // An endpoint at a loopback address, to which nothing is posted: the tests
         // work off the deliveries by hand. The identity cases' key seals its secret.
         .configure(|config| config.webhooks.webhook_allow_private_addresses = true)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .configure(|config| config.mail.email_verification = true)
         .on_an_empty_database()
         .with_templates()
@@ -332,6 +336,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
+    reader::exercise(&mut first, &site.url).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
@@ -345,6 +350,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
+    reader::exercise(&mut second, &site.url).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();

@@ -162,7 +162,8 @@ pub struct CreateReaderHighlight {
     /// Its color; yellow where none is given.
     #[serde(default)]
     pub color: Option<HighlightColor>,
-    /// Where it begins in the item's text as the reader shows it, in characters.
+    /// Where it begins in the text of the item as the reader shows it (the text of its
+    /// rendered Markdown), in UTF-16 code units, as a browser's selection counts them.
     pub start_offset: u32,
     /// Where it ends, past its last character; after `startOffset`, at most 100,000.
     pub end_offset: u32,

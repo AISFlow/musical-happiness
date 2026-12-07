@@ -304,7 +304,7 @@ impl App {
     }
 }
 
-async fn require_readable_linked_container(
+pub(super) async fn require_readable_linked_container(
     app: &App,
     user_id: &str,
     container_id: &str,

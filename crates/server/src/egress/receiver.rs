@@ -17,6 +17,12 @@ pub(crate) enum Answer {
     Redirect(u16, &'static str),
     /// Nothing, for longer than any test waits.
     Late,
+    /// `200` with this `Content-Type` and this body.
+    Body(&'static str, &'static [u8]),
+    /// `200` with this header besides, and this body.
+    BodyWith(&'static str, &'static [u8]),
+    /// `200` and a body that never ends, in chunks of a kilobyte (no length said).
+    Endless,
 }
 
 /// One request the receiver heard.
@@ -118,6 +124,35 @@ async fn serve(mut stream: TcpStream, answer: fn(&str) -> Answer, heard: &Mutex<
         body,
     });
     let written = match answered {
+        Answer::Body(content_type, body) => {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(body).await;
+            let _ = stream.shutdown().await;
+            return;
+        }
+        Answer::BodyWith(header, body) => {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\n{header}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(body).await;
+            let _ = stream.shutdown().await;
+            return;
+        }
+        Answer::Endless => {
+            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes()).await;
+            let mut chunk = b"400\r\n".to_vec();
+            chunk.extend_from_slice(&[b'a'; 1024]);
+            chunk.extend_from_slice(b"\r\n");
+            while stream.write_all(&chunk).await.is_ok() {}
+            return;
+        }
         Answer::Status(status) => format!("HTTP/1.1 {status} -\r\n"),
         Answer::Redirect(status, location) => {
             format!("HTTP/1.1 {status} -\r\nlocation: {location}\r\n")

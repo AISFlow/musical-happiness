@@ -303,7 +303,8 @@ pub struct ReaderHighlight {
     pub note: String,
     /// Its color.
     pub color: HighlightColor,
-    /// Where the passage begins in the item's text, in characters.
+    /// Where the passage begins in the text of the item as the reader shows it, in UTF-16
+    /// code units (`CreateReaderHighlight`).
     pub start_offset: u32,
     /// Where it ends, past its last character.
     pub end_offset: u32,

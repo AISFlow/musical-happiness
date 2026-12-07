@@ -261,7 +261,7 @@ fn describe_reason(reason: Reason) -> &'static str {
 /// together.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
-        .or_else(|| geo::describe_geo(reason))
+        .or_else(|| geo::describe_geo(reason).or_else(|| geo::describe_reader(reason)))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| describe_archive(reason))
