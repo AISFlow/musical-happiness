@@ -30,6 +30,14 @@ import {
   PREAUTH_ENTRIES,
 } from './chunk-isolation-rules.ts';
 
+export {
+  EXPECTED_BOOT_PRELOADS,
+  FORBIDDEN_IN_PREAUTH,
+  LAZY_FEATURES,
+  LAZY_SPLIT_MODULES,
+  PREAUTH_ENTRIES,
+};
+
 export interface ChunkGraphNode {
   /** Output path relative to `outDir`, e.g. `static/App-0123456789abcdef.js`. */
   fileName: string;

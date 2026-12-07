@@ -22,6 +22,7 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -147,6 +148,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
+  /** Personal FSRS flashcards, fetched as their own chunk on first use (`fsrs.ts`). */
+  readonly fsrs = (): Promise<FsrsApi> =>
+    (this.#fsrs ??= import('./fsrs.ts').then(
+      ({ ServerFsrs }) => new ServerFsrs(this.#http),
+      (error: unknown) => {
+        this.#fsrs = undefined;
+        throw error;
+      },
+    ));
+  #fsrs: Promise<FsrsApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
