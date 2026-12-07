@@ -166,6 +166,14 @@
         return m.audit_form_badge_hidden({ actor });
       case 'form_badge_shown':
         return m.audit_form_badge_shown({ actor });
+      case 'org_deletion_scheduled':
+        return m.audit_org_deletion_scheduled({ actor });
+      case 'org_deletion_cancelled':
+        return m.audit_org_deletion_cancelled({ actor });
+      case 'passkey_required':
+        return m.audit_passkey_required({ actor });
+      case 'passkey_released':
+        return m.audit_passkey_released({ actor });
     }
   }
 

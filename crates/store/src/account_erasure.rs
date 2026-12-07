@@ -619,10 +619,10 @@ async fn is_own_space_of(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, S
     scope.exists(sql).await
 }
 
-/// Whether the scope's organization is out of use.
+/// Whether the scope's organization is out of use to go with an account (no `purge_after`).
 async fn is_out_of_use(scope: &mut Scope<'_>) -> Result<bool, StoreError> {
     let mut sql = scope.sql("SELECT 1 FROM organizations WHERE deleted_at IS NOT NULL AND id = ");
-    sql.bind(scope.org()?);
+    sql.bind(scope.org()?).push(" AND purge_after IS NULL");
     scope.exists(sql).await
 }
 
@@ -893,7 +893,7 @@ const UNLIKE_ANY: &str = " AND NOT EXISTS (SELECT 1 FROM invitations AS made_lik
 /// links, its provider settings and its audit log: the schema lets a record go once
 /// its organization is not there). What the search server and the file storage are
 /// still to be told (`search_outbox`, `loose_objects`) stays until they were.
-async fn remove_organization<'c>(
+pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     held_org: OrganizationHeld<'c>,
 ) -> Result<RemovedOrganization, StoreError> {

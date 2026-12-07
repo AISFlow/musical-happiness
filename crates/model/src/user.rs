@@ -317,6 +317,9 @@ pub struct Session {
     /// Unix epoch; `None` for one that has not. It stays for as long as the session
     /// does.
     pub password_confirmed_at: Option<i64>,
+    /// What the session showed of its account last, and when: its password or a
+    /// passkey. `None` for one that has shown nothing since it was made.
+    pub step_up: Option<crate::passkey::StepUp>,
     /// When processing of the session's account was suspended under PIPA Article 37,
     /// in milliseconds since the Unix epoch; `None` while active.
     pub processing_suspended_at: Option<i64>,

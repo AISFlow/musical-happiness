@@ -1,0 +1,340 @@
+//! An organization's deletion by its administrators, after a step-up and its name typed
+//! out: 30 days out of use, in which an administrator takes it back with one more
+//! step-up; then the hourly housekeeping removes it for good, or an operator does at
+//! once. And whether the organization requires passkeys, an enterprise plan's to switch.
+//!
+//! What its administrators do here is stepped up with a passkey alone in an organization
+//! that requires them ([`StepUpRule::PasskeyOnly`]).
+
+use fvoci_model::org_deletion::{
+    ORG_DELETION_GRACE_DAYS, OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange,
+    ScheduleOrgDeletionRequest,
+};
+use fvoci_model::{Capability, Session, is_id};
+use fvoci_store::{OrgDeletionAsked, OrgPurger, Tenant};
+use serde_json::json;
+
+use super::App;
+use super::operator_compliance::{AuditTarget, OperatorContext, audit_outcome};
+use super::step_up::{StepUpRule, require_step_up};
+use crate::auth::now_millis;
+use crate::error::{AppError, Reason};
+
+/// How long an organization asked to be deleted waits, in milliseconds.
+const GRACE_MILLIS: i64 = ORG_DELETION_GRACE_DAYS * 24 * 60 * 60 * 1000;
+
+/// How many organizations one run of the housekeeping removes at the most; the rest
+/// are left for the next.
+const PURGED_PER_RUN: i64 = 20;
+
+/// The action an operator's removal of an organization is recorded under.
+const ORG_PURGED: &str = "org_purged";
+
+impl App {
+    /// The step-up the handle's organization asks of what its administrators do: a
+    /// passkey's where it requires them and its plan lets it.
+    async fn org_step_up_rule(&self) -> Result<StepUpRule, AppError> {
+        Ok(
+            if self.store().org_requires_passkey().await?
+                && self.entitlements().await?.can_manage_enterprise_policies
+            {
+                StepUpRule::PasskeyOnly
+            } else {
+                StepUpRule::Any
+            },
+        )
+    }
+
+    /// Where the handle's organization stands as to its deletion.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for an organization that is not there, and the store's error.
+    pub async fn org_deletion(&self) -> Result<OrgDeletion, AppError> {
+        self.store()
+            .org_deletion()
+            .await?
+            .ok_or_else(|| AppError::not_found("organization"))
+    }
+
+    /// Asks to delete the organization `org_id` for the session's account, its
+    /// administrator, which typed its name out and stepped up: it is out of use for 30
+    /// days, then removed for good.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 for an organization the account is no member of, 403
+    /// (`admin_required`) for a member who does not administer it, 403
+    /// (`step_up_required`, `passkey_step_up_required`), 400 naming `organizationName`
+    /// for a name that is not the organization's, 409 (`org_deletion_refused`) for the
+    /// server's first organization or an own space, 409 for one asked before, and the
+    /// store's error.
+    pub async fn schedule_org_deletion(
+        &self,
+        session: &Session,
+        org_id: &str,
+        request: &ScheduleOrgDeletionRequest,
+    ) -> Result<OrgDeletion, AppError> {
+        let Some(org) = self.enter_org_as_admin(session, org_id).await? else {
+            return Err(
+                if self
+                    .enter_org_as_member(&session.user_id, org_id)
+                    .await?
+                    .is_some()
+                {
+                    AppError::forbidden("only an administrator of the organization deletes it")
+                        .with_reason(Reason::AdminRequired)
+                } else {
+                    AppError::not_found("organization")
+                },
+            );
+        };
+        org.schedule_own_deletion(session, request).await
+    }
+
+    /// [`App::schedule_org_deletion`] for the handle's organization, which the session's
+    /// account administers.
+    async fn schedule_own_deletion(
+        &self,
+        session: &Session,
+        request: &ScheduleOrgDeletionRequest,
+    ) -> Result<OrgDeletion, AppError> {
+        let now = now_millis();
+        require_step_up(session, now, self.org_step_up_rule().await?)?;
+        let asked = self
+            .store()
+            .ask_org_deletion(
+                &session.user_id,
+                &request.organization_name,
+                now,
+                now.saturating_add(GRACE_MILLIS),
+            )
+            .await?;
+        match asked {
+            OrgDeletionAsked::Scheduled(scheduled) => {
+                tracing::info!(
+                    user_id = %session.user_id,
+                    purge_after = scheduled.purge_after,
+                    "an organization was asked to be deleted"
+                );
+                self.org_deletion().await
+            }
+            OrgDeletionAsked::NameMismatch => Err(AppError::bad_request(
+                "the name typed is not the organization's",
+            )
+            .with_field("organizationName")),
+            OrgDeletionAsked::Refused(_) => Err(AppError::conflict(
+                "the server's first organization and an own space are not deleted so",
+            )
+            .with_reason(Reason::OrgDeletionRefused)),
+            OrgDeletionAsked::AskedBefore => Err(AppError::conflict(
+                "the organization was asked to be deleted already",
+            )),
+            OrgDeletionAsked::NotFound => Err(AppError::not_found("organization")),
+        }
+    }
+
+    /// The organizations asked to be deleted that the session's account administers.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn my_org_deletions(&self, session: &Session) -> Result<Vec<OrgDeletion>, AppError> {
+        Ok(self.store().org_deletions_of_user(&session.user_id).await?)
+    }
+
+    /// Takes back the asking to delete the organization `org_id`, for the session's
+    /// account, its administrator, which stepped up: it is in use again as it was.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 (`step_up_required`, `passkey_step_up_required`), 404 for an
+    /// organization that was not asked to be deleted or that the account does not
+    /// administer, and the store's error.
+    pub async fn cancel_org_deletion(
+        &self,
+        session: &Session,
+        org_id: &str,
+    ) -> Result<(), AppError> {
+        // Whether the account administers an organization that waits, before anything
+        // of the organization is read: another's is 404 alike, its policy untold.
+        let waits = self
+            .store()
+            .org_deletions_of_user(&session.user_id)
+            .await?
+            .iter()
+            .any(|deletion| deletion.org_id == org_id);
+        let tenant = Tenant::org(org_id)
+            .ok()
+            .filter(|_| waits)
+            .ok_or_else(|| AppError::not_found("organization"))?;
+        let org = self.scoped(tenant);
+        require_step_up(session, now_millis(), org.org_step_up_rule().await?)?;
+        if org
+            .store()
+            .cancel_org_deletion(&session.user_id, now_millis())
+            .await?
+        {
+            tracing::info!(user_id = %session.user_id, %org_id, "an organization's deletion was taken back");
+            Ok(())
+        } else {
+            Err(AppError::not_found("organization"))
+        }
+    }
+
+    /// Whether the handle's organization requires passkeys, and whether its plan lets
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store's error.
+    pub async fn org_passkey_policy(&self) -> Result<OrgPasskeyPolicy, AppError> {
+        Ok(OrgPasskeyPolicy {
+            required: self.store().org_requires_passkey().await?,
+            can_require: self.entitlements().await?.can_manage_enterprise_policies,
+        })
+    }
+
+    /// Makes the handle's organization require passkeys, or not, for the session's
+    /// account, its administrator, which stepped up with a passkey: so that who switches
+    /// it on has one.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 (`plan_limit`) for switching it on where the plan does not let it,
+    /// 403 (`passkey_step_up_required`), 404, and the store's error.
+    pub async fn put_org_passkey_policy(
+        &self,
+        session: &Session,
+        change: &OrgPasskeyPolicyChange,
+    ) -> Result<OrgPasskeyPolicy, AppError> {
+        if change.required && !self.entitlements().await?.can_manage_enterprise_policies {
+            return Err(AppError::plan_limit(
+                Capability::CanManageEnterprisePolicies,
+            ));
+        }
+        let now = now_millis();
+        require_step_up(session, now, StepUpRule::PasskeyOnly)?;
+        if !self
+            .store()
+            .set_org_passkey_requirement(&session.user_id, *change, now)
+            .await?
+        {
+            return Err(AppError::not_found("organization"));
+        }
+        self.org_passkey_policy().await
+    }
+
+    /// Refuses a session that has not stepped up with a passkey where the handle's
+    /// organization requires passkeys: for the secrets of its provider and its AI
+    /// assistant.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403 (`passkey_step_up_required`), and the store's error.
+    pub(crate) async fn require_org_passkey_step_up(
+        &self,
+        session: &Session,
+    ) -> Result<(), AppError> {
+        if self.org_step_up_rule().await? == StepUpRule::PasskeyOnly {
+            require_step_up(session, now_millis(), StepUpRule::PasskeyOnly)?;
+        }
+        Ok(())
+    }
+
+    /// Removes for good the organization `org_id`, asked to be deleted, at once, for an
+    /// operator of the server (who stepped up: [`App::require_operator_step_up`]), with
+    /// `raw_reason`. A refusal is recorded in `operator_audit_log` as well.
+    ///
+    /// # Errors
+    ///
+    /// Returns 400 for a blank reason, 404 for an organization that was not asked to be
+    /// deleted, and the store's error.
+    pub async fn operator_purge_organization(
+        &self,
+        ctx: &OperatorContext<'_>,
+        org_id: &str,
+        raw_reason: &str,
+    ) -> Result<(), AppError> {
+        let target = AuditTarget {
+            subject_user_id: None,
+            target_org_id: is_id(org_id).then_some(org_id),
+        };
+        let reason = self
+            .checked_reason(ctx, ORG_PURGED, target, raw_reason)
+            .await?;
+        let result = self.purge_for_operator(ctx, org_id, &reason).await;
+        if let Err(error) = &result {
+            self.write_web_audit(
+                ctx,
+                ORG_PURGED,
+                target,
+                &reason,
+                audit_outcome(error),
+                json!({ "status": error.status() }),
+            )
+            .await?;
+        }
+        result
+    }
+
+    async fn purge_for_operator(
+        &self,
+        ctx: &OperatorContext<'_>,
+        org_id: &str,
+        reason: &str,
+    ) -> Result<(), AppError> {
+        let tenant = Tenant::org(org_id).map_err(|_| AppError::not_found("organization"))?;
+        let purger = OrgPurger::Operator {
+            actor_user_id: ctx.actor_user_id,
+            reason,
+            client_ip: ctx.client_ip,
+            user_agent: ctx.user_agent,
+        };
+        let removed = self
+            .scoped(tenant)
+            .store()
+            .purge_organization(purger, now_millis())
+            .await?
+            .ok_or_else(|| AppError::not_found("organization"))?;
+        self.ws().close(removed.ended.into_scope());
+        tracing::info!(operator = %ctx.actor_user_id, %org_id, "an operator removed an organization asked to be deleted");
+        Ok(())
+    }
+
+    /// Removes for good every organization whose 30 days ran out, a few at a run: what
+    /// fails is logged, and asked again at the next.
+    pub async fn purge_due_organizations(&self) {
+        #[expect(clippy::disallowed_methods, reason = "scheduled organization purge")]
+        let app = self.housekeeping();
+        if app.require_server_lock().is_err() {
+            return;
+        }
+        let now = now_millis();
+        let due = match app.store().org_deletions_due(now, PURGED_PER_RUN).await {
+            Ok(due) => due,
+            Err(error) => {
+                tracing::error!(%error, "unable to read the organizations to remove");
+                return;
+            }
+        };
+        for org_id in due {
+            let Ok(tenant) = Tenant::org(&org_id) else {
+                continue;
+            };
+            match app
+                .scoped(tenant)
+                .store()
+                .purge_organization(OrgPurger::Housekeeping, now)
+                .await
+            {
+                Ok(Some(removed)) => {
+                    self.ws().close(removed.ended.into_scope());
+                    tracing::info!(%org_id, records = removed.purged.records, "an organization whose deletion was asked 30 days ago was removed");
+                }
+                Ok(None) => {}
+                Err(error) => tracing::error!(%error, %org_id, "unable to remove an organization"),
+            }
+        }
+    }
+}

@@ -66,6 +66,7 @@ mod operator_mail;
 mod org;
 mod org_admin;
 mod org_ai;
+mod org_deletion;
 mod org_geo;
 mod org_oidc_domains;
 mod org_webhooks;
@@ -73,6 +74,7 @@ mod organizations;
 mod overview;
 mod page_comments;
 mod page_versions;
+mod passkeys;
 mod password_reset;
 mod plans;
 mod public_links;
@@ -219,6 +221,8 @@ fn routes() -> Routes {
         .merge(onboarding::routes())
         .merge(org::routes())
         .merge(org_admin::routes())
+        .merge(org_deletion::routes())
+        .merge(passkeys::routes())
         .merge(org_ai::routes())
         .merge(org_geo::routes())
         .merge(org_oidc_domains::routes())

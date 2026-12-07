@@ -1,0 +1,72 @@
+//! Whether an organization requires passkeys: its administrators step up with a passkey
+//! alone for what they do there (deleting it, taking that back, this policy itself, its
+//! provider's and its AI assistant's secrets). An enterprise plan's to switch on; the
+//! server checks the plan, the store keeps the switch.
+
+use fvoci_model::AuditAction;
+use fvoci_model::org_deletion::OrgPasskeyPolicyChange;
+
+use super::record;
+use crate::Store;
+use crate::error::StoreError;
+use crate::org_admin;
+
+impl Store {
+    /// Whether the handle's organization requires passkeys; `false` for one there is
+    /// not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn org_requires_passkey(&self) -> Result<bool, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT require_passkey FROM organizations WHERE id = ");
+            sql.bind(scope.org()?);
+            Ok(scope
+                .fetch_optional(sql)
+                .await?
+                .map(|row| row.bool(0))
+                .transpose()?
+                .unwrap_or(false))
+        })
+        .await
+    }
+
+    /// Makes the handle's organization require passkeys, or not, for `actor_id`, its
+    /// administrator, and records a change in its audit log. Says whether it is in use
+    /// and `actor_id` administers it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a statement fails; nothing is changed then.
+    pub async fn set_org_passkey_requirement(
+        &self,
+        actor_id: &str,
+        change: OrgPasskeyPolicyChange,
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        let required = change.required;
+        self.transaction(async |scope| {
+            let (_, _held) = match org_admin::held_by_admin(scope, actor_id).await {
+                Ok(held) => held,
+                Err(error) if error.is_not_found() => return Ok(false),
+                Err(error) => return Err(error),
+            };
+            let mut sql = scope.sql("UPDATE organizations SET require_passkey = ");
+            sql.bind(required)
+                .push(" WHERE deleted_at IS NULL AND require_passkey <> ")
+                .bind(required)
+                .push_bind(" AND id = ", scope.org()?);
+            if scope.execute(sql).await? > 0 {
+                let action = if required {
+                    AuditAction::PasskeyRequired
+                } else {
+                    AuditAction::PasskeyReleased
+                };
+                record(scope, actor_id, action, now).await?;
+            }
+            Ok(true)
+        })
+        .await
+    }
+}

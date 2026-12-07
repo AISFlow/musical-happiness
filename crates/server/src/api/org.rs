@@ -175,6 +175,7 @@ async fn handle_get_oidc_provider(org: OrgAdmin) -> ApiResult {
 )]
 async fn handle_put_oidc_provider(org: OrgAdmin, body: Bytes) -> ApiResult {
     let settings: OidcProviderSettings = decode_object(&body)?;
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let provider = org
         .app
         .put_oidc_provider(&org.org_id, &org.session, &settings)

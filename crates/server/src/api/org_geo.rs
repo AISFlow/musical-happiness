@@ -66,6 +66,7 @@ async fn handle_get_org_geo_settings(org: OrgAdmin) -> ApiResult {
 )]
 async fn handle_put_org_geo_settings(org: OrgAdmin, body: Bytes) -> ApiResult {
     let change: OrgGeoSettingsChange = decode_keyed(&body)?;
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let settings = org
         .app
         .put_org_geo_settings(&org.org_id, &org.session.user_id, &change)
