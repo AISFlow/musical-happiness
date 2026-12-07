@@ -263,6 +263,7 @@ const REACHED: &[(&str, Reaches)] = &[
     ("patchTripTraveler", Reaches::TRIPS),
     ("deleteTripTraveler", Reaches::TRIPS),
     ("createTripNote", Reaches::TRIPS),
+    ("getTripNote", Reaches::TRIPS),
     ("patchTripNote", Reaches::TRIPS),
     ("deleteTripNote", Reaches::TRIPS),
     ("getTripNoteComments", Reaches::TRIPS),

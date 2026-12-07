@@ -420,6 +420,8 @@ impl App {
         on.require(ContainerPermission::View, TRIP_GEO_READ_DENIED)?;
         let settings = self.store().get_trip_settings(container_id).await?;
         let key = self.require_active_geo_key(user_id, &settings).await?;
+        // The places the notes' editors typed, as an export has them.
+        self.write_container_bodies(container_id).await?;
         let read = self.store().read_trip(container_id).await?;
         let markers: Vec<GeoPoint> = fvoci_model::extract_trip_note_places(&read.notes)
             .places

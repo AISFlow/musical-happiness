@@ -41,6 +41,10 @@ use crate::permissions::ContainerPermission;
 pub const MAX_XLSX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 
 /// The sheet of help, which the importer does not read.
+/// How many times a workbook is written over a trip whose notes keep changing before
+/// the conflict is answered.
+const REPLACE_TRIES: u32 = 3;
+
 const GUIDE_SHEET: &str = "00_안내";
 
 /// What the sheet of help says, a row a line.
@@ -168,25 +172,38 @@ impl App {
             slot,
         )
         .await?;
-        let notes: Vec<(String, String)> = read
-            .notes
-            .iter()
-            .map(|note| (note.id.clone(), trip_id.to_owned()))
-            .collect();
-        let (bundle, id, by) = (
-            parsed.bundle.clone(),
-            trip_id.to_owned(),
-            user_id.to_owned(),
-        );
-        let (written, trashed) = self
-            .collab()
-            .write_whole(self, notes, async move |app| {
-                Ok(app
-                    .store()
-                    .replace_trip_from_bundle(&id, &bundle, &by)
-                    .await?)
-            })
-            .await?;
+        let mut notes = read.notes;
+        let mut tries = 0;
+        let (written, trashed) = loop {
+            let held: Vec<String> = notes.iter().map(|note| note.id.clone()).collect();
+            let rooms = held
+                .iter()
+                .map(|id| (id.clone(), trip_id.to_owned()))
+                .collect();
+            let (bundle, id, by) = (
+                parsed.bundle.clone(),
+                trip_id.to_owned(),
+                user_id.to_owned(),
+            );
+            let replaced = self
+                .collab()
+                .write_whole(self, rooms, async move |app| {
+                    Ok(app
+                        .store()
+                        .replace_trip_from_bundle(&id, &bundle, &held, &by)
+                        .await?)
+                })
+                .await;
+            // A note added since the trip was read: read its notes again, so that its
+            // room is held too.
+            tries += 1;
+            match replaced {
+                Err(error) if tries < REPLACE_TRIES && error.status() == 409 => {
+                    notes = self.store().read_trip(trip_id).await?.notes;
+                }
+                other => break other?,
+            }
+        };
         self.tell_replaced(&trip, written, trashed).await;
         Ok(result_of(trip, &parsed))
     }

@@ -277,6 +277,7 @@ mod template_stock;
 mod templates;
 mod time_entries;
 mod time_entries_isolation;
+mod trip_note_room;
 mod trips;
 mod trips_geo_xlsx;
 mod trips_guards;

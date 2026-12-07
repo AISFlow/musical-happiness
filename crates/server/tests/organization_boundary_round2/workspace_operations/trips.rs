@@ -92,6 +92,7 @@ async fn exercise_notes(case: &mut Case, trip: &str) -> String {
         .value();
     let note = case.remember(&day, "id");
     let of_note = &[("tripId", trip), ("noteId", note.as_str())];
+    case.present("getTripNote", of_note, &note).await;
     case.run(
         "patchTripNote",
         of_note,
@@ -166,7 +167,7 @@ async fn exercise_note_versions(case: &mut Case, trip: &str, note: &str) {
             .run(
                 "patchTripNote",
                 of_note,
-                json!({"readAt": read_at, "body": lines(&format!("secret {} {said} body", case.label))}),
+                json!({"readAt": read_at, "body": lines(&format!("secret {} {said} body 36.1069, -112.1129", case.label))}),
             )
             .await
             .value();

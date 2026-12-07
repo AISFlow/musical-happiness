@@ -41006,7 +41006,7 @@
     },
     "/api/v1/w/{workspaceId}/trips/template.xlsx": {
       "get": {
-        "description": "A workbook of the two sheets a trip is read from: `1_일정_노트` with an overview, a\nday and the Plan B, and `2_경비_정산` with the settings, travelers and expenses\nheaders, after `00_안내`, which says how to fill them in and is never read.",
+        "description": "A workbook of the two sheets a trip is read from: `1_일정_노트` with an overview, a\nday and the Plan B, and `2_경비_정산` with the settings, travelers and expenses\nheaders, after `00_안내`, which says how to fill them in and is never read. A guest\nof the workspace is answered as for no workspace (404).",
         "operationId": "downloadTripTemplateXlsx",
         "parameters": [
           {

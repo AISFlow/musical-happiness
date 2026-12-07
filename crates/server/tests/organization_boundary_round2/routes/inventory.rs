@@ -853,6 +853,7 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "deleteTripTraveler",
     ),
     ("POST", "/trips/{tripId}/notes", "createTripNote"),
+    ("GET", "/trips/{tripId}/notes/{noteId}", "getTripNote"),
     ("PATCH", "/trips/{tripId}/notes/{noteId}", "patchTripNote"),
     ("DELETE", "/trips/{tripId}/notes/{noteId}", "deleteTripNote"),
     (

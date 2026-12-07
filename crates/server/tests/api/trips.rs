@@ -130,7 +130,7 @@ async fn trip_notes_start_seeded_and_are_written_moved_and_deleted() {
         .client
         .request(reqwest::Method::POST, &format!("{ROOT_WS}/trips"))
         .header(reqwest::header::ACCEPT_LANGUAGE, "en")
-        .json(&json!({ "title": "Southwest", "startDate": "2026-07-10", "endDate": "2026-07-12" }));
+        .json(&json!({ "title": "Southwest", "visibility": "private", "startDate": "2026-07-10", "endDate": "2026-07-12" }));
     let trip: Container = Client::send(request).await.created_json();
     let base = format!("{ROOT_WS}/trips/{}", trip.id);
     let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
@@ -372,10 +372,12 @@ async fn trip_settlement_budget_duplicate_and_trash_restore() {
         .get(&format!("{ROOT_WS}/trips/{copy_id}"))
         .await
         .ok_json();
+    // Dates set after the trip is made add no notes: it keeps the three it began with.
     assert_eq!(
         (copy.travelers.len(), copy.expenses.len(), copy.notes.len()),
-        (4, 3, 5)
+        (4, 3, snap.notes.len())
     );
+    assert_eq!(snap.notes.len(), 3);
     assert_eq!(
         copy.extracted_places.len(),
         1,
@@ -402,7 +404,7 @@ async fn trip_settlement_budget_duplicate_and_trash_restore() {
             restored.expenses.len(),
             restored.notes.len()
         ),
-        (4, 3, 5)
+        (4, 3, 3)
     );
     ts.teardown().await;
 }
@@ -425,7 +427,7 @@ async fn trip_today_search_and_websocket_isolation() {
         .client
         .post(
             &format!("{ROOT_WS}/trips"),
-            &json!({ "title": "Kyoto Autumn Trip", "startDate": today, "endDate": end }),
+            &json!({ "title": "Kyoto Autumn Trip", "visibility": "private", "startDate": today, "endDate": end }),
         )
         .await
         .created_json();

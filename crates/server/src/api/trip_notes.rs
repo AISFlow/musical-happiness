@@ -12,14 +12,39 @@ use utoipa_axum::routes;
 
 use super::contract::params::{MemberWorkspaceId, TripId, TripNoteId};
 use super::contract::tag;
+use super::items::{ItemOf, TripNoteItem};
 use super::workspace::InTrip;
 use super::{ApiResult, created, decode_object, json_response, no_content};
 use crate::app::App;
+use crate::permissions::ContainerPermission;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_create_trip_note))
-        .routes(routes!(handle_patch_trip_note, handle_delete_trip_note))
+        .routes(routes!(
+            handle_get_trip_note,
+            handle_patch_trip_note,
+            handle_delete_trip_note
+        ))
+}
+
+/// One note of a trip
+///
+/// The note as it is stored, with its body: what its editors type in its room is
+/// written to it a little after they stop. For who reads the trip.
+#[utoipa::path(
+    get,
+    path = "/w/{workspaceId}/trips/{tripId}/notes/{noteId}",
+    operation_id = "getTripNote",
+    tag = tag::TRIPS,
+    params(MemberWorkspaceId, TripId, TripNoteId),
+    responses((status = 200, description = "The note.", body = TripNote)),
+)]
+async fn handle_get_trip_note(note: ItemOf<TripNoteItem>) -> ApiResult {
+    let (_, block) = note
+        .reach(ContainerPermission::View, "access denied to trip")
+        .await?;
+    Ok(json_response(&TripNote::from(block)))
 }
 
 /// Add a note to a trip

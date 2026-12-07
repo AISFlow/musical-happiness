@@ -274,16 +274,20 @@ impl Store {
     /// day (or, of the days without one, the same place among them), whose body is
     /// written whole by `user_id` with its versions kept, the rest of the workbook's
     /// added after, and the trip's notes the workbook has none for moved to the trash.
-    /// The caller writes around the notes' documents. Returns the notes written or
-    /// added, and the notes moved to the trash.
+    /// The caller writes around the documents of the notes `held`, which must be every
+    /// note the trip has. Returns the notes written or added, and the notes moved to
+    /// the trash.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if `trip_id` is not a `Trip`.
+    /// Returns [`StoreError::NotFound`] if `trip_id` is not a `Trip`, and
+    /// [`StoreError::Stale`] for a note of the trip that is not in `held` (added since
+    /// the caller read the trip): nothing is written.
     pub async fn replace_trip_from_bundle(
         &self,
         trip_id: &str,
         bundle: &TripImportBundle,
+        held: &[String],
         user_id: &str,
     ) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
         self.transaction(async |scope| {
@@ -295,7 +299,7 @@ impl Store {
             raw.settings.share_hide_expenses = current.share_hide_expenses;
             raw.settings.share_hide_sensitive_notes = current.share_hide_sensitive_notes;
             clone_raw_data(scope, trip_id, &raw).await?;
-            write_notes_over(scope, trip_id, &bundle.notes, user_id).await
+            write_notes_over(scope, trip_id, &bundle.notes, held, user_id).await
         })
         .await
     }
@@ -337,6 +341,7 @@ async fn write_notes_over(
     scope: &mut Scope<'_>,
     trip_id: &str,
     seeds: &[TripNoteSeed],
+    held: &[String],
     user_id: &str,
 ) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
     let mut sql = blocks::select_blocks(scope);
@@ -347,6 +352,15 @@ async fn write_notes_over(
         .into_iter()
         .filter(is_note)
         .collect();
+    // A note written or trashed outside its room would leave its editors on a body it
+    // no longer has.
+    if let Some(note) = existing.iter().find(|note| !held.contains(&note.id)) {
+        return Err(StoreError::Stale {
+            id: note.id.clone(),
+            read_at: 0,
+            updated_at: note.updated_at,
+        });
+    }
     existing.sort_by(|a, b| order_of(a).cmp(&order_of(b)).then_with(|| a.id.cmp(&b.id)));
     let pairs = pair_notes(&existing, seeds);
     // Every note takes the workbook's place: a note added between two goes there.

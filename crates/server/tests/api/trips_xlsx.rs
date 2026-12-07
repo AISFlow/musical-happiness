@@ -125,7 +125,7 @@ fn build_zip_bomb_xlsx() -> Vec<u8> {
 }
 
 /// Sends `bytes` as the workbook of `method` `path`.
-async fn send_workbook(
+pub(crate) async fn send_workbook(
     client: &Client,
     method: reqwest::Method,
     path: &str,

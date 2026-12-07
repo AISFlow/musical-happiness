@@ -250,8 +250,16 @@ async fn a_workbook_written_over_a_trip_keeps_each_matching_note_in_the_workbook
         ],
         expenses: Vec::new(),
     };
+    let held: Vec<String> = before.iter().map(|note| note.id.clone()).collect();
+    let refused = test
+        .replace_trip_from_bundle(&trip.id, &bundle, &held[1..], &user_id)
+        .await;
+    assert!(
+        matches!(&refused, Err(StoreError::Stale { id, .. }) if id == overview),
+        "a note the caller does not hold the room of is not written over: {refused:?}"
+    );
     let (written, trashed) = test
-        .replace_trip_from_bundle(&trip.id, &bundle, &user_id)
+        .replace_trip_from_bundle(&trip.id, &bundle, &held, &user_id)
         .await
         .expect("workbook written over the trip");
     assert_eq!(written.len(), 4);

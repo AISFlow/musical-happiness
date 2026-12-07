@@ -164,6 +164,7 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "listTripTravelers",
     "listTripExpenses",
     "getTripSettlement",
+    "getTripNote",
     "getTripNoteComments",
     "getTripNoteCommentVersions",
     "getTripNoteBodyVersions",

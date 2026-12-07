@@ -61,7 +61,8 @@ pub(crate) struct ImportTripXlsxForm {
 ///
 /// A workbook of the two sheets a trip is read from: `1_일정_노트` with an overview, a
 /// day and the Plan B, and `2_경비_정산` with the settings, travelers and expenses
-/// headers, after `00_안내`, which says how to fill them in and is never read.
+/// headers, after `00_안내`, which says how to fill them in and is never read. A guest
+/// of the workspace is answered as for no workspace (404).
 #[utoipa::path(
     get,
     path = "/w/{workspaceId}/trips/template.xlsx",
@@ -70,7 +71,9 @@ pub(crate) struct ImportTripXlsxForm {
     params(MemberWorkspaceId),
     responses((status = 200, description = "The template workbook.", body = inline(Binary), content_type = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")),
 )]
-async fn handle_download_trip_template_xlsx(InTrip(_ws): InTrip) -> ApiResult {
+async fn handle_download_trip_template_xlsx(InTrip(ws): InTrip) -> ApiResult {
+    // A guest makes no trip: the workspace is not there for one.
+    ws.require_no_guest()?;
     let bytes = trip_template_xlsx()?;
     attachment_response(XLSX_TYPE, "trip-template.xlsx", bytes)
 }

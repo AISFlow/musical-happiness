@@ -8595,7 +8595,8 @@ export interface paths {
          * The trip workbook template
          * @description A workbook of the two sheets a trip is read from: `1_일정_노트` with an overview, a
          *     day and the Plan B, and `2_경비_정산` with the settings, travelers and expenses
-         *     headers, after `00_안내`, which says how to fill them in and is never read.
+         *     headers, after `00_안내`, which says how to fill them in and is never read. A guest
+         *     of the workspace is answered as for no workspace (404).
          */
         get: operations["downloadTripTemplateXlsx"];
         put?: never;
