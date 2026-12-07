@@ -367,6 +367,24 @@ impl App {
             .await
     }
 
+    /// Full tier catalog from `entitlement_tiers`, each bounded by this server's file and
+    /// storage ceilings.
+    pub(super) async fn tier_catalog(&self) -> Result<Vec<TierEntitlements>, AppError> {
+        Ok(self
+            .store()
+            .entitlement_tiers()
+            .await?
+            .into_iter()
+            .map(|row| {
+                TierEntitlements::from_parts(
+                    row.tier,
+                    self.within_server_limits(row.values),
+                    row.per_seat,
+                )
+            })
+            .collect())
+    }
+
     /// The plan of the handle's organization, read anew, and what it used of it: for
     /// its administrators. The monthly meters are of the month (UTC) of now.
     ///
@@ -381,16 +399,7 @@ impl App {
         let plan = self.store().org_plan().await?;
         let counted = self.store().counted_usage(period).await?;
         let storage = self.store().organization_storage_bytes().await?;
-        let tiers = self
-            .store()
-            .entitlement_tiers()
-            .await?
-            .into_iter()
-            .map(|(tier, ent)| TierEntitlements {
-                tier,
-                entitlements: self.within_server_limits(ent).into(),
-            })
-            .collect();
+        let tiers = self.tier_catalog().await?;
         let edu_verified_at = self.store().edu_verified_at().await?;
         let can_request_edu = plan.grantable
             && plan.tier.can_self_verify_edu()
@@ -399,6 +408,8 @@ impl App {
         Ok(OrgUsage {
             enforced: matches!(mode, EntitlementMode::On),
             tier: plan.tier,
+            billing_mode: plan.billing_mode,
+            licensed_seats: plan.licensed_seats,
             entitlements: self.within_server_limits(plan.resolve(mode)).into(),
             usage: UsageMeters {
                 members: counted.members,

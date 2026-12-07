@@ -188,9 +188,15 @@ pub enum ProductStatBucket {
     /// Tier bucket: `edu`.
     #[serde(rename = "edu")]
     Edu,
+    /// Tier bucket: `edu_pro`.
+    #[serde(rename = "edu_pro")]
+    EduPro,
     /// Tier bucket: `team`.
     #[serde(rename = "team")]
     Team,
+    /// Tier bucket: `team_pro`.
+    #[serde(rename = "team_pro")]
+    TeamPro,
     /// Tier bucket: `enterprise`.
     #[serde(rename = "enterprise")]
     Enterprise,
@@ -227,7 +233,9 @@ words!(
     ParseProductStatBucketError,
     Free => "free",
     Edu => "edu",
+    EduPro => "edu_pro",
     Team => "team",
+    TeamPro => "team_pro",
     Enterprise => "enterprise",
     Pct0To25 => "0_25",
     Pct25To50 => "25_50",
@@ -238,10 +246,12 @@ words!(
     All => "all",
 );
 
-const TIER_BUCKETS: [ProductStatBucket; 4] = [
+const TIER_BUCKETS: [ProductStatBucket; 6] = [
     ProductStatBucket::Free,
     ProductStatBucket::Edu,
+    ProductStatBucket::EduPro,
     ProductStatBucket::Team,
+    ProductStatBucket::TeamPro,
     ProductStatBucket::Enterprise,
 ];
 

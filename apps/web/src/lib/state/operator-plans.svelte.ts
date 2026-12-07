@@ -97,7 +97,11 @@ export class OperatorPlansStore {
   /** Loads de-identified product daily statistics for `days` UTC calendar days. */
   async loadStats(days = this.statsDays): Promise<void> {
     const gen = ++this.#statsGen;
-    this.statsDays = days;
+    if (days !== this.statsDays) {
+      this.statsDays = days;
+      this.statsLoaded = false;
+      this.stats = undefined;
+    }
     this.statsLoading = true;
     this.statsError = undefined;
     try {

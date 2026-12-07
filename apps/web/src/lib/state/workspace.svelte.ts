@@ -85,7 +85,8 @@ export class Workspace {
   containers = $state.raw<Container[]>([]);
   categories = $state.raw<Category[]>([]);
   settings = $state.raw<AccountSettings>(DEFAULT_ACCOUNT_SETTINGS);
-  trashRetentionDays = $state(30);
+  /** Server-configured default retention (from `/api/v1/client-config`), used when plans are off. */
+  defaultTrashRetentionDays = $state(30);
   problems = $state.raw<Problem[]>([]);
 
   board = $state.raw<BoardStore | undefined>(undefined);
@@ -106,6 +107,12 @@ export class Workspace {
   );
   readonly regional = $derived<Regional>(
     resolveRegional(this.settings, this.locale, reactiveBrowserTimeZone()),
+  );
+  /** Active organization's resolved trash retention in days (`null` = indefinite). */
+  readonly trashRetentionDays = $derived<number | null>(
+    this.info?.trashRetentionDays !== undefined
+      ? this.info.trashRetentionDays
+      : this.defaultTrashRetentionDays,
   );
   readonly #usersById = $derived<Record<string, User | undefined>>(
     Object.fromEntries(this.users.map((user) => [user.id, user])),

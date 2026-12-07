@@ -12,7 +12,7 @@ use fvoci_model::{
 };
 use fvoci_store::{
     Acceptor, Founding, GrantedWorkspace, Identity, Issuance, NewOperatorAudit, OidcAccount,
-    OverPlan, PlanGrant, Store, StoreError, Tenant, TokenToIssue,
+    OverPlan, PlanGrant, PlanGrantOutcome, Store, StoreError, Tenant, TokenToIssue,
 };
 use tokio::sync::Barrier;
 use tokio::task::JoinSet;
@@ -24,7 +24,7 @@ use crate::oidc::{ISSUER, known_account_and_provider};
 const T0: i64 = 1_800_000_000_000;
 const ENDS: i64 = T0 + 24 * 60 * 60 * 1000;
 
-/// A test whose plans are on: its organization is on FREE, of seven members.
+/// A test whose plans are on: its organization is on FREE, of three members.
 async fn on() -> TestStore {
     let test = common::setup().await;
     test.set_entitlement_mode(EntitlementMode::On);
@@ -62,10 +62,34 @@ fn over(capability: Capability) -> impl Fn(&StoreError) -> bool {
 async fn a_full_organization_lets_in_nobody_new_and_its_members_again() {
     let test = on().await;
     let outsider = common::user(&test.scoped(Tenant::Unset), "outsider").await;
-    let inside = members(&test, 7).await;
-    link(&test, &inside[0], "members", None, None).await;
+    let founder = common::user(&test, "member0").await;
+    // Issue the member link while room remains, then fill FREE's 3-member cap.
+    link(&test, &founder, "members", None, None).await;
+    let second = common::user(&test, "member1").await;
+    let third = common::user(&test, "member2").await;
+    let inside = [founder, second, third];
 
-    let mut late = newcomer("eighth");
+    // Creating a new member invitation when already full is refused with `max_members`.
+    let blocked_link = test
+        .create_invitation(&fvoci_store::NewLink {
+            workspace_id: &test.workspace_id,
+            guest_of: None,
+            token_hash: "blocked-when-full",
+            created_by: &inside[0],
+            now: NOW,
+            expires_at: NOW + 60_000,
+            max_uses: None,
+            mailed: None,
+        })
+        .await;
+    assert!(
+        blocked_link
+            .as_ref()
+            .is_err_and(over(Capability::MaxMembers)),
+        "{blocked_link:?}"
+    );
+
+    let mut late = newcomer("fourth");
     let new_account = Acceptor::NewAccount {
         user: &mut late,
         skip_handle: None,
@@ -87,23 +111,23 @@ async fn a_full_organization_lets_in_nobody_new_and_its_members_again() {
         "{refused:?}"
     );
 
-    let again = accept(&test, "members", Acceptor::Account(&inside[3]), NOW)
+    let again = accept(&test, "members", Acceptor::Account(&inside[2]), NOW)
         .await
         .expect("a member comes in again")
         .expect("the link is live");
     assert!(!again.used, "{again:?}");
 
-    set_plan(&test, "max_members", "8").await;
+    set_plan(&test, "max_members", "4").await;
     let raised = accept(&test, "members", Acceptor::Account(&outsider), NOW)
         .await
-        .expect("an eighth comes in under the plan raised")
+        .expect("a fourth comes in under the plan raised")
         .expect("the link is live");
     assert!(raised.used, "{raised:?}");
 
     test.set_entitlement_mode(EntitlementMode::Off);
-    let mut ninth = newcomer("ninth");
+    let mut fifth = newcomer("fifth");
     let off = Acceptor::NewAccount {
-        user: &mut ninth,
+        user: &mut fifth,
         skip_handle: None,
     };
     accept(&test, "members", off, NOW)
@@ -118,7 +142,7 @@ async fn a_full_organization_lets_in_nobody_new_and_its_members_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_at_once_for_the_last_place_let_in_one() {
     let test = on().await;
-    let inside = members(&test, 6).await;
+    let inside = members(&test, 2).await;
     link(&test, &inside[0], "members", None, None).await;
     let barrier = Arc::new(Barrier::new(2));
     let mut racers = JoinSet::new();
@@ -147,7 +171,7 @@ async fn two_at_once_for_the_last_place_let_in_one() {
     assert_eq!((taken, refused), (1, 1), "{raced:?}");
     let period = fvoci_model::PeriodYm::of_millis(NOW).expect("a month");
     let usage = test.counted_usage(period).await.expect("read");
-    assert_eq!(usage.members, 7);
+    assert_eq!(usage.members, 3);
 
     test.teardown().await;
 }
@@ -158,7 +182,7 @@ async fn two_at_once_for_the_last_place_let_in_one() {
 async fn a_full_organization_takes_nobody_new_through_its_provider() {
     let test = on().await;
     let (account, password_hash, provider) = known_account_and_provider(&test).await;
-    members(&test, 7).await;
+    members(&test, 3).await;
     let mut session = Session {
         id: new_id(),
         created_at: 1,
@@ -330,6 +354,7 @@ async fn a_grant_sets_the_plan_and_is_recorded_with_its_reason() {
             ..EntitlementOverrides::default()
         },
         reason: "  early adopter of the alpha  ".to_owned(),
+        ..EntitlementGrantRequest::default()
     };
     let grant = request.checked().expect("a grant");
     let audit = NewOperatorAudit {
@@ -345,7 +370,7 @@ async fn a_grant_sets_the_plan_and_is_recorded_with_its_reason() {
         detail: serde_json::json!({}),
         created_at: T0,
     };
-    let granted = test
+    let PlanGrantOutcome::Granted(granted) = test
         .grant_plan(&PlanGrant {
             grant: &grant,
             granted_by: Some(&operator),
@@ -353,7 +378,9 @@ async fn a_grant_sets_the_plan_and_is_recorded_with_its_reason() {
         })
         .await
         .expect("the grant is stored")
-        .expect("a shared organization's plan");
+    else {
+        panic!("expected a shared organization's plan");
+    };
     assert_eq!(
         (
             granted.tier,
@@ -386,7 +413,7 @@ async fn a_grant_sets_the_plan_and_is_recorded_with_its_reason() {
         })
         .await
         .expect("read");
-    assert!(none.is_none(), "{none:?}");
+    assert_eq!(none, PlanGrantOutcome::NotGrantable);
     assert!(own_space.operator_org_plan().await.expect("read").is_none());
 
     test.teardown().await;

@@ -62,8 +62,11 @@ impl Store {
         user_id: &str,
         role: OrgRole,
     ) -> Result<(), StoreError> {
-        self.with_write_conn(async |scope| add_organization_member(scope, user_id, role).await)
-            .await
+        self.transaction(async |scope| {
+            crate::entitlements::room_for_member(scope, user_id).await?;
+            add_organization_member(scope, user_id, role).await
+        })
+        .await
     }
 
     /// The identifiers of who works in a workspace of the handle's organization: its

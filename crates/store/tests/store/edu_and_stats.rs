@@ -101,45 +101,47 @@ async fn webhook_creation_enforces_max_org_webhooks_at_the_limit() {
     let admin = common::user(&test, "hookadmin").await;
     make_admin(&test, &admin).await;
 
-    // FREE tier grants 1 webhook endpoint.
+    // FREE, EDU, and EDU_PRO do not include org webhooks (`can_use_org_webhooks = false`).
     let first = new_id();
-    let made = test
-        .create_webhook_endpoint(new_webhook(&first), &admin)
-        .await
-        .expect("first webhook fits FREE");
-    assert!(matches!(made, EndpointMade::Made(_)));
+    for tier in ["free", "edu", "edu_pro"] {
+        set_tier(&test, &test.org_id, tier).await;
+        let refused = test
+            .create_webhook_endpoint(new_webhook(&first), &admin)
+            .await
+            .expect_err("webhooks refused without capability");
+        assert!(
+            matches!(
+                refused,
+                StoreError::OverPlan(OverPlan::Limit(Capability::CanUseOrgWebhooks))
+            ),
+            "{tier}: {refused:?}"
+        );
+    }
 
-    let second = new_id();
-    let refused = test
-        .create_webhook_endpoint(new_webhook(&second), &admin)
-        .await
-        .expect_err("second webhook refused on FREE");
-    assert!(
-        matches!(
-            refused,
-            StoreError::OverPlan(OverPlan::Limit(Capability::MaxOrgWebhooks))
-        ),
-        "{refused:?}"
-    );
-
-    // Upgrade to EDU (limit 2): second succeeds, third refused.
+    // TEAM enables org webhooks; an explicit `max_org_webhooks = 2` override caps at 2.
     test.system()
         .execute_unchecked(&format!(
-            "UPDATE org_entitlements SET tier = 'edu' WHERE org_id = '{}'",
+            "UPDATE org_entitlements SET tier = 'team', max_org_webhooks = 2 WHERE org_id = '{}'",
             test.org_id
         ))
         .await
-        .expect("edu tier");
+        .expect("team tier with override");
+    let made1 = test
+        .create_webhook_endpoint(new_webhook(&first), &admin)
+        .await
+        .expect("first webhook fits");
+    assert!(matches!(made1, EndpointMade::Made(_)));
+    let second = new_id();
     let made2 = test
         .create_webhook_endpoint(new_webhook(&second), &admin)
         .await
-        .expect("second webhook fits EDU");
+        .expect("second webhook fits");
     assert!(matches!(made2, EndpointMade::Made(_)));
     let third = new_id();
     let refused3 = test
         .create_webhook_endpoint(new_webhook(&third), &admin)
         .await
-        .expect_err("third webhook refused on EDU");
+        .expect_err("third webhook refused at cap");
     assert!(
         matches!(
             refused3,
@@ -170,14 +172,8 @@ async fn audit_export_requires_capability_records_action_and_streams_with_cursor
         "{refused:?}"
     );
 
-    // TEAM grants `can_export_audit_log`.
-    test.system()
-        .execute_unchecked(&format!(
-            "UPDATE org_entitlements SET tier = 'team' WHERE org_id = '{}'",
-            test.org_id
-        ))
-        .await
-        .expect("team tier");
+    // TEAM_PRO grants `can_export_audit_log` (FREE, EDU, TEAM do not).
+    set_tier(&test, &test.org_id, "team_pro").await;
 
     // Generate several org audit records before export.
     for toggle in [false, true, false, true] {
@@ -398,8 +394,8 @@ async fn edu_self_service_enforces_verified_email_free_only_anti_sybil_and_no_ra
         EduRequestOutcome::Refused(EduRequestRefusal::AddressCapReached)
     );
 
-    // 5. TEAM and ENTERPRISE orgs are never eligible for EDU self-service.
-    for paid in ["team", "enterprise"] {
+    // 5. EDU_PRO, TEAM, TEAM_PRO, and ENTERPRISE orgs are never eligible for EDU self-service.
+    for paid in ["edu_pro", "team", "team_pro", "enterprise"] {
         test.system()
             .execute_unchecked(&format!(
                 "UPDATE org_entitlements SET tier = '{paid}' WHERE org_id = '{org4}'"
@@ -778,7 +774,7 @@ async fn audit_export_stops_paging_when_admin_or_plan_revoked_mid_stream() {
     );
     make_admin(&test, &admin).await;
     make_admin(&test, &other).await;
-    set_tier(&test, &test.org_id, "team").await;
+    set_tier(&test, &test.org_id, "team_pro").await;
     for toggle in [false, true, false] {
         test.update_organization(
             &OrganizationPatch {
@@ -936,7 +932,7 @@ async fn downgraded_org_with_hide_form_badge_true_can_still_rename() {
     let admin = common::user(&test, "badge_admin").await;
     make_admin(&test, &admin).await;
 
-    set_tier(&test, &test.org_id, "team").await;
+    set_tier(&test, &test.org_id, "team_pro").await;
     let enabled = test
         .update_organization(
             &OrganizationPatch {

@@ -47,8 +47,10 @@ test('the operator puts an organization on TEAM and its administrators read it',
 
   await plan.getByTestId('operator-plan-maxMembers').fill('80');
   await plan.getByTestId('operator-plan-alpha').click();
-  await expect(plan.getByTestId('operator-plan-tier')).toBeDisabled();
   await expect(plan.getByTestId('operator-plan-tier')).toHaveValue('team');
+  await expect(
+    plan.locator('[data-testid="operator-plan-tier"] option[value="free"]'),
+  ).toBeDisabled();
   await plan.getByTestId('operator-plan-save').click();
   await expect(plan.getByTestId('operator-plan-saved')).toBeVisible();
   await expect(plan.getByTestId('operator-plan-tier-shown')).toHaveText('Team');
@@ -58,6 +60,8 @@ test('the operator puts an organization on TEAM and its administrators read it',
   await goInside(page, href);
   const usage = page.getByTestId('org-usage');
   await expect(usage.getByTestId('org-usage-tier')).toHaveText('Plan: Team');
+  await expect(usage.getByTestId('org-usage-billing')).toContainText('Flat-rate');
+  await expect(usage.getByTestId('org-plan-calculator')).toBeVisible();
   // Off, as the memory backend is, a plan bounds nobody: its own limits are not shown.
   await expect(usage.getByTestId('org-usage-not-enforced')).toBeVisible();
   await expect(usage).not.toContainText('of 80');

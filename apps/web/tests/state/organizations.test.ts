@@ -274,4 +274,71 @@ describe('the organization screen', () => {
     await admin.load();
     expect(admin.status).toBe('missing');
   });
+
+  it('guards load/reloadRecords and usage against out-of-order responses', async () => {
+    let resolveLoadRecords!: (value: Response) => void;
+    let resolveReloadRecords!: (value: Response) => void;
+    let resolveUsage1!: (value: Response) => void;
+    let resolveUsage2!: (value: Response) => void;
+    let auditCalls = 0;
+    let usageCalls = 0;
+    const jsonResp = (body: unknown) =>
+      new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    vi.stubGlobal('fetch', (url: string) => {
+      if (url.includes('/audit')) {
+        auditCalls += 1;
+        return new Promise<Response>((resolve) => {
+          if (auditCalls === 1) resolveLoadRecords = resolve;
+          else resolveReloadRecords = resolve;
+        });
+      }
+      if (url.endsWith('/usage')) {
+        usageCalls += 1;
+        return new Promise<Response>((resolve) => {
+          if (usageCalls === 1) resolveUsage1 = resolve;
+          else resolveUsage2 = resolve;
+        });
+      }
+      if (url.endsWith('/org/o')) {
+        return Promise.resolve(jsonResp({ id: 'o', name: 'Acme', publicLinks: true }));
+      }
+      return Promise.resolve(jsonResp([]));
+    });
+
+    const admin = new OrgAdmin(organizations(), 'o');
+    const firstLoad = admin.load();
+    const reload = admin.reloadRecords();
+    const newerRecord = { id: 'r-new', action: 'org_audit_exported', createdAt: 200 };
+    const staleRecord = { id: 'r-old', action: 'workspace_created', createdAt: 100 };
+    resolveReloadRecords(jsonResp([newerRecord]));
+    await reload;
+    expect(admin.records.map((r) => r.id)).toEqual(['r-new']);
+    resolveLoadRecords(jsonResp([staleRecord]));
+    await firstLoad;
+    expect(admin.records.map((r) => r.id)).toEqual(['r-new']);
+
+    const usagePayload = (canExportAuditLog: boolean) => ({
+      enforced: true,
+      tier: 'team_pro',
+      billingMode: 'flat',
+      licensedSeats: null,
+      alphaEarlyAdopter: false,
+      period: '2026-12',
+      resetsAt: 1_800_000_000_000,
+      usage: { members: 1, storageBytes: 0, formSubmissions: 0, workspaceMail: 0 },
+      entitlements: { canExportAuditLog },
+      tiers: [],
+    });
+    const slowUsage = admin.usage();
+    const fastUsage = admin.usage();
+    resolveUsage2(jsonResp(usagePayload(true)));
+    await fastUsage;
+    expect(admin.canExportAuditLog).toBe(true);
+    resolveUsage1(jsonResp(usagePayload(false)));
+    await slowUsage;
+    expect(admin.canExportAuditLog).toBe(true);
+  });
 });
