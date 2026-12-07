@@ -328,7 +328,7 @@ export interface BodyExtensionOptions {
   reference?: Partial<ReferenceOptions>;
   /** Without it board views are drawn as views the reader may not see (board-view.ts). */
   boardView?: BoardViewOptions;
-  /** Without it transclusions are drawn as what the reader may not see (transclusion.ts). */
+  /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
 }
 
@@ -364,7 +364,7 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     DetailsContent,
     Callout,
     BoardView.configure(options.boardView ?? {}),
-    Transclusion.configure(options.transclusion ?? {}),
+    Transclusion.configure(options.transclusion ?? { allowed: false }),
     // Marks
     Bold,
     Italic,

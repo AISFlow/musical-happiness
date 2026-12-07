@@ -83,8 +83,8 @@ async fn a_local_graph_reaches_one_link_away_or_two() {
     let second = card_of(owner, TEST_WS, &open.board, "second").await;
     let third = card_of(owner, TEST_WS, &open.board, "third").await;
     let far = card_of(owner, TEST_WS, &open.board, "far").await;
-    // card → page → second → third → far
-    card_names(owner, TEST_WS, &open.card, &[&open.page]).await;
+    // card → page → second → third → far, and card → second
+    card_names(owner, TEST_WS, &open.card, &[&open.page, &second]).await;
     page_names(owner, TEST_WS, &open, &[&second]).await;
     card_names(owner, TEST_WS, &second, &[&third]).await;
     card_names(owner, TEST_WS, &third, &[&far]).await;
@@ -100,7 +100,12 @@ async fn a_local_graph_reaches_one_link_away_or_two() {
     );
     assert_eq!(
         edges(&value),
-        pairs(&[(&open.card, &open.page), (&open.page, &second)])
+        pairs(&[
+            (&open.card, &open.page),
+            (&open.page, &second),
+            (&open.card, &second)
+        ]),
+        "a link between two blocks one link away is an edge too"
     );
     assert_eq!(value["truncated"], false);
     let asked_one = around(reader, &open.page, "&depth=1").await;
@@ -117,6 +122,7 @@ async fn a_local_graph_reaches_one_link_away_or_two() {
         pairs(&[
             (&open.card, &open.page),
             (&open.page, &second),
+            (&open.card, &second),
             (&second, &third)
         ])
     );
@@ -183,11 +189,28 @@ async fn a_diary_entry_is_no_node_nor_focus_of_a_local_graph() {
     let open = made(owner, TEST_WS, "open", "open").await;
     let before = around(owner, &open.card, "&depth=2").await;
     before.check_ok();
+    let naming = format!("{TEST_WS}/references/to/{}", open.card);
+    let named_before = owner.get(&naming).await;
+    named_before.check_ok();
+    // The card names the entry, and the entry names and shows the card.
     card_names(owner, TEST_WS, &open.card, &[&entry_id]).await;
+    let body = json!({"type": "doc", "content": [
+        {"type": "paragraph", "content": [{"type": "reference", "attrs": {"id": open.card}}]},
+        {"type": "transclusion", "attrs": {"id": open.card}},
+    ]});
+    owner
+        .patch(
+            &format!("{diary}/entries/{entry_id}"),
+            &json!({"readAt": entry["updatedAt"], "body": body}),
+        )
+        .await
+        .check_ok();
 
     let after = around(owner, &open.card, "&depth=2").await;
     assert!(!after.text().contains(&entry_id), "{}", after.text());
     assert_eq!(after.text(), before.text(), "the graph is the same");
+    let named_after = owner.get(&naming).await;
+    assert_eq!(named_after.text(), named_before.text(), "nothing names it");
     let nothing = around(owner, UNKNOWN_ID, "").await;
     for more in ["", "&depth=2"] {
         let asked = around(owner, &entry_id, more).await;

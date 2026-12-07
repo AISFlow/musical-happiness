@@ -6,7 +6,8 @@
 //! trash. A step reads the links that touch the blocks it is at
 //! ([`fvoci_store::Store::graph_links_touching`]) and what their cards' relations name,
 //! and goes on from the blocks it found; a board a link names by one of its views is a
-//! node the walk does not go on from. The graph has at most
+//! node the walk does not go on from; the links of what the last step took are read
+//! too, for the edges among them. The graph has at most
 //! [`GRAPH_LOCAL_MAX_NODES`]: what the limit leaves out of a step, the blocks the most
 //! linked to the step first, marks it `truncated`, and the next step goes on from what
 //! was taken alone.
@@ -110,6 +111,17 @@ impl App {
                 break;
             }
             frontier = self.step(&mut walk, &frontier).await?;
+        }
+        // The links of what the last step took were not read: those among its blocks,
+        // and between them and what was taken before, are edges of the graph too.
+        if !frontier.is_empty() {
+            let at: Vec<&str> = frontier.iter().map(|block| block.id.as_str()).collect();
+            let read = self
+                .store()
+                .graph_links_touching(&walk.ids, &at, LINKS_PER_STEP)
+                .await?;
+            walk.chosen.truncated |= read.more;
+            walk.links.extend(read.links);
         }
         let relations = self.relations_among(read, &walk.chosen).await?;
         Ok(Some(walk.chosen.into_graph(read, &walk.links, &relations)))

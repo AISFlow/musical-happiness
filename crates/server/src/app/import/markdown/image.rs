@@ -1,10 +1,11 @@
 //! An image of Markdown, and fvoci's transclusion (`![[id]]`, `![[id#heading]]`), which
-//! Markdown writes as an image of a wiki link.
+//! its own Markdown writes as an image of a wiki link; in a bundle's (`![[photo.png]]`)
+//! such an image is the bundle's file.
 
 use fvoci_model::is_id;
 use serde_json::{Value, json};
 
-use super::{BodyContext, Converter, Frame, InlineItem};
+use super::{BodyContext, Converter, Dialect, Frame, InlineItem};
 use crate::app::import::markdown_nodes::{ResolvedTarget, image_node, linked_text_node};
 use crate::app::import::summary::{ImportWarningCode, truncate_chars};
 use crate::error::AppError;
@@ -18,7 +19,9 @@ impl Converter<'_> {
         let Some(Frame::Image { dest, alt, wiki }) = self.frames.pop() else {
             return Ok(());
         };
-        if wiki {
+        // fvoci's own Markdown names a block by its identifier; a bundle's names one of
+        // its files, an image among them, which is read as any image is.
+        if wiki && self.dialect == Dialect::Fvoci {
             return self.push_transclusion(&dest);
         }
         match self.resolver.resolve_image(&dest) {

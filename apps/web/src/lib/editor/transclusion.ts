@@ -4,9 +4,8 @@
  * (`schema.ts`). The document holds the identifier and the heading's words
  * and nothing else: the title and what is shown are read where it is shown,
  * for whoever reads, as a reference's title is (reference.ts), so that a
- * renamed page shows under its new name, its changes show as they are made,
- * and a reader who may not see it is shown that it cannot be seen, without
- * its title or which heading.
+ * renamed page shows under its new name, and a reader who may not see it is
+ * shown that it cannot be seen, without its title or which heading.
  *
  * This module draws only the place of one, in the editor (a node view);
  * where a body is only read, transclusion-read.ts draws it, with nothing of
@@ -14,11 +13,13 @@
  * `TransclusionHost.mount`, which the app gives.
  *
  * A transclusion stands where a board view does: in the document and in
- * what a toggle hides. Only the body of a card, a page or a unit has one: the
- * editor of a comment or of a diary's entry is given `allowed: false`, and
- * makes none of what is pasted. In the editor the place is reached with the
- * arrow keys, which select the block, and its frame is the block's to press,
- * select and drag; what is drawn inside is its own.
+ * what a toggle hides. It is written in the body of a card, a page or a unit;
+ * the server refuses one in a comment and keeps one in a diary's entry as it
+ * keeps a reference there, but the editor of either is given no host
+ * (`allowed: false`): it offers none, makes none of what is pasted, and draws
+ * one it holds as what cannot be seen. In the editor the place is reached
+ * with the arrow keys, which select the block, and its frame is the block's
+ * to press, select and drag; what is drawn inside is its own.
  */
 import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, type Transaction } from '@tiptap/pm/state';
@@ -42,9 +43,10 @@ export const TRANSCLUSION = 'transclusion';
 
 export interface TransclusionOptions extends Partial<TransclusionHost> {
   /**
-   * Whether a transclusion may be written here; true unless given. The
-   * editor of a comment and of a diary's entry is given false: one pasted
-   * there is no block, and none is offered.
+   * Whether a transclusion may be written here; true unless given, and false
+   * where the body's editor is given no options. The editor of a comment and
+   * of a diary's entry is given false: one pasted there is no block, and none
+   * is offered.
    */
   allowed?: boolean;
 }
