@@ -907,7 +907,7 @@ async fn run_stale_lease_race(ts: &TestServer, uid: &str, bytes_a: &[u8], bytes_
     b.check_no_content();
 }
 
-/// P1-1: a stale-lease loser cannot clobber the winner's tail or poison same-org dedup.
+/// A stale-lease loser cannot clobber the winner's tail or poison same-org dedup.
 #[tokio::test]
 async fn stale_lease_loser_cannot_clobber_tail_or_poison_dedup() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -959,7 +959,7 @@ async fn stale_lease_loser_cannot_clobber_tail_or_poison_dedup() {
     ts.teardown().await;
 }
 
-/// P1-1: a fenced stale-lease loser of another length leaves the upload resumable.
+/// A fenced stale-lease loser of another length leaves the upload resumable.
 #[tokio::test]
 async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
     let ts = Setup::native().start().await.init_basic().await;
@@ -995,7 +995,7 @@ async fn stale_lease_loser_with_different_length_does_not_wedge_upload() {
     ts.teardown().await;
 }
 
-/// P2-1: orphan-multipart sweep skips in-flight `BufWriter` writes and young (< 24 h) orphans.
+/// Orphan-multipart sweep skips in-flight `BufWriter` writes and young (< 24 h) orphans.
 #[tokio::test]
 async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
     use tokio::io::AsyncWriteExt as _;
@@ -1050,7 +1050,7 @@ async fn orphan_sweep_skips_in_flight_bufwriter_write_and_young_multiparts() {
     ts.teardown().await;
 }
 
-/// P2-2: concurrent `tusCreate` requests serialize and strictly enforce `MAX_OPEN_UPLOADS = 8`.
+/// Concurrent `tusCreate` requests serialize and strictly enforce `MAX_OPEN_UPLOADS = 8`.
 #[tokio::test]
 async fn concurrent_tus_creates_enforce_open_upload_cap() {
     let ts = Setup::native().start().await.init_basic().await;
