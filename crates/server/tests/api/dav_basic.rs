@@ -897,3 +897,21 @@ async fn dav_put_over_a_file_near_the_cap_reserves_what_it_adds() {
     assert_eq!(put(other, b'c').await, StatusCode::INSUFFICIENT_STORAGE);
     ts.teardown().await;
 }
+
+/// A `Range` of a unit the server does not know is not read (RFC 9110 §14.2): the whole
+/// file is the answer, `200`.
+#[tokio::test]
+async fn dav_get_takes_no_range_of_an_unknown_unit() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(&ts.client, json!({"name": "ranges"})).await;
+    let (base, file) = (&ts.base_url, "/dav/personal/r.txt");
+    let put = dav_send(base, "PUT", file, Some(&tok.token), &[], b"hello".to_vec());
+    assert_eq!(put.await.status, StatusCode::CREATED);
+    let items = [("range", "items=0-1")];
+    let got = dav_send(base, "GET", file, Some(&tok.token), &items, vec![]).await;
+    assert_eq!(
+        (got.status, got.text()),
+        (StatusCode::OK, "hello".to_owned())
+    );
+    ts.teardown().await;
+}

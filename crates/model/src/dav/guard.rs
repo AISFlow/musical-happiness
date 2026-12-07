@@ -3,9 +3,9 @@
 //!
 //! The request's `If`, `If-Match` and lock checks run before the write, as the protocol
 //! orders them. Between them and the write's transaction another client may lock the
-//! place or change it: the guard carries what the write may go on with, and the store
-//! checks it again under the lock of the tree, which every lock and every write of the
-//! tree takes.
+//! place, change it, or move it, into another tree too: the guard carries what the write
+//! may go on with, and the store checks it again under the lock of the tree, which every
+//! lock and every write of the tree takes.
 
 use super::DavLockRecord;
 
@@ -26,6 +26,9 @@ pub struct DavWriteGuard<'a> {
 /// How far below a place the locks reach that a write of it must hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DavGuardReach {
+    /// None: the write reads the place and changes nothing of it (`COPY`'s source, the
+    /// node a lock is taken on), which must still be there.
+    Presence,
     /// The place, and the collection whose member it is when the write adds or takes
     /// one (`Depth: 0` locks of the parent block too).
     Place,
@@ -36,7 +39,12 @@ pub enum DavGuardReach {
 /// One place a write changes: a member `name` of the collection `parent_id`, or a root.
 #[derive(Debug, Clone, Copy)]
 pub struct DavGuardTarget<'a> {
-    /// The node the request found there, if any.
+    /// The root of the tree the request was let write the place in: the place must still
+    /// be in that tree.
+    pub root_id: &'a str,
+    /// The node the write acts on, which must still be the member there (`DELETE`,
+    /// `PROPPATCH`, `MOVE`'s and `COPY`'s source, the node a lock is taken on), or the
+    /// root; `None` for a write that takes whatever is there (`PUT`, a destination).
     pub node_id: Option<&'a str>,
     /// The collection the place is a member of; `None` for a root (`node_id` names it).
     pub parent_id: Option<&'a str>,

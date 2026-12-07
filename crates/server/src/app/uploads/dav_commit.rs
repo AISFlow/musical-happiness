@@ -53,6 +53,11 @@ impl TusStreamState<'_> {
             .reservation_id
             .as_deref()
             .ok_or_else(|| AppError::internal("dav upload missing reservation_id"))?;
+        // The tree the request was let write, the only one the upload goes into.
+        let root_id = lease
+            .dav_root
+            .clone()
+            .ok_or_else(|| AppError::internal("dav upload patched with no root"))?;
         let cap = self.app.file_limits().await?.max_storage_bytes;
         let now = now_millis();
         // The request checked the locks of the target before it sent the last bytes: a
@@ -65,6 +70,7 @@ impl TusStreamState<'_> {
             .map(|lock| lock.token)
             .collect();
         let targets = [DavGuardTarget {
+            root_id: &root_id,
             node_id: None,
             parent_id: Some(&self.upload.container_id),
             name: &self.upload.name,

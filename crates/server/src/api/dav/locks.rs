@@ -171,6 +171,23 @@ async fn acquire_on_existing(
     };
     let href_map = ancestor_href_map(ctx, &resolved.ancestor_ids, Some((target, &target_href)));
     let owner_xml = info.owner().map(Property::as_xml);
+    // A lock writes nothing of the node it is taken on, which must still be where the
+    // request found it, in the tree it was let lock.
+    let targets = [DavGuardTarget {
+        root_id: resolved.ancestor_ids.first().unwrap_or(&target.id),
+        node_id: Some(&target.id),
+        parent_id: resolved.ancestor_ids.last().map(String::as_str),
+        name: &target.name,
+        membership: false,
+        reach: DavGuardReach::Presence,
+        seen_etag: None,
+    }];
+    let guard = DavWriteGuard {
+        user_id: &ctx.verified.user_id,
+        tokens: &[],
+        targets: &targets,
+        now,
+    };
     let grant = match ctx
         .org_app()
         .create_dav_lock(DavCreateLock {
@@ -181,8 +198,7 @@ async fn acquire_on_existing(
             owner_xml,
             timeout_secs,
             now,
-            // A lock writes nothing of the node it is taken on.
-            guard: DavWriteGuard::default(),
+            guard,
         })
         .await
     {
@@ -205,7 +221,11 @@ async fn acquire_on_unmapped(
     submitted: &BTreeSet<String>,
     now: i64,
 ) -> Response {
-    let (Some(parent), Some(name)) = (&resolved.parent, ctx.segments.last()) else {
+    let (Some(parent), Some(name), Some(root_id)) = (
+        &resolved.parent,
+        ctx.segments.last(),
+        resolved.ancestor_ids.first(),
+    ) else {
         return StatusCode::CONFLICT.into_response();
     };
     let target_href = match href_for_node(ctx, &ctx.segments, DavNodeKind::Resource) {
@@ -215,6 +235,7 @@ async fn acquire_on_unmapped(
     let href_map = ancestor_href_map(ctx, &resolved.ancestor_ids, None);
     let tokens: Vec<String> = submitted.iter().cloned().collect();
     let targets = [DavGuardTarget {
+        root_id,
         node_id: None,
         parent_id: Some(&parent.id),
         name,

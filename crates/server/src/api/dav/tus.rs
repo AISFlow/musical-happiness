@@ -11,7 +11,7 @@ use fvoci_model::dav::{DavNodeKind, DavRootKind, DavWriteGuard, first_unsatisfie
 use fvoci_model::{CleanFilename, Upload, UploadPurpose, new_id};
 use fvoci_webdav::{DavSegment, EntityTag, IfHeader, Precondition};
 
-use super::if_guard::{LockTarget, check_if_and_locks};
+use super::if_guard::{LockTarget, Taken, check_if_and_locks};
 use super::origin::ExternalOrigin;
 use super::{
     DavContext, DavReject, ancestor_href_map, dav_error_response, dav_precondition_response,
@@ -23,7 +23,7 @@ use crate::api::uploads::headers::{
     parse_optional_checksum, parse_upload_length, parse_upload_metadata, parse_upload_offset,
 };
 use crate::app::dav::{DavEmptyResource, VerifiedDavToken};
-use crate::app::{TUS_RESUMABLE, TusCreateRequest};
+use crate::app::{TUS_RESUMABLE, TusCreateRequest, TusPatchAt};
 use crate::auth::now_millis;
 
 /// Handles oCIS TUS v1.0.0 `POST` on a target WebDAV collection, returning `201 Created`
@@ -88,6 +88,7 @@ pub(super) async fn handle_tus_create(
         Err(resp) => return resp.into_response(),
     };
     let lock_target = LockTarget {
+        taken: Taken::Place,
         ancestor_ids: &child_resolved.ancestor_ids,
         node: child_resolved.node.as_ref(),
         check_subtree: false,
@@ -179,11 +180,9 @@ fn parse_dav_tus_metadata(headers: &HeaderMap) -> Result<DavTusMetadata, DavReje
     })
 }
 
-/// The latest client modification time kept: the end of the year 9999, in ms.
-const MAX_MTIME_MILLIS: i64 = 253_402_300_799_999;
-
 /// A client's modification time in ms since the Unix epoch, or `None` for one that is no
-/// time after 1970 and before the year 10000: it is not kept then.
+/// time after 1970 that can be told as a date (`jiff::Timestamp`, to 9999-12-30): it is
+/// not kept then.
 fn parse_mtime_millis(raw: &str) -> Option<i64> {
     let val = raw.trim().parse::<i64>().ok()?;
     if val <= 0 {
@@ -195,7 +194,9 @@ fn parse_mtime_millis(raw: &str) -> Option<i64> {
     } else {
         val
     };
-    (millis <= MAX_MTIME_MILLIS).then_some(millis)
+    jiff::Timestamp::from_millisecond(millis)
+        .ok()
+        .map(|_| millis)
 }
 
 async fn create_zero_byte_tus(
@@ -275,16 +276,14 @@ async fn create_non_empty_tus(
         };
         let declared = optional_content_length(req_headers);
         let stream = body.into_data_stream();
+        let at = TusPatchAt {
+            upload_id: &upload.id,
+            user_id: &ctx.verified.user_id,
+            dav_root: Some(&ctx.root_access.root.id),
+        };
         match ctx
             .org_app()
-            .patch_tus_upload(
-                &upload.id,
-                &ctx.verified.user_id,
-                0,
-                declared,
-                checksum,
-                stream,
-            )
+            .patch_tus_upload_at(at, 0, declared, checksum, stream)
             .await
         {
             Ok(outcome) => {
@@ -317,7 +316,7 @@ async fn create_non_empty_tus(
 
 async fn handle_tus_head(verified: &VerifiedDavToken, upload_id: &str) -> Response {
     let upload = match writable_upload(verified, upload_id).await {
-        Ok(upload) => upload,
+        Ok((upload, _)) => upload,
         Err(resp) => return resp.into_response(),
     };
     let mut headers = HeaderMap::new();
@@ -350,8 +349,8 @@ async fn handle_tus_patch(
     };
     let declared = optional_content_length(req_headers);
 
-    let upload = match writable_upload(verified, upload_id).await {
-        Ok(upload) => upload,
+    let (upload, root_id) = match writable_upload(verified, upload_id).await {
+        Ok(found) => found,
         Err(resp) => return resp.into_response(),
     };
     if let Some(resp) = check_patch_target_locks(verified, &upload, req_headers).await {
@@ -359,16 +358,14 @@ async fn handle_tus_patch(
     }
 
     let stream = body.into_data_stream();
+    let at = TusPatchAt {
+        upload_id: &upload.id,
+        user_id: &verified.user_id,
+        dav_root: Some(&root_id),
+    };
     let outcome = match verified
         .app
-        .patch_tus_upload(
-            &upload.id,
-            &verified.user_id,
-            offset,
-            declared,
-            checksum,
-            stream,
-        )
+        .patch_tus_upload_at(at, offset, declared, checksum, stream)
         .await
     {
         Ok(out) => out,
@@ -442,10 +439,12 @@ async fn handle_tus_delete(verified: &VerifiedDavToken, upload_id: &str) -> Resp
 /// the root of its collection is resolved again with the presenting token, as for any
 /// request, so a member who left or became a guest, a token pinned to another workspace,
 /// or a workspace in the trash stops it (`404`/`403`).
+/// The DAV upload `upload_id` of the account, and the root of the tree it may write it
+/// into: its commit writes into that tree alone.
 async fn writable_upload(
     verified: &VerifiedDavToken,
     upload_id: &str,
-) -> Result<Upload, DavReject> {
+) -> Result<(Upload, String), DavReject> {
     let upload = match verified
         .app
         .get_tus_upload(upload_id, &verified.user_id)
@@ -478,5 +477,5 @@ async fn writable_upload(
     if !same_root || !access.can_write {
         return Err(reject(StatusCode::NOT_FOUND.into_response()));
     }
-    Ok(upload)
+    Ok((upload, access.root.id))
 }

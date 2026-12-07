@@ -43,6 +43,15 @@ pub struct TusPatchOutcome {
     pub completed_dav_etag: Option<String>,
 }
 
+/// Whose `PATCH` of which upload. A `dav` upload's names the root of the tree its
+/// request was let write: its commit writes into that tree alone.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TusPatchAt<'a> {
+    pub(crate) upload_id: &'a str,
+    pub(crate) user_id: &'a str,
+    pub(crate) dav_root: Option<&'a str>,
+}
+
 /// Verified `PATCH` payload buffered in RAM (`<= 10 MiB`) or spooled to disk (`> 10 MiB`).
 enum VerifiedBody {
     InMemory(Vec<u8>),
@@ -59,11 +68,11 @@ impl App {
     ///
     /// # Errors
     ///
-    /// Returns `404`, `409`, `413`, `429` (`Retry-After`), `460`, `507`, or `500`.
-    pub async fn patch_tus_upload<S, E>(
+    /// Returns `404`, `409`, `413`, `429` (`Retry-After`), `460`, `507`, or `500` (also
+    /// for a `dav` upload with no root).
+    pub(crate) async fn patch_tus_upload_at<S, E>(
         &self,
-        upload_id: &str,
-        user_id: &str,
+        at: TusPatchAt<'_>,
         expected_offset: i64,
         declared_len: Option<u64>,
         expected_checksum: Option<Sha256Digest>,
@@ -73,6 +82,11 @@ impl App {
         S: Stream<Item = Result<Bytes, E>> + Unpin,
         E: std::fmt::Display,
     {
+        let TusPatchAt {
+            upload_id,
+            user_id,
+            dav_root,
+        } = at;
         let now = now_millis();
         let stale_before = now.saturating_sub(STALE_PATCH_LEASE_MILLIS);
         let upload = self
@@ -85,6 +99,7 @@ impl App {
             .clone()
             .ok_or_else(|| AppError::internal("begin_tus_patch missing patch_lease"))?;
         let mut lease = PatchLeaseGuard::new(self.clone(), upload.id.clone(), patch_lease.clone());
+        lease.dav_root = dav_root.map(str::to_owned);
         self.check_tus_patch_limits(&upload, user_id, declared_len, &mut lease)
             .await?;
         let remaining = u64::try_from(upload.size.saturating_sub(upload.offset)).unwrap_or(0);

@@ -52,15 +52,17 @@ async fn locked(store: &Store, params: NewDavLock<'_>) -> String {
     }
 }
 
-/// The write of the member `name` of `parent_id`, the node `node_id` the request found
-/// there, as far as `reach`.
+/// The write, in the tree of `root_id`, of the member `name` of `parent_id`, the node
+/// `node_id` the request found there and acts on, as far as `reach`.
 fn place<'a>(
+    root_id: &'a str,
     parent_id: &'a str,
     name: &'a str,
     node_id: Option<&'a str>,
     reach: DavGuardReach,
 ) -> DavGuardTarget<'a> {
     DavGuardTarget {
+        root_id,
         node_id,
         parent_id: Some(parent_id),
         name,
@@ -103,6 +105,20 @@ fn empty<'a>(
     }
 }
 
+/// The empty resource `name` that `actor_id` makes in `parent_id`, unguarded: its id.
+async fn made(store: &Store, parent_id: &str, name: &str, actor_id: &str) -> String {
+    let at = empty(parent_id, name, actor_id, FREE);
+    store.put_dav_empty_resource(at).await.expect("put").node.id
+}
+
+/// Asserts the store refused `result` as a place found where it is no more.
+fn gone<T: std::fmt::Debug>(result: Result<T, StoreError>) {
+    match result {
+        Err(StoreError::NotFound(_)) => {}
+        other => panic!("not refused as gone: {other:?}"),
+    }
+}
+
 /// Why the store refused `result`.
 fn refusal<T: std::fmt::Debug>(result: Result<T, StoreError>) -> DavRefusal {
     match result {
@@ -131,6 +147,7 @@ async fn a_lock_taken_after_the_checks_stops_the_write_of_another_account() {
     .await;
     let tokens = [token];
     let at_file = [place(
+        &root.id,
         &root.id,
         "f.txt",
         Some(&file.id),
@@ -166,7 +183,13 @@ async fn a_lock_taken_after_the_checks_stops_the_write_of_another_account() {
         lock_at(DavLockPlace::Node(&inner.id), &bob, "0", FREE),
     )
     .await;
-    let at_dir = [place(&root.id, "dir", Some(&dir), DavGuardReach::Subtree)];
+    let at_dir = [place(
+        &root.id,
+        &root.id,
+        "dir",
+        Some(&dir),
+        DavGuardReach::Subtree,
+    )];
     let locked_inner = DavRefusal::Locked { node_id: inner.id };
     let delete = test
         .delete_dav_node(&dir, &guard(&alice, &[], &at_dir))
@@ -176,6 +199,68 @@ async fn a_lock_taken_after_the_checks_stops_the_write_of_another_account() {
     away.guard = guard(&alice, &[], &at_dir);
     assert_eq!(refusal(test.move_dav_subtree(away).await), locked_inner);
     assert!(found(&test, &root.id, &["dir", "g.txt"]).await.is_some());
+    test.teardown().await;
+}
+
+/// A write goes on only where its request found its place: in the tree the request was
+/// let write, at the node it acts on. Each is refused, and nothing is touched, after a
+/// parent moved into another tree, a node renamed away for a newcomer, a source moved out.
+#[tokio::test]
+async fn a_write_is_refused_where_its_place_is_no_more() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "place_alice").await;
+    let bob = common::user(&test, "place_bob").await;
+    let root = test.ensure_personal_root(&alice).await.expect("root");
+    let other = test.ensure_personal_root(&bob).await.expect("bob's root");
+
+    let dir = mkcol(&test, &root.id, &alice, "dir").await;
+    let at_new = [place(&root.id, &dir, "new.txt", None, DavGuardReach::Place)];
+    let out = moving(&dir, &other.id, "dir");
+    test.move_dav_subtree(out).await.expect("moved out");
+    let put = empty(&dir, "new.txt", &alice, guard(&alice, &[], &at_new));
+    gone(test.put_dav_empty_resource(put).await);
+    assert!(found(&test, &other.id, &["dir", "new.txt"]).await.is_none());
+
+    let file = made(&test, &root.id, "a.txt", &alice).await;
+    let reach = DavGuardReach::Subtree;
+    let at_file = [place(&root.id, &root.id, "a.txt", Some(&file), reach)];
+    let away = moving(&file, &root.id, "b.txt");
+    test.move_dav_subtree(away).await.expect("renamed");
+    let newcomer = made(&test, &root.id, "a.txt", &alice).await;
+    let stale = guard(&alice, &[], &at_file);
+    gone(test.delete_dav_node(&file, &stale).await);
+    let patch = test.proppatch_dav_node(&file, &[], DavLivePropPatch::default(), &stale);
+    gone(patch.await);
+    let lock = lock_at(DavLockPlace::Node(&file), &alice, "0", stale);
+    gone(test.create_dav_lock(lock).await);
+    assert_eq!(found(&test, &root.id, &["a.txt"]).await, Some(newcomer));
+    assert_eq!(found(&test, &root.id, &["b.txt"]).await, Some(file));
+
+    let source = made(&test, &root.id, "c.txt", &alice).await;
+    let at_copy = [
+        place(
+            &root.id,
+            &root.id,
+            "c.txt",
+            Some(&source),
+            DavGuardReach::Presence,
+        ),
+        place(&root.id, &root.id, "copy.txt", None, DavGuardReach::Place),
+    ];
+    let out = moving(&source, &other.id, "c.txt");
+    test.move_dav_subtree(out).await.expect("moved out");
+    let copy = test.copy_dav_subtree(CopyDavParams {
+        source_id: &source,
+        dest_parent_id: &root.id,
+        dest_name: "copy.txt",
+        actor_id: &alice,
+        depth_zero: false,
+        overwrite: false,
+        storage_cap: 1_000_000,
+        guard: guard(&alice, &[], &at_copy),
+    });
+    gone(copy.await);
+    assert!(found(&test, &root.id, &["copy.txt"]).await.is_none());
     test.teardown().await;
 }
 
@@ -190,7 +275,13 @@ async fn a_write_whose_conditions_no_longer_hold_is_refused() {
         .await
         .expect("put")
         .node;
-    let mut seen = place(&root.id, "f.txt", Some(&file.id), DavGuardReach::Place);
+    let mut seen = place(
+        &root.id,
+        &root.id,
+        "f.txt",
+        Some(&file.id),
+        DavGuardReach::Place,
+    );
     for (etag, refused) in [
         (Some("\"gone\""), true),
         (None, true),
@@ -227,7 +318,13 @@ async fn an_unmapped_url_is_locked_whole_or_not_at_all() {
         parent_id: &root.id,
         name: "new.txt",
     };
-    let at_new = [place(&root.id, "new.txt", None, DavGuardReach::Place)];
+    let at_new = [place(
+        &root.id,
+        &root.id,
+        "new.txt",
+        None,
+        DavGuardReach::Place,
+    )];
     let (one, two) = tokio::join!(
         test.create_dav_lock(lock_at(new, &alice, "0", guard(&alice, &[], &at_new))),
         test.create_dav_lock(lock_at(new, &bob, "0", guard(&bob, &[], &at_new)))
@@ -248,7 +345,13 @@ async fn an_unmapped_url_is_locked_whole_or_not_at_all() {
         parent_id: &root.id,
         name: "full.pdf",
     };
-    let at_full = [place(&root.id, "full.pdf", None, DavGuardReach::Place)];
+    let at_full = [place(
+        &root.id,
+        &root.id,
+        "full.pdf",
+        None,
+        DavGuardReach::Place,
+    )];
     match test
         .create_dav_lock(lock_at(full_place, &bob, "0", guard(&bob, &[], &at_full)))
         .await
@@ -271,7 +374,7 @@ async fn an_unmapped_url_is_locked_whole_or_not_at_all() {
         parent_id: &dir,
         name: "in.txt",
     };
-    let at_inside = [place(&dir, "in.txt", None, DavGuardReach::Place)];
+    let at_inside = [place(&root.id, &dir, "in.txt", None, DavGuardReach::Place)];
     let lock = test.create_dav_lock(lock_at(inside, &alice, "0", guard(&alice, &[], &at_inside)));
     assert_eq!(
         refusal(lock.await),

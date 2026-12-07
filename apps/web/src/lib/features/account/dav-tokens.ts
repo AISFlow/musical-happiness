@@ -5,6 +5,7 @@
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { isBackendError } from '$lib/state/backend.ts';
 import type { DavTokenScope } from '$lib/state/dav-tokens.ts';
+import { isPasswordSignInRequired } from '$lib/state/problems.ts';
 
 /** Canonical WebDAV root URL for either the personal space or a single workspace. */
 export function davRootUrl(origin: string, workspaceId: string | undefined): string {
@@ -38,6 +39,10 @@ export function davTokenProblemOf(error: unknown): DavTokenProblem {
   }
   if (error.reason === 'plan_limit') {
     return { text: m.account_api_tokens_plan_limit(), field: undefined };
+  }
+  // A token of the own space takes a session that showed the password.
+  if (isPasswordSignInRequired(error)) {
+    return { text: m.own_space_locked_title(), field: undefined };
   }
   if (error.status === 429) return { text: m.account_rate_limited(), field: undefined };
   if (error.status === 400 && error.refusalAt('/name')) {

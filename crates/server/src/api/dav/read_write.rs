@@ -12,7 +12,7 @@ use fvoci_model::CleanFilename;
 use fvoci_model::dav::{DavNode, DavNodeKind};
 use fvoci_webdav::EntityTag;
 
-use super::if_guard::{LockTarget, check_if_and_locks, evaluate_if_only};
+use super::if_guard::{LockTarget, Taken, check_if_and_locks, evaluate_if_only};
 use super::propfind::millis_to_http_time;
 use super::{DavContext, DavReject, ancestor_href_map, dav_error_response, href_for_node, reject};
 use crate::api::disposition::{Disposition, content_disposition};
@@ -199,6 +199,7 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
         Err(resp) => return resp.into_response(),
     };
     let lock_target = LockTarget {
+        taken: Taken::Place,
         ancestor_ids: &resolved.ancestor_ids,
         node: resolved.node.as_ref(),
         check_subtree: false,

@@ -23,8 +23,23 @@ use super::{DavContext, DavReject, dav_precondition_response, header_error_respo
 use crate::app::dav::ResolvedDavNode;
 use crate::auth::now_millis;
 
+/// What a write does with the node its request found at a place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// It writes whatever is at the place when it writes (`PUT`, `MKCOL`, a destination).
+    Place,
+    /// It acts on the node, which must still be the member there (`DELETE`, `PROPPATCH`,
+    /// `MOVE`'s source).
+    Node,
+    /// It reads the node, which must still be the member there, and asks no lock of it
+    /// (`COPY`'s source).
+    Read,
+}
+
 /// Target whose active locks must be satisfied by submitted `If` tokens.
 pub(super) struct LockTarget<'a> {
+    /// What the write does with the node found there.
+    pub(super) taken: Taken,
     /// Strict ancestor node IDs from root down to `node`'s parent (inclusive).
     pub(super) ancestor_ids: &'a [String],
     /// Existing target node (`None` when creating a new member under `ancestor_ids.last()`).
@@ -53,6 +68,7 @@ pub(super) struct WriteChecks {
 
 /// One place of [`WriteChecks`], owned.
 struct Place {
+    root_id: String,
     node_id: Option<String>,
     parent_id: Option<String>,
     name: String,
@@ -69,6 +85,7 @@ impl WriteChecks {
         self.places
             .iter()
             .map(|place| DavGuardTarget {
+                root_id: &place.root_id,
                 node_id: place.node_id.as_deref(),
                 parent_id: place.parent_id.as_deref(),
                 name: &place.name,
@@ -133,21 +150,26 @@ pub(super) async fn check_if_and_locks(
     let places = targets
         .iter()
         .map(|target| {
-            let node_id = target.node.map(|node| node.id.clone());
+            let found = target.node.map(|node| node.id.as_str());
             // The request's conditions are of its own target alone.
-            let is_request = node_id.as_deref() == req_node
-                && target.ancestor_ids == req_resolved.ancestor_ids.as_slice();
+            let is_request =
+                found == req_node && target.ancestor_ids == req_resolved.ancestor_ids.as_slice();
+            // The tree the request was let write: its path starts at the root.
+            let root_id = target.ancestor_ids.first().map(String::as_str).or(found);
+            // A write of a place takes whatever is there; one of a root, the root.
+            let of_node = target.taken != Taken::Place || target.ancestor_ids.is_empty();
             Place {
                 checked: reads_state && is_request,
                 etag: target.node.map(|node| node.etag.clone()),
-                node_id,
+                root_id: root_id.unwrap_or_default().to_owned(),
+                node_id: found.filter(|_| of_node).map(str::to_owned),
                 parent_id: target.ancestor_ids.last().cloned(),
                 name: target.name.to_owned(),
                 membership: target.check_parent_membership,
-                reach: if target.check_subtree {
-                    DavGuardReach::Subtree
-                } else {
-                    DavGuardReach::Place
+                reach: match (target.taken, target.check_subtree) {
+                    (Taken::Read, _) => DavGuardReach::Presence,
+                    (_, true) => DavGuardReach::Subtree,
+                    (_, false) => DavGuardReach::Place,
                 },
             }
         })
@@ -328,6 +350,9 @@ async fn check_one_lock_target(
     tokens: &[String],
     now: i64,
 ) -> Result<(), DavReject> {
+    if target.taken == Taken::Read {
+        return Ok(());
+    }
     let mut active: Vec<DavLockRecord> = Vec::new();
     if target.check_parent_membership
         && let Some(parent_id) = target.ancestor_ids.last()

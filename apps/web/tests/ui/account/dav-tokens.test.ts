@@ -77,6 +77,8 @@ describe('dav-tokens helpers', () => {
     expect(davTokenProblemOf(nameErr).field).toBe('name');
     const disallowed = new BackendError(403, { detail: 'off', reason: 'api_tokens_disallowed' });
     expect(davTokenProblemOf(disallowed).text).toContain('WebDAV');
+    const sso = new BackendError(401, { detail: 'sso', reason: 'password_sign_in_required' });
+    expect(davTokenProblemOf(sso).text).toBe('My space opens with your password');
   });
 });
 

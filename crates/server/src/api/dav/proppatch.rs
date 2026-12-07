@@ -8,7 +8,7 @@ use fvoci_webdav::{
     PropertyChange, PropertyUpdate, Status,
 };
 
-use super::if_guard::{LockTarget, check_if_and_locks};
+use super::if_guard::{LockTarget, Taken, check_if_and_locks};
 use super::{
     DavContext, ancestor_href_map, body_error_response, dav_precondition_response, href_for_node,
     read_bounded_xml, xml_response,
@@ -46,6 +46,7 @@ pub(super) async fn handle_proppatch(
         Err(resp) => return resp.into_response(),
     };
     let lock_target = LockTarget {
+        taken: Taken::Node,
         ancestor_ids: &resolved.ancestor_ids,
         node: Some(target),
         check_subtree: false,

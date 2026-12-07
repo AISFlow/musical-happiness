@@ -13,7 +13,9 @@ mod reap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use fvoci_model::{BlobKey, CleanFilename, Upload, UploadPurpose, new_id};
+use bytes::Bytes;
+use futures_util::Stream;
+use fvoci_model::{BlobKey, CleanFilename, Sha256Digest, Upload, UploadPurpose, new_id};
 use fvoci_store::ClaimedImportUpload;
 
 use super::App;
@@ -22,6 +24,7 @@ use crate::auth::now_millis;
 use crate::error::{AppError, OrMissing, Reason};
 use crate::metrics::UploadAbortReason;
 
+pub(crate) use patch::TusPatchAt;
 pub use patch::{CompletedTusFile, TusPatchOutcome};
 pub use reap::CleanedUp;
 
@@ -72,6 +75,33 @@ pub struct TusCreateRequest {
 }
 
 impl App {
+    /// Applies a TUS v1.0.0 `PATCH` of `user_id` to `upload_id`, not a `dav` upload.
+    ///
+    /// # Errors
+    ///
+    /// Returns `404`, `409`, `413`, `429` (`Retry-After`), `460`, `507`, or `500`.
+    pub async fn patch_tus_upload<S, E>(
+        &self,
+        upload_id: &str,
+        user_id: &str,
+        offset: i64,
+        declared: Option<u64>,
+        checksum: Option<Sha256Digest>,
+        body: S,
+    ) -> Result<TusPatchOutcome, AppError>
+    where
+        S: Stream<Item = Result<Bytes, E>> + Unpin,
+        E: std::fmt::Display,
+    {
+        let at = TusPatchAt {
+            upload_id,
+            user_id,
+            dav_root: None,
+        };
+        self.patch_tus_upload_at(at, offset, declared, checksum, body)
+            .await
+    }
+
     /// Opens a TUS v1.0.0 upload session, checking effective per-file / archive ceilings
     /// (`413`), pending-session limits (`429`) serialized under the upload-opening turn,
     /// and reserving logical storage quota up front (`507 storage_full`) in the same
@@ -408,6 +438,8 @@ pub(super) struct PatchLeaseGuard {
     upload_id: String,
     patch_lease: String,
     active: bool,
+    /// The root of the tree a `dav` upload's request was let write ([`TusPatchAt`]).
+    dav_root: Option<String>,
 }
 
 impl PatchLeaseGuard {
@@ -417,6 +449,7 @@ impl PatchLeaseGuard {
             upload_id,
             patch_lease,
             active: true,
+            dav_root: None,
         }
     }
 

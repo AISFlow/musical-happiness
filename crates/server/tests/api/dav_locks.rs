@@ -5,7 +5,7 @@
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::common::{Setup, TestServer};
+use crate::common::{Setup, TEST_WORKSPACE_ID, TestServer};
 use crate::dav_basic::{dav_send, issue_dav_token};
 
 const EXCL_LOCK_BODY: &[u8] = br#"<?xml version="1.0" encoding="utf-8"?>
@@ -28,6 +28,87 @@ fn extract_lock_token(hdr: Option<&str>) -> String {
         .and_then(|s| s.strip_suffix('>'))
         .expect("coded-url Lock-Token")
         .to_owned()
+}
+
+/// A lock's token counts for the account that took it alone (RFC 4918 §6.4): another
+/// member, who reads it in `lockdiscovery`, writes nothing through it and neither
+/// refreshes nor ends the lock, which its owner still writes through and ends.
+#[tokio::test]
+async fn another_members_lock_token_writes_nothing_and_ends_nothing() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let pinned = json!({"name": "team", "workspaceId": TEST_WORKSPACE_ID});
+    let alice = issue_dav_token(&ts.client, pinned.clone()).await;
+    let bob = issue_dav_token(&ts.client2, pinned).await;
+    let (base, doc) = (
+        &ts.base_url,
+        format!("/dav/w/{TEST_WORKSPACE_ID}/shared.txt"),
+    );
+    let put = dav_send(
+        base,
+        "PUT",
+        &doc,
+        Some(&alice.token),
+        &[],
+        b"alice".to_vec(),
+    );
+    assert_eq!(put.await.status, StatusCode::CREATED);
+    let hold = [("depth", "0"), ("timeout", "Second-600")];
+    let lock = dav_send(
+        base,
+        "LOCK",
+        &doc,
+        Some(&alice.token),
+        &hold,
+        EXCL_LOCK_BODY.to_vec(),
+    );
+    let lock = lock.await;
+    assert_eq!(lock.status, StatusCode::OK);
+    let token_uri = extract_lock_token(lock.header("lock-token"));
+    let (tagged, coded) = (format!("(<{token_uri}>)"), format!("<{token_uri}>"));
+    let through = [("if", tagged.as_str())];
+    let refresh = [("if", tagged.as_str()), ("timeout", "Second-600")];
+    let end = [("lock-token", coded.as_str())];
+
+    let put = dav_send(
+        base,
+        "PUT",
+        &doc,
+        Some(&bob.token),
+        &through,
+        b"bob".to_vec(),
+    );
+    assert_eq!(
+        put.await.status,
+        StatusCode::LOCKED,
+        "alice's token is not bob's"
+    );
+    let renewed = dav_send(base, "LOCK", &doc, Some(&bob.token), &refresh, vec![]);
+    assert_eq!(
+        renewed.await.status,
+        StatusCode::FORBIDDEN,
+        "bob refreshes no lock of hers"
+    );
+    let ended = dav_send(base, "UNLOCK", &doc, Some(&bob.token), &end, vec![]);
+    assert_eq!(
+        ended.await.status,
+        StatusCode::FORBIDDEN,
+        "bob ends no lock of hers"
+    );
+    let read = dav_send(base, "GET", &doc, Some(&alice.token), &[], vec![]).await;
+    assert_eq!(read.text(), "alice");
+
+    let put = dav_send(
+        base,
+        "PUT",
+        &doc,
+        Some(&alice.token),
+        &through,
+        b"again".to_vec(),
+    );
+    assert_eq!(put.await.status, StatusCode::NO_CONTENT, "its owner writes");
+    let ended = dav_send(base, "UNLOCK", &doc, Some(&alice.token), &end, vec![]);
+    assert_eq!(ended.await.status, StatusCode::NO_CONTENT, "and ends it");
+    ts.teardown().await;
 }
 
 #[tokio::test]

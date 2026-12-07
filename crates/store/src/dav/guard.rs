@@ -1,5 +1,6 @@
 //! The check a guarded WebDAV write makes in its own transaction, with its trees held:
-//! what the request's conditions and lock checks found before it, found again.
+//! what the request's authorization, conditions and lock checks found before it, found
+//! again.
 
 use fvoci_model::dav::{
     DavGuardReach, DavGuardTarget, DavLockRecord, DavNode, DavRefusal, DavWriteGuard,
@@ -29,12 +30,16 @@ pub(crate) async fn ancestors_in_tx(
     scope.all(sql).await
 }
 
-/// Checks `guard` with the trees of its places held: each place still as the request's
-/// conditions found it, and every lock that holds it satisfied by the guard's tokens,
+/// Checks `guard` with the trees of its places held: each place still in the tree the
+/// request was let write it in, holding the node the write acts on, and as the request's
+/// conditions found it; and every lock that holds it satisfied by the guard's tokens,
 /// for the account that took it.
 ///
 /// # Errors
 ///
+/// [`StoreError::NotFound`] for a place in another tree now, or whose node is no longer
+/// the member there: the request found it where it is no more, as
+/// [`tree::lock_trees_in_tx`] answers a node moved before its root was held.
 /// [`StoreError::DavRefused`] for a place that changed or that a lock holds against the
 /// write, or [`StoreError::Database`].
 pub(crate) async fn check_in_tx(
@@ -42,20 +47,61 @@ pub(crate) async fn check_in_tx(
     guard: &DavWriteGuard<'_>,
 ) -> Result<(), StoreError> {
     for target in guard.targets {
-        let current = current_in_tx(scope, target).await?;
-        if let Some(seen) = target.seen_etag
-            && current.as_ref().map(|node| node.etag.as_str()) != seen
-        {
-            return Err(StoreError::DavRefused(DavRefusal::PreconditionFailed));
+        let (above, current_id) = place_in_tx(scope, target).await?;
+        if target.reach == DavGuardReach::Presence {
+            continue;
         }
-        let current_id = current.as_ref().map(|node| node.id.as_str());
-        let locks = locks_in_tx(scope, target, current_id, guard.now).await?;
+        let locks = locks_in_tx(scope, target, &above, current_id.as_deref(), guard.now).await?;
         if let Some(node_id) = first_unsatisfied_lock(&locks, guard.tokens, guard.user_id) {
             let node_id = node_id.to_owned();
             return Err(StoreError::DavRefused(DavRefusal::Locked { node_id }));
         }
     }
     Ok(())
+}
+
+/// [`check_in_tx`] but for the locks: each place still where, and as, the request found
+/// it. A lock taken on a resource made since the request looked asks this alone.
+///
+/// # Errors
+///
+/// As [`check_in_tx`].
+pub(crate) async fn check_places_in_tx(
+    scope: &mut Scope<'_>,
+    guard: &DavWriteGuard<'_>,
+) -> Result<(), StoreError> {
+    for target in guard.targets {
+        place_in_tx(scope, target).await?;
+    }
+    Ok(())
+}
+
+/// Checks that `target` is where, and as, its request found it, and returns its parent
+/// with the parent's ancestors up to its root, and the node at the place now.
+async fn place_in_tx(
+    scope: &mut Scope<'_>,
+    target: &DavGuardTarget<'_>,
+) -> Result<(Vec<String>, Option<String>), StoreError> {
+    let mut above: Vec<String> = Vec::new();
+    if let Some(parent_id) = target.parent_id {
+        above.push(parent_id.to_owned());
+        above.extend(ancestors_in_tx(scope, parent_id).await?);
+    }
+    let root = above.last().map(String::as_str).or(target.node_id);
+    let current = current_in_tx(scope, target).await?;
+    let current_id = current.as_ref().map(|node| node.id.as_str());
+    let moved = target
+        .node_id
+        .is_some_and(|node_id| current_id != Some(node_id));
+    if root != Some(target.root_id) || moved {
+        return Err(StoreError::not_found("dav_node"));
+    }
+    if let Some(seen) = target.seen_etag
+        && current.as_ref().map(|node| node.etag.as_str()) != seen
+    {
+        return Err(StoreError::DavRefused(DavRefusal::PreconditionFailed));
+    }
+    Ok((above, current.map(|node| node.id)))
 }
 
 /// What is at the place now: the member of its parent by its name, or the root.
@@ -81,19 +127,15 @@ pub(crate) async fn node_in_tx(
 }
 
 /// The unexpired locks that hold the place: on its node, `Depth: infinity` on its
-/// parent and the parent's ancestors, on the parent itself when the write changes its
-/// members, and below the node for [`DavGuardReach::Subtree`].
+/// parent and the parent's ancestors (`above`), on the parent itself when the write
+/// changes its members, and below the node for [`DavGuardReach::Subtree`].
 async fn locks_in_tx(
     scope: &mut Scope<'_>,
     target: &DavGuardTarget<'_>,
+    above: &[String],
     current_id: Option<&str>,
     now: i64,
 ) -> Result<Vec<DavLockRecord>, StoreError> {
-    let mut above: Vec<String> = Vec::new();
-    if let Some(parent_id) = target.parent_id {
-        above.push(parent_id.to_owned());
-        above.extend(ancestors_in_tx(scope, parent_id).await?);
-    }
     let mut sql = scope.sql([
         "SELECT ",
         LOCK_COLUMNS,

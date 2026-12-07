@@ -10,7 +10,7 @@ use fvoci_webdav::{
     mkcol_response,
 };
 
-use super::if_guard::{LockTarget, WriteChecks, check_if_and_locks, evaluate_if_only};
+use super::if_guard::{LockTarget, Taken, WriteChecks, check_if_and_locks, evaluate_if_only};
 use super::origin::{DavRoute, DestinationError, parse_destination};
 use super::propfind::node_resource_kind;
 use super::proppatch::validate_prop_change;
@@ -62,6 +62,7 @@ pub(super) async fn handle_mkcol(
         Err(resp) => return resp.into_response(),
     };
     let lock_target = LockTarget {
+        taken: Taken::Place,
         ancestor_ids: &resolved.ancestor_ids,
         node: None,
         check_subtree: false,
@@ -216,6 +217,7 @@ pub(super) async fn handle_delete(ctx: &DavContext, req_headers: &HeaderMap) -> 
         Err(resp) => return resp.into_response(),
     };
     let lock_target = LockTarget {
+        taken: Taken::Node,
         ancestor_ids: &resolved.ancestor_ids,
         node: Some(target),
         check_subtree: true,
@@ -316,15 +318,16 @@ async fn check_transfer_locks(
     dest: &ResolvedDestination,
 ) -> Result<WriteChecks, DavReject> {
     let mut lock_targets = Vec::new();
-    if kind == TransferKind::Move
-        && let Some(src_node) = &resolved_src.node
-    {
+    // A `COPY` reads its source: it asks no lock of it, only that it be there still.
+    if let Some(src_node) = &resolved_src.node {
+        let moves = kind == TransferKind::Move;
         let src_href = href_for_node(ctx, &ctx.segments, src_node.kind)?;
         lock_targets.push(LockTarget {
+            taken: if moves { Taken::Node } else { Taken::Read },
             ancestor_ids: &resolved_src.ancestor_ids,
             node: Some(src_node),
-            check_subtree: true,
-            check_parent_membership: true,
+            check_subtree: moves,
+            check_parent_membership: moves,
             href_map: ancestor_href_map(
                 ctx,
                 &resolved_src.ancestor_ids,
@@ -346,6 +349,7 @@ async fn check_transfer_locks(
         dest_kind,
     )?;
     lock_targets.push(LockTarget {
+        taken: Taken::Place,
         ancestor_ids: &dest.resolved.ancestor_ids,
         node: dest.resolved.node.as_ref(),
         check_subtree: dest.resolved.node.is_some(),

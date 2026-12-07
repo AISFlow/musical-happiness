@@ -221,10 +221,13 @@ impl Store {
                     find_child_in_tx(scope, parent_id, name).await?
                 }
             };
-            // The guard is of the member the lock adds: a resource made there since the
-            // request looked is locked as it is, its locks conflicts of the new one.
+            // The place is where the request found it, whatever the lock goes on. The
+            // locks the guard asks are of the member the lock adds: a resource made there
+            // since the request looked is locked as it is, its locks conflicts of the new.
             if existing.is_none() {
                 guard::check_in_tx(scope, &params.guard).await?;
+            } else {
+                guard::check_places_in_tx(scope, &params.guard).await?;
             }
             let covering = covering_place_in_tx(scope, &params, existing.as_ref()).await?;
             let conflict = covering

@@ -667,3 +667,40 @@ async fn finder_appledouble_metadata_quarantined_from_library_items() {
     );
     ts.teardown().await;
 }
+
+/// A client's modification time is kept while it can be told as a date (`jiff`, up to
+/// 9999-12-30T22:00Z), and dropped past it: the file then dates from its upload.
+#[tokio::test]
+async fn tus_keeps_a_client_mtime_only_while_it_is_a_date() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(&ts.client, json!({"name": "mtimes"})).await;
+    let base = &ts.base_url;
+    for (name, mtime, kept) in [
+        ("in.bin", "253402128000", true),
+        ("past.bin", "253402214400", false),
+    ] {
+        let meta = encode_tus_meta(&[("filename", name), ("mtime", mtime)]);
+        let headers = [
+            ("tus-resumable", "1.0.0"),
+            ("upload-length", "0"),
+            ("upload-metadata", meta.as_str()),
+        ];
+        let made = dav_send(
+            base,
+            "POST",
+            "/dav/personal/",
+            Some(&tok.token),
+            &headers,
+            vec![],
+        );
+        assert_eq!(made.await.status, StatusCode::CREATED, "{name}");
+        let path = format!("/dav/personal/{name}");
+        let depth = [("depth", "0")];
+        let props = dav_send(base, "PROPFIND", &path, Some(&tok.token), &depth, vec![]).await;
+        assert_eq!(props.status, StatusCode::MULTI_STATUS, "{name}");
+        let dated = props.text().contains("Thu, 30 Dec 9999 00:00:00 GMT");
+        assert_eq!(dated, kept, "{name}: {}", props.text());
+        assert!(props.text().contains("getlastmodified"), "{name}");
+    }
+    ts.teardown().await;
+}
