@@ -52,6 +52,7 @@ import { Reference, type ReferenceOptions } from './reference.ts';
 import { isAllowedHref, isFileId, isUserId } from './schema.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
 import { BodyTaskItem } from './task-item.ts';
+import { Transclusion, type TransclusionOptions } from './transclusion.ts';
 
 function isAutoLinkable(url: string): boolean {
   if (!isAllowedHref(url)) return false;
@@ -330,6 +331,8 @@ export interface BodyExtensionOptions {
   boardView?: BoardViewOptions;
   /** What the questions of the notes ask, as it is now; without it they are their text. */
   notes?: () => NoteQueryHost | undefined;
+  /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
+  transclusion?: TransclusionOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -364,6 +367,7 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     DetailsContent,
     Callout,
     BoardView.configure(options.boardView ?? {}),
+    Transclusion.configure(options.transclusion ?? { allowed: false }),
     // Marks
     Bold,
     Italic,

@@ -60,7 +60,8 @@ export function referenceMatch({ $position }: Trigger): SuggestionMatch {
   if ($position.marks().some((mark) => mark.type.spec.code)) return null;
   const before = $position.parent.textBetween(0, $position.parentOffset, undefined, '￼');
   const index = before.lastIndexOf('[[');
-  if (index === -1) return null;
+  // `![[` is a transclusion's (transclusion-suggest.ts).
+  if (index === -1 || before[index - 1] === '!') return null;
   const query = before.slice(index + 2);
   if (query.length > LONGEST_QUERY || /[\]￼\n]/.test(query)) return null;
   return {
@@ -76,8 +77,8 @@ export function referenceMatch({ $position }: Trigger): SuggestionMatch {
  * 단어`). The `#` begins a word: at the start of the line, or after a space
  * or a `(`; not `C#`, an address's `#part`, `##`, or `[[#`. What follows it
  * begins with no space (`# ` makes a heading), and a `]`, a `#` or a node
- * that is not text ends it. Not in code, and not within what `[[` is
- * taking (`[[Bug #1`): one list at a time.
+ * that is not text ends it. Not in code, and not within what `[[` or `![[`
+ * is taking (`[[Bug #1`, `![[Plan #2`): one list at a time.
  */
 export function cardNumberMatch(trigger: Trigger): SuggestionMatch {
   const { $position } = trigger;
@@ -85,6 +86,7 @@ export function cardNumberMatch(trigger: Trigger): SuggestionMatch {
   if ($position.parent.type.spec.code) return null;
   if ($position.marks().some((mark) => mark.type.spec.code)) return null;
   const before = $position.parent.textBetween(0, $position.parentOffset, undefined, '￼');
+  if (/!\[\[[^\]]*$/.test(before)) return null;
   const index = before.lastIndexOf('#');
   if (index === -1 || !/(^|[\s(])$/u.test(before.slice(0, index))) return null;
   const query = before.slice(index + 1);

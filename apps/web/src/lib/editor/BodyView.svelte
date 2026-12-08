@@ -17,7 +17,8 @@
   reader may not see. A file block is a place too, and its file's name, size
   and link are drawn into it from the file source (file-view.ts). So is a
   board view, into which `boardViews` draws its view; without it (a preview,
-  a version, a reader by a link) each says that its view cannot be seen.
+  a version, a reader by a link) each says that its view cannot be seen. A
+  transclusion is drawn by `transclusions` alike.
 
   An image opens larger on a press, or on Enter or Space (image-zoom.ts,
   ImageLightbox.svelte), unless `zoomImages` is false: where a press of the
@@ -34,11 +35,13 @@
   import './board-view.css';
   import { drawEmbeds } from './embeds.ts';
   import { drawFileBlocks } from './file-view.ts';
+  import type { FileSource } from './files.ts';
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
   import { mountNoteQueries, type NoteQueryHost } from './note-query-read.ts';
   import { renderBody } from './render.ts';
+  import { mountTransclusions, type TransclusionHost } from './transclusion-read.ts';
 
   interface Props {
     /** The stored document, parsed from JSON. `null` or nothing is an empty body. */
@@ -53,6 +56,10 @@
     boardViews?: BoardViewHost | undefined;
     /** What the questions of the notes of the body ask; without it they are their text. */
     notes?: NoteQueryHost | undefined;
+    /** What draws what the transclusions of a card's, a page's or a unit's body show. */
+    transclusions?: TransclusionHost | undefined;
+    /** Optional file source override for images and file blocks from another container. */
+    files?: FileSource | undefined;
     /** Shown in place of a body that cannot be shown; gets what is wrong with it. */
     invalid?: Snippet<[problems: string[]]>;
     /** Shown in place of an empty body. */
@@ -69,6 +76,8 @@
     references,
     boardViews,
     notes,
+    transclusions,
+    files,
     invalid,
     empty,
     zoomImages = true,
@@ -89,7 +98,7 @@
   }
 
   const body = $derived.by(() => {
-    const rendered = renderBody(doc, { resolveUser, taskLabel });
+    const rendered = renderBody(doc, { resolveUser, taskLabel, files });
     // A fragment gives its nodes away once; the list can be placed again.
     return rendered.ok ? { ...rendered, nodes: [...rendered.fragment.childNodes] } : rendered;
   });
@@ -106,13 +115,14 @@
     {@attach (element: HTMLElement) => {
       element.replaceChildren(...nodes);
       // Each file block's name, size and link, drawn as in the editor (file-view.ts).
-      drawFileBlocks(element);
+      drawFileBlocks(element, files);
       // Gives back what stops the drawing when the body changes or goes away.
       return drawEmbeds(element);
     }}
     {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
     {@attach (element: HTMLElement) => mountNoteQueries(element, notes, nodes)}
+    {@attach (element: HTMLElement) => mountTransclusions(element, transclusions?.mount, nodes)}
     {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
     {@attach (element: HTMLElement) => zoomImagesIn(element, zoomImages, nodes)}
   ></div>

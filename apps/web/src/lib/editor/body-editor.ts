@@ -10,6 +10,7 @@ import type { Doc } from 'yjs';
 
 import type { BoardViewHost } from './board-view-read.ts';
 import type { NoteQueryHost } from './note-query.ts';
+import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
 import type { DocNode } from './schema.ts';
@@ -87,6 +88,13 @@ export interface BodyEditorProps {
    * it is given, `/` offers one, and each is drawn with what it finds.
    */
   notes?: NoteQueryHost | undefined;
+  /**
+   * The body may show transclusions (that of a card, a page or a unit), drawn
+   * and offered by this (transclusion.ts). Without it `![[` and `/` offer
+   * none, a pasted one is no block, and one the body holds says it cannot be
+   * seen: a comment's, a diary entry's.
+   */
+  transclusions?: TransclusionHost | undefined;
   /**
    * Uploads a file for the body (pasted, dropped or chosen through the slash
    * menu; a picture becomes an image, any other file a file block) and gives

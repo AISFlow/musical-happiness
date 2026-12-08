@@ -23,6 +23,49 @@ pub const GRAPH_DEFAULT_LIMIT: usize = 250;
 /// The most nodes a graph has: a request for more is refused.
 pub const GRAPH_MAX_LIMIT: usize = 500;
 
+/// The most nodes a local graph (`focusId`) has, the block it is around included: a
+/// limit asked for above it is taken as this.
+pub const GRAPH_LOCAL_MAX_NODES: usize = 120;
+
+/// How far a local graph reaches from the block it is around: the blocks one link away
+/// from it, or those and the blocks one link away from them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub enum GraphDepth {
+    /// One link away.
+    #[default]
+    One,
+    /// Two links away.
+    Two,
+}
+
+impl GraphDepth {
+    /// How many links away the graph reaches.
+    #[must_use]
+    pub const fn hops(self) -> usize {
+        match self {
+            Self::One => 1,
+            Self::Two => 2,
+        }
+    }
+}
+
+/// A depth of a local graph that is neither `1` nor `2`.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{0:?} is no depth of a local graph: a depth is 1 or 2")]
+pub struct ParseGraphDepthError(String);
+
+impl FromStr for GraphDepth {
+    type Err = ParseGraphDepthError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "1" => Ok(Self::One),
+            "2" => Ok(Self::Two),
+            _ => Err(ParseGraphDepthError(text.to_owned())),
+        }
+    }
+}
+
 /// What a node of the graph is.
 #[derive(
     Debug,
@@ -318,7 +361,7 @@ pub struct WorkspaceGraph {
 
 #[cfg(test)]
 mod tests {
-    use super::{GraphKinds, GraphNodeKind};
+    use super::{GraphDepth, GraphKinds, GraphNodeKind};
     use crate::block::BlockType;
     use crate::container::ContainerKind;
 
@@ -334,6 +377,15 @@ mod tests {
         assert_eq!("".parse::<GraphKinds>(), Ok(GraphKinds::ALL));
         assert!("board,diary".parse::<GraphKinds>().is_err());
         assert!("entry".parse::<GraphKinds>().is_err());
+    }
+
+    #[test]
+    fn a_depth_is_one_or_two_and_nothing_else() {
+        assert_eq!("1".parse::<GraphDepth>().map(GraphDepth::hops), Ok(1));
+        assert_eq!("2".parse::<GraphDepth>().map(GraphDepth::hops), Ok(2));
+        for refused in ["", "0", "3", "01", " 1", "two", "-1"] {
+            assert!(refused.parse::<GraphDepth>().is_err(), "{refused:?}");
+        }
     }
 
     #[test]

@@ -51,6 +51,12 @@ impl Xml {
         Xml::within(usize::MAX)
     }
 
+    /// XML without a declaration that holds no more than `bound` bytes, for one
+    /// streamed `<D:response>` chunk of a `207 Multi-Status`.
+    pub(crate) fn fragment_within(bound: usize) -> Xml {
+        Xml::within(bound)
+    }
+
     fn within(bound: usize) -> Xml {
         Xml {
             writer: Writer::new(Bounded {
@@ -67,9 +73,14 @@ impl Xml {
         self.writer.get_ref().full
     }
 
-    /// Lifts the bound, for the end of a body that kept within it.
-    pub(crate) fn unbound(&mut self) {
-        self.writer.get_mut().bound = usize::MAX;
+    /// Closes the root element with an exact reservation so finishing a body near its
+    /// bound never doubles the buffer capacity.
+    pub(crate) fn end_root(&mut self, name: &str) {
+        let closing_len = "</>".len().saturating_add(name.len());
+        let sink = self.writer.get_mut();
+        sink.bound = sink.bytes.len().saturating_add(closing_len);
+        sink.bytes.reserve_exact(closing_len);
+        self.end(name);
     }
 
     fn event(&mut self, event: Event<'_>) {

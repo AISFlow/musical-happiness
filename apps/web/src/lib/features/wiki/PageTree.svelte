@@ -68,6 +68,8 @@
     testId?: string;
     /** A creation is under way: no other is asked for meanwhile. */
     busy?: boolean;
+    /** Opens a page beside the one shown ("Open in right pane"); left out where none is. */
+    onOpenBeside?: ((pageId: string) => void) | undefined;
   }
 
   let {
@@ -89,6 +91,7 @@
     itemLeading,
     itemTrailing,
     testId = 'page-tree',
+    onOpenBeside,
     busy = false,
   }: Props = $props();
 
@@ -259,6 +262,7 @@
         said = m.wiki_page_copied({ title });
       },
       onDelete,
+      onOpenBeside,
     });
   }
 </script>

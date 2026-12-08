@@ -33,6 +33,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { CourseStore } from '$lib/state/course.svelte.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import { courseReviews } from '$lib/state/unit-reviews.svelte.ts';
   import type { UnitStore } from '$lib/state/unit.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -73,6 +74,7 @@
     testId="unit-body"
     references={bodyReferences(store, unit.unitId)}
     boardViews={embeddedBoards(workspace).host}
+    transclusions={embeddedTransclusions(workspace).hostFor(unit.unitId)}
     keep={() => keepVersion(unitVersions(unit))}
     {onEditor}
   />

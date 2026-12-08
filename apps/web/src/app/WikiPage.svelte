@@ -1,26 +1,8 @@
 <!--
-  One wiki: its pages as a tree and the page the address names. Which wiki
-  and page comes from the address; this keeps the stores and the address in
-  step.
-
-  A wiki's address without a page shows its first page, the address put in
-  place (no entry of the history). A wiki not there for the reader, a board's
-  identifier at a wiki's address, and a page that is not there show the same
-  "not found" as the rest of the app; one for the invited only that the
-  reader manages without reading it shows a way to its members and to join
-  it (`ManagedContainer`). An open wiki the reader has not joined
-  is read as its viewers read it, under a bar to join it and write in it.
-
-  The page's body is the card's kind of body (`CardBody`), edited together in
-  the page's room; while the wiki is shown the reader is on it, and on the
-  page shown (the wiki's presence), as on a board and its card. Below the body
-  are the page's comments, the card's (`CardComments`, `CommentComposer`),
-  and the page's menu opens the versions of its body, the card's dialog
-  (`BodyVersions`). Where the organization has the AI assistant, the head
-  offers it (`AiAssist`): a suggestion taken goes to the end of the body
-  through its editor. The top bar's tools for the wiki (sharing, its deleted
-  pages, its menu of settings, saving, printing and deletion) come from
-  `wiki-page-tools.ts`; printing has the wiki's title on its first page.
+  One wiki: page tree and active page synchronized with route parameters.
+  Handles missing/managed/open-wiki states, collaborative `CardBody`, comments,
+  revisions (`BodyVersions`), optional `AiAssist`, and top-bar tools from
+  `wiki-page-tools.ts`.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -54,7 +36,9 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { pageTrash, type Trash } from '$lib/state/trash.svelte.ts';
@@ -68,10 +52,12 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import LocalGraphAside from './LocalGraphAside.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
+  import WikiWorkbench from './WikiWorkbench.svelte';
   import {
     deleteWiki,
     offerWikiTools,
@@ -90,6 +76,7 @@
 
   const wikiId = $derived(router.route.kind === 'wiki' ? router.route.wikiId : undefined);
   const pageId = $derived(router.route.kind === 'wiki' ? router.route.pageId : undefined);
+  const hasGraph = $derived(Boolean(workspace.backend.graph) && !isOwnSpace(workspace.info));
 
   /** The wiki of the address, made anew for another one. */
   const wiki = $derived(wikiId ? new WikiStore(workspace, wikiId) : undefined);
@@ -296,12 +283,16 @@
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.wiki?.title || m.wiki_untitled()}
     </div>
-    <div class="min-h-0 flex-1">
+    {#snippet localGraphAside(page: PageStore)}
+      <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
+    {/snippet}
+    <WikiWorkbench {workspace} {wiki} {router}>
       <WikiScreen
         {wiki}
         page={wiki.openPage}
         {notice}
         takeFocus={joined}
+        aside={hasGraph ? localGraphAside : undefined}
         onDismissNotice={() => {
           notice = undefined;
         }}
@@ -337,6 +328,7 @@
               testId="page-body"
               references={bodyReferences(wiki, page.pageId)}
               boardViews={embeddedBoards(workspace).host}
+              transclusions={embeddedTransclusions(workspace).hostFor(page.pageId)}
               keep={() => keepVersion(pageVersions(page))}
               {...studios.slash}
               onEditor={(editor: TiptapEditor) => {
@@ -412,7 +404,7 @@
           {/if}
         {/snippet}
       </WikiScreen>
-    </div>
+    </WikiWorkbench>
   </div>
   <!-- Another page shown, the dialog of the one before goes with it. -->
   {#if versions.reading && versions.wikiId && versions.pageId}

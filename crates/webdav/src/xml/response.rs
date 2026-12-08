@@ -2,11 +2,11 @@
 //! `<D:error>` preconditions (§16, RFC 4331 §6, RFC 5689 §3.3), and the bodies of
 //! extended `MKCOL` and of `LOCK`.
 
-use super::MAX_MULTISTATUS_BYTES;
 use super::live::{ActiveLock, LiveProperty};
 use super::name::{DAV, PropertyName};
 use super::value::{Prefixes, Property};
 use super::write::{D, Xml};
+use super::{MAX_LOCK_RESPONSE_BYTES, MAX_MULTISTATUS_BYTES, MAX_RESPONSE_BYTES, MAX_SHARED_LOCKS};
 use crate::href::Href;
 
 /// A status an answer or one of its parts carries.
@@ -184,6 +184,64 @@ fn names<'a>(results: &[PropResult<'a>]) -> Prefixes<'a> {
     names
 }
 
+/// The opening bytes of a streamed `207 Multi-Status` body: XML declaration and
+/// `<D:multistatus xmlns:D="DAV:">`. Follow with chunks from
+/// [`encode_properties_response`] and end with [`MULTISTATUS_CLOSE`].
+pub const MULTISTATUS_OPEN: &[u8] =
+    br#"<?xml version="1.0" encoding="utf-8"?><D:multistatus xmlns:D="DAV:">"#;
+
+/// The closing bytes of a streamed `207 Multi-Status` body (`</D:multistatus>`).
+pub const MULTISTATUS_CLOSE: &[u8] = b"</D:multistatus>";
+
+/// A single `<D:response>` longer than [`MAX_RESPONSE_BYTES`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a multi-status response entry would be longer than {MAX_RESPONSE_BYTES} bytes")]
+pub struct ResponseTooLarge;
+
+impl ResponseTooLarge {
+    /// 507: the server cannot hold the response entry (RFC 4918 §11.5).
+    pub fn status(self) -> Status {
+        Status::InsufficientStorage
+    }
+}
+
+/// Why a `LOCK` response (`DAV:lockdiscovery`) cannot be written within bounds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LockResponseError {
+    /// More than [`MAX_SHARED_LOCKS`] active locks on the resource.
+    #[error("a resource may hold at most {MAX_SHARED_LOCKS} active locks")]
+    TooManyLocks,
+    /// Serialized `DAV:lockdiscovery` would exceed [`MAX_LOCK_RESPONSE_BYTES`].
+    #[error("the lock response body would be longer than {MAX_LOCK_RESPONSE_BYTES} bytes")]
+    TooLarge,
+}
+
+impl LockResponseError {
+    /// 507: the server cannot represent the lock discovery body.
+    pub fn status(self) -> Status {
+        Status::InsufficientStorage
+    }
+}
+
+/// Encodes one `<D:response>` chunk for a streamed `207 Multi-Status` (`PROPFIND`),
+/// bounded to [`MAX_RESPONSE_BYTES`] so collection listings stream in O(1) memory.
+///
+/// # Errors
+///
+/// [`ResponseTooLarge`] if this single `<D:response>` exceeds [`MAX_RESPONSE_BYTES`].
+pub fn encode_properties_response(
+    href: &Href,
+    results: &[PropResult<'_>],
+) -> Result<Vec<u8>, ResponseTooLarge> {
+    let mut xml = Xml::fragment_within(MAX_RESPONSE_BYTES);
+    write_properties_response(&mut xml, href, results);
+    if xml.is_full() {
+        Err(ResponseTooLarge)
+    } else {
+        Ok(xml.into_bytes())
+    }
+}
+
 /// A `207` longer than [`MAX_MULTISTATUS_BYTES`]: what one request asks of the store is
 /// more than one answer holds. Answered as its [`status`](Self::status), 507, and the
 /// body written is not sent.
@@ -244,13 +302,7 @@ impl MultiStatus {
         href: &Href,
         results: &[PropResult<'_>],
     ) -> Result<(), MultiStatusTooLarge> {
-        let name = format!("{D}:response");
-        let names = names(results);
-        let declarations = names.declarations();
-        self.xml.start(&name, &attributes(&declarations));
-        self.xml.dav_text("href", href.as_str());
-        write_propstats(&mut self.xml, results, &names);
-        self.xml.end(&name);
+        write_properties_response(&mut self.xml, href, results);
         self.within_bound()
     }
 
@@ -288,12 +340,20 @@ impl MultiStatus {
         }
     }
 
-    /// The body, closed: its end tag may take it a few bytes past the bound. After
-    /// [`MultiStatusTooLarge`] the body is cut short and not to be sent.
-    pub fn finish(mut self) -> Vec<u8> {
-        self.xml.unbound();
-        self.xml.end(&format!("{D}:multistatus"));
-        self.xml.into_bytes()
+    /// The closed `207` body, or [`MultiStatusTooLarge`] if any write crossed
+    /// [`MAX_MULTISTATUS_BYTES`]. Consumes `self` so a truncated `207` can never be
+    /// retrieved or sent. The closing tag is reserved exactly so a body ending near
+    /// the bound never doubles its buffer capacity.
+    ///
+    /// # Errors
+    ///
+    /// [`MultiStatusTooLarge`] if the writer hit its bound.
+    pub fn finish(mut self) -> Result<Vec<u8>, MultiStatusTooLarge> {
+        if self.xml.is_full() {
+            return Err(MultiStatusTooLarge);
+        }
+        self.xml.end_root(&format!("{D}:multistatus"));
+        Ok(self.xml.into_bytes())
     }
 }
 
@@ -312,14 +372,36 @@ pub fn mkcol_response(results: &[PropResult<'_>]) -> Vec<u8> {
 }
 
 /// The body of a `LOCK` that took or refreshed a lock: `DAV:lockdiscovery` of the
-/// resource, every lock on it (§9.10.1).
-pub fn lock_response(locks: &[ActiveLock<'_>]) -> Vec<u8> {
+/// resource, every lock on it (§9.10.1), written through a bounded sink.
+///
+/// # Errors
+///
+/// [`LockResponseError::TooManyLocks`] if `locks.len() > MAX_SHARED_LOCKS`, or
+/// [`LockResponseError::TooLarge`] if the serialized body exceeds
+/// [`MAX_LOCK_RESPONSE_BYTES`].
+pub fn lock_response(locks: &[ActiveLock<'_>]) -> Result<Vec<u8>, LockResponseError> {
+    if locks.len() > MAX_SHARED_LOCKS {
+        return Err(LockResponseError::TooManyLocks);
+    }
     let name = format!("{D}:prop");
-    let mut xml = Xml::document();
+    let mut xml = Xml::document_within(MAX_LOCK_RESPONSE_BYTES);
     xml.start(&name, &[(&format!("xmlns:{D}"), DAV)]);
     LiveProperty::LockDiscovery(locks).write(&mut xml);
+    if xml.is_full() {
+        return Err(LockResponseError::TooLarge);
+    }
+    xml.end_root(&name);
+    Ok(xml.into_bytes())
+}
+
+fn write_properties_response(xml: &mut Xml, href: &Href, results: &[PropResult<'_>]) {
+    let name = format!("{D}:response");
+    let names = names(results);
+    let declarations = names.declarations();
+    xml.start(&name, &attributes(&declarations));
+    xml.dav_text("href", href.as_str());
+    write_propstats(xml, results, &names);
     xml.end(&name);
-    xml.into_bytes()
 }
 
 /// Declarations as the attributes of a start tag.

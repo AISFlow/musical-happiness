@@ -492,3 +492,27 @@ fn calendar_feed_secret_is_redacted_in_logged_path() {
         "/api/v1/users/me/calendar-feed"
     );
 }
+
+#[test]
+fn dav_filenames_are_redacted_in_logged_path() {
+    for (path, expected) in [
+        ("/dav", "/dav"),
+        ("/dav/", "/dav/"),
+        ("/dav/personal", "/dav/personal"),
+        ("/dav/personal/diary-secret.pdf", "/dav/personal/<redacted>"),
+        (
+            "/base/dav/personal/a/b.pdf",
+            "/base/dav/personal/<redacted>",
+        ),
+        (
+            "/%64av/personal/%ED%95%9C%EA%B8%80.pdf",
+            "/%64av/personal/<redacted>",
+        ),
+        ("/dav/w/ws-123", "/dav/w/ws-123"),
+        ("/dav/w/ws-123/paper.pdf", "/dav/w/ws-123/<redacted>"),
+        ("/dav/_tus/up-1", "/dav/_tus/up-1"),
+        ("/dav/secret.pdf", "/dav/<redacted>"),
+    ] {
+        assert_eq!(logged_path(path), expected, "{path}");
+    }
+}

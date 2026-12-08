@@ -1,0 +1,85 @@
+//! What the Markdown of a body calls what the body names by identifier, and where an
+//! export of Markdown files puts it.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::{as_references, destination};
+
+/// What the Markdown of a body calls what the body names by identifier; one not here is
+/// called by its identifier.
+#[derive(Debug, Default)]
+pub(crate) struct Names {
+    /// The names of files, by their identifiers.
+    pub(crate) files: HashMap<String, String>,
+    /// The names people are shown by, by their identifiers.
+    pub(crate) users: HashMap<String, String>,
+    /// The names of the views board views show (their board's title and theirs), by
+    /// their identifiers.
+    pub(crate) views: HashMap<String, String>,
+    /// Set where the body is written into an export of Markdown files
+    /// (`export_markdown`): its files and the pages, cards and units it holds are
+    /// linked where the export puts them, a person is named in plain text, and what
+    /// else a reference names is called by its title where the reader reads it.
+    pub(crate) export: Option<Exported>,
+}
+
+/// The path from a file in the folder `from` to the file `to`, both from the root of an
+/// export: out of the folders `to` is not in, then down into those it is.
+pub(crate) fn relative(from: &[String], to: &[String]) -> String {
+    let (folders, _) = to
+        .split_last()
+        .map_or((to, None), |(name, folders)| (folders, Some(name)));
+    let common = from
+        .iter()
+        .zip(folders)
+        .take_while(|(one, other)| one == other)
+        .count();
+    let mut path = "../".repeat(from.len() - common);
+    path.push_str(&to[common..].join("/"));
+    path
+}
+
+/// Where an export of Markdown files puts what a body names, and where the body is.
+#[derive(Debug, Clone)]
+pub(crate) struct Exported {
+    /// The folders of the file the body is written to, from the root of the export.
+    pub(crate) from: Vec<String>,
+    /// What the export holds, and the titles of what else the reader reads.
+    pub(crate) places: Arc<ExportPlaces>,
+}
+
+/// What an export of Markdown files holds, by identifier: where each is, from the root
+/// of the export.
+#[derive(Debug, Default)]
+pub(crate) struct ExportPlaces {
+    /// The files, by their stored names (a body's `fileId`).
+    pub(crate) files: HashMap<String, Vec<String>>,
+    /// The pages, cards and units, and their titles.
+    pub(crate) blocks: HashMap<String, (Vec<String>, String)>,
+    /// The titles of what a reference names that the reader reads and the export does
+    /// not hold.
+    pub(crate) titles: HashMap<String, String>,
+    /// Whether what the export holds is linked by title, as a vault of notes links
+    /// ([`super::vault_links`]).
+    pub(crate) wiki_links: bool,
+}
+
+impl Exported {
+    /// The link from the body's file to `to`, in `<…>` so that a space or a parenthesis
+    /// of a name ends no link.
+    pub(super) fn link(&self, to: &[String]) -> String {
+        format!("<{}>", relative(&self.from, to))
+    }
+
+    /// The link to `to` in a toggle's summary, a block of HTML: without `<…>`, its
+    /// spaces written `%20` and the letters HTML reads as markup as references.
+    pub(super) fn link_in_summary(&self, to: &[String]) -> String {
+        as_references(&destination(&relative(&self.from, to).replace(' ', "%20")))
+    }
+
+    /// The link to a file the export holds.
+    pub(super) fn file(&self, id: &str) -> Option<String> {
+        self.places.files.get(id).map(|to| self.link(to))
+    }
+}

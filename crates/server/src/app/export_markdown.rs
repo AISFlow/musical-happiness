@@ -332,11 +332,13 @@ fn fields_of(block: &Block, title: &str) -> Vec<(&'static str, String)> {
     fields
 }
 
-/// The identifiers the references of a body's document name; what names nothing by an
-/// identifier is asked of no one.
+/// The identifiers the references and the transclusions of a body's document name; what
+/// names nothing by an identifier is asked of no one.
 fn references_in(node: &Value, into: &mut BTreeSet<String>) {
-    if node.get("type").and_then(Value::as_str) == Some("reference")
-        && let Some(id) = node.pointer("/attrs/id").and_then(Value::as_str)
+    if matches!(
+        node.get("type").and_then(Value::as_str),
+        Some("reference" | "transclusion")
+    ) && let Some(id) = node.pointer("/attrs/id").and_then(Value::as_str)
         && is_id(id)
     {
         into.insert(id.to_owned());

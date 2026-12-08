@@ -50,7 +50,7 @@ function isWikiPlace(place: BodiesPlace): place is WikiBodiesPlace {
  * What the list after `[[` or `#` says of a card or a page: a card's number,
  * its icon and title, and where it is when that is elsewhere.
  */
-function offered(place: BodiesPlace, linked: LinkedBlock): string {
+export function offered(place: BodiesPlace, linked: LinkedBlock): string {
   const number = linked.number === undefined ? '' : `${cardNumberText(linked.number)} `;
   const title = linked.title || m.editor_reference_untitled();
   const called = linked.alias ? m.editor_reference_alias({ alias: linked.alias, title }) : title;

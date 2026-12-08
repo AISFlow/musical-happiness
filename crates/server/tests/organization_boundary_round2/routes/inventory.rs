@@ -1,5 +1,12 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+const UNIT_NOTES: &str = "/courses/{courseId}/units/{unitId}/notes";
+const COURSE_NOTE: &str = "/courses/{courseId}/notes/{noteId}";
+const FSRS_CARD: &str = "/learning/fsrs/cards/{fsrsCardId}";
+const TRIP_EXPENSE: &str = "/trips/{tripId}/expenses/{expenseId}";
+const TRIP_PACKING_ITEM: &str = "/trips/{tripId}/packing/{itemId}";
+const TRIP_CONTACT: &str = "/trips/{tripId}/contacts/{contactId}";
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
@@ -611,39 +618,15 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/courses/{courseId}/reviews/{reviewId}",
         "deleteUnitReview",
     ),
-    (
-        "GET",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "listMyUnitNotes",
-    ),
-    (
-        "POST",
-        "/courses/{courseId}/units/{unitId}/notes",
-        "createUnitNote",
-    ),
-    (
-        "PATCH",
-        "/courses/{courseId}/notes/{noteId}",
-        "patchUnitNote",
-    ),
-    (
-        "DELETE",
-        "/courses/{courseId}/notes/{noteId}",
-        "deleteUnitNote",
-    ),
+    ("GET", UNIT_NOTES, "listMyUnitNotes"),
+    ("POST", UNIT_NOTES, "createUnitNote"),
+    ("PATCH", COURSE_NOTE, "patchUnitNote"),
+    ("DELETE", COURSE_NOTE, "deleteUnitNote"),
     ("GET", "/learning/reviews/today", "getWorkspaceTodayReviews"),
     ("GET", "/learning/fsrs/cards", "listFsrsCards"),
     ("POST", "/learning/fsrs/cards", "createFsrsCard"),
-    (
-        "PATCH",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "patchFsrsCard",
-    ),
-    (
-        "DELETE",
-        "/learning/fsrs/cards/{fsrsCardId}",
-        "deleteFsrsCard",
-    ),
+    ("PATCH", FSRS_CARD, "patchFsrsCard"),
+    ("DELETE", FSRS_CARD, "deleteFsrsCard"),
     (
         "POST",
         "/learning/fsrs/cards/{fsrsCardId}/review",
@@ -656,6 +639,41 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("POST", "/learning/fsrs/import/tsv", "importAnkiTsv"),
     ("GET", "/learning/fsrs/export/tsv", "exportAnkiTsv"),
+    ("POST", "/reader/clips", "clipReaderUrl"),
+    ("GET", "/reader/feeds", "listReaderFeeds"),
+    ("POST", "/reader/feeds", "createReaderFeed"),
+    ("PATCH", "/reader/feeds/{readerFeedId}", "patchReaderFeed"),
+    ("DELETE", "/reader/feeds/{readerFeedId}", "deleteReaderFeed"),
+    (
+        "POST",
+        "/reader/feeds/{readerFeedId}/refresh",
+        "refreshReaderFeed",
+    ),
+    ("POST", "/reader/refresh", "refreshReaderFeeds"),
+    ("GET", "/reader/items", "listReaderItems"),
+    ("GET", "/reader/items/{readerItemId}", "getReaderItem"),
+    ("PATCH", "/reader/items/{readerItemId}", "patchReaderItem"),
+    ("DELETE", "/reader/items/{readerItemId}", "deleteReaderItem"),
+    (
+        "POST",
+        "/reader/items/{readerItemId}/highlights",
+        "createReaderHighlight",
+    ),
+    (
+        "PATCH",
+        "/reader/items/{readerItemId}/highlights/{highlightId}",
+        "patchReaderHighlight",
+    ),
+    (
+        "DELETE",
+        "/reader/items/{readerItemId}/highlights/{highlightId}",
+        "deleteReaderHighlight",
+    ),
+    (
+        "POST",
+        "/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card",
+        "createReaderHighlightCard",
+    ),
     ("GET", "/courses/{courseId}/schedule", "getCourseSchedule"),
     ("PUT", "/courses/{courseId}/schedule", "putCourseSchedule"),
     (
@@ -934,16 +952,8 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ),
     ("GET", "/trips/{tripId}/expenses", "listTripExpenses"),
     ("POST", "/trips/{tripId}/expenses", "createTripExpense"),
-    (
-        "PATCH",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "patchTripExpense",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "deleteTripExpense",
-    ),
+    ("PATCH", TRIP_EXPENSE, "patchTripExpense"),
+    ("DELETE", TRIP_EXPENSE, "deleteTripExpense"),
     ("GET", "/trips/{tripId}/settlement", "getTripSettlement"),
     ("GET", "/trips/{tripId}/tasks", "listTripTasks"),
     ("POST", "/trips/{tripId}/tasks", "createTripTask"),
@@ -951,28 +961,12 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("DELETE", "/trips/{tripId}/tasks/{taskId}", "deleteTripTask"),
     ("GET", "/trips/{tripId}/packing", "listTripPackingItems"),
     ("POST", "/trips/{tripId}/packing", "createTripPackingItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/packing/{itemId}",
-        "patchTripPackingItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/packing/{itemId}",
-        "deleteTripPackingItem",
-    ),
+    ("PATCH", TRIP_PACKING_ITEM, "patchTripPackingItem"),
+    ("DELETE", TRIP_PACKING_ITEM, "deleteTripPackingItem"),
     ("GET", "/trips/{tripId}/contacts", "listTripContacts"),
     ("POST", "/trips/{tripId}/contacts", "createTripContact"),
-    (
-        "PATCH",
-        "/trips/{tripId}/contacts/{contactId}",
-        "patchTripContact",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/contacts/{contactId}",
-        "deleteTripContact",
-    ),
+    ("PATCH", TRIP_CONTACT, "patchTripContact"),
+    ("DELETE", TRIP_CONTACT, "deleteTripContact"),
     (
         "POST",
         "/trips/{tripId}/geo/parse-location",

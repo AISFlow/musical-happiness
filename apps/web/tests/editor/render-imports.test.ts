@@ -135,7 +135,7 @@ describe('what the read-only view is made of', () => {
     );
   });
 
-  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout and the place of a board view', () => {
+  it('draws with nothing but the list, the validator, the address of files, the width of the numbers of a code block, the names of the kinds of callout and the places of a board view and of a transclusion', () => {
     expect(graphOf('src/lib/editor/render.ts')).toEqual({
       files: [
         // Where the device keeps whether a code block's lines are numbered (code-lines.ts).
@@ -155,6 +155,8 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/schema-rules.ts',
         'src/lib/editor/schema.ts',
         'src/lib/editor/table-grid.ts',
+        // The place of a transclusion, drawn into by the app.
+        'src/lib/editor/transclusion-read.ts',
       ],
       packages: ['$lib/i18n/paraglide/messages.js'],
     });
@@ -205,6 +207,7 @@ describe('what the read-only view is made of', () => {
         'src/lib/editor/table-grid.ts',
         // What a finger's press on a file's name does in a body being written; nothing it imports.
         'src/lib/editor/touch-press.ts',
+        'src/lib/editor/transclusion-read.ts',
         'src/lib/keys.ts',
         'src/lib/logic/file-size.ts',
         'src/lib/save.ts',

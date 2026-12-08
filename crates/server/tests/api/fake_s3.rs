@@ -162,6 +162,17 @@ impl FakeS3 {
             .cloned()
     }
 
+    /// Keys of every completed multipart upload recorded by this fake S3 server.
+    pub(crate) fn recorded_multipart_keys(&self) -> Vec<String> {
+        self.inner
+            .completed_part_sizes
+            .lock()
+            .expect("part sizes lock")
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     /// Forces every S3 request to return `403 AccessDenied` immediately (non-retryable by
     /// `object_store`), simulating an operational credential/bucket failure.
     pub(crate) fn fail_requests(&self) {

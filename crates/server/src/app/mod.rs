@@ -41,6 +41,7 @@ mod course_events;
 mod course_schedules;
 mod courses;
 mod cross_workspace_copy;
+pub(crate) mod dav;
 mod diaries;
 mod doomed;
 mod download;
@@ -93,6 +94,7 @@ mod product_stats;
 mod reach;
 mod reached;
 mod reactions;
+mod reader;
 mod readiness;
 mod reconcile;
 mod references;
@@ -127,6 +129,7 @@ pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
+pub use reader::Refreshing;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
@@ -168,7 +171,7 @@ mod workspaces;
 pub use access::{ContainerAccess, DeletedContainerAccess, as_managed};
 pub use ai::{Assisting, Suggesting, ai_key_context};
 pub use audience::{Audience, Former, UnsaidByLink};
-pub use blob_sink::{BlobCapture, SinkOutcome, StreamingBlobSink};
+pub use blob_sink::{BlobCapture, DavPutTarget, SinkOutcome, StreamingBlobSink};
 pub use blocks::ChangeNotification;
 pub use board_forms::OpenBoardForm;
 pub(crate) use body_markdown::comment_text_of_markdown;
@@ -183,6 +186,7 @@ pub use courses::{
     CREATE_UNIT_DENIED, DELETE_UNIT_DENIED, MOVE_UNIT_DENIED, PATCH_UNIT_DENIED,
     UNDELETE_UNIT_DENIED, UNIT_TRASH_DENIED,
 };
+pub use dav::VerifiedDavToken;
 pub use diaries::{
     CREATE_ENTRY_DENIED, DELETE_ENTRY_DENIED, ENTRY_TRASH_DENIED, EntryAnswer, PATCH_ENTRY_DENIED,
     UNDELETE_ENTRY_DENIED,
@@ -233,14 +237,14 @@ pub use time_entries::TimeEntryQuery;
 pub use trip_xlsx::MAX_XLSX_UPLOAD_BYTES;
 pub use unit_progress::{PROGRESS_DENIED, require_progress_recorder};
 pub(crate) use upload_limits::LargeUploadSlot;
-pub(crate) use uploads::PART_IDLE_TIMEOUT;
 pub use uploads::{
     CLOSED_UPLOAD_GRACE_MILLIS, CleanedUp, CompletedTusFile, MAX_OPEN_UPLOADS,
     TUS_CHECKSUM_ALGORITHM, TUS_EXTENSIONS, TUS_RESUMABLE, TusCreateRequest, TusPatchOutcome,
     UPLOAD_LIFETIME_MILLIS,
 };
+pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
-pub use workspace_graph::GraphAsked;
+pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
 
 use std::sync::Arc;
@@ -343,8 +347,12 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the reader: the pages and feeds the workspaces' members name.
+    reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
+    /// Per-IP rate limits on failed WebDAV Basic-auth token guesses.
+    dav_token_limits: crate::auth::api_token::TokenLimits,
     /// Optional fixed Unix timestamp in milliseconds for deterministic schedule timezone tests.
     #[cfg(feature = "test-util")]
     schedule_now_millis: std::sync::Mutex<Option<i64>>,
@@ -474,6 +482,11 @@ impl App {
     /// Waits for the turn to check pending-upload limits and open a new upload session.
     pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
         self.inner.opening_upload.lock().await
+    }
+
+    /// Per-IP rate limits on failed WebDAV device token guesses.
+    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
+        &self.inner.dav_token_limits
     }
 
     /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.

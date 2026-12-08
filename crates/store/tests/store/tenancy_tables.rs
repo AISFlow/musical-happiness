@@ -451,7 +451,6 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     told_and_to_be_told(store, &board_id, &user_id).await;
     a_time_entry(store, &board, &comment.parent_id, &user_id).await;
     a_card_assignee_and_due_notice(store, &board, &comment.parent_id, &user_id).await;
-    // The trash: a card of the live board, and a whole board.
     let mut card = fvoci_model::Block {
         id: new_id(),
         container_id: board_id.clone(),
@@ -462,12 +461,12 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     store
         .delete_block(&card.id, &user_id)
         .await
-        .expect("a card goes to the trash");
+        .expect("card deleted");
     let gone = common::create_test_boards(store, &board.workspace_id, &user_id, 1).await;
     store
         .delete_container(&gone[0].id, &user_id)
         .await
-        .expect("a board goes to the trash");
+        .expect("board deleted");
     common::sign_in_under_way(store, username).await;
     a_link_for_a_guest(store, &board, &user_id).await;
     ai_settings_set(store, &user_id, username).await;
@@ -476,6 +475,7 @@ async fn something_in_every_table(store: &Store, username: &str) -> (String, Str
     crate::oidc_domains::seed_domain(store, &user_id, username).await;
     a_trip_with_all_tabs(store, &board.workspace_id, &user_id).await;
     crate::edu_and_stats::seed_for_tenancy(store, &user_id).await;
+    crate::dav::seed_for_tenancy(store, &board.workspace_id, &user_id, username).await;
     crate::wiki_seals::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     crate::notes::seed_for_tenancy(store, &board.workspace_id, &user_id).await;
     (card.id, user_id)
