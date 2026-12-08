@@ -34,6 +34,12 @@ export type MountTransclusion = (place: HTMLElement, target: TranscludedTarget) 
 /** What the app gives a body that may show transclusions. */
 export interface TransclusionHost {
   mount: MountTransclusion;
+  /**
+   * What `![[` offers for what was typed after it, as the editor's lists
+   * take it: a value (transclusion-suggest.ts) and what is shown. Where it
+   * is not given, the body is only read.
+   */
+  choices?: (query: string) => Promise<{ value: string; label: string }[]>;
 }
 
 /** What a transclusion's attributes name, or nothing for one that names nothing. */
@@ -75,8 +81,12 @@ export function mountTransclusions(
   ..._placed: unknown[]
 ): () => void {
   const stops = [...root.querySelectorAll<HTMLElement>(`div[${TRANSCLUSION_ATTRIBUTE}]`)]
-    // A transclusion drawn inside another is that one's to draw.
-    .filter((place) => place.parentElement?.closest(`[${TRANSCLUSION_ATTRIBUTE}]`) === null)
+    // A transclusion drawn inside another of this body is that one's to draw; `root` may
+    // itself be what a transclusion shows (TransclusionBlock.svelte), whose own are its.
+    .filter((place) => {
+      const outer = place.parentElement?.closest(`[${TRANSCLUSION_ATTRIBUTE}]`);
+      return !outer || !root.contains(outer);
+    })
     .map((place) =>
       drawTransclusion(
         place,

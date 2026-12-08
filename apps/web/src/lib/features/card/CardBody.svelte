@@ -44,6 +44,7 @@
   import { searchedNames } from '$lib/logic/person-names.ts';
   import type { BodyReferences } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
+  import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -65,6 +66,7 @@
   import type { KeepOutcome } from './body-versions.svelte.ts';
   import { keepCaret } from './caret-keeper.ts';
   import { editorChunk } from './editor-chunk.svelte.ts';
+  import MarkdownSourceEditor from './MarkdownSourceEditor.svelte';
 
   interface Props {
     /**
@@ -100,6 +102,8 @@
     references?: BodyReferences | undefined;
     /** What draws and puts in its board views: a card's, a page's or a unit's body; never an entry's. */
     boardViews?: BoardViewHost | undefined;
+    /** What draws and offers its transclusions: a card's, a page's or a unit's body; never an entry's. */
+    transclusions?: TransclusionHost | undefined;
     /** Keeps a version of the body now (`keepVersion`); without it, the keys keep none. */
     keep?: (() => Promise<KeepOutcome>) | undefined;
     /** Opens the academic studio for the body's editor; without it, `/` does not offer it. */
@@ -116,6 +120,7 @@
     testId = 'card-body',
     references,
     boardViews,
+    transclusions,
     keep,
     academic,
     filing,
@@ -350,46 +355,49 @@
     </div>
   {/if}
   {#if Editor && doc && !holding}
-    <!-- Made anew for another document, and when one it could not draw fits again. -->
-    {#key made}
-      {#key doc}
-        <Editor
-          doc={card.body}
-          collab={doc}
-          {carets}
-          onComposing={room?.composing}
-          readsFirst={room?.readsFirst}
-          editable={writable}
-          canWrite={container.canEdit && room?.mode === 'write'}
-          onFitsAgain={() => {
-            made += 1;
-          }}
-          onUploadDropped={(kind) => {
-            card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
-          }}
-          onDraftDropped={() => {
-            card.sayLost(FORMULA_DROPPED);
-          }}
-          onSave={() => void keepNow()}
-          users={people}
-          {resolveUser}
-          {references}
-          boardViews={of === 'entry' ? undefined : boardViews}
-          {academic}
-          {filing}
-          label={words.label()}
-          placeholder={words.placeholder()}
-          readPlaceholder={words.readEmpty?.() ?? ''}
-          class="min-h-24 text-base outline-none"
-          uploadFile={(file: File) => card.uploadFile(file)}
-          onEditor={(editor: TiptapEditor) => {
-            currentEditor = editor;
-            caret.take(editor, writable);
-            onEditor?.(editor);
-          }}
-        />
+    <MarkdownSourceEditor editor={currentEditor} {references} enabled={writable && of !== 'entry'}>
+      <!-- Made anew for another document, and when one it could not draw fits again. -->
+      {#key made}
+        {#key doc}
+          <Editor
+            doc={card.body}
+            collab={doc}
+            {carets}
+            onComposing={room?.composing}
+            readsFirst={room?.readsFirst}
+            editable={writable}
+            canWrite={container.canEdit && room?.mode === 'write'}
+            onFitsAgain={() => {
+              made += 1;
+            }}
+            onUploadDropped={(kind) => {
+              card.sayLost(kind === 'file' ? FILE_DROPPED : IMAGE_DROPPED);
+            }}
+            onDraftDropped={() => {
+              card.sayLost(FORMULA_DROPPED);
+            }}
+            onSave={() => void keepNow()}
+            users={people}
+            {resolveUser}
+            {references}
+            boardViews={of === 'entry' ? undefined : boardViews}
+            transclusions={of === 'entry' ? undefined : transclusions}
+            {academic}
+            {filing}
+            label={words.label()}
+            placeholder={words.placeholder()}
+            readPlaceholder={words.readEmpty?.() ?? ''}
+            class="min-h-24 text-base outline-none"
+            uploadFile={(file: File) => card.uploadFile(file)}
+            onEditor={(editor: TiptapEditor) => {
+              currentEditor = editor;
+              caret.take(editor, writable);
+              onEditor?.(editor);
+            }}
+          />
+        {/key}
       {/key}
-    {/key}
+    </MarkdownSourceEditor>
   {:else if waiting}
     {@render waiting(() => void keepNow())}
   {:else}
@@ -399,6 +407,7 @@
         {resolveUser}
         {references}
         boardViews={of === 'entry' ? undefined : boardViews}
+        transclusions={of === 'entry' ? undefined : transclusions}
         class="text-base"
       >
         {#snippet empty()}

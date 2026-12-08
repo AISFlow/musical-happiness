@@ -25,6 +25,7 @@ import { mergeAttributes, Node } from '@tiptap/core';
 import { NodeSelection, type Transaction } from '@tiptap/pm/state';
 
 import { boardViewPlace } from './board-view-place.ts';
+import type { SuggestionRenderer } from './extensions.ts';
 import {
   drawTransclusion,
   HEADING_ATTRIBUTE,
@@ -36,12 +37,15 @@ import {
 } from './transclusion-read.ts';
 import { isBlockId } from './schema-rules.ts';
 import { DOCUMENT_ONLY } from './table.ts';
+import { transclusionSuggestion } from './transclusion-suggest.ts';
 
 import './transclusion.css';
 
 export const TRANSCLUSION = 'transclusion';
 
 export interface TransclusionOptions extends Partial<TransclusionHost> {
+  /** Draws the list of what `![[` offers (`choices`, transclusion-suggest.ts). */
+  render?: SuggestionRenderer;
   /**
    * Whether a transclusion may be written here; true unless given, and false
    * where the body's editor is given no options. The editor of a comment and
@@ -157,6 +161,13 @@ export const Transclusion = Node.create<TransclusionOptions>({
         destroy: stop,
       };
     };
+  },
+
+  addProseMirrorPlugins() {
+    const { allowed, choices, render } = this.options;
+    return allowed === false || !choices
+      ? []
+      : [transclusionSuggestion(this.editor, choices, render)];
   },
 
   addCommands() {

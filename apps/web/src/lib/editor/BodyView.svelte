@@ -17,7 +17,8 @@
   reader may not see. A file block is a place too, and its file's name, size
   and link are drawn into it from the file source (file-view.ts). So is a
   board view, into which `boardViews` draws its view; without it (a preview,
-  a version, a reader by a link) each says that its view cannot be seen.
+  a version, a reader by a link) each says that its view cannot be seen. A
+  transclusion is drawn by `transclusions` alike.
 
   An image opens larger on a press, or on Enter or Space (image-zoom.ts,
   ImageLightbox.svelte), unless `zoomImages` is false: where a press of the
@@ -38,6 +39,7 @@
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
   import { renderBody } from './render.ts';
+  import { mountTransclusions, type TransclusionHost } from './transclusion-read.ts';
 
   interface Props {
     /** The stored document, parsed from JSON. `null` or nothing is an empty body. */
@@ -50,6 +52,8 @@
     references?: ReferenceDrawing;
     /** What draws the views of the board views of a card's, a page's or a unit's body. */
     boardViews?: BoardViewHost | undefined;
+    /** What draws what the transclusions of a card's, a page's or a unit's body show. */
+    transclusions?: TransclusionHost | undefined;
     /** Shown in place of a body that cannot be shown; gets what is wrong with it. */
     invalid?: Snippet<[problems: string[]]>;
     /** Shown in place of an empty body. */
@@ -65,6 +69,7 @@
     taskLabel,
     references,
     boardViews,
+    transclusions,
     invalid,
     empty,
     zoomImages = true,
@@ -108,6 +113,7 @@
     }}
     {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountTransclusions(element, transclusions?.mount, nodes)}
     {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
     {@attach (element: HTMLElement) => zoomImagesIn(element, zoomImages, nodes)}
   ></div>

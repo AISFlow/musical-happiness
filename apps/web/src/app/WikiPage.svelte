@@ -54,6 +54,7 @@
   import { holdSaveKey } from '$lib/editor/save-key.ts';
   import { firstPage, withDescendants } from '$lib/logic/page-tree.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { pageTrash, type Trash } from '$lib/state/trash.svelte.ts';
@@ -67,10 +68,12 @@
 
   import { BodyStudios } from './body-studios.ts';
   import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import LocalGraphAside from './LocalGraphAside.svelte';
   import ManagedContainer from './ManagedContainer.svelte';
   import NotFound from './NotFound.svelte';
   import { referencePlaces } from './reference-places.ts';
   import type { Router } from './router.svelte.ts';
+  import WikiWorkbench from './WikiWorkbench.svelte';
   import {
     deleteWiki,
     offerWikiTools,
@@ -295,7 +298,7 @@
     <div data-print-document-title data-testid="print-document-title" class="hidden">
       {store.wiki?.title || m.wiki_untitled()}
     </div>
-    <div class="min-h-0 flex-1">
+    <WikiWorkbench {workspace} {wiki} {router}>
       <WikiScreen
         {wiki}
         page={wiki.openPage}
@@ -316,6 +319,9 @@
         {#snippet missingPage()}
           <NotFound {router} />
         {/snippet}
+        {#snippet aside(page: PageStore)}
+          <LocalGraphAside {workspace} {router} {wiki} pageId={page.pageId} />
+        {/snippet}
         {#snippet body(page: PageStore, outlined: Attachment<HTMLElement>)}
           <!-- The page's body is edited together as a card's is, in the page's own room; its headings are the outline. -->
           <div {@attach outlined}>
@@ -326,6 +332,7 @@
               testId="page-body"
               references={bodyReferences(wiki, page.pageId)}
               boardViews={embeddedBoards(workspace).host}
+              transclusions={embeddedTransclusions(workspace).hostFor(page.pageId)}
               keep={() => keepVersion(pageVersions(page))}
               {...studios.slash}
               onEditor={(editor: TiptapEditor) => {
@@ -401,7 +408,7 @@
           {/if}
         {/snippet}
       </WikiScreen>
-    </div>
+    </WikiWorkbench>
   </div>
   <!-- Another page shown, the dialog of the one before goes with it. -->
   {#if versions.reading && versions.wikiId && versions.pageId}
