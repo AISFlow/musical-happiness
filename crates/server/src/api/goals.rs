@@ -120,7 +120,7 @@ async fn handle_list_goals(
     let filter = list_filter(query)?;
     let list = ws
         .app
-        .list_goals(&ws.workspace_id, &ws.caller.user_id, &filter)
+        .list_goals(&ws.workspace_id, (&ws.caller.user_id, ws.role), &filter)
         .await?;
     Ok(json_response(&list))
 }
@@ -165,7 +165,7 @@ async fn handle_get_goal(wall: InLinked, Path((_, goal_id)): Path<(String, Strin
     let ws = worker(wall)?;
     let detail = ws
         .app
-        .goal_detail(&ws.workspace_id, &ws.caller.user_id, &goal_id)
+        .goal_detail(&ws.workspace_id, &goal_id, (&ws.caller.user_id, ws.role))
         .await?;
     Ok(json_response(&detail))
 }
@@ -173,7 +173,9 @@ async fn handle_get_goal(wall: InLinked, Path((_, goal_id)): Path<(String, Strin
 /// Change a goal
 ///
 /// Changes what is sent; `null` clears a day or the parent. `archived: true` archives
-/// the goal and `false` brings it back, if the workspace has room.
+/// the goal and `false` brings it back, if the workspace has room. Changing
+/// `ownerUserId` takes the current owner, the maker or an administrator of the
+/// workspace (unless the current owner is no longer an active member).
 #[utoipa::path(
     patch,
     path = "/w/{workspaceId}/goals/{goalId}",
@@ -192,7 +194,12 @@ async fn handle_patch_goal(
     let change = decode_object::<PatchGoal>(&body)?.check_request()?;
     let goal = ws
         .app
-        .patch_goal(&ws.workspace_id, &ws.caller.user_id, &goal_id, &change)
+        .patch_goal(
+            &ws.workspace_id,
+            &goal_id,
+            (&ws.caller.user_id, ws.role),
+            &change,
+        )
         .await?;
     Ok(json_response(&goal))
 }
@@ -244,7 +251,12 @@ async fn handle_create_key_result(
     let new = decode_object::<CreateKeyResult>(&body)?.check_request()?;
     let kr = ws
         .app
-        .create_key_result(&ws.workspace_id, &ws.caller.user_id, &goal_id, &new)
+        .create_key_result(
+            &ws.workspace_id,
+            &goal_id,
+            (&ws.caller.user_id, ws.role),
+            &new,
+        )
         .await?;
     Ok(created(&kr))
 }
@@ -271,7 +283,12 @@ async fn handle_patch_key_result(
     let ids = (goal_id.as_str(), key_result_id.as_str());
     let kr = ws
         .app
-        .patch_key_result(&ws.workspace_id, &ws.caller.user_id, ids, &change)
+        .patch_key_result(
+            &ws.workspace_id,
+            ids,
+            (&ws.caller.user_id, ws.role),
+            &change,
+        )
         .await?;
     Ok(json_response(&kr))
 }
@@ -360,7 +377,12 @@ async fn handle_create_checkin(
     let new = decode_object::<CreateGoalCheckin>(&body)?.check_request()?;
     let posted = ws
         .app
-        .post_goal_checkin(&ws.workspace_id, &ws.caller.user_id, &goal_id, &new)
+        .post_goal_checkin(
+            &ws.workspace_id,
+            &goal_id,
+            (&ws.caller.user_id, ws.role),
+            &new,
+        )
         .await?;
     Ok(created(&posted))
 }

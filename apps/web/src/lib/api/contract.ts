@@ -7645,7 +7645,9 @@ export interface paths {
         /**
          * Change a goal
          * @description Changes what is sent; `null` clears a day or the parent. `archived: true` archives
-         *     the goal and `false` brings it back, if the workspace has room.
+         *     the goal and `false` brings it back, if the workspace has room. Changing
+         *     `ownerUserId` takes the current owner, the maker or an administrator of the
+         *     workspace (unless the current owner is no longer an active member).
          */
         patch: operations["patchGoal"];
         trace?: never;
@@ -16473,7 +16475,7 @@ export interface components {
             periodLabel?: string | null;
             /**
              * Format: int64
-             * @description A new place among the goals.
+             * @description A new place among the goals (`0..=1_000_000_000`).
              */
             sortOrder?: number | null;
             /** @description A new first day; `null` clears it. */
@@ -16491,7 +16493,7 @@ export interface components {
             currentValue?: number | null;
             /**
              * Format: int64
-             * @description A new place among the key results of the goal.
+             * @description A new place among the key results of the goal (`0..=1_000_000_000`).
              */
             sortOrder?: number | null;
             /** @description A new board to read; `null` reads none. */

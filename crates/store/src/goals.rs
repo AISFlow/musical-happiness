@@ -25,7 +25,7 @@ use fvoci_model::{TodayWorkspaceMeta, is_id};
 
 use self::decode::{CHECKIN_COLUMNS, GOAL_COLUMNS};
 use self::views::view_goals;
-pub use self::write::{GoalRemoval, GoalRemover};
+pub use self::write::{GoalActor, GoalRemoval, GoalUpdate};
 use crate::Store;
 use crate::db::{Id, Scope, Sql};
 use crate::error::StoreError;
@@ -186,8 +186,8 @@ impl Store {
     }
 
     /// The goals of `workspace_id` that `user_id` owns and that ask for a check-in at
-    /// `now` ([`Goal::needs_checkin`]), for Today: in the order of the goals, at most
-    /// `TODAY_GOALS_MAX`, and whether there are more.
+    /// `now` ([`Goal::needs_checkin`]), for Today: never checked in first, then longest
+    /// ago, at most `TODAY_GOALS_MAX`, and whether there are more.
     ///
     /// # Errors
     ///
@@ -208,13 +208,14 @@ impl Store {
                 "SELECT ",
                 GOAL_COLUMNS,
                 ", (SELECT max(c.created_at) FROM goal_checkins AS c \
-                 WHERE c.org_id = g.org_id AND c.goal_id = g.id) \
-                 FROM goals AS g WHERE g.archived_at IS NULL AND g.org_id = ",
+                 WHERE c.org_id = g.org_id AND c.goal_id = g.id) AS last_checkin_at \
+                 FROM goals AS g WHERE g.archived_at IS NULL \
+                 AND g.status IN ('on_track', 'at_risk', 'off_track') AND g.org_id = ",
             ]);
             sql.bind(scope.org()?)
                 .push_bind(" AND g.workspace_id = ", Id(workspace_id))
                 .push_bind(" AND g.owner_user_id = ", Id(user_id))
-                .push(" ORDER BY g.sort_order, g.created_at, g.id");
+                .push(" ORDER BY last_checkin_at ASC NULLS FIRST, g.id");
             let rows = scope.fetch_all(sql).await?;
             let mut due = Vec::new();
             for row in &rows {
@@ -234,35 +235,6 @@ impl Store {
             let more = due.len() > TODAY_GOALS_MAX;
             due.truncate(TODAY_GOALS_MAX);
             Ok((due, more))
-        })
-        .await
-    }
-}
-
-impl Store {
-    /// The containers the key results of `workspace_id` read, each once: those the
-    /// server asks whether a reader reads, so that a listing asks of no other.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NoOrganization`] if the handle names no organization, and
-    /// [`StoreError::Database`] if the query fails.
-    pub async fn goal_source_containers(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Vec<String>, StoreError> {
-        if !is_id(workspace_id) {
-            return Ok(Vec::new());
-        }
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql(
-                "SELECT DISTINCT k.source_container_id FROM goal_key_results AS k \
-                 WHERE k.source_container_id IS NOT NULL AND k.org_id = ",
-            );
-            sql.bind(scope.org()?)
-                .push_bind(" AND k.workspace_id = ", Id(workspace_id))
-                .push(" ORDER BY k.source_container_id");
-            scope.all(sql).await
         })
         .await
     }

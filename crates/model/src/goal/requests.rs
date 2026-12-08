@@ -9,6 +9,10 @@ use super::{
 use crate::refusal::{RefusalReason, Refusals};
 use crate::{is_calendar_date, is_id};
 
+/// The largest `sortOrder` accepted on a goal or a key result, leaving room to append
+/// without overflowing `bigint`.
+pub const GOAL_SORT_ORDER_MAX: i64 = 1_000_000_000;
+
 /// A goal to make (`createGoal`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -133,8 +137,9 @@ pub struct PatchGoal {
     /// A new status.
     #[serde(default)]
     pub status: Option<GoalStatus>,
-    /// A new place among the goals.
+    /// A new place among the goals (`0..=1_000_000_000`).
     #[serde(default)]
+    #[schema(minimum = 0, maximum = 1_000_000_000)]
     pub sort_order: Option<i64>,
     /// `true` archives it, `false` brings it back (if the workspace has room).
     #[serde(default)]
@@ -203,7 +208,7 @@ impl PatchGoal {
                 .parent_goal_id
                 .as_ref()
                 .map(|parent| identifier("parentGoalId", parent.as_deref(), &mut refused)),
-            owner_user_id: match self.owner_user_id.as_deref() {
+            owner_user_id: match self.owner_user_id.as_deref().map(str::trim) {
                 Some(owner) if !is_id(owner) => {
                     refused.refuse("ownerUserId", RefusalReason::Invalid, "no user identifier");
                     None
@@ -211,7 +216,7 @@ impl PatchGoal {
                 owner => owner.map(str::to_owned),
             },
             status: self.status,
-            sort_order: self.sort_order,
+            sort_order: sort_order(self.sort_order, &mut refused),
             archived: self.archived,
         };
         refused.into_result().map(|()| change)
@@ -409,6 +414,19 @@ pub(super) fn identifier(
         return None;
     }
     Some(given.to_owned())
+}
+
+pub(super) fn sort_order(given: Option<i64>, refused: &mut Refusals) -> Option<i64> {
+    let order = given?;
+    if !(0..=GOAL_SORT_ORDER_MAX).contains(&order) {
+        refused.refuse(
+            "sortOrder",
+            RefusalReason::Invalid,
+            format!("a place is 0 to {GOAL_SORT_ORDER_MAX}"),
+        );
+        return None;
+    }
+    Some(order)
 }
 
 fn days_in_order(start: Option<&str>, due: Option<&str>, refused: &mut Refusals) {

@@ -17,10 +17,20 @@ pub enum GoalRemoval {
     NotAllowed,
 }
 
-/// Who asks to remove a goal or a check-in: a goal goes at the word of its owner, its
-/// maker or one who manages the workspace; a check-in at its author's or the manager's.
+/// What came of asking to change a goal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalUpdate {
+    /// The goal as saved.
+    Updated(Box<Goal>),
+    /// The goal is there, and the one who asked may not change who owns it.
+    NotAllowed,
+}
+
+/// Who asks to change or remove a goal or a check-in: a goal's owner changes and a goal
+/// goes at the word of its owner, its maker or one who manages the workspace; a check-in
+/// goes at its author's or the manager's.
 #[derive(Debug, Clone, Copy)]
-pub struct GoalRemover<'a> {
+pub struct GoalActor<'a> {
     /// The user who asks.
     pub user_id: &'a str,
     /// Whether they manage the workspace (its administrator).
@@ -80,7 +90,10 @@ impl Store {
         .await
     }
 
-    /// Changes the goal `goal_id` of `workspace_id` as `change` says.
+    /// Changes the goal `goal_id` of `workspace_id` as `change` says, at the word of `by`:
+    /// changing who owns the goal is allowed to its current owner, its maker, an
+    /// administrator of the workspace, or any member when its current owner is no longer
+    /// an active non-guest member.
     ///
     /// # Errors
     ///
@@ -93,9 +106,9 @@ impl Store {
         &self,
         workspace_id: &str,
         goal_id: &str,
-        actor_id: &str,
+        by: GoalActor<'_>,
         change: &GoalChange,
-    ) -> Result<Goal, StoreError> {
+    ) -> Result<GoalUpdate, StoreError> {
         if !is_id(workspace_id) || !is_id(goal_id) {
             return Err(StoreError::not_found("goal"));
         }
@@ -106,7 +119,14 @@ impl Store {
             if let Some(owner) = change.owner_user_id.as_deref()
                 && owner != current.owner_user_id
             {
-                check_owner(scope, workspace_id, owner, actor_id).await?;
+                let may_reassign = by.manages
+                    || current.owner_user_id == by.user_id
+                    || current.created_by == by.user_id
+                    || !is_active_member(scope, workspace_id, &current.owner_user_id).await?;
+                if !may_reassign {
+                    return Ok(GoalUpdate::NotAllowed);
+                }
+                check_owner(scope, workspace_id, owner, by.user_id).await?;
             }
             if let Some(Some(parent)) = &change.parent_goal_id
                 && current.parent_goal_id.as_deref() != Some(parent.as_str())
@@ -126,7 +146,7 @@ impl Store {
             }
             next.updated_at = now;
             save_goal(scope, &next).await?;
-            Ok(next)
+            Ok(GoalUpdate::Updated(Box::new(next)))
         })
         .await
     }
@@ -142,7 +162,7 @@ impl Store {
         &self,
         workspace_id: &str,
         goal_id: &str,
-        by: GoalRemover<'_>,
+        by: GoalActor<'_>,
     ) -> Result<GoalRemoval, StoreError> {
         if !is_id(workspace_id) || !is_id(goal_id) {
             return Err(StoreError::not_found("goal"));
@@ -207,6 +227,23 @@ async fn counts(scope: &mut Scope<'_>, workspace_id: &str) -> Result<(usize, usi
     Ok((size(active), size(kept)))
 }
 
+/// Whether `user_id` is an active non-guest member of `workspace_id`.
+async fn is_active_member(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT 1 FROM workspace_members AS m JOIN users AS u ON u.id = m.user_id \
+         WHERE m.workspace_id = ",
+    );
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND m.org_id = ", scope.org()?)
+        .push_bind(" AND m.user_id = ", Id(user_id))
+        .push(" AND m.role <> 'guest' AND u.deleted_at IS NULL AND u.erased_at IS NULL");
+    scope.exists(sql).await
+}
+
 /// Refuses an owner who is neither the one writing nor a member of the workspace who is
 /// no guest. A goal is the workspace's, so its owner reads it as the members do.
 async fn check_owner(
@@ -215,15 +252,7 @@ async fn check_owner(
     owner: &str,
     writer: &str,
 ) -> Result<(), StoreError> {
-    if owner == writer {
-        return Ok(());
-    }
-    let mut sql = scope.sql("SELECT 1 FROM workspace_members AS m JOIN users AS u ON u.id = m.user_id WHERE m.workspace_id = ");
-    sql.bind(Id(workspace_id))
-        .push_bind(" AND m.org_id = ", scope.org()?)
-        .push_bind(" AND m.user_id = ", Id(owner))
-        .push(" AND m.role <> 'guest' AND u.deleted_at IS NULL AND u.erased_at IS NULL");
-    if scope.exists(sql).await? {
+    if owner == writer || is_active_member(scope, workspace_id, owner).await? {
         return Ok(());
     }
     let mut refused = Refusals::new();
@@ -275,10 +304,11 @@ async fn check_parent(
 
 /// The place after the last goal of the workspace.
 async fn next_order(scope: &mut Scope<'_>, workspace_id: &str) -> Result<i64, StoreError> {
-    let mut sql = scope.sql("SELECT COALESCE(max(sort_order), -1) + 1 FROM goals WHERE org_id = ");
+    let mut sql = scope.sql("SELECT COALESCE(max(sort_order), -1) FROM goals WHERE org_id = ");
     sql.bind(scope.org()?)
         .push_bind(" AND workspace_id = ", Id(workspace_id));
-    Ok(scope.first(sql).await?.unwrap_or_default())
+    let last: i64 = scope.first(sql).await?.unwrap_or(-1);
+    Ok(last.saturating_add(1))
 }
 
 async fn insert_goal(scope: &mut Scope<'_>, goal: &Goal) -> Result<(), StoreError> {

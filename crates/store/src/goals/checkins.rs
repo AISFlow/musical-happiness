@@ -13,7 +13,7 @@ use super::decode::CHECKIN_COLUMNS;
 use super::key_results::sync;
 use super::rollup::Sources;
 use super::views::{assemble, key_result_view, key_results_of};
-use super::write::{GoalRemoval, GoalRemover, hold_workspace};
+use super::write::{GoalActor, GoalRemoval, hold_workspace};
 use super::{GoalReader, checkins_before, find_goal};
 use crate::Store;
 use crate::db::{Id, Scope, Time};
@@ -139,7 +139,7 @@ impl Store {
         workspace_id: &str,
         goal_id: &str,
         checkin_id: &str,
-        by: GoalRemover<'_>,
+        by: GoalActor<'_>,
     ) -> Result<GoalRemoval, StoreError> {
         if !is_id(workspace_id) || !is_id(goal_id) || !is_id(checkin_id) {
             return Err(StoreError::not_found("check-in"));

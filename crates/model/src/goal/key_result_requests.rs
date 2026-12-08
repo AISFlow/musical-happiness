@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use super::requests::{identifier, line, optional_line};
+use super::requests::{identifier, line, optional_line, sort_order};
 use super::{
     GOAL_TITLE_MAX_CHARS, KEY_RESULT_UNIT_MAX_CHARS, KEY_RESULT_VALUE_LIMIT, KEY_RESULT_WEIGHT_MAX,
     KeyResult, KeyResultSource,
@@ -72,36 +72,57 @@ impl CreateKeyResult {
     pub fn check_request(&self) -> Result<NewKeyResult, Refusals> {
         let mut refused = Refusals::new();
         let start_value = value("startValue", self.start_value.unwrap_or(0.0), &mut refused);
+        let source = self.source_kind.unwrap_or_default();
+        let current_value = if source.is_live() {
+            if self.current_value.is_some() {
+                refused.refuse(
+                    "currentValue",
+                    RefusalReason::Invalid,
+                    "a live key result's value is read from its source",
+                );
+            }
+            start_value
+        } else {
+            value(
+                "currentValue",
+                self.current_value.unwrap_or(start_value),
+                &mut refused,
+            )
+        };
         let result = NewKeyResult {
             title: line("title", &self.title, GOAL_TITLE_MAX_CHARS, &mut refused),
             unit: optional_line("unit", &self.unit, KEY_RESULT_UNIT_MAX_CHARS, &mut refused),
             start_value,
-            current_value: value(
-                "currentValue",
-                self.current_value.unwrap_or(start_value),
-                &mut refused,
-            ),
+            current_value,
             target_value: value(
                 "targetValue",
                 self.target_value.unwrap_or(100.0),
                 &mut refused,
             ),
             weight: weight(self.weight.unwrap_or(1.0), &mut refused),
-            source: self.source_kind.unwrap_or_default(),
+            source,
             source_container_id: identifier(
                 "sourceContainerId",
                 self.source_container_id.as_deref(),
                 &mut refused,
             ),
         };
-        result.check_whole(&mut refused);
+        result.check_whole(BoardCheck::MustNameBoard, &mut refused);
         refused.into_result().map(|()| result)
     }
 }
 
+/// Whether a board source must still name a board, or may stay orphaned after its board
+/// went to the trash (`ON DELETE SET NULL`).
+#[derive(Clone, Copy)]
+enum BoardCheck {
+    MustNameBoard,
+    KeepOrphaned,
+}
+
 impl NewKeyResult {
     /// Refuses what only the members together make wrong.
-    fn check_whole(&self, refused: &mut Refusals) {
+    fn check_whole(&self, board_check: BoardCheck, refused: &mut Refusals) {
         #[expect(clippy::float_cmp, reason = "the store refuses exactly equal values")]
         let unmoving = self.target_value == self.start_value;
         if unmoving {
@@ -117,11 +138,15 @@ impl NewKeyResult {
                 RefusalReason::Invalid,
                 "a manual key result reads no board",
             ),
-            (source, false) if source.needs_board() => refused.refuse(
-                "sourceContainerId",
-                RefusalReason::Required,
-                "this source reads a board",
-            ),
+            (source, false)
+                if source.needs_board() && matches!(board_check, BoardCheck::MustNameBoard) =>
+            {
+                refused.refuse(
+                    "sourceContainerId",
+                    RefusalReason::Required,
+                    "this source reads a board",
+                );
+            }
             _ => {}
         }
     }
@@ -156,8 +181,9 @@ pub struct PatchKeyResult {
     #[serde(default, deserialize_with = "crate::serde_util::nullable_patch")]
     #[schema(value_type = Option<String>)]
     pub source_container_id: Option<Option<String>>,
-    /// A new place among the key results of the goal.
+    /// A new place among the key results of the goal (`0..=1_000_000_000`).
     #[serde(default)]
+    #[schema(minimum = 0, maximum = 1_000_000_000)]
     pub sort_order: Option<i64>,
 }
 
@@ -215,7 +241,7 @@ impl PatchKeyResult {
                 .source_container_id
                 .as_ref()
                 .map(|id| identifier("sourceContainerId", id.as_deref(), &mut refused)),
-            sort_order: self.sort_order,
+            sort_order: sort_order(self.sort_order, &mut refused),
         };
         refused.into_result().map(|()| change)
     }
@@ -247,7 +273,19 @@ impl KeyResultChange {
             source_container_id: board,
         };
         let mut refused = Refusals::new();
-        next.check_whole(&mut refused);
+        if next.source.is_live() && self.current_value.is_some() {
+            refused.refuse(
+                "currentValue",
+                RefusalReason::Invalid,
+                "a live key result's value is read from its source",
+            );
+        }
+        let board_check = if self.moves_source() {
+            BoardCheck::MustNameBoard
+        } else {
+            BoardCheck::KeepOrphaned
+        };
+        next.check_whole(board_check, &mut refused);
         refused.into_result().map(|()| next)
     }
 
