@@ -25,15 +25,18 @@ const paragraph = (...content: DocNode[]): DocNode => ({ type: 'paragraph', cont
 const doc = (...content: DocNode[]): DocNode => ({ type: 'doc', content });
 
 describe('the list of what a body may contain', () => {
-  it('has the twenty-nine nodes and five marks of version 8', () => {
-    expect(BODY_VERSION).toBe(8);
+  it('has the thirty-two nodes and five marks of version 9', () => {
+    expect(BODY_VERSION).toBe(9);
     expect(Object.keys(NODE_SPECS).sort()).toEqual([
       'blockMath',
       'blockquote',
       'boardView',
+      'bookmarkCard',
       'bulletList',
       'callout',
       'codeBlock',
+      'columnItem',
+      'columnList',
       'details',
       'detailsContent',
       'detailsSummary',

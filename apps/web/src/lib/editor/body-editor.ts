@@ -9,6 +9,7 @@ import type { Awareness } from 'y-protocols/awareness';
 import type { Doc } from 'yjs';
 
 import type { BoardViewHost } from './board-view-read.ts';
+import type { UnfurlBookmarkFn } from './bookmark-card.ts';
 import type { TransclusionHost } from './transclusion-read.ts';
 import type { SuggestionEntry } from './extensions.ts';
 import type { ReferenceDrawing } from './reference-chip.ts';
@@ -168,4 +169,6 @@ export interface BodyEditorProps {
   academic?: ((editor: Editor) => void) | undefined;
   /** Opens the filing comparison studio for this editor, as `academic` opens its studio. */
   filing?: ((editor: Editor) => void) | undefined;
+  /** Optional SSRF-safe `/북마크` unfurl callback (`POST /w/{ws}/bookmarks/unfurl`). */
+  unfurlBookmark?: UnfurlBookmarkFn | undefined;
 }

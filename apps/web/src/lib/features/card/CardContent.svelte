@@ -24,6 +24,7 @@
   import { untrack, type Snippet } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import type { CardFrame } from '$lib/layout/presentation.ts';
   import { extractCardLocations } from '$lib/logic/board-locations.ts';
@@ -35,6 +36,7 @@
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
   import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import { whileHere } from '$lib/state/here.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { bodyReferences } from './body-references.ts';
@@ -100,6 +102,18 @@
   });
 
   const summary = $derived(card.summary);
+  const cardBannerHost = $derived(
+    summary && board.board?.workspaceId
+      ? pageAppearanceHost(board.workspace, board.board.workspaceId, 'block', summary.id)
+      : undefined,
+  );
+  $effect(() => {
+    if (cardBannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
   const cardLocations = $derived(
     summary && board.board ? extractCardLocations(summary, board.board.cardProperties) : [],
   );
@@ -232,6 +246,19 @@
         </p>
       {:else if hasParent}
         <CardParentBar {board} card={summary} {onOpenCard} />
+      {/if}
+      {#if cardBannerHost && board.board?.workspaceId && pageBannerChunk.value}
+        {@const PageBannerHeader = pageBannerChunk.value}
+        <PageBannerHeader
+          host={cardBannerHost}
+          workspaceId={board.board.workspaceId}
+          targetKind="block"
+          targetId={summary.id}
+          editable={board.canEdit}
+          manageIcon={false}
+          icon={summary.fields.icon ?? ''}
+          onIconChange={(next: string) => void board.setCardIcon(summary.id, next)}
+        />
       {/if}
       <CardTitle {board} card={summary} autofocus={blank} dialogTitle>
         {#snippet meta()}

@@ -1,12 +1,7 @@
 //! Single-pass, zero-clone node-level allowlist judgment for [`super::Survey`].
-//!
-//! Instead of cloning every surviving subtree and re-running `Body::parse` (and JSON
-//! serialization) at every ancestor level, each non-table node is judged one level at a
-//! time by the rules of `fvoci_model`'s allowlist: its own shell (its kind and place by
-//! [`node_rule`], its attributes by [`check_node_attributes`], a text by
-//! [`check_text_node`]) and then the summaries of its surviving children, in the order
-//! [`fvoci_model::Body::parse`] checks them. Tables continue to be surveyed and mended
-//! whole via [`fvoci_model::TableGrid`].
+//! Judges each non-table node one level at a time by [`fvoci_model::node_rule`],
+//! [`fvoci_model::check_node_attributes`], and [`fvoci_model::check_text_node`]. Tables
+//! continue to be surveyed and mended whole via [`fvoci_model::TableGrid`].
 
 use std::collections::HashSet;
 
@@ -36,6 +31,8 @@ const TABLE_ROW_WRAPPER_BYTES: usize =
     r#"{"content":[{"content":[],"type":"table"}],"type":"doc"}"#.len();
 const DETAILS_PART_WRAPPER_BYTES: usize =
     r#"{"content":[{"content":[],"type":"details"}],"type":"doc"}"#.len();
+const COLUMN_ITEM_WRAPPER_BYTES: usize =
+    r#"{"content":[{"content":[],"type":"columnList"}],"type":"doc"}"#.len();
 const TABLE_CELL_WRAPPER_BYTES: usize =
     r#"{"content":[{"content":[{"content":[],"type":"tableRow"}],"type":"table"}],"type":"doc"}"#
         .len();
@@ -295,10 +292,10 @@ pub(super) fn judge_element(
 }
 
 fn check_structural_rules(spec: KindSpec, children: &[ChildSlot]) -> bool {
-    if children.len() < spec.rule.min_children {
-        return false;
-    }
-    if !children.is_empty() && spec.rule.children.is_empty() {
+    let max_children = spec.rule.max_children.unwrap_or(usize::MAX);
+    if !(spec.rule.min_children..=max_children).contains(&children.len())
+        || (!children.is_empty() && spec.rule.children.is_empty())
+    {
         return false;
     }
     if matches!(spec.name, "listItem" | "taskItem")
@@ -381,17 +378,15 @@ pub(super) fn is_valid_root_block(summary: &NodeSummary) -> bool {
     allowed_in_place(summary.kind, Place::Block)
 }
 
-/// Whether the attributes of a shell of the kind `name` pass the allowlist where it
-/// stands. The parts of a toggle have no attributes, and a cell's span is judged with its
-/// table ([`fvoci_model::TableGrid`]).
+/// Whether the attributes of a shell of the kind `name` pass the allowlist where it stands.
 fn shell_attributes_pass(name: &str, place: Place, shell: &Value) -> bool {
-    matches!(place, Place::DetailsPart | Place::TableCell)
-        || check_node_attributes(name, shell.get("attrs")).is_ok()
+    matches!(
+        place,
+        Place::DetailsPart | Place::ColumnItem | Place::TableCell
+    ) || check_node_attributes(name, shell.get("attrs")).is_ok()
 }
 
-/// Whether a node of the kind `kind` may stand in `place`: among the children the rule of
-/// the node that holds that place allows (the document's for a block, which the rule of
-/// the block that holds it narrows).
+/// Whether a node of the kind `kind` may stand in `place`.
 fn allowed_in_place(kind: &str, place: Place) -> bool {
     let holder = match place {
         Place::Document => return kind == "doc",
@@ -402,6 +397,7 @@ fn allowed_in_place(kind: &str, place: Place) -> bool {
         Place::TableRow => "table",
         Place::TableCell => "tableRow",
         Place::DetailsPart => "details",
+        Place::ColumnItem => "columnList",
     };
     node_rule(holder).is_some_and(|rule| rule.children.contains(&kind))
 }
@@ -416,6 +412,7 @@ fn wrapper_metrics(place: Place) -> (usize, usize, usize) {
         Place::TableRow => (2, 2, TABLE_ROW_WRAPPER_BYTES),
         Place::TableCell => (3, 3, TABLE_CELL_WRAPPER_BYTES),
         Place::DetailsPart => (2, 2, DETAILS_PART_WRAPPER_BYTES),
+        Place::ColumnItem => (2, 2, COLUMN_ITEM_WRAPPER_BYTES),
     }
 }
 

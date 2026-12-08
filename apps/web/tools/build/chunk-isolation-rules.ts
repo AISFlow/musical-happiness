@@ -144,6 +144,10 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/lib/components/page-banner/PageBannerHeader.svelte',
+  'src/lib/components/page-banner/banner-state.svelte.ts',
+  'src/lib/api/appearances.ts',
+  'src/lib/state/memory/appearances.ts',
 ] as const;
 
 /**

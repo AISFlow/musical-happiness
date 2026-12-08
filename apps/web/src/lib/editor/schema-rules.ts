@@ -90,3 +90,25 @@ export const MAX_TRANSCLUSION_HEADING = 300;
 
 /** The heading of a transclusion: the words of one heading of what it shows. */
 export const isTransclusionHeading: AttributeRule = isNonEmptyText(MAX_TRANSCLUSION_HEADING);
+
+export const BOOKMARK_DOMAIN_MAX = 253;
+export const BOOKMARK_TITLE_MAX = 240;
+export const BOOKMARK_DESCRIPTION_MAX = 400;
+export const BOOKMARK_SITE_NAME_MAX = 120;
+
+/**
+ * Whether `url` is an absolute `http://` or `https://` web URL without ASCII
+ * control characters or whitespace (`1..=2048` UTF-16 code units).
+ */
+export function isWebUrl(url: unknown): url is string {
+  if (typeof url !== 'string' || url.length === 0 || url.length > 2048) return false;
+  // eslint-disable-next-line no-control-regex -- matches server allowlist rule
+  if (/[\u0000- \u007f]/.test(url)) return false;
+  const lower = url.slice(0, 8).toLowerCase();
+  const rest = lower.startsWith('https://')
+    ? url.slice(8)
+    : lower.startsWith('http://')
+      ? url.slice(7)
+      : '';
+  return rest.length > 0 && !rest.startsWith('/') && !rest.startsWith('\\');
+}

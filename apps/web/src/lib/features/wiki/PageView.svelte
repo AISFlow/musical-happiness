@@ -19,6 +19,7 @@
   import { onDestroy, untrack, type Snippet } from 'svelte';
 
   import { autosize } from '$lib/components/autosize.ts';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import { isComposing } from '$lib/keys.ts';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
@@ -26,6 +27,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { paneWidths } from '$lib/layout/pane-widths.svelte.ts';
   import { randomEmoji } from '$lib/logic/random-emoji.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import type { PageStore } from '$lib/state/page.svelte.ts';
   import type { WikiPage } from '$lib/state/wiki-types.ts';
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
@@ -49,6 +51,16 @@
   const PAUSE = 800;
 
   const editable = $derived(wiki.canEdit);
+  const bannerHost = $derived(
+    pageAppearanceHost(wiki.workspace, wiki.wiki?.workspaceId, 'block', page.id),
+  );
+  $effect(() => {
+    if (bannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
 
   let field = $state<HTMLTextAreaElement>();
   let draft = $state(untrack(() => page.title));
@@ -151,6 +163,19 @@
   data-page={page.id}
   data-wide={paneWidths.wideContent ? '' : undefined}
 >
+  {#if bannerHost && wiki.wiki?.workspaceId && pageBannerChunk.value}
+    {@const PageBannerHeader = pageBannerChunk.value}
+    <PageBannerHeader
+      host={bannerHost}
+      workspaceId={wiki.wiki.workspaceId}
+      targetKind="block"
+      targetId={page.id}
+      {editable}
+      manageIcon={false}
+      icon={page.icon}
+      onIconChange={setIcon}
+    />
+  {/if}
   <header class="flex flex-col items-start gap-1" data-testid="page-heading">
     <div class="flex w-full items-center gap-2">
       {#if page.icon !== '' && editable}

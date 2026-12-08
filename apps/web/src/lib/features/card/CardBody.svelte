@@ -47,6 +47,7 @@
   import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
+  import { bookmarkUnfurlerOf } from '$lib/state/page-appearance-host.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import {
@@ -76,6 +77,8 @@
      */
     container: Pick<BoardStore, 'workspace' | 'canEdit' | 'orderedMembers'> & {
       writeJoined?: <T>(write: () => Promise<T>) => Promise<T>;
+      boardId?: string;
+      containerId?: string;
     };
     /** The card, or the wiki's page: the body and its room. */
     card: Pick<
@@ -140,6 +143,9 @@
   );
 
   const workspace = $derived(container.workspace);
+  const unfurlBookmark = $derived(
+    bookmarkUnfurlerOf(workspace, of, container.containerId ?? container.boardId),
+  );
   const room = $derived(card.room);
   const doc = $derived(room?.doc);
   /** The carets of the room's document, each in the colour its person's picture has. */
@@ -396,6 +402,7 @@
             readPlaceholder={words.readEmpty?.() ?? ''}
             class="min-h-24 text-base outline-none"
             uploadFile={(file: File) => card.uploadFile(file)}
+            {unfurlBookmark}
             onEditor={(editor: TiptapEditor) => {
               currentEditor = editor;
               caret.take(editor, writable);

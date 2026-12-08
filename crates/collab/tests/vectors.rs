@@ -274,11 +274,19 @@ fn refused_toggles_and_callouts(a: Value) -> Vec<(&'static str, Left)> {
         ),
         ("a board view without its view", left(1, 0, a.clone())),
         // A transclusion that names nothing, or the part below no heading, goes as well.
-        ("a transclusion of what is no identifier", left(1, 0, a)),
+        (
+            "a transclusion of what is no identifier",
+            left(1, 0, a.clone()),
+        ),
         (
             "a transclusion of an empty heading",
             left(1, 0, Value::Null),
         ),
+        (
+            "a bookmark card with a javascript url",
+            left(1, 0, a.clone()),
+        ),
+        ("a bookmark card without its url", left(1, 0, a)),
         (
             "in a toggle, one adds a column while the other adds a row",
             left(

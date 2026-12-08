@@ -79,6 +79,7 @@ import type { World } from './world.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
+import type { PageAppearancesApi } from '../appearance-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -116,6 +117,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(
       ({ MemoryFsrs }) => new MemoryFsrs(this.world, this.userId, () => this.gate('fsrs')),
+    ));
+  #pageAppearances: Promise<PageAppearancesApi> | undefined;
+  /** Built on demand (`appearances.ts`), with page banners and `/북마크` preview cards. */
+  readonly pageAppearances = (): Promise<PageAppearancesApi> =>
+    (this.#pageAppearances ??= import('./appearances.ts').then(
+      ({ MemoryPageAppearances }) =>
+        new MemoryPageAppearances(this.world, this.userId, () => this.gate('pageAppearances')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

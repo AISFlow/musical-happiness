@@ -1,15 +1,9 @@
-/**
- * What a document body may contain.
- *
- * The body of a card or a comment is one document: a tree of nodes with
- * marks on its text, stored as JSON. The server accepts a body only when
- * every node, mark and attribute in it is on this list; so the editor must
- * not be able to produce anything else, and what it loads is checked the
- * same way. This file is that list as data, and a validator over it. The
- * editor's extensions (extensions.ts) are configured to match, and a test
- * holds the two together.
- */
+/** What a document body may contain (`BODY_VERSION = 9`, mirrored in `crates/model/src/allowlist.rs`). */
 import {
+  BOOKMARK_DESCRIPTION_MAX,
+  BOOKMARK_DOMAIN_MAX,
+  BOOKMARK_SITE_NAME_MAX,
+  BOOKMARK_TITLE_MAX,
   CALLOUT_TONES,
   isAllowedHref,
   isBoolean,
@@ -21,6 +15,7 @@ import {
   isUserId,
   isBlockId,
   isTransclusionHeading,
+  isWebUrl,
   MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
   type AttributeRule,
@@ -28,6 +23,10 @@ import {
 import { gridProblem, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, type GridProblem } from './table-grid.ts';
 
 export {
+  BOOKMARK_DESCRIPTION_MAX,
+  BOOKMARK_DOMAIN_MAX,
+  BOOKMARK_SITE_NAME_MAX,
+  BOOKMARK_TITLE_MAX,
   CALLOUT_TONES,
   DEFAULT_TONE,
   isAllowedHref,
@@ -36,21 +35,16 @@ export {
   isFileId,
   isLanguage,
   isUserId,
+  isWebUrl,
   MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
 
 /**
- * The version of this list. A stored body carries the version it was written
- * under. Version 2 added the two formula nodes, `inlineMath` and `blockMath`;
- * version 3 the `reference` to a card or a page; version 4 the `file` block;
- * version 5 the table and its rows and cells; version 6 the toggle (`details`,
- * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
- * board view (`boardView`), a view of a board shown live in the body; version 8
- * the `transclusion`, a card, a page or a unit (or its part below one heading)
- * shown whole in the body.
+ * Schema version of stored bodies: 6 added toggle & callout, 7 `boardView`,
+ * 8 `transclusion`, 9 multi-column layout (`columnList`, `columnItem`) & `bookmarkCard`.
  */
-export const BODY_VERSION = 8;
+export const BODY_VERSION = 9;
 
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -92,6 +86,8 @@ interface NodeSpec {
   children: readonly string[];
   /** Fewest children the node must have. */
   minChildren: number;
+  /** Optional upper bound on direct children. */
+  maxChildren?: number;
 }
 
 const required = (rule: AttributeRule): AttributeSpec => ({ rule, required: true });
@@ -109,15 +105,18 @@ const BLOCKS = [
   'image',
   'file',
   'blockMath',
+  'bookmarkCard',
 ] as const;
 const INLINE = ['text', 'hardBreak', 'mention', 'reference', 'inlineMath'] as const;
-/**
- * A table, a toggle, a callout, a board view and a transclusion stand in the
- * document and in what a toggle hides alone, so that no table is in another
- * (`table.ts`), and what is as wide as the page is in no list, quote or cell.
- */
-const DOCUMENT_BLOCKS = [...BLOCKS, 'table', 'details', 'callout', ...WIDE_BLOCKS] as const;
-/** The two parts of a toggle, in their order: the line it shows, and what it hides. */
+const DOCUMENT_BLOCKS = [
+  ...BLOCKS,
+  'table',
+  'details',
+  'callout',
+  ...WIDE_BLOCKS,
+  'columnList',
+] as const;
+const COLUMN_BLOCKS = [...BLOCKS, 'callout', 'boardView'] as const;
 const DETAILS_PARTS = ['detailsSummary', 'detailsContent'] as const;
 /** A cell spans one column and one row unless it says more, at most a whole table. */
 const CELL_ATTRS = {
@@ -168,16 +167,31 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
   tableRow: { attrs: {}, children: ['tableHeader', 'tableCell'], minChildren: 0 },
   tableHeader: { attrs: CELL_ATTRS, children: BLOCKS, minChildren: 1 },
   tableCell: { attrs: CELL_ATTRS, children: BLOCKS, minChildren: 1 },
-  // Whether a toggle is open is each reader's own: it is no attribute (details.ts).
-  details: { attrs: {}, children: DETAILS_PARTS, minChildren: DETAILS_PARTS.length },
+  details: {
+    attrs: {},
+    children: DETAILS_PARTS,
+    minChildren: DETAILS_PARTS.length,
+    maxChildren: DETAILS_PARTS.length,
+  },
   detailsSummary: { attrs: {}, children: INLINE, minChildren: 0 },
   detailsContent: { attrs: {}, children: DOCUMENT_BLOCKS, minChildren: 1 },
+  columnList: { attrs: {}, children: ['columnItem'], minChildren: 2, maxChildren: 3 },
+  columnItem: { attrs: {}, children: COLUMN_BLOCKS, minChildren: 1 },
   callout: { attrs: { tone: required(isOneOf(CALLOUT_TONES)) }, children: BLOCKS, minChildren: 1 },
-  // A board view names its view; what the view shows, and how, is read where it is shown.
   boardView: { attrs: { viewId: required(isBlockId) }, children: [], minChildren: 0 },
-  // A transclusion names what it shows, and the heading whose part alone it shows, if any.
   transclusion: {
     attrs: { id: required(isBlockId), heading: optional(isTransclusionHeading) },
+    children: [],
+    minChildren: 0,
+  },
+  bookmarkCard: {
+    attrs: {
+      url: required(isWebUrl),
+      domain: required(isNonEmptyText(BOOKMARK_DOMAIN_MAX)),
+      title: required(isNonEmptyText(BOOKMARK_TITLE_MAX)),
+      description: optional(isText(BOOKMARK_DESCRIPTION_MAX)),
+      siteName: optional(isText(BOOKMARK_SITE_NAME_MAX)),
+    },
     children: [],
     minChildren: 0,
   },
@@ -249,14 +263,7 @@ function holdsNul(value: unknown): boolean {
   return false;
 }
 
-/**
- * The attributes a node of a body that is only shown may have, where they are
- * not those it is written with. Whoever reads a shared board with its read
- * token alone gets every mention with an empty `userId` (an unknown user), a
- * reference or a transclusion of anything outside the board with an empty
- * `id` and no heading, and every board view with an empty `viewId`: each is
- * drawn as what cannot be seen, and never written back.
- */
+/** Read-only attribute overrides for public shared views (emptied IDs). */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },
   reference: { id: required(isText(100)) },
@@ -265,13 +272,7 @@ const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
 };
 
 export interface ValidateOptions {
-  /**
-   * The document is only shown, not written: a mention may name nobody
-   * (an empty `userId`), a reference nothing (an empty `id`) and a board
-   * view no view (an empty `viewId`), and
-   * U+0000, which only the server's store cannot
-   * keep, is drawn as the letter it is.
-   */
+  /** Read-only shared rendering allows emptied user/block/view IDs. */
   shown?: boolean;
 }
 
@@ -322,6 +323,8 @@ function contentProblems(
 ): void {
   if (children.length < spec.minChildren)
     problems.push(`${at}: needs at least ${spec.minChildren} child`);
+  if (spec.maxChildren !== undefined && children.length > spec.maxChildren)
+    problems.push(`${at}: allows at most ${spec.maxChildren} children`);
   if (children.length > 0 && spec.children.length === 0)
     problems.push(`${at}: cannot have content`);
   if (STARTS_WITH_PARAGRAPH.has(type) && member(children[0], 'type') !== 'paragraph') {
@@ -448,16 +451,8 @@ export function isEmptyDoc(doc: DocNode): boolean {
 }
 
 /**
- * A document in the form that is stored: attributes without a value are left
- * out, and so is an attribute list that became empty. The editor gives every
- * attribute it knows a slot, `null` when unset; the stored form has no nulls.
- * The start of an ordered list at 1 is left out too, and so is a cell's span
- * of 1: a list without a start starts at 1, a cell without a span spans one,
- * and the server stores a body that way (its projection of a document edited
- * together leaves them out), so a body has one form.
- * Marks stay on text alone: the editor lets a line break or a mention inside
- * bold text carry the mark too (`<strong>a<br>b</strong>`), which means
- * nothing for a node without text and is not on the list.
+ * A document in the form that is stored: attributes without a value, orderedList
+ * `start: 1`, and table cell `colspan`/`rowspan` of 1 are omitted.
  */
 export function toStoredDoc(node: DocNode): DocNode {
   const stored: DocNode = { type: node.type };

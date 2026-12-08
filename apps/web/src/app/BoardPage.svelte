@@ -36,6 +36,7 @@
   import { tick, untrack } from 'svelte';
 
   import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { pageBannerChunk } from '$lib/components/page-banner/banner-chunk.ts';
   import AcademicRnrStudioHost from '$lib/features/academic-rnr/AcademicRnrStudioHost.svelte';
   import ViewHeader from '$lib/features/view-header/ViewHeader.svelte';
   import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
@@ -48,6 +49,7 @@
   import { newCardDraft } from '$lib/state/card-drafts.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { newCardMaker } from '$lib/state/new-card.ts';
+  import { pageAppearanceHost } from '$lib/state/page-appearance-host.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
   import { isOwnSpace } from '$lib/state/workspace-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -85,6 +87,18 @@
   });
 
   const board = $derived(workspace.board?.boardId === routeBoardId ? workspace.board : undefined);
+  const bannerHost = $derived(
+    !isSharedRoute(router.route) && board?.board?.workspaceId
+      ? pageAppearanceHost(workspace, board.board.workspaceId, 'container', board.boardId)
+      : undefined,
+  );
+  $effect(() => {
+    if (bannerHost) {
+      untrack(() => {
+        pageBannerChunk.ensure();
+      });
+    }
+  });
   const view = $derived(board?.view(routeViewId));
   const shownCard = $derived(routeCardId ? board?.cardsById.get(routeCardId) : undefined);
   nameWindow(() => [
@@ -289,6 +303,20 @@
         joining={board.joining}
         role={board.board?.minimumRole}
         onJoin={() => void join()}
+      />
+    {/if}
+    {#if bannerHost && shownBoard.board?.workspaceId && pageBannerChunk.value}
+      {@const PageBannerHeader = pageBannerChunk.value}
+      <PageBannerHeader
+        host={bannerHost}
+        workspaceId={shownBoard.board.workspaceId}
+        targetKind="container"
+        targetId={shownBoard.boardId}
+        editable={shownBoard.canEdit}
+        icon={shownBoard.board.icon}
+        onIconChange={(next: string) =>
+          void shownBoard.changeBoard((cur) => ({ ...cur, icon: next }), 'changeBoardIcon')}
+        class="shrink-0 px-4 pt-2"
       />
     {/if}
     <ViewHeader

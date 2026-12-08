@@ -1,29 +1,5 @@
 <!--
-  The editor of a document body: the description of a card, a comment.
-
-  Everything comes in as values and callbacks; nothing here knows the server
-  or the app's state. The caller fetches this component when a body is first
-  edited (`await import('$lib/editor/BodyEditor.svelte')`): the editing
-  library is large and no part of the first screen.
-
-  Bound to a shared document (`collab`, a card's body in its room), the
-  editor shows what the document holds and writes into it: `doc`,
-  `revision`, `onLoad` and `onChange` are not read. With `carets` it shows
-  where the others who edit it are (carets.ts). What the editor cannot
-  draw is kept, the editor says so and stops editing until it fits again.
-
-  Without one (the stories, and the editor's own tests), the document is
-  read when the component is made and again whenever `revision` goes up,
-  and at no other time: a change of `doc` alone never overwrites what is
-  being written. Every edit is reported through `onChange` in the stored
-  form, `null` for an empty body. A body the validator refuses is not
-  loaded: editing it would mean saving the editor's guess at what it meant
-  over the original. The editor then stays empty and read-only and says so.
-
-  Around the text: `/` offers the kinds of block (block-menu.ts); chosen
-  text gets a bubble of marks, and on a phone a bar over the keyboard does
-  what the bubble and the menu do (EditorTools.svelte). An image opens
-  larger from its bubble, or on a press while the editor is read-only.
+  The editor of a document body (`BodyEditor.svelte`), loaded lazily on demand.
 -->
 <script lang="ts">
   import { Editor } from '@tiptap/core';
@@ -36,7 +12,9 @@
 
   import { slashEntries } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
+  import type { BookmarkCardOptions } from './bookmark-card.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
+  import './column-layout.css';
   import EditorTools from './EditorTools.svelte';
   import { BODY_FIELD, type BodyEditorProps, type BodyReferences } from './body-editor.ts';
   import { CheckedCollaboration, hasInvalidContent } from './content-check.ts';
@@ -91,6 +69,7 @@
     onSave,
     academic,
     filing,
+    unfurlBookmark,
   }: BodyEditorProps = $props();
 
   let host: HTMLDivElement;
@@ -239,6 +218,11 @@
   /** The studios, where the body's page offers them; read when the editor is made. */
   const studio = untrack(() => academic);
   const filingStudio = untrack(() => filing);
+  const bookmark: BookmarkCardOptions = {
+    unfurl: (url: string) =>
+      unfurlBookmark ? unfurlBookmark(url) : Promise.reject(new Error('unfurl unavailable')),
+    choices: choiceList({ kind: 'bookmark-paste', label: m.editor_bookmark_paste_label }),
+  };
 
   /** The slash menu: the kinds of block, tables, board views, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
@@ -292,6 +276,7 @@
           reference,
           boardView,
           transclusion,
+          bookmark,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

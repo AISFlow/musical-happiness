@@ -37,7 +37,9 @@ import {
 } from '@tiptap/suggestion';
 
 import { BoardView, type BoardViewOptions } from './board-view.ts';
+import { BookmarkCard, type BookmarkCardOptions } from './bookmark-card.ts';
 import { Callout } from './callout.ts';
+import { ColumnItem, ColumnList } from './columns.ts';
 import { Details, DetailsContent, DetailsSummary } from './details.ts';
 import { BodyCodeBlock } from './diagram-block.ts';
 import { IMAGE_ATTRIBUTES, LINK_ATTRIBUTES } from './drawing.ts';
@@ -330,6 +332,8 @@ export interface BodyExtensionOptions {
   boardView?: BoardViewOptions;
   /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
+  /** Optional SSRF-safe `/북마크` unfurl callback and URL-paste choice renderer. */
+  bookmark?: BookmarkCardOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -362,7 +366,10 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     Details,
     DetailsSummary,
     DetailsContent,
+    ColumnList,
+    ColumnItem,
     Callout,
+    BookmarkCard.configure(options.bookmark ?? {}),
     BoardView.configure(options.boardView ?? {}),
     Transclusion.configure(options.transclusion ?? { allowed: false }),
     // Marks

@@ -1,17 +1,8 @@
-/**
- * Markdown into document nodes, one way.
- *
- * Bodies are stored as documents, not as Markdown, so nothing is ever
- * converted back and forth. Markdown comes in at three places: text written
- * by an older version (the built-in templates), text pasted as Markdown, and
- * imports. This reads it as GitHub flavoured Markdown in which a single line
- * break is a line break, and keeps a tally of
- * everything the document cannot say, so that a conversion can be judged by
- * numbers.
- */
+/** Markdown into validated `DocNode[]` blocks (`BODY_VERSION = 9`). */
 import { marked, type Token, type Tokens } from 'marked';
 
 import { parseMathTokens } from '../logic/math-tokens.ts';
+import { columnsRun, opensColumns } from './markdown-columns.ts';
 import { alertOf, detailsParts, detailsRun, opensDetails } from './markdown-details.ts';
 import { isAllowedHref, MAX_LATEX, type DocMark, type DocNode } from './schema.ts';
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
@@ -24,33 +15,7 @@ export interface Conversion {
   notes: ConversionNotes;
 }
 
-/**
- * The kinds of note, and what each means for the reader of the result:
- *
- * - `html-as-text`: HTML in the text is shown as the characters it is, never
- *   run or drawn.
- * - `heading-level-clamped`: a heading of level 4 to 6 became level 3.
- * - `table`: a table past 200 rows or 20 columns, or one in a quote or a
- *   list entry (a table stands only in the document itself), became one
- *   paragraph per row, its cells' text between ` | `.
- * - `table-alignment-dropped`: a table kept its cells and lost how their
- *   text is aligned; a document has no alignment.
- * - `image-by-address`: an image given by address became a link with the
- *   image's description as its text; documents only show uploaded files.
- * - `link-dropped`: a link with a scheme that is not allowed kept its text
- *   and lost its target.
- * - `link-title-dropped`: the tooltip of a link is not kept.
- * - `marks-dropped-in-code`: inline code cannot also be bold, a link, etc.
- * - `mixed-task-list`: a list mixing tasks and plain entries became a plain
- *   list; the boxes are written out as `[ ]` and `[x]`.
- * - `ordered-task-list`: a numbered task list lost its numbers.
- * - `code-language-dropped`: the language of a code block was not a plain tag.
- * - `toggle`: a toggle (`<details>`) in a quote, a list entry or a callout,
- *   where none stands, became its summary's line and then what it hides; one
- *   in 28 others (`MAX_TOGGLES`) became the lines it is written in, as text.
- * - `callout`: a GitHub alert (`> [!NOTE]`) in a quote, a list entry or a
- *   callout became a quote of what it says.
- */
+/** Conversion degradation note categories. */
 export const NOTE_KINDS = [
   'html-as-text',
   'heading-level-clamped',
@@ -112,6 +77,8 @@ class Converter {
   #inside = 0;
   /** How many toggles the blocks read now are in. */
   #toggles = 0;
+  /** Whether the blocks read now are inside a `columnItem`. */
+  #inColumn = false;
 
   /** What `read` gives, read as inside one more quote or list entry. */
   #within<T>(read: () => T): T {
@@ -299,7 +266,12 @@ class Converter {
     const rows = [table.header, ...table.rows];
     const width = table.header.length;
     if (table.align.some((align) => align !== null)) this.note('table-alignment-dropped');
-    if (this.#inside > 0 || rows.length > MAX_TABLE_ROWS || width > MAX_TABLE_COLUMNS) {
+    if (
+      this.#inside > 0 ||
+      this.#inColumn ||
+      rows.length > MAX_TABLE_ROWS ||
+      width > MAX_TABLE_COLUMNS
+    ) {
       this.note('table');
       return rows.flatMap((row) => {
         const content: DocNode[] = [];
@@ -355,7 +327,7 @@ class Converter {
     } finally {
       this.#toggles -= 1;
     }
-    if (this.#inside > 0) {
+    if (this.#inside > 0 || this.#inColumn) {
       this.note('toggle');
       if (line.length > 0) nodes.push({ type: 'paragraph', content: line });
       nodes.push(...hidden);
@@ -388,6 +360,29 @@ class Converter {
     return [{ type: 'callout', attrs: { tone: alert.tone }, content: blocks }];
   }
 
+  #columns(tokens: readonly Token[], start: number, nodes: DocNode[]): number {
+    const { endIndex, columns } = columnsRun(tokens, start);
+    if (this.#inside > 0 || this.#inColumn || columns.length < 2 || columns.length > 3) {
+      for (const slice of columns) nodes.push(...this.blocks(slice));
+      return endIndex;
+    }
+    const prev = this.#inColumn;
+    this.#inColumn = true;
+    try {
+      const items: DocNode[] = columns.map((slice) => {
+        const inner = this.blocks(slice);
+        return {
+          type: 'columnItem',
+          content: inner.length > 0 ? inner : [{ type: 'paragraph' }],
+        };
+      });
+      nodes.push({ type: 'columnList', content: items });
+    } finally {
+      this.#inColumn = prev;
+    }
+    return endIndex;
+  }
+
   blocks(tokens: readonly Token[]): DocNode[] {
     const nodes: DocNode[] = [];
     for (let index = 0; index < tokens.length; index += 1) {
@@ -395,6 +390,10 @@ class Converter {
       if (!token) continue;
       if (opensDetails(token)) {
         index = this.#details(tokens, index, nodes);
+        continue;
+      }
+      if (opensColumns(token)) {
+        index = this.#columns(tokens, index, nodes);
         continue;
       }
       switch (token.type) {

@@ -1,15 +1,10 @@
 //! Zero-allocation canonical stored-form [`BlockCache`] prefill from a [`fvoci_model::Body`].
-//!
-//! Validates every node, attribute, mark, table grid, and limit against the exact
-//! allowlist rules of [`fvoci_model::Body::parse`] while computing each top-level block's
-//! canonical [`BlockSummary`] and deduplicated document-order `file_ids` in one `O(N)`
-//! pass without projecting the Yjs document back to `serde_json::Value`. Any body outside
-//! the allowlist (for example a malformed `Body::from_stored`) returns `None` so callers
-//! fall back cleanly to `BlockCache::build` / `build_or_repair_cache`.
+//! Validates every node, attribute, mark, table grid, and limit against [`fvoci_model::Body::parse`]
+//! in one `O(N)` pass; returns `None` outside the allowlist so callers fall back cleanly.
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_id};
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_bookmark_url, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
@@ -154,7 +149,10 @@ fn count_element<'a>(
         Some(Value::Array(arr)) => arr.as_slice(),
         Some(_) => return None,
     };
-    if children.len() < spec.min_children || (!children.is_empty() && spec.children.is_empty()) {
+    if children.len() < spec.min_children
+        || spec.max_children.is_some_and(|max| children.len() > max)
+        || (!children.is_empty() && spec.children.is_empty())
+    {
         return None;
     }
     if matches!(kind, "listItem" | "taskItem")
@@ -507,6 +505,7 @@ fn attr_rule_allows(rule: AttrRule, value: &Value) -> bool {
         AttrRule::Boolean => value.is_boolean(),
         AttrRule::Language => value.as_str().is_some_and(is_language),
         AttrRule::Id => value.as_str().is_some_and(is_id),
+        AttrRule::WebUrl => value.as_str().is_some_and(is_bookmark_url),
         AttrRule::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
     }
 }
