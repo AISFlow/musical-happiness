@@ -1,15 +1,6 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//!
-//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
-//!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! [`Store`] is the one entry point: cheap to clone, safe to share, transactional writes.
+//! No `unsafe` here: SQL text is held to `&'static str` by `db.rs` and `clippy.toml`.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -73,6 +64,7 @@ mod file_refs;
 mod file_versions;
 mod files;
 mod handles;
+mod inline_comments;
 mod invitations;
 mod invited_signups;
 mod joinings;
@@ -216,6 +208,7 @@ pub use file_versions::{
     VersionSearchText,
 };
 pub use files::BlockAttachmentText;
+pub use inline_comments::InlineCommentPlace;
 pub use invitations::{
     Acceptance, Accepted, Acceptor, Inviter, InviterOfContainer, MailedTo, NewLink,
 };

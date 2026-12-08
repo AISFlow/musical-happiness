@@ -245,3 +245,7 @@ parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the
 parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
 parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
 parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");
+parameter!(InlineCommentBlockId: Path "blockId", String, True, "The identifier of a live Wiki page, Board card, or Course unit in the workspace. Diaries, trashed blocks, and unreadable blocks answer 404.");
+parameter!(InlineCommentThreadId: Path "threadId", String, True, "The identifier of an inline comment thread anchored to the block of the path.");
+parameter!(InlineCommentMessageId: Path "messageId", String, True, "The identifier of a message inside the inline comment thread of the path.");
+parameter!(InlineCommentStatusParam: Query "status", String, False, "Filter inline comment threads by status: `open`, `resolved`, or `all` (also when left out). Anything else is 400.");

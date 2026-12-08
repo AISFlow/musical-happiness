@@ -274,4 +274,11 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
+    "listInlineCommentThreads",
+    "createInlineCommentThread",
+    "createInlineCommentMessage",
+    "patchInlineCommentMessage",
+    "deleteInlineCommentMessage",
+    "resolveInlineCommentThread",
+    "reopenInlineCommentThread",
 ];

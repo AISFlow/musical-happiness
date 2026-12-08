@@ -134,6 +134,7 @@ mod import_authors;
 mod import_external;
 mod import_external_http;
 mod imports;
+mod inline_comments;
 mod invitation_mail;
 mod invitation_mail_children;
 mod invitations;

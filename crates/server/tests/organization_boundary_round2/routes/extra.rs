@@ -265,9 +265,12 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // deleteBoardAutomation, enableBoardAutomation, disableBoardAutomation,
     // listBoardAutomationRuns), and 106 with FSRS flashcards under `/learning/fsrs/`
     // (listFsrsCards, createFsrsCard, patchFsrsCard, deleteFsrsCard, reviewFsrsCard,
-    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv).
+    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), and 113 with inline comment
+    // threads under `/blocks/{blockId}/inline-threads` (listInlineCommentThreads,
+    // createInlineCommentThread, createInlineCommentMessage, patchInlineCommentMessage,
+    // deleteInlineCommentMessage, resolveInlineCommentThread, reopenInlineCommentThread).
     assert_eq!(
-        count, 106,
+        count, 113,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

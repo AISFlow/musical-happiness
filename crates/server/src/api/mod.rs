@@ -51,6 +51,7 @@ mod files;
 mod fsrs;
 pub(crate) mod geo_tiles;
 mod graph;
+mod inline_comments;
 mod invitation_mail;
 mod invitations;
 mod items;
@@ -244,6 +245,7 @@ fn routes() -> Routes {
         .merge(board_forms::routes())
         .merge(automations::routes())
         .merge(reactions::routes())
+        .merge(inline_comments::routes())
         .merge(subscriptions::routes())
         .merge(templates::routes())
         .merge(time_entries::routes())

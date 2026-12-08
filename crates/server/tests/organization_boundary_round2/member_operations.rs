@@ -71,6 +71,8 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    inline_thread: String,
+    inline_message: String,
     reader: reader::ReaderFixtures,
 }
 
@@ -147,6 +149,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "tusTerminate"
         | "deleteCategory"
         | "deleteTimeEntry"
+        | "deleteInlineCommentMessage"
         | "deleteCalendarFeed"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
@@ -201,6 +204,8 @@ impl Named {
             .replace("{wikiId}", &self.wiki)
             .replace("{pageId}", &self.page)
             .replace("{commentId}", comment)
+            .replace("{threadId}", &self.inline_thread)
+            .replace("{messageId}", &self.inline_message)
             .replace("{courseId}", &self.course)
             .replace("{unitId}", &self.unit)
             .replace("{meetingId}", &self.meeting)
@@ -288,6 +293,12 @@ impl Named {
                 "endedAt": 2_000,
             }),
             "patchTimeEntry" => json!({ "note": "updated" }),
+            "createInlineCommentThread" => {
+                json!({ "anchorQuote": "card quote", "body": "inline note" })
+            }
+            "createInlineCommentMessage" | "patchInlineCommentMessage" => {
+                json!({ "body": "inline reply" })
+            }
             // The card the member is on: the organization has the assistant off.
             "aiAssist" => {
                 json!({ "containerId": self.board, "blockId": self.card, "action": "summarize" })
@@ -459,7 +470,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
-    let (upload, time_entry) =
+    let (upload, time_entry, inline_thread, inline_message) =
         member_card_activity(&member, &at, &workspace, &board, &card_id, &member_id).await;
     let team = team_on_board(&founder, &at, &board, &member_id).await;
     plain_member(server, &member_id, &workspace).await;
@@ -499,6 +510,8 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         team,
         notification,
         time_entry,
+        inline_thread,
+        inline_message,
         reader,
     }
 }
@@ -510,7 +523,7 @@ async fn member_card_activity(
     board: &str,
     card_id: &str,
     member_id: &str,
-) -> (String, String) {
+) -> (String, String, String, String) {
     member
         .post(
             &format!("{at}/subscriptions"),
@@ -526,7 +539,21 @@ async fn member_card_activity(
         )
         .await
         .value();
-    (upload_id, text(&started_time["entry"], "id"))
+    let thread = member
+        .post(
+            &format!("{at}/blocks/{card_id}/inline-threads"),
+            &json!({"anchorQuote": "member quote", "body": "member inline comment"}),
+        )
+        .await
+        .value();
+    let thread_id = text(&thread, "id");
+    let message_id = text(&thread["messages"][0], "id");
+    (
+        upload_id,
+        text(&started_time["entry"], "id"),
+        thread_id,
+        message_id,
+    )
 }
 
 /// A course of the workspace at `at` for everybody in it, with a unit (two body versions),

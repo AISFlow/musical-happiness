@@ -55,6 +55,7 @@ mod graph;
 mod handle;
 mod hidden;
 mod id;
+pub mod inline_comment;
 mod invitation;
 mod linked;
 mod mail_outbox;
@@ -496,6 +497,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
 /// A JSON object with free-form keys, as used for block fields and board properties.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

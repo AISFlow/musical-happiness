@@ -469,11 +469,7 @@ impl Store {
                     .push_bind(" OR subject_id = ", Id(user_id))
                     .push(")");
                 scope.execute(sql).await?;
-                crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
-                crate::card_events::forget_actor(scope, user_id).await?;
-                crate::webhook_outbox::forget_actor(scope, user_id).await?;
-                crate::oidc_domains::forget_actor(scope, user_id).await?;
-                crate::trips::forget_erased_traveler(scope, user_id).await?;
+                personal::forget_erased_actors(scope, user_id).await?;
                 let counts = personal::delete_personal_rows(scope, user_id).await?;
                 personal::de_identify_notices(scope, user_id).await?;
                 let mut sql = scope.sql(

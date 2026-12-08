@@ -59,6 +59,7 @@ mod fsrs;
 mod geo;
 mod housekeeping;
 mod import;
+mod inline_comments;
 mod invitations;
 mod language;
 mod limits;

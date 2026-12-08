@@ -82,6 +82,20 @@ pub(super) async fn de_identify_notices(
     Ok(())
 }
 
+/// Clears remaining cross-org actor pointers to an erased account in shared tables.
+pub(super) async fn forget_erased_actors(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<(), StoreError> {
+    crate::api_tokens::forget_names_of_tokens_of(scope, user_id).await?;
+    crate::card_events::forget_actor(scope, user_id).await?;
+    crate::webhook_outbox::forget_actor(scope, user_id).await?;
+    crate::oidc_domains::forget_actor(scope, user_id).await?;
+    crate::trips::forget_erased_traveler(scope, user_id).await?;
+    crate::inline_comments::forget_actor(scope, user_id).await?;
+    Ok(())
+}
+
 /// The address of the account that is its own (`users.email`), as a list: none for an
 /// account that is not there, or has none left. What a provider gave for an identity of
 /// the account is the provider's word, checked by nobody: it may be somebody else's

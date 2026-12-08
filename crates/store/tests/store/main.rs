@@ -71,6 +71,7 @@ mod foreign_key_indexes;
 mod fsrs_cards;
 mod handles;
 mod image_files;
+mod inline_comments;
 mod instance_role_scope;
 mod invitations;
 mod last_comments;

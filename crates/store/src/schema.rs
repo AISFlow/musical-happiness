@@ -118,6 +118,8 @@ pub(crate) const ORG_TABLES: &[&str] = &[
     "files",
     "fsrs_cards",
     "fsrs_review_logs",
+    "inline_comment_messages",
+    "inline_comment_threads",
     "invitations",
     "library_items",
     "loose_objects",
