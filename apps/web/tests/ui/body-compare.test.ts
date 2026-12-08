@@ -75,6 +75,12 @@
  *     it once the body is in the page (`mountBoardViews`, tested in
  *     editor-board-views.test.ts). The frame is compared: the element and the
  *     identifier of the view.
+ * 20. What a transclusion shows: the editor draws, inside the frame
+ *     (`div.doc-transclusion`), the place that what it shows is drawn into
+ *     (`doc-transclusion-place`), and says there that it cannot be seen where
+ *     nothing draws it; the view makes the frame alone, and draws into it
+ *     once the body is in the page (`mountTransclusions`, transclusion-read.ts).
+ *     The frame is compared: the element, the identifier and the heading.
  * 17. The frame of a toggle: the editor draws `div.doc-details` around its
  *     chevron's button (`aria-expanded`) and its two parts, which are divs,
  *     and marks it `data-open` while it is open; the view draws the page's
@@ -167,6 +173,7 @@ const LEFT_OUT = {
   'frame of a toggle': 0, // 17
   'icon of a callout': 0, // 18
   'what a board view shows': 0, // 19
+  'what a transclusion shows': 0, // 20
 };
 type LeftOut = keyof typeof LEFT_OUT;
 const leaveOut = (entry: LeftOut): void => {
@@ -214,7 +221,8 @@ function leftOutAttribute(node: Element, name: string, ofEditor: boolean): LeftO
     node.tagName === 'IMG' ||
     node.tagName === 'HR' ||
     node.hasAttribute('data-file-block') ||
-    node.hasAttribute('data-board-view');
+    node.hasAttribute('data-board-view') ||
+    node.hasAttribute('data-transclusion');
   if (ofEditor && name === 'draggable' && draggable) return 'attribute draggable';
   if (!ofEditor && name === 'aria-readonly' && isTaskCheckbox(node))
     return 'attribute aria-readonly';
@@ -282,6 +290,10 @@ function shapeOf(node: Node, side: 'editor' | 'view'): Shape | undefined {
   }
   if (ofEditor && node.hasAttribute('data-board-view') && node.childElementCount > 0) {
     leaveOut('what a board view shows');
+    return shapeOf(node.cloneNode(false), side);
+  }
+  if (ofEditor && node.hasAttribute('data-transclusion') && node.childElementCount > 0) {
+    leaveOut('what a transclusion shows');
     return shapeOf(node.cloneNode(false), side);
   }
   if (ofEditor && node.hasAttribute('data-reference') && node.hasAttribute('data-drawn')) {
@@ -441,7 +453,7 @@ describe('the view draws what the editor draws', () => {
       types.map((type) => [type, (counts.get(type) ?? 0) > 0]);
     const nodeTypes = Object.keys(NODE_SPECS);
     const markTypes = Object.keys(MARK_SPECS);
-    expect(nodeTypes).toHaveLength(28);
+    expect(nodeTypes).toHaveLength(29);
     expect(markTypes).toHaveLength(5);
     expect(times(compared.nodes, nodeTypes)).toEqual(nodeTypes.map((type) => [type, true]));
     expect(times(compared.marks, markTypes)).toEqual(markTypes.map((type) => [type, true]));

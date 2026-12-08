@@ -160,9 +160,10 @@ test.describe('in a wide window', () => {
     await expect(outlineItems(page).last()).toBeFocused();
     await page.keyboard.press('ArrowUp');
     await expect(outlineItems(page).nth(4)).toBeFocused();
+    // Tab leaves the list, for what is below it in the column: the page's local graph.
     await page.keyboard.press('Tab');
-    await expect(outlineBeside(page).locator(':focus')).toHaveCount(0);
-    await expect(page.getByTestId('page-view').locator(':focus')).toHaveCount(1);
+    await expect(outline(page).locator(':focus')).toHaveCount(0);
+    await expect(page.getByTestId('local-graph').locator(':focus')).toHaveCount(1);
   });
 
   test('a list left out behind the button is shut when the outline went beside the page and came back', async ({

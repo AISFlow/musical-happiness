@@ -85,6 +85,12 @@ reasons! {
     /// A webhook's address is not one the server posts to: not `https`, with
     /// credentials, or at an address that is not public.
     WebhookUrlRefused => "webhook_url_refused", "Webhook address refused";
+    /// An address given to the reader is not one it fetches: not a URL, too long, with
+    /// credentials, or at an address that is not public; or a redirect led to one.
+    ReaderUrlRefused => "reader_url_refused", "Reader address refused";
+    /// The reader could not read the page or the feed: it did not answer in time, sent
+    /// too much, answered with an error, or sent what is no page or no feed.
+    ReaderFetchFailed => "reader_fetch_failed", "Page or feed could not be read";
     /// The organization has as many webhook deliveries asked for again, and not yet
     /// settled, as it may.
     WebhookRedeliveriesPending => "webhook_redeliveries_pending", "Too many webhook deliveries asked again";

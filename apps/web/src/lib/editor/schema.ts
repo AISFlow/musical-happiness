@@ -20,6 +20,9 @@ import {
   isText,
   isUserId,
   isBlockId,
+  isTransclusionHeading,
+  MAX_TRANSCLUSIONS,
+  WIDE_BLOCKS,
   type AttributeRule,
 } from './schema-rules.ts';
 import { gridProblem, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, type GridProblem } from './table-grid.ts';
@@ -33,6 +36,7 @@ export {
   isFileId,
   isLanguage,
   isUserId,
+  MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
 
@@ -42,9 +46,11 @@ export {
  * version 3 the `reference` to a card or a page; version 4 the `file` block;
  * version 5 the table and its rows and cells; version 6 the toggle (`details`,
  * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
- * board view (`boardView`), a view of a board shown live in the body.
+ * board view (`boardView`), a view of a board shown live in the body; version 8
+ * the `transclusion`, a card, a page or a unit (or its part below one heading)
+ * shown whole in the body.
  */
-export const BODY_VERSION = 7;
+export const BODY_VERSION = 8;
 
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -106,11 +112,11 @@ const BLOCKS = [
 ] as const;
 const INLINE = ['text', 'hardBreak', 'mention', 'reference', 'inlineMath'] as const;
 /**
- * A table, a toggle, a callout and a board view stand in the document and
- * in what a toggle hides alone, so that no table is in another (`table.ts`),
- * and a board view, as wide as the page, is in no list, quote or cell.
+ * A table, a toggle, a callout, a board view and a transclusion stand in the
+ * document and in what a toggle hides alone, so that no table is in another
+ * (`table.ts`), and what is as wide as the page is in no list, quote or cell.
  */
-const DOCUMENT_BLOCKS = [...BLOCKS, 'table', 'details', 'callout', 'boardView'] as const;
+const DOCUMENT_BLOCKS = [...BLOCKS, 'table', 'details', 'callout', ...WIDE_BLOCKS] as const;
 /** The two parts of a toggle, in their order: the line it shows, and what it hides. */
 const DETAILS_PARTS = ['detailsSummary', 'detailsContent'] as const;
 /** A cell spans one column and one row unless it says more, at most a whole table. */
@@ -169,6 +175,12 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
   callout: { attrs: { tone: required(isOneOf(CALLOUT_TONES)) }, children: BLOCKS, minChildren: 1 },
   // A board view names its view; what the view shows, and how, is read where it is shown.
   boardView: { attrs: { viewId: required(isBlockId) }, children: [], minChildren: 0 },
+  // A transclusion names what it shows, and the heading whose part alone it shows, if any.
+  transclusion: {
+    attrs: { id: required(isBlockId), heading: optional(isTransclusionHeading) },
+    children: [],
+    minChildren: 0,
+  },
   text: { attrs: {}, children: [], minChildren: 0 },
 };
 
@@ -238,30 +250,18 @@ function holdsNul(value: unknown): boolean {
 }
 
 /**
- * The attributes of a mention in a body that is only shown. Whoever reads a
- * shared board with its read token alone gets every mention with an empty
- * `userId`: drawn as an unknown user, never
- * written back.
+ * The attributes a node of a body that is only shown may have, where they are
+ * not those it is written with. Whoever reads a shared board with its read
+ * token alone gets every mention with an empty `userId` (an unknown user), a
+ * reference or a transclusion of anything outside the board with an empty
+ * `id` and no heading, and every board view with an empty `viewId`: each is
+ * drawn as what cannot be seen, and never written back.
  */
-const SHOWN_MENTION = { userId: required(isText(100)) };
-/**
- * The attributes of a reference in a body that is only shown: the same
- * reader gets a reference to anything outside the board with an empty `id`,
- * drawn as a link that cannot be seen.
- */
-const SHOWN_REFERENCE = { id: required(isText(100)) };
-/**
- * The attributes of a board view in a body that is only shown: the same
- * reader gets every board view with an empty `viewId`, drawn as a view that
- * cannot be seen.
- */
-const SHOWN_BOARD_VIEW = { viewId: required(isText(100)) };
-
-/** The attributes a node of a body that is only shown may have, where they are not those it is written with. */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
-  mention: SHOWN_MENTION,
-  reference: SHOWN_REFERENCE,
-  boardView: SHOWN_BOARD_VIEW,
+  mention: { userId: required(isText(100)) },
+  reference: { id: required(isText(100)) },
+  boardView: { viewId: required(isText(100)) },
+  transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
 };
 
 export interface ValidateOptions {
@@ -346,6 +346,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
   const problems: string[] = [];
   let count = 0;
   let boardViews = 0;
+  let transclusions = 0;
 
   function visit(
     node: unknown,
@@ -382,6 +383,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
     if (allowed && !allowed.includes(type))
       problems.push(`${at}: not allowed inside ${where || 'the root'}`);
     if (type === 'boardView') boardViews += 1;
+    else if (type === 'transclusion') transclusions += 1;
     for (const key of Object.keys(rest)) problems.push(`${at}: unknown member "${key}"`);
     const shownAttrs = options.shown ? SHOWN_ATTRS[type] : undefined;
     checkAttributes(at, attrs, shownAttrs ?? spec.attrs, problems);
@@ -422,6 +424,8 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
   // Counted over the whole document once all else of it is allowed, as the server counts.
   if (problems.length === 0 && boardViews > MAX_BOARD_VIEWS)
     problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
+  if (problems.length === 0 && transclusions > MAX_TRANSCLUSIONS)
+    problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
   if (problems.length === 0 && !options.shown && holdsNul(doc))
     problems.push('a text or a name holds U+0000');
   return problems;

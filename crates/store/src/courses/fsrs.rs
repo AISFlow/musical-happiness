@@ -7,7 +7,7 @@
 //! available after a plan downgrade.
 
 mod decode;
-mod write;
+pub(crate) mod write;
 
 use fvoci_model::fsrs::{
     FsrsCard, FsrsCardFilter, FsrsExportCursor, FsrsReviewLog, FsrsSourceKind,
@@ -300,7 +300,7 @@ impl Store {
     }
 }
 
-pub(super) async fn fetch_owned_card(
+pub(crate) async fn fetch_owned_card(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,

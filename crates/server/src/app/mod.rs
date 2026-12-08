@@ -93,6 +93,7 @@ mod product_stats;
 mod reach;
 mod reached;
 mod reactions;
+mod reader;
 mod readiness;
 mod reconcile;
 mod references;
@@ -127,6 +128,7 @@ pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
+pub use reader::Refreshing;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
@@ -238,7 +240,7 @@ pub use uploads::{
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
-pub use workspace_graph::GraphAsked;
+pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
 
 use std::sync::Arc;
@@ -341,6 +343,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the reader: the pages and feeds the workspaces' members name.
+    reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     /// Per-IP rate limits on failed WebDAV Basic-auth token guesses.
