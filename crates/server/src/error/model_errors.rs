@@ -202,6 +202,15 @@ impl AppError {
     /// A board's card properties the model refuses (400), with the reason of a refused
     /// formula, rollup or circle of computed properties.
     pub(super) fn refused_card_properties(refused: ContainerError) -> Self {
+        if let ContainerError::InvalidCardProperty(CardPropertyError::TooManyComputedProperties {
+            limit,
+        }) = &refused
+        {
+            let limit = u64::try_from(*limit).unwrap_or(u64::MAX);
+            return Self::bad_request(fvoci_store::StoreError::InvalidContainer(refused))
+                .with_field("cardProperties")
+                .with_limit(limit);
+        }
         let reason = match &refused {
             ContainerError::InvalidCardProperty(property) => match property {
                 CardPropertyError::InvalidFormula { .. } => Some(Reason::InvalidFormula),

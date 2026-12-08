@@ -67,20 +67,20 @@ fn every_slot(settings: &BookingPageSettings, now: i64) -> BTreeMap<i64, OpenSlo
             if i8::try_from(window.weekday).ok() != Some(weekday) {
                 continue;
             }
-            let mut minute = open;
-            while minute.saturating_add(settings.slot_minutes) <= close {
-                if let Some(start) = moment(&zone, day, minute)
-                    && start > now
-                {
-                    slots.insert(
-                        start,
-                        OpenSlot {
-                            start,
-                            end: start + step,
-                        },
-                    );
+            let (Some(open_ts), Some(close_ts)) =
+                (moment_at(&zone, day, open), moment_at(&zone, day, close))
+            else {
+                continue;
+            };
+            let mut start = open_ts;
+            while let Some(end) = start.checked_add(step) {
+                if end > close_ts {
+                    break;
                 }
-                minute = minute.saturating_add(settings.slot_minutes);
+                if start > now {
+                    slots.insert(start, OpenSlot { start, end });
+                }
+                start = end;
             }
         }
         let Some(next) = day.tomorrow().ok() else {
@@ -91,12 +91,31 @@ fn every_slot(settings: &BookingPageSettings, now: i64) -> BTreeMap<i64, OpenSlo
     slots
 }
 
-/// The moment `minute` minutes after midnight of `day` is in `zone`: a time a change of
-/// the clocks skips is the moment it would be after it, as calendars read it.
-fn moment(zone: &jiff::tz::TimeZone, day: Date, minute: u16) -> Option<i64> {
+/// The civil date-time `minute` minutes after midnight of `day` (`24 * 60` is midnight of
+/// the following day).
+fn wall_datetime(day: Date, minute: u16) -> Option<jiff::civil::DateTime> {
+    if minute == 24 * 60 {
+        return Some(day.tomorrow().ok()?.to_datetime(Time::midnight()));
+    }
     let hour = i8::try_from(minute / 60).ok()?;
     let minute = i8::try_from(minute % 60).ok()?;
     let time = Time::new(hour, minute, 0, 0).ok()?;
-    let at = zone.to_timestamp(day.to_datetime(time)).ok()?;
+    Some(day.to_datetime(time))
+}
+
+/// The moment `minute` minutes after midnight of `day` is in `zone`: a wall time inside a
+/// DST spring-forward gap resolves to the instant clocks resume (never shifting past the
+/// gap), so no slot starts inside a nonexistent hour or runs past its window's closing
+/// instant.
+fn moment_at(zone: &jiff::tz::TimeZone, day: Date, minute: u16) -> Option<i64> {
+    let dt = wall_datetime(day, minute)?;
+    let ambiguous = zone.to_ambiguous_timestamp(dt);
+    let at = match ambiguous.offset() {
+        jiff::tz::AmbiguousOffset::Gap { after, .. } => {
+            let before_gap = after.to_timestamp(dt).ok()?;
+            zone.following(before_gap).next()?.timestamp()
+        }
+        _ => ambiguous.compatible().ok()?,
+    };
     Some(at.as_millisecond())
 }

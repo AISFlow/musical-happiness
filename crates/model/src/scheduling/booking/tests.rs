@@ -96,3 +96,115 @@ fn what_a_guest_writes_is_checked() {
     };
     assert_eq!(wrong.validate().expect_err("refused").len(), 2);
 }
+
+#[test]
+fn title_rejects_line_breaks_and_description_control_chars_report_description() {
+    let first_pointer = |refused: crate::Refusals| {
+        refused
+            .into_iter()
+            .next()
+            .expect("at least one refusal")
+            .pointer
+    };
+    let mut newline_title = page();
+    newline_title.title = "Office\nhours".to_owned();
+    assert_eq!(
+        first_pointer(newline_title.validate().expect_err("newline in title")),
+        "/title"
+    );
+
+    let mut tab_title = page();
+    tab_title.title = "Office\thours".to_owned();
+    assert_eq!(
+        first_pointer(tab_title.validate().expect_err("tab in title")),
+        "/title"
+    );
+
+    let mut multiline_desc = page();
+    multiline_desc.description = "Line 1\nLine 2\tindented".to_owned();
+    assert!(multiline_desc.validate().is_ok());
+
+    let mut bad_desc = page();
+    bad_desc.description = "Hello\u{7}world".to_owned();
+    let refused = bad_desc
+        .validate()
+        .expect_err("control char in description");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert_eq!(first_pointer(refused), "/description");
+}
+
+#[test]
+fn dst_spring_forward_never_shifts_past_close_or_overlaps() {
+    let ts = |iso: &str| {
+        iso.parse::<jiff::Timestamp>()
+            .expect("valid timestamp")
+            .as_millisecond()
+    };
+    // 2026-03-08 (Sunday) in America/New_York: 02:00-02:59 does not exist.
+    let now = ts("2026-03-08T05:00:00Z"); // 00:00 EST
+    let gap_only = BookingPageSettings {
+        title: "Gap".to_owned(),
+        description: String::new(),
+        time_zone: "America/New_York".to_owned(),
+        windows: vec![BookingWindow {
+            weekday: 7,
+            start: "02:00".to_owned(),
+            end: "03:00".to_owned(),
+        }],
+        slot_minutes: 30,
+        days_ahead: 1,
+        enabled: true,
+    };
+    assert_eq!(
+        offered_slots(&gap_only, now, &[], 100),
+        Vec::new(),
+        "02:00-03:00 does not exist on spring-forward Sunday"
+    );
+
+    let spanning_short = BookingPageSettings {
+        windows: vec![BookingWindow {
+            weekday: 7,
+            start: "01:30".to_owned(),
+            end: "03:30".to_owned(),
+        }],
+        slot_minutes: 45,
+        ..gap_only.clone()
+    };
+    let close_330 = ts("2026-03-08T07:30:00Z"); // 03:30 EDT
+    let slots = offered_slots(&spanning_short, now, &[], 100);
+    assert_eq!(slots.len(), 1, "{slots:?}");
+    assert_eq!(slots[0].start, ts("2026-03-08T06:30:00Z")); // 01:30 EST
+    assert_eq!(slots[0].end, ts("2026-03-08T07:15:00Z")); // 03:15 EDT
+    assert!(slots[0].end <= close_330);
+
+    let spanning_long = BookingPageSettings {
+        windows: vec![BookingWindow {
+            weekday: 7,
+            start: "01:30".to_owned(),
+            end: "04:00".to_owned(),
+        }],
+        slot_minutes: 45,
+        ..gap_only
+    };
+    let close_400 = ts("2026-03-08T08:00:00Z"); // 04:00 EDT
+    let slots = offered_slots(&spanning_long, now, &[], 100);
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    assert!(slots[0].end <= slots[1].start, "no overlap: {slots:?}");
+    assert!(slots[1].end <= close_400, "within close: {slots:?}");
+
+    // Window closing at 24:00 works cleanly.
+    let late = BookingPageSettings {
+        windows: vec![BookingWindow {
+            weekday: 1,
+            start: "23:00".to_owned(),
+            end: "24:00".to_owned(),
+        }],
+        slot_minutes: 30,
+        days_ahead: 1,
+        ..page()
+    };
+    let late_slots = offered_slots(&late, MONDAY_SEOUL, &[], 100);
+    assert_eq!(late_slots.len(), 2, "{late_slots:?}");
+    assert_eq!(late_slots[0].start, MONDAY_SEOUL + 23 * 60 * MINUTE);
+    assert_eq!(late_slots[1].end, MONDAY_SEOUL + 24 * 60 * MINUTE);
+}

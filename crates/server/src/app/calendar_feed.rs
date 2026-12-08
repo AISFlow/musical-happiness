@@ -259,10 +259,14 @@ fn event_from_card(card: CalendarFeedCard) -> Option<CalendarEvent> {
     // wall-clock time where it is completed, which no rule from a UTC `DTSTART` keeps
     // (`Recurrence::to_rrule`). Its event is its next due point, and moves with it.
     let (time, sort_key_millis, rrule) = if let Some(start_millis) = card.due_at_millis {
+        let end_millis = card
+            .due_end_millis
+            .filter(|&end| end > start_millis)
+            .unwrap_or_else(|| start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS));
         (
             CalendarEventTime::Timed {
                 start_millis,
-                end_millis: start_millis.saturating_add(TIMED_EVENT_DURATION_MILLIS),
+                end_millis,
             },
             start_millis,
             None,

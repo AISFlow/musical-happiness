@@ -6,13 +6,13 @@ use fvoci_model::scheduling::booking::{
     BOOKING_PER_GUEST_MAX, BookingClaim, BookingClaimed, OpenSlot, PublicBookingPage,
     SLOT_NOT_OFFERED, offered_slots, offers,
 };
-use fvoci_model::{Block, Card, MailKind, RefusalReason, Refusals};
+use fvoci_model::{Block, Card, ContainerRole, MailKind, RefusalReason, Refusals};
 use subtle::ConstantTimeEq as _;
 
 use super::booking::{PAGE_READ, count, page_of_row};
 use super::rows::hold_board;
 use crate::blocks::insert_blocks;
-use crate::db::{Id, LockRank, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, SqlFragment, Time};
 use crate::error::{StoreError, Taken};
 use crate::file_refs::NewBodyFiles;
 use crate::mail_outbox::{MailPayload, NewMail, insert_mail};
@@ -133,7 +133,7 @@ impl Store {
         self.transaction(async |scope| {
             hold_policy(scope).await?;
             let board = hold_board(scope, &page.container_id).await?;
-            take_host_turn(scope, page).await?;
+            take_host_turn(scope, &page.org_id, &page.host_id).await?;
             let taking = taking_page(scope, page, token).await?;
             let settings = &taking.settings;
             let end = offers(settings, claim.slot_start, at)
@@ -233,18 +233,37 @@ async fn busy_of(
         .collect()
 }
 
-/// Takes the turn of the office hours of `page`'s host until the transaction ends
-/// ([`LockRank::BookingHost`]): an advisory lock keyed by the organization and the
-/// host. Every claim of a slot of any
-/// of the host's pages takes it before it reads what the host has booked, so that two
-/// claims through pages on two boards, each under its own board, read each other's slot.
-async fn take_host_turn(scope: &mut Scope<'_>, page: &OpenBooking) -> Result<(), StoreError> {
-    let key = format!("{}/{}", page.org_id, page.host_id);
+/// Takes the turn of the office hours of `host_id` in `org_id` until the transaction ends
+/// ([`LockRank::BookingHost`]): an advisory lock keyed by the organization and the host.
+/// Every booking-page creation and every slot claim takes it after holding its board, so
+/// cross-board creations cannot exceed the per-host cap and cross-board claims cannot
+/// double-book overlapping times.
+pub(super) async fn take_host_turn(
+    scope: &mut Scope<'_>,
+    org_id: &str,
+    host_id: &str,
+) -> Result<(), StoreError> {
+    let key = format!("{org_id}/{host_id}");
     scope.record_lock(LockRank::BookingHost, &key, RowLock::Update);
     let mut sql = scope.sql("SELECT pg_advisory_xact_lock(hashtext('booking_host'), hashtext(");
     sql.bind(key).push("))");
     scope.fetch_optional(sql).await?;
     Ok(())
+}
+
+/// Whether `host_id` holds at least `editor` on `board_id` (directly or through a team),
+/// matching `ContainerPermission::ManageCards` under the held board lock.
+pub(super) async fn host_manages_cards(
+    scope: &mut Scope<'_>,
+    board_id: &str,
+    host_id: &str,
+) -> Result<bool, StoreError> {
+    let facts = crate::container_team_access::access_facts(scope, board_id, host_id).await?;
+    let role = facts
+        .member
+        .map(|member| member.role)
+        .max(facts.team_role.map(|role| role.min(ContainerRole::Editor)));
+    Ok(role.is_some_and(|role| role >= ContainerRole::Editor))
 }
 
 /// Holds the row of the handle's organization against any change (`FOR SHARE`), at its
@@ -289,12 +308,16 @@ async fn taking_page(
         .as_ref()
         .map(page_of_row)
         .transpose()?;
-    found
+    let found = found
         .filter(|found| {
             let held: bool = found.token.as_bytes().ct_eq(token.as_bytes()).into();
             held && found.settings.enabled
         })
-        .ok_or_else(|| StoreError::not_found("booking page"))
+        .ok_or_else(|| StoreError::not_found("booking page"))?;
+    if !host_manages_cards(scope, &found.board_id, &found.host_id).await? {
+        return Err(StoreError::not_found("booking page"));
+    }
+    Ok(found)
 }
 
 /// [`StoreError::Refused`] where the guest's address holds as many slots of the page
@@ -352,6 +375,58 @@ async fn insert_slot(
         .push(") ON CONFLICT (org_id, page_id, slot_start) WHERE status = 'booked' DO NOTHING");
     if scope.execute(sql).await? == 0 {
         return Err(StoreError::Conflict(Taken::Slot));
+    }
+    Ok(())
+}
+
+/// Clears `booking_slots.card_id` for cards that are gone for good (neither live on a
+/// board nor in the trash), so `BookedSlot::card_id` stays empty once its card is gone.
+pub(crate) async fn forget_gone_cards(scope: &mut Scope<'_>) -> Result<(), StoreError> {
+    let mut statement = SqlFragment::of(&[
+        "UPDATE booking_slots AS s SET card_id = NULL WHERE s.card_id IS NOT NULL \
+         AND NOT EXISTS (SELECT 1 FROM blocks AS b WHERE b.id = s.card_id",
+    ]);
+    statement
+        .push_fragment(&scope.same_organization(&[("b", "s")]))
+        .push(") AND NOT EXISTS (SELECT 1 FROM deleted_blocks AS d WHERE d.id = s.card_id")
+        .push_fragment(&scope.same_organization(&[("d", "s")]))
+        .push(")");
+    let mut sql = scope.sql(&statement);
+    sql.changing_no_access();
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Deletes every booking page hosted by `host_id` on boards of `workspace_id` (cascading
+/// to `booking_slots`) when the member leaves or is removed from the workspace.
+pub(crate) async fn forget_host_in_workspace(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    host_id: &str,
+) -> Result<(), StoreError> {
+    let mut sql = scope.sql("DELETE FROM booking_pages WHERE host_id = ");
+    sql.bind(Id(host_id))
+        .push(" AND container_id IN (SELECT c.id FROM containers AS c WHERE c.workspace_id = ")
+        .bind(Id(workspace_id))
+        .push(")");
+    scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Deletes every booking slot and page hosted by `host_id` in the scope's organization.
+pub(crate) async fn forget_host_in_organization(
+    scope: &mut Scope<'_>,
+    host_id: &str,
+) -> Result<(), StoreError> {
+    let org = scope.org()?;
+    for prefix in [
+        "DELETE FROM booking_slots WHERE host_id = ",
+        "DELETE FROM booking_pages WHERE host_id = ",
+    ] {
+        let mut sql = scope.sql(prefix);
+        sql.bind(Id(host_id))
+            .push_bind(" AND org_id = ", org.clone());
+        scope.execute(sql).await?;
     }
     Ok(())
 }

@@ -3,15 +3,15 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 use serde_json::json;
 
-use super::board::leading_number;
+use super::board::{CELL_OVERHEAD_BYTES, leading_number};
 use super::{
-    BoardCards, COMPUTED_TEXT_BYTES, ComputedCard, ComputedPlan, RollupAggregate, RollupSettings,
-    RollupSource,
+    BoardCards, COMPUTED_TEXT_BYTES, ComputedCard, ComputedPlan, MAX_COMPUTED_PROPERTIES,
+    RollupAggregate, RollupSettings, RollupSource,
 };
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
     CardPropertyDefinition, CardPropertyError, PropertyOption, PropertyType,
-    validate_card_property_definitions,
+    validate_card_property_definitions, validate_card_property_shapes,
 };
 use crate::formula::{
     Clock, ComputedValue, DatePoint, FormulaErrorKind, FormulaFault, FormulaType, FormulaValue,
@@ -563,9 +563,10 @@ fn the_texts_of_a_board_keep_to_a_budget_together_past_which_a_text_is_too_long(
         formula("f", "F", "prop(\"T\")"),
     ])
     .card("a", "", json!({"t": "0123456789"}))
-    .card("b", "", json!({"t": "0123456789"}))
+    .card("b", "", json!({"t": "0123456789".repeat(4)}))
     .card("c", "", json!({"t": "0123"}));
-    let computed = board.computed_within(15);
+    let budget = (CELL_OVERHEAD_BYTES + 10) + CELL_OVERHEAD_BYTES + (CELL_OVERHEAD_BYTES + 4);
+    let computed = board.computed_within(budget);
     assert_eq!(
         computed["a"]["f"],
         FormulaValue::Text("0123456789".to_owned())
@@ -575,6 +576,125 @@ fn the_texts_of_a_board_keep_to_a_budget_together_past_which_a_text_is_too_long(
         FormulaValue::Fault(FormulaFault::TextTooLong)
     );
     assert_eq!(computed["c"]["f"], FormulaValue::Text("0123".to_owned()));
+}
+
+#[test]
+fn non_text_computed_cells_count_against_the_board_budget() {
+    let board = Board::new(vec![
+        property("n", "N", PropertyType::Number),
+        property("d", "D", PropertyType::Date),
+        formula("num", "Num", "prop(\"N\") + 1"),
+        formula("flag", "Flag", "prop(\"N\") > 0"),
+        formula("day", "Day", "prop(\"D\")"),
+        formula("fault", "Fault", "1 / 0"),
+    ])
+    .card("a", "", json!({"n": "1", "d": {"from": "2026-03-05"}}))
+    .card("b", "", json!({"n": "2", "d": {"from": "2026-03-06"}}));
+    let computed = board.computed_within(2 * CELL_OVERHEAD_BYTES);
+    let emitted: usize = computed.values().map(HashMap::len).sum();
+    assert_eq!(emitted, 2, "only two scalar cells fit in the budget");
+    assert_eq!(computed["a"]["num"], FormulaValue::Number(2.0));
+    assert_eq!(computed["b"]["num"], FormulaValue::Number(3.0));
+    assert!(!computed["a"].contains_key("flag"));
+    assert!(!computed["a"].contains_key("day"));
+    assert!(!computed["a"].contains_key("fault"));
+}
+
+#[test]
+fn a_board_is_capped_at_max_computed_properties() {
+    let fifty: Vec<CardPropertyDefinition> = (0..MAX_COMPUTED_PROPERTIES)
+        .map(|index| formula(&format!("f{index}"), &format!("F{index}"), "1"))
+        .collect();
+    assert!(validate_card_property_shapes(&fifty).is_ok());
+    assert!(ComputedPlan::of(&fifty).is_ok());
+    let mut fifty_one = fifty;
+    fifty_one.push(rollup(
+        "r50",
+        RollupSource::SubCards,
+        RollupAggregate::Count,
+        None,
+    ));
+    assert_eq!(
+        validate_card_property_shapes(&fifty_one),
+        Err(CardPropertyError::TooManyComputedProperties {
+            limit: MAX_COMPUTED_PROPERTIES,
+        })
+    );
+    assert_eq!(
+        ComputedPlan::of(&fifty_one),
+        Err(CardPropertyError::TooManyComputedProperties {
+            limit: MAX_COMPUTED_PROPERTIES,
+        })
+    );
+}
+
+#[test]
+fn date_ranges_use_their_end_day_and_deadline_tz_mode_for_formulas() {
+    let aoe_due = CardPropertyDefinition {
+        deadline_tz_mode: DeadlineTzMode::Aoe,
+        ..property("due", "Due", PropertyType::Date)
+    };
+    let local_due = property("plain", "Plain", PropertyType::Date);
+    let board = Board::new(vec![
+        aoe_due,
+        local_due,
+        formula("late", "Late", "isOverdue(prop(\"Due\"))"),
+        formula("until", "Until", "daysUntil(prop(\"Due\"))"),
+        formula("plainLate", "PlainLate", "isOverdue(prop(\"Plain\"))"),
+        formula("plainUntil", "PlainUntil", "daysUntil(prop(\"Plain\"))"),
+    ])
+    // NOW is 2026-03-05 12:00 UTC: the range 2026-03-01..2026-03-10 is still ahead.
+    .card(
+        "open",
+        "",
+        json!({
+            "due": {"from": "2026-03-01", "to": "2026-03-10"},
+            "plain": {"from": "2026-03-01", "to": "2026-03-10"},
+        }),
+    )
+    // 2026-03-04 AoE ended at 2026-03-05 11:59:59 UTC (just before NOW).
+    .card(
+        "ended",
+        "",
+        json!({"due": {"from": "2026-03-01", "to": "2026-03-04"}}),
+    );
+    assert_eq!(board.value("open", "late"), FormulaValue::Bool(false));
+    assert_eq!(board.value("open", "until"), FormulaValue::Number(6.0));
+    assert_eq!(board.value("open", "plainLate"), FormulaValue::Bool(false));
+    assert_eq!(board.value("open", "plainUntil"), FormulaValue::Number(5.0));
+    assert_eq!(board.value("ended", "late"), FormulaValue::Bool(true));
+}
+
+#[test]
+fn a_patch_does_not_rewrite_formulas_newly_added_or_edited_in_the_same_patch() {
+    let mut board = Container {
+        card_properties: vec![
+            property("a", "A", PropertyType::Number),
+            formula("existing", "Existing", "prop(\"A\") + 1"),
+            formula("edited", "Edited", "prop(\"A\") + 2"),
+        ],
+        ..Container::default()
+    };
+    ContainerPatch {
+        updated_card_properties: vec![
+            property("a", "B", PropertyType::Number),
+            property("new_a", "A", PropertyType::Number),
+            formula("added", "Added", "prop(\"A\") + prop(\"B\")"),
+            formula("edited", "Edited", "prop(\"A\") * 10"),
+        ],
+        ..ContainerPatch::default()
+    }
+    .apply(&mut board);
+    let formula_of = |id: &str| {
+        board
+            .card_properties
+            .iter()
+            .find(|definition| definition.id == id)
+            .and_then(|definition| definition.formula.as_deref())
+    };
+    assert_eq!(formula_of("existing"), Some("prop(\"B\") + 1"));
+    assert_eq!(formula_of("added"), Some("prop(\"A\") + prop(\"B\")"));
+    assert_eq!(formula_of("edited"), Some("prop(\"A\") * 10"));
 }
 
 #[test]

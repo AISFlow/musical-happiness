@@ -33,12 +33,7 @@ impl App {
             .store()
             .board_computed_source(board_id, user_id)
             .await?;
-        source
-            .evaluate(Clock {
-                now: now_millis(),
-                zone: &zone,
-            })
-            .map_err(AppError::internal)
+        evaluate_source(source, zone).await
     }
 
     /// The formulas and rollups of `cards`, the cards of `board` (templates aside) read
@@ -71,12 +66,7 @@ impl App {
             cards,
             logged: self.store().board_logged_time(&board.id, user_id).await?,
         };
-        source
-            .evaluate(Clock {
-                now: now_millis(),
-                zone: &zone,
-            })
-            .map_err(AppError::internal)
+        evaluate_source(source, zone).await
     }
 
     /// What `request`'s formula would come to on the board `board_id`, read as
@@ -96,12 +86,30 @@ impl App {
     ) -> Result<FormulaPreview, AppError> {
         let zone = zone_of(&self.user_time_zone(user_id, device).await?);
         let source = self.store().board_preview_source(board_id, user_id).await?;
-        Ok(source.preview(
-            request,
-            Clock {
-                now: now_millis(),
-                zone: &zone,
-            },
-        ))
+        let request = request.clone();
+        let now = now_millis();
+        tokio::task::spawn_blocking(move || source.preview(&request, Clock { now, zone: &zone }))
+            .await
+            .map_err(AppError::internal)
     }
+}
+
+/// Runs board-wide formula and rollup evaluation on a blocking thread so CPU-bound
+/// evaluation on large boards does not starve Tokio async worker threads.
+async fn evaluate_source(
+    source: BoardSource,
+    zone: jiff::tz::TimeZone,
+) -> Result<BoardComputed, AppError> {
+    if !source
+        .definitions
+        .iter()
+        .any(|definition| definition.property_type.is_computed())
+    {
+        return Ok(BoardComputed::default());
+    }
+    let now = now_millis();
+    tokio::task::spawn_blocking(move || source.evaluate(Clock { now, zone: &zone }))
+        .await
+        .map_err(AppError::internal)?
+        .map_err(AppError::internal)
 }

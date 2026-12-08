@@ -6,20 +6,17 @@
 //! and diary entries (`BlockType::Entry`) are never queried by any function in this
 //! module.
 
-use fvoci_model::scheduling::deadline::card_deadline_mode;
 use fvoci_model::{
-    BlockFields, BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole,
-    due_date_property_of, extract_card_due_first_date, is_id,
+    BlockType, ContainerKind, ContainerVisibility, OrgKind, Recurrence, WorkspaceRole, is_id,
 };
 use subtle::ConstantTimeEq as _;
 
 mod rows;
 
-use rows::{exam_from_row, meeting_from_row, review_from_row};
+use rows::{card_from_row, exam_from_row, meeting_from_row, review_from_row};
 
 use crate::Store;
-use crate::card_numbers;
-use crate::containers::{card_properties_from_json, inherited_members_source};
+use crate::containers::inherited_members_source;
 use crate::db::{Id, Param, Scope, Sql, SqlFragment, Time};
 use crate::error::StoreError;
 
@@ -85,6 +82,8 @@ pub struct CalendarFeedCard {
     pub due_date: String,
     /// Exact due timestamp in milliseconds, if the due property stores a timestamp.
     pub due_at_millis: Option<i64>,
+    /// Exact end timestamp in milliseconds for a timed span (`{"from": start, "to": end}`).
+    pub due_end_millis: Option<i64>,
     /// The first `YYYY-MM-DD` date of a due range of dates, whose last is `due_date`;
     /// `None` for a card due on one date or at a time.
     pub due_first_date: Option<String>,
@@ -430,33 +429,9 @@ async fn query_cards(
     let rows = scope.fetch_all(sql).await?;
     let mut cards = Vec::with_capacity(rows.len());
     for row in &rows {
-        let fields = row.json_map(3, "fields")?;
-        if fields.says_template() {
-            continue;
+        if let Some(card) = card_from_row(row)? {
+            cards.push(card);
         }
-        let card_properties = card_properties_from_json(row.json(9, "card_properties")?)?;
-        let named_due = row.opt_text(10)?;
-        let due_first_date = fields.card_values().and_then(|values| {
-            let due = due_date_property_of(&card_properties, named_due.as_deref());
-            extract_card_due_first_date(values, due)
-        });
-        cards.push(CalendarFeedCard {
-            card_id: row.id(0)?,
-            card_number: card_numbers::number_from_row(row, 1)?,
-            title: row.text(2)?,
-            board_id: row.id(4)?,
-            board_title: row.text(5)?,
-            due_date: row.text(6)?,
-            due_at_millis: row.opt_time(7)?,
-            due_first_date,
-            recurrence: Recurrence::of_fields(&fields),
-            deadline_tz_mode: card_deadline_mode(
-                fields.card_values(),
-                &card_properties,
-                named_due.as_deref(),
-            ),
-            updated_at: row.time(8)?,
-        });
     }
     Ok(cards)
 }

@@ -3,7 +3,7 @@
 //! by nobody; a slot is booked once (409 `slot_taken` for the other), and an address
 //! given a new token, or a body too big, is refused as the routes of a form refuse it.
 
-use fvoci_model::{Card, Container};
+use fvoci_model::{Card, Container, IssuedCalendarFeed};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -239,4 +239,128 @@ async fn a_guest_of_the_workspace_hosts_no_page() {
             .ok_json();
     assert_eq!(mine.len(), 1, "the host reads their own page");
     f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn booked_slot_appears_in_host_ics_calendar_at_slot_start_to_slot_end() {
+    let f = fixture().await;
+    let anonymous = f.ts.anonymous();
+    let public: Value = anonymous.get(&f.address()).await.ok_json();
+    let start = public["slots"][1]["start"].as_i64().expect("start");
+    let end = public["slots"][1]["end"].as_i64().expect("end");
+    anonymous
+        .post(
+            &format!("{}/slots", f.address()),
+            &claim("ada", &json!(start)),
+        )
+        .await
+        .check_ok();
+    let issued: IssuedCalendarFeed =
+        f.ts.client
+            .post("/users/me/calendar-feed", &json!({}))
+            .await
+            .created_json();
+    let feed_path = issued
+        .https_url
+        .split_once("/api/v1")
+        .map(|(_, rest)| rest.to_owned())
+        .expect("feed path");
+    let ics = anonymous.get(&feed_path).await;
+    ics.check_ok();
+    let body = ics.text();
+    let fmt_ics = |millis: i64| {
+        jiff::Timestamp::from_millisecond(millis)
+            .expect("ts")
+            .strftime("%Y%m%dT%H%M%SZ")
+            .to_string()
+    };
+    assert!(
+        body.contains(&format!("DTSTART:{}", fmt_ics(start))),
+        "DTSTART must equal slot.start: {body}"
+    );
+    assert!(
+        body.contains(&format!("DTEND:{}", fmt_ics(end))),
+        "DTEND must equal slot.end: {body}"
+    );
+    f.ts.teardown().await;
+}
+
+#[tokio::test]
+async fn downgraded_or_removed_host_cannot_patch_or_rotate_booking_page() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let host_id = ts.client2.me().await.id;
+    let board: Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "private",
+                "title": "Private office hours",
+                "cardProperties": [
+                    {"id": "due", "name": "Due", "type": "date", "options": []},
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    ts.client
+        .post(
+            &format!("{TEST_WS}/containers/{}/members", board.id),
+            &json!({"userId": host_id, "role": "editor"}),
+        )
+        .await
+        .check_ok();
+    let page: Value = ts
+        .client2
+        .post(
+            &format!("{TEST_WS}/boards/{}/booking-pages", board.id),
+            &every_day(),
+        )
+        .await
+        .created_json();
+    let page_id = page["id"].as_str().expect("page id");
+    let page_path = format!("{TEST_WS}/booking-pages/{page_id}");
+    let public_path = format!("/book/{}", page["token"].as_str().expect("token"));
+
+    // Downgrade host to viewer: PATCH and rotate-token return 403, public page returns 404.
+    ts.client
+        .put(
+            &format!("{TEST_WS}/containers/{}/members/{host_id}", board.id),
+            &json!({"role": "viewer"}),
+        )
+        .await
+        .check_ok();
+    let patch_res = ts
+        .client2
+        .patch(
+            &page_path,
+            &json!({"title": "Still editing", "enabled": true}),
+        )
+        .await;
+    assert_eq!(patch_res.status, StatusCode::FORBIDDEN);
+    let rotate_res = ts
+        .client2
+        .post_empty(&format!("{page_path}/rotate-token"))
+        .await;
+    assert_eq!(rotate_res.status, StatusCode::FORBIDDEN);
+    ts.anonymous().get(&public_path).await.check_not_found();
+
+    // Remove host from private board: PATCH and rotate-token return 404.
+    ts.client
+        .delete(&format!(
+            "{TEST_WS}/containers/{}/members/{host_id}",
+            board.id
+        ))
+        .await
+        .check_no_content();
+    ts.client2
+        .patch(&page_path, &json!({"title": "Gone"}))
+        .await
+        .check_not_found();
+    ts.client2
+        .post_empty(&format!("{page_path}/rotate-token"))
+        .await
+        .check_not_found();
+    ts.teardown().await;
 }

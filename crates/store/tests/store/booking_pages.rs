@@ -4,13 +4,17 @@
 //! page given a new token takes nothing under the old one.
 
 use fvoci_model::scheduling::booking::{
-    BookingClaim, BookingPage, BookingPageSettings, BookingWindow,
+    BOOKING_PAGES_PER_HOST_MAX, BookingClaim, BookingPage, BookingPagePatch, BookingPageSettings,
+    BookingWindow,
 };
 use fvoci_model::{
-    CardPropertyDefinition, Container, ContainerKind, ContainerVisibility, DiaryMaking,
-    PropertyType, new_id,
+    CardPropertyDefinition, Container, ContainerKind, ContainerMember, ContainerRole,
+    ContainerVisibility, DiaryMaking, PropertyType, WorkspaceRole, new_id,
 };
-use fvoci_store::{HostPage, OpenBooking, SlotClaim, Store, StoreError, Taken};
+use fvoci_store::{
+    Departure, Erasing, ErasureEnd, ErasureStart, HostPage, MembershipChange, OpenBooking,
+    SlotClaim, Store, StoreError, Taken,
+};
 
 use crate::common::{self, TestStore};
 
@@ -39,7 +43,7 @@ pub(crate) async fn board(store: &Store, workspace_id: &str, user_id: &str) -> S
     };
     common::works_in(store, workspace_id, user_id).await;
     store
-        .insert_container(&mut board, user_id)
+        .insert_container_with_admin(&mut board, user_id)
         .await
         .expect("the board is stored");
     board.id
@@ -120,6 +124,15 @@ async fn book(
 /// A page of the board and a slot booked through it: what every table of an
 /// organization holds in `tenancy_tables`.
 pub(crate) async fn a_booking_of(store: &Store, board_id: &str, user_id: &str) {
+    let prior = store.get_member_for_container(board_id, user_id).await.ok();
+    store
+        .save_member(&ContainerMember::new(
+            board_id,
+            user_id,
+            ContainerRole::Editor,
+        ))
+        .await
+        .expect("host edits board");
     let made = store
         .create_booking_page(&page(board_id, user_id, &new_id().repeat(2)))
         .await
@@ -133,6 +146,9 @@ pub(crate) async fn a_booking_of(store: &Store, board_id: &str, user_id: &str) {
     )
     .await
     .expect("a slot is booked");
+    if let Some(previous) = prior {
+        store.save_member(&previous).await.expect("restore member");
+    }
 }
 
 /// The count `query`, a `SELECT count(*)`, comes to, read as the system.
@@ -190,12 +206,16 @@ async fn of_two_claims_of_one_slot_at_once_exactly_one_is_booked() {
     let due = test
         .system()
         .texts_unchecked(&format!(
-            "SELECT CAST(due_at AS TEXT) FROM blocks WHERE container_id = '{board_id}' \
-             AND type = 'card' AND due_at IS NOT NULL"
+            "SELECT CAST(CAST(extract(epoch FROM due_at) * 1000 AS BIGINT) AS TEXT) \
+             FROM blocks WHERE container_id = '{board_id}' AND type = 'card' AND due_at IS NOT NULL"
         ))
         .await
         .expect("read");
-    assert_eq!(due.len(), 1, "the card is due at the slot");
+    assert_eq!(
+        due,
+        vec![TWO_PM.to_string()],
+        "the card is due at slot.start, not slot.end"
+    );
     test.teardown().await;
 }
 
@@ -433,5 +453,236 @@ async fn a_page_is_its_hosts_alone_and_of_a_board_of_people_sharing() {
         .expect_err("a board of an own space has no pages");
     let pages = count(&test, "SELECT count(*) FROM booking_pages").await;
     assert_eq!(pages, 1, "the one page of the shared board");
+    test.teardown().await;
+}
+
+async fn host_counts(test: &TestStore, host: &str) -> (i64, i64) {
+    let pages = count(
+        test,
+        &format!("SELECT count(*) FROM booking_pages WHERE host_id = '{host}'"),
+    )
+    .await;
+    let slots = count(
+        test,
+        &format!("SELECT count(*) FROM booking_slots WHERE host_id = '{host}'"),
+    )
+    .await;
+    (pages, slots)
+}
+
+async fn setup_booked_host(
+    test: &TestStore,
+    admin: &str,
+    name: &str,
+    seed: char,
+) -> (String, BookingPage) {
+    let host = common::user(test, name).await;
+    let board_id = board(test, &test.workspace_id, &host).await;
+    test.save_member(&ContainerMember::new(
+        &board_id,
+        admin,
+        ContainerRole::Admin,
+    ))
+    .await
+    .expect("admin on board");
+    let made = test
+        .create_booking_page(&page(&board_id, &host, &token(seed)))
+        .await
+        .expect("page");
+    book(
+        test,
+        &opened(&test.org_id, &made),
+        &made.token,
+        &claim(name, TWO_PM),
+    )
+    .await
+    .expect("booked");
+    (host, made)
+}
+
+#[tokio::test]
+async fn workspace_removal_wipes_booking_pages_and_does_not_revive_on_rejoin() {
+    let test = common::setup().await;
+    // First user in a fresh TestStore is already the organization and workspace admin.
+    let admin = common::user(&test, "admin").await;
+    let (host, made) = setup_booked_host(&test, &admin, "host", 'w').await;
+    let removed = test
+        .remove_workspace_member(&test.workspace_id, &host, &admin)
+        .await
+        .expect("removed");
+    assert!(matches!(removed, MembershipChange::Done { .. }));
+    assert_eq!(host_counts(&test, &host).await, (0, 0));
+    test.add_workspace_member(&test.workspace_id, &host, WorkspaceRole::Member)
+        .await
+        .expect("re-added");
+    assert!(
+        test.open_booking_page(&made.token)
+            .await
+            .expect("lookup")
+            .is_none(),
+        "re-adding the user must not revive the deleted booking link"
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn leaving_organization_and_account_erasure_wipe_booking_pages_and_slots() {
+    let test = common::setup().await;
+    // First user in a fresh TestStore is already the organization and workspace admin.
+    let admin = common::user(&test, "admin").await;
+
+    let (leaver, _) = setup_booked_host(&test, &admin, "leaver", 'l').await;
+    test.execute_unchecked(&format!(
+        "UPDATE users SET password_hash = '$argon2id$stub' WHERE id = '{leaver}'"
+    ))
+    .await
+    .expect("password");
+    let left = test.leave_organization(&leaver).await.expect("left");
+    assert!(matches!(left, Departure::Left(_)), "{left:?}");
+    assert_eq!(host_counts(&test, &leaver).await, (0, 0));
+
+    let (erased, _) = setup_booked_host(&test, &admin, "erased", 'e').await;
+    let begun = test
+        .begin_account_erasure(&erased, MONDAY_SEOUL, Erasing::AtOnce)
+        .await
+        .expect("begun");
+    assert!(matches!(begun, ErasureStart::Begun(_)));
+    for org_id in test.organizations_of_account(&erased).await.expect("orgs") {
+        test.for_org(&org_id)
+            .expect("org")
+            .erase_account_from_organization(&erased, Erasing::AtOnce)
+            .await
+            .expect("erased from org");
+    }
+    assert_eq!(
+        test.finish_account_erasure(&erased, MONDAY_SEOUL + 1)
+            .await
+            .expect("finished"),
+        ErasureEnd::Erased
+    );
+    assert_eq!(host_counts(&test, &erased).await, (0, 0));
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn board_permission_loss_blocks_claims_updates_and_rotations_in_store() {
+    let test = common::setup().await;
+    let admin = common::user(&test, "admin").await;
+    let host = common::user(&test, "host").await;
+    common::works_in(&test, &test.workspace_id, &admin).await;
+    let board_id = board(&test, &test.workspace_id, &host).await;
+    test.save_member(&ContainerMember::new(
+        &board_id,
+        &admin,
+        ContainerRole::Admin,
+    ))
+    .await
+    .expect("admin on board");
+    let made = test
+        .create_booking_page(&page(&board_id, &host, &token('p')))
+        .await
+        .expect("page");
+    let of = HostPage {
+        workspace_id: &test.workspace_id,
+        host_id: &host,
+        page_id: &made.id,
+    };
+    // Downgrade host to viewer on the board: store-level claim, update, and rotate all fail.
+    test.save_member(&ContainerMember::new(
+        &board_id,
+        &host,
+        ContainerRole::Viewer,
+    ))
+    .await
+    .expect("viewer");
+    let err = book(
+        &test,
+        &opened(&test.org_id, &made),
+        &made.token,
+        &claim("ada", TWO_PM),
+    )
+    .await
+    .expect_err("viewer host cannot take claims");
+    assert!(err.is_not_found(), "{err:?}");
+    assert!(
+        test.update_booking_page(
+            of,
+            BookingPagePatch {
+                title: Some("Nope".to_owned()),
+                ..BookingPagePatch::default()
+            },
+            MONDAY_SEOUL + 1,
+        )
+        .await
+        .expect("update")
+        .is_none()
+    );
+    assert!(
+        test.set_booking_page_token(of, &token('q'), MONDAY_SEOUL + 1)
+            .await
+            .expect("rotate")
+            .is_none()
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn purging_a_card_clears_booking_slot_card_id_and_cross_board_create_enforces_ten_page_cap() {
+    let test = common::setup().await;
+    let host = common::user(&test, "host").await;
+    let left = board(&test, &test.workspace_id, &host).await;
+    let right = board(&test, &test.workspace_id, &host).await;
+    let first = test
+        .create_booking_page(&page(&left, &host, &token('0')))
+        .await
+        .expect("page 1");
+    let card_id = book(
+        &test,
+        &opened(&test.org_id, &first),
+        &first.token,
+        &claim("ada", TWO_PM),
+    )
+    .await
+    .expect("booked");
+    test.delete_block(&card_id, &host).await.expect("trashed");
+    test.purge_trash(i64::MAX).await.expect("purged");
+    let of = HostPage {
+        workspace_id: &test.workspace_id,
+        host_id: &host,
+        page_id: &first.id,
+    };
+    let slots = test
+        .booked_slots(of)
+        .await
+        .expect("read")
+        .expect("host page");
+    assert_eq!(slots[0].card_id, "", "purged card_id is cleared to NULL");
+
+    // Fill up to 9 pages total, then race two creates on different boards.
+    for idx in 1..(BOOKING_PAGES_PER_HOST_MAX - 1) {
+        let seed = char::from(b'1' + u8::try_from(idx).expect("small"));
+        test.create_booking_page(&page(&left, &host, &token(seed)))
+            .await
+            .expect("page within cap");
+    }
+    let p_a = page(&left, &host, &token('x'));
+    let p_b = page(&right, &host, &token('y'));
+    let (res_a, res_b) = tokio::join!(
+        test.create_booking_page(&p_a),
+        test.create_booking_page(&p_b),
+    );
+    let created = [res_a.is_ok(), res_b.is_ok()]
+        .into_iter()
+        .filter(|ok| *ok)
+        .count();
+    assert_eq!(created, 1, "at most one cross-board create fits at 9/10");
+    assert_eq!(
+        count(
+            &test,
+            &format!("SELECT count(*) FROM booking_pages WHERE host_id = '{host}'")
+        )
+        .await,
+        i64::from(BOOKING_PAGES_PER_HOST_MAX)
+    );
     test.teardown().await;
 }

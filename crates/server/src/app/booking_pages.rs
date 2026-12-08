@@ -95,16 +95,27 @@ impl App {
         Ok(self.store().create_booking_page(&page).await?)
     }
 
-    /// Changes the page `of` names as `patch` says.
+    /// Changes the page `of` names as `patch` says, verifying that the host may still
+    /// manage cards on the page's board.
     ///
     /// # Errors
     ///
-    /// As [`App::create_booking_page`], and not found for a page that is not theirs.
+    /// As [`App::create_booking_page`], 403/404 if the host lost `ManageCards` on the
+    /// board, and not found for a page that is not theirs.
     pub async fn update_booking_page(
         &self,
         of: PageOfHost<'_>,
         patch: BookingPagePatch,
     ) -> Result<BookingPage, AppError> {
+        let page = self
+            .store()
+            .booking_page_of(of.stored())
+            .await?
+            .ok_or_else(|| AppError::not_found(PAGE))?;
+        self.reach(of.host_id, &page.board_id).await?.require(
+            ContainerPermission::ManageCards,
+            "access denied to make cards on the board",
+        )?;
         if patch.enabled == Some(true) {
             self.require_public_links_for_pages().await?;
         }
@@ -115,15 +126,26 @@ impl App {
     }
 
     /// Gives the page `of` names a new token: its address before opens
-    /// nothing from then on.
+    /// nothing from then on. Requires that the host may still manage cards on the page's
+    /// board.
     ///
     /// # Errors
     ///
-    /// Returns not found for a page that is not theirs.
+    /// Returns 403/404 if the host lost `ManageCards` on the board, and not found for a
+    /// page that is not theirs.
     pub async fn rotate_booking_page_token(
         &self,
         of: PageOfHost<'_>,
     ) -> Result<BookingPage, AppError> {
+        let page = self
+            .store()
+            .booking_page_of(of.stored())
+            .await?
+            .ok_or_else(|| AppError::not_found(PAGE))?;
+        self.reach(of.host_id, &page.board_id).await?.require(
+            ContainerPermission::ManageCards,
+            "access denied to make cards on the board",
+        )?;
         self.store()
             .set_booking_page_token(of.stored(), &new_secret(), now_millis())
             .await?

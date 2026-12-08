@@ -1,10 +1,40 @@
 //! The items of a calendar feed as their rows hold them.
 
-use fvoci_model::scheduling::deadline::DeadlineTzMode;
+use fvoci_model::scheduling::deadline::{DeadlineTzMode, card_deadline_mode, card_due_end_millis};
+use fvoci_model::{BlockFields, Recurrence, due_date_property_of, extract_card_due_first_date};
 
-use super::{CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview};
+use super::{CalendarFeedCard, CalendarFeedExam, CalendarFeedMeeting, CalendarFeedReview};
+use crate::card_numbers;
+use crate::containers::card_properties_from_json;
 use crate::db::Row;
 use crate::error::StoreError;
+
+pub(super) fn card_from_row(row: &Row) -> Result<Option<CalendarFeedCard>, StoreError> {
+    let fields = row.json_map(3, "fields")?;
+    if fields.says_template() {
+        return Ok(None);
+    }
+    let card_properties = card_properties_from_json(row.json(9, "card_properties")?)?;
+    let named_due = row.opt_text(10)?;
+    let due_prop = due_date_property_of(&card_properties, named_due.as_deref());
+    let values = fields.card_values();
+    let due_first_date = values.and_then(|v| extract_card_due_first_date(v, due_prop));
+    let due_end_millis = values.and_then(|v| card_due_end_millis(v, due_prop));
+    Ok(Some(CalendarFeedCard {
+        card_id: row.id(0)?,
+        card_number: card_numbers::number_from_row(row, 1)?,
+        title: row.text(2)?,
+        board_id: row.id(4)?,
+        board_title: row.text(5)?,
+        due_date: row.text(6)?,
+        due_at_millis: row.opt_time(7)?,
+        due_end_millis,
+        due_first_date,
+        recurrence: Recurrence::of_fields(&fields),
+        deadline_tz_mode: card_deadline_mode(values, &card_properties, named_due.as_deref()),
+        updated_at: row.time(8)?,
+    }))
+}
 
 pub(super) fn meeting_from_row(row: &Row) -> Result<CalendarFeedMeeting, StoreError> {
     Ok(CalendarFeedMeeting {

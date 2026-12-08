@@ -199,10 +199,17 @@ pub(crate) async fn forget_block(
     }
     let mut events = scope.sql("DELETE FROM card_events WHERE card_id = ");
     events.changing_no_access().bind(Id(block_id));
-    if let Some(org) = org {
+    if let Some(org) = org.clone() {
         events.push_bind(" AND org_id = ", org);
     }
     scope.execute(events).await?;
+
+    let mut slots = scope.sql("UPDATE booking_slots SET card_id = NULL WHERE card_id = ");
+    slots.changing_no_access().bind(Id(block_id));
+    if let Some(org) = org {
+        slots.push_bind(" AND org_id = ", org);
+    }
+    scope.execute(slots).await?;
 
     let mut refs = scope.sql("DELETE FROM file_refs WHERE block_id = ");
     refs.bind(Id(block_id)).push(" RETURNING name");
@@ -230,6 +237,7 @@ pub(crate) async fn forget_gone_blocks(scope: &mut Scope<'_>) -> Result<(), Stor
     crate::favorites::forget_gone_targets(scope).await?;
     crate::card_events::forget_gone_cards(scope).await?;
     crate::board_forms::forget_consents_of_gone_cards(scope).await?;
+    crate::board_forms::forget_booking_cards(scope).await?;
     file_refs::forget_gone_blocks(scope).await?;
     file_refs::mark(scope, None).await
 }
