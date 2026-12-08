@@ -217,10 +217,11 @@ pub(crate) async fn attach_cover_in_tx(
     set_cover(scope, &target.entry_id, Some((blob, target.content_type))).await?;
     if let Some((old_id, old_bytes)) = held.old {
         // The rows are held already: read as they are after the photo's own count.
-        let mut sql = scope.sql("SELECT blob_id, org_id, ref_count FROM blobs WHERE blob_id = ");
+        let mut sql =
+            scope.sql("SELECT blob_id, org_id, ref_count, size FROM blobs WHERE blob_id = ");
         sql.bind(Id(&old_id));
         let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
-        let locked = [(row.id(0)?, row.id(1)?, row.int(2)?)];
+        let locked = [(row.id(0)?, row.id(1)?, row.int(2)?, row.int(3)?)];
         blobs::apply_locked_deltas_in_tx(scope, &locked, &[(old_id, None, -1)]).await?;
         return Ok(old_bytes);
     }

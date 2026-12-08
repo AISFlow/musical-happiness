@@ -32,6 +32,18 @@ impl App {
         }
     }
 
+    /// Best-effort recording of one successful shared-organization WebDAV request for the
+    /// handle's organization on the current UTC day. Never records personal spaces.
+    pub(crate) async fn record_webdav_daily_activity(&self) {
+        if let Err(error) = self
+            .store()
+            .record_org_daily_activity(OrgActivitySurface::Webdav, now_millis())
+            .await
+        {
+            tracing::warn!(%error, "unable to record WebDAV daily organization activity");
+        }
+    }
+
     /// Computes and upserts every closed-set `product_daily_stats` row for UTC `day`.
     /// Idempotent per day (`ON CONFLICT ... DO UPDATE`).
     ///

@@ -28,7 +28,7 @@ pub enum BlobAttach<'a> {
 }
 
 /// What the commit holds before it takes the blob, in the order of the lock ranks.
-pub(super) enum Held<'a> {
+pub(crate) enum Held<'a> {
     /// Nothing is recorded with the blob.
     Nothing,
     /// A `files` row, its upload's lease checked.
@@ -38,7 +38,7 @@ pub(super) enum Held<'a> {
 }
 
 /// Whether [`hold`] already locked the `blobs` rows for the upload's digest.
-pub(super) enum PrelockedBlob<'a> {
+pub(crate) enum PrelockedBlob<'a> {
     /// `blobs` has not been locked yet; look up by digest normally.
     NotLocked,
     /// `blobs` was locked in canonical `blob_id` order and no row matched the digest.
@@ -49,7 +49,7 @@ pub(super) enum PrelockedBlob<'a> {
 
 impl Held<'_> {
     /// Reports whether [`hold`] already locked the blob table for the target digest.
-    pub(super) fn prelocked_blob(&self) -> PrelockedBlob<'_> {
+    pub(crate) fn prelocked_blob(&self) -> PrelockedBlob<'_> {
         match self {
             Self::Cover(_, held) => match held.matched() {
                 Some(blob) => PrelockedBlob::Hit(blob),
@@ -62,7 +62,7 @@ impl Held<'_> {
 
 /// Holds what `attach` records the blob of `sha256` as, before the blob is taken: the
 /// lease of a completed upload, or the writer, catalog, entry and blobs of a cover.
-pub(super) async fn hold<'a>(
+pub(crate) async fn hold<'a>(
     scope: &mut Scope<'_>,
     attach: Option<BlobAttach<'a>>,
     sha256: Sha256Digest,
@@ -87,7 +87,7 @@ pub(super) async fn hold<'a>(
 
 /// Records the committed `blob` as [`hold`] held it, returning any logical bytes freed
 /// by replacing an existing attachment (such as a catalog cover).
-pub(super) async fn attach_in_tx(
+pub(crate) async fn attach_in_tx(
     scope: &mut Scope<'_>,
     blob: &BlobRef,
     held: Held<'_>,

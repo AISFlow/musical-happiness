@@ -34,6 +34,8 @@ pub mod contract;
 mod course_events;
 mod course_schedules;
 mod courses;
+pub(crate) mod dav;
+mod dav_tokens;
 pub(crate) mod delegated;
 mod diaries;
 mod diary_versions;
@@ -176,6 +178,7 @@ fn routes() -> Routes {
         .merge(operator_mail::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
+        .merge(dav_tokens::routes())
         .merge(calendar_feed::routes())
         .merge(archive::routes())
         .merge(auth::routes())

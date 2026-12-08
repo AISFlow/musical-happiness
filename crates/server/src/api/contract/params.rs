@@ -126,6 +126,7 @@ parameter!(CategoryId: Path "categoryId", String, True, "The identifier of the c
 parameter!(TeamId: Path "teamId", String, True, "The identifier of a team within this workspace.");
 parameter!(UserId: Path "userId", String, True, "The identifier of the user.");
 parameter!(ApiTokenId: Path "tokenId", String, True, "The identifier of the personal API token.");
+parameter!(DavTokenId: Path "tokenId", String, True, "The identifier of the WebDAV device token.");
 parameter!(CalendarFeedToken: Path "token", String, True, "The secret subscription token issued by `createCalendarFeed`.");
 parameter!(InvitationId: Path "invitationId", String, True, "The identifier of the invitation, as making it and the list answer it. It is not the link's token.");
 parameter!(FileId: Path "fileId", String, True, "The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension.");
