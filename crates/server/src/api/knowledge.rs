@@ -299,11 +299,12 @@ async fn handle_export_canvas(
 /// The name a canvas view is saved as: its title with `.canvas`, the title cut where the
 /// two are too long for a name, or `canvas.canvas` where the title leaves no name.
 fn canvas_file_name(title: &str) -> Result<CleanFilename, AppError> {
-    let stem = if CleanFilename::from_title(title).is_some() {
-        title
-    } else {
-        "canvas"
-    };
+    let title = title.trim();
+    let named = title
+        .chars()
+        .any(|character| character != '.' && !character.is_whitespace())
+        && CleanFilename::from_title(title).is_some();
+    let stem = if named { title } else { "canvas" };
     CleanFilename::from_title(&format!("{stem}.canvas"))
         .ok_or_else(|| AppError::internal(format_args!("no name for the canvas {stem:?}")))
 }

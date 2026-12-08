@@ -9,7 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use fvoci_model::knowledge::{PageProperty, PropertyKind, PropertyScalar, frontmatter_of};
+use fvoci_model::knowledge::{
+    PageProperty, PropertyKind, PropertyScalar, frontmatter_of, is_address,
+};
 use fvoci_model::{Block, Container, ContainerKind, PAGE_ICON_FIELD};
 
 use super::layout::{Placed, layout};
@@ -153,13 +155,19 @@ fn yaml_key(key: &str) -> String {
     }
 }
 
-/// A property's value as front matter writes it: a number, `true` or `false` and a day
-/// as they are, which a vault reads as such; any text quoted.
+/// A property's value as front matter writes it: a number, `true` or `false`, a day and
+/// an address as they are, which a vault reads as such (an address without spaces, that
+/// ends in no `:`, YAML reads plain as it was); any other text quoted.
 fn yaml_value(property: &PageProperty) -> String {
     match (&property.value, property.kind) {
         (PropertyScalar::Bool(value), _) => value.to_string(),
         (PropertyScalar::Number(value), _) => value.to_string(),
         (PropertyScalar::Text(day), PropertyKind::Date) => day.clone(),
+        (PropertyScalar::Text(address), PropertyKind::Url)
+            if is_address(address) && !address.ends_with(':') =>
+        {
+            address.clone()
+        }
         (PropertyScalar::Text(text), _) => yaml_text(text),
     }
 }
@@ -320,6 +328,8 @@ mod tests {
                     {"key": "done", "type": "checkbox", "value": false},
                     {"key": "score", "type": "number", "value": 2.5},
                     {"key": "my key!", "type": "text", "value": "a \"b\""},
+                    {"key": "site", "type": "url", "value": "https://example.test/a"},
+                    {"key": "end", "type": "url", "value": "https://example.test/a:"},
                 ],
             }),
         );
@@ -334,6 +344,11 @@ mod tests {
         );
         assert!(
             written.contains("\"my key!\": \"a \\\"b\\\"\"\n"),
+            "{written}"
+        );
+        // An address plain, which a vault reads back as one; one that ends in `:` quoted.
+        assert!(
+            written.contains("site: https://example.test/a\nend: \"https://example.test/a:\"\n"),
             "{written}"
         );
         assert!(written.starts_with("---\ntitle: \"Plan\"\n") && written.ends_with("---\n"));

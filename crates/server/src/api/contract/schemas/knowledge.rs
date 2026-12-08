@@ -1,6 +1,6 @@
 //! The schemas of references and of what a wiki knows of its notes: front matter, a
 //! declarative question of the notes, a page made for a link by title, and a mention of
-//! a note that no link names.
+//! a note that no link names, and a vault of notes to import.
 
 use super::Members;
 
@@ -32,4 +32,5 @@ pub(in crate::api::contract) const KNOWLEDGE: &[(&str, Members)] = &[
     ),
     ("CanvasEdge", Members::Only(&["id", "fromNode", "toNode"])),
     ("CanvasImported", Members::All),
+    ("VaultImport", Members::Only(&["uploadId"])),
 ];

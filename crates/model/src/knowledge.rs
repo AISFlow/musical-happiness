@@ -18,7 +18,7 @@ pub use canvas::{
 pub use frontmatter::{
     ALIAS_MAX_CHARS, ALIASES_MAX, PAGE_FRONTMATTER_FIELD, PROPERTIES_MAX, PROPERTY_KEY_MAX_CHARS,
     PROPERTY_TEXT_MAX_CHARS, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar,
-    TAG_MAX_CHARS, TAGS_MAX, frontmatter_of, is_frontmatter_value, name_key, tag_key,
+    TAG_MAX_CHARS, TAGS_MAX, frontmatter_of, is_address, is_frontmatter_value, name_key, tag_key,
 };
 pub use linking::{
     WIKI_LINK_TITLE_MAX_CHARS, WIKI_LINKS_MAX, find_mention, link_mention, link_titled,

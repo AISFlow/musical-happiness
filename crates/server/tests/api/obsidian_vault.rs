@@ -109,6 +109,32 @@ async fn pages_by_title(client: &Client, wiki: &str) -> BTreeMap<String, String>
         .collect()
 }
 
+/// The notes of the vault the test writes: the ledger's front matter, a text quoted,
+/// which YAML reads back as it was (`open: yes` no mapping, nor a `yes` a boolean), a
+/// number, a truth, a day and an address as they are; the plan's links by title.
+fn assert_the_vault_written(zip: &[u8]) {
+    let read = entries(zip);
+    let ledger_md = entry(&read, "Ledger.md");
+    assert!(
+        ledger_md.starts_with("---\ntitle: \"Ledger\"\n"),
+        "{ledger_md}"
+    );
+    for line in [
+        "aliases:\n  - \"Books\"",
+        "  - \"work/q3\"",
+        "score: 3",
+        "due: 2026-01-02",
+        "done: true",
+        "status: \"open: yes\"",
+        "site: https://example.test/a\n",
+    ] {
+        assert!(ledger_md.contains(line), "{line:?} in {ledger_md}");
+    }
+    let plan_md = entry(&read, "Plan.md");
+    assert!(plan_md.contains("[[Ledger"), "{plan_md}");
+    assert!(plan_md.contains("[[Missing]]"), "{plan_md}");
+}
+
 #[tokio::test]
 async fn a_wiki_goes_out_as_a_vault_and_comes_back_as_it_was() {
     let th = Setup::local_mode().start().await.init_basic().await;
@@ -151,20 +177,7 @@ async fn a_wiki_goes_out_as_a_vault_and_comes_back_as_it_was() {
         saved_as.starts_with("attachment") && saved_as.contains(".zip"),
         "{saved_as}"
     );
-    let read = entries(&vault.body);
-    let ledger_md = entry(&read, "Ledger.md");
-    assert!(ledger_md.starts_with("---\ntitle: Ledger\n"), "{ledger_md}");
-    for line in [
-        "aliases:\n  - Books",
-        "  - work/q3",
-        "score: 3",
-        "done: true",
-    ] {
-        assert!(ledger_md.contains(line), "{line:?} in {ledger_md}");
-    }
-    let plan_md = entry(&read, "Plan.md");
-    assert!(plan_md.contains("[[Ledger"), "{plan_md}");
-    assert!(plan_md.contains("[[Missing]]"), "{plan_md}");
+    assert_the_vault_written(&vault.body);
 
     let imported = import_vault(client, &vault.body).await;
     imported.check_ok();

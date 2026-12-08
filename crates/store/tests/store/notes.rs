@@ -31,6 +31,16 @@ async fn titled(store: &Store, wiki: &Container, title: &str) -> String {
         .id
 }
 
+/// A page of a wiki with another name, a tag and a link by title to no page: a row in
+/// each table of what a wiki knows of its notes.
+pub(crate) async fn seed_for_tenancy(store: &Store, workspace_id: &str, user_id: &str) {
+    let wiki = stored(store, workspace_id, user_id, ContainerKind::Wiki).await;
+    let page = titled(store, &wiki, "Ledger").await;
+    let value = json!({"aliases": ["Books"], "tags": ["work"]});
+    front_matter(store, &page, value, user_id).await;
+    says(store, &page, "See [[Nowhere]].", user_id).await;
+}
+
 /// Writes the page's front matter.
 async fn front_matter(store: &Store, page_id: &str, value: Value, user_id: &str) {
     let mut patch = BlockPatch::default();

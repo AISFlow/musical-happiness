@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use fvoci_model::knowledge::{
-    PAGE_FRONTMATTER_FIELD, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar,
+    PAGE_FRONTMATTER_FIELD, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar, is_address,
 };
 use fvoci_model::{
     Block, BlockType, Container, ContainerKind, ContainerVisibility, DiaryDate, JsonMap,
@@ -110,18 +110,7 @@ pub(super) async fn convert_vault(
         limits.max_entries,
         page_limits,
     )?;
-    // The titles and other names of the notes first, which their links name them by.
-    let mut metas: HashMap<String, NoteMeta> = HashMap::new();
-    for note in &notes {
-        let text = bundle
-            .read_text_before(note.entry, limits.max_text_entry_bytes, deadline)
-            .await?;
-        let meta = note_meta(&text, &note.logical_path, &mut summary);
-        for name in meta.title.iter().chain(&meta.frontmatter.aliases) {
-            index.named(name, &note.logical_path);
-        }
-        metas.insert(note.logical_path.clone(), meta);
-    }
+    let mut metas = notes_named(bundle, &notes, &mut index, limits, deadline, &mut summary).await?;
     let lookup = Arc::new(build_asset_lookup(&kept, md_to_block_id));
     let wiki_id = fvoci_model::new_id();
     let mut converted = Converted {
@@ -168,6 +157,30 @@ pub(super) async fn convert_vault(
         }],
         summary,
     })
+}
+
+/// The front matter of every note, read before any body: its title and other names go
+/// into `index`, which the links of the notes name them by.
+async fn notes_named(
+    bundle: &SafeBundle,
+    notes: &[&LogicalEntry<'_>],
+    index: &mut VaultIndex,
+    limits: &BundleLimits,
+    deadline: Instant,
+    summary: &mut ImportSummary,
+) -> Result<HashMap<String, NoteMeta>, AppError> {
+    let mut metas = HashMap::with_capacity(notes.len());
+    for note in notes {
+        let text = bundle
+            .read_text_before(note.entry, limits.max_text_entry_bytes, deadline)
+            .await?;
+        let meta = note_meta(&text, &note.logical_path, summary);
+        for name in meta.title.iter().chain(&meta.frontmatter.aliases) {
+            index.named(name, &note.logical_path);
+        }
+        metas.insert(note.logical_path.clone(), meta);
+    }
+    Ok(metas)
 }
 
 /// The files the bodies show so far, the budget of the bodies, and when the reading of
@@ -323,7 +336,7 @@ fn list_of(value: Yaml) -> Vec<String> {
 }
 
 /// A property of the kind its value written plain is: `true` or `false`, a finite number,
-/// a day, an `http`, `https` or `mailto` address, else a text.
+/// a day, an `http`, `https` or `mailto` address ([`is_address`]), else a text.
 fn property(key: &str, text: String) -> PageProperty {
     let (kind, value) = if let Ok(yes) = text.parse::<bool>() {
         (PropertyKind::Checkbox, PropertyScalar::Bool(yes))
@@ -335,13 +348,7 @@ fn property(key: &str, text: String) -> PageProperty {
         (PropertyKind::Text, PropertyScalar::Text(text))
     };
     let kind = match &value {
-        PropertyScalar::Text(text)
-            if kind == PropertyKind::Text
-                && ["http://", "https://", "mailto:"]
-                    .iter()
-                    .any(|scheme| text.starts_with(scheme))
-                && !text.contains(char::is_whitespace) =>
-        {
+        PropertyScalar::Text(text) if kind == PropertyKind::Text && is_address(text) => {
             PropertyKind::Url
         }
         _ => kind,

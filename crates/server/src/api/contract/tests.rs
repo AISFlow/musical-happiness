@@ -687,6 +687,7 @@ const ORDERS: &[(&str, &str)] = &[
         "getUnitTree",
         "By `order` as strings compare by code unit, then by `id`",
     ),
+    ("getUnlinkedMentions", "the one changed last first"),
     ("getWikis", "Oldest first"),
     ("getWorkspaceAudit", "the newest first"),
     ("getWorkspaceBoards", "Oldest first"),

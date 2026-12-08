@@ -31,6 +31,14 @@ pub const EXPORT_CANVAS_DENIED: &str = "access denied to board";
 /// What a member of the board who may not add cards to it is refused a canvas with.
 pub const IMPORT_CANVAS_DENIED: &str = "access denied to import a canvas";
 
+/// Where the node a card was made of lay on the canvas.
+struct NodePlace {
+    /// The card made of the node.
+    card_id: String,
+    x: i64,
+    y: i64,
+}
+
 impl App {
     /// The canvas view `view_id` of the board `on` reached, for whoever reads it, as
     /// JSON Canvas, with the view's title: a node of text a card (its templates aside), where the view placed
@@ -161,18 +169,13 @@ impl App {
 
     /// Places the cards made on the view as [`App::place_cards`] does, on the view read
     /// again, twice at most where it changed as it was written; whether it did.
-    async fn place_imported(
-        &self,
-        on: &Reached,
-        view_id: &str,
-        places: &[(String, i64, i64)],
-    ) -> bool {
+    async fn place_imported(&self, on: &Reached, view_id: &str, places: &[NodePlace]) -> bool {
         for _ in 0..2 {
             let Ok(view) = self.canvas_view(on, view_id).await else {
                 return false;
             };
             match self.place_cards(on, &view, places).await {
-                Ok(placed) => return placed,
+                Ok(written) => return written,
                 Err(error) => tracing::info!(%error, "the cards of a canvas were not placed"),
             }
         }
@@ -195,7 +198,7 @@ impl App {
         &self,
         on: &Reached,
         view: &Block,
-        places: &[(String, i64, i64)],
+        places: &[NodePlace],
     ) -> Result<bool, AppError> {
         let mut held = view
             .fields
@@ -204,9 +207,9 @@ impl App {
             .cloned()
             .unwrap_or_default();
         let max = CANVAS_PLACE_MAX;
-        for (card, x, y) in places {
+        for NodePlace { card_id, x, y } in places {
             held.insert(
-                card.clone(),
+                card_id.clone(),
                 json!({"x": (*x).clamp(-max, max), "y": (*y).clamp(-max, max)}),
             );
         }
@@ -252,7 +255,7 @@ fn cards_of_canvas(
     board: &Container,
     canvas: &JsonCanvas,
     imported: &mut CanvasImported,
-) -> Result<(Vec<Block>, Vec<(String, i64, i64)>), AppError> {
+) -> Result<(Vec<Block>, Vec<NodePlace>), AppError> {
     let mut cards = Vec::new();
     let mut card_of: HashMap<&str, usize> = HashMap::new();
     for node in &canvas.nodes {
@@ -289,7 +292,11 @@ fn cards_of_canvas(
         .iter()
         .filter_map(|node| {
             let card = &cards[*card_of.get(node.id.as_str())?];
-            Some((card.id.clone(), node.x, node.y))
+            Some(NodePlace {
+                card_id: card.id.clone(),
+                x: node.x,
+                y: node.y,
+            })
         })
         .collect();
     Ok((cards, places))

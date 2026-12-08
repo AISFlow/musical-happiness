@@ -3838,6 +3838,61 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The mentions of a note that no link names
+         * @description The cards, pages and units of this workspace, on a board, a wiki or a course the user
+         *     reads, whose text has the title of the block of the path (or, for a page, another
+         *     name of it) and whose body has no reference to it: at most 50, the one changed last
+         *     first, each with the words around the mention. Of the 5000 texts changed last; the
+         *     ASCII letters of a name are found whatever their case, any other letter as it is
+         *     written. A diary is never looked in. 404 unless the block is a card, a page or a
+         *     unit the user reads, as `getReferencesTo` answers.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getUnlinkedMentions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/blocks/{blockId}/unlinked-mentions/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Link a mention of a note
+         * @description The first mention of `term` (the title of the block of the path, or another name of
+         *     it) in the text `sourceId` becomes a reference to the block: a link by title of it
+         *     first, else the first text that is it, outside code and links, not part of a longer
+         *     word. For an editor of the text; it is written once, as against its last change. 404
+         *     unless the user reads both; 400 at `/term` for a name the block is not called by;
+         *     409 where the text no longer mentions it.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["linkUnlinkedMention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards": {
         parameters: {
             query?: never;
@@ -4705,6 +4760,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/import-canvas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a canvas onto a board
+         * @description The cards of a JSON Canvas 1.0 file (at most 5 MiB, 413 past it; at most 500 nodes
+         *     and 2000 edges, 400 past them), for whoever may add cards to the board, made in one
+         *     write: a node of `text` a card, its first line the title (a `#` heading's text) and
+         *     the rest its body in Markdown; a node of a file, a link or a group makes nothing
+         *     (`skippedNodes`). An edge between two nodes of text is a relation of the board's first
+         *     property of relations, from the card it ends at to the card it starts at, as the
+         *     canvas view draws the arrow (`relations`); another, or one on a board without such a
+         *     property, makes none (`skippedEdges`). With `viewId`, a view of the board, the cards
+         *     are placed on it where their nodes are (`placed`).
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["importCanvas"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/boards/{boardId}/import-spreadsheet": {
         parameters: {
             query?: never;
@@ -4943,6 +5028,34 @@ export interface paths {
          *     indexing.
          */
         post: operations["duplicateBoardView"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/boards/{boardId}/views/{viewId}/export-canvas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a canvas view as JSON Canvas
+         * @description The view as a `.canvas` file of JSON Canvas 1.0, for whoever reads the board: a node of
+         *     `text` for each card but the board's templates (its id the card's), where the view
+         *     placed it or in the slot the view draws it in, 220 wide and 76 high, its text the
+         *     card's title as a heading and its body in Markdown, as `getCard` writes one with
+         *     `format=markdown`; and an edge for each relation between two of them, from the card
+         *     a value names to the card that names it, labeled with the property's name. Offered as
+         *     a download named as the view is. 404 for a view of another board.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["exportCanvas"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8050,6 +8163,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/notes/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the notes
+         * @description The pages of the wikis of this workspace the user reads (of `containerIds` alone,
+         *     where it names any) that keep every rule: of the tag `tagPrefix` or a tag below it,
+         *     and each of `propertyFilters` (`eq`, `neq`, `contains`, `gte`, `lte`, `exists`; text
+         *     compared whatever the case of its ASCII letters, a number as a number, a date as its
+         *     text). In the order of `sortBy` and `sortDir`, at most `limit`, `truncated` where
+         *     there were more. Nothing of the question is code: it is read as data, and a diary is
+         *     never asked. 400 at the member refused.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        post: operations["queryNotes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/onboard": {
         parameters: {
             query?: never;
@@ -8164,9 +8305,12 @@ export interface paths {
          *     reads, whose title has every word of `q` in it, as spaces divide it and whatever the
          *     case of the letters (of every letter, not only ASCII); `%` and `_` are characters like
          *     any other. At most 20, the one changed last first; without `q`, the 20 changed last.
-         *     Bodies are not looked into. What is in the trash, what is on a template, a chapter of
-         *     a course, and a block whose `isTemplate` is `true` (for a card, a template of its
-         *     board's cards) are never found. A `q` of more than 200 characters is 400.
+         *     After them, up to 20 in all, the pages of the wikis the user reads one of whose other
+         *     names (`aliases` of `getPageProperties`) has every word of `q`, each told once with
+         *     that name as `alias`. Bodies are not looked into. What is in the trash, what is on a
+         *     template, a chapter of a course, and a block whose `isTemplate` is `true` (for a card,
+         *     a template of its board's cards) are never found. A `q` of more than 200 characters is
+         *     400.
          *
          *     A personal API token is taken, of either scope (`read` or `write`).
          */
@@ -9355,6 +9499,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/wikis/import-obsidian": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import a vault of notes as a wiki
+         * @description An Obsidian vault, as a `.zip` uploaded for an import, made a wiki of this workspace,
+         *     as `importArchive` imports with `format` `obsidian` and under its limits and its
+         *     answer. A `.md` file is a page, its folder the page of the folder's name (made where
+         *     the vault has no note of it), and the wiki is called as the folder that holds the
+         *     whole vault, if one does. A note's front matter gives the page its `title`, its
+         *     `icon`, its `aliases`, its `tags` and its properties, of the kind its value is (a
+         *     number, `true` or `false`, a day `YYYY-MM-DD`, an `http`, `https` or `mailto`
+         *     address, else a text); what is no such value is left out, with a warning. A link by
+         *     title (`[[name]]`, `[[folder/name|shown]]`) to a note of the vault, by its path, its
+         *     name, its title or another name of it, is a reference to its page; to nothing of it,
+         *     it stays a link by title that waits for its page. An embed of a file of the vault
+         *     (`![[picture.png]]`) is the file, found by its path or its name. What is under a
+         *     folder of a dot (`.obsidian/`, `.trash/`) and a `.canvas` are left out. For a
+         *     member who is no guest; a session alone.
+         */
+        post: operations["importObsidianVault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/export-obsidian.zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export a wiki as a vault of notes
+         * @description A ZIP of the wiki as an Obsidian vault, for those `exportContainerMarkdown` gives a
+         *     wiki's Markdown to and under its limits; a session alone. A folder of the wiki's name
+         *     holds a `.md` file of each page where `exportContainerMarkdown` puts it, and the files
+         *     the pages show in `attachments/`, named as they were uploaded. A file starts with its
+         *     front matter in YAML: `title`, `aliases` and `tags` as lists, `icon`, `created` and
+         *     `updated` in UTC, and each property of `getPageProperties` by its name, a number,
+         *     `true` or `false` and a day (`YYYY-MM-DD`) as they are and any text quoted. Then its
+         *     body in Markdown, but that a page the ZIP holds is linked by title as a vault links
+         *     (`[[folder/name|title]]`), and that a link by title of its text (`[[Title]]`) stays
+         *     one. `importObsidianVault` makes the wiki again from it.
+         */
+        get: operations["exportObsidianVault"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages": {
         parameters: {
             query?: never;
@@ -9395,6 +9601,35 @@ export interface paths {
          *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
          */
         post: operations["createPage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/from-stub": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the page a link by title waits for
+         * @description The page of the wiki called `title`, by its title or by another name, whatever the
+         *     case of the letters: 200 with it and `created` `false` where there is one. Else one
+         *     is made with the title, below `parentId` (left out or empty, the top) and last
+         *     there, as `createPage` makes one, and 201 with it: the links by its title
+         *     (`[[title]]`) of up to 50 pages of the wiki become references to it, as their editor
+         *     writes them (`linkedSources`), and those of the others, if more waited for it
+         *     (`resolvedStubs`), name it as they are. For editors of the wiki. Two asked at once
+         *     make one page.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["createPageFromStub"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9849,6 +10084,46 @@ export interface paths {
          *     and are not told of.
          */
         post: operations["movePage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/wikis/{wikiId}/pages/{pageId}/properties": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The front matter of a page
+         * @description Its other names (`aliases`), its tags (`tags`, without `#`, `/` dividing a tag from
+         *     the tag above it) and its properties, each with its type, as a vault of notes writes
+         *     them above a note. For whoever reads the wiki.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getPageProperties"];
+        /**
+         * Change the front matter of a page
+         * @description The page's front matter becomes the body, whole, kept as it is cleaned: names and
+         *     tags trimmed, `#` taken from a tag, the second of two the same whatever the case left
+         *     out. At most 20 other names (120 characters each, without ``, ``, `|`), 30 tags
+         *     (100 characters, without spaces, `#` or `,`) and 40 properties (a name of 60
+         *     characters without `:` or `#`, not `aliases`, `tags`, `title`, `created`, `updated`
+         *     or `icon`; a value of its type: `text` and `select` of 500 characters, a finite
+         *     `number`, a `checkbox` `true` or `false`, a `date` `YYYY-MM-DD`, an `http`, `https`
+         *     or `mailto` `url`); 400 at the member refused. An empty body takes it away. For
+         *     editors of the wiki; the page is written once, and its wiki's members are told as of
+         *     any write of it. A page that names another by one of its new names in a link by title
+         *     (`[[name]]`) finds it from now on.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        put: operations["putPageProperties"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -11031,6 +11306,81 @@ export interface components {
              *     since the Unix epoch; absent if never fetched or inactive.
              */
             lastUsedAt?: number | null;
+        };
+        /** @description An edge between two nodes. */
+        CanvasEdge: {
+            /** @description What it shows at its start: `none` or `arrow`. */
+            fromEnd?: string;
+            /** @description The node it starts at. */
+            fromNode: string;
+            /** @description Its identifier in the canvas. */
+            id: string;
+            /** @description What it says. */
+            label?: string;
+            /** @description What it shows at its end: `arrow` where it is left out. */
+            toEnd?: string;
+            /** @description The node it ends at. */
+            toNode: string;
+        };
+        /** @description What importing a canvas onto a board made. */
+        CanvasImported: {
+            /** @description The cards made, one a node of text, in the order of the nodes. */
+            createdCardIds: string[];
+            /** @description Whether the cards were placed where their nodes are, on the canvas view. */
+            placed: boolean;
+            /**
+             * Format: int32
+             * @description The edges made relations of the cards.
+             */
+            relations: number;
+            /**
+             * Format: int32
+             * @description The edges that made none: between nodes of no card, past what a card relates to,
+             *     or on a board without a property of relations.
+             */
+            skippedEdges: number;
+            /**
+             * Format: int32
+             * @description The nodes that are no text (a file, a link, a group), which made nothing.
+             */
+            skippedNodes: number;
+        };
+        /** @description A node of a canvas: a rectangle at whole coordinates, of a kind. */
+        CanvasNode: {
+            /** @description A color: `1` to `6`, or `#rrggbb`. */
+            color?: string;
+            /** @description The path of a node of a file. */
+            file?: string;
+            /**
+             * Format: int64
+             * @description How high it is.
+             */
+            height: number;
+            /** @description Its identifier in the canvas. */
+            id: string;
+            /** @description The label of a group. */
+            label?: string;
+            /** @description The Markdown of a node of text. */
+            text?: string;
+            /** @description `text`, `file`, `link` or `group`. */
+            type: string;
+            /** @description The address of a node of a link. */
+            url?: string;
+            /**
+             * Format: int64
+             * @description How wide it is.
+             */
+            width: number;
+            /**
+             * Format: int64
+             * @description Where its left edge is.
+             */
+            x: number;
+            /**
+             * Format: int64
+             * @description Where its top edge is.
+             */
+            y: number;
         };
         /**
          * @description What a plan grants: a number of something, or a thing it lets an organization do.
@@ -13043,6 +13393,11 @@ export interface components {
          * @enum {string}
          */
         FileVersionDiffLineKind: "equal" | "added" | "removed";
+        /**
+         * @description How a property compares with the value of a rule.
+         * @enum {string}
+         */
+        FilterOp: "eq" | "neq" | "contains" | "gte" | "lte" | "exists";
         FinishPasswordReset: {
             /**
              * @description The new password: at least 8 characters with 3+ character types or 10+ characters
@@ -13465,7 +13820,7 @@ export interface components {
          * @description The source format of an import.
          * @enum {string}
          */
-        ImportFormat: "fvoci" | "trello" | "notion";
+        ImportFormat: "fvoci" | "trello" | "notion" | "obsidian";
         /**
          * @description A multipart form uploading a `.hwp`, `.hwpx`, or `.docx` document to import as a wiki
          *     page.
@@ -13738,6 +14093,13 @@ export interface components {
              */
             secret: string;
         };
+        /** @description A canvas. */
+        JsonCanvas: {
+            /** @description Its edges. */
+            edges?: components["schemas"]["CanvasEdge"][];
+            /** @description Its nodes, the ones drawn last last. */
+            nodes?: components["schemas"]["CanvasNode"][];
+        };
         /** @description The answer to an editor who asked to keep a body as a version now. */
         KeptBodyVersion: {
             /** @description Whether a version was kept, and if not, why. */
@@ -13820,6 +14182,12 @@ export interface components {
         };
         /** @description A card, a page or a unit as a reference shows it: what it is called, and where it is. */
         LinkedBlock: {
+            /**
+             * @description The other name of a page a search for what a reference may name found it by
+             *     (`searchReferences`), where its title has not every word: told of such a page
+             *     alone.
+             */
+            alias?: string;
             /** @description The identifier of the board, wiki or course it belongs to. */
             containerId: string;
             /** @description Whether that is a board, a wiki or a course. */
@@ -14974,6 +15342,74 @@ export interface components {
              */
             visibility: components["schemas"]["ContainerVisibility"];
         };
+        /** @description A question over the pages of the wikis of a workspace that the asker reads. */
+        NoteQuery: {
+            /**
+             * @description The wikis to look in, at most 100: those of them the asker reads. Empty, every
+             *     wiki of the workspace the asker reads.
+             */
+            containerIds?: string[];
+            /**
+             * Format: int32
+             * @description How many pages at most, from 1 to 200; 50 where it is left out.
+             */
+            limit?: number;
+            /** @description Rules every page found keeps, at most 8. */
+            propertyFilters?: components["schemas"]["PropertyFilter"][];
+            /**
+             * @description `updated_at` (the default), `created_at`, `title`, or `property:<name>`.
+             * @example property:status
+             */
+            sortBy?: string;
+            /** @description `desc` (the default) or `asc`. */
+            sortDir?: components["schemas"]["NoteSortDir"];
+            /**
+             * @description A tag without its `#` (`research`): the pages of it and of the tags below it
+             *     (`research/accounting`), whatever the case of the letters. Empty, every page.
+             */
+            tagPrefix?: string;
+        };
+        /** @description A page a question of the notes found. */
+        NoteQueryRow: {
+            /** @description Its other names. */
+            aliases: string[];
+            /** @description The wiki it is of. */
+            containerId: string;
+            /** @description The title of that wiki. */
+            containerTitle: string;
+            /**
+             * Format: int64
+             * @description When it was made, in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Its icon; empty for none. */
+            icon: string;
+            /** @description The page's identifier. */
+            id: string;
+            /** @description Its properties, in their order. */
+            properties: components["schemas"]["PageProperty"][];
+            /** @description Its tags. */
+            tags: string[];
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it was last changed, in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /**
+         * @description Which way the pages found are in their order.
+         * @enum {string}
+         */
+        NoteSortDir: "asc" | "desc";
+        /** @description What a question of the notes found. */
+        NotesFound: {
+            /** @description The pages, in the order asked for. */
+            notes: components["schemas"]["NoteQueryRow"][];
+            /** @description Whether there were more than the limit. */
+            truncated: boolean;
+        };
         /** @description One thing a person was told. */
         Notification: {
             /**
@@ -15919,6 +16355,27 @@ export interface components {
              */
             title?: string | null;
         };
+        /** @description The front matter of a page. */
+        PageFrontmatter: {
+            /**
+             * @description Other names of the page, each at most 120 characters and none twice whatever the
+             *     case of its letters: what a link by title (`[[…]]`) and a search for what a
+             *     reference may name find it by, as by its title. At most 20.
+             */
+            aliases: string[];
+            /**
+             * @description The properties of the page, in their order, none of one name twice whatever the
+             *     case. At most 40.
+             */
+            properties: components["schemas"]["PageProperty"][];
+            /**
+             * @description The tags of the page without their `#`, each of levels divided by `/`
+             *     (`research/accounting`), none twice whatever the case: a question of the notes
+             *     asked of a tag finds those of the tags below it too. At most 30, each at most 100
+             *     characters, of no space and no `#`.
+             */
+            tags: string[];
+        };
         /** @description Where a page moves to, with every page below it: within its wiki. */
         PageMove: {
             /**
@@ -15978,6 +16435,22 @@ export interface components {
             readAt?: number | null;
             /** @description The new title. */
             title?: string | null;
+        };
+        /** @description One property of a page: its name, its kind, and a value of that kind. */
+        PageProperty: {
+            /**
+             * @description Its name, at most 60 characters, none of `aliases`, `tags`, `title`, `created`,
+             *     `updated` and `icon`.
+             */
+            key: string;
+            /** @description What kind of value it holds. */
+            type: components["schemas"]["PropertyKind"];
+            /**
+             * @description A text of at most 500 characters for `text`, `select` and `url` (an `http`,
+             *     `https` or `mailto` address); a day as `2026-12-08` for `date`; a finite number
+             *     for `number`; `true` or `false` for `checkbox`.
+             */
+            value: components["schemas"]["PropertyScalar"];
         };
         /** @description A page as `getPage` reads it, and the reactions to it. */
         PageWithReactions: components["schemas"]["Page"] & {
@@ -16382,6 +16855,20 @@ export interface components {
          * @enum {string}
          */
         PropertyColor: "default" | "gray" | "brown" | "orange" | "yellow" | "green" | "blue" | "purple" | "pink" | "red";
+        /** @description A rule of a property: the pages whose property of the name compares so with `value`. */
+        PropertyFilter: {
+            /** @description The name of the property, whatever the case of its letters. */
+            key: string;
+            /** @description How the property compares with `value`. */
+            op: components["schemas"]["FilterOp"];
+            /** @description What it is compared with: a value of the property's kind; left out for `exists`. */
+            value?: components["schemas"]["PropertyScalar"];
+        };
+        /**
+         * @description The kinds of value a property of a page holds.
+         * @enum {string}
+         */
+        PropertyKind: "text" | "number" | "date" | "checkbox" | "select" | "url";
         /** @description A selectable option of a `select` or `multiSelect` `CardPropertyDefinition`. */
         PropertyOption: {
             /** @description The chip color shown for this option. Left out in a request, `default`. */
@@ -16391,6 +16878,8 @@ export interface components {
             /** @description The option's display text. */
             label: string;
         };
+        /** @description The value of a property, or one a question of the notes compares with. */
+        PropertyScalar: boolean | number | string;
         /**
          * @description The kind of values cards hold for a `CardPropertyDefinition`.
          * @enum {string}
@@ -17224,6 +17713,30 @@ export interface components {
          * @enum {string}
          */
         StarterTemplatePreset: "edu_lab_seminar" | "irb_recruitment" | "team_project";
+        /** @description A page to make for a link by title that waits for it. */
+        StubPage: {
+            /** @description The page to go below; left out or empty, the top of the wiki. */
+            parentId?: string;
+            /** @description The title the link names, as the page is to be called. */
+            title: string;
+        };
+        /** @description The page a link by title waited for. */
+        StubPageMade: {
+            /** @description Whether it was made now. */
+            created: boolean;
+            /**
+             * Format: int32
+             * @description How many of those links became references to it.
+             */
+            linkedSources: number;
+            /** @description The page: made now, or the one already called so. */
+            page: components["schemas"]["Page"];
+            /**
+             * Format: int32
+             * @description How many pages of the wiki had a link by its title or other names that waited.
+             */
+            resolvedStubs: number;
+        };
         /** @description A subscription to the changes of a block. */
         Subscription: {
             /** @description The identifier of the block subscribed to. */
@@ -19142,6 +19655,33 @@ export interface components {
             /** @description Its subject. */
             subject: string;
         };
+        /**
+         * @description A card, a page or a unit whose text names a note by its title or another name of
+         *     it without a reference to it.
+         */
+        UnlinkedMention: {
+            /** @description The board, wiki or course it is of. */
+            containerId: string;
+            /** @description The title of that. */
+            containerTitle: string;
+            /** @description The title or other name the text holds, as the note has it. */
+            matchedTerm: string;
+            /** @description The text around the mention, at most about 160 characters. */
+            snippet: string;
+            /** @description The identifier of the card, page or unit whose text names it. */
+            sourceId: string;
+            /** @description What that is. */
+            sourceKind: components["schemas"]["LinkedKind"];
+            /** @description Its title. */
+            sourceTitle: string;
+        };
+        /** @description A mention to make a reference of. */
+        UnlinkedMentionLink: {
+            /** @description The card, page or unit whose text names the note. */
+            sourceId: string;
+            /** @description The title or other name of the note its text holds. */
+            term: string;
+        };
         /** @description How many notifications a person has not read. */
         UnreadNotifications: {
             /**
@@ -19327,6 +19867,14 @@ export interface components {
              *     the organization's resolved plan retention when entitlements are on.
              */
             trashRetentionDays: number | null;
+        };
+        /** @description A vault of notes to import: uploaded via TUS v1.0.0 (`purpose=import`), a `.zip`. */
+        VaultImport: {
+            /**
+             * @description The TUS upload identifier of the vault's ZIP, once every byte has been uploaded.
+             *     It is removed by the import, whether the import succeeds or not.
+             */
+            uploadId: string;
         };
         /** @description Request body to verify a claimed email domain. */
         VerifyOrgDomainRequest: {
@@ -25258,6 +25806,78 @@ export interface operations {
             };
         };
     };
+    getUnlinkedMentions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mentions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnlinkedMention"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    linkUnlinkedMention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnlinkedMentionLink"];
+            };
+        };
+        responses: {
+            /** @description The text that now names the block. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedBlock"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getWorkspaceBoards: {
         parameters: {
             query?: never;
@@ -26775,6 +27395,47 @@ export interface operations {
             };
         };
     };
+    importCanvas: {
+        parameters: {
+            query?: {
+                /** @description A canvas view of the board, where the cards are placed where their nodes are. */
+                viewId?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JsonCanvas"];
+            };
+        };
+        responses: {
+            /** @description What the canvas made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CanvasImported"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     importSpreadsheetCards: {
         parameters: {
             query?: never;
@@ -27225,6 +27886,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BoardViewWrite"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportCanvas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the board. */
+                boardId: string;
+                /** @description The identifier of the board view. */
+                viewId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The canvas. */
+            200: {
+                headers: {
+                    /** @description `attachment`, named as the view is, `.canvas`. */
+                    "Content-Disposition"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JsonCanvas"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -32748,6 +33447,42 @@ export interface operations {
             };
         };
     };
+    queryNotes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteQuery"];
+            };
+        };
+        responses: {
+            /** @description The pages found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotesFound"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     onboard: {
         parameters: {
             query?: never;
@@ -35633,6 +36368,80 @@ export interface operations {
             };
         };
     };
+    importObsidianVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultImport"];
+            };
+        };
+        responses: {
+            /** @description Summary of the wiki, pages and files created by the import. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportSummary"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    exportObsidianVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The ZIP of the vault. */
+            200: {
+                headers: {
+                    /** @description `attachment; filename="obsidian-YYYY-MM-DD.zip"; filename*=UTF-8''obsidian-YYYY-MM-DD.zip`, for the day (UTC). */
+                    "Content-Disposition"?: string;
+                    /** @description The size of the ZIP in bytes. */
+                    "Content-Length"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getPageTree: {
         parameters: {
             query?: never;
@@ -35692,6 +36501,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createPageFromStub: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StubPage"];
+            };
+        };
+        responses: {
+            /** @description The page already called so. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StubPageMade"];
+                };
+            };
+            /** @description The page made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StubPageMade"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -36549,6 +37405,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Page"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getPageProperties: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The front matter of the page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageFrontmatter"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    putPageProperties: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the wiki: a board of the `kind` `wiki`. A board of another kind is 404, as an identifier of nothing is. */
+                wikiId: string;
+                /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
+                pageId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PageFrontmatter"];
+            };
+        };
+        responses: {
+            /** @description The front matter as it is kept. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageFrontmatter"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

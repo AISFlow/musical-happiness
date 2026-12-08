@@ -1020,8 +1020,8 @@ CREATE TABLE page_properties (
     CONSTRAINT page_properties_block_org_fkey
         FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
     CONSTRAINT page_properties_container_fkey
-        FOREIGN KEY (container_id, workspace_id, org_id)
-        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
 );
 CREATE INDEX page_properties_container_idx ON page_properties (org_id, container_id);
 ALTER TABLE page_properties ENABLE ROW LEVEL SECURITY;
@@ -1032,8 +1032,9 @@ CREATE POLICY org_wall ON page_properties USING (
 
 -- The tags of the pages, a row a tag, made with the page's `page_properties`: `tag` in
 -- lower case, its levels divided by `/`. A question of a tag and the tags below it
--- reads the index by bounds the store binds (`tag = $1`, or from `$1/` up to `$10`,
--- `0` following `/`), whose operators are leakproof, so the wall lets the plan use it;
+-- reads the index by bounds the store binds (from `$1` up to `$10`, `0` following `/`,
+-- then `tag = $1` or from `$1/`), whose operators are leakproof, so the wall lets the
+-- plan use them;
 -- the wall's own condition names no organization, so the store binds `org_id` too.
 CREATE TABLE page_tags (
     org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
@@ -1047,8 +1048,8 @@ CREATE TABLE page_tags (
         FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
         ON DELETE CASCADE,
     CONSTRAINT page_tags_container_fkey
-        FOREIGN KEY (container_id, workspace_id, org_id)
-        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
 );
 CREATE INDEX page_tags_tag_idx ON page_tags (org_id, workspace_id, tag text_pattern_ops, block_id);
 CREATE INDEX page_tags_container_idx ON page_tags (org_id, container_id);
@@ -1075,11 +1076,9 @@ CREATE TABLE page_aliases (
         FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
         ON DELETE CASCADE,
     CONSTRAINT page_aliases_container_fkey
-        FOREIGN KEY (container_id, workspace_id, org_id)
-        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
 );
-CREATE INDEX page_aliases_alias_idx
-    ON page_aliases (org_id, workspace_id, alias_lower text_pattern_ops);
 CREATE INDEX page_aliases_container_idx ON page_aliases (org_id, container_id, alias_lower);
 ALTER TABLE page_aliases ENABLE ROW LEVEL SECURITY;
 ALTER TABLE page_aliases FORCE ROW LEVEL SECURITY;
@@ -1106,8 +1105,8 @@ CREATE TABLE unresolved_wiki_links (
     CONSTRAINT unresolved_wiki_links_source_org_fkey
         FOREIGN KEY (org_id, source_block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
     CONSTRAINT unresolved_wiki_links_container_fkey
-        FOREIGN KEY (container_id, workspace_id, org_id)
-        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+        FOREIGN KEY (org_id, container_id, workspace_id)
+        REFERENCES containers (org_id, id, workspace_id) ON DELETE CASCADE
 );
 CREATE INDEX unresolved_wiki_links_container_title_idx
     ON unresolved_wiki_links (org_id, container_id, target_title_lower);

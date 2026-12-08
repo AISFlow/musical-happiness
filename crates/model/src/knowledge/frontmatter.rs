@@ -324,7 +324,8 @@ fn check_value(kind: PropertyKind, value: &PropertyScalar) -> Result<(), &'stati
 
 /// Whether `text` is an address a property may hold: of the schemes a link of a body
 /// follows, without spaces.
-fn is_address(text: &str) -> bool {
+#[must_use]
+pub fn is_address(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     text.chars().count() <= PROPERTY_TEXT_MAX_CHARS
         && !text.chars().any(|c| c.is_whitespace() || c.is_control())

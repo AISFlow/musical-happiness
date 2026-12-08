@@ -84,9 +84,9 @@ impl Store {
 
     /// The cards, pages and units of the containers whose body's words hold one of
     /// `terms` (their ASCII letters of either case) and whose body names no block
-    /// `target_id`, the target itself and templates left out: of the
-    /// [`MENTION_SCAN_MAX`] changed last, at most [`MENTION_CANDIDATES_MAX`], the one
-    /// changed last first.
+    /// `target_id`, the target itself and templates left out: of the 5000 changed last
+    /// (`MENTION_SCAN_MAX`), at most 200 (`MENTION_CANDIDATES_MAX`), the one changed
+    /// last first.
     ///
     /// # Errors
     ///
@@ -242,11 +242,13 @@ pub(crate) fn note_query_sql(
         sql.push(" AND b.id IN (SELECT t.block_id FROM page_tags AS t WHERE t.workspace_id = ")
             .bind(Id(workspace_id));
         push_org(scope, &mut sql, "t.org_id");
-        // `0` follows `/`: from `tag/` up to `tag0` are the tags below it, by bytes.
-        sql.push_bind(" AND (t.tag = ", tag.clone())
-            .push_bind(" OR (t.tag ~>=~ ", format!("{tag}/"))
+        // `0` follows `/`: the tag and the tags below it lie from `tag` up to `tag0` by
+        // bytes, the bounds the index is read by; what else lies there (`tag-x`) is not.
+        sql.push_bind(" AND t.tag ~>=~ ", tag.clone())
             .push_bind(" AND t.tag ~<~ ", format!("{tag}0"))
-            .push(")))");
+            .push_bind(" AND (t.tag = ", tag.clone())
+            .push_bind(" OR t.tag ~>=~ ", format!("{tag}/"))
+            .push("))");
     }
     for filter in &query.property_filters {
         push_filter(&mut sql, filter)?;
