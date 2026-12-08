@@ -7,9 +7,8 @@ use std::fmt;
 
 use serde::Deserialize;
 use serde::de::{Deserializer, IgnoredAny, MapAccess, Visitor};
-use serde_json::Value;
 
-use super::super::adf::rich_text_markdown;
+use super::super::adf::RichText;
 use super::super::text::{parse_day, parse_millis};
 use super::super::wire::{Many, Named, Ref, Text, names};
 use super::super::{Export, Issue, IssueComment, TrackerLimits, not_a_shape};
@@ -43,7 +42,7 @@ struct JiraIssue {
 #[derive(Debug, Default)]
 struct Fields {
     summary: Text,
-    description: Option<Value>,
+    description: RichText,
     status: Named,
     priority: Named,
     kind: Named,
@@ -61,7 +60,7 @@ struct Fields {
 #[serde(default)]
 struct JiraComment {
     author: Named,
-    body: Option<Value>,
+    body: RichText,
     created: Text,
 }
 
@@ -177,10 +176,7 @@ pub(crate) fn read_json(bytes: &[u8], _limits: &TrackerLimits) -> Result<Export,
             key,
             aliases: issue.id.0.into_iter().collect(),
             title: fields.summary.0.unwrap_or_default(),
-            description: fields
-                .description
-                .as_ref()
-                .map_or_default(rich_text_markdown),
+            description: fields.description.to_markdown(),
             status: fields.status.0,
             priority: fields.priority.0,
             kind: fields.kind.0,
@@ -224,7 +220,7 @@ fn blocking(links: Many<JiraLink>) -> (Vec<String>, Vec<String>) {
 fn comment_of(comment: JiraComment) -> IssueComment {
     IssueComment {
         author: comment.author.0.unwrap_or_default(),
-        markdown: comment.body.as_ref().map_or_default(rich_text_markdown),
+        markdown: comment.body.to_markdown(),
         created_at: comment.created.0.as_deref().and_then(parse_millis),
     }
 }

@@ -4,6 +4,7 @@
 //! strong, emphasis, code, strike and link marks; mentions, emoji, statuses, dates and
 //! cards as their text. Media (files Jira keeps) is not fetched: it is left out.
 
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::text::{escape_markdown, parse_day};
@@ -11,18 +12,25 @@ use super::text::{escape_markdown, parse_day};
 /// How deep nodes nest before the rest is left out (the JSON is held to less already).
 const MOST_DEPTH: usize = 48;
 
-/// A description or comment: ADF (an object), or Jira's wiki markup (text, as the API
-/// of version 2 gives it), as Markdown.
-pub(crate) fn rich_text_markdown(value: &Value) -> String {
-    match value {
-        Value::String(markup) => super::jira_markup::jira_to_markdown(markup),
-        Value::Object(_) => adf_to_markdown(value),
-        _ => String::new(),
+/// A description or comment as Jira's API gives it: an ADF document (an object, as
+/// version 3 gives it) or wiki markup (text, version 2); anything else is no text.
+#[derive(Debug, Default, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct RichText(Value);
+
+impl RichText {
+    /// The text as Markdown.
+    pub(crate) fn to_markdown(&self) -> String {
+        match &self.0 {
+            Value::String(markup) => super::jira_markup::jira_to_markdown(markup),
+            Value::Object(_) => adf_to_markdown(&self.0),
+            _ => String::new(),
+        }
     }
 }
 
 /// An ADF document as Markdown.
-pub(crate) fn adf_to_markdown(document: &Value) -> String {
+fn adf_to_markdown(document: &Value) -> String {
     let mut blocks = Vec::new();
     children_blocks(document, 0, &mut blocks);
     blocks.join("\n\n")

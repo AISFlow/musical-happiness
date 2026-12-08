@@ -10,7 +10,7 @@ use fvoci_model::{
 };
 use serde_json::{Value, json};
 
-use super::adf::adf_to_markdown;
+use super::adf::RichText;
 use super::jira_markup::jira_to_markdown;
 use super::text::{parse_day, parse_millis};
 use super::{TrackerLimits, convert_export};
@@ -432,7 +432,8 @@ fn markup_and_days_read_as_written() {
         {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a*b"}]}]}]},
         {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"state": "DONE"}, "content": [{"type": "text", "text": "done"}]}]}
     ]});
-    assert_eq!(adf_to_markdown(&adf), "- a\\*b\n\n- [x] done");
+    let adf: RichText = serde_json::from_value(adf).expect("an ADF document");
+    assert_eq!(adf.to_markdown(), "- a\\*b\n\n- [x] done");
     assert_eq!(
         parse_day("2024-06-03T23:30:00-05:00").as_deref(),
         Some("2024-06-04")
