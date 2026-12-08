@@ -20,6 +20,8 @@
     waiting: readonly OrgDeletion[];
     locale: string;
     security: () => Promise<Security>;
+    /** Does it; a session that is over is told, and passed on. */
+    signedIn: <T>(doing: () => Promise<T>) => Promise<T>;
     /** Shows the account's password again, to step up. */
     confirmPassword: (password: string) => Promise<void>;
     /** A deletion was taken back. */
@@ -34,6 +36,7 @@
     waiting,
     locale,
     security,
+    signedIn,
     confirmPassword,
     onCancelled,
     onProvider,
@@ -51,7 +54,7 @@
     problem = '';
     try {
       const calls = await security();
-      await prompt.retrying(() => calls.cancelOrgDeletion(orgId), stepUpAsked);
+      await signedIn(() => prompt.retrying(() => calls.cancelOrgDeletion(orgId), stepUpAsked));
       onCancelled();
     } catch (error) {
       // An organization that takes no password asks for a session made through its
@@ -111,6 +114,6 @@
   {prompt}
   ways={async () => (await security()).stepUpState()}
   onPassword={confirmPassword}
-  onPasskey={async () => (await security()).stepUpWithPasskey()}
+  onPasskey={() => signedIn(async () => (await security()).stepUpWithPasskey())}
   describe={securityProblem}
 />

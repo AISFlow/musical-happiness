@@ -4375,7 +4375,7 @@
   "card_flashcard_add": "New flashcard",
   "step_up_title": "Confirm it's you",
   "step_up_description": "Show your password or a passkey again to go on. It stands for 15 minutes.",
-  "step_up_passkey_only": "Your organization asks for a passkey here.",
+  "step_up_passkey_only": "Confirm with an existing passkey to continue. If your organization requires passkeys, a passkey added with a password waits 24 hours before it can be used here.",
   "step_up_no_passkey": "A passkey is needed here, and there is none to use in this browser. Add one under Settings → Security on a device that makes passkeys.",
   "step_up_with_passkey": "Use a passkey",
   "step_up_password": "Password",

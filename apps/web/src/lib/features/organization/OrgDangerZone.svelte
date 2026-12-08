@@ -34,60 +34,85 @@
   let problem = $state('');
   let working = $state(false);
   let typed = $state('');
+  let loadSeq = 0;
+  let alive = true;
 
-  async function load(): Promise<void> {
+  async function load(targetOrgId = orgId): Promise<void> {
+    const seq = ++loadSeq;
     unread = false;
     try {
       const calls = await security();
-      [deletion, policy] = await Promise.all([
-        calls.orgDeletion(orgId),
-        calls.orgPasskeyPolicy(orgId),
+      const [nextDeletion, nextPolicy] = await Promise.all([
+        calls.orgDeletion(targetOrgId),
+        calls.orgPasskeyPolicy(targetOrgId),
       ]);
+      if (!alive || seq !== loadSeq || targetOrgId !== orgId) return;
+      deletion = nextDeletion;
+      policy = nextPolicy;
     } catch {
+      if (!alive || seq !== loadSeq || targetOrgId !== orgId) return;
       unread = true;
     }
   }
 
   $effect(() => {
-    void load();
+    const currentOrgId = orgId;
+    alive = true;
+    deletion = undefined;
+    policy = undefined;
+    problem = '';
+    typed = '';
+    void load(currentOrgId);
+    return () => {
+      alive = false;
+      loadSeq += 1;
+    };
   });
 
   /** Does `change` after any step-up it asks; says what refused it. */
   async function act(change: (calls: Security) => Promise<unknown>): Promise<boolean> {
     if (working) return false;
+    const targetOrgId = orgId;
     working = true;
     problem = '';
     try {
       const calls = await security();
       await guarded(() => change(calls));
-      return true;
+      return alive && targetOrgId === orgId;
     } catch (error) {
-      problem =
-        isBackendError(error) && error.status === 400
-          ? m.org_delete_wrong_name()
-          : securityProblem(error);
+      if (alive && targetOrgId === orgId) {
+        problem =
+          isBackendError(error) && error.status === 400
+            ? m.org_delete_wrong_name()
+            : securityProblem(error);
+      }
       return false;
     } finally {
-      working = false;
+      if (alive) working = false;
     }
   }
 
   async function requirePasskeys(required: boolean): Promise<void> {
+    const targetOrgId = orgId;
     const done = await act(async (calls) => {
-      policy = await calls.setOrgPasskeyPolicy(orgId, required);
+      const updated = await calls.setOrgPasskeyPolicy(targetOrgId, required);
+      if (!alive || targetOrgId !== orgId) return;
+      loadSeq += 1;
+      policy = updated;
     });
     // Refused: the switch shows what the server has.
-    if (!done) await load();
+    if (!done && alive && targetOrgId === orgId) await load(targetOrgId);
   }
 
   async function remove(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    const targetOrgId = orgId;
     const name = typed.trim();
     if (name !== deletion?.name) {
       problem = m.org_delete_wrong_name();
       return;
     }
-    if (await act((calls) => calls.scheduleOrgDeletion(orgId, name))) onDeleted();
+    if (await act((calls) => calls.scheduleOrgDeletion(targetOrgId, name))) onDeleted();
   }
 </script>
 

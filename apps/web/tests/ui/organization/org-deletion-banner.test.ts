@@ -22,7 +22,10 @@ const WAITING: OrgDeletion = {
   scheduled: { requestedAt: 0, purgeAfter: Date.UTC(2027, 0, 6) },
 };
 
-function mount(cancelOrgDeletion: Security['cancelOrgDeletion']) {
+function mount(
+  cancelOrgDeletion: Security['cancelOrgDeletion'],
+  signedIn: <T>(doing: () => Promise<T>) => Promise<T> = (doing) => doing(),
+) {
   void setLocale('en', { reload: false });
   const security = { cancelOrgDeletion } as unknown as Security;
   const onCancelled = vi.fn();
@@ -31,6 +34,7 @@ function mount(cancelOrgDeletion: Security['cancelOrgDeletion']) {
     waiting: [WAITING],
     locale: 'en',
     security: () => Promise.resolve(security),
+    signedIn,
     confirmPassword: () => Promise.resolve(),
     onCancelled,
     onProvider,
@@ -59,5 +63,21 @@ describe('OrgDeletionBanner', () => {
     });
     expect(onCancelled).not.toHaveBeenCalled();
     expect(screen.queryByTestId('org-deletion-problem')).toBeNull();
+  });
+
+  it('routes cancelOrgDeletion through signedIn so expired sessions transition cleanly', async () => {
+    const expired = new BackendError(401, { detail: 'session expired' });
+    let signedInCalls = 0;
+    const signedIn = <T>(doing: () => Promise<T>): Promise<T> => {
+      signedInCalls += 1;
+      return doing();
+    };
+    const { onCancelled, onProvider } = mount(() => Promise.reject(expired), signedIn);
+    await fireEvent.click(screen.getByTestId('org-deletion-cancel'));
+    await waitFor(() => {
+      expect(signedInCalls).toBe(1);
+    });
+    expect(onCancelled).not.toHaveBeenCalled();
+    expect(onProvider).not.toHaveBeenCalled();
   });
 });

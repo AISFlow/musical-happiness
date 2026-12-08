@@ -49,7 +49,7 @@
   let password = $derived(emptyFor(resetKey));
   let problem = $derived(emptyFor(resetKey));
   const shownProblem = $derived(
-    problem || (hasPassword === false ? m.operator_err_password_not_set() : ''),
+    problem || (hasPassword === false && !onPasskey ? m.operator_err_password_not_set() : ''),
   );
 
   function clearFields(): void {
@@ -116,7 +116,7 @@
     {@const step = onPasskey}
     <Button
       type="button"
-      variant="outline"
+      variant={hasPassword === false ? 'default' : 'outline'}
       class="roomy:min-h-touch"
       disabled={confirming}
       onclick={() => void usePasskey(step)}
@@ -125,31 +125,53 @@
       {m.step_up_with_passkey()}
     </Button>
   {/if}
-  <form
-    class="grid gap-3"
-    aria-labelledby="{uid}-title"
-    data-testid="operator-step-up-form"
-    onsubmit={(event) => void submit(event)}
-  >
+  {#if hasPassword !== false || !onPasskey}
+    <form
+      class="grid gap-3"
+      aria-labelledby="{uid}-title"
+      data-testid="operator-step-up-form"
+      onsubmit={(event) => void submit(event)}
+    >
+      <p class="text-sm text-muted-foreground" data-testid="operator-step-up-user">
+        {m.operator_step_up_as({ username })}
+      </p>
+      <div class="grid gap-1.5">
+        <Label for="{uid}-password">{m.operator_step_up_password()}</Label>
+        <Input
+          bind:ref={field}
+          {@attach focusField}
+          id="{uid}-password"
+          type="password"
+          bind:value={password}
+          autocomplete="current-password"
+          required
+          aria-invalid={shownProblem ? 'true' : undefined}
+          aria-describedby="{uid}-problem"
+          data-testid="operator-step-up-password"
+          class="roomy:h-touch roomy:text-base"
+        />
+      </div>
+      <p
+        id="{uid}-problem"
+        class="text-sm text-destructive empty:hidden"
+        role="alert"
+        data-testid="operator-step-up-problem"
+      >
+        {shownProblem}
+      </p>
+      <Button
+        type="submit"
+        class="roomy:min-h-touch"
+        disabled={confirming}
+        data-testid="operator-step-up-submit"
+      >
+        {confirming ? m.operator_working() : m.operator_step_up_submit()}
+      </Button>
+    </form>
+  {:else}
     <p class="text-sm text-muted-foreground" data-testid="operator-step-up-user">
       {m.operator_step_up_as({ username })}
     </p>
-    <div class="grid gap-1.5">
-      <Label for="{uid}-password">{m.operator_step_up_password()}</Label>
-      <Input
-        bind:ref={field}
-        {@attach focusField}
-        id="{uid}-password"
-        type="password"
-        bind:value={password}
-        autocomplete="current-password"
-        required
-        aria-invalid={shownProblem ? 'true' : undefined}
-        aria-describedby="{uid}-problem"
-        data-testid="operator-step-up-password"
-        class="roomy:h-touch roomy:text-base"
-      />
-    </div>
     <p
       id="{uid}-problem"
       class="text-sm text-destructive empty:hidden"
@@ -158,15 +180,7 @@
     >
       {shownProblem}
     </p>
-    <Button
-      type="submit"
-      class="roomy:min-h-touch"
-      disabled={confirming}
-      data-testid="operator-step-up-submit"
-    >
-      {confirming ? m.operator_working() : m.operator_step_up_submit()}
-    </Button>
-  </form>
+  {/if}
 {/snippet}
 
 {#if mode === 'inline'}

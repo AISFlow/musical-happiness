@@ -154,12 +154,19 @@
 
   onMount(() => {
     if (!account || workspace.me?.processingSuspendedAt !== undefined) return;
-    account.orgDeletionsWaiting().then(
+    let alive = true;
+    const currentAccount = account;
+    signedIn(() => currentAccount.orgDeletionsWaiting()).then(
       (waiting) => {
-        deletionsWaiting = waiting;
+        if (alive) deletionsWaiting = waiting;
       },
-      () => undefined,
+      () => {
+        if (alive) deletionsWaiting = [];
+      },
     );
+    return () => {
+      alive = false;
+    };
   });
 
   /** The part the settings were opened at by name (the yearly privacy notice's link, say). */
@@ -297,6 +304,7 @@
           waiting={deletionsWaiting}
           locale={workspace.locale}
           security={() => accounts.security()}
+          {signedIn}
           confirmPassword={(password: string) =>
             signedIn(() => confirmPassword(workspace, password))}
           onCancelled={() => {

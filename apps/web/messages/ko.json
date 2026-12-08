@@ -4375,7 +4375,7 @@
   "card_flashcard_add": "새 플래시카드",
   "step_up_title": "본인 확인",
   "step_up_description": "계속하려면 비밀번호나 패스키로 한 번 더 확인해 주세요. 확인은 15분 동안 유지됩니다.",
-  "step_up_passkey_only": "이 조직은 여기서 패스키 확인을 요구합니다.",
+  "step_up_passkey_only": "계속하려면 기존 패스키로 확인하세요. 조직에서 패스키를 필수로 요구하는 경우 비밀번호로 추가한 패스키는 24시간 뒤에 사용할 수 있습니다.",
   "step_up_no_passkey": "여기에는 패스키가 필요하지만 이 브라우저에서 쓸 수 있는 패스키가 없습니다. 패스키를 만들 수 있는 기기에서 설정 → 보안에 추가하세요.",
   "step_up_with_passkey": "패스키 사용",
   "step_up_password": "비밀번호",

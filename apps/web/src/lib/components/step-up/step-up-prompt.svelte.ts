@@ -14,11 +14,14 @@ export class StepUpPrompt {
   open = $state(false);
   /** Whether only a passkey will do this time. */
   passkeyOnly = $state(false);
+  /** Monotonic cycle counter so stale in-flight attempts cannot settle a newer prompt. */
+  turn = $state(0);
   #settle: ((stepped: boolean) => void) | undefined;
 
   /** Opens the dialog: true once the session stepped up, false when the reader gave up. */
   ask(passkeyOnly: boolean): Promise<boolean> {
     this.#settle?.(false);
+    this.turn += 1;
     this.passkeyOnly = passkeyOnly;
     this.open = true;
     return new Promise((resolve) => {
@@ -28,12 +31,14 @@ export class StepUpPrompt {
 
   /** The session stepped up: what asked goes on. */
   stepped(): void {
+    this.turn += 1;
     this.open = false;
     this.#finish(true);
   }
 
   /** The dialog closed; what asked gives up unless the session stepped up first. */
   closed(): void {
+    this.turn += 1;
     this.open = false;
     this.#finish(false);
   }

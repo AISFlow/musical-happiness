@@ -218,7 +218,7 @@
       <OrgSso
         read={() => admin.oidcProvider()}
         save={(settings: OidcSettings) => guarded(() => admin.saveOidcProvider(settings))}
-        remove={() => admin.deleteOidcProvider()}
+        remove={() => guarded(() => admin.deleteOidcProvider())}
         onSignIn={onSsoSignIn}
         discard={() => admin.discardOidcPending()}
         endFormer={(createdAt: number) => admin.endOidcFormer(createdAt)}
@@ -329,7 +329,7 @@
       <OrgGeoSettings
         read={() => admin.geoSettings()}
         save={(change: OrgGeoChange) => guarded(() => admin.saveGeoSettings(change))}
-        remove={() => admin.removeGeoSettings()}
+        remove={() => guarded(() => admin.removeGeoSettings())}
       />
     {/key}
 

@@ -37,21 +37,46 @@
   let password = $state('');
   let problem = $state('');
   let working = $state(false);
+  let shown = $state.raw<{ password: boolean; passkey: boolean } | undefined>(undefined);
+  let attemptTurn = 0;
 
-  /** What may be shown, read anew each time the dialog opens. */
-  const offered = $derived(
-    prompt.open
-      ? ways().then(
-          (has) => ({
-            password: has.password && !prompt.passkeyOnly,
-            passkey: has.passkey && passkeysSupported(),
-          }),
-          () => ({ password: !prompt.passkeyOnly, passkey: passkeysSupported() }),
-        )
-      : undefined,
-  );
+  /** Reads what may be shown anew each time the prompt opens or changes policy. */
+  $effect(() => {
+    const open = prompt.open;
+    const passkeyOnly = prompt.passkeyOnly;
+    const turn = prompt.turn;
+    const read = ways;
+    attemptTurn += 1;
+    working = false;
+    problem = '';
+    shown = undefined;
+    if (!open) {
+      password = '';
+      return;
+    }
+    let active = true;
+    void read().then(
+      (has) => {
+        if (!active || prompt.turn !== turn) return;
+        shown = {
+          password: has.password && !passkeyOnly,
+          passkey: has.passkey && passkeysSupported(),
+        };
+      },
+      () => {
+        if (!active || prompt.turn !== turn) return;
+        shown = { password: !passkeyOnly, passkey: passkeysSupported() };
+      },
+    );
+    return () => {
+      active = false;
+      attemptTurn += 1;
+    };
+  });
 
   function close(): void {
+    attemptTurn += 1;
+    working = false;
     password = '';
     problem = '';
     prompt.closed();
@@ -64,19 +89,24 @@
   });
 
   async function attempt(step: () => Promise<void>): Promise<void> {
-    if (working) return;
+    if (working || !prompt.open) return;
+    const run = ++attemptTurn;
+    const promptTurn = prompt.turn;
     working = true;
     problem = '';
     try {
       await step();
+      if (run !== attemptTurn || prompt.turn !== promptTurn) return;
       password = '';
       prompt.stepped();
     } catch (error) {
+      if (run !== attemptTurn || prompt.turn !== promptTurn) return;
       problem = describe(error);
       await tick();
+      if (run !== attemptTurn || prompt.turn !== promptTurn) return;
       field?.focus();
     } finally {
-      working = false;
+      if (run === attemptTurn) working = false;
     }
   }
 </script>
@@ -103,70 +133,68 @@
         {prompt.passkeyOnly ? m.step_up_passkey_only() : m.step_up_description()}
       </Dialog.Description>
     </Dialog.Header>
-    {#await offered then shown}
-      {#if shown}
-        <div class="grid gap-3">
-          {#if shown.passkey}
+    {#if shown}
+      <div class="grid gap-3">
+        {#if shown.passkey}
+          <Button
+            type="button"
+            variant={shown.password ? 'outline' : 'default'}
+            class="roomy:min-h-touch"
+            disabled={working}
+            onclick={() => void attempt(onPasskey)}
+            data-testid="step-up-passkey"
+          >
+            {m.step_up_with_passkey()}
+          </Button>
+        {/if}
+        {#if shown.password}
+          <form
+            class="grid gap-3"
+            aria-labelledby="{uid}-title"
+            onsubmit={(event: SubmitEvent) => {
+              event.preventDefault();
+              const entered = password;
+              void attempt(() => onPassword(entered));
+            }}
+          >
+            <div class="grid gap-1.5">
+              <Label for="{uid}-password">{m.step_up_password()}</Label>
+              <Input
+                bind:ref={field}
+                id="{uid}-password"
+                type="password"
+                bind:value={password}
+                autocomplete="current-password"
+                required
+                aria-invalid={problem ? 'true' : undefined}
+                aria-describedby="{uid}-problem"
+                data-testid="step-up-password"
+                class="roomy:h-touch roomy:text-base"
+              />
+            </div>
             <Button
-              type="button"
-              variant={shown.password ? 'outline' : 'default'}
+              type="submit"
               class="roomy:min-h-touch"
               disabled={working}
-              onclick={() => void attempt(onPasskey)}
-              data-testid="step-up-passkey"
+              data-testid="step-up-submit"
             >
-              {m.step_up_with_passkey()}
+              {working ? m.step_up_working() : m.step_up_submit()}
             </Button>
-          {/if}
-          {#if shown.password}
-            <form
-              class="grid gap-3"
-              aria-labelledby="{uid}-title"
-              onsubmit={(event: SubmitEvent) => {
-                event.preventDefault();
-                const entered = password;
-                void attempt(() => onPassword(entered));
-              }}
-            >
-              <div class="grid gap-1.5">
-                <Label for="{uid}-password">{m.step_up_password()}</Label>
-                <Input
-                  bind:ref={field}
-                  id="{uid}-password"
-                  type="password"
-                  bind:value={password}
-                  autocomplete="current-password"
-                  required
-                  aria-invalid={problem ? 'true' : undefined}
-                  aria-describedby="{uid}-problem"
-                  data-testid="step-up-password"
-                  class="roomy:h-touch roomy:text-base"
-                />
-              </div>
-              <Button
-                type="submit"
-                class="roomy:min-h-touch"
-                disabled={working}
-                data-testid="step-up-submit"
-              >
-                {working ? m.step_up_working() : m.step_up_submit()}
-              </Button>
-            </form>
-          {:else if !shown.passkey}
-            <p class="text-sm text-muted-foreground" data-testid="step-up-none">
-              {m.step_up_no_passkey()}
-            </p>
-          {/if}
-          <p
-            id="{uid}-problem"
-            class="text-sm text-destructive empty:hidden"
-            role="alert"
-            data-testid="step-up-problem"
-          >
-            {problem}
+          </form>
+        {:else if !shown.passkey}
+          <p class="text-sm text-muted-foreground" data-testid="step-up-none">
+            {m.step_up_no_passkey()}
           </p>
-        </div>
-      {/if}
-    {/await}
+        {/if}
+        <p
+          id="{uid}-problem"
+          class="text-sm text-destructive empty:hidden"
+          role="alert"
+          data-testid="step-up-problem"
+        >
+          {problem}
+        </p>
+      </div>
+    {/if}
   </Dialog.Content>
 </Dialog.Root>

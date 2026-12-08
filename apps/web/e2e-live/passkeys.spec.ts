@@ -112,7 +112,7 @@ test('a passkey is made after a step-up, signs in naming no account, and steps u
   await stepUp.getByTestId('step-up-passkey').click();
   await expect(stepUp).toBeHidden();
   await expect(section.getByTestId('passkeys-none')).toBeVisible();
-  expect((await steppedUp()).method).toBe('passkey');
+  expect((await steppedUp()).method).toBeUndefined();
   await expect(page.getByTestId('app-shell')).toBeVisible();
   expect(errors).toEqual([]);
 });

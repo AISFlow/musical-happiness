@@ -46,18 +46,29 @@
   let renaming = $state<{ id: string; label: string } | undefined>(undefined);
   let removing = $state<Passkey | undefined>(undefined);
   let asking = $state(false);
+  let loadSeq = 0;
+  let alive = true;
 
   async function load(): Promise<void> {
+    const seq = ++loadSeq;
     unread = false;
     try {
-      passkeys = await signedIn(async () => (await security()).passkeys());
+      const loaded = await signedIn(async () => (await security()).passkeys());
+      if (!alive || seq !== loadSeq) return;
+      passkeys = loaded;
     } catch {
+      if (!alive || seq !== loadSeq) return;
       unread = true;
     }
   }
 
   $effect(() => {
+    alive = true;
     void load();
+    return () => {
+      alive = false;
+      loadSeq += 1;
+    };
   });
 
   function revealed(section: HTMLElement): void {
@@ -74,18 +85,20 @@
       await signedIn(() => prompt.retrying(() => change(calls), stepUpAsked));
       return true;
     } catch (error) {
-      problem = securityProblem(error);
+      if (alive) problem = securityProblem(error);
       return false;
     } finally {
-      working = false;
-      void load();
+      if (alive) {
+        working = false;
+        void load();
+      }
     }
   }
 
   async function add(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     const named = label.trim();
-    if (named && (await changing((calls) => calls.addPasskey(named)))) {
+    if (named && (await changing((calls) => calls.addPasskey(named))) && alive) {
       label = m.passkeys_default_name();
     }
   }
@@ -95,7 +108,9 @@
     const shown = renaming;
     const named = shown?.label.trim();
     if (!shown || !named) return;
-    if (await changing((calls) => calls.renamePasskey(shown.id, named))) renaming = undefined;
+    if ((await changing((calls) => calls.renamePasskey(shown.id, named))) && alive) {
+      renaming = undefined;
+    }
   }
 </script>
 
@@ -194,6 +209,7 @@
             <Button
               variant="outline"
               class="roomy:min-h-touch"
+              disabled={working}
               aria-label="{m.passkeys_rename()}: {passkey.label}"
               onclick={() => {
                 renaming = { id: passkey.id, label: passkey.label };
@@ -204,6 +220,7 @@
             <Button
               variant="outline"
               class="roomy:min-h-touch"
+              disabled={working}
               aria-label="{m.passkeys_remove()}: {passkey.label}"
               data-testid="passkey-remove"
               onclick={() => {
@@ -236,6 +253,6 @@
   {prompt}
   ways={async () => (await security()).stepUpState()}
   onPassword={confirmPassword}
-  onPasskey={async () => (await security()).stepUpWithPasskey()}
+  onPasskey={() => signedIn(async () => (await security()).stepUpWithPasskey())}
   describe={securityProblem}
 />
