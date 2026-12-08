@@ -1,0 +1,149 @@
+//! What every tracker's reader does to text: plain text written as Markdown, the days
+//! and times trackers write, and lists in one cell.
+
+use fvoci_model::{JsonMap, check_date_value};
+use jiff::civil::{Date, DateTime, Time};
+use jiff::tz::TimeZone;
+use serde_json::Value;
+
+/// `text` escaped so that Markdown reads every letter of it as text: each ASCII
+/// punctuation mark behind a backslash, which `CommonMark` reads as the mark itself.
+pub(crate) fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 8);
+    for letter in text.chars() {
+        if letter.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(letter);
+    }
+    out
+}
+
+/// Plain text as Markdown: each line escaped ([`escape_markdown`]) and its leading
+/// spaces dropped, lines of one paragraph kept apart by hard breaks, and blank lines
+/// between paragraphs.
+pub(crate) fn plain_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 4);
+    let mut paragraph = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            if paragraph {
+                out.push_str("\n\n");
+            }
+            paragraph = false;
+            continue;
+        }
+        if paragraph {
+            out.push_str("\\\n");
+        }
+        out.push_str(&escape_markdown(line));
+        paragraph = true;
+    }
+    out.trim_end().to_owned()
+}
+
+/// The day `raw` names, as `YYYY-MM-DD`: an RFC 3339 time (its UTC day), a day
+/// (`2024-06-03`, maybe followed by a time), or Jira's `03/Jun/24` (maybe followed by a
+/// time).
+pub(crate) fn parse_day(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Ok(timestamp) = raw.parse::<jiff::Timestamp>() {
+        return Some(TimeZone::UTC.to_datetime(timestamp).date().to_string());
+    }
+    if let Some(prefix) = raw.get(..10)
+        && raw
+            .get(10..)
+            .is_none_or(|rest| rest.is_empty() || rest.starts_with([' ', 'T']))
+        && is_day(prefix)
+    {
+        return Some(prefix.to_owned());
+    }
+    jira_day(raw).map(|day| day.to_string())
+}
+
+/// When `raw` says something happened, in milliseconds since the epoch: an RFC 3339
+/// time, a time with an offset (`2024-06-03T09:00:00.000+0000`), a day and time read as
+/// UTC (`2024-06-03 09:00`), or Jira's `03/Jun/24 9:00 AM` read as UTC.
+pub(crate) fn parse_millis(raw: &str) -> Option<i64> {
+    let raw = raw.trim();
+    let at = if let Ok(timestamp) = raw.parse::<jiff::Timestamp>() {
+        timestamp
+    } else if let Ok(zoned) = jiff::fmt::strtime::parse("%Y-%m-%dT%H:%M:%S%.f%z", raw)
+        .and_then(|parsed| parsed.to_timestamp())
+    {
+        zoned
+    } else if let Ok(civil) = raw.parse::<DateTime>() {
+        TimeZone::UTC.to_timestamp(civil).ok()?
+    } else {
+        let (day, time) = raw.split_once(' ').unwrap_or((raw, ""));
+        let day = jira_day(day)?;
+        let time = jira_time(time).unwrap_or(Time::midnight());
+        TimeZone::UTC.to_timestamp(day.to_datetime(time)).ok()?
+    };
+    Some(at.as_millisecond()).filter(|&millis| millis > 0)
+}
+
+/// Whether `text` is a day a card's date takes.
+fn is_day(text: &str) -> bool {
+    let mut value = JsonMap::new();
+    value.insert("from".to_owned(), Value::String(text.to_owned()));
+    check_date_value(&value).is_ok()
+}
+
+/// Jira's day `03/Jun/24` (or `03/Jun/2024`), whatever follows a space.
+fn jira_day(raw: &str) -> Option<Date> {
+    let head = raw.split_whitespace().next()?;
+    let mut parts = head.split('/');
+    let day: i8 = parts.next()?.parse().ok()?;
+    let month = month_of(parts.next()?)?;
+    let year: i16 = parts.next()?.parse().ok()?;
+    let year = if year < 100 { 2000 + year } else { year };
+    if parts.next().is_some() {
+        return None;
+    }
+    Date::new(year, month, day).ok()
+}
+
+/// Jira's time of day `9:00 AM` (or `21:00`).
+fn jira_time(raw: &str) -> Option<Time> {
+    let mut words = raw.split_whitespace();
+    let (hour, minute) = words.next()?.split_once(':')?;
+    let mut hour: i8 = hour.parse().ok()?;
+    let minute: i8 = minute.get(..2).unwrap_or(minute).parse().ok()?;
+    match words.next().map(str::to_ascii_uppercase).as_deref() {
+        Some("PM") if hour < 12 => hour += 12,
+        Some("AM") if hour == 12 => hour = 0,
+        _ => {}
+    }
+    Time::new(hour, minute, 0, 0).ok()
+}
+
+/// The month a three-letter English name names.
+fn month_of(name: &str) -> Option<i8> {
+    const MONTHS: [&str; 12] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+    ];
+    let name = name.get(..3)?.to_ascii_lowercase();
+    let index = MONTHS.iter().position(|month| *month == name)?;
+    i8::try_from(index + 1).ok()
+}
+
+/// The items of a cell that lists several, split at `separator`: each trimmed, and the
+/// blank ones left out.
+pub(crate) fn split_list(raw: &str, separator: char) -> Vec<String> {
+    raw.split(separator)
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `raw` trimmed, or `None` for a blank one.
+pub(crate) fn non_blank(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}

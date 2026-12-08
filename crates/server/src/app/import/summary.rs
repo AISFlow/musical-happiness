@@ -32,9 +32,31 @@ pub enum ImportFormat {
     Trello,
     /// Notion Markdown and CSV ZIP export.
     Notion,
+    /// Confluence space export ZIP (HTML, storage-format XML or Markdown) into a wiki.
+    Confluence,
+    /// Jira issues (CSV or JSON) into a board.
+    Jira,
+    /// Linear issues (CSV or JSON) into a board.
+    Linear,
+    /// GitHub issues (JSON) into a board.
+    Github,
+    /// Asana tasks (CSV or JSON) into a board.
+    Asana,
 }
 
 impl ImportFormat {
+    /// Every format, in the order the import dialog offers them.
+    pub const ALL: [Self; 8] = [
+        Self::Fvoci,
+        Self::Trello,
+        Self::Notion,
+        Self::Confluence,
+        Self::Jira,
+        Self::Linear,
+        Self::Github,
+        Self::Asana,
+    ];
+
     /// Wire representation of the import format.
     #[must_use]
     pub const fn as_str(self) -> &'static str {
@@ -42,14 +64,27 @@ impl ImportFormat {
             Self::Fvoci => "fvoci",
             Self::Trello => "trello",
             Self::Notion => "notion",
+            Self::Confluence => "confluence",
+            Self::Jira => "jira",
+            Self::Linear => "linear",
+            Self::Github => "github",
+            Self::Asana => "asana",
         }
     }
 
-    /// Validates that an uploaded file name and byte size match this import format.
-    ///
-    /// - `fvoci`: requires `.fvoci` or `.zip` and non-empty bytes.
-    /// - `trello`: requires `.json` and non-empty bytes.
-    /// - `notion`: requires `.zip` and non-empty bytes.
+    /// The file extensions an upload of this format may have, in small letters.
+    #[must_use]
+    pub const fn extensions(self) -> &'static [&'static str] {
+        match self {
+            Self::Fvoci => &["fvoci", "zip"],
+            Self::Trello | Self::Github => &["json"],
+            Self::Notion | Self::Confluence => &["zip"],
+            Self::Jira | Self::Linear | Self::Asana => &["csv", "json"],
+        }
+    }
+
+    /// Validates that an uploaded file name and byte size match this import format: the
+    /// bytes are not empty and the name ends in one of [`Self::extensions`].
     ///
     /// # Errors
     ///
@@ -63,22 +98,18 @@ impl ImportFormat {
             .extension()
             .and_then(|e| e.to_str())
             .map(str::to_ascii_lowercase);
-        let ok = match self {
-            Self::Fvoci => matches!(ext.as_deref(), Some("fvoci" | "zip")),
-            Self::Trello => matches!(ext.as_deref(), Some("json")),
-            Self::Notion => matches!(ext.as_deref(), Some("zip")),
-        };
-        if !ok {
-            let expected = match self {
-                Self::Fvoci => ".fvoci or .zip",
-                Self::Trello => ".json",
-                Self::Notion => ".zip",
-            };
-            return Err(AppError::bad_request(format_args!(
-                "import format `{self}` requires a {expected} file"
-            )));
+        if ext.is_some_and(|ext| self.extensions().contains(&ext.as_str())) {
+            return Ok(());
         }
-        Ok(())
+        let expected = self
+            .extensions()
+            .iter()
+            .map(|ext| format!(".{ext}"))
+            .collect::<Vec<_>>()
+            .join(" or ");
+        Err(AppError::bad_request(format_args!(
+            "import format `{self}` requires a {expected} file"
+        )))
     }
 }
 
@@ -97,12 +128,10 @@ impl FromStr for ImportFormat {
     type Err = ParseImportFormatError;
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
-        match value {
-            "fvoci" => Ok(Self::Fvoci),
-            "trello" => Ok(Self::Trello),
-            "notion" => Ok(Self::Notion),
-            other => Err(ParseImportFormatError(other.to_owned())),
-        }
+        Self::ALL
+            .into_iter()
+            .find(|format| format.as_str() == value)
+            .ok_or_else(|| ParseImportFormatError(value.to_owned()))
     }
 }
 

@@ -1,6 +1,7 @@
 <!--
-  Archive export and multi-format import (`fvoci`, `trello`, `notion`) inside the
-  workspace settings dialog. Shows inline upload progress while an import runs,
+  Archive export and multi-format import (`fvoci`, `trello`, `notion`, `confluence`,
+  `jira`, `linear`, `github`, `asana`: `import-formats.ts`) inside the workspace
+  settings dialog. Shows inline upload progress while an import runs,
   then renders a structured result summary with created counts, skipped/warning
   details, members left out, and direct links to newly created boards or wikis.
 -->
@@ -23,6 +24,7 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import type { PackFolderError } from './folder-zip.ts';
+  import { ACCEPT_BY_FORMAT, FORMAT_LABELS, importHint } from './import-formats.ts';
   import SettingChoice from './SettingChoice.svelte';
 
   interface Props {
@@ -65,28 +67,7 @@
     };
   }
 
-  const ACCEPT_BY_FORMAT: Record<ImportFormat, string> = {
-    fvoci: '.fvoci,.zip,application/zip',
-    trello: '.json,application/json',
-    notion: '.zip,application/zip',
-  };
-
-  const FORMAT_LABELS: Record<ImportFormat, () => string> = {
-    fvoci: m.shell_import_format_fvoci,
-    trello: m.shell_import_format_trello,
-    notion: m.shell_import_format_notion,
-  };
-
-  const hintText = $derived.by(() => {
-    switch (format) {
-      case 'trello':
-        return m.shell_import_hint_trello({ workspace: workspaceName });
-      case 'notion':
-        return m.shell_import_hint_notion({ workspace: workspaceName });
-      default:
-        return m.shell_import_hint({ workspace: workspaceName });
-    }
-  });
+  const hintText = $derived(importHint(format, workspaceName));
 
   const activeImport = $derived(
     workspace.transfers

@@ -1,5 +1,6 @@
 //! Importing boards and wikis from the native `.fvoci` archive format of version 1
-//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP).
+//! (`super::export`) and external exports (Trello JSON, Notion Markdown & CSV ZIP, a
+//! Confluence space ZIP, and Jira, Linear, GitHub Issues or Asana issues).
 //!
 //! Native `fvoci` imports stream each `container.jsonl` in two passes (`native_stream`):
 //! Pass 1 scans and validates line by line without holding block bodies in RAM, files
@@ -13,8 +14,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use fvoci_model::{
-    ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerKind, ContainerMember,
-    ContainersAndBlocks, PageLimits, Upload, WorkspaceRole,
+    ArchiveHeader, CardPropertyDefinition, CleanFilename, ContainerMember, ContainersAndBlocks,
+    PageLimits, Upload, WorkspaceRole,
 };
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization as _;
@@ -108,7 +109,7 @@ impl App {
     }
 
     /// Like [`App::import_external_archive`], with caller-supplied [`BundleLimits`] applied
-    /// to external formats (`trello` and `notion`). Native `fvoci` archives use the
+    /// to external formats (all but `fvoci`). Native `fvoci` archives use the
     /// server's fixed native archive bounds and organization file limit.
     ///
     /// # Errors
@@ -149,6 +150,11 @@ impl App {
                 self.commit_staged_archive(staged, Some(&bundle), &options, &limits)
                     .await
             }
+            ImportFormat::Confluence => self.import_confluence(path, &options, limits).await,
+            ImportFormat::Jira
+            | ImportFormat::Linear
+            | ImportFormat::Github
+            | ImportFormat::Asana => self.import_tracker(path, format, &options, &limits).await,
         }
     }
 
@@ -413,24 +419,6 @@ async fn check_native_unpacked_budget(zip: &Archive, largest_file: u64) -> Resul
     Ok(())
 }
 
-/// Tallies created container counts into `counts` and returns container IDs in creation order.
-fn tally_container_counts(
-    created_order: &[(ContainerKind, String)],
-    counts: &mut ImportCounts,
-) -> Vec<String> {
-    let mut container_ids = Vec::with_capacity(created_order.len());
-    for (kind, id) in created_order {
-        match kind {
-            ContainerKind::Board => counts.boards += 1,
-            ContainerKind::Wiki => counts.wikis += 1,
-            ContainerKind::Course => counts.courses += 1,
-            ContainerKind::Diary | ContainerKind::Trip => {}
-        }
-        container_ids.push(id.clone());
-    }
-    container_ids
-}
-
 /// Validates an archive's `version.json`.
 fn check_version(bytes: &[u8]) -> Result<(), AppError> {
     let header: ArchiveHeader = serde_json::from_slice(bytes).map_err(|error| {
@@ -466,6 +454,7 @@ mod archive;
 mod bundle;
 mod bundle_path;
 mod bundle_stream;
+mod confluence;
 mod document;
 #[cfg(test)]
 mod external_tests;
@@ -485,6 +474,7 @@ mod staged_blobs;
 mod summary;
 #[cfg(test)]
 mod tests;
+mod trackers;
 mod trello;
 mod trello_wire;
 mod zip_name;

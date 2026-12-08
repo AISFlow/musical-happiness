@@ -36,22 +36,22 @@ const LEFT_OUT: [&str; 25] = [
 
 /// A page: its nodes, the document first (index 0).
 #[derive(Debug, Default)]
-pub(super) struct Page {
+pub(crate) struct Page {
     nodes: Vec<Item>,
 }
 
 /// One node of a [`Page`].
 #[derive(Debug)]
-pub(super) struct Item {
+pub(crate) struct Item {
     /// Its parent; the document is its own.
-    pub(super) parent: usize,
-    pub(super) children: Vec<usize>,
-    pub(super) kind: Kind,
+    pub(crate) parent: usize,
+    pub(crate) children: Vec<usize>,
+    pub(crate) kind: Kind,
 }
 
 /// What a node of a [`Page`] is.
 #[derive(Debug)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     /// The document.
     Document,
     /// An HTML element: its name in small letters, and its attributes.
@@ -65,17 +65,17 @@ pub(super) enum Kind {
 
 impl Page {
     /// How many nodes the page holds.
-    pub(super) fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
 
     /// The node at `index`.
-    pub(super) fn item(&self, index: usize) -> &Item {
+    pub(crate) fn item(&self, index: usize) -> &Item {
         &self.nodes[index]
     }
 
     /// The name of the element at `index`, `""` for any other node.
-    pub(super) fn tag(&self, index: usize) -> &str {
+    pub(crate) fn tag(&self, index: usize) -> &str {
         match &self.nodes[index].kind {
             Kind::Element { tag, .. } => tag,
             Kind::Document | Kind::Text(_) => "",
@@ -83,7 +83,7 @@ impl Page {
     }
 
     /// The value of the attribute `name` of the element at `index`.
-    pub(super) fn attr(&self, index: usize, name: &str) -> Option<&str> {
+    pub(crate) fn attr(&self, index: usize, name: &str) -> Option<&str> {
         match &self.nodes[index].kind {
             Kind::Element { attrs, .. } => attrs
                 .iter()
@@ -94,14 +94,14 @@ impl Page {
     }
 
     /// The elements named `tag`, in the order of the document.
-    pub(super) fn elements(&self, tag: &str) -> Vec<usize> {
+    pub(crate) fn elements(&self, tag: &str) -> Vec<usize> {
         (0..self.nodes.len())
             .filter(|&index| self.tag(index) == tag)
             .collect()
     }
 
     /// The nodes under `index`, itself first, in the order of the document.
-    pub(super) fn descendants(&self, index: usize) -> Vec<usize> {
+    pub(crate) fn descendants(&self, index: usize) -> Vec<usize> {
         let mut found = Vec::new();
         let mut stack = vec![index];
         while let Some(at) = stack.pop() {
@@ -112,12 +112,12 @@ impl Page {
     }
 
     /// The text under `index`, its spaces as they are.
-    pub(super) fn text(&self, index: usize) -> String {
+    pub(crate) fn text(&self, index: usize) -> String {
         self.text_bounded(index, usize::MAX)
     }
 
     /// Up to `limit` characters of the text under `index`, its spaces as they are.
-    pub(super) fn text_bounded(&self, index: usize, limit: usize) -> String {
+    pub(crate) fn text_bounded(&self, index: usize, limit: usize) -> String {
         let mut text = String::new();
         let mut count = 0;
         let mut stack = vec![index];
@@ -144,7 +144,7 @@ impl Page {
     }
 
     /// Takes every node marked in `removed` out of the page, with what is under it.
-    pub(super) fn prune_all(&mut self, removed: &[bool]) {
+    pub(crate) fn prune_all(&mut self, removed: &[bool]) {
         for (index, item) in self.nodes.iter_mut().enumerate() {
             if !removed[index] {
                 item.children.retain(|&child| !removed[child]);
@@ -168,23 +168,23 @@ impl Page {
 
 /// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names:
 /// of a page that passes a bound of [`Spent`] or [`READING_TIME`], what came before.
-pub(super) fn parse(html: &str) -> Page {
+pub(crate) fn parse(html: &str) -> Page {
     parse_within(html, READING_TIME)
 }
 
 /// When a reading that begins now ends: one [`READING_TIME`] on. The pages of a feed's
 /// entries are read until one such time together, not each for a time of its own.
-pub(super) fn reading_ends() -> Instant {
+pub(crate) fn reading_ends() -> Instant {
     Instant::now() + READING_TIME
 }
 
 /// [`parse`], reading until `ends` at the latest: nothing once it has passed.
-pub(super) fn parse_until(html: &str, ends: Instant) -> Page {
+pub(crate) fn parse_until(html: &str, ends: Instant) -> Page {
     parse_within(html, ends.saturating_duration_since(Instant::now()))
 }
 
 /// [`parse`], reading for at most `time`.
-pub(super) fn parse_within(html: &str, time: Duration) -> Page {
+pub(crate) fn parse_within(html: &str, time: Duration) -> Page {
     let started = Instant::now();
     let spent = Rc::new(Spent::default());
     let mut parser = parse_document(Sink::new(Rc::clone(&spent)), ParseOpts::default());

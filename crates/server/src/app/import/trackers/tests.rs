@@ -1,0 +1,402 @@
+//! The trackers' readers and the board they make: Jira CSV (repeated columns, wiki
+//! markup, comments) and JSON (ADF, links, custom fields), Linear, GitHub Issues and
+//! Asana; parents, "is blocked by" relations without loops, the limits, and exports
+//! of other shapes refused.
+
+use fvoci_model::{
+    Block, BlockType, CARD_VALUES_FIELD, CardPropertyDefinition, MAX_CARD_DEPTH, PropertyType,
+};
+use serde_json::{Value, json};
+
+use super::adf::adf_to_markdown;
+use super::jira_markup::jira_to_markdown;
+use super::text::{parse_day, parse_millis};
+use super::{TrackerLimits, convert_export};
+use crate::app::import::staged::StagedArchive;
+use crate::app::import::summary::{BundleLimits, ImportFormat};
+use crate::error::ErrorKind;
+
+fn limits() -> TrackerLimits {
+    TrackerLimits::of(&BundleLimits::default())
+}
+
+fn convert(format: ImportFormat, text: &str) -> StagedArchive {
+    convert_export(format, text.as_bytes(), &limits()).expect("converted")
+}
+
+fn property<'a>(archive: &'a StagedArchive, name: &str) -> &'a CardPropertyDefinition {
+    archive.containers[0]
+        .container
+        .card_properties
+        .iter()
+        .find(|definition| definition.name == name)
+        .unwrap_or_else(|| panic!("no property {name}"))
+}
+
+fn card<'a>(archive: &'a StagedArchive, title: &str) -> &'a Block {
+    archive.containers[0]
+        .blocks
+        .iter()
+        .find(|block| block.block_type == BlockType::Card && block.title == title)
+        .unwrap_or_else(|| panic!("no card {title}"))
+}
+
+fn value<'a>(block: &'a Block, property: &CardPropertyDefinition) -> Option<&'a Value> {
+    block.fields.get(CARD_VALUES_FIELD)?.get(&property.id)
+}
+
+fn option_label(property: &CardPropertyDefinition, id: &Value) -> String {
+    property
+        .options
+        .iter()
+        .find(|option| Some(option.id.as_str()) == id.as_str())
+        .map(|option| option.label.clone())
+        .unwrap_or_default()
+}
+
+fn comments_of<'a>(archive: &'a StagedArchive, card: &Block) -> Vec<&'a Block> {
+    archive.containers[0]
+        .blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::Comment && block.parent_id == card.id)
+        .collect()
+}
+
+fn body_text(block: &Block) -> String {
+    serde_json::to_string(&block.body).expect("body")
+}
+
+fn predecessors(block: &Block, relation: &CardPropertyDefinition) -> Vec<String> {
+    value(block, relation)
+        .and_then(Value::as_array)
+        .map(|links| {
+            links
+                .iter()
+                .filter_map(|link| link.get("card").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+const JIRA_CSV: &str = "Summary,Issue key,Issue id,Issue Type,Status,Priority,Assignee,Labels,Labels,Due date,Custom field (Start date),Parent,Inward issue link (Blocks),Outward issue link (Blocks),Description,Comment,Comment,Project name\n\
+Epic one,DEV-1,1001,Epic,To Do,High,,,,,,,,,,,,Developer Portal\n\
+Build API,DEV-2,1002,Story,In Progress,Medium,Alice Kim,backend,api,15/Jun/24,03/Jun/24,DEV-1,,DEV-3,\"h2. Goal\n{code:java}int x = 1;{code}\n{info}Read *this*{info}\",\"31/Mar/24 6:49 AM;bob;Looks *good*\",\"01/Apr/24 9:00 AM;carol;Second\",Developer Portal\n\
+Ship UI,DEV-3,1003,Story,Done,Low,,frontend,,,,,DEV-2,,,,,Developer Portal\n";
+
+#[test]
+fn jira_csv_makes_a_board_with_keys_parents_relations_and_comments() {
+    let archive = convert(ImportFormat::Jira, JIRA_CSV);
+    let board = &archive.containers[0];
+    assert_eq!(board.container.title, "Developer Portal");
+    let key = property(&archive, "Issue Key");
+    assert_eq!(key.property_type, PropertyType::Text);
+    let status = property(&archive, "Status");
+    let labels: Vec<&str> = status
+        .options
+        .iter()
+        .map(|option| option.label.as_str())
+        .collect();
+    assert_eq!(labels, ["To Do", "In Progress", "Done"]);
+    let epic = card(&archive, "Epic one");
+    let api = card(&archive, "Build API");
+    let ui = card(&archive, "Ship UI");
+    assert_eq!(value(api, key), Some(&json!("DEV-2")));
+    assert_eq!(api.parent_id, epic.id);
+    assert_eq!(
+        option_label(status, value(api, status).expect("status")),
+        "In Progress"
+    );
+    let label_property = property(&archive, "Labels");
+    assert_eq!(
+        value(api, label_property)
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+    let dates = property(&archive, "Dates");
+    assert_eq!(
+        value(api, dates),
+        Some(&json!({"from": "2024-06-03", "to": "2024-06-15"}))
+    );
+    let relation = property(&archive, "Blocked by");
+    assert_eq!(predecessors(ui, relation), [api.id.clone()]);
+    assert!(predecessors(api, relation).is_empty());
+    let description = body_text(api);
+    assert!(
+        description.contains("codeBlock") && description.contains("int x = 1;"),
+        "{description}"
+    );
+    assert!(description.contains("callout"), "{description}");
+    let comments = comments_of(&archive, api);
+    assert_eq!(comments.len(), 2);
+    let first = body_text(comments[0]);
+    assert!(
+        first.contains("가져옴: bob") && first.contains("good"),
+        "{first}"
+    );
+    assert!(comments[0].created_at < comments[1].created_at);
+    let views: Vec<&Block> = board
+        .blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::View)
+        .collect();
+    assert_eq!(views.len(), 2, "a Kanban and a Gantt view");
+    let gantt = views
+        .iter()
+        .find(|view| view.fields.get("viewType") == Some(&json!("gantt")))
+        .expect("gantt");
+    assert_eq!(
+        gantt.fields.get("dependencyPropertyId"),
+        Some(&json!(relation.id))
+    );
+}
+
+#[test]
+fn jira_json_reads_adf_links_and_custom_fields() {
+    let search = json!({
+        "names": {"customfield_10015": "Start date", "customfield_10014": "Epic Link"},
+        "issues": [
+            {"key": "OPS-1", "id": "1", "fields": {"summary": "Epic", "issuetype": {"name": "Epic"},
+                "status": {"name": "Backlog"}, "project": {"name": "Ops"}}},
+            {"key": "OPS-2", "id": "2", "fields": {
+                "summary": "Rotate keys", "status": {"name": "In Review"}, "priority": {"name": "Highest"},
+                "labels": ["security"], "duedate": "2024-07-01", "customfield_10015": "2024-06-20",
+                "customfield_10014": "OPS-1", "assignee": {"displayName": "Dana"},
+                "description": {"type": "doc", "version": 1, "content": [
+                    {"type": "panel", "attrs": {"panelType": "warning"}, "content": [
+                        {"type": "paragraph", "content": [{"type": "text", "text": "Careful", "marks": [{"type": "strong"}]}]}]},
+                    {"type": "codeBlock", "attrs": {"language": "bash"}, "content": [{"type": "text", "text": "echo hi"}]}]},
+                "issuelinks": [{"type": {"name": "Blocks", "inward": "is blocked by", "outward": "blocks"},
+                    "inwardIssue": {"key": "OPS-3"}}],
+                "comment": {"comments": [{"author": {"displayName": "Eve"}, "created": "2024-06-21T10:00:00.000+0900",
+                    "body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "On it"}]}]}}]}
+            }},
+            {"key": "OPS-3", "id": "3", "fields": {"summary": "Audit", "status": {"name": "Done"}}}
+        ]
+    });
+    let archive = convert(ImportFormat::Jira, &search.to_string());
+    assert_eq!(archive.containers[0].container.title, "Ops");
+    let rotate = card(&archive, "Rotate keys");
+    let epic = card(&archive, "Epic");
+    let audit = card(&archive, "Audit");
+    assert_eq!(rotate.parent_id, epic.id, "the epic link is the parent");
+    let dates = property(&archive, "Dates");
+    assert_eq!(
+        value(rotate, dates),
+        Some(&json!({"from": "2024-06-20", "to": "2024-07-01"}))
+    );
+    let relation = property(&archive, "Blocked by");
+    assert_eq!(predecessors(rotate, relation), [audit.id.clone()]);
+    let description = body_text(rotate);
+    assert!(
+        description.contains("callout") && description.contains("echo hi"),
+        "{description}"
+    );
+    let comments = comments_of(&archive, rotate);
+    assert!(body_text(comments[0]).contains("가져옴: Eve"));
+    assert_eq!(comments[0].created_at, 1_718_931_600_000);
+}
+
+#[test]
+fn linear_csv_and_json_read_their_shapes() {
+    let csv = "ID,Team,Title,Description,Status,Priority,Labels,Assignee,Due Date,Parent issue\n\
+               ENG-1,Engineering,Parent,,Todo,High,\"bug, ui\",,,\n\
+               ENG-2,Engineering,Child,**bold**,In Progress,Urgent,,Kim,2024-08-01,ENG-1\n";
+    let archive = convert(ImportFormat::Linear, csv);
+    assert_eq!(
+        card(&archive, "Child").parent_id,
+        card(&archive, "Parent").id
+    );
+    assert!(body_text(card(&archive, "Child")).contains("bold"));
+    let json = json!({"data": {"issues": {"nodes": [
+        {"identifier": "ENG-5", "title": "Blocker", "state": {"name": "Todo"}, "priority": 1,
+         "relations": {"nodes": [{"type": "blocks", "relatedIssue": {"identifier": "ENG-6"}}]}},
+        {"identifier": "ENG-6", "title": "Blocked", "state": {"name": "Backlog"}, "priority": 0,
+         "comments": {"nodes": [{"body": "Waiting", "user": {"name": "Lee"}, "createdAt": "2024-01-01T00:00:00Z"}]}}
+    ]}}});
+    let archive = convert(ImportFormat::Linear, &json.to_string());
+    let relation = property(&archive, "Blocked by");
+    assert_eq!(
+        predecessors(card(&archive, "Blocked"), relation),
+        [card(&archive, "Blocker").id.clone()]
+    );
+    let priority = property(&archive, "Priority");
+    let urgent = value(card(&archive, "Blocker"), priority).expect("priority");
+    assert_eq!(option_label(priority, urgent), "Urgent");
+}
+
+#[test]
+fn github_issues_keep_numbers_labels_and_milestones() {
+    let issues = json!([
+        {"number": 412, "title": "Crash on start", "body": "> [!WARNING]\n> Boom", "state": "OPEN",
+         "labels": [{"name": "bug"}, {"name": "priority: high"}], "milestone": {"title": "v1", "dueOn": "2024-09-30T00:00:00Z"},
+         "assignees": [{"login": "octo"}], "url": "https://github.com/acme/app/issues/412",
+         "comments": [{"author": {"login": "hubot"}, "body": "Repro?", "createdAt": "2024-09-01T00:00:00Z"}]},
+        {"number": 413, "title": "A pull request", "state": "OPEN", "pull_request": {"url": "x"}},
+        {"number": 414, "title": "Sub task", "state": "CLOSED", "stateReason": "NOT_PLANNED", "parent": {"number": 412},
+         "blockedBy": [412]}
+    ]);
+    let archive = convert(ImportFormat::Github, &issues.to_string());
+    assert_eq!(archive.containers[0].container.title, "acme/app");
+    let crash = card(&archive, "Crash on start");
+    let key = property(&archive, "Issue Key");
+    assert_eq!(value(crash, key), Some(&json!("#412")));
+    let priority = property(&archive, "Priority");
+    assert_eq!(
+        option_label(priority, value(crash, priority).expect("priority")),
+        "high"
+    );
+    let sub = card(&archive, "Sub task");
+    assert_eq!(sub.parent_id, crash.id);
+    let status = property(&archive, "Status");
+    assert_eq!(
+        option_label(status, value(sub, status).expect("status")),
+        "Closed (not planned)"
+    );
+    assert!(
+        archive.containers[0]
+            .blocks
+            .iter()
+            .all(|block| block.title != "A pull request"),
+        "pull requests are left out"
+    );
+    let error = convert_export(ImportFormat::Github, b"number,title\n1,x\n", &limits())
+        .expect_err("CSV is refused");
+    assert_eq!(error.kind(), ErrorKind::BadRequest);
+}
+
+#[test]
+fn asana_csv_sections_parents_and_dependencies() {
+    let csv = "Task ID,Created At,Completed At,Last Modified,Name,Section/Column,Assignee,Assignee Email,Start Date,Due Date,Tags,Notes,Projects,Parent task,Blocked By (Dependencies),Blocking (Dependencies)\n\
+               1,2024-01-01,,2024-01-02,Design,Doing,Kim,,2024-02-01,2024-02-10,\"ux, web\",Line one\nLine two,Website,,,\n\
+               2,2024-01-01,2024-01-05,2024-01-05,Mockups,Done,,,,,,,Website,Design,,3\n\
+               3,2024-01-01,,2024-01-02,Build,To do,,,,,,,Website,,2,\n";
+    let archive = convert(ImportFormat::Asana, csv);
+    assert_eq!(archive.containers[0].container.title, "Website");
+    let design = card(&archive, "Design");
+    let mockups = card(&archive, "Mockups");
+    let build = card(&archive, "Build");
+    assert_eq!(mockups.parent_id, design.id, "the parent task is named");
+    let relation = property(&archive, "Blocked by");
+    assert_eq!(predecessors(build, relation), [mockups.id.clone()]);
+    let status = property(&archive, "Status");
+    assert_eq!(
+        option_label(status, value(design, status).expect("status")),
+        "Doing"
+    );
+    let notes = body_text(design);
+    assert!(
+        notes.contains("Line one") && notes.contains("Line two"),
+        "{notes}"
+    );
+
+    let json = json!({"data": [
+        {"gid": "11", "name": "Plan", "completed": false, "memberships": [{"section": {"name": "Now"}, "project": {"name": "Roadmap"}}],
+         "custom_fields": [{"name": "Priority", "display_value": "High"}], "dependents": [{"gid": "12"}],
+         "stories": [{"type": "comment", "text": "First!", "created_by": {"name": "Ann"}, "created_at": "2024-03-01T00:00:00Z"},
+                     {"type": "system", "text": "changed the due date"}]},
+        {"gid": "12", "name": "Do", "completed": true}
+    ]});
+    let archive = convert(ImportFormat::Asana, &json.to_string());
+    assert_eq!(archive.containers[0].container.title, "Roadmap");
+    let relation = property(&archive, "Blocked by");
+    assert_eq!(
+        predecessors(card(&archive, "Do"), relation),
+        [card(&archive, "Plan").id.clone()]
+    );
+    let comments = comments_of(&archive, card(&archive, "Plan"));
+    assert_eq!(comments.len(), 1, "only comment stories are comments");
+}
+
+#[test]
+fn loops_of_parents_and_blocks_are_broken_and_depth_is_held() {
+    let mut rows = String::from("Summary,Issue key,Status,Parent,Inward issue link (Blocks)\n");
+    // A1 <- A2 <- A3 <- A4 <- A5 (parents), and A1 blocked by A2 blocked by A1.
+    rows.push_str("One,A-1,To Do,A-5,A-2\nTwo,A-2,To Do,A-1,A-1\nThree,A-3,To Do,A-2,A-3\n");
+    rows.push_str("Four,A-4,To Do,A-3,\nFive,A-5,To Do,A-4,\nSix,A-6,To Do,A-9,\n");
+    let archive = convert(ImportFormat::Jira, &rows);
+    let board = &archive.containers[0];
+    let cards: Vec<&Block> = board
+        .blocks
+        .iter()
+        .filter(|block| block.block_type == BlockType::Card)
+        .collect();
+    assert_eq!(cards.len(), 6);
+    let depth_of = |block: &Block| {
+        let mut depth = 1;
+        let mut at = block.parent_id.clone();
+        while let Some(parent) = cards.iter().find(|card| card.id == at) {
+            depth += 1;
+            assert!(depth <= 10, "parents go round");
+            at = parent.parent_id.clone();
+        }
+        depth
+    };
+    for card in &cards {
+        assert!(depth_of(card) <= usize::try_from(MAX_CARD_DEPTH).expect("depth"));
+    }
+    let relation = property(&archive, "Blocked by");
+    let one = card(&archive, "One");
+    let two = card(&archive, "Two");
+    let three = card(&archive, "Three");
+    let both = predecessors(one, relation).len() + predecessors(two, relation).len();
+    assert_eq!(both, 1, "a loop of two blocks keeps one");
+    assert!(
+        predecessors(three, relation).is_empty(),
+        "an issue blocks not itself"
+    );
+    assert!(card(&archive, "Six").parent_id.is_empty());
+    assert!(!archive.summary.warnings.is_empty());
+}
+
+#[test]
+fn exports_past_the_limits_or_of_other_shapes_are_refused() {
+    let mut csv = String::from("Summary,Issue key\n");
+    for at in 0..=10_000 {
+        csv.push_str(&format!("Issue {at},K-{at}\n"));
+    }
+    let error =
+        convert_export(ImportFormat::Jira, csv.as_bytes(), &limits()).expect_err("too many");
+    assert_eq!(error.kind(), ErrorKind::PayloadTooLarge, "{error}");
+    for (format, text) in [
+        (ImportFormat::Jira, "a,b\n1,2\n"),
+        (
+            ImportFormat::Linear,
+            "{\"issues\": [{\"title\": \"no id\"}]}",
+        ),
+        (ImportFormat::Asana, "[1, 2"),
+        (ImportFormat::Jira, "\u{0}"),
+        (ImportFormat::Asana, "{\"data\": []}"),
+    ] {
+        let error = convert_export(format, text.as_bytes(), &limits()).expect_err(text);
+        assert_eq!(error.kind(), ErrorKind::BadRequest, "{text}: {error}");
+    }
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    let error = convert_export(ImportFormat::Linear, deep.as_bytes(), &limits()).expect_err("deep");
+    assert_eq!(error.kind(), ErrorKind::BadRequest, "{error}");
+}
+
+#[test]
+fn markup_and_days_read_as_written() {
+    assert_eq!(
+        jira_to_markdown(
+            "h1. Title\n* one\n** two\n{noformat}a `b`{noformat}\n[site|https://x.y] [bad|javascript:x] {{mono}}"
+        ),
+        "# Title\n\n- one\n    - two\n\n```\na `b`\n```\n\n[site](<https://x.y>) bad `mono`"
+    );
+    let adf = json!({"type": "doc", "content": [
+        {"type": "bulletList", "content": [{"type": "listItem", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a*b"}]}]}]},
+        {"type": "taskList", "content": [{"type": "taskItem", "attrs": {"state": "DONE"}, "content": [{"type": "text", "text": "done"}]}]}
+    ]});
+    assert_eq!(adf_to_markdown(&adf), "- a\\*b\n\n- [x] done");
+    assert_eq!(
+        parse_day("2024-06-03T23:30:00-05:00").as_deref(),
+        Some("2024-06-04")
+    );
+    assert_eq!(parse_day("3/Jun/24").as_deref(), Some("2024-06-03"));
+    assert_eq!(parse_day("June"), None);
+    assert_eq!(
+        parse_millis("2024-01-01T00:00:00Z"),
+        Some(1_704_067_200_000)
+    );
+}
