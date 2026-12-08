@@ -425,9 +425,13 @@ test('what the reader may not see, their own diary’s entry or a colleague’s 
     await page.waitForTimeout(600);
     await expect(page.getByTestId('reference-preview')).toHaveCount(0);
   }
-  // The local graph is the page alone.
+  // The local graph is the page alone, one link out and two: it says nothing links here.
   const graph = page.getByTestId('local-graph');
-  await expect(graph.getByTestId('local-graph-node')).toHaveCount(1);
+  for (const depth of ['1', '2']) {
+    await graph.getByTestId(`local-graph-depth-${depth}`).click();
+    await expect(graph.getByText('Nothing links here yet.')).toBeVisible();
+    await expect(graph.getByTestId('local-graph-node')).toHaveCount(0);
+  }
   await expect(page.locator('body')).not.toContainText('Their secret plan');
   expect(errors).toEqual([]);
   await page.context().close();
