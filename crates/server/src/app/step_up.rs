@@ -183,7 +183,7 @@ impl App {
             return Err(refused(webauthn::Refused::Counter));
         }
         tracing::info!(user_id = %session.user_id, session_id = %session.id, "a session stepped up with a passkey");
-        self.ws().session_gave_password(&session.id, &rotated);
+        self.ws().session_goes_on_under(&session.id, &rotated);
         Ok(rotated)
     }
 }

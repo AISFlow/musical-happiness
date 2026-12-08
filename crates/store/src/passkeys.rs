@@ -14,7 +14,7 @@
 mod challenges;
 mod standing;
 
-use fvoci_model::passkey::{PASSKEYS_PER_ACCOUNT_MAX, Passkey, PasskeyMadeBy, StepUpMethod};
+use fvoci_model::passkey::{PASSKEYS_PER_ACCOUNT_MAX, Passkey, StepUpMethod};
 use fvoci_model::{EndedSessionScope, MailKind};
 
 pub(crate) use challenges::delete_ended_challenges;
@@ -23,7 +23,7 @@ pub use standing::PasskeyStanding;
 pub(crate) use standing::{latest_created_at, remove_made_after};
 
 use crate::Store;
-use crate::db::{Id, LockRank, Param, Row, RowLock, Scope, Time, to_json_text};
+use crate::db::{Id, Param, Row, RowLock, Scope, Time, to_json_text};
 use crate::directory;
 use crate::error::StoreError;
 use crate::mail_outbox::{self, MailDraft};
@@ -53,6 +53,10 @@ pub struct StoredPasskey {
 pub struct PasskeyToAdd<'a> {
     /// The account it is of.
     pub user_id: &'a str,
+    /// The authorizing session, re-verified inside the account lock.
+    pub session_id: &'a str,
+    /// Maximum age (in ms) of a provider sign-in accepted for passwordless bootstrap.
+    pub fresh_sign_in_millis: i64,
     /// The credential's identifier.
     pub credential_id: &'a [u8],
     /// Its COSE public key.
@@ -69,10 +73,6 @@ pub struct PasskeyToAdd<'a> {
     pub transports: &'a [String],
     /// Its name.
     pub label: &'a str,
-    /// How the account proved itself when registering this passkey.
-    pub made_by: PasskeyMadeBy,
-    /// The passkey that stepped up the session, if `made_by` is [`PasskeyMadeBy::Passkey`].
-    pub step_up_passkey_id: Option<&'a str>,
     /// When it was made.
     pub now: i64,
 }
@@ -88,6 +88,15 @@ pub enum PasskeyAdded {
     Taken,
     /// The account is not in use.
     AccountGone,
+    /// The authorizing session ended or expired before the passkey was stored.
+    SessionEnded,
+    /// The session no longer holds a recent step-up.
+    StepUpRequired,
+    /// The account already has a passkey (or its authorizing passkey is gone) and
+    /// requires a recent passkey step-up.
+    PasskeyStepUpRequired,
+    /// A passwordless account without passkeys needs a fresh provider sign-in.
+    SignInAgain,
 }
 
 /// What came of removing a passkey.
@@ -199,21 +208,27 @@ impl Store {
         notice: Option<MailDraft<'_>>,
     ) -> Result<PasskeyAdded, StoreError> {
         self.transaction(async |scope| {
-            let Some(email) = hold_account_email(scope, new.user_id, RowLock::Update).await? else {
+            let Some(account) = standing::hold_account(scope, new.user_id, RowLock::Update).await?
+            else {
                 return Ok(PasskeyAdded::AccountGone);
             };
-            if passkeys_of(scope, new.user_id).await?.len() >= PASSKEYS_PER_ACCOUNT_MAX {
-                return Ok(PasskeyAdded::Limit);
-            }
+            let existing = passkeys_of(scope, new.user_id).await?;
             let created = crate::email_revert::after_latest(scope, new.user_id, new.now).await?;
-            let made_by = standing::effective_made_by(
+            let made_by = match standing::authorize_registration(
                 scope,
-                new.user_id,
-                new.made_by,
-                new.step_up_passkey_id,
+                &new,
+                &account,
+                existing.len(),
                 created,
             )
-            .await?;
+            .await?
+            {
+                Ok(made_by) => made_by,
+                Err(refused) => return Ok(refused),
+            };
+            if existing.len() >= PASSKEYS_PER_ACCOUNT_MAX {
+                return Ok(PasskeyAdded::Limit);
+            }
             let id = fvoci_model::new_id();
             let transports = to_json_text(&new.transports)?;
             let mut sql = scope.sql(
@@ -237,8 +252,8 @@ impl Store {
             if scope.execute(sql).await? == 0 {
                 return Ok(PasskeyAdded::Taken);
             }
-            if let Some(notice) = notice.filter(|_| !email.is_empty()) {
-                let mail = notice.to(MailKind::PasskeyAdded, &email, new.user_id, created);
+            if let Some(notice) = notice.filter(|_| !account.email.is_empty()) {
+                let mail = notice.to(MailKind::PasskeyAdded, &account.email, new.user_id, created);
                 mail_outbox::insert_mail(scope, &mail).await?;
             }
             Ok(PasskeyAdded::Added(Passkey {
@@ -288,6 +303,7 @@ impl Store {
         passkey_id: &str,
     ) -> Result<PasskeyRemoved, StoreError> {
         self.transaction(async |scope| {
+            let held_oidc = directory::hold_active_oidc_providers(scope, user_id).await?;
             if !hold_account(scope, user_id, RowLock::Update).await? {
                 return Ok(PasskeyRemoved::NotFound);
             }
@@ -295,7 +311,7 @@ impl Store {
             if !passkeys.iter().any(|passkey| passkey.id == passkey_id) {
                 return Ok(PasskeyRemoved::NotFound);
             }
-            if passkeys.len() == 1 && !has_other_way_in(scope, user_id).await? {
+            if passkeys.len() == 1 && !has_other_way_in(scope, user_id, &held_oidc).await? {
                 return Ok(PasskeyRemoved::LastWayIn);
             }
             let mut sql = scope.sql("DELETE FROM sessions WHERE login_passkey_id = ");
@@ -379,23 +395,6 @@ impl Store {
     }
 }
 
-/// Holds the row of an account that can be signed in to (in use, suspended, or waiting
-/// to be deleted) with `lock`; returns its email address if there is one.
-async fn hold_account_email(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    lock: RowLock,
-) -> Result<Option<String>, StoreError> {
-    let mut sql = scope.sql([
-        "SELECT email FROM users WHERE (deleted_at IS NULL OR (",
-        crate::users::WAITS,
-        ")) AND id = ",
-    ]);
-    sql.bind(Id(user_id));
-    sql.push_lock(scope.row_lock(LockRank::Users, user_id, lock));
-    scope.first(sql).await
-}
-
 /// Holds the row of an account that can be signed in to with `lock`; says whether one
 /// exists.
 async fn hold_account(
@@ -403,13 +402,18 @@ async fn hold_account(
     user_id: &str,
     lock: RowLock,
 ) -> Result<bool, StoreError> {
-    Ok(hold_account_email(scope, user_id, lock).await?.is_some())
+    Ok(standing::hold_account(scope, user_id, lock)
+        .await?
+        .is_some())
 }
 
 /// Whether the account signs in by another way than its passkeys: a password that is
-/// not locked, or an OIDC identity whose provider is currently enabled in an active
-/// organization.
-async fn has_other_way_in(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {
+/// not locked, or an OIDC identity backed by one of `held_oidc` that still admits it.
+async fn has_other_way_in(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    held_oidc: &directory::HeldOidcProviders,
+) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT 1 FROM users WHERE password_hash <> '' AND password_locked_at IS NULL \
          AND id = ",
@@ -418,7 +422,7 @@ async fn has_other_way_in(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, 
     if scope.exists(sql).await? {
         return Ok(true);
     }
-    directory::has_active_oidc_identity(scope, user_id).await
+    directory::has_active_oidc_identity(scope, user_id, held_oidc).await
 }
 
 /// Moves the passkey's counter on, if it is the account's and its counter is still the

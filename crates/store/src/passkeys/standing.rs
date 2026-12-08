@@ -1,9 +1,12 @@
 //! Passkey enrollment provenance (`made_by_step_up`) and email-revert cleanup.
 
-use fvoci_model::passkey::{PASSKEY_PASSWORD_COOLDOWN_MILLIS, PasskeyMadeBy};
+use fvoci_model::passkey::{
+    PASSKEY_PASSWORD_COOLDOWN_MILLIS, PasskeyMadeBy, STEP_UP_WINDOW_MILLIS, StepUp, StepUpMethod,
+};
 
+use super::{PasskeyAdded, PasskeyToAdd};
 use crate::Store;
-use crate::db::{Id, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::directory;
 use crate::error::StoreError;
 
@@ -60,34 +63,147 @@ pub(super) async fn standing_of(
     }))
 }
 
+/// An account held under [`LockRank::Users`] for a passkey write.
+pub(super) struct HeldAccount {
+    /// Its email address (may be empty for a passwordless OIDC account).
+    pub(super) email: String,
+    /// Whether the account currently has an unlocked password.
+    pub(super) has_password: bool,
+}
+
+/// Holds the row of an account that can be signed in to (in use, suspended, or waiting
+/// to be deleted) with `lock`.
+pub(super) async fn hold_account(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    lock: RowLock,
+) -> Result<Option<HeldAccount>, StoreError> {
+    let mut sql = scope.sql([
+        "SELECT email, password_hash, password_locked_at FROM users WHERE (deleted_at IS NULL OR (",
+        crate::users::WAITS,
+        ")) AND id = ",
+    ]);
+    sql.bind(Id(user_id));
+    sql.push_lock(scope.row_lock(LockRank::Users, user_id, lock));
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(None);
+    };
+    let email = row.text(0)?;
+    let password_hash = row.text(1)?;
+    let password_locked = row.opt_time(2)?.is_some();
+    Ok(Some(HeldAccount {
+        email,
+        has_password: !password_hash.is_empty() && !password_locked,
+    }))
+}
+
+/// Verifies inside the [`LockRank::Users`] transaction that `new.session_id` is still
+/// live ([`LockRank::Session`], `FOR SHARE`) and carries the proof required to add a
+/// passkey given the account's current password and existing passkeys.
+pub(super) async fn authorize_registration(
+    scope: &mut Scope<'_>,
+    new: &PasskeyToAdd<'_>,
+    account: &HeldAccount,
+    existing_count: usize,
+    created: i64,
+) -> Result<Result<PasskeyMadeBy, PasskeyAdded>, StoreError> {
+    let mut sql = scope.sql(
+        "SELECT created_at, login_provider_id IS NOT NULL, stepped_up_at, \
+         step_up_method, step_up_passkey_id FROM sessions WHERE id = ",
+    );
+    sql.bind(Id(new.session_id))
+        .push_bind(" AND user_id = ", Id(new.user_id))
+        .push_bind(" AND expires_at > ", Time(new.now))
+        .push_lock(scope.row_lock(LockRank::Session, new.session_id, RowLock::Share));
+    let Some(row) = scope.fetch_optional(sql).await? else {
+        return Ok(Err(PasskeyAdded::SessionEnded));
+    };
+    let session_created_at = row.time(0)?;
+    let has_login_provider = row.bool(1)?;
+    let step_up = match (row.opt_time(2)?, row.opt_text(3)?) {
+        (Some(at), Some(method)) => Some(StepUp {
+            at,
+            method: method.parse().map_err(|reason| StoreError::Corrupt {
+                column: "step_up_method",
+                reason,
+            })?,
+        }),
+        _ => None,
+    };
+    let step_up_passkey_id = row.opt_id(4)?;
+    let recent = step_up.filter(|step| step.within(new.now, STEP_UP_WINDOW_MILLIS));
+    if existing_count > 0 {
+        if recent.is_none_or(|step| step.method != StepUpMethod::Passkey) {
+            return Ok(Err(PasskeyAdded::PasskeyStepUpRequired));
+        }
+        return match effective_made_by(
+            scope,
+            new.user_id,
+            PasskeyMadeBy::Passkey,
+            step_up_passkey_id.as_deref(),
+            created,
+        )
+        .await?
+        {
+            Some(made_by) => Ok(Ok(made_by)),
+            None => Ok(Err(PasskeyAdded::PasskeyStepUpRequired)),
+        };
+    }
+    if account.has_password || step_up.is_some() {
+        return match recent {
+            None => Ok(Err(PasskeyAdded::StepUpRequired)),
+            Some(step) if step.method == StepUpMethod::Password => Ok(Ok(PasskeyMadeBy::Password)),
+            Some(_) => match effective_made_by(
+                scope,
+                new.user_id,
+                PasskeyMadeBy::Passkey,
+                step_up_passkey_id.as_deref(),
+                created,
+            )
+            .await?
+            {
+                Some(made_by) => Ok(Ok(made_by)),
+                None => Ok(Err(PasskeyAdded::PasskeyStepUpRequired)),
+            },
+        };
+    }
+    if has_login_provider && new.now.saturating_sub(session_created_at) <= new.fresh_sign_in_millis
+    {
+        Ok(Ok(PasskeyMadeBy::Bootstrap))
+    } else {
+        Ok(Err(PasskeyAdded::SignInAgain))
+    }
+}
+
 /// Resolves the `made_by_step_up` value stored for a newly registered passkey: a passkey
 /// registered via a passkey step-up whose parent passkey is itself password-minted and
 /// still in cooldown for a `require_passkey` organization the user administers inherits
 /// [`PasskeyMadeBy::Password`] so a stolen password cannot launder a fresh passkey into
-/// immediate `PasskeyOnly` trust.
+/// immediate `PasskeyOnly` trust. Returns `None` when `requested` is
+/// [`PasskeyMadeBy::Passkey`] but the authorizing passkey is missing or gone.
 pub(super) async fn effective_made_by(
     scope: &mut Scope<'_>,
     user_id: &str,
     requested: PasskeyMadeBy,
     step_up_passkey_id: Option<&str>,
     now: i64,
-) -> Result<PasskeyMadeBy, StoreError> {
+) -> Result<Option<PasskeyMadeBy>, StoreError> {
     if requested != PasskeyMadeBy::Passkey {
-        return Ok(requested);
+        return Ok(Some(requested));
     }
     let Some(parent_id) = step_up_passkey_id else {
-        return Ok(PasskeyMadeBy::Password);
+        return Ok(None);
     };
     let Some(parent) = standing_of(scope, user_id, parent_id).await? else {
-        return Ok(PasskeyMadeBy::Password);
+        return Ok(None);
     };
     if parent.made_by == PasskeyMadeBy::Password
         && now.saturating_sub(parent.created_at) < PASSKEY_PASSWORD_COOLDOWN_MILLIS
         && directory::passkey_in_org_cooldown(scope, user_id, parent.created_at).await?
     {
-        return Ok(PasskeyMadeBy::Password);
+        return Ok(Some(PasskeyMadeBy::Password));
     }
-    Ok(PasskeyMadeBy::Passkey)
+    Ok(Some(PasskeyMadeBy::Passkey))
 }
 
 /// The latest `created_at` among passkeys of `user_id`, if any exists.

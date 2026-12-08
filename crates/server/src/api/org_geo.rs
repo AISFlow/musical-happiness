@@ -88,6 +88,7 @@ async fn handle_put_org_geo_settings(org: OrgAdmin, body: Bytes) -> ApiResult {
     responses((status = 200, description = "Reset organization Google Maps settings.", body = OrgGeoSettingsView)),
 )]
 async fn handle_delete_org_geo_settings(org: OrgAdmin) -> ApiResult {
+    org.app.require_org_passkey_step_up(&org.session).await?;
     let settings = org
         .app
         .delete_org_geo_settings(&org.org_id, &org.session.user_id)

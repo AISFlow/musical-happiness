@@ -180,6 +180,19 @@ impl App {
             .await?;
         match asked {
             OrgDeletionAsked::Scheduled(scheduled) => {
+                match self.store().get_workspaces().await {
+                    Ok(workspaces) => {
+                        for workspace in workspaces {
+                            self.ws().stop_following_workspace(&workspace.id);
+                        }
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            %error,
+                            "the workspace subscriptions of a scheduled organization were not ended"
+                        );
+                    }
+                }
                 if let Err(error) = self.end_shared_readers(None).await {
                     tracing::warn!(%error, "the readers of a scheduled organization's links were not ended");
                 }
