@@ -4366,5 +4366,7 @@
   "fsrs_tsv_import_summary": "Imported {imported} cards ({skipped} skipped).",
   "fsrs_tsv_import_empty": "Paste or select a .tsv file to import.",
   "unit_flashcard_add": "New flashcard",
-  "card_flashcard_add": "New flashcard"
+  "card_flashcard_add": "New flashcard",
+  "shell_import_format_obsidian": "Obsidian vault (.zip or folder)",
+  "shell_import_hint_obsidian": "An Obsidian vault as a ZIP or a folder. Its notes become a wiki in {workspace}, with their front matter and links."
 }

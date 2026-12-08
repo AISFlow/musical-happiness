@@ -4366,5 +4366,7 @@
   "fsrs_tsv_import_summary": "카드 {imported}장을 가져왔습니다 ({skipped}건 건너뜀).",
   "fsrs_tsv_import_empty": "가져올 .tsv 파일을 선택하거나 내용을 붙여넣으세요.",
   "unit_flashcard_add": "새 플래시카드",
-  "card_flashcard_add": "새 플래시카드"
+  "card_flashcard_add": "새 플래시카드",
+  "shell_import_format_obsidian": "Obsidian 볼트 (.zip 또는 폴더)",
+  "shell_import_hint_obsidian": "ZIP이나 폴더로 된 Obsidian 볼트입니다. 노트는 프런트매터와 링크를 지닌 채 {workspace}의 위키가 됩니다."
 }
