@@ -42,6 +42,10 @@ fn a_key_result_counts_toward_its_target_either_way_and_stays_within_a_hundred()
         (120.0, 110.0, 100.0, 50.0),
         (120.0, 130.0, 100.0, 0.0),
         (0.0, f64::NAN, 10.0, 0.0),
+        // Sub-epsilon spans divide cleanly instead of jumping to 100% at the start.
+        (0.0, 0.0, 1e-16, 0.0),
+        (0.0, 0.5e-16, 1e-16, 50.0),
+        (0.0, 1e-16, 1e-16, 100.0),
     ] {
         let got = key_result_percent(start, current, target);
         assert!(
@@ -115,6 +119,21 @@ fn a_key_result_that_does_not_move_or_misses_its_board_is_refused() {
         reasons(&refused),
         vec![("/sourceContainerId".to_owned(), RefusalReason::Invalid)]
     );
+    let live_with_current = CreateKeyResult {
+        title: "Hours".to_owned(),
+        unit: "h".to_owned(),
+        start_value: Some(0.0),
+        current_value: Some(9.0),
+        target_value: Some(10.0),
+        weight: None,
+        source_kind: Some(KeyResultSource::TimeHours),
+        source_container_id: None,
+    };
+    let refused = live_with_current.check_request().expect_err("refused");
+    assert_eq!(
+        reasons(&refused),
+        vec![("/currentValue".to_owned(), RefusalReason::Invalid)]
+    );
 }
 
 #[test]
@@ -179,6 +198,127 @@ fn a_change_of_source_keeps_the_board_where_it_is_still_read() {
     .expect("a change");
     assert!(!unmoving.moves_source());
     assert!(unmoving.apply(&current).is_err(), "the target is the start");
+
+    let forged = PatchKeyResult {
+        current_value: Some(9.0),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    let refused = forged.apply(&current).expect_err("live currentValue");
+    assert_eq!(
+        reasons(&refused),
+        vec![("/currentValue".to_owned(), RefusalReason::Invalid)]
+    );
+
+    let to_manual_with_value = PatchKeyResult {
+        source_kind: Some(KeyResultSource::Manual),
+        current_value: Some(3.0),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    assert_eq!(
+        to_manual_with_value
+            .apply(&current)
+            .expect("manual takes currentValue")
+            .current_value,
+        3.0
+    );
+
+    let orphaned = KeyResult {
+        source_container_id: None,
+        ..current
+    };
+    let renamed = PatchKeyResult {
+        title: Some("Kept after trash".to_owned()),
+        weight: Some(2.0),
+        target_value: Some(20.0),
+        sort_order: Some(3),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    let kept = renamed
+        .apply(&orphaned)
+        .expect("non-source edit allowed on orphaned board key result");
+    assert_eq!(
+        (kept.title.as_str(), kept.weight, kept.target_value),
+        ("Kept after trash", 2.0, 20.0)
+    );
+    let clear_board = PatchKeyResult {
+        source_container_id: Some(None),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    assert!(clear_board.apply(&orphaned).is_err());
+}
+
+#[test]
+fn sort_order_is_bounded_and_patch_owner_trims() {
+    for bad in [-1, GOAL_SORT_ORDER_MAX + 1, i64::MAX] {
+        let refused_goal = PatchGoal {
+            sort_order: Some(bad),
+            ..PatchGoal::default()
+        }
+        .check_request()
+        .expect_err("out of bounds");
+        assert_eq!(
+            reasons(&refused_goal),
+            vec![("/sortOrder".to_owned(), RefusalReason::Invalid)]
+        );
+        let refused_kr = PatchKeyResult {
+            sort_order: Some(bad),
+            ..PatchKeyResult::default()
+        }
+        .check_request()
+        .expect_err("out of bounds");
+        assert_eq!(
+            reasons(&refused_kr),
+            vec![("/sortOrder".to_owned(), RefusalReason::Invalid)]
+        );
+    }
+    for ok in [0, GOAL_SORT_ORDER_MAX] {
+        assert_eq!(
+            PatchGoal {
+                sort_order: Some(ok),
+                ..PatchGoal::default()
+            }
+            .check_request()
+            .expect("valid")
+            .sort_order,
+            Some(ok)
+        );
+        assert_eq!(
+            PatchKeyResult {
+                sort_order: Some(ok),
+                ..PatchKeyResult::default()
+            }
+            .check_request()
+            .expect("valid")
+            .sort_order,
+            Some(ok)
+        );
+    }
+    let owner = crate::new_id();
+    let trimmed = PatchGoal {
+        owner_user_id: Some(format!("  {owner}  ")),
+        ..PatchGoal::default()
+    }
+    .check_request()
+    .expect("trimmed owner id");
+    assert_eq!(trimmed.owner_user_id.as_deref(), Some(owner.as_str()));
+    let blank = PatchGoal {
+        owner_user_id: Some("   ".to_owned()),
+        ..PatchGoal::default()
+    }
+    .check_request()
+    .expect_err("blank owner is refused");
+    assert_eq!(
+        reasons(&blank),
+        vec![("/ownerUserId".to_owned(), RefusalReason::Invalid)]
+    );
 }
 
 #[test]

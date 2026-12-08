@@ -11,14 +11,15 @@ pub fn key_result_percent(start: f64, current: f64, target: f64) -> f64 {
     if !span.is_finite() || !current.is_finite() {
         return 0.0;
     }
-    if span.abs() <= f64::EPSILON {
-        return if (current - target).abs() <= f64::EPSILON {
-            100.0
-        } else {
-            0.0
-        };
+    if span == 0.0 {
+        #[expect(clippy::float_cmp, reason = "exact match when start equals target")]
+        return if current == target { 100.0 } else { 0.0 };
     }
-    ((current - start) / span * 100.0).clamp(0.0, 100.0)
+    let ratio = (current - start) / span;
+    if ratio.is_nan() {
+        return 0.0;
+    }
+    (ratio * 100.0).clamp(0.0, 100.0)
 }
 
 /// The progress of a goal: its key results' percentages weighted by their weights,

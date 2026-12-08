@@ -3,9 +3,10 @@
 
 use fvoci_model::goal::{
     CheckinStatus, GoalFilter, GoalList, GoalStatus, KeyResultSource, NewGoal, PatchGoal,
+    PatchKeyResult,
 };
 use fvoci_store::Erasing;
-use fvoci_store::goals::GoalReader;
+use fvoci_store::goals::{GoalActor, GoalReader, GoalUpdate};
 
 use crate::common::{self, TestStore};
 use crate::goals::{board_kr, cards, checkin, kr, new_goal, reader_of, refused_at};
@@ -48,14 +49,18 @@ async fn a_workspace_keeps_two_hundred_goals_under_way_and_a_goal_twenty_key_res
         .check_request()
         .expect("a change")
     };
-    test.update_goal(&workspace_id, &goals[0].id, &alice, &archive(true))
+    let alice_actor = GoalActor {
+        user_id: &alice,
+        manages: false,
+    };
+    test.update_goal(&workspace_id, &goals[0].id, alice_actor, &archive(true))
         .await
         .expect("archived");
     test.create_goal(&workspace_id, &alice, &new_goal("In its place"))
         .await
         .expect("room again");
     let back = test
-        .update_goal(&workspace_id, &goals[0].id, &alice, &archive(false))
+        .update_goal(&workspace_id, &goals[0].id, alice_actor, &archive(false))
         .await
         .expect_err("full again");
     assert!(refused_at(&back, ""), "{back:?}");
@@ -173,7 +178,11 @@ async fn the_list_finds_by_period_status_and_words_never_as_a_pattern() {
     }
     .check_request()
     .expect("a change");
-    test.update_goal(&workspace_id, &launch.id, &alice, &archive)
+    let alice_actor = GoalActor {
+        user_id: &alice,
+        manages: false,
+    };
+    test.update_goal(&workspace_id, &launch.id, alice_actor, &archive)
         .await
         .expect("archived");
     assert_eq!(
@@ -204,14 +213,15 @@ async fn a_trashed_board_leaves_its_key_result_the_value_last_synced() {
         .create_goal(&workspace_id, &alice, &new_goal("Launch"))
         .await
         .expect("goal");
-    test.create_key_result(
-        &workspace_id,
-        &goal.id,
-        &board_kr(&boards[0].id, 4.0),
-        &reader,
-    )
-    .await
-    .expect("kr");
+    let kr = test
+        .create_key_result(
+            &workspace_id,
+            &goal.id,
+            &board_kr(&boards[0].id, 4.0),
+            &reader,
+        )
+        .await
+        .expect("kr");
     test.delete_container(&boards[0].id, &alice)
         .await
         .expect("trashed");
@@ -222,6 +232,91 @@ async fn a_trashed_board_leaves_its_key_result_the_value_last_synced() {
         (2.0, false, false)
     );
     assert_eq!(kept.source_container_id, None);
+    let rename = PatchKeyResult {
+        title: Some("Board gone, still editable".to_owned()),
+        weight: Some(3.0),
+        target_value: Some(8.0),
+        sort_order: Some(5),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    let edited = test
+        .update_key_result(&workspace_id, &goal.id, &kr.id, &rename, &reader)
+        .await
+        .expect("non-source patch works on orphaned board KR");
+    assert_eq!(
+        (
+            edited.title.as_str(),
+            edited.weight,
+            edited.target_value,
+            edited.sort_order,
+            edited.current_value,
+        ),
+        ("Board gone, still editable", 3.0, 8.0, 5, 2.0)
+    );
+    let forge = PatchKeyResult {
+        current_value: Some(8.0),
+        ..PatchKeyResult::default()
+    }
+    .check_request()
+    .expect("a change");
+    let refused = test
+        .update_key_result(&workspace_id, &goal.id, &kr.id, &forge, &reader)
+        .await
+        .expect_err("cannot forge live KR value");
+    assert!(refused_at(&refused, "/currentValue"), "{refused:?}");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn saturating_next_order_survives_max_bigint_rows() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let reader = reader_of(&alice, &[]);
+    let first = test
+        .create_goal(&workspace_id, &alice, &new_goal("First"))
+        .await
+        .expect("goal");
+    let first_kr = test
+        .create_key_result(
+            &workspace_id,
+            &first.id,
+            &kr(KeyResultSource::Manual, None, 10.0),
+            &reader,
+        )
+        .await
+        .expect("kr");
+    test.execute_unchecked(&format!(
+        "UPDATE goals SET sort_order = {} WHERE id = '{}'",
+        i64::MAX,
+        first.id
+    ))
+    .await
+    .expect("max goal sort_order");
+    test.execute_unchecked(&format!(
+        "UPDATE goal_key_results SET sort_order = {} WHERE id = '{}'",
+        i64::MAX,
+        first_kr.id
+    ))
+    .await
+    .expect("max kr sort_order");
+    let second = test
+        .create_goal(&workspace_id, &alice, &new_goal("Second"))
+        .await
+        .expect("saturates instead of overflowing bigint");
+    assert_eq!(second.sort_order, i64::MAX);
+    let second_kr = test
+        .create_key_result(
+            &workspace_id,
+            &first.id,
+            &kr(KeyResultSource::Manual, None, 20.0),
+            &reader,
+        )
+        .await
+        .expect("kr saturates instead of overflowing bigint");
+    assert_eq!(second_kr.sort_order, i64::MAX);
     test.teardown().await;
 }
 
@@ -260,23 +355,32 @@ async fn an_erased_owner_leaves_the_goal_and_its_check_ins_to_the_workspace() {
         (latest.id, latest.author_id),
         (posted.checkin.id, alice.clone())
     );
+    let bob_actor = GoalActor {
+        user_id: &bob,
+        manages: false,
+    };
     let change = |patch: PatchGoal| patch.check_request().expect("a change");
     let renamed = PatchGoal {
         title: Some("Bob's now".to_owned()),
         ..PatchGoal::default()
     };
-    test.update_goal(&workspace_id, &goal.id, &bob, &change(renamed))
+    let updated = test
+        .update_goal(&workspace_id, &goal.id, bob_actor, &change(renamed))
         .await
         .expect("renamed with an erased owner");
+    assert!(matches!(updated, GoalUpdate::Updated(_)));
     let taken = PatchGoal {
         owner_user_id: Some(bob.clone()),
         archived: Some(true),
         ..PatchGoal::default()
     };
-    let saved = test
-        .update_goal(&workspace_id, &goal.id, &bob, &change(taken))
+    let GoalUpdate::Updated(saved) = test
+        .update_goal(&workspace_id, &goal.id, bob_actor, &change(taken))
         .await
-        .expect("taken over and archived");
+        .expect("taken over and archived")
+    else {
+        panic!("erased owner can be taken over");
+    };
     assert_eq!(
         (saved.owner_user_id.as_str(), saved.archived_at.is_some()),
         (bob.as_str(), true)
@@ -286,7 +390,7 @@ async fn an_erased_owner_leaves_the_goal_and_its_check_ins_to_the_workspace() {
         ..PatchGoal::default()
     };
     let refused = test
-        .update_goal(&workspace_id, &goal.id, &bob, &change(back))
+        .update_goal(&workspace_id, &goal.id, bob_actor, &change(back))
         .await
         .expect_err("an erased account owns nothing new");
     assert!(refused_at(&refused, "/ownerUserId"), "{refused:?}");

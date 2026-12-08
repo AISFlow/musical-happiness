@@ -4,9 +4,11 @@
 //! the week's check-in of a goal its owner still reaches.
 
 use fvoci_model::goal::{
-    GoalCheckinPage, GoalDetail, GoalList, GoalView, KeyResultView, PostedGoalCheckin,
+    GOAL_SORT_ORDER_MAX, GoalCheckinPage, GoalDetail, GoalList, GoalView, KeyResultView,
+    PostedGoalCheckin,
 };
 use fvoci_model::{AccountToday, Block, BlockType, Container, ContainerVisibility, new_id};
+use fvoci_store::testing::time_sql;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
@@ -96,6 +98,85 @@ async fn the_list_filters_and_refuses_what_it_does_not_know(th: &TestServer, goa
         .check_not_found();
 }
 
+/// A regular member cannot hijack `ownerUserId` to bypass `deleteGoal` 403, while the
+/// owner and creator can reassign it; `sortOrder` is bounded to prevent bigint overflow.
+async fn owner_reassignment_and_sort_order_are_guarded(
+    th: &TestServer,
+    goal_id: &str,
+    kr_id: &str,
+) {
+    let user1_id = th.client.me().await.id;
+    let user2_id = th.client2.me().await.id;
+    th.client2
+        .patch(
+            &goals_path(&format!("/{goal_id}")),
+            &json!({"ownerUserId": user2_id}),
+        )
+        .await
+        .check_forbidden();
+    th.client2
+        .delete(&goals_path(&format!("/{goal_id}")))
+        .await
+        .check_forbidden();
+    let handed: GoalView = th
+        .client
+        .patch(
+            &goals_path(&format!("/{goal_id}")),
+            &json!({"ownerUserId": format!(" {user2_id} ")}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        handed.goal.owner_user_id, user2_id,
+        "owner can hand off goal ownership"
+    );
+    let reclaimed: GoalView = th
+        .client
+        .patch(
+            &goals_path(&format!("/{goal_id}")),
+            &json!({"ownerUserId": user1_id}),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        reclaimed.goal.owner_user_id, user1_id,
+        "creator can reclaim goal ownership"
+    );
+    for bad in [-1_i64, GOAL_SORT_ORDER_MAX + 1, i64::MAX] {
+        th.client
+            .patch(
+                &goals_path(&format!("/{goal_id}")),
+                &json!({"sortOrder": bad}),
+            )
+            .await
+            .check_bad_request();
+        th.client
+            .patch(
+                &goals_path(&format!("/{goal_id}/key-results/{kr_id}")),
+                &json!({"sortOrder": bad}),
+            )
+            .await
+            .check_bad_request();
+    }
+    th.client
+        .patch(
+            &goals_path(&format!("/{goal_id}")),
+            &json!({"sortOrder": GOAL_SORT_ORDER_MAX}),
+        )
+        .await
+        .check_ok();
+    let after_max: GoalView = th
+        .client
+        .post(&goals_path(""), &json!({"title": "After max"}))
+        .await
+        .created_json();
+    assert_eq!(
+        after_max.goal.sort_order,
+        GOAL_SORT_ORDER_MAX + 1,
+        "new goal appends cleanly past GOAL_SORT_ORDER_MAX"
+    );
+}
+
 #[tokio::test]
 async fn goals_key_results_and_check_ins_round_trip() {
     let th = Setup::native().start().await.init_basic().await;
@@ -172,6 +253,7 @@ async fn goals_key_results_and_check_ins_round_trip() {
         .delete(&goals_path(&format!("/{}", goal.goal.id)))
         .await
         .check_forbidden();
+    owner_reassignment_and_sort_order_are_guarded(&th, &goal.goal.id, &kr.id).await;
     th.client.delete(&checkin).await.check_no_content();
     th.client
         .delete(&goals_path(&format!(
@@ -237,6 +319,21 @@ async fn a_key_result_on_a_private_board_is_counted_only_for_who_reads_the_board
         (seen.current_value, seen.live, seen.source_readable),
         (1.0, false, false)
     );
+    // User2 cannot forge currentValue on a live KR to overwrite the synced snapshot.
+    th.client2
+        .patch(
+            &goals_path(&format!("/{}/key-results/{}", goal.goal.id, kr.id)),
+            &json!({"currentValue": 4}),
+        )
+        .await
+        .check_bad_request();
+    th.client2
+        .post(
+            &krs,
+            &json!({"title": "Forged hours", "sourceKind": "time_hours", "targetValue": 10, "currentValue": 5}),
+        )
+        .await
+        .check_bad_request();
     let posted: PostedGoalCheckin = th
         .client2
         .post(
@@ -290,5 +387,100 @@ async fn a_guest_is_told_the_goals_are_not_there_and_today_asks_for_the_check_in
     let nowhere = th.client2.get(&format!("/w/{}/goals", new_id())).await;
     as_guest.check_not_found();
     assert_eq!(problem_of(&as_guest), problem_of(&nowhere));
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn workspace_wide_time_hours_rolls_up_readable_boards_and_courses_excluding_private() {
+    const FEB_1: i64 = 1_769_904_000_000;
+    const HALF_HOUR: i64 = 1_800_000;
+    let th = Setup::native().start().await.init_basic().await;
+    let user1 = th.client.me().await.id;
+    let readable_board: Container = th
+        .client
+        .create_board(&Container {
+            workspace_id: TEST_WORKSPACE_ID.to_owned(),
+            visibility: ContainerVisibility::Open,
+            title: "Open delivery board".to_owned(),
+            ..Container::default()
+        })
+        .await
+        .created_json();
+    let readable_course: Value = th
+        .client
+        .post(
+            &format!("{TEST_WS}/courses"),
+            &json!({"visibility": "open", "title": "Rust study course"}),
+        )
+        .await
+        .created_json();
+    let course_id = readable_course["id"].as_str().expect("course id");
+    let hidden_private_board: Container = th
+        .client2
+        .create_board(&Container {
+            workspace_id: TEST_WORKSPACE_ID.to_owned(),
+            visibility: ContainerVisibility::Private,
+            title: "User2 private board".to_owned(),
+            ..Container::default()
+        })
+        .await
+        .created_json();
+
+    let org_id = th.app.store().tenant().org_id().expect("org id");
+    for (container, half_hours, offset_hours) in [
+        (Some(readable_board.id.as_str()), 4_i64, 0_i64), // 2.0h on readable board
+        (Some(course_id), 3_i64, 4_i64),                  // 1.5h on readable course
+        (Some(hidden_private_board.id.as_str()), 8_i64, 8_i64), // 4.0h on unreadable private board
+        (None, 2_i64, 16_i64),                            // 1.0h workspace-wide
+    ] {
+        let start = FEB_1 + offset_hours * 2 * HALF_HOUR;
+        let end = start + half_hours * HALF_HOUR;
+        let container_sql = container.map_or_else(|| "NULL".to_owned(), |id| format!("'{id}'"));
+        th.execute_as_owner(&format!(
+            "INSERT INTO time_entries (id, org_id, user_id, workspace_id, container_id, kind, \
+             started_at, ended_at, note, created_at, updated_at) VALUES ('{}', '{org_id}', \
+             '{user1}', '{TEST_WORKSPACE_ID}', {container_sql}, 'work', {}, {}, '', {}, {})",
+            new_id(),
+            time_sql(start),
+            time_sql(end),
+            time_sql(start),
+            time_sql(start),
+        ))
+        .await;
+    }
+
+    let goal: GoalView = th
+        .client
+        .post(
+            &goals_path(""),
+            &json!({
+                "title": "Focus hours",
+                "startDate": "2026-01-01",
+                "dueDate": "2026-03-31"
+            }),
+        )
+        .await
+        .created_json();
+    let kr: KeyResultView = th
+        .client
+        .post(
+            &goals_path(&format!("/{}/key-results", goal.goal.id)),
+            &json!({"title": "Deep work", "sourceKind": "time_hours", "targetValue": 10}),
+        )
+        .await
+        .created_json();
+    assert_eq!(
+        (kr.current_value, kr.live, kr.source_readable),
+        (4.5, true, true),
+        "2.0h board + 1.5h course + 1.0h workspace-wide, excluding 4.0h unreadable private board"
+    );
+    let listed: GoalList = th.client.get(&goals_path("")).await.ok_json();
+    assert_eq!(listed.goals[0].key_results[0].current_value, 4.5);
+    let detail: GoalDetail = th
+        .client
+        .get(&goals_path(&format!("/{}", goal.goal.id)))
+        .await
+        .ok_json();
+    assert_eq!(detail.view.key_results[0].current_value, 4.5);
     th.teardown().await;
 }

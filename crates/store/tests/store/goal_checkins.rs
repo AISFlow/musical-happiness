@@ -4,7 +4,7 @@
 
 use fvoci_model::goal::{CheckinStatus, CreateGoalCheckin, GoalStatus, KeyResultSource};
 use fvoci_model::{TodayWorkspaceMeta, WorkspaceRole};
-use fvoci_store::goals::{GoalRemoval, GoalRemover};
+use fvoci_store::goals::{GoalActor, GoalRemoval};
 
 use crate::common;
 use crate::goals::{board_kr, checkin, new_goal, reader_of};
@@ -179,7 +179,7 @@ async fn the_history_pages_newest_first_and_an_author_or_manager_removes_a_check
         cursor = Some(next.parse().expect("a cursor"));
     }
     assert_eq!(seen, posted);
-    let bob_asks = GoalRemover {
+    let bob_asks = GoalActor {
         user_id: &bob,
         manages: false,
     };
@@ -188,7 +188,7 @@ async fn the_history_pages_newest_first_and_an_author_or_manager_removes_a_check
         .await
         .expect("asked");
     assert_eq!(refused, GoalRemoval::NotAllowed);
-    let manager = GoalRemover {
+    let manager = GoalActor {
         user_id: &bob,
         manages: true,
     };
@@ -197,7 +197,7 @@ async fn the_history_pages_newest_first_and_an_author_or_manager_removes_a_check
         .await
         .expect("asked");
     assert_eq!(removed, GoalRemoval::Removed);
-    let author = GoalRemover {
+    let author = GoalActor {
         user_id: &alice,
         manages: false,
     };
@@ -309,9 +309,17 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
     }
     .check_request()
     .expect("a change");
-    test.update_goal(&workspace_id, &goal.id, &alice, &archive)
-        .await
-        .expect("archived");
+    test.update_goal(
+        &workspace_id,
+        &goal.id,
+        GoalActor {
+            user_id: &alice,
+            manages: false,
+        },
+        &archive,
+    )
+    .await
+    .expect("archived");
     let refused = test
         .post_goal_checkin(
             &workspace_id,
@@ -365,5 +373,54 @@ async fn a_removed_workspace_takes_its_goals_and_an_archived_goal_takes_no_check
             .expect("read");
         assert!(left.is_empty(), "{table}: {left:?}");
     }
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn due_goal_checkins_sorts_never_checked_in_first_before_truncating() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    let workspace_id = common::workspace_of(&test, &[&alice]).await;
+    let reader = reader_of(&alice, &[]);
+    let meta = TodayWorkspaceMeta {
+        workspace_id: workspace_id.clone(),
+        ..TodayWorkspaceMeta::default()
+    };
+    let mut last_at = 0_i64;
+    for index in 0..100 {
+        let goal = test
+            .create_goal(
+                &workspace_id,
+                &alice,
+                &new_goal(&format!("Checked {index}")),
+            )
+            .await
+            .expect("goal");
+        let posted = test
+            .post_goal_checkin(
+                &workspace_id,
+                &goal.id,
+                &checkin(CheckinStatus::OnTrack),
+                &reader,
+            )
+            .await
+            .expect("posted");
+        last_at = posted.checkin.created_at;
+    }
+    let never = test
+        .create_goal(&workspace_id, &alice, &new_goal("Never checked in"))
+        .await
+        .expect("101st goal");
+    let (due, more) = test
+        .due_goal_checkins(&workspace_id, &meta, &alice, last_at + 10 * DAY)
+        .await
+        .expect("due");
+    assert!(more, "101 overdue goals sets has_more");
+    assert_eq!(due.len(), 100);
+    assert_eq!(
+        due[0].goal_id, never.id,
+        "never-checked-in goal sorts before checked-in goals even with higher sort_order"
+    );
+    assert_eq!(due[0].last_checkin_at, None);
     test.teardown().await;
 }

@@ -42,12 +42,13 @@ impl Store {
             hold_workspace(scope, workspace_id).await?;
             let goal = find_goal(scope, workspace_id, goal_id).await?;
             let mut sql = scope.sql(
-                "SELECT count(*), COALESCE(max(sort_order), -1) + 1 FROM goal_key_results \
+                "SELECT count(*), COALESCE(max(sort_order), -1) FROM goal_key_results \
                  WHERE org_id = ",
             );
             sql.bind(scope.org()?)
                 .push_bind(" AND goal_id = ", Id(goal_id));
-            let (count, order): (i64, i64) = scope.first(sql).await?.unwrap_or_default();
+            let (count, last): (i64, i64) = scope.first(sql).await?.unwrap_or((0, -1));
+            let order = last.saturating_add(1);
             if usize::try_from(count).unwrap_or(usize::MAX) >= KEY_RESULTS_PER_GOAL {
                 let mut refused = Refusals::new();
                 refused.refuse_at(

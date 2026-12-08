@@ -12943,8 +12943,10 @@
             ]
           },
           "sortOrder": {
-            "description": "A new place among the goals.",
+            "description": "A new place among the goals (`0..=1_000_000_000`).",
             "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -12991,8 +12993,10 @@
             ]
           },
           "sortOrder": {
-            "description": "A new place among the key results of the goal.",
+            "description": "A new place among the key results of the goal (`0..=1_000_000_000`).",
             "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 0,
             "type": [
               "integer",
               "null"
@@ -41597,7 +41601,7 @@
         ]
       },
       "patch": {
-        "description": "Changes what is sent; `null` clears a day or the parent. `archived: true` archives\nthe goal and `false` brings it back, if the workspace has room.",
+        "description": "Changes what is sent; `null` clears a day or the parent. `archived: true` archives\nthe goal and `false` brings it back, if the workspace has room. Changing\n`ownerUserId` takes the current owner, the maker or an administrator of the\nworkspace (unless the current owner is no longer an active member).",
         "operationId": "patchGoal",
         "parameters": [
           {

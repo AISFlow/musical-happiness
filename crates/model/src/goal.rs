@@ -18,7 +18,8 @@ pub use self::key_result_requests::{
 };
 pub use self::progress::{goal_percent, key_result_percent};
 pub use self::requests::{
-    CreateGoal, CreateGoalCheckin, GoalChange, NewGoal, NewGoalCheckin, PatchGoal, parse_goal_date,
+    CreateGoal, CreateGoalCheckin, GOAL_SORT_ORDER_MAX, GoalChange, NewGoal, NewGoalCheckin,
+    PatchGoal, parse_goal_date,
 };
 use crate::TodayWorkspaceMeta;
 

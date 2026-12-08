@@ -9,7 +9,7 @@ use fvoci_model::goal::{
     KeyResultView, NewGoal, PatchGoal,
 };
 use fvoci_model::{Block, BlockType, Container, ContainerKind, new_id};
-use fvoci_store::goals::{GoalReader, ReadContainer};
+use fvoci_store::goals::{GoalActor, GoalReader, GoalRemoval, ReadContainer};
 use fvoci_store::testing::time_sql;
 use fvoci_store::{Store, StoreError};
 
@@ -374,25 +374,22 @@ async fn goals_align_two_levels_deep_and_never_under_themselves() {
         .check_request()
         .expect("a change")
     };
+    let alice_actor = GoalActor {
+        user_id: &alice,
+        manages: false,
+    };
     for (goal, parent) in [(&top.id, &top.id), (&top.id, &child.id)] {
         let error = test
-            .update_goal(&workspace_id, goal, &alice, &reparent(parent))
+            .update_goal(&workspace_id, goal, alice_actor, &reparent(parent))
             .await
             .expect_err("refused");
         assert!(refused_at(&error, "/parentGoalId"), "{error:?}");
     }
     let removed = test
-        .delete_goal(
-            &workspace_id,
-            &top.id,
-            fvoci_store::goals::GoalRemover {
-                user_id: &alice,
-                manages: false,
-            },
-        )
+        .delete_goal(&workspace_id, &top.id, alice_actor)
         .await
         .expect("removed");
-    assert_eq!(removed, fvoci_store::goals::GoalRemoval::Removed);
+    assert_eq!(removed, GoalRemoval::Removed);
     let detail = test
         .get_goal(&workspace_id, &child.id, &reader_of(&alice, &[]), FEB_1)
         .await
