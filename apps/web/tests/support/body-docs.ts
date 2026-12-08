@@ -81,6 +81,11 @@ export const toggle = (summary: DocNode[], ...content: DocNode[]): DocNode => ({
 });
 /** A board view: a view of a board, shown live in the body. */
 export const boardView = (viewId: string): DocNode => ({ type: 'boardView', attrs: { viewId } });
+/** A transclusion: a card, a page or a unit shown in the body, whole or below one heading. */
+export const transclusion = (id: string, heading?: string): DocNode => ({
+  type: 'transclusion',
+  attrs: heading === undefined ? { id } : { id, heading },
+});
 export const callout = (tone: string, ...content: DocNode[]): DocNode => ({
   type: 'callout',
   attrs: { tone },
@@ -389,6 +394,13 @@ export const HAND_MADE: Record<string, DocNode> = {
     boardView('01930000-0000-7000-8000-0000000b0001'),
     toggle([text('Hidden views')], boardView('01930000-0000-7000-8000-0000000b0002')),
     paragraph(text('After them')),
+  ),
+  transclusions: doc(
+    paragraph(text('Before what is shown')),
+    transclusion('01930000-0000-7000-8000-0000000c0001'),
+    transclusion('01930000-0000-7000-8000-0000000c0002', 'Steps'),
+    toggle([text('Hidden part')], transclusion('01930000-0000-7000-8000-0000000c0003', 'Risks')),
+    paragraph(text('After it')),
   ),
 };
 

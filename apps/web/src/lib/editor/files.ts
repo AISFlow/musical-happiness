@@ -77,11 +77,23 @@ export interface FileSource {
 let source: FileSource = { url: () => undefined };
 /** What was asked of each file of each scope under the source of now; a failure is asked again. */
 let asked = new Map<string, Promise<FileDetails | null>>();
+/** Per-override details caches (e.g. transcluded cross-container bodies), GC'd with the override. */
+const overrideAsked = new WeakMap<FileSource, Map<string, Promise<FileDetails | null>>>();
+
+function cacheOf(active: FileSource): Map<string, Promise<FileDetails | null>> {
+  if (active === source) return asked;
+  let held = overrideAsked.get(active);
+  if (!held) {
+    held = new Map();
+    overrideAsked.set(active, held);
+  }
+  return held;
+}
 
 /** Under what a file's details are kept: its identifier in its scope; none while there is none. */
-function keyOf(fileId: string): string | undefined {
-  if (!source.scope) return `/${fileId}`;
-  const scope = source.scope();
+function keyOf(fileId: string, active: FileSource): string | undefined {
+  if (!active.scope) return `/${fileId}`;
+  const scope = active.scope();
   return scope === undefined ? undefined : `${scope}/${fileId}`;
 }
 
@@ -94,19 +106,23 @@ export function setFileSource(next: FileSource): FileSource {
 }
 
 /** The address of a file, or undefined when it cannot be shown. */
-export function fileUrl(fileId: string): string | undefined {
-  return source.url(fileId);
+export function fileUrl(fileId: string, override?: FileSource): string | undefined {
+  return (override ?? source).url(fileId);
 }
 
 /**
  * What is known of a file: `null` when there is none, `undefined` when it
  * cannot be told (no source says, or the asking failed).
  */
-export async function fileDetails(fileId: string): Promise<FileDetails | null | undefined> {
-  const { details } = source;
-  const key = keyOf(fileId);
+export async function fileDetails(
+  fileId: string,
+  override?: FileSource,
+): Promise<FileDetails | null | undefined> {
+  const active = override ?? source;
+  const { details } = active;
+  const key = keyOf(fileId, active);
   if (!details || key === undefined) return undefined;
-  const mine = asked;
+  const mine = cacheOf(active);
   let asking = mine.get(key);
   if (!asking) {
     asking = details(fileId);
@@ -121,17 +137,18 @@ export async function fileDetails(fileId: string): Promise<FileDetails | null | 
 }
 
 /** Forgets what is known of a file, which is asked again the next time (its download failed). */
-export function forgetFile(fileId: string): void {
-  const key = keyOf(fileId);
-  if (key !== undefined) asked.delete(key);
+export function forgetFile(fileId: string, override?: FileSource): void {
+  const active = override ?? source;
+  const key = keyOf(fileId, active);
+  if (key !== undefined) cacheOf(active).delete(key);
 }
 
 /** The bytes of a file, or undefined when the source cannot give them. */
-export function fileBytes(fileId: string): Promise<Blob> | undefined {
-  return source.bytes?.(fileId);
+export function fileBytes(fileId: string, override?: FileSource): Promise<Blob> | undefined {
+  return (override ?? source).bytes?.(fileId);
 }
 
 /** How file blocks open the viewer, or undefined when the source names none. */
-export function fileViewer(): FileViewerLink | undefined {
-  return source.view;
+export function fileViewer(override?: FileSource): FileViewerLink | undefined {
+  return (override ?? source).view;
 }

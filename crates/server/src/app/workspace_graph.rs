@@ -12,8 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use fvoci_model::{
-    BlockType, Container, GraphContainerKind, GraphEdge, GraphEdgeKind, GraphKinds, GraphNode,
-    GraphNodeKind, JsonMap, RelationKind, WorkspaceGraph, parse_relation_link,
+    BlockType, Container, GraphContainerKind, GraphDepth, GraphEdge, GraphEdgeKind, GraphKinds,
+    GraphNode, GraphNodeKind, JsonMap, RelationKind, WorkspaceGraph, parse_relation_link,
     relation_property_ids,
 };
 use fvoci_store::{GraphBlock, GraphLink};
@@ -32,15 +32,27 @@ pub struct GraphAsked {
     pub kinds: GraphKinds,
     /// The container it is centered on: what is on it, and what links with that.
     pub center: Option<String>,
+    /// The card, page or unit a local graph is around; with it, `center` is not looked at.
+    pub focus: Option<GraphFocus>,
     /// The most nodes it has.
     pub limit: usize,
+}
+
+/// What a local graph is around, and how far it reaches from it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GraphFocus {
+    /// The card, page or unit.
+    pub id: String,
+    /// How many links away from it the graph reaches.
+    pub depth: GraphDepth,
 }
 
 impl App {
     /// The knowledge graph of the workspace as the user reads it; `None` for a center
     /// that is not a board, wiki or course of the workspace the user reads, of the kinds
-    /// asked for: one of another workspace, a diary, one in the trash, one the user does
-    /// not read and none at all are answered alike.
+    /// asked for, and for a focus that is not a card, page or unit on one: one of another
+    /// workspace, of a diary, in the trash, one the user does not read and none at all
+    /// are answered alike.
     ///
     /// # Errors
     ///
@@ -63,6 +75,11 @@ impl App {
             .graph_containers(workspace_id, &asked_ids)
             .await?;
         read.retain(|id, _| shown.contains(id));
+        if let Some(focus) = &asked.focus {
+            return self
+                .local_graph(&read, asked.kinds, focus, asked.limit)
+                .await;
+        }
         if let Some(center) = &asked.center
             && !read.contains_key(center)
         {
@@ -156,32 +173,32 @@ fn relation_edges(
     relations: &HashSet<&str>,
     chosen: &HashSet<String>,
 ) -> Vec<GraphEdge> {
-    let Some(values) = fields
+    relation_links(fields, relations)
+        .filter(|(target, _)| target != card && chosen.contains(target))
+        .map(|(target, kind)| GraphEdge {
+            source_id: card.to_owned(),
+            target_id: target,
+            kind: GraphEdgeKind::CardRelation,
+            relation_kind: Some(kind),
+        })
+        .collect()
+}
+
+/// The cards the values of the relation properties among `relations` name in `fields`,
+/// each with its kind of relation; a value that is no relation is none.
+fn relation_links<'f>(
+    fields: &'f JsonMap,
+    relations: &'f HashSet<&str>,
+) -> impl Iterator<Item = (String, RelationKind)> + 'f {
+    fields
         .get(fvoci_model::CARD_VALUES_FIELD)
         .and_then(serde_json::Value::as_object)
-    else {
-        return Vec::new();
-    };
-    let mut edges = Vec::new();
-    for (property, value) in values {
-        if !relations.contains(property.as_str()) {
-            continue;
-        }
-        for link in value.as_array().into_iter().flatten() {
-            let Ok(link) = parse_relation_link(link) else {
-                continue;
-            };
-            if link.card != card && chosen.contains(&link.card) {
-                edges.push(GraphEdge {
-                    source_id: card.to_owned(),
-                    target_id: link.card,
-                    kind: GraphEdgeKind::CardRelation,
-                    relation_kind: Some(link.kind),
-                });
-            }
-        }
-    }
-    edges
+        .into_iter()
+        .flatten()
+        .filter(|(property, _)| relations.contains(property.as_str()))
+        .flat_map(|(_, value)| value.as_array().into_iter().flatten())
+        .filter_map(|link| parse_relation_link(link).ok())
+        .map(|link| (link.card, link.kind))
 }
 
 /// What a graph is chosen from: every container the reader reads of the kinds asked for,
@@ -433,5 +450,6 @@ fn joined_to_chosen<'l>(
         .collect()
 }
 
+mod local;
 #[cfg(test)]
 mod tests;

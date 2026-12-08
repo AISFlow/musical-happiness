@@ -104,6 +104,21 @@ describe('the headings of a body as drawn', () => {
     const quote = document.createElement('blockquote');
     quote.innerHTML = '<h1>Inside</h1>';
     expect(touchesHeadings([added(quote)])).toBe(true);
+
+    // Headings inside transcluded subtrees are ignored by both `outlineOf` and `touchesHeadings`.
+    const nested = document.createElement('div');
+    nested.innerHTML = `
+      <div class="doc-body">
+        <h2>Outer</h2>
+        <div data-transclusion><div class="doc-body"><h2>Secret</h2></div></div>
+      </div>`;
+    expect(outlineOf(nested).map((entry) => entry.text)).toEqual(['Outer']);
+    const secret = nested.querySelector('[data-transclusion] h2');
+    expect(touchesHeadings([typed(secret?.firstChild)])).toBe(false);
+    const transcluded = document.createElement('div');
+    transcluded.setAttribute('data-transclusion', '');
+    transcluded.innerHTML = '<div class="doc-body"><h1>Transcluded</h1></div>';
+    expect(touchesHeadings([added(transcluded)])).toBe(false);
   });
 
   it('finds the last place at a line or above it by halving, asking for a few tops only', () => {

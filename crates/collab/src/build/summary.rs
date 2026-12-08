@@ -9,12 +9,16 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid, is_id};
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
 use crate::block_cache::{BlockCache, BlockEntry, BlockSummary};
 use crate::schema::{self, AtFallback, Attribute, Fallback};
+
+mod spec;
+
+use spec::{AttrRule, AttrSpec, DETAILS_PARTS, DOCUMENT_BLOCKS, node_spec};
 
 const EMPTY_PARAGRAPH_BYTES: usize = r#"{"type":"paragraph"}"#.len();
 const ELEMENT_SHELL_BYTES: usize = r#"{"type":""}"#.len();
@@ -28,149 +32,6 @@ const LINK_MARK_SHELL_BYTES: usize = r#"{"attrs":{"href":},"type":""}"#.len();
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
 const LATEX_MAX: usize = 4000;
-const HREF_MAX: usize = 2048;
-const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
-
-const BLOCKS: &[&str] = &[
-    "paragraph",
-    "heading",
-    "bulletList",
-    "orderedList",
-    "taskList",
-    "blockquote",
-    "codeBlock",
-    "horizontalRule",
-    "image",
-    "file",
-    "blockMath",
-];
-const DOCUMENT_BLOCKS: &[&str] = &[
-    "paragraph",
-    "heading",
-    "bulletList",
-    "orderedList",
-    "taskList",
-    "blockquote",
-    "codeBlock",
-    "horizontalRule",
-    "image",
-    "file",
-    "blockMath",
-    "table",
-    "details",
-    "callout",
-    "boardView",
-];
-/// The parts of a toggle, in the order it holds them.
-const DETAILS_PARTS: &[&str] = &["detailsSummary", "detailsContent"];
-const INLINE: &[&str] = &["text", "hardBreak", "mention", "reference", "inlineMath"];
-const LEAF: &[&str] = &[];
-
-#[derive(Clone, Copy)]
-enum AttrRule {
-    Text(usize),
-    NonEmptyText(usize),
-    Integer(i32, i32),
-    Boolean,
-    Language,
-    Id,
-    OneOf(&'static [&'static str]),
-}
-
-#[derive(Clone, Copy)]
-struct AttrSpec {
-    name: &'static str,
-    rule: AttrRule,
-    required: bool,
-}
-
-const fn req(name: &'static str, rule: AttrRule) -> AttrSpec {
-    AttrSpec {
-        name,
-        rule,
-        required: true,
-    }
-}
-
-const fn opt(name: &'static str, rule: AttrRule) -> AttrSpec {
-    AttrSpec {
-        name,
-        rule,
-        required: false,
-    }
-}
-
-const HEADING_ATTRS: &[AttrSpec] = &[req("level", AttrRule::Integer(1, 3))];
-const ORDERED_LIST_ATTRS: &[AttrSpec] = &[opt("start", AttrRule::Integer(0, 1_000_000_000))];
-const TASK_ITEM_ATTRS: &[AttrSpec] = &[req("checked", AttrRule::Boolean)];
-const CODE_BLOCK_ATTRS: &[AttrSpec] = &[opt("language", AttrRule::Language)];
-const IMAGE_ATTRS: &[AttrSpec] = &[
-    req("fileId", AttrRule::NonEmptyText(100)),
-    opt("alt", AttrRule::Text(1000)),
-];
-const FILE_ATTRS: &[AttrSpec] = &[req("fileId", AttrRule::NonEmptyText(100))];
-const CELL_ATTRS: &[AttrSpec] = &[
-    opt("colspan", AttrRule::Integer(1, 20)),
-    opt("rowspan", AttrRule::Integer(1, 200)),
-];
-const _: () = assert!(
-    TABLE_MAX_COLUMNS == 20 && TABLE_MAX_ROWS == 200,
-    "cell span rules must match fvoci_model table limits"
-);
-const MENTION_ATTRS: &[AttrSpec] = &[req("userId", AttrRule::Id)];
-const REFERENCE_ATTRS: &[AttrSpec] = &[req("id", AttrRule::Id)];
-const BOARD_VIEW_ATTRS: &[AttrSpec] = &[req("viewId", AttrRule::Id)];
-const MATH_ATTRS: &[AttrSpec] = &[req("latex", AttrRule::NonEmptyText(LATEX_MAX))];
-const CALLOUT_ATTRS: &[AttrSpec] = &[req(
-    "tone",
-    AttrRule::OneOf(&["info", "tip", "warn", "danger"]),
-)];
-
-#[derive(Clone, Copy)]
-struct NodeSpec {
-    attrs: &'static [AttrSpec],
-    children: &'static [&'static str],
-    min_children: usize,
-}
-
-const fn node_spec_def(
-    attrs: &'static [AttrSpec],
-    children: &'static [&'static str],
-    min_children: usize,
-) -> NodeSpec {
-    NodeSpec {
-        attrs,
-        children,
-        min_children,
-    }
-}
-
-fn node_spec(kind: &str) -> Option<NodeSpec> {
-    Some(match kind {
-        "paragraph" | "detailsSummary" => node_spec_def(&[], INLINE, 0),
-        "heading" => node_spec_def(HEADING_ATTRS, INLINE, 0),
-        "bulletList" => node_spec_def(&[], &["listItem"], 1),
-        "orderedList" => node_spec_def(ORDERED_LIST_ATTRS, &["listItem"], 1),
-        "listItem" | "blockquote" => node_spec_def(&[], BLOCKS, 1),
-        "table" => node_spec_def(&[], &["tableRow"], 1),
-        "tableRow" => node_spec_def(&[], &["tableHeader", "tableCell"], 0),
-        "tableHeader" | "tableCell" => node_spec_def(CELL_ATTRS, BLOCKS, 1),
-        "taskList" => node_spec_def(&[], &["taskItem"], 1),
-        "taskItem" => node_spec_def(TASK_ITEM_ATTRS, BLOCKS, 1),
-        "codeBlock" => node_spec_def(CODE_BLOCK_ATTRS, &["text"], 0),
-        "horizontalRule" | "hardBreak" => node_spec_def(&[], LEAF, 0),
-        "image" => node_spec_def(IMAGE_ATTRS, LEAF, 0),
-        "file" => node_spec_def(FILE_ATTRS, LEAF, 0),
-        "mention" => node_spec_def(MENTION_ATTRS, LEAF, 0),
-        "reference" => node_spec_def(REFERENCE_ATTRS, LEAF, 0),
-        "inlineMath" | "blockMath" => node_spec_def(MATH_ATTRS, LEAF, 0),
-        "details" => node_spec_def(&[], DETAILS_PARTS, DETAILS_PARTS.len()),
-        "detailsContent" => node_spec_def(&[], DOCUMENT_BLOCKS, 1),
-        "callout" => node_spec_def(CALLOUT_ATTRS, BLOCKS, 1),
-        "boardView" => node_spec_def(BOARD_VIEW_ATTRS, LEAF, 0),
-        _ => return None,
-    })
-}
 
 /// Builds a prefilled [`BlockCache`] for `document` paired with its newly emitted root
 /// element [`ID`]s (in forward document order).
@@ -228,6 +89,7 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
         is_empty_paragraph,
         has_empty_row_text: false,
         board_views: u32::try_from(files.board_views).ok()?,
+        transclusions: u32::try_from(files.transclusions).ok()?,
     };
     Some(BlockEntry {
         summary,
@@ -237,12 +99,13 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
 
 /// Collects deduplicated document-order `fileId`s for one top-level block with zero
 /// allocation when a block contains no `image` or `file` nodes, and counts its board
-/// views.
+/// views and transclusions.
 #[derive(Default)]
 struct FileCollector<'a> {
     ids: Vec<String>,
     seen: HashSet<&'a str>,
     board_views: usize,
+    transclusions: usize,
 }
 
 impl<'a> FileCollector<'a> {
@@ -275,8 +138,10 @@ fn count_element<'a>(
     }
     let spec = node_spec(kind)?;
     let schema_attrs = schema::node_attributes(kind)?;
-    if kind == "boardView" {
-        files.board_views += 1;
+    match kind {
+        "boardView" => files.board_views += 1,
+        "transclusion" => files.transclusions += 1,
+        _ => {}
     }
     let given_attrs = match check_attrs_match(members.get("attrs"), spec.attrs) {
         AttrsCheck::Invalid => return None,
@@ -658,35 +523,6 @@ fn is_language(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '#' | '.' | '_' | '-'))
-}
-
-fn is_allowed_href(href: &str) -> bool {
-    let length = utf16_len(href);
-    if length == 0 || length > HREF_MAX {
-        return false;
-    }
-    let compact: String = href
-        .chars()
-        .filter(|c| !matches!(c, '\u{0}'..=' ' | '\u{7f}'))
-        .collect();
-    if compact.is_empty() {
-        return false;
-    }
-    match href_scheme(&compact) {
-        Some(scheme) => LINK_SCHEMES
-            .iter()
-            .any(|allowed| scheme.eq_ignore_ascii_case(allowed)),
-        None => !compact.starts_with("//") && !compact.contains('\\'),
-    }
-}
-
-fn href_scheme(link: &str) -> Option<&str> {
-    let (scheme, _) = link.split_once(':')?;
-    let mut chars = scheme.chars();
-    let first = chars.next()?;
-    (first.is_ascii_alphabetic()
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
-    .then_some(scheme)
 }
 
 fn holds_nul(value: &Value) -> bool {

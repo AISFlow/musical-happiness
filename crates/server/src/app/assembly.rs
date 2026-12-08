@@ -58,7 +58,7 @@ impl App {
             metrics.clone(),
         );
         let files = files.measured(metrics.clone());
-        let (webhooks, oidc) = Self::outbound_clients(config)?;
+        let (webhooks, oidc, reader) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
         let slots =
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
@@ -123,6 +123,7 @@ impl App {
                 search,
                 assistant,
                 geo,
+                reader,
                 basemap,
                 dav_token_limits,
                 #[cfg(feature = "test-util")]
@@ -163,7 +164,9 @@ impl App {
         Ok((mail_events, mail))
     }
 
-    fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {
+    fn outbound_clients(
+        config: &Configuration,
+    ) -> anyhow::Result<(WebhookClient, Fetcher, super::reader::ReaderClient)> {
         let addresses = |any| {
             if any {
                 Addresses::Any
@@ -181,6 +184,30 @@ impl App {
             &config.oidc_trusted_roots()?,
         )
         .context("unable to set up the client of the providers")?;
-        Ok((webhooks, oidc))
+        let reader = super::reader::ReaderClient::new(addresses(
+            config.webhooks.reader_allow_private_addresses,
+        ))
+        .context("unable to set up the client of the reader")?;
+        Ok((webhooks, oidc, reader))
+    }
+
+    /// Waits for the turn to create a user's default category.
+    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.default_category.lock().await
+    }
+
+    /// Waits for the turn to check pending-upload limits and open a new upload session.
+    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.inner.opening_upload.lock().await
+    }
+
+    /// Per-IP rate limits on failed WebDAV device token guesses.
+    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
+        &self.inner.dav_token_limits
+    }
+
+    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
+    pub(crate) fn upload_concurrency(&self) -> &super::upload_limits::UploadConcurrency {
+        &self.inner.upload_concurrency
     }
 }

@@ -94,6 +94,7 @@ mod product_stats;
 mod reach;
 mod reached;
 mod reactions;
+mod reader;
 mod readiness;
 mod reconcile;
 mod references;
@@ -128,6 +129,7 @@ pub(crate) use notifications::start_upkeep as start_notification_upkeep;
 pub use notifications::tend as tend_notifications;
 pub(crate) use presence::PresenceAccess;
 pub use privacy_notice::NOTICES_WAITING_MOST;
+pub use reader::Refreshing;
 pub(crate) use server_lock::{HeldLock, take_server_lock};
 pub use slots::Slot;
 pub use stamped::{MAX_AGE as CACHED_READS_MAX_AGE, Reuse};
@@ -247,7 +249,7 @@ pub use uploads::{
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
-pub use workspace_graph::GraphAsked;
+pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
 
 use std::sync::Arc;
@@ -350,6 +352,8 @@ struct Inner {
     assistant: crate::ai::Assistant,
     /// The server-side Google Maps Platform proxy and operator-key hourly limits.
     geo: crate::geo::GeoProxy,
+    /// The client of the reader: the pages and feeds the workspaces' members name.
+    reader: reader::ReaderClient,
     /// Isolated read-only basemap object store for `/api/geo/*` (`.pmtiles`, glyphs, sprites).
     basemap: Option<BasemapStore>,
     /// Per-IP rate limits on failed WebDAV Basic-auth token guesses.
@@ -473,25 +477,5 @@ impl App {
     /// Isolated read-only basemap object store for `/api/geo/*`, if configured.
     pub fn basemap(&self) -> Option<&BasemapStore> {
         self.inner.basemap.as_ref()
-    }
-
-    /// Waits for the turn to create a user's default category.
-    pub(crate) async fn default_category_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.default_category.lock().await
-    }
-
-    /// Waits for the turn to check pending-upload limits and open a new upload session.
-    pub(crate) async fn opening_upload_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.inner.opening_upload.lock().await
-    }
-
-    /// Per-IP rate limits on failed WebDAV device token guesses.
-    pub(crate) fn dav_token_limits(&self) -> &crate::auth::api_token::TokenLimits {
-        &self.inner.dav_token_limits
-    }
-
-    /// Bounded large-upload concurrency slots and in-flight S3 part semaphore.
-    pub(crate) fn upload_concurrency(&self) -> &upload_limits::UploadConcurrency {
-        &self.inner.upload_concurrency
     }
 }

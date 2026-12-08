@@ -81,6 +81,7 @@ mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod search;
@@ -197,6 +198,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
@@ -417,19 +419,13 @@ fn is_safe(method: &Method) -> bool {
     matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-/// The refusal of a request, or of a websocket handshake, that a page of another origin
-/// sent.
+/// Refusal of a request or websocket handshake sent by a foreign origin.
 pub(crate) fn foreign_origin() -> AppError {
     AppError::forbidden("requests from this origin are not accepted")
         .with_reason(Reason::ForeignOrigin)
 }
 
-/// Runs the rest of the request as a task of its own, so that it finishes even if the
-/// client disconnects.
-///
-/// The framework drops a handler when its connection closes. Spawning the handler ensures
-/// multi-step operations (such as storing a board and filing it under a category, or
-/// storing blocks and broadcasting to listeners) run to completion.
+/// Runs the rest of the request in a tracked task so multi-step mutations finish even on disconnect.
 pub(crate) async fn run_to_completion(
     State(app): State<App>,
     request: Request,
@@ -458,8 +454,7 @@ pub(crate) fn json_response(value: &impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-/// What an operation that made something new answers with: status 201 and what it
-/// made, as JSON.
+/// Status 201 and the created JSON value.
 pub(crate) fn created(value: &impl Serialize) -> Response {
     (StatusCode::CREATED, Json(value)).into_response()
 }
@@ -476,14 +471,10 @@ pub(crate) fn accept_language(headers: &HeaderMap) -> Option<&str> {
         .and_then(|value| value.to_str().ok())
 }
 
-/// The header in which a page tells the IANA time zone of its device
-/// (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
+/// Header carrying the device's IANA time zone.
 pub(crate) const TIME_ZONE_HEADER: &str = "X-Fvoci-Time-Zone";
 
-/// What the request says of the device it comes from: its `Accept-Language`, and its
-/// time zone ([`TIME_ZONE_HEADER`]). A time zone that is no zone of the database, or a
-/// header that is no text, is left out, and the request goes on: the device's word is
-/// a hint, never a reason to refuse.
+/// Device language and time zone hint from request headers (never a reason to refuse).
 pub(crate) fn device(headers: &HeaderMap) -> Device {
     Device::speaking(accept_language(headers)).in_time_zone(time_zone(headers))
 }
