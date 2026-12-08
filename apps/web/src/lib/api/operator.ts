@@ -5,6 +5,7 @@
  */
 import type {
   AdminPrivilegePage,
+  FeedbackPage,
   MailSuppression,
   MailSuppressionLookup,
   MailSuppressionPage,
@@ -20,6 +21,9 @@ import type {
   OperatorUserSearchResponse,
   PersonalDataPackage,
   PrivacyDestructionPage,
+  SignupValve,
+  SignupValveState,
+  WaitlistPage,
 } from '../state/compliance-types.ts';
 import type {
   EntitlementGrantRequest,
@@ -210,6 +214,53 @@ export class ServerOperatorAdmin implements OperatorAdminApi {
       '/api/v1/operator/mail-suppressions/{suppressionId}/lift',
       { suppressionId },
       { method: 'POST', json },
+    );
+  }
+
+  signupValve(): Promise<SignupValveState> {
+    return this.#http.request<Schemas['SignupValveState']>('/api/v1/operator/signup-valve');
+  }
+
+  updateSignupValve(valve: SignupValve, reason: string): Promise<SignupValveState> {
+    const json: Schemas['UpdateSignupValveRequest'] = { valve, reason };
+    return this.#http.request<Schemas['SignupValveState']>(
+      '/api/v1/operator/signup-valve',
+      {},
+      { method: 'PUT', json },
+    );
+  }
+
+  listWaitlist(query: OperatorRegisterQuery = {}): Promise<WaitlistPage> {
+    return this.#http.request<Schemas['WaitlistPage']>(
+      '/api/v1/operator/waitlist',
+      {},
+      { query: { limit: query.limit, before: query.before } },
+    );
+  }
+
+  async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    await this.#http.request(
+      '/api/v1/operator/waitlist/{entryId}',
+      { entryId },
+      { method: 'DELETE', json },
+    );
+  }
+
+  listFeedback(query: OperatorRegisterQuery = {}): Promise<FeedbackPage> {
+    return this.#http.request<Schemas['FeedbackPage']>(
+      '/api/v1/operator/feedback',
+      {},
+      { query: { limit: query.limit, before: query.before } },
+    );
+  }
+
+  async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
+    const json: Schemas['OperatorReasonRequest'] = { reason };
+    await this.#http.request(
+      '/api/v1/operator/feedback/{feedbackId}',
+      { feedbackId },
+      { method: 'DELETE', json },
     );
   }
 }

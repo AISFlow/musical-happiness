@@ -7,6 +7,7 @@ import {
   isPasswordConfirmationRequired,
   isSignedOut,
   type AdminPrivilegeEntry,
+  type FeedbackEntry,
   type OperatorAdminApi,
   type OperatorAuditEntry,
   type OperatorAuditInspectResult,
@@ -16,6 +17,8 @@ import {
   type OperatorUserSummary,
   type PersonalDataPackage,
   type PrivacyDestructionEntry,
+  type SignupValve,
+  type WaitlistEntry,
 } from './backend.ts';
 import { OperatorMailStore } from './operator-mail.svelte.ts';
 import { OperatorPlansStore } from './operator-plans.svelte.ts';
@@ -71,6 +74,12 @@ export class OperatorAdminStore {
   destructionLoading = $state(false);
   destructionError = $state.raw<unknown>(undefined);
   destructionsLoaded = false;
+
+  waitlistEntries = $state.raw<WaitlistEntry[]>([]);
+  waitlistTotal = $state(0);
+  feedbackEntries = $state.raw<FeedbackEntry[]>([]);
+  growthLoading = $state(false);
+  growthLoaded = false;
 
   /** The tab of the suppression list of outgoing mail. */
   readonly mail: OperatorMailStore;
@@ -431,6 +440,59 @@ export class OperatorAdminStore {
       }
     } finally {
       if (gen === this.#destructionGen) this.destructionLoading = false;
+    }
+  }
+
+  async loadGrowth(): Promise<void> {
+    if (this.growthLoading) return;
+    this.growthLoading = true;
+    try {
+      const [wl, fb] = await Promise.all([
+        this.#api.listWaitlist?.({ limit: REGISTER_PAGE_SIZE }),
+        this.#api.listFeedback?.({ limit: REGISTER_PAGE_SIZE }),
+      ]);
+      if (wl) {
+        this.waitlistEntries = wl.entries;
+        this.waitlistTotal = wl.total;
+      }
+      if (fb) this.feedbackEntries = fb.entries;
+      this.growthLoaded = true;
+    } catch (error) {
+      if (!this.#intercept(error)) throw error;
+    } finally {
+      this.growthLoading = false;
+    }
+  }
+
+  async updateSignupValve(valve: SignupValve, reason: string): Promise<void> {
+    if (!this.#api.updateSignupValve) return;
+    try {
+      await this.#api.updateSignupValve(valve, reason);
+      await this.refreshOverview();
+    } catch (error) {
+      if (!this.#intercept(error)) throw error;
+    }
+  }
+
+  async eraseWaitlistEntry(entryId: string, reason: string): Promise<void> {
+    if (!this.#api.eraseWaitlistEntry) return;
+    try {
+      await this.#api.eraseWaitlistEntry(entryId, reason);
+      this.waitlistEntries = this.waitlistEntries.filter((e) => e.id !== entryId);
+      this.waitlistTotal = Math.max(0, this.waitlistTotal - 1);
+      await this.refreshOverview();
+    } catch (error) {
+      if (!this.#intercept(error)) throw error;
+    }
+  }
+
+  async deleteFeedbackEntry(feedbackId: string, reason: string): Promise<void> {
+    if (!this.#api.deleteFeedbackEntry) return;
+    try {
+      await this.#api.deleteFeedbackEntry(feedbackId, reason);
+      this.feedbackEntries = this.feedbackEntries.filter((e) => e.id !== feedbackId);
+    } catch (error) {
+      if (!this.#intercept(error)) throw error;
     }
   }
 }

@@ -42,7 +42,11 @@ import type {
 import type { DocRooms } from './body-doc.ts';
 import type { Category, CategoryDraft, CategoryPatch } from './category-types.ts';
 import type { ChangeListener } from './changes.ts';
-import type { PrivacyOfBackend } from './compliance-types.ts';
+import type {
+  FeedbackSubmissionRequest,
+  FeedbackSubmitted,
+  PrivacyOfBackend,
+} from './compliance-types.ts';
 import type { ContentSearchOfBackend } from './content-search.ts';
 import type { CoursesOfBackend } from './course-types.ts';
 import type { DiariesOfBackend } from './diary-types.ts';
@@ -72,7 +76,14 @@ export * from './authority-types.ts';
 export type * from './account-types.ts';
 export type * from './backend-model.ts';
 export type * from './compliance-types.ts';
-export type { DeletedItem, Paging, TrashReads } from './trash-reads.ts';
+export type {
+  DavTrashScope,
+  DeletedDavItem,
+  DeletedItem,
+  EmptyTrashResult,
+  Paging,
+  TrashReads,
+} from './trash-reads.ts';
 export * from './content-search.ts';
 export type * from './notification-types.ts';
 export type { BodyDoc, BodyDocHears, BodyDocState, BodyDocStatus, DocRooms } from './body-doc.ts';
@@ -375,6 +386,8 @@ export interface Backend
   enter?(workspaceId: string): void;
   /** Self-hosted same-origin vector basemap routing metadata (`ClientConfig`). */
   mapBasemap?(): Promise<MapBasemapConfig>;
+  /** Submits zero-script native in-app feedback directly to fvoci's backend. */
+  submitFeedback?(request: FeedbackSubmissionRequest): Promise<FeedbackSubmitted>;
 }
 
 export interface MapBasemapConfig {

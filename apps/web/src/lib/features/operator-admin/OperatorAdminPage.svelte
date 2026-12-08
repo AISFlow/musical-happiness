@@ -17,6 +17,7 @@
   import * as Tabs from '$lib/ui/tabs/index.js';
 
   import DestructionsTab from './DestructionsTab.svelte';
+  import GrowthTab from './GrowthTab.svelte';
   import MailSuppressionsTab from './MailSuppressionsTab.svelte';
   import OperatorStepUpGate from './OperatorStepUpGate.svelte';
   import OverviewTab from './OverviewTab.svelte';
@@ -49,7 +50,8 @@
 
   nameWindow(() => [m.operator_title()]);
 
-  type TabId = 'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans' | 'stats';
+  type TabId =
+    'overview' | 'subjects' | 'registers' | 'destructions' | 'mail' | 'plans' | 'stats' | 'growth';
   let activeTab = $state<TabId>('overview');
 
   $effect(() => {
@@ -75,6 +77,10 @@
       } else if (tab === 'stats') {
         if (!store.plans.statsLoaded && !store.plans.statsLoading) {
           void store.plans.loadStats();
+        }
+      } else if (tab === 'growth') {
+        if (!store.growthLoaded && !store.growthLoading) {
+          void store.loadGrowth().catch(() => undefined);
         }
       }
     });
@@ -202,6 +208,13 @@
         >
           {m.operator_tab_stats()}
         </Tabs.Trigger>
+        <Tabs.Trigger
+          value="growth"
+          class="h-auto flex-none px-3 py-1.5 roomy:min-h-touch"
+          data-testid="operator-tab-growth"
+        >
+          {m.operator_tab_growth()}
+        </Tabs.Trigger>
       </Tabs.List>
 
       <Tabs.Content value="overview">
@@ -224,6 +237,9 @@
       </Tabs.Content>
       <Tabs.Content value="stats">
         <ProductStatsTab {store} {locale} />
+      </Tabs.Content>
+      <Tabs.Content value="growth">
+        <GrowthTab {store} {locale} {timeZone} />
       </Tabs.Content>
     </Tabs.Root>
   {/if}

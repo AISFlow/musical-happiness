@@ -5,7 +5,13 @@
  * sidebars, to file it there again when it comes back.
  */
 import type { Container, ContainerMember } from '../../logic/wire.ts';
-import type { DeletedItem, Paging } from '../backend.ts';
+import type {
+  DavTrashScope,
+  DeletedDavItem,
+  DeletedItem,
+  EmptyTrashResult,
+  Paging,
+} from '../backend.ts';
 
 import { categoriesIn, tellCategories } from './categories.ts';
 import { checkCardRestore } from './card-hierarchy.ts';
@@ -239,6 +245,74 @@ export function takeContainerBack(world: World, userId: string, containerId: str
     tellCategories(world, person, deleted.container.workspaceId);
   }
   return deleted.container;
+}
+
+/** Permanently purges one trashed container accessible to `userId`. */
+export function purgeDeletedContainerInWorld(
+  world: World,
+  userId: string,
+  workspaceId: string,
+  containerId: string,
+): void {
+  const deleted = world.deletedContainers.get(containerId);
+  if (
+    deleted?.container.workspaceId !== workspaceId ||
+    !deleted.members.some((m) => m.userId === userId)
+  ) {
+    fail(404, 'no such board');
+  }
+  if (!wasAdmin(deleted.members, userId)) fail(403, 'access denied to purge board');
+  world.deletedContainers.delete(containerId);
+}
+
+/** Empties accessible workspace Trash in memory. */
+export function emptyWorkspaceTrashInWorld(
+  world: World,
+  userId: string,
+  workspaceId: string,
+): EmptyTrashResult {
+  let purgedContainers = 0;
+  for (const [id, deleted] of [...world.deletedContainers.entries()]) {
+    if (deleted.container.workspaceId === workspaceId && wasAdmin(deleted.members, userId)) {
+      world.deletedContainers.delete(id);
+      purgedContainers += 1;
+    }
+  }
+  const wsKey = `workspace:${workspaceId}`;
+  const purgedFiles = world.deletedDavNodes.get(wsKey)?.length ?? 0;
+  world.deletedDavNodes.delete(wsKey);
+  return { purgedContainers, purgedBlocks: 0, purgedFiles };
+}
+
+function davKey(scope: DavTrashScope, workspaceId: string, userId: string): string {
+  return scope === 'personal' ? `personal:${userId}` : `workspace:${workspaceId}`;
+}
+
+export function deletedDavNodesOf(
+  world: World,
+  userId: string,
+  workspaceId: string,
+  scope: DavTrashScope,
+  paging: Paging | undefined,
+): DeletedDavItem[] {
+  const items = [...(world.deletedDavNodes.get(davKey(scope, workspaceId, userId)) ?? [])].sort(
+    (a, b) => b.deletedAt - a.deletedAt,
+  );
+  return pageOf(items, paging);
+}
+
+export function removeDeletedDavNodeInWorld(
+  world: World,
+  userId: string,
+  workspaceId: string,
+  scope: DavTrashScope,
+  nodeId: string,
+): void {
+  const key = davKey(scope, workspaceId, userId);
+  const items = world.deletedDavNodes.get(key) ?? [];
+  const next = items.filter((item) => item.id !== nodeId);
+  if (next.length === items.length) fail(404, 'no such dav node');
+  world.deletedDavNodes.set(key, next);
 }
 
 /** Collects `root` and every block below it in `world`, parents before children. */

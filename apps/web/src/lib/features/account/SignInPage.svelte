@@ -41,7 +41,12 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { Registered } from '$lib/state/account-types.ts';
-  import { isBackendError, type LoginOptions, type Registration } from '$lib/state/backend.ts';
+  import {
+    isBackendError,
+    type JoinWaitlistRequest,
+    type LoginOptions,
+    type Registration,
+  } from '$lib/state/backend.ts';
   import type { WaitingAccount } from '$lib/state/email-verification.ts';
   import type { LegalLinks as Links } from '$lib/logic/legal-links.ts';
   import type { PasswordConfirmHandle } from '$lib/logic/password-policy.ts';
@@ -100,6 +105,8 @@
      * account waits, said above the form, for the sign-out is not unexplained.
      */
     leavingDays?: number;
+    /** Records an email address on the signup waitlist when the valve restricts open signup. */
+    onJoinWaitlist?: ((request: JoinWaitlistRequest) => Promise<void>) | undefined;
   }
 
   let {
@@ -113,6 +120,7 @@
     onStartAnew,
     forgotHref,
     leavingDays,
+    onJoinWaitlist,
   }: Props = $props();
 
   /** What the page's address says: the organization, and what went wrong. */
@@ -459,10 +467,15 @@
           >
             {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
           </Button>
-        {:else}
+        {:else if read.signupValve !== 'waitlist'}
           <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
             {m.account_invitation_needed()}
           </p>
+        {/if}
+        {#if onJoinWaitlist && (read?.signupValve === 'waitlist' || read?.signupValve === 'edu_and_invite')}
+          {#await import('./WaitlistPanel.svelte') then { default: WaitlistPanel }}
+            <WaitlistPanel valve={read.signupValve} onJoin={onJoinWaitlist} />
+          {/await}
         {/if}
       {/await}
       <LegalLinks links={terms.links} class="mt-2" />

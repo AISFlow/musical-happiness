@@ -37,10 +37,16 @@ function makeTrash(): Trash {
     status: 'ready',
     hasMore: false,
     restoring: [],
+    purging: [],
+    emptying: false,
+    canPurge: false,
+    canEmpty: false,
     open: () => Promise.resolve(),
     more: () => Promise.resolve(),
     retry: () => Promise.resolve(),
     restore: () => Promise.resolve(true),
+    purge: () => Promise.resolve(true),
+    emptyAll: () => Promise.resolve(undefined),
   } as unknown as Trash;
 }
 

@@ -11,12 +11,13 @@
   import { forTrashDays } from '$lib/logic/trash-days.ts';
   import type { Category } from '$lib/state/backend.ts';
   import type { PeopleAccess } from '$lib/state/people.ts';
-  import type { Trash } from '$lib/state/trash.svelte.ts';
+  import type { DavTrash, Trash } from '$lib/state/trash.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import {
     categoryNameDialogChunk,
     copyToWorkspaceDialogChunk,
+    feedbackDialogChunk,
     peopleDialogChunk,
     trashDialogChunk,
   } from './dialog-chunks.ts';
@@ -28,7 +29,9 @@
     access: PeopleAccess | undefined;
     peopleOpen: boolean;
     trash: Trash | undefined;
+    davTrash?: DavTrash | undefined;
     trashOpen: boolean;
+    feedbackOpen?: boolean;
     naming: { mode: 'create' } | { mode: 'rename'; category: Category };
     namingOpen: boolean;
     onSubmitName: (name: string) => void;
@@ -45,7 +48,9 @@
     access,
     peopleOpen = $bindable(),
     trash,
+    davTrash,
     trashOpen = $bindable(),
+    feedbackOpen = $bindable(false),
     naming,
     namingOpen = $bindable(),
     onSubmitName,
@@ -82,6 +87,7 @@
     <TrashDialog
       bind:open={trashOpen}
       {trash}
+      {davTrash}
       {workspace}
       title={m.shell_trash()}
       description={days === null
@@ -90,6 +96,12 @@
       untitled={m['Sidebar.untitled-board']()}
       testId="board-trash"
     />
+  {/snippet}
+</LazyDialog>
+
+<LazyDialog chunk={feedbackDialogChunk} bind:open={feedbackOpen}>
+  {#snippet children(FeedbackDialog)}
+    <FeedbackDialog bind:open={feedbackOpen} {workspace} />
   {/snippet}
 </LazyDialog>
 
