@@ -176,20 +176,8 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
         Ok(r) => r,
         Err(resp) => return resp.into_response(),
     };
-    if let Some(existing) = &resolved.node {
-        if existing.kind == DavNodeKind::Collection {
-            return StatusCode::METHOD_NOT_ALLOWED.into_response();
-        }
-        if let Ok(etag) = EntityTag::strong(&existing.etag) {
-            let tag_str = etag.to_string();
-            if !check_if_match(req_headers, &tag_str)
-                || if_none_match_matches(req_headers, &tag_str)
-            {
-                return StatusCode::PRECONDITION_FAILED.into_response();
-            }
-        }
-    } else if req_headers.contains_key(IF_MATCH) {
-        return StatusCode::PRECONDITION_FAILED.into_response();
+    if let Some(refused) = put_refusal(req_headers, resolved.node.as_ref()) {
+        return refused.into_response();
     }
     let Some(parent) = &resolved.parent else {
         return StatusCode::CONFLICT.into_response();
@@ -261,6 +249,22 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
         }
     };
     put_response(ctx, &outcome)
+}
+
+/// What refuses a `PUT` before its locks are read: a collection is not written over, and
+/// `If-Match` and `If-None-Match` are held to the file there, or to there being none.
+fn put_refusal(req_headers: &HeaderMap, existing: Option<&DavNode>) -> Option<StatusCode> {
+    let Some(existing) = existing else {
+        return req_headers
+            .contains_key(IF_MATCH)
+            .then_some(StatusCode::PRECONDITION_FAILED);
+    };
+    if existing.kind == DavNodeKind::Collection {
+        return Some(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    let tag = EntityTag::strong(&existing.etag).ok()?.to_string();
+    (!check_if_match(req_headers, &tag) || if_none_match_matches(req_headers, &tag))
+        .then_some(StatusCode::PRECONDITION_FAILED)
 }
 
 fn put_response(ctx: &DavContext, outcome: &DavPutResult) -> Response {

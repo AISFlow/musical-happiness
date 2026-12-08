@@ -601,7 +601,7 @@ async fn finder_appledouble_metadata_quarantined_from_library_items() {
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "Finder Quarantine"})).await;
 
-    for name in ["._paper.pdf", ".DS_Store", ".__appledouble"] {
+    for name in ["paper.pdf", "._paper.pdf", ".DS_Store", ".__appledouble"] {
         let put = dav_send(
             &ts.base_url,
             "PUT",
@@ -649,35 +649,52 @@ async fn finder_appledouble_metadata_quarantined_from_library_items() {
         "._paper.pdf must be marked is_metadata_hidden"
     );
 
-    // PG18 trigger refuses inserting a metadata-hidden dav_node into library_items.
-    let err = verified
+    // The same item of the owner's own space takes the visible file, not the Finder one.
+    let paper = verified
         .app
         .store()
-        .execute_unchecked(&format!(
+        .resolve_dav_path(&root.id, &["paper.pdf"])
+        .await
+        .expect("resolve paper.pdf")
+        .target
+        .expect("paper.pdf node");
+    let insert = |key: &str, node_id: &str| {
+        format!(
             "INSERT INTO library_items \
-             (org_id, owner_id, item_key, dav_node_id, title, created_at, updated_at) \
-             VALUES ('{}', '{}', 'ABCDEF12', '{}', 'junk', now(), now())",
-            verified.org_id, verified.user_id, junk.id
-        ))
+             (org_id, owner_id, library_id, item_key, dav_node_id, title, created_at, \
+             updated_at) VALUES ('{}', '{}', 'users/1', '{key}', '{node_id}', 'paper', now(), \
+             now())",
+            verified.org_id, verified.user_id
+        )
+    };
+    let store = verified.app.store();
+    let err = store
+        .execute_unchecked(&insert("ABCDEF12", &junk.id))
         .await
         .expect_err("metadata-hidden dav_node must not enter library_items");
     assert!(
-        err.to_string().contains("quarantined Finder metadata"),
-        "expected quarantine trigger error, got: {err}"
+        err.to_string()
+            .contains("the file of a library item is a resource of its own space"),
+        "expected the library item trigger, got: {err}"
     );
+    store
+        .execute_unchecked(&insert("ABCDEF13", &paper.id))
+        .await
+        .expect("a visible file of the own space backs a library item");
     ts.teardown().await;
 }
 
 /// A client's modification time is kept while it can be told as a date (`jiff`, up to
-/// 9999-12-30T22:00Z), and dropped past it: the file then dates from its upload.
+/// 9999-12-30T22:00Z), and dropped past it: the file then dates from its upload. Times
+/// this late are given in ms: from 10^11 on, a number is read as ms, not seconds.
 #[tokio::test]
 async fn tus_keeps_a_client_mtime_only_while_it_is_a_date() {
     let ts = Setup::native().start().await.init_basic().await;
     let tok = issue_dav_token(&ts.client, json!({"name": "mtimes"})).await;
     let base = &ts.base_url;
     for (name, mtime, kept) in [
-        ("in.bin", "253402128000", true),
-        ("past.bin", "253402214400", false),
+        ("in.bin", "253402128000000", true),
+        ("past.bin", "253402214400000", false),
     ] {
         let meta = encode_tus_meta(&[("filename", name), ("mtime", mtime)]);
         let headers = [
