@@ -13,7 +13,7 @@ use crate::operator_compliance::{self, ErasedCounts};
 ///
 /// `meeting_attendance` and `course_meetings` (`presenter_id`, `host_id`) are intentionally
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
-const PERSONAL_DELETES: [&str; 28] = [
+const PERSONAL_DELETES: [&str; 29] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
@@ -42,6 +42,7 @@ const PERSONAL_DELETES: [&str; 28] = [
     "DELETE FROM reader_highlights WHERE created_by = ",
     "DELETE FROM fsrs_review_logs WHERE user_id = ",
     "DELETE FROM fsrs_cards WHERE user_id = ",
+    "DELETE FROM feedback_submissions WHERE user_id = ",
 ];
 
 pub(super) async fn delete_personal_rows(
@@ -153,6 +154,9 @@ pub(super) async fn forget_addresses(
         sql.bind(address.as_str()).push(")");
         scope.execute(sql).await?;
         let mut sql = scope.sql("DELETE FROM oidc_held_sign_ins WHERE lower(email) = lower(");
+        sql.bind(address.as_str()).push(")");
+        scope.execute(sql).await?;
+        let mut sql = scope.sql("DELETE FROM signup_waitlist WHERE lower(email) = lower(");
         sql.bind(address.as_str()).push(")");
         scope.execute(sql).await?;
     }

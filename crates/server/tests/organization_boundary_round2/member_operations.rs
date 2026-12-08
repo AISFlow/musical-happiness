@@ -263,6 +263,8 @@ impl Named {
             .replace("{webhookId}", "a-webhook-never-made")
             .replace("{eventId}", "an-event-never-made")
             .replace("{domainId}", "a-domain-never-made")
+            .replace("{nodeId}", "a-node-never-made")
+            .replace("{feedbackId}", "a-feedback-never-made")
     }
 
     fn body(&self, operation: &str) -> Value {

@@ -352,7 +352,8 @@ impl App {
         }
     }
 
-    /// Deletes a node and its subtree, then removes any newly-zeroed blob objects post-commit.
+    /// Soft-deletes a node and its live subtree into Trash (storage quota and blob
+    /// references stay counted until permanently purged).
     ///
     /// # Errors
     ///
@@ -360,9 +361,13 @@ impl App {
     pub(crate) async fn delete_dav_node(
         &self,
         node_id: &str,
+        deleted_by: &str,
         guard: &DavWriteGuard<'_>,
     ) -> Result<(), DavWriteError> {
-        let outcome = self.store().delete_dav_node(node_id, guard).await?;
+        let outcome = self
+            .store()
+            .delete_dav_node(node_id, deleted_by, guard)
+            .await?;
         self.remove_zeroed_blobs(&outcome.zeroed_blob_paths).await;
         Ok(())
     }

@@ -119,9 +119,10 @@ pub struct LeftFrom {
     /// The workspaces in use the account was the only administrator of: an
     /// administrator of the organization is to step in.
     pub workspaces_without_administrator: Vec<String>,
-    /// The boards the account was the only admin of that passed to nobody, for their
-    /// workspace has no other administrator on their own account.
+    /// The boards the account was the only admin of that passed to nobody.
     pub boards_without_admin: Vec<String>,
+    /// Zeroed content-addressed blob paths freed by deleting the member's personal drive.
+    pub zeroed_blob_paths: Vec<String>,
 }
 
 /// What became of ending the erasing of an account.
@@ -363,7 +364,8 @@ impl Store {
                 erased.kept_for_newcomer = true;
             }
             leave_every_workspace(scope, user_id, actor, &mut erased).await?;
-            leave_organization(scope, held_org, user_id, "").await?;
+            let zeroed = leave_organization(scope, held_org, user_id, "").await?;
+            erased.zeroed_blob_paths.extend(zeroed);
             // Who made the organization is nobody's to know once the account is gone: an
             // erased account makes none, and is counted none. One that leaves of its own
             // accord is counted still.
@@ -808,21 +810,14 @@ async fn heir_in(
     scope.first(sql).await
 }
 
-/// Removes what the user still has in the scope's organization once they are out of
-/// its workspaces: a role left on a board of a workspace they had left before, what
-/// they follow there, their reactions and stars there, the membership of the organization, and the links they made
-/// that nobody used. A link another was made like stays, and so do those made like it
-/// that were used and the registrations made by them, which the schema would take
-/// along: such a link lets nobody in, for its maker is no member of the organization.
-/// The caller holds the organization's row, as whoever holds several of its links does
-/// (`link_locks`). The webhooks are told the user left by `actor_id`'s hand, where
-/// that is a member still: the administrator who took them out.
+/// Removes the user's remaining org-scoped rows, membership, unused invitations, and
+/// personal WebDAV drive, returning any blob paths whose `ref_count` reached `0`.
 pub(crate) async fn leave_organization<'c>(
     scope: &mut Scope<'c>,
     _held: OrganizationHeld<'c>,
     user_id: &str,
     actor_id: &str,
-) -> Result<(), StoreError> {
+) -> Result<Vec<String>, StoreError> {
     let mut sql = scope.sql("DELETE FROM container_members WHERE user_id = ");
     sql.bind(Id(user_id))
         .push(
@@ -885,21 +880,15 @@ pub(crate) async fn leave_organization<'c>(
 const UNLIKE_ANY: &str = " AND NOT EXISTS (SELECT 1 FROM invitations AS made_like \
                           WHERE made_like.parent_id = invitations.id)";
 
-/// Removes the scope's organization and everything in it: each of its workspaces as a
-/// workspace goes for good (`org_admin::remove_workspace`), the sessions made through
-/// its provider, which it names, and with its row what hangs from it (its members, its
-/// links, its provider settings and its audit log: the schema lets a record go once
-/// its organization is not there). What the search server and the file storage are
-/// still to be told (`search_outbox`, `loose_objects`) stays until they were.
-async fn remove_organization<'c>(
+/// Hard-purges the scope's organization and all of its workspaces, Trash, WebDAV trees,
+/// sessions, and doomed blobs, bypassing Trash.
+pub(crate) async fn remove_organization<'c>(
     scope: &mut Scope<'c>,
     held_org: OrganizationHeld<'c>,
 ) -> Result<RemovedOrganization, StoreError> {
     let mut sql = scope.sql("UPDATE organizations SET default_workspace_id = NULL WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
-    // Under the organization's row, which is held: each of them is a pass of its own
-    // after this.
     let org_id = scope.org_id().unwrap_or_default();
     let mut sql = scope.sql("SELECT id FROM workspaces WHERE org_id = ");
     sql.bind(scope.org()?)
@@ -912,6 +901,9 @@ async fn remove_organization<'c>(
         let of_workspace = org_admin::remove_workspace(scope, held_org, workspace_id).await?;
         removed.records += of_workspace.records;
         removed.files.extend(of_workspace.files);
+        removed
+            .zeroed_blob_paths
+            .extend(of_workspace.zeroed_blob_paths);
     }
     let mut sql = scope.sql("DELETE FROM time_entries WHERE org_id = ");
     sql.bind(scope.org()?);
@@ -923,8 +915,10 @@ async fn remove_organization<'c>(
     let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
-    // The objects of the personal drives' blobs, which go with the rows below.
-    crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
+    let org_blobs = crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
+    removed.zeroed_blob_paths.extend(org_blobs);
+    removed.zeroed_blob_paths.sort_unstable();
+    removed.zeroed_blob_paths.dedup();
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;

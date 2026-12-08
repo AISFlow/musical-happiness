@@ -18,6 +18,8 @@ mod seals;
 mod service;
 #[path = "workspace_operations/shared.rs"]
 mod shared;
+#[path = "workspace_operations/trash_valve.rs"]
+mod trash_valve;
 #[path = "workspace_operations/trips.rs"]
 mod trips;
 
@@ -305,6 +307,34 @@ impl Case {
     }
 }
 
+const OPERATOR_OPERATIONS: &[(&str, u16)] = &[
+    ("operatorOverview", 200),
+    ("operatorUpdatePolicies", 200),
+    ("operatorSearchUsers", 200),
+    ("operatorGetPersonalDataPackage", 200),
+    ("operatorSetUserSuspension", 200),
+    ("operatorVerifyUserEmail", 204),
+    ("operatorEraseUser", 204),
+    ("operatorGetOrgEntitlements", 200),
+    ("operatorSetOrgEntitlements", 200),
+    ("operatorProductStats", 200),
+    ("operatorReleaseOrgSso", 204),
+    ("operatorListAuditRegister", 200),
+    ("operatorInspectAuditRegister", 200),
+    ("operatorListPrivilegeRegister", 200),
+    ("operatorListDestructionRegister", 200),
+    ("operatorListMailSuppressions", 200),
+    ("operatorLookupMailSuppression", 200),
+    ("operatorSuppressMailAddress", 200),
+    ("operatorLiftMailSuppression", 200),
+    ("operatorGetSignupValve", 200),
+    ("operatorSetSignupValve", 200),
+    ("operatorListWaitlist", 200),
+    ("operatorEraseWaitlistEntry", 204),
+    ("operatorListFeedback", 200),
+    ("operatorDeleteFeedback", 204),
+];
+
 #[tokio::test]
 async fn every_contract_operation_is_exercised_by_both_founders() {
     let fake = super::fake_oidc::FakeProvider::start().await;
@@ -320,6 +350,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .await;
     fvoci_server::search::tend(&server.app).await;
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
+    trash_valve::exercise_trash(&mut first, &server).await;
     actions::exercise(&mut first).await;
     search_content(&mut first, &index).await;
     ask_the_assistant(&mut first).await;
@@ -333,6 +364,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
+    trash_valve::exercise_trash(&mut second, &server).await;
     actions::exercise(&mut second).await;
     // The index now answers every search with the cards of both founders: what is the
     // first's is forbidden to the second, as everywhere here.
@@ -357,27 +389,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         Some(403),
         "later founder has only organization authority"
     );
-    for (op, expected_ok) in [
-        ("operatorOverview", 200),
-        ("operatorUpdatePolicies", 200),
-        ("operatorSearchUsers", 200),
-        ("operatorGetPersonalDataPackage", 200),
-        ("operatorSetUserSuspension", 200),
-        ("operatorVerifyUserEmail", 204),
-        ("operatorEraseUser", 204),
-        ("operatorGetOrgEntitlements", 200),
-        ("operatorSetOrgEntitlements", 200),
-        ("operatorProductStats", 200),
-        ("operatorReleaseOrgSso", 204),
-        ("operatorListAuditRegister", 200),
-        ("operatorInspectAuditRegister", 200),
-        ("operatorListPrivilegeRegister", 200),
-        ("operatorListDestructionRegister", 200),
-        ("operatorListMailSuppressions", 200),
-        ("operatorLookupMailSuppression", 200),
-        ("operatorSuppressMailAddress", 200),
-        ("operatorLiftMailSuppression", 200),
-    ] {
+    for &(op, expected_ok) in OPERATOR_OPERATIONS {
         assert_eq!(
             first.seen.remove(op),
             Some(expected_ok),

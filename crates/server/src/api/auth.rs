@@ -175,7 +175,10 @@ pub(super) fn address_of(client: Option<Extension<ClientAddress>>) -> Option<std
 /// reason `required`. On a server that takes one organization (`org_creation` is
 /// `first_user_only`) only the first user registers; everybody after is
 /// refused with 403 and the reason `invitation_required`, whatever else the request
-/// says, and gets in by the link of an invitation (`acceptInvitation`).
+/// says, and gets in by the link of an invitation (`acceptInvitation`). When the operator
+/// signup valve is `edu_and_invite`, non-academic emails are refused with 403 and reason
+/// `edu_or_invitation_required`; when it is `waitlist`, self-service signups are refused
+/// with 403 and reason `waitlist_only`.
 ///
 /// The account's handle (`username`), which it is @mentioned by and may change later
 /// (`patchMe`), is made of the email address where the request names none: the part
@@ -256,6 +259,8 @@ async fn handle_register(
     } else {
         register.check_as_first()?
     };
+    app.enforce_signup_valve(registration.account().email())
+        .await?;
     if app.verifies_email() {
         let browser = marker_of(&app, &headers);
         let marker = app

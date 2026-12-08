@@ -109,7 +109,11 @@ async fn prepare_transfer_in_tx(
 ) -> Result<TransferPlan, StoreError> {
     tree::lock_trees_in_tx(scope, &[spec.source_id, spec.dest_parent_id]).await?;
     guard::check_in_tx(scope, &spec.guard).await?;
-    let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id IN ("]);
+    let mut sql = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE deleted_at IS NULL AND id IN (",
+    ]);
     sql.bind(Id(spec.source_id))
         .push_bind(", ", Id(spec.dest_parent_id))
         .push(")");
@@ -172,7 +176,7 @@ async fn insert_copy_in_tx(
         ..
     } = *params;
     let (now, source, dest) = (scope.now_millis(), &plan.source, &plan.dest_parent);
-    let mut sql = tree::subtree_sql(
+    let mut sql = tree::live_subtree_sql(
         scope,
         &[&source.id],
         ", src AS (SELECT id, row_number() OVER (ORDER BY id) AS n FROM tree \
@@ -242,7 +246,8 @@ async fn rebind_moved_in_tx(
     dest_parent: &DavNode,
     dest_name: &str,
 ) -> Result<(), StoreError> {
-    let sql = tree::subtree_sql(
+    let now = scope.now_millis();
+    let sql = tree::live_subtree_sql(
         scope,
         &[&source.id],
         "DELETE FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle)",
@@ -254,14 +259,36 @@ async fn rebind_moved_in_tx(
         || source.owner_id != dest_parent.owner_id
         || source.workspace_id != dest_parent.workspace_id
     {
-        let mut sql = tree::subtree_sql(scope, &[&source.id], "UPDATE dav_nodes SET root_kind = ");
+        // Keep any already-trashed descendants anchored under the source root so
+        // moving a folder across personal/workspace roots never leaks trashed items.
+        let mut root_sql =
+            scope.sql("SELECT id FROM dav_nodes WHERE parent_id IS NULL AND root_kind = ");
+        root_sql.bind(source.root_kind.as_str());
+        if let Some(ref owner_id) = source.owner_id {
+            root_sql.push_bind(" AND owner_id = ", Id(owner_id));
+        } else if let Some(ref workspace_id) = source.workspace_id {
+            root_sql.push_bind(" AND workspace_id = ", Id(workspace_id));
+        }
+        if let Some(old_root_id) = scope.first::<String>(root_sql).await? {
+            let mut detach =
+                tree::live_subtree_sql(scope, &[&source.id], "UPDATE dav_nodes SET parent_id = ");
+            detach
+                .bind(Id(&old_root_id))
+                .push_bind(", updated_at = ", Time(now))
+                .push(
+                    " WHERE deleted_at IS NOT NULL \
+                      AND parent_id IN (SELECT id FROM tree WHERE NOT in_cycle)",
+                );
+            scope.execute(detach).await?;
+        }
+        let mut sql =
+            tree::live_subtree_sql(scope, &[&source.id], "UPDATE dav_nodes SET root_kind = ");
         sql.bind(dest_parent.root_kind.as_str())
             .push_bind(", owner_id = ", owner)
             .push_bind(", workspace_id = ", workspace)
             .push(" WHERE id IN (SELECT id FROM tree WHERE NOT in_cycle)");
         scope.execute(sql).await?;
     }
-    let now = scope.now_millis();
     let mut upd = scope.sql("UPDATE dav_nodes SET parent_id = ");
     upd.bind(Id(&dest_parent.id))
         .push_bind(", name = ", dest_name)
@@ -277,7 +304,7 @@ async fn rebind_moved_in_tx(
 }
 
 /// What a copy of `source` holds: of the node alone for a `Depth: 0` copy of a
-/// collection, of its subtree otherwise.
+/// collection, of its live subtree otherwise.
 async fn held_by_copy_in_tx(
     scope: &mut Scope<'_>,
     source: &DavNode,
@@ -290,7 +317,7 @@ async fn held_by_copy_in_tx(
             bytes: 0,
         }]);
     }
-    tree::held_by_subtree_in_tx(scope, &source.id).await
+    tree::held_by_live_subtree_in_tx(scope, &source.id).await
 }
 
 /// Changes the organization's bytes by `net`: a growth is counted against `cap` as an
@@ -343,15 +370,13 @@ async fn copy_in_tx(
         .chain(&replaced)
         .filter_map(|h| h.blob_id.as_deref())
         .collect();
-    let mut roots: Vec<&str> = Vec::with_capacity(2);
-    if added.iter().any(|h| h.blob_id.is_some()) {
-        roots.push(&plan.source.id);
-    }
-    if let Some(dest) = &plan.existing_dest {
-        roots.push(&dest.id);
-    }
+    let src_root = added
+        .iter()
+        .any(|h| h.blob_id.is_some())
+        .then_some(plan.source.id.as_str());
+    let dst_root = plan.existing_dest.as_ref().map(|d| d.id.as_str());
     let keys: Vec<&str> = keys.into_iter().collect();
-    let locked = tree::lock_blobs_of_trees_in_tx(scope, &roots, &keys).await?;
+    let locked = tree::lock_blobs_for_copy_in_tx(scope, src_root, dst_root, &keys).await?;
     let (mut deltas, freed) = tree::dropping(&replaced);
     deltas.extend(
         added

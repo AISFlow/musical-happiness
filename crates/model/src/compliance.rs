@@ -334,6 +334,12 @@ pub enum PrivacyDestructionKind {
     AccountErasedGrace,
     /// Immediate account erasure triggered by an operator.
     AccountErasedOperator,
+    /// Immediate self-service statutory PIPA account erasure.
+    AccountErasedSelf,
+    /// Immediate organization hard-purge triggered by an organization administrator.
+    OrganizationErased,
+    /// Waitlist email erasure triggered by an operator under PIPA.
+    WaitlistErased,
     /// Cleanup of an unconfirmed registration whose expiration passed.
     ExpiredSignupPurged,
 }
@@ -345,6 +351,9 @@ impl PrivacyDestructionKind {
         match self {
             Self::AccountErasedGrace => "account_erased_grace",
             Self::AccountErasedOperator => "account_erased_operator",
+            Self::AccountErasedSelf => "account_erased_self",
+            Self::OrganizationErased => "organization_erased",
+            Self::WaitlistErased => "waitlist_erased",
             Self::ExpiredSignupPurged => "expired_signup_purged",
         }
     }
@@ -352,11 +361,13 @@ impl PrivacyDestructionKind {
 
 impl FromStr for PrivacyDestructionKind {
     type Err = ParseComplianceValueError;
-
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "account_erased_grace" => Ok(Self::AccountErasedGrace),
             "account_erased_operator" => Ok(Self::AccountErasedOperator),
+            "account_erased_self" => Ok(Self::AccountErasedSelf),
+            "organization_erased" => Ok(Self::OrganizationErased),
+            "waitlist_erased" => Ok(Self::WaitlistErased),
             "expired_signup_purged" => Ok(Self::ExpiredSignupPurged),
             other => Err(ParseComplianceValueError::new(
                 "privacy destruction kind",
@@ -376,6 +387,10 @@ pub enum PrivacyDestructionChannel {
     WebAdmin,
     /// Local Unix administration socket.
     UnixSocket,
+    /// Self-service data subject request.
+    SelfService,
+    /// Organization administrator hard-purge request.
+    OrgAdmin,
 }
 
 impl PrivacyDestructionChannel {
@@ -386,18 +401,21 @@ impl PrivacyDestructionChannel {
             Self::Housekeeping => "housekeeping",
             Self::WebAdmin => "web_admin",
             Self::UnixSocket => "unix_socket",
+            Self::SelfService => "self_service",
+            Self::OrgAdmin => "org_admin",
         }
     }
 }
 
 impl FromStr for PrivacyDestructionChannel {
     type Err = ParseComplianceValueError;
-
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "housekeeping" => Ok(Self::Housekeeping),
             "web_admin" => Ok(Self::WebAdmin),
             "unix_socket" => Ok(Self::UnixSocket),
+            "self_service" => Ok(Self::SelfService),
+            "org_admin" => Ok(Self::OrgAdmin),
             other => Err(ParseComplianceValueError::new(
                 "privacy destruction channel",
                 other,
@@ -486,6 +504,12 @@ pub struct OperatorOverview {
     /// When policy versions were last updated, if ever.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub policy_updated_at: Option<i64>,
+    /// Active instance signup valve mode.
+    #[serde(default)]
+    pub signup_valve: crate::signup_valve::SignupValve,
+    /// Current number of emails recorded on the signup waitlist.
+    #[serde(default)]
+    pub waitlist_count: i64,
 }
 
 /// Request carrying a mandatory operator reason (1-500 chars after trimming).
@@ -740,87 +764,4 @@ pub struct PrivacyDestructionPage {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn operator_reason_trims_and_enforces_bounds() {
-        assert_eq!(
-            operator_reason("  PIPA Art. 35 request #12  ").expect("valid reason"),
-            "PIPA Art. 35 request #12"
-        );
-        assert_eq!(
-            operator_reason("   ").expect_err("blank").reason(),
-            RefusalReason::Required
-        );
-        let too_long = "가".repeat(OPERATOR_REASON_MAX_CHARS + 1);
-        assert_eq!(
-            operator_reason(&too_long).expect_err("too long").reason(),
-            RefusalReason::TooLong
-        );
-        assert_eq!(
-            operator_reason("bad\0reason")
-                .expect_err("control char")
-                .reason(),
-            RefusalReason::InvalidCharacters
-        );
-    }
-
-    #[test]
-    fn compliance_enums_round_trip() {
-        for source in [
-            ConsentSource::Signup,
-            ConsentSource::InviteAccept,
-            ConsentSource::Reconsent,
-        ] {
-            assert_eq!(source.as_str().parse::<ConsentSource>(), Ok(source));
-        }
-        for channel in [
-            OperatorAuditChannel::WebAdmin,
-            OperatorAuditChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<OperatorAuditChannel>(),
-                Ok(channel)
-            );
-        }
-        for outcome in [
-            OperatorAuditOutcome::Succeeded,
-            OperatorAuditOutcome::Refused,
-            OperatorAuditOutcome::Failed,
-        ] {
-            assert_eq!(
-                outcome.as_str().parse::<OperatorAuditOutcome>(),
-                Ok(outcome)
-            );
-        }
-        for channel in [
-            AdminPrivilegeChannel::Bootstrap,
-            AdminPrivilegeChannel::WebAdmin,
-            AdminPrivilegeChannel::UnixSocket,
-            AdminPrivilegeChannel::Erasure,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<AdminPrivilegeChannel>(),
-                Ok(channel)
-            );
-        }
-        for kind in [
-            PrivacyDestructionKind::AccountErasedGrace,
-            PrivacyDestructionKind::AccountErasedOperator,
-            PrivacyDestructionKind::ExpiredSignupPurged,
-        ] {
-            assert_eq!(kind.as_str().parse::<PrivacyDestructionKind>(), Ok(kind));
-        }
-        for channel in [
-            PrivacyDestructionChannel::Housekeeping,
-            PrivacyDestructionChannel::WebAdmin,
-            PrivacyDestructionChannel::UnixSocket,
-        ] {
-            assert_eq!(
-                channel.as_str().parse::<PrivacyDestructionChannel>(),
-                Ok(channel)
-            );
-        }
-    }
-}
+mod tests;

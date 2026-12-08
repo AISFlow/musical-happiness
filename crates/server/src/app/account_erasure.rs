@@ -1,15 +1,21 @@
 //! Erasing accounts: those whose wait ran out, by the housekeeping, and one at once on
 //! the operator's word.
 
-use fvoci_model::{PrivacyDestructionChannel, PrivacyDestructionKind};
+use std::net::IpAddr;
+
+use fvoci_model::{
+    DeleteOrganizationRequest, PrivacyDestructionChannel, PrivacyDestructionKind, Session,
+};
 use fvoci_store::{
     DeletionStanding, Erasing, ErasureAudit, ErasureEnd, ErasureInitiator, ErasureStart, LeftFrom,
-    NewOperatorAudit,
+    NewOperatorAudit, OrgErasureOutcome,
 };
 
 use super::App;
+use super::auth::WrongPassword;
+use super::oidc_pending::require_fresh_sign_in;
 use crate::auth::now_millis;
-use crate::error::AppError;
+use crate::error::{AppError, Reason};
 
 /// What became of erasing an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,6 +133,89 @@ impl App {
             // Another run ended it meanwhile: the housekeeping's, or the operator's.
             ErasureEnd::ErasedBefore => Ok(Erasure::Erased),
             ErasureEnd::StillPlaced | ErasureEnd::NotBegun => Ok(Erasure::Unfinished),
+        }
+    }
+
+    /// Erases `user_id` immediately on the user's own statutory PIPA erasure request,
+    /// bypassing the 30-day grace wait and Trash.
+    pub(super) async fn erase_account_immediately_by_self(
+        &self,
+        user_id: &str,
+    ) -> Result<(), AppError> {
+        let audit = ErasureAudit {
+            kind: PrivacyDestructionKind::AccountErasedSelf,
+            actor_channel: PrivacyDestructionChannel::SelfService,
+            actor_user_id: None,
+            personal_space_destroyed: false,
+        };
+        match self
+            .erase_account_with_audit(user_id, Erasing::AtOnce, audit, None)
+            .await?
+        {
+            Erasure::Erased => Ok(()),
+            Erasure::NotThere => Err(AppError::not_found("user")),
+            Erasure::Refused(standing) => Err(super::account_deletion::refused(&standing)),
+            Erasure::Waits | Erasure::Unfinished => Err(AppError::conflict(
+                "the erasing of the account did not end; it is taken up again",
+            )),
+        }
+    }
+
+    /// Immediately hard-purges the handle's shared organization, bypassing Trash,
+    /// decrementing blob refcounts, and deleting zero-ref objects after commit.
+    ///
+    /// # Errors
+    ///
+    /// Returns `400` on name/password mismatch, `409 system_organization` for the system
+    /// organization, `429` on password rate limits, or store errors.
+    pub async fn delete_organization_immediately(
+        &self,
+        session: &Session,
+        request: &DeleteOrganizationRequest,
+        address: Option<IpAddr>,
+    ) -> Result<(), AppError> {
+        let org = self.organization().await?;
+        if request.name.trim() != org.name.trim() {
+            return Err(
+                AppError::bad_request("the organization name does not match").with_field("name"),
+            );
+        }
+        let user = self.store().get_user_by_id(&session.user_id).await?;
+        let now = now_millis();
+        if user.password_hash.is_empty() {
+            require_fresh_sign_in(session, now, "delete the organization")?;
+        } else {
+            let wrong = WrongPassword {
+                words: "the password is wrong",
+                field: "password",
+            };
+            self.confirm_password(&user, &request.password, wrong, address)
+                .await?;
+        }
+        match self
+            .store()
+            .delete_organization_immediately(&session.user_id, now)
+            .await?
+        {
+            OrgErasureOutcome::Erased(removed) => {
+                self.ws().close(removed.ended.into_scope());
+                self.remove_zeroed_blobs(&removed.purged.zeroed_blob_paths)
+                    .await;
+                tracing::info!(
+                    org_id = %org.id,
+                    actor_user_id = %session.user_id,
+                    records = removed.purged.records,
+                    files = removed.purged.files.len(),
+                    blobs = removed.purged.zeroed_blob_paths.len(),
+                    "an organization was immediately hard-purged"
+                );
+                Ok(())
+            }
+            OrgErasureOutcome::NotFound => Err(AppError::not_found("organization")),
+            OrgErasureOutcome::SystemOrganization => Err(AppError::conflict(
+                "the server's built-in organization cannot be deleted",
+            )
+            .with_reason(Reason::SystemOrganization)),
         }
     }
 
@@ -249,7 +338,10 @@ impl App {
             );
             // Those made through its provider: the account's own are closed already.
             self.ws().close(removed.ended.into_scope());
+            self.remove_zeroed_blobs(&removed.purged.zeroed_blob_paths)
+                .await;
         }
+        self.remove_zeroed_blobs(&erased.zeroed_blob_paths).await;
         for passed in &erased.handed_over {
             tracing::info!(
                 org_id,
@@ -283,7 +375,11 @@ impl App {
         for user_id in due {
             let outcome = match app.store().erasure_initiator(&user_id).await {
                 Ok(Some(origin))
-                    if origin.kind == PrivacyDestructionKind::AccountErasedOperator =>
+                    if matches!(
+                        origin.kind,
+                        PrivacyDestructionKind::AccountErasedOperator
+                            | PrivacyDestructionKind::AccountErasedSelf
+                    ) =>
                 {
                     let audit = ErasureAudit {
                         kind: origin.kind,

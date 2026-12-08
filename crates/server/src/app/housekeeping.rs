@@ -85,6 +85,7 @@ impl App {
             };
             match purged {
                 Ok(purged) => {
+                    self.remove_zeroed_blobs(&purged.zeroed_blob_paths).await;
                     done.records += purged.records;
                     done.files += purged.files.len();
                 }
@@ -120,13 +121,16 @@ impl App {
     ///
     /// Returns the store's error if the trash cannot be purged; nothing went then.
     pub async fn purge_trash(&self, now: i64) -> Result<TrashPurged, AppError> {
-        let purged = self
-            .store()
-            .purge_trash_due(now, self.config().trash_retention_millis())
-            .await?;
+        let fallback = self.config().trash_retention_millis();
+        let purged = self.store().purge_trash_due(now, fallback).await?;
+        self.remove_zeroed_blobs(&purged.zeroed_blob_paths).await;
+        let dav_purged = self.store().purge_dav_trash_due(now, fallback, 200).await?;
+        self.remove_zeroed_blobs(&dav_purged.zeroed_blob_paths)
+            .await;
         Ok(TrashPurged {
-            records: purged.records,
-            files: purged.files.len(),
+            records: purged.records + dav_purged.deleted_nodes,
+            files: purged.files.len()
+                + usize::try_from(dav_purged.deleted_nodes).unwrap_or(usize::MAX),
             failed: 0,
         })
     }

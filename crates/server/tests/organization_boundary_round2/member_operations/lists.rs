@@ -29,6 +29,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "deleteOidcProvider",
     "deleteOrgVerifiedDomain",
     "deleteOrgWorkspace",
+    "deleteOrganization",
     "getOidcProvider",
     "getOrgApiTokens",
     "getOrgAiSettings",
@@ -78,6 +79,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // The board is not in the trash, nor the card, nor its view, nor the wiki's page, nor
     // its comment.
     "restoreContainer",
+    "purgeDeletedContainer",
     "restoreBoardView",
     "restorePage",
     "restorePageComment",

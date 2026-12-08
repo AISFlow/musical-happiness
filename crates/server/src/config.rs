@@ -192,16 +192,16 @@ pub struct Configuration {
     pub admin_socket_path: String,
     /// Whether boards and wikis may be shared publicly through a read token.
     pub allow_public_links: bool,
+    /// Optional board intake form token (`board_forms.token`) that receives native
+    /// in-app feedback cards in addition to `feedback_submissions`.
+    pub feedback_form_token: String,
     /// Feature flags handed to the web app.
     pub feature_flags: BTreeMap<String, String>,
     /// How the web app displays other users' names.
     pub name_display: String,
     /// Whether user lists include email addresses.
     pub show_email_addresses: bool,
-    /// Whether the providers of the organizations may be reached at addresses that are
-    /// not public (loopback, private networks): for an installation whose provider is
-    /// on its own network. Off, such a provider is neither stored nor signed in
-    /// through.
+    /// Whether OIDC providers may be reached at non-public addresses.
     pub oidc_allow_private_addresses: bool,
     /// A PEM file of additional certificate authorities trusted by the OIDC client.
     /// Empty to use only the system roots. Loaded when the client starts.

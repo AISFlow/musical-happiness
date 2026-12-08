@@ -88,6 +88,7 @@ impl Items<'_> {
             // The card's number on its board; of nothing, one that no card has.
             .replace("{number}", &pick(&number, "999999"))
             .replace("{leaseId}", UNKNOWN_ID)
+            .replace("{nodeId}", UNKNOWN_ID)
             .replace("{categoryId}", &pick(self.category, UNKNOWN_ID))
             // An emoji is one, of something or of nothing.
             .replace("{emoji}", THUMBS_UP)

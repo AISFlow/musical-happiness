@@ -1,15 +1,6 @@
 //! SQL storage for the fvoci server, on PostgreSQL 17 or later.
-//!
-//! [`Store`] is the one entry point. It is cheap to clone and safe to share between
-//! tasks. Every method that writes more than one statement runs in a transaction.
-//!
-//! The schema is this server's own: a list of migrations applied by sqlx's migrator.
-//!
-//! No `unsafe` here: what reaches the database as SQL text is held to `&'static str` by
-//! the types of `db.rs`, and `clippy.toml` refuses the `leak`s that would make one of a
-//! string at run time. One door stays open to safe code: a string borrowed from a
-//! `static` filled at run time (`LazyLock`, `OnceLock`) is `&'static` too, and no lint
-//! refuses it; none is here, and review keeps it so.
+//! [`Store`] is cheap to clone and safe to share between tasks.
+//! No `unsafe` here: all SQL text stays `&'static str` via `db.rs`.
 #![forbid(unsafe_code)]
 
 mod account_deletion;
@@ -69,6 +60,7 @@ mod email_revert;
 mod entitlements;
 mod error;
 mod favorites;
+mod feedback;
 mod file_refs;
 mod file_versions;
 mod files;
@@ -101,6 +93,7 @@ mod operator_compliance;
 mod operator_records;
 mod org_admin;
 mod org_ai;
+mod org_erasure;
 mod org_geo;
 mod org_leaving;
 mod page_copies;
@@ -109,6 +102,7 @@ mod page_trash;
 mod pages;
 mod password_reset;
 mod person_names;
+pub mod personal_export;
 mod privacy_notices;
 mod product_stats;
 mod public_links;
@@ -120,6 +114,7 @@ mod search_outbox;
 mod search_text;
 mod server_lock;
 mod sessions;
+mod signup_valve;
 mod signups;
 mod snapshot;
 mod sql_writes;
@@ -248,6 +243,7 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
+pub use org_erasure::OrgErasureOutcome;
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::Written;
@@ -274,7 +270,7 @@ pub use storage_quota::{
 pub use subscriptions::WatchedBlock;
 pub use time_entries::{NewStoredTimeEntry, TimeEntryFilter, TimeEntryPatchOutcome, TimeReader};
 pub use today::{DueReminderTitles, DueSoonCardCandidate, TodayWindow};
-pub use trash::{DeletedBlock, DeletedContainer, Purged};
+pub use trash::{DeletedBlock, DeletedContainer, EmptyWorkspaceTrash, Purged};
 pub use trips::{ExternalGeoDefault, TripImportBundle, TripRawData};
 pub use unit_reviews::DueReviewCandidate;
 pub use uploads::{ClaimedImportUpload, OpenUploads, TusPatchAdvance, UploadUsage};

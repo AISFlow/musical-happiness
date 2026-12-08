@@ -301,6 +301,7 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
     assert_eq!(drift.total_abs_drift_bytes, 0, "drift: {drift:?}");
     verify_move_and_delete(
         &test,
+        &user_id,
         &root.id,
         &report_id,
         &copied_node.id,
@@ -313,6 +314,7 @@ async fn dav_tree_dedup_copy_move_delete_and_reconciliation() {
 
 async fn verify_move_and_delete(
     store: &Store,
+    user_id: &str,
     root_id: &str,
     report_id: &str,
     copied_id: &str,
@@ -343,27 +345,69 @@ async fn verify_move_and_delete(
         8192,
         "move replacing duplicate frees 4096 bytes"
     );
-    let del1 = store.delete_dav_node(report_id, &FREE).await.expect("del1");
+    let del1 = store
+        .delete_dav_node(report_id, user_id, &FREE)
+        .await
+        .expect("del1");
     assert_eq!(
         del1.zeroed_blob_paths,
         Vec::<String>::new(),
-        "blob still referenced by second node"
+        "soft-delete retains blob"
     );
-    let del2 = store.delete_dav_node(copied_id, &FREE).await.expect("del2");
+    assert_eq!(
+        store.blob_ref_count(blob_id).await.expect("rc"),
+        Some(2),
+        "soft-delete keeps refcount"
+    );
+    assert_eq!(
+        store.org_storage_counters().await.expect("cnt").used_bytes,
+        8192,
+        "soft-delete retains org storage quota"
+    );
+    let del2 = store
+        .delete_dav_node(copied_id, user_id, &FREE)
+        .await
+        .expect("del2");
     assert_eq!(
         del2.zeroed_blob_paths,
+        Vec::<String>::new(),
+        "soft-delete retains blob"
+    );
+    assert_eq!(
+        store.org_storage_counters().await.expect("cnt").used_bytes,
+        8192,
+        "second soft-delete retains org storage quota"
+    );
+    let target = fvoci_store::dav::DavTrashTarget::Personal(user_id);
+    let p1 = store
+        .purge_deleted_dav_node(target, report_id)
+        .await
+        .expect("p1")
+        .expect("p1 some");
+    assert_eq!(
+        p1.zeroed_blob_paths,
+        Vec::<String>::new(),
+        "second node still holds blob"
+    );
+    let p2 = store
+        .purge_deleted_dav_node(target, copied_id)
+        .await
+        .expect("p2")
+        .expect("p2 some");
+    assert_eq!(
+        p2.zeroed_blob_paths,
         vec![blob_path.to_owned()],
-        "last node deletion dooms the blob"
+        "last purge dooms blob"
     );
     assert_eq!(
         store.blob_ref_count(blob_id).await.expect("rc"),
         None,
-        "blob row removed at ref_count 0"
+        "blob removed at ref 0"
     );
     assert_eq!(
         store.org_storage_counters().await.expect("cnt").used_bytes,
         0,
-        "all logical bytes freed"
+        "all bytes freed"
     );
 }
 

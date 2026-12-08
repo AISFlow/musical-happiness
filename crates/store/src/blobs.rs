@@ -23,7 +23,8 @@ use crate::uploads;
 mod refs;
 
 pub(crate) use refs::{
-    adjust_refs_in_tx, apply_locked_deltas_in_tx, dec_refs_in_tx, lock_blobs_in_tx,
+    adjust_refs_in_tx, adjust_refs_returning_zeroed_in_tx, apply_locked_deltas_in_tx,
+    dec_refs_in_tx, lock_blobs_in_tx,
 };
 
 /// Fencing witness for completing a TUS file upload inside the blob commit transaction.

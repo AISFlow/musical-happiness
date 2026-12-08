@@ -2,7 +2,6 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
 mod ai;
 mod allowlist;
@@ -45,6 +44,7 @@ mod digest;
 mod edu;
 mod entitlements;
 mod favorite;
+pub mod feedback;
 mod file_lease;
 mod file_version;
 mod filename;
@@ -83,6 +83,7 @@ mod relation;
 mod search;
 mod serde_util;
 mod settings;
+pub mod signup_valve;
 mod spreadsheet_import;
 pub mod starter_template;
 mod subscription;
@@ -108,7 +109,7 @@ mod workspace_entry;
 
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
-    DeletionProof, Leaving, LeavingOrganization, OrganizationName,
+    DeleteOrganizationRequest, DeletionProof, Leaving, LeavingOrganization, OrganizationName,
 };
 pub use ai::{
     AI_KEY_HINT_CHARS, AI_MAX_API_KEY_CHARS, AI_MAX_ATTACHMENTS_BYTES, AI_MAX_CONTEXT_CHARS,
@@ -269,7 +270,7 @@ pub use date_value::{
     DateValueError, add_days, check_date_value, date_property_ids, day_at, days_between,
     is_calendar_date, move_dates, utc_date,
 };
-pub use deleted_item::DeletedItem;
+pub use deleted_item::{DeletedDavItem, DeletedItem, EmptyTrashResult};
 pub use diary::{
     DAYS_PER_LIST, DIARIES_PER_SPACE, DeletedDiaryEntry, DiaryDate, DiaryDay, DiaryEntry,
     DiaryEntryPatch, DiaryMaking, DiaryRun, ENTRIES_PER_DIARY, ENTRY_BODY_UPDATED_AT_FIELD,
@@ -496,6 +497,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
 /// A JSON object with free-form keys, as used for block fields and board properties.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

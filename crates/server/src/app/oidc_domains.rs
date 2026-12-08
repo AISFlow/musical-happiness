@@ -7,6 +7,7 @@
 use fvoci_model::{
     Capability, DNS_TXT_TOKEN_PREFIX, DomainVerificationMethod, EmailDomain, LoginOptions,
     LoginOrganization, NewOrgVerifiedDomain, OrgVerifiedDomain, email_domain, is_id, new_id,
+    signup_valve::SignupValve,
 };
 use fvoci_store::{DomainClaimResult, DomainVerifyResult};
 
@@ -207,12 +208,16 @@ impl App {
             },
         };
         let has_first_user = self.store().is_bootstrapped().await?;
+        let signup_valve = self.store().signup_valve().await?.valve;
         Ok(LoginOptions {
             organization,
-            registration_open: self.settings().takes_several_organizations() || !has_first_user,
+            registration_open: !has_first_user
+                || (self.settings().takes_several_organizations()
+                    && signup_valve != SignupValve::Waitlist),
             organization_required: !has_first_user,
             mail_enabled: self.config().mail_enabled(),
             email_verification: self.verifies_email(),
+            signup_valve,
         })
     }
 

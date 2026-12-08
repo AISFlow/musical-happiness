@@ -4396,5 +4396,8 @@
   "fsrs_tsv_import_summary": "Imported {imported} cards ({skipped} skipped).",
   "fsrs_tsv_import_empty": "Paste or select a .tsv file to import.",
   "unit_flashcard_add": "New flashcard",
-  "card_flashcard_add": "New flashcard"
+  "card_flashcard_add": "New flashcard",
+  "operator_destruction_kind_self": "Immediate self erasure",
+  "operator_destruction_kind_org": "Organization erasure",
+  "operator_destruction_kind_waitlist": "Waitlist erasure"
 }

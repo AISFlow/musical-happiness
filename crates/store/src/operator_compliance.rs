@@ -1,9 +1,7 @@
 //! Korean PIPA legal registers, instance policy versions, data subject consent/portability,
 //! and SaaS operator compliance metadata queries.
-//!
-//! Strict boundary invariant: every query touching organization tables filters to
-//! `o.kind = 'shared' AND o.is_system = false AND o.deleted_at IS NULL`. Personal spaces,
-//! diaries, boards, wikis, courses, blocks, comments, and file contents are never read here.
+//! Strict boundary invariant: org queries filter to `o.kind = 'shared' AND o.is_system = false AND o.deleted_at IS NULL`.
+//! Personal spaces, diaries, boards, wikis, courses, blocks, comments, and files are never read here.
 
 mod package;
 mod registers;
@@ -144,10 +142,6 @@ pub struct NewAdminPrivilege<'a> {
 }
 
 /// Input for inserting a row into `privacy_destruction_log` (0% PII).
-///
-/// The `reason` column is always derived from [`Self::kind`] as a fixed canonical code
-/// (`"operator_erasure"`, `"grace_period_expired"`, `"expired_signup_purged"`) so
-/// free-form operator text can never introduce PII into the destruction register.
 #[derive(Debug, Clone)]
 pub struct NewPrivacyDestruction<'a> {
     /// Irreversible reference digest (`sha256:<hex>`), never raw PII or raw user ID.
@@ -156,25 +150,23 @@ pub struct NewPrivacyDestruction<'a> {
     pub kind: PrivacyDestructionKind,
     /// Channel through which destruction occurred.
     pub actor_channel: PrivacyDestructionChannel,
-    /// Acting operator user ID, if triggered via `web_admin`.
+    /// Acting operator or admin user ID, if applicable.
     pub actor_user_id: Option<&'a str>,
     /// Non-PII counts and categories of destroyed items.
     pub destroyed_items: Value,
     /// Event timestamp in milliseconds since the Unix epoch.
     pub created_at: i64,
 }
-
-/// Metadata passed to `finish_account_erasure_with_audit` so legal destruction and admin
-/// privilege revocation registers are recorded atomically in the erasure transaction.
+/// Metadata passed to `finish_account_erasure_with_audit` for legal registers.
 #[derive(Debug, Clone, Copy)]
 pub struct ErasureAudit<'a> {
-    /// Whether this was grace-period erasure or immediate operator erasure.
+    /// Destruction trigger kind.
     pub kind: PrivacyDestructionKind,
     /// Channel that triggered the erasure.
     pub actor_channel: PrivacyDestructionChannel,
-    /// Operator account ID, if triggered via `web_admin`.
+    /// Acting operator account ID, if any.
     pub actor_user_id: Option<&'a str>,
-    /// Whether the erased account's personal space was removed during erasure.
+    /// Whether the personal space was destroyed.
     pub personal_space_destroyed: bool,
 }
 
@@ -184,6 +176,9 @@ pub const fn canonical_destruction_reason(kind: PrivacyDestructionKind) -> &'sta
     match kind {
         PrivacyDestructionKind::AccountErasedGrace => "grace_period_expired",
         PrivacyDestructionKind::AccountErasedOperator => "operator_erasure",
+        PrivacyDestructionKind::AccountErasedSelf => "self_statutory_erasure",
+        PrivacyDestructionKind::OrganizationErased => "organization_erasure",
+        PrivacyDestructionKind::WaitlistErased => "waitlist_erasure",
         PrivacyDestructionKind::ExpiredSignupPurged => "expired_signup_purged",
     }
 }
@@ -463,6 +458,9 @@ impl Store {
                     .transpose()?
                     .flatten();
                 let policies = read_instance_policies(scope).await?;
+                let valve = crate::signup_valve::read_signup_valve_in_tx(scope).await?;
+                let waitlist_count =
+                    count_query(scope, "SELECT COUNT(*) FROM signup_waitlist").await?;
                 Ok(OperatorOverview {
                     active_user_count,
                     suspended_user_count,
@@ -473,6 +471,8 @@ impl Store {
                     terms_version: policies.terms_version,
                     privacy_version: policies.privacy_version,
                     policy_updated_at: policies.policy_updated_at,
+                    signup_valve: valve.valve,
+                    waitlist_count,
                 })
             })
             .await
