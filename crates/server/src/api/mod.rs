@@ -16,6 +16,7 @@ mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
+mod board_templates;
 mod body;
 mod body_versions;
 mod calendar_feed;
@@ -201,6 +202,7 @@ fn routes() -> Routes {
         .merge(board_ops::routes())
         .merge(views::routes())
         .merge(board_snapshot::routes())
+        .merge(board_templates::routes())
         .merge(attachments::routes())
         .merge(card_activity::routes())
         .merge(card_comments::routes())

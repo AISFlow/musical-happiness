@@ -1,20 +1,12 @@
-//! The checks of the card property values and view filter/dependency rules a write gives
-//! a block, beyond their shape ([`fvoci_model::Block::validate`]): what fits the kinds
-//! of the board's properties, what a card relation names, and
-//! whether an active Gantt dependency relation stays acyclic.
-//!
-//! A relation value names cards of the block's board, in the trash or out of it. Which
-//! ones it names is asked once every block of a write is stored, so that two new cards
-//! of one write may name each other. A card that is another board's is answered as one
-//! that is not there at all: who may not see that board learns nothing of it.
+//! Card property value, relation target, and Gantt dependency checks on block writes.
 
 use std::collections::{HashMap, HashSet};
 
 use fvoci_model::BlockFields;
 use fvoci_model::{
-    Block, BlockError, BlockType, CardPropertyDefinition, JsonMap, RELATION_LIMIT, RelationError,
-    RelationProblem, check_relation_value, closes_relation_cycle, gantt_dependency_property_ids,
-    relation_link_card, relation_links_to_value, relation_property_ids, tidy_copied_relations,
+    Block, BlockError, BlockType, CardPropertyDefinition, JsonMap, RelationError, RelationProblem,
+    check_relation_value, closes_relation_cycle, gantt_dependency_property_ids, relation_link_card,
+    relation_links_to_value, relation_property_ids, tidy_copied_relations,
     validate_card_property_kinds, validate_view_filter_values,
 };
 use serde_json::Value;
@@ -27,11 +19,12 @@ use crate::error::StoreError;
 /// trash): within what PostgreSQL binds in one statement.
 const LOOKUP_CHUNK: usize = 500;
 
-/// The cards a relation value of a written block names that it did not name before:
-/// those are asked for when the write is stored ([`check_named_cards`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NamedCards {
     block_id: String,
+    /// Board on which the source block lives (used for same-board Gantt cycle checks).
+    source_board_id: String,
+    /// Board on which the referenced cards must live (`paired_board_id` or `source_board_id`).
     board_id: String,
     property: String,
     ids: Vec<String>,
@@ -197,13 +190,19 @@ fn collect_written_relations(
         id: id.to_owned(),
         source,
     };
-    let relations = relation_property_ids(definitions);
+    let relation_targets: HashMap<&str, Option<&str>> = definitions
+        .iter()
+        .filter(|def| {
+            !def.id.is_empty() && def.property_type == fvoci_model::PropertyType::Relation
+        })
+        .map(|def| (def.id.as_str(), def.paired_board_id.as_deref()))
+        .collect();
     let mut named = Vec::new();
     let mut normalized = Vec::new();
     for (property, value) in written {
-        if !relations.contains(property.as_str()) {
+        let Some(&paired_board) = relation_targets.get(property.as_str()) else {
             continue;
-        }
+        };
         let had: HashSet<&str> = before
             .and_then(|before| before.get(property))
             .and_then(Value::as_array)
@@ -222,7 +221,8 @@ fn collect_written_relations(
         if !ids.is_empty() {
             named.push(NamedCards {
                 block_id: block.id.clone(),
-                board_id: block.container_id.clone(),
+                source_board_id: block.container_id.clone(),
+                board_id: paired_board.unwrap_or(&block.container_id).to_owned(),
                 property: property.clone(),
                 ids,
             });
@@ -293,7 +293,7 @@ async fn check_gantt_dependency_cycles(
 ) -> Result<(), StoreError> {
     let mut boards_seen = HashSet::new();
     for entry in named {
-        if !boards_seen.insert(entry.board_id.as_str()) {
+        if entry.board_id != entry.source_board_id || !boards_seen.insert(entry.board_id.as_str()) {
             continue;
         }
         let board_id = entry.board_id.as_str();
@@ -306,7 +306,10 @@ async fn check_gantt_dependency_cycles(
             continue;
         }
         let mut checked_props: HashMap<&str, HashMap<String, Vec<String>>> = HashMap::new();
-        for item in named.iter().filter(|n| n.board_id == board_id) {
+        for item in named
+            .iter()
+            .filter(|n| n.board_id == board_id && n.source_board_id == board_id)
+        {
             if !active_deps.contains(item.property.as_str()) {
                 continue;
             }
@@ -329,17 +332,11 @@ async fn check_gantt_dependency_cycles(
     Ok(())
 }
 
-/// Checks, once every block a restore brings back is live again, that they close no
-/// cycle of an active Gantt dependency relation of their board, as a write of a card's
-/// value or of a view's dependency would not (`check_named_cards`, `check_written_view`):
-/// a value may name a card in the trash, so a cycle can wait there for its last card.
-/// A card that came back closes no cycle through itself; a Gantt view that came back
-/// makes its relation active, which no cycle of the board may then be in.
+/// Checks that restored blocks close no cycle in an active Gantt dependency relation.
 ///
 /// # Errors
 ///
-/// Returns [`StoreError::NotRestorable`] naming the block that would close the cycle;
-/// the caller's transaction then brings nothing back.
+/// Returns [`StoreError::NotRestorable`] naming the block that would close the cycle.
 pub(crate) async fn check_restored_dependencies(
     scope: &mut Scope<'_>,
     restored: &[Block],
@@ -501,10 +498,7 @@ async fn types_on_board(
     Ok(types)
 }
 
-/// Clears what copied blocks can no longer be stored with: malformed fields
-/// ([`Block::drop_malformed_fields`]), the values of cards that no longer fit their
-/// board's definitions, as [`fvoci_model::clear_values_of_another_kind`] does, and of
-/// relation values what a write would refuse ([`tidy_copied_relations`]).
+/// Clears malformed fields, mismatched property values, and invalid relation entries.
 pub(crate) fn clear_copied_values(blocks: &mut [Block], definitions: &[CardPropertyDefinition]) {
     for block in blocks {
         block.drop_malformed_fields();
@@ -516,56 +510,5 @@ pub(crate) fn clear_copied_values(blocks: &mut [Block], definitions: &[CardPrope
     }
 }
 
-/// Leaves out of the relation values of copied blocks of a board what names no card of
-/// the board, in the trash or out of it, nor a card among `blocks`, and of the rest what
-/// is past [`fvoci_model::RELATION_LIMIT`]: copies of cards stored before the rules may
-/// name cards that are gone for good, or blocks that are no cards. A copy that names
-/// another copy (a sub-card of the card copied with it) keeps it, before the copies are
-/// stored as after.
-pub(crate) async fn keep_cards_of_board(
-    scope: &mut Scope<'_>,
-    blocks: &mut [Block],
-    board_id: &str,
-    definitions: &[CardPropertyDefinition],
-) -> Result<(), StoreError> {
-    let relations = relation_property_ids(definitions);
-    let relation_values = |block: &Block| -> Vec<String> {
-        let Some(values) = block.card_values() else {
-            return Vec::new();
-        };
-        relations
-            .iter()
-            .filter_map(|property| values.get(*property).and_then(Value::as_array))
-            .flatten()
-            .filter_map(relation_link_card)
-            .map(str::to_owned)
-            .collect()
-    };
-    let named: HashSet<String> = blocks.iter().flat_map(relation_values).collect();
-    if named.is_empty() {
-        return Ok(());
-    }
-    let named: Vec<&str> = named.iter().map(String::as_str).collect();
-    let types = types_on_board(scope, board_id, &named).await?;
-    let copied: HashSet<String> = blocks
-        .iter()
-        .filter(|block| block.block_type == BlockType::Card)
-        .map(|block| block.id.clone())
-        .collect();
-    for block in blocks.iter_mut() {
-        let Some(values) = block.card_values_mut() else {
-            continue;
-        };
-        for property in &relations {
-            if let Some(Value::Array(items)) = values.get_mut(*property) {
-                items.retain(|item| {
-                    relation_link_card(item).is_some_and(|id| {
-                        types.get(id) == Some(&BlockType::Card) || copied.contains(id)
-                    })
-                });
-                items.truncate(RELATION_LIMIT);
-            }
-        }
-    }
-    Ok(())
-}
+mod keep;
+pub(crate) use keep::keep_cards_of_board;

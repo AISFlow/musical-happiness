@@ -340,6 +340,7 @@ async fn board_with_status(ts: &TestServer, visibility: ContainerVisibility) -> 
             name: "Status".to_owned(),
             property_type: PropertyType::Select,
             options: vec![PropertyOption::new("todo", "Todo", PropertyColor::Gray)],
+            ..CardPropertyDefinition::default()
         }],
         ..Container::default()
     };

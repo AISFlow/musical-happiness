@@ -38,6 +38,7 @@ async fn board_ops_views_card_moves_done_when_and_gantt_cycle_rejection() {
                         PropertyOption::new(todo_id.clone(), "Todo", PropertyColor::Gray),
                         PropertyOption::new(done_id.clone(), "Done", PropertyColor::Green),
                     ],
+                    ..CardPropertyDefinition::default()
                 },
                 CardPropertyDefinition::new(dep_id.clone(), "Depends on", PropertyType::Relation),
                 CardPropertyDefinition::new(due_id.clone(), "Due", PropertyType::Date),

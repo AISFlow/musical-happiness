@@ -79,4 +79,32 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("StarterTemplatePreset", Members::AsWritten),
     ("CreateStarterTemplateRequest", Members::AsWritten),
     ("StarterTemplateCreated", Members::All),
+    (
+        "Card",
+        Members::AllBut(&[
+            "cardKey",
+            "deletedAt",
+            "preview",
+            "bodyMarkdown",
+            "hasComplexBlocks",
+            "complexBlocks",
+            "recurrence",
+            "recurredTo",
+            "recurredToNumber",
+        ]),
+    ),
+    ("CompactCard", Members::AllBut(&["cardKey"])),
+    (
+        "CardPropertyDefinition",
+        Members::AllBut(&["pairedBoardId", "pairedPropertyId"]),
+    ),
+    (
+        "BoardCardTemplate",
+        Members::AllBut(&["recurrence", "nextRunAt"]),
+    ),
+    ("NewBoardCardTemplate", Members::Only(&["name"])),
+    ("BoardCardTemplatePatch", Members::Only(&[])),
+    ("InstantiateCardTemplateRequest", Members::Only(&[])),
+    ("TemplateRecurrence", Members::AllBut(&["day"])),
+    ("TemplateRecurrenceKind", Members::AsWritten),
 ];

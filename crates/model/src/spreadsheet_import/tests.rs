@@ -37,6 +37,7 @@ fn status() -> CardPropertyDefinition {
         name: "Status".to_owned(),
         property_type: PropertyType::Select,
         options: vec![PropertyOption::new("todo", "To do", PropertyColor::Gray)],
+        ..CardPropertyDefinition::default()
     }
 }
 

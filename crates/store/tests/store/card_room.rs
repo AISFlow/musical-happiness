@@ -37,6 +37,7 @@ async fn a_board(test: &TestStore, user_id: &str) -> String {
                     PropertyOption::new(TODO.to_owned(), "Todo", PropertyColor::Gray),
                     PropertyOption::new(DONE.to_owned(), "Done", PropertyColor::Green),
                 ],
+                ..CardPropertyDefinition::default()
             },
             CardPropertyDefinition::new(DUE, "Due", PropertyType::Date),
         ],

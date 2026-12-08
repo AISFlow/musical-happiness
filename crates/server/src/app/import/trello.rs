@@ -309,12 +309,9 @@ fn build_list_property(
         options.push(PropertyOption::new(opt_id, label, color));
     }
 
-    let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Status".to_owned(),
-        property_type: PropertyType::Select,
-        options,
-    };
+    let mut definition =
+        CardPropertyDefinition::new(prop_id.clone(), "Status", PropertyType::Select);
+    definition.options = options;
     (
         SelectProperty {
             id: prop_id,
@@ -379,12 +376,9 @@ fn build_label_property(
         by_trello_id.insert(label.id, opt_id.clone());
         options.push(PropertyOption::new(opt_id, display, color));
     }
-    let definition = CardPropertyDefinition {
-        id: prop_id.clone(),
-        name: "Labels".to_owned(),
-        property_type: PropertyType::MultiSelect,
-        options,
-    };
+    let mut definition =
+        CardPropertyDefinition::new(prop_id.clone(), "Labels", PropertyType::MultiSelect);
+    definition.options = options;
     Ok((
         Some((prop_id.clone(), definition)),
         Some(LabelPropertyMap {

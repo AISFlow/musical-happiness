@@ -32,6 +32,7 @@ impl Items<'_> {
             .replace("{formId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{automationId}", &pick(self.automation, UNKNOWN_ID))
             .replace("{cardId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{templateId}", UNKNOWN_ID)
             .replace("{fsrsCardId}", UNKNOWN_ID)
             .replace("{readerFeedId}", UNKNOWN_ID)
             .replace("{readerItemId}", UNKNOWN_ID)

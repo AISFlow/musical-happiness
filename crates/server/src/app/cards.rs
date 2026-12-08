@@ -70,7 +70,8 @@ impl App {
             .await
             .map_err(|error| error.context("cannot create card"))?;
         let [block] = blocks;
-        Ok(Card::from_block(&block, now)?)
+        let prefix = self.store().board_card_id_prefix(board_id).await?;
+        Ok(Card::from_block(&block, now)?.with_card_id_prefix(prefix.as_deref()))
     }
 
     /// Returns one page of the cards of a board ([`ListPage`]), in no particular order.
@@ -93,6 +94,7 @@ impl App {
             .get_listed_blocks(&filter, previews.into())
             .await?;
 
+        let prefix = self.store().board_card_id_prefix(board_id).await?;
         let now = now_millis();
         // The fields of a card that are not of their kind are left out
         // (`card_from_stored_block`), so no stored card fails the list; an error here
@@ -100,7 +102,9 @@ impl App {
         // read with the card.
         blocks
             .iter()
-            .map(|listed| Self::card_of_listed(listed, now))
+            .map(|listed| {
+                Ok(Self::card_of_listed(listed, now)?.with_card_id_prefix(prefix.as_deref()))
+            })
             .collect()
     }
 
@@ -220,25 +224,34 @@ impl App {
     pub(super) async fn cards_of_blocks(&self, blocks: &[&Block]) -> Result<Vec<Card>, AppError> {
         let ids: Vec<String> = blocks.iter().map(|block| block.id.clone()).collect();
         let last_comments = self.store().get_last_comment_at_map(&ids).await?;
+        let board_ids: Vec<&str> = blocks
+            .iter()
+            .map(|block| block.container_id.as_str())
+            .collect();
+        let prefixes = self.store().board_card_id_prefixes(&board_ids).await?;
         let now = now_millis();
         blocks
             .iter()
             .map(|block| {
+                let prefix = prefixes.get(&block.container_id).map(String::as_str);
                 Ok(Card {
                     last_comment_at: last_comments.get(&block.id).copied().unwrap_or(0),
                     ..card_from_stored_block(block, now)?
-                })
+                }
+                .with_card_id_prefix(prefix))
             })
             .collect()
     }
 
-    /// The card with when its last comment was posted.
+    /// The card with when its last comment was posted and its board's `cardKey`.
     async fn with_last_comment_at(&self, card: Card) -> Result<Card, AppError> {
         let last_comment_at = self.store().get_last_comment_at(&card.id).await?;
+        let prefix = self.store().board_card_id_prefix(&card.board_id).await?;
         Ok(Card {
             last_comment_at,
             ..card
-        })
+        }
+        .with_card_id_prefix(prefix.as_deref()))
     }
 }
 

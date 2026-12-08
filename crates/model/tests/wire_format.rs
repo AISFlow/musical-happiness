@@ -233,9 +233,11 @@ fn container_json_members() {
             name: "Status".to_owned(),
             property_type: PropertyType::Select,
             options: vec![PropertyOption::new("o1", "Open", PropertyColor::Blue)],
+            ..CardPropertyDefinition::default()
         }],
         due_date_property_id: None,
         done_when: None,
+        card_id_prefix: None,
         created_at: 1,
         updated_at: 2,
         deleted_at: None,

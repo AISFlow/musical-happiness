@@ -98,6 +98,7 @@ async fn board_with_a_status(test: &TestStore, actor: &str) -> (String, String) 
                     PropertyOption::new("todo".to_owned(), "Todo", PropertyColor::Gray),
                     PropertyOption::new("done".to_owned(), "Done", PropertyColor::Green),
                 ],
+                ..CardPropertyDefinition::default()
             },
             CardPropertyDefinition::new("note", "Note", PropertyType::Text),
         ],

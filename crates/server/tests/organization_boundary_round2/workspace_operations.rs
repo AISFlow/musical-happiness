@@ -2,6 +2,8 @@
 
 #[path = "workspace_operations/actions.rs"]
 mod actions;
+#[path = "workspace_operations/card_templates.rs"]
+mod card_templates;
 #[path = "workspace_operations/files.rs"]
 mod files;
 #[path = "workspace_operations/fsrs.rs"]
@@ -320,33 +322,9 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .await;
     fvoci_server::search::tend(&server.app).await;
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
-    actions::exercise(&mut first).await;
-    search_content(&mut first, &index).await;
-    ask_the_assistant(&mut first).await;
-    keep_a_diary(&mut first).await;
-    keep_webhooks(&mut first).await;
-    trips::exercise(&mut first).await;
-    fsrs::exercise(&mut first).await;
-    reader::exercise(&mut first, &site.url).await;
-    seals::exercise(&mut first, &server).await;
-    service::exercise(&mut first, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut first, &server, &sns).await;
-    first.assert_complete();
+    exercise_founder(&mut first, &server, &fake, &smtp, &index, &sns, &site.url).await;
     let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
-    actions::exercise(&mut second).await;
-    // The index now answers every search with the cards of both founders: what is the
-    // first's is forbidden to the second, as everywhere here.
-    search_content(&mut second, &index).await;
-    ask_the_assistant(&mut second).await;
-    keep_a_diary(&mut second).await;
-    keep_webhooks(&mut second).await;
-    trips::exercise(&mut second).await;
-    fsrs::exercise(&mut second).await;
-    reader::exercise(&mut second, &site.url).await;
-    seals::exercise(&mut second, &server).await;
-    service::exercise(&mut second, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut second, &server, &sns).await;
-    second.assert_complete();
+    exercise_founder(&mut second, &server, &fake, &smtp, &index, &sns, &site.url).await;
     assert_eq!(
         first.seen.remove("setUserAdmin"),
         Some(200),
@@ -402,6 +380,30 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     server.teardown().await;
     smtp.stop().await;
     anthropic.stop();
+}
+
+async fn exercise_founder(
+    case: &mut Case,
+    server: &TestServer,
+    fake: &super::fake_oidc::FakeProvider,
+    smtp: &super::fake_smtp::FakeSmtp,
+    index: &FakeSearch,
+    sns: &super::fake_sns::FakeSns,
+    site_url: &str,
+) {
+    actions::exercise(case).await;
+    card_templates::exercise(case).await;
+    search_content(case, index).await;
+    ask_the_assistant(case).await;
+    keep_a_diary(case).await;
+    keep_webhooks(case).await;
+    trips::exercise(case).await;
+    fsrs::exercise(case).await;
+    reader::exercise(case, site_url).await;
+    seals::exercise(case, server).await;
+    service::exercise(case, server, fake, smtp).await;
+    mail_events::exercise(case, server, sns).await;
+    case.assert_complete();
 }
 
 /// The server both founders sign up on, with the fakes of the services it calls.

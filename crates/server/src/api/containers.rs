@@ -154,7 +154,7 @@ async fn handle_create_board(ws: InWorkspace, headers: HeaderMap, body: Bytes) -
         serde_json::from_value(Value::Object(requested)).map_err(AppError::bad_request)?;
     ws.place_container(&mut board, "workspaceId")?;
     board.validate().map_err(AppError::bad_request)?;
-
+    App::reject_relation_pairings_on_create(&board)?;
     let board = ws
         .app
         .create_board(board, start, user_id, accept_language(&headers))

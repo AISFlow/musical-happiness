@@ -38,6 +38,7 @@ pub(crate) fn status() -> CardPropertyDefinition {
             PropertyOption::new(TODO.to_owned(), "Todo", PropertyColor::Gray),
             PropertyOption::new(DOING.to_owned(), "Doing", PropertyColor::Blue),
         ],
+        ..CardPropertyDefinition::default()
     }
 }
 

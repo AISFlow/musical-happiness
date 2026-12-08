@@ -21,6 +21,8 @@ mod board_forms;
 mod board_ops;
 mod board_parts;
 mod board_snapshot;
+mod board_templates;
+mod board_templates_sweep;
 mod body_markdown;
 mod body_versions;
 mod calendar_feed;
@@ -97,6 +99,7 @@ mod reader;
 mod readiness;
 mod reconcile;
 mod references;
+mod relation_sync;
 mod request_wall;
 mod search;
 mod server_lock;
@@ -115,6 +118,9 @@ pub use board_ops::{
 pub use board_parts::{
     ATTACH_DENIED, ATTACHMENTS_DENIED, CREATE_VIEW_DENIED, DUPLICATE_VIEW_DENIED, MOVE_VIEW_DENIED,
     VIEWS_DENIED,
+};
+pub use board_templates::{
+    INSTANTIATE_CARD_TEMPLATE_DENIED, MANAGE_CARD_TEMPLATES_DENIED, VIEW_CARD_TEMPLATES_DENIED,
 };
 pub use card_reverts::REVERT_CARDS_DENIED;
 pub use card_writes::{CREATE_CARD_DENIED, NewCardRequest, PATCH_CARD_DENIED};

@@ -116,6 +116,7 @@ pub(super) fn select_prop(name: &str, opts: &[(&str, PropertyColor)]) -> CardPro
             .iter()
             .map(|(label, color)| PropertyOption::new(new_id(), *label, *color))
             .collect(),
+        ..CardPropertyDefinition::default()
     }
 }
 
@@ -128,6 +129,7 @@ pub(super) fn multi_prop(name: &str, opts: &[(&str, PropertyColor)]) -> CardProp
             .iter()
             .map(|(label, color)| PropertyOption::new(new_id(), *label, *color))
             .collect(),
+        ..CardPropertyDefinition::default()
     }
 }
 

@@ -44,6 +44,7 @@ mod board_snapshot_latency;
 mod board_snapshot_refusals;
 mod board_snapshot_users;
 mod board_spreadsheet;
+mod board_templates;
 mod board_view_bodies;
 mod board_views;
 mod boards;

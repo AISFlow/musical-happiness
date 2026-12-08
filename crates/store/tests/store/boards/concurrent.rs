@@ -390,9 +390,11 @@ async fn a_board_comes_back_from_the_trash_with_every_member_it_had() {
                     "Open",
                     fvoci_model::PropertyColor::Green,
                 )],
+                ..fvoci_model::CardPropertyDefinition::default()
             },
             fvoci_model::CardPropertyDefinition::new("due", "Due", fvoci_model::PropertyType::Date),
         ],
+        card_id_prefix: None,
         created_at: 0,
         updated_at: 0,
         deleted_at: None,

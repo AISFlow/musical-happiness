@@ -603,12 +603,13 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 14] = [
+    const ALLOWED: [&str; 15] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
+        "app/board_templates_sweep.rs",
         "app/dav/tokens.rs",
         // Board/card sweeps and outbox drain: named from stored rows.
         "app/due_automations.rs",
@@ -673,9 +674,10 @@ fn the_server_names_an_organization_for_a_handle_in_few_places() {
 /// be as a handler's: it fails here, to be counted in by whoever read it.
 #[test]
 fn the_housekeepings_reach_is_taken_in_few_places() {
-    const TAKEN: [(&str, usize); 11] = [
+    const TAKEN: [(&str, usize); 12] = [
         ("api/admin.rs", 1),
         ("app/account_erasure.rs", 2),
+        ("app/board_templates_sweep.rs", 1),
         ("app/course_events.rs", 1),
         ("app/due_automations.rs", 1),
         ("app/due_reminders.rs", 1),

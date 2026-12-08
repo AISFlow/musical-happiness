@@ -27,6 +27,7 @@ mod board_forms;
 mod board_ops;
 mod board_snapshot;
 mod board_spreadsheet;
+mod board_templates;
 mod body_digest;
 mod body_docs;
 mod body_links;
@@ -113,6 +114,7 @@ mod privacy_notices;
 mod product_stats;
 mod public_links;
 mod reactions;
+mod relation_sync;
 mod revisions;
 mod schema;
 mod search_docs;
@@ -171,6 +173,7 @@ pub use board_forms::{FormCard, FormTaken};
 pub use board_ops::{MovedCards, PreparedCardDuplicate, RevertedCardBlocks};
 pub use board_snapshot::{BoardRead, Opening};
 pub use board_spreadsheet::{PlannedAppend, SpreadsheetAppend};
+pub use board_templates::{MaterializedTemplateCard, TEMPLATE_SWEEP_LIMIT};
 pub use body_digest::body_digest;
 pub use body_docs::{DocAsRead, LoggedUpdate, Projection, StoredDoc};
 pub use body_versions::{
@@ -292,15 +295,12 @@ pub use workspace_membership::MembershipChange;
 use db::Scope;
 use observe::Watch;
 use sqlx::types::Uuid;
-
 /// Default maximum number of connections a store keeps to its PostgreSQL server.
 pub const DEFAULT_MAX_CONNECTIONS: u32 = 20;
-
 /// How long the read of [`Store::check_ready`] may run on PostgreSQL: less than the two
 /// seconds the server's readiness check waits, so that the read ends by itself soon
 /// after its caller gives it up, if not before, and does not keep its connection.
 const READY_STATEMENT_TIMEOUT: Duration = Duration::from_millis(1500);
-
 /// Whose rows the operations of a [`Store`] handle reach.
 ///
 /// The rows of an organization are kept apart from the others' twice. The server

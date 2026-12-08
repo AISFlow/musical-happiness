@@ -9,12 +9,17 @@
 //! number is never given again, also once its card is gone for good. The trash keeps a
 //! card's number with the card and a board's next number with the board.
 
+use std::collections::HashMap;
+
 use fvoci_model::{Block, BlockType};
 
 use crate::Store;
 use crate::blocks::{fetch_blocks, select_blocks};
 use crate::db::{Id, Param, Row, Scope};
 use crate::error::StoreError;
+
+/// Maximum board IDs bound per prefix lookup statement.
+const PREFIX_LOOKUP_CHUNK: usize = 500;
 
 impl Store {
     /// The card of the board that has `number`, if there is one: none in the trash.
@@ -34,6 +39,58 @@ impl Store {
                 .push_bind(" AND number = ", i64::from(number));
             let found = fetch_blocks(scope, sql).await?.into_iter().next();
             Ok(found.filter(Block::takes_number))
+        })
+        .await
+    }
+
+    /// Returns a board's configured `card_id_prefix`, if set.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn board_card_id_prefix(
+        &self,
+        container_id: &str,
+    ) -> Result<Option<String>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql("SELECT card_id_prefix FROM containers WHERE id = ");
+            sql.bind(Id(container_id));
+            let row = scope.fetch_optional(sql).await?;
+            Ok(row
+                .map(|r| r.opt_text(0))
+                .transpose()?
+                .flatten()
+                .filter(|s| !s.is_empty()))
+        })
+        .await
+    }
+
+    /// Returns configured `card_id_prefix` values keyed by board ID for `container_ids`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn board_card_id_prefixes(
+        &self,
+        container_ids: &[&str],
+    ) -> Result<HashMap<String, String>, StoreError> {
+        if container_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.with_conn(async |scope| {
+            let mut prefixes = HashMap::new();
+            for chunk in container_ids.chunks(PREFIX_LOOKUP_CHUNK) {
+                let mut sql = scope.sql(
+                    "SELECT id, card_id_prefix FROM containers WHERE card_id_prefix IS NOT NULL AND id IN (",
+                );
+                sql.bind_list(chunk.iter().map(|id| Id(id))).push(")");
+                for row in scope.fetch_all(sql).await? {
+                    if let Some(prefix) = row.opt_text(1)?.filter(|s| !s.is_empty()) {
+                        prefixes.insert(row.id(0)?, prefix);
+                    }
+                }
+            }
+            Ok(prefixes)
         })
         .await
     }

@@ -6,7 +6,51 @@ use fvoci_model::{
     Refusals, RelationError, RelationProblem, SubscriptionError,
 };
 
+use fvoci_store::StoreError;
+
 use super::{AppError, MAX_ENTRIES, Place, Reason, Refused, Subject};
+
+impl AppError {
+    /// Maps a [`ContainerError`] refused by the store into an HTTP error.
+    pub(super) fn from_container_error(refused: ContainerError) -> Self {
+        match refused {
+            ContainerError::InvalidCardProperty(_)
+            | ContainerError::PropertyNamedTwice { .. }
+            | ContainerError::PropertyUnknown { .. }
+            | ContainerError::PropertiesLeftOut { .. } => {
+                Self::bad_request(StoreError::InvalidContainer(refused))
+            }
+            ContainerError::InvalidDueDateProperty
+            | ContainerError::InvalidDoneWhen
+            | ContainerError::InvalidCardIdPrefix
+            | ContainerError::NulCharacter { .. } => {
+                let field = match &refused {
+                    ContainerError::InvalidCardIdPrefix => "cardIdPrefix",
+                    ContainerError::NulCharacter { member } => member,
+                    _ => "properties",
+                };
+                let mut error =
+                    Self::bad_request(StoreError::InvalidContainer(refused)).with_field(field);
+                error.subject = Some(Subject::Board);
+                error
+            }
+            ContainerError::KindChanges { .. }
+            | ContainerError::WikiIsTemplate
+            | ContainerError::WikiHasCardProperties
+            | ContainerError::DiaryIsTemplate
+            | ContainerError::DiaryHasCardProperties
+            | ContainerError::DiaryNotPrivate
+            | ContainerError::DiaryOffOwnSpace
+            | ContainerError::TooManyDiaries { .. }
+            | ContainerError::CourseHasCardProperties
+            | ContainerError::TripIsTemplate
+            | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
+            ContainerError::EmptyWorkspaceId => {
+                Self::from(anyhow::Error::from(StoreError::InvalidContainer(refused)))
+            }
+        }
+    }
+}
 
 impl From<BlockError> for AppError {
     fn from(error: BlockError) -> Self {

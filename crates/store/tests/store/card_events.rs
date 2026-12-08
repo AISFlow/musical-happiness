@@ -520,6 +520,7 @@ async fn a_card_moved_to_another_column_has_one_line_of_its_property() {
                     PropertyOption::new(todo.clone(), "Todo", PropertyColor::Gray),
                     PropertyOption::new(done.clone(), "Done", PropertyColor::Green),
                 ],
+                ..CardPropertyDefinition::default()
             }],
             ..ContainerPatch::default()
         },

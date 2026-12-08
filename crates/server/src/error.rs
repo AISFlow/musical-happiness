@@ -10,7 +10,7 @@
 //! status line and headers, is made in `error_response`: this module knows a status
 //! as a number and nothing else of HTTP.
 
-use fvoci_model::{BlockError, ContainerError, InvalidInput, Problem, json_pointer};
+use fvoci_model::{BlockError, InvalidInput, Problem, json_pointer};
 use fvoci_store::StoreError;
 
 /// Where the server describes its kinds of problem: `/problems/<name>` is the `type`
@@ -762,44 +762,6 @@ impl AppError {
         match reason {
             Some(reason) => refused.with_reason(reason),
             None => refused,
-        }
-    }
-
-    /// Maps a [`ContainerError`] refused by the store into an HTTP error.
-    fn from_container_error(refused: ContainerError) -> Self {
-        match refused {
-            ContainerError::InvalidCardProperty(_)
-            | ContainerError::PropertyNamedTwice { .. }
-            | ContainerError::PropertyUnknown { .. }
-            | ContainerError::PropertiesLeftOut { .. } => {
-                Self::bad_request(StoreError::InvalidContainer(refused))
-            }
-            ContainerError::InvalidDueDateProperty | ContainerError::InvalidDoneWhen => {
-                let mut error = Self::bad_request(StoreError::InvalidContainer(refused))
-                    .with_field("properties");
-                error.subject = Some(Subject::Board);
-                error
-            }
-            ContainerError::NulCharacter { member } => {
-                let mut error =
-                    Self::bad_request(StoreError::InvalidContainer(refused)).with_field(member);
-                error.subject = Some(Subject::Board);
-                error
-            }
-            ContainerError::KindChanges { .. }
-            | ContainerError::WikiIsTemplate
-            | ContainerError::WikiHasCardProperties
-            | ContainerError::DiaryIsTemplate
-            | ContainerError::DiaryHasCardProperties
-            | ContainerError::DiaryNotPrivate
-            | ContainerError::DiaryOffOwnSpace
-            | ContainerError::TooManyDiaries { .. }
-            | ContainerError::CourseHasCardProperties
-            | ContainerError::TripIsTemplate
-            | ContainerError::TripHasCardProperties => Self::not_of_its_kind(refused),
-            ContainerError::EmptyWorkspaceId => {
-                Self::from(anyhow::Error::from(StoreError::InvalidContainer(refused)))
-            }
         }
     }
 }

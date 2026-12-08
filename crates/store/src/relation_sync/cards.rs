@@ -1,0 +1,362 @@
+//! Reciprocal card-link synchronization under ordered `LockRank::Container` locks.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use fvoci_model::{
+    Block, BlockError, BlockType, CARD_VALUES_FIELD, Container, ContainerKind, JsonMap,
+    PropertyType, RELATION_LIMIT, RelationError, RelationLink, RelationProblem, is_id,
+    relation_link_card,
+};
+use serde_json::Value;
+
+use super::SyncAttempt;
+use crate::block_derived::{self, Before};
+use crate::blocks;
+use crate::containers;
+use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::error::StoreError;
+use crate::file_refs::NewBodyFiles;
+use crate::notification_noting::Telling;
+
+/// Reads all paired target board IDs referenced by `board_ids` without acquiring locks,
+/// so callers can lock `{board_ids} ∪ paired_boards` in ascending `LockRank::Container` order.
+pub(crate) async fn read_paired_boards(
+    scope: &mut Scope<'_>,
+    board_ids: &[&str],
+) -> Result<BTreeSet<String>, StoreError> {
+    let mut result = BTreeSet::new();
+    if board_ids.is_empty() {
+        return Ok(result);
+    }
+    let mut sql = scope.sql("SELECT card_properties FROM containers WHERE id IN (");
+    sql.bind_list(board_ids.iter().map(|id| Id(id))).push(")");
+    for row in scope.fetch_all(sql).await? {
+        let defs = containers::card_properties_from_json(row.json(0, "card_properties")?)?;
+        for def in defs {
+            if def.property_type == PropertyType::Relation
+                && let Some(target) = def.paired_board_id
+                && is_id(&target)
+            {
+                result.insert(target);
+            }
+        }
+    }
+    Ok(result)
+}
+
+/// Locks `initial_boards`, `extra_boards`, and every board paired with `initial_boards`
+/// in strictly ascending identifier order, returning the complete locked board set.
+pub(crate) async fn lock_with_paired_boards(
+    scope: &mut Scope<'_>,
+    initial_boards: &[&str],
+    extra_boards: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, StoreError> {
+    let mut all = read_paired_boards(scope, initial_boards).await?;
+    for id in initial_boards {
+        if is_id(id) {
+            all.insert((*id).to_owned());
+        }
+    }
+    all.extend(extra_boards.iter().cloned());
+    containers::lock_containers(scope, all.iter().map(String::as_str)).await?;
+    Ok(all)
+}
+
+/// Synchronizes reciprocal two-way relation links for every card in `written` (`(before, after)`).
+///
+/// Returns `SyncAttempt::RetryWith` if a concurrent pairing introduced a target board
+/// outside `locked_boards` that cannot be locked in ascending order.
+pub(crate) async fn sync_cards_after_write(
+    scope: &mut Scope<'_>,
+    written: &[(Option<Block>, Block)],
+    locked_boards: &BTreeSet<String>,
+    user_id: &str,
+) -> Result<SyncAttempt<Vec<Block>>, StoreError> {
+    let mut board_cache: HashMap<String, Container> = HashMap::new();
+    let mut updated_targets: BTreeMap<String, Block> = BTreeMap::new();
+
+    for (before, after) in written {
+        if after.block_type != BlockType::Card || after.is_template() {
+            continue;
+        }
+        let Some(source_board) = cached_board(scope, &mut board_cache, &after.container_id).await?
+        else {
+            continue;
+        };
+        let paired_props = paired_relation_specs(source_board);
+        if paired_props.is_empty() {
+            continue;
+        }
+        let source_workspace = source_board.workspace_id.clone();
+
+        for (prop_id, target_board_id, target_prop_id) in paired_props {
+            let old_ids = relation_card_ids(before.as_ref(), &prop_id);
+            let new_ids = relation_card_ids(Some(after), &prop_id);
+            if old_ids == new_ids {
+                continue;
+            }
+            if !locked_boards.contains(&target_board_id) {
+                return Ok(SyncAttempt::RetryWith(BTreeSet::from([target_board_id])));
+            }
+            if !reciprocal_pair_is_valid(
+                scope,
+                &mut board_cache,
+                &source_workspace,
+                &after.container_id,
+                &prop_id,
+                &target_board_id,
+                &target_prop_id,
+            )
+            .await?
+            {
+                continue;
+            }
+            sync_link_diff(
+                scope,
+                &target_board_id,
+                &target_prop_id,
+                &after.id,
+                &old_ids,
+                &new_ids,
+                user_id,
+                &mut updated_targets,
+            )
+            .await?;
+        }
+    }
+
+    Ok(SyncAttempt::Done(updated_targets.into_values().collect()))
+}
+
+fn paired_relation_specs(board: &Container) -> Vec<(String, String, String)> {
+    board
+        .card_properties
+        .iter()
+        .filter_map(|p| {
+            if p.property_type == PropertyType::Relation {
+                Some((
+                    p.id.clone(),
+                    p.paired_board_id.clone()?,
+                    p.paired_property_id.clone()?,
+                ))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+async fn reciprocal_pair_is_valid(
+    scope: &mut Scope<'_>,
+    board_cache: &mut HashMap<String, Container>,
+    source_workspace: &str,
+    source_board_id: &str,
+    source_prop_id: &str,
+    target_board_id: &str,
+    target_prop_id: &str,
+) -> Result<bool, StoreError> {
+    let Some(target_board) = cached_board(scope, board_cache, target_board_id).await? else {
+        return Ok(false);
+    };
+    Ok(target_board.kind == ContainerKind::Board
+        && !target_board.is_template
+        && target_board.workspace_id == source_workspace
+        && target_board.card_properties.iter().any(|p| {
+            p.id == target_prop_id
+                && p.property_type == PropertyType::Relation
+                && p.paired_board_id.as_deref() == Some(source_board_id)
+                && p.paired_property_id.as_deref() == Some(source_prop_id)
+        }))
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "applies added and removed reciprocal links for one changed relation property"
+)]
+async fn sync_link_diff(
+    scope: &mut Scope<'_>,
+    target_board_id: &str,
+    target_prop_id: &str,
+    source_card_id: &str,
+    old_ids: &BTreeSet<String>,
+    new_ids: &BTreeSet<String>,
+    user_id: &str,
+    updated_targets: &mut BTreeMap<String, Block>,
+) -> Result<(), StoreError> {
+    for target_card_id in new_ids.difference(old_ids) {
+        if let Some(updated) = apply_reciprocal_link(
+            scope,
+            target_board_id,
+            target_card_id,
+            target_prop_id,
+            source_card_id,
+            LinkMutation::Add,
+            user_id,
+        )
+        .await?
+        {
+            updated_targets.insert(updated.id.clone(), updated);
+        }
+    }
+    for target_card_id in old_ids.difference(new_ids) {
+        if let Some(updated) = apply_reciprocal_link(
+            scope,
+            target_board_id,
+            target_card_id,
+            target_prop_id,
+            source_card_id,
+            LinkMutation::Remove,
+            user_id,
+        )
+        .await?
+        {
+            updated_targets.insert(updated.id.clone(), updated);
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LinkMutation {
+    Add,
+    Remove,
+}
+
+async fn apply_reciprocal_link(
+    scope: &mut Scope<'_>,
+    target_board_id: &str,
+    target_card_id: &str,
+    target_prop_id: &str,
+    source_card_id: &str,
+    mutation: LinkMutation,
+    user_id: &str,
+) -> Result<Option<Block>, StoreError> {
+    let Some(existing) = blocks::find_block(scope, target_card_id).await? else {
+        return Ok(None);
+    };
+    if existing.container_id != target_board_id
+        || existing.block_type != BlockType::Card
+        || existing.is_template()
+    {
+        return Ok(None);
+    }
+    let mut updated = existing.clone();
+    let props_obj = updated
+        .fields
+        .entry(CARD_VALUES_FIELD.to_owned())
+        .or_insert_with(|| Value::Object(JsonMap::new()));
+    let Some(props) = props_obj.as_object_mut() else {
+        return Ok(None);
+    };
+    let mut links: Vec<Value> = props
+        .get(target_prop_id)
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+
+    let changed = mutate_link_list(
+        &mut links,
+        target_card_id,
+        target_prop_id,
+        source_card_id,
+        mutation,
+    )?;
+    if !changed {
+        return Ok(None);
+    }
+    props.insert(target_prop_id.to_owned(), Value::Array(links));
+    updated
+        .validate()
+        .map_err(|source| StoreError::InvalidBlock {
+            id: updated.id.clone(),
+            source,
+        })?;
+    let now = scope.now_millis();
+    updated.updated_at = now.max(existing.updated_at.saturating_add(1));
+    user_id.clone_into(&mut updated.modified_by);
+
+    let mut sql = scope.sql("UPDATE blocks SET fields = ");
+    sql.bind(Param::jsonb(&updated.fields)?)
+        .push_bind(", modified_by = ", OptId(&updated.modified_by))
+        .push_bind(", updated_at = ", Time(updated.updated_at))
+        .push_bind(" WHERE id = ", Id(&updated.id))
+        .push_bind(" AND container_id = ", Id(&updated.container_id));
+    scope.execute(sql).await?;
+
+    block_derived::refresh(
+        scope,
+        &updated,
+        Before::Stored(&existing),
+        NewBodyFiles::Unchecked,
+    )
+    .await?;
+    crate::card_events::note_changes(scope, &existing, &updated, user_id, Telling::Nobody).await?;
+    crate::webhook_outbox::note_changed(scope, &existing, &updated, user_id).await?;
+    Ok(Some(updated))
+}
+
+fn mutate_link_list(
+    links: &mut Vec<Value>,
+    target_card_id: &str,
+    target_prop_id: &str,
+    source_card_id: &str,
+    mutation: LinkMutation,
+) -> Result<bool, StoreError> {
+    match mutation {
+        LinkMutation::Add => {
+            if links
+                .iter()
+                .any(|item| relation_link_card(item) == Some(source_card_id))
+            {
+                return Ok(false);
+            }
+            if links.len() >= RELATION_LIMIT {
+                return Err(StoreError::InvalidBlock {
+                    id: target_card_id.to_owned(),
+                    source: BlockError::from(RelationError::new(
+                        target_prop_id,
+                        RelationProblem::TooMany,
+                    )),
+                });
+            }
+            links.push(RelationLink::new(source_card_id).to_value());
+            Ok(true)
+        }
+        LinkMutation::Remove => {
+            let before_len = links.len();
+            links.retain(|item| relation_link_card(item) != Some(source_card_id));
+            Ok(links.len() != before_len)
+        }
+    }
+}
+
+async fn cached_board<'c>(
+    scope: &mut Scope<'_>,
+    cache: &'c mut HashMap<String, Container>,
+    board_id: &str,
+) -> Result<Option<&'c Container>, StoreError> {
+    if !cache.contains_key(board_id) {
+        let Some(board) = containers::find_container(scope, board_id).await? else {
+            return Ok(None);
+        };
+        cache.insert(board_id.to_owned(), board);
+    }
+    Ok(cache.get(board_id))
+}
+
+fn relation_card_ids(block: Option<&Block>, prop_id: &str) -> BTreeSet<String> {
+    let Some(block) = block else {
+        return BTreeSet::new();
+    };
+    block
+        .card_values()
+        .and_then(|values| values.get(prop_id))
+        .and_then(Value::as_array)
+        .map_or_default(|items| {
+            items
+                .iter()
+                .filter_map(relation_link_card)
+                .map(str::to_owned)
+                .collect()
+        })
+}

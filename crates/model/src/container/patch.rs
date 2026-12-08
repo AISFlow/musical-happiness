@@ -1,7 +1,7 @@
 //! A partial update of a board, [`ContainerPatch`], and how applying it keeps the due
 //! date and the completion rule in step with the card properties.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +59,18 @@ pub struct ContainerPatch {
     )]
     #[schema(value_type = Option<DoneWhen>)]
     pub done_when: Option<Option<DoneWhen>>,
+    /// Optional change to `cardIdPrefix`: omitted keeps it, `null` or `""` clears it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub card_id_prefix: Option<Option<String>>,
+    /// Optional display names for newly created reciprocal two-way relation properties on
+    /// target boards, keyed by the source property `id`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub paired_property_names: BTreeMap<String, String>,
 }
 
 impl ContainerPatch {
@@ -112,6 +124,13 @@ impl ContainerPatch {
         }
         if let Some(next_done) = &self.done_when {
             container.done_when.clone_from(next_done);
+        }
+        if let Some(next_prefix) = &self.card_id_prefix {
+            container.card_id_prefix = next_prefix
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
         }
         reconcile_due_and_done(container);
     }

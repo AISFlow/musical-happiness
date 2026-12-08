@@ -234,12 +234,9 @@ impl App {
             self.collab()
                 .narrowing_access(self, &AccessScope::container(container_id));
         }
-        let updated = self
-            .store()
-            .patch_container(container_id, patch, user_id)
+        let (updated, reciprocals) = self
+            .patch_container_with_relations(patch, container_id, user_id)
             .await?;
-        // Who read an open board, wiki, or course without joining it reads it no more
-        // once it is private: they are told it is gone for them, as when it is deleted.
         let closed = scope_before.filter(|before| {
             *before == ContainerScope::OpenToRead
                 && ContainerScope::of(&updated) != ContainerScope::OpenToRead
@@ -257,6 +254,7 @@ impl App {
             app.ws()
                 .broadcast_container_change(&container.workspace_id, &container)
                 .await;
+            app.broadcast_reciprocal_containers(&reciprocals).await;
             if let Some(visibility) = new_visibility {
                 app.broadcast_workspace_users(&container, visibility).await;
             }
