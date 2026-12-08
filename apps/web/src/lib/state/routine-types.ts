@@ -122,7 +122,7 @@ export interface PatchRoutineRequest {
 
 export interface PutRoutineLogRequest {
   value: number;
-  note?: string;
+  note?: string | null;
 }
 
 export interface RoutinesApi {

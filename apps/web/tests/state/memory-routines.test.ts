@@ -36,6 +36,10 @@ describe('memory routines', () => {
     const checked = await mine.putLog(at, run.id, today, { value: 1, note: '5km' });
     expect([checked.thisWeekDone, checked.currentWeeklyStreak]).toEqual([1, 1]);
     expect(checked.team).toEqual({ participants: 1, checkedInToday: 1 });
+    const keptNote = await mine.putLog(at, run.id, today, { value: 1 });
+    expect(keptNote.todayLog?.note).toBe('5km');
+    const clearedNote = await mine.putLog(at, run.id, today, { value: 1, note: '' });
+    expect(clearedNote.todayLog?.note).toBe('');
     expect(await status(mine.putLog(at, run.id, today, { value: 2 }))).toBe(400);
     expect(await status(mine.putLog(at, run.id, addDays(today, 1), { value: 1 }))).toBe(400);
     expect(await status(mine.putLog(at, run.id, addDays(today, -14), { value: 1 }))).toBe(400);

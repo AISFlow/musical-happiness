@@ -8,12 +8,13 @@
 <script lang="ts">
   import './routine-hues.css';
 
+  import { untrack } from 'svelte';
+
   import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
   import CheckIcon from '@lucide/svelte/icons/check';
   import PlusIcon from '@lucide/svelte/icons/plus';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { isDone } from '$lib/logic/routine-days.ts';
   import type { TodayRoutine, TodayRoutines } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -31,14 +32,27 @@
 
   let { workspace, workspaceId, href, onOpenAll }: Props = $props();
 
-  const locale = getLocale();
+  const locale = $derived(workspace.locale);
   const writes = new DayWrites();
   let strip = $state.raw<TodayRoutines | undefined>();
+  let loadedFor: string | undefined;
+  let reloadTurn = $state(0);
 
   $effect(() => {
     const load = workspace.backend.routines;
     const id = workspaceId;
-    if (!load) return;
+    const _zone = workspace.settings.timeZone;
+    const _turn = reloadTurn;
+    if (!load) {
+      strip = undefined;
+      return;
+    }
+    untrack(() => {
+      if (loadedFor !== id) {
+        strip = undefined;
+        loadedFor = id;
+      }
+    });
     const stop = new AbortController();
     load()
       .then((api) => api.today(id, stop.signal))
@@ -87,7 +101,7 @@
         ? api.putLog(id, routine.id, today, { value })
         : api.deleteLog(id, routine.id, today);
     });
-    if (!outcome.latest) return;
+    if (!outcome.latest || id !== workspaceId || strip?.today !== today) return;
     if (outcome.ok) {
       const view = outcome.value;
       show(routine.id, {
@@ -96,7 +110,9 @@
         currentWeeklyStreak: view.currentWeeklyStreak,
       });
     } else {
+      workspace.report('save', outcome.error);
       show(routine.id, { todayValue: before, thisWeekDone: routine.thisWeekDone });
+      reloadTurn += 1;
     }
   }
 </script>

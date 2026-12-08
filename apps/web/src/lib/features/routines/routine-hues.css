@@ -1,18 +1,19 @@
 /*
  * The hues of routines and the five levels of their grass, light and dark.
  * Loaded with the routines' screens alone (their chunk), so the app's
- * stylesheet, which every page loads, carries none of it. Each level mixes the
- * routine's hue into the empty cell, so the steps stay apart on either theme.
+ * stylesheet, which every page loads, carries none of it. Each hue aliases a
+ * semantic token of styles/app.css so both themes and contrast follow the
+ * design system with zero raw colour literals.
  */
 .routine-hues {
-  --grass-empty: oklch(0.93 0.005 260);
-  --routine-green: oklch(0.56 0.15 150);
-  --routine-teal: oklch(0.57 0.1 190);
-  --routine-blue: oklch(0.55 0.16 255);
-  --routine-violet: oklch(0.54 0.18 295);
-  --routine-rose: oklch(0.58 0.19 10);
-  --routine-amber: oklch(0.67 0.15 65);
-  --routine-slate: oklch(0.5 0.03 260);
+  --grass-empty: color-mix(in oklab, var(--muted) 88%, var(--input-border));
+  --routine-green: var(--diff-added-line);
+  --routine-teal: var(--code-regexp);
+  --routine-blue: var(--ring);
+  --routine-violet: var(--code-title);
+  --routine-rose: var(--diff-removed-line);
+  --routine-amber: var(--code-type);
+  --routine-slate: var(--code-comment);
   --hue: var(--routine-green);
 }
 
@@ -24,17 +25,6 @@
   --grass-3: color-mix(in oklab, var(--hue) 76%, var(--grass-empty));
   --grass-4: var(--hue);
   --hue-soft: color-mix(in oklab, var(--hue) 16%, transparent);
-}
-
-:is(.dark .routine-hues, .dark.routine-hues) {
-  --grass-empty: oklch(0.29 0.005 260);
-  --routine-green: oklch(0.74 0.16 150);
-  --routine-teal: oklch(0.75 0.11 190);
-  --routine-blue: oklch(0.72 0.14 255);
-  --routine-violet: oklch(0.73 0.15 295);
-  --routine-rose: oklch(0.74 0.15 10);
-  --routine-amber: oklch(0.8 0.14 75);
-  --routine-slate: oklch(0.72 0.03 260);
 }
 
 .routine-hues [data-hue='green'],

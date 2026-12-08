@@ -32,11 +32,14 @@ export class RoutinesStore {
   status = $state<'loading' | 'ready' | 'failed'>('loading');
   /** A day the server did not take, until the next write. */
   writeFailed = $state(false);
+  /** Bumped after a day write settles so the team panel refreshes backfills too. */
+  writesDone = $state(0);
 
   readonly #workspace: Workspace;
   readonly #workspaceId: string;
   readonly #writes = new DayWrites<Tapped>();
   #asked = 0;
+  #disposed = false;
   #stop: AbortController | undefined;
 
   constructor(workspace: Workspace, workspaceId: string) {
@@ -66,6 +69,7 @@ export class RoutinesStore {
   }
 
   async load(): Promise<void> {
+    if (this.#disposed) return;
     this.#stop?.abort();
     const stop = new AbortController();
     this.#stop = stop;
@@ -88,6 +92,7 @@ export class RoutinesStore {
 
   /** Stops the read on its way: the screen is gone. */
   dispose(): void {
+    this.#disposed = true;
     this.#asked += 1;
     this.#stop?.abort();
   }
@@ -109,9 +114,18 @@ export class RoutinesStore {
         ? api.putLog(workspaceId, routineId, date, { value: log.value, note: log.note })
         : api.deleteLog(workspaceId, routineId, date);
     });
-    if (!outcome.latest) return;
+    if (this.#disposed || !outcome.latest) return;
     if (outcome.ok) {
-      this.#change(routineId, (view) => merged(view, outcome.value, date));
+      this.#change(routineId, (view) => {
+        let next = merged(view, outcome.value, date);
+        for (const tapped of this.#writes.tapped()) {
+          if (tapped.routineId === routineId && tapped.date !== date) {
+            next = withDay(next, tapped.date, tapped.log, today);
+          }
+        }
+        return next;
+      });
+      this.writesDone += 1;
     } else {
       // What the server kept of the writes before is not known: shown as before the tap,
       // then read again.

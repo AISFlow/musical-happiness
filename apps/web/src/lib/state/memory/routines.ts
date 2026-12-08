@@ -137,17 +137,20 @@ export class MemoryRoutines implements RoutinesApi {
     const today = this.#today();
     const mine = this.#daysOf(routine.id, this.#userId);
     const { kind, targetValue: goal } = routine;
-    const streak = weeklyStreak(mine, today, kind, goal, routine.targetDaysPerWeek);
+    const archived = Boolean(routine.archivedAt);
+    const streak = archived
+      ? { current: 0, best: 0, thisWeekDone: 0 }
+      : weeklyStreak(mine, today, kind, goal, routine.targetDaysPerWeek);
     const strip = (day: Day): RoutineLog => ({ date: day.date, value: day.value, note: day.note });
     const shown =
       range === 'today'
         ? mine.filter((day) => day.date === today)
         : mine.filter((day) => day.date >= range.from && day.date <= range.to);
-    const todayDay = mine.find((day) => day.date === today);
+    const todayDay = archived ? undefined : mine.find((day) => day.date === today);
     const view: RoutineView = {
       ...routine,
       canEdit: !place.shared || place.admin || routine.createdBy === this.#userId,
-      logs: routine.archivedAt ? [] : shown.map(strip),
+      logs: archived ? [] : shown.map(strip),
       currentWeeklyStreak: streak.current,
       bestWeeklyStreak: streak.best,
       thisWeekDone: streak.thisWeekDone,
@@ -192,8 +195,11 @@ export class MemoryRoutines implements RoutinesApi {
     const today = this.#today();
     const weekStart = mondayOf(today);
     const span = range ?? { from: addDays(weekStart as CalendarDate, -7 * 52), to: today };
+    if (!isDate(span.from) || !isDate(span.to)) {
+      fail(400, 'from and to must be YYYY-MM-DD dates', { field: 'from' });
+    }
     const length = daysBetween(span.from as CalendarDate, span.to as CalendarDate);
-    if (!(length >= 0 && length <= 371)) fail(400, 'from..to is 0 to 371 days', { field: 'from' });
+    if (!(length >= 0 && length < 371)) fail(400, 'from..to is 0 to 370 days', { field: 'from' });
     return {
       today,
       weekStart,
@@ -250,7 +256,9 @@ export class MemoryRoutines implements RoutinesApi {
       unit,
       targetValue: goal,
       targetDaysPerWeek: days(request.targetDaysPerWeek ?? 5),
-      sortOrder: all.length ? Math.max(...all.map((one) => one.sortOrder)) + 1 : 0,
+      sortOrder: all.length
+        ? Math.min(2_147_483_647, Math.max(...all.map((one) => one.sortOrder)) + 1)
+        : 0,
       createdAt: now,
       updatedAt: now,
     };
@@ -331,9 +339,12 @@ export class MemoryRoutines implements RoutinesApi {
     if (bad || (routine.kind === 'check' && value !== 0 && value !== 1)) {
       fail(400, 'value is not allowed', { field: 'value' });
     }
-    const note = text(request?.note ?? '', 'note', 280, false);
     const key = `${routineId} ${this.#userId} ${date}`;
     const kept = keptOf(this.#world);
+    const existing = kept.days.get(key);
+    const note = given(request?.note)
+      ? text(request.note, 'note', 280, false)
+      : (existing?.note ?? '');
     if (value === 0) kept.days.delete(key);
     else kept.days.set(key, { routineId, userId: this.#userId, date, value, note });
     const view = this.#view(routine, place, { from: date, to: date });
@@ -350,7 +361,9 @@ export class MemoryRoutines implements RoutinesApi {
     const monday = mondayOf(today);
     const byUser = new Map<string, Day[]>();
     for (const day of this.#daysOf(routineId)) {
-      if (day.date < from || this.#world.workspaceGuests.has(day.userId)) continue;
+      if (day.date < from || day.date > today || this.#world.workspaceGuests.has(day.userId)) {
+        continue;
+      }
       byUser.set(day.userId, [...(byUser.get(day.userId) ?? []), day]);
     }
     const done = (day: Day) => isDone(routine.kind, routine.targetValue, day.value);

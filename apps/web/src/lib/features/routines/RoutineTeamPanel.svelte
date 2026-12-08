@@ -14,7 +14,7 @@
   import type { RoutineParticipants, RoutineView } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-  import { amountText, dateText } from './routine-text.ts';
+  import { dateText, dayState } from './routine-text.ts';
   import type { RoutinesStore } from './routines.svelte.ts';
 
   interface Props {
@@ -34,11 +34,11 @@
 
   const routine = $derived(routines.find((one) => one.id === chosen) ?? routines[0]);
   const days = $derived(Array.from({ length: 30 }, (_, at) => addDays(today, at - 29)));
-  /** A write of the reader's moves the counts: the rows are read again with them. */
+  /** A write of the reader's (including a backfill) reads the team rows again. */
   const asking = $derived(
     routine && {
       id: routine.id,
-      at: `${routine.team?.participants}/${routine.team?.checkedInToday}`,
+      at: `${routine.team?.participants}/${routine.team?.checkedInToday}/${store.writesDone}`,
     },
   );
 
@@ -60,6 +60,7 @@
       },
     );
     return () => {
+      asked += 1;
       stop.abort();
     };
   });
@@ -125,7 +126,13 @@
                   height="8"
                   rx="1"
                 >
-                  <title>{dateText(date, locale)}: {amountText(value, routine.unit, locale)}</title>
+                  <title>
+                    {dateText(date, locale)}: {dayState(
+                      routine,
+                      value > 0 ? { value } : undefined,
+                      locale,
+                    )}
+                  </title>
                 </rect>
               {/each}
             </svg>

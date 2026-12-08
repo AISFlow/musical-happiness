@@ -40,6 +40,7 @@
     type TodayWorkspaceMeta,
   } from '$lib/state/backend.ts';
   import { organizationNames } from '$lib/state/organization-names.svelte.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { TodayHubStore, type TodayDiary } from '$lib/state/today-hub.svelte.ts';
   import { isOpen } from '$lib/state/workspace-entry.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -70,8 +71,12 @@
   const routinesStrip = new LazyChunk(
     () => import('$lib/features/routines/TodayRoutinesStrip.svelte'),
   );
-  /** The workspace whose routines the hub checks in: the one the reader is in. */
-  const routinesAt = $derived(workspace.backend.routines && workspace.me?.id && workspace.info?.id);
+  /** The workspace whose routines the hub checks in: the one the reader is in (no guests). */
+  const routinesAt = $derived(
+    workspace.backend.routines && workspace.me?.id && !isGuest(workspace)
+      ? workspace.info?.id
+      : undefined,
+  );
   const workspaceId = $derived(
     workspace.backend.course && workspace.info?.id && workspace.me?.id
       ? workspace.info.id

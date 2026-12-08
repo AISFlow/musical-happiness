@@ -11,12 +11,11 @@
 <script lang="ts">
   import './routine-hues.css';
 
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
 
   import PlusIcon from '@lucide/svelte/icons/plus';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import type { RoutineView } from '$lib/state/routine-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -44,12 +43,22 @@
   });
   nameWindow(() => [m.routine_title()]);
 
-  const locale = getLocale();
+  const locale = $derived(workspace.locale);
   let editing = $state(false);
   let edited = $state<RoutineView | undefined>();
   let opener: HTMLElement | undefined;
   let dayOpen = $state(false);
   let day = $state<{ routineId: string; date: string } | undefined>();
+  let dayOpener: HTMLElement | undefined;
+
+  let lastZone: string | undefined;
+  $effect(() => {
+    const zone = workspace.settings.timeZone;
+    untrack(() => {
+      if (lastZone !== undefined && lastZone !== zone) void store.load();
+      lastZone = zone;
+    });
+  });
 
   const list = $derived(store.list);
   const active = $derived(list?.routines.filter((one) => !one.archivedAt) ?? []);
@@ -65,6 +74,14 @@
     edited = routine;
     opener = from;
     editing = true;
+  }
+
+  async function unarchive(routineId: string): Promise<void> {
+    try {
+      await store.patch(routineId, { archived: false });
+    } catch (error) {
+      workspace.report('save', error);
+    }
   }
 </script>
 
@@ -117,8 +134,9 @@
                   today={list.today}
                   {locale}
                   onEdit={edit}
-                  onPickDay={(picked: RoutineView, date: string) => {
+                  onPickDay={(picked: RoutineView, date: string, from?: HTMLElement) => {
                     day = { routineId: picked.id, date };
+                    dayOpener = from;
                     dayOpen = true;
                   }}
                 />
@@ -138,7 +156,7 @@
                         size="sm"
                         class="roomy:min-h-touch"
                         data-testid="routine-unarchive"
-                        onclick={() => void store.patch(routine.id, { archived: false })}
+                        onclick={() => void unarchive(routine.id)}
                       >
                         {m.routine_unarchive()}
                       </Button>
@@ -161,7 +179,14 @@
 
 <RoutineEditor bind:open={editing} {store} routine={edited} returnFocus={() => opener} />
 {#if day}
-  <RoutineDayEditor bind:open={dayOpen} {store} routine={dayRoutine} date={day.date} {locale} />
+  <RoutineDayEditor
+    bind:open={dayOpen}
+    {store}
+    routine={dayRoutine}
+    date={day.date}
+    {locale}
+    returnFocus={() => dayOpener}
+  />
 {/if}
 
 <style>

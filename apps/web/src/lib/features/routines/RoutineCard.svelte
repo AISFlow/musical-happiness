@@ -31,7 +31,7 @@
     today: string;
     locale: string;
     onEdit: (routine: RoutineView, from: HTMLElement) => void;
-    onPickDay: (routine: RoutineView, date: string) => void;
+    onPickDay: (routine: RoutineView, date: string, from?: HTMLElement) => void;
   }
 
   let { store, routine, today, locale, onEdit, onPickDay }: Props = $props();
@@ -145,8 +145,8 @@
             aria-label={dayLine(routine, date, log, locale)}
             data-testid="routine-day"
             data-date={date}
-            onclick={() => {
-              onPickDay(routine, date);
+            onclick={(event: MouseEvent & { currentTarget: HTMLButtonElement }) => {
+              onPickDay(routine, date, event.currentTarget);
             }}
           >
             <span>{Number(date.slice(8, 10))}</span>

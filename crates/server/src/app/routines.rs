@@ -6,8 +6,8 @@
 
 use fvoci_model::routine::{
     PatchRoutine, PutRoutineLog, ROUTINE_STREAK_WEEKS, ROUTINE_TEAM_DAYS, Routine, RoutineEditing,
-    RoutineList, RoutineParticipants, RoutineView, RoutineWindow, TodayRoutines, check_log_date,
-    check_range, monday_of, routine_participants, routine_views, today_routine,
+    RoutineList, RoutineParticipants, RoutineView, RoutineWindow, RoutineWrite, TodayRoutines,
+    check_log_date, check_range, monday_of, routine_participants, routine_views, today_routine,
 };
 use fvoci_model::{OrgKind, WorkspaceRole, add_days};
 
@@ -220,7 +220,8 @@ impl App {
             ));
         }
         let change = patch.check_request(routine.kind)?;
-        self.store()
+        let written = self
+            .store()
             .patch_routine(
                 reader.workspace_id,
                 reader.user_id,
@@ -229,6 +230,11 @@ impl App {
                 now_millis(),
             )
             .await?;
+        if matches!(written, RoutineWrite::Forbidden) {
+            return Err(AppError::forbidden(
+                "a routine is changed by its maker or an admin of the workspace",
+            ));
+        }
         let today = self.routine_today(reader.user_id, device).await?;
         self.routine_view(reader, today.clone(), today, routine_id)
             .await
@@ -244,18 +250,15 @@ impl App {
         reader: &RoutineReader<'_>,
         routine_id: &str,
     ) -> Result<(), AppError> {
-        let routine = self
+        let written = self
             .store()
-            .routine(reader.workspace_id, routine_id)
+            .delete_routine(reader.workspace_id, reader.user_id, routine_id)
             .await?;
-        if !reader.may_edit(&routine) {
+        if matches!(written, RoutineWrite::Forbidden) {
             return Err(AppError::forbidden(
                 "a routine is taken away by its maker or an admin of the workspace",
             ));
         }
-        self.store()
-            .delete_routine(reader.workspace_id, reader.user_id, routine_id)
-            .await?;
         Ok(())
     }
 

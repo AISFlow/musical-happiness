@@ -10,7 +10,7 @@
 
 use fvoci_model::routine::{
     NewRoutine, ROUTINES_MAX_ACTIVE, ROUTINES_MAX_TOTAL, Routine, RoutineChange, RoutineDay,
-    RoutineLogWrite,
+    RoutineEditing, RoutineLogWrite, RoutineWrite,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
@@ -66,7 +66,7 @@ impl Store {
                 .push_bind(", ", new.unit.as_str())
                 .push_bind(", ", new.target_value)
                 .push_bind(", ", i64::from(new.target_days_per_week))
-                .push(", COALESCE(MAX(sort_order) + 1, 0)")
+                .push(", LEAST(COALESCE(MAX(sort_order)::bigint + 1, 0), 2147483647)::integer")
                 .push_bind(", ", Time(now_ms))
                 .push_bind(", ", Time(now_ms))
                 .push_bind(" FROM routines WHERE org_id = ", org.clone())
@@ -78,7 +78,8 @@ impl Store {
     }
 
     /// Changes a routine of `workspace_id`, as `user_id`; one brought back from the
-    /// archive counts toward the cap again.
+    /// archive counts toward the cap again. Re-checks under the member's row lock that
+    /// `user_id` is the routine's maker, a workspace admin, or the space's owner.
     ///
     /// # Errors
     ///
@@ -91,13 +92,13 @@ impl Store {
         routine_id: &str,
         change: &RoutineChange,
         now_ms: i64,
-    ) -> Result<Routine, StoreError> {
+    ) -> Result<RoutineWrite<Routine>, StoreError> {
         if !is_id(workspace_id) || !is_id(user_id) || !is_id(routine_id) {
             return Err(StoreError::not_found("routine"));
         }
         self.transaction(async |scope| {
             let org = scope.org()?;
-            hold_live_member(
+            let editing = hold_live_member(
                 scope,
                 workspace_id,
                 user_id,
@@ -106,6 +107,9 @@ impl Store {
             )
             .await?;
             let current = fetch_routine(scope, workspace_id, routine_id, org.clone()).await?;
+            if !editing.allows(&current, user_id) {
+                return Ok(RoutineWrite::Forbidden);
+            }
             if change.archived == Some(false) && current.archived_at.is_some() {
                 check_caps(scope, workspace_id, org.clone(), Cap::BroughtBack).await?;
             }
@@ -145,12 +149,15 @@ impl Store {
                 .push_bind(" AND workspace_id = ", Id(workspace_id))
                 .push_bind(" AND id = ", Id(routine_id));
             scope.execute(sql).await?;
-            fetch_routine(scope, workspace_id, routine_id, org).await
+            fetch_routine(scope, workspace_id, routine_id, org)
+                .await
+                .map(RoutineWrite::Applied)
         })
         .await
     }
 
-    /// Takes a routine of `workspace_id` away, every member's days of it with it.
+    /// Takes a routine of `workspace_id` away, every member's days of it with it, once
+    /// the member's row lock confirms `user_id` may change it.
     ///
     /// # Errors
     ///
@@ -160,13 +167,13 @@ impl Store {
         workspace_id: &str,
         user_id: &str,
         routine_id: &str,
-    ) -> Result<(), StoreError> {
+    ) -> Result<RoutineWrite<()>, StoreError> {
         if !is_id(workspace_id) || !is_id(user_id) || !is_id(routine_id) {
             return Err(StoreError::not_found("routine"));
         }
         self.transaction(async |scope| {
             let org = scope.org()?;
-            hold_live_member(
+            let editing = hold_live_member(
                 scope,
                 workspace_id,
                 user_id,
@@ -174,6 +181,10 @@ impl Store {
                 RowLock::NoKeyUpdate,
             )
             .await?;
+            let current = fetch_routine(scope, workspace_id, routine_id, org.clone()).await?;
+            if !editing.allows(&current, user_id) {
+                return Ok(RoutineWrite::Forbidden);
+            }
             let mut sql = scope.sql("DELETE FROM routines WHERE org_id = ");
             sql.changing_no_access()
                 .bind(org)
@@ -182,7 +193,7 @@ impl Store {
             if scope.execute(sql).await? == 0 {
                 return Err(StoreError::not_found("routine"));
             }
-            Ok(())
+            Ok(RoutineWrite::Applied(()))
         })
         .await
     }
@@ -234,13 +245,19 @@ impl Store {
                 .push_bind(", ", Id(user_id))
                 .push_bind(", ", date)
                 .push_bind(", ", write.value)
-                .push_bind(", ", write.note.as_str())
+                .push_bind(", ", write.note.as_deref().unwrap_or(""))
                 .push_bind(", ", Time(now_ms))
                 .push(
                     ") ON CONFLICT (org_id, routine_id, user_id, log_date) DO UPDATE SET \
-                     value = EXCLUDED.value, note = EXCLUDED.note, updated_at = EXCLUDED.updated_at \
-                     RETURNING routine_id, user_id, log_date, value, note",
+                     value = EXCLUDED.value, ",
                 );
+            if write.note.is_some() {
+                sql.push("note = EXCLUDED.note, ");
+            }
+            sql.push(
+                "updated_at = EXCLUDED.updated_at \
+                 RETURNING routine_id, user_id, log_date, value, note",
+            );
             // A routine taken away meanwhile fails the key its day refers to.
             scope
                 .first(sql)
@@ -252,14 +269,15 @@ impl Store {
 }
 
 /// Holds the workspace's row in `workspace_lock`, the member's and the user's, for
-/// `user_id` who is a member of `workspace_id` and no guest, or the owner of the space.
+/// `user_id` who is a member of `workspace_id` and no guest, or the owner of the space,
+/// and returns which routines the locked membership allows them to change.
 async fn hold_live_member(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,
     org: Param,
     workspace_lock: RowLock,
-) -> Result<(), StoreError> {
+) -> Result<RoutineEditing, StoreError> {
     let lock = scope.row_lock(LockRank::Workspace, workspace_id, workspace_lock.of("w"));
     let mut workspace_sql = scope.sql("SELECT o.kind = 'personal' AND o.owner_id = ");
     workspace_sql
@@ -285,6 +303,11 @@ async fn hold_live_member(
     if !works_here && !own_space {
         return Err(StoreError::not_found("workspace member"));
     }
+    let editing = if own_space || role.as_deref() == Some("admin") {
+        RoutineEditing::Any
+    } else {
+        RoutineEditing::Own
+    };
     let user_lock = scope.row_lock(LockRank::Users, user_id, RowLock::NoKeyUpdate);
     let mut user_sql = scope.sql("SELECT id FROM users WHERE id = ");
     user_sql
@@ -294,7 +317,7 @@ async fn hold_live_member(
     if scope.fetch_optional(user_sql).await?.is_none() {
         return Err(StoreError::not_found("user"));
     }
-    Ok(())
+    Ok(editing)
 }
 
 /// What one more routine not archived is: one made, counted against both caps, or one

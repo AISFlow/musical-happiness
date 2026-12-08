@@ -16668,8 +16668,11 @@ export interface components {
         };
         /** @description One member's day of a routine to write. */
         PutRoutineLog: {
-            /** @description A note of the day (at most 280 characters). */
-            note?: string;
+            /**
+             * @description A note of the day (at most 280 characters). Omitted (or null), an existing note of
+             *     that day is kept; empty string clears it.
+             */
+            note?: string | null;
             /**
              * Format: double
              * @description The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`

@@ -321,6 +321,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-rnr',
       'i18n-forms',
       'i18n-fsrs',
+      'i18n-routines',
       'i18n-board',
     ]);
     for (const group of groups) {
@@ -1112,6 +1113,29 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       ['BoardPage', '/repo/apps/web/src/lib/api/fsrs.ts'],
       ['WikiPage', '/repo/apps/web/src/lib/state/fsrs.svelte.ts'],
       ['FileViewer', '/repo/apps/web/src/lib/state/memory/fsrs.ts'],
+    ];
+    for (const [hostStem, leakedModule] of mutations) {
+      const mutated = baseChunks.map((chunk) =>
+        chunkStem(chunk.fileName) === hostStem
+          ? { ...chunk, moduleIds: [...chunk.moduleIds, leakedModule] }
+          : chunk,
+      );
+      const problems = verifyChunkIsolation(mutated);
+      expect(problems.length, `${hostStem} leaking ${leakedModule}`).toBeGreaterThan(0);
+      expect(problems.some((p) => p.includes(hostStem))).toBe(true);
+    }
+  });
+
+  it('rejects any static leak of routines modules into pre-auth, shell, BoardPage, WikiPage, or FileViewer', () => {
+    const baseChunks = isolationBaseChunks();
+    expect(verifyChunkIsolation(baseChunks)).toEqual([]);
+
+    const mutations: readonly [string, string][] = [
+      ['SignInPage', '/repo/apps/web/src/lib/features/routines/RoutinesScreen.svelte'],
+      ['WorkspaceShellHost', '/repo/apps/web/src/lib/features/routines/TodayRoutinesStrip.svelte'],
+      ['BoardPage', '/repo/apps/web/src/lib/api/routines.ts'],
+      ['WikiPage', '/repo/apps/web/src/lib/features/routines/GrassHeatmap.svelte'],
+      ['FileViewer', '/repo/apps/web/src/lib/state/memory/routines.ts'],
     ];
     for (const [hostStem, leakedModule] of mutations) {
       const mutated = baseChunks.map((chunk) =>

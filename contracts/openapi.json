@@ -14101,8 +14101,11 @@
         "description": "One member's day of a routine to write.",
         "properties": {
           "note": {
-            "description": "A note of the day (at most 280 characters).",
-            "type": "string"
+            "description": "A note of the day (at most 280 characters). Omitted (or null), an existing note of\nthat day is kept; empty string clears it.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "value": {
             "description": "The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`\ntakes the day away, its note with it.",

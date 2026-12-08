@@ -19,10 +19,6 @@ export const COLOR_HOMES: readonly { file: string; reason: string }[] = [
     reason: "the browser's bar (`theme-color`), which no style of the page reaches",
   },
   { file: 'index.html', reason: "the same bar, set before the app's script runs" },
-  {
-    file: 'src/lib/features/routines/routine-hues.css',
-    reason: "the hues of routines and their grass's levels, loaded with the routines alone",
-  },
 ];
 
 /** A hex colour where a value stands: in quotes, brackets, a list, or after a colon. */

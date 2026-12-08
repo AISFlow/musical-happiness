@@ -112,9 +112,10 @@ pub struct PutRoutineLog {
     /// The value: for a habit `1` (done) or `0` (not); for a metric 0 to 1,000,000. `0`
     /// takes the day away, its note with it.
     pub value: f64,
-    /// A note of the day (at most 280 characters).
+    /// A note of the day (at most 280 characters). Omitted (or null), an existing note of
+    /// that day is kept; empty string clears it.
     #[serde(default)]
-    pub note: String,
+    pub note: Option<String>,
 }
 
 /// One member's day of a routine to write, checked: `None` takes the day away.
@@ -122,8 +123,8 @@ pub struct PutRoutineLog {
 pub struct RoutineLogWrite {
     /// The value, greater than 0.
     pub value: f64,
-    /// The note, trimmed.
-    pub note: String,
+    /// The note, trimmed; `None` keeps an existing note on update (empty on insert).
+    pub note: Option<String>,
 }
 
 /// Whether a text of a request may be blank.
@@ -315,24 +316,26 @@ impl PutRoutineLog {
         } else if kind == RoutineKind::Check && (value > 1.0 || (value > 0.0 && value < 1.0)) {
             refused.refuse("value", RefusalReason::Invalid, "a habit's day is 0 or 1");
         }
-        let note = self.note.trim();
-        if note.chars().count() > ROUTINE_NOTE_MAX_CHARS {
-            refused.refuse(
-                "note",
-                RefusalReason::TooLong,
-                "note has at most 280 characters",
-            );
-        } else if note.chars().any(|ch| ch.is_control() && ch != '\n') {
-            refused.refuse(
-                "note",
-                RefusalReason::InvalidCharacters,
-                "note holds a control character",
-            );
+        let note = self.note.as_deref().map(str::trim);
+        if let Some(note) = note {
+            if note.chars().count() > ROUTINE_NOTE_MAX_CHARS {
+                refused.refuse(
+                    "note",
+                    RefusalReason::TooLong,
+                    "note has at most 280 characters",
+                );
+            } else if note.chars().any(|ch| ch.is_control() && ch != '\n') {
+                refused.refuse(
+                    "note",
+                    RefusalReason::InvalidCharacters,
+                    "note holds a control character",
+                );
+            }
         }
         refused.into_result()?;
         Ok((value > 0.0).then(|| RoutineLogWrite {
             value,
-            note: note.to_owned(),
+            note: note.map(str::to_owned),
         }))
     }
 }

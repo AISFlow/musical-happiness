@@ -20,9 +20,10 @@
     routine: RoutineView | undefined;
     date: string;
     locale: string;
+    returnFocus?: () => HTMLElement | null | undefined;
   }
 
-  let { open = $bindable(), store, routine, date, locale }: Props = $props();
+  let { open = $bindable(), store, routine, date, locale, returnFocus }: Props = $props();
 
   let done = $state(false);
   let value = $state(0);
@@ -43,7 +44,8 @@
   function save(event: SubmitEvent): void {
     event.preventDefault();
     if (!routine) return;
-    const amount = routine.kind === 'check' ? (done ? 1 : 0) : Math.max(0, value || 0);
+    const bounded = Math.min(1_000_000, Math.max(0, Number.isFinite(value) ? value : 0));
+    const amount = routine.kind === 'check' ? (done ? 1 : 0) : bounded;
     void store.setDay(routine.id, date, amount, note.trim());
     open = false;
   }
@@ -55,6 +57,7 @@
   subtitle={dateText(date, locale)}
   hue={routine?.color}
   testId="routine-day-editor"
+  {returnFocus}
 >
   {#if routine}
     <form class="form" onsubmit={save}>

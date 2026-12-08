@@ -85,6 +85,29 @@ async fn archiving_leaves_today(client: &Client, run_id: &str, today: &str) {
     assert_eq!(list.routines[1].id, run_id, "the archived routine is last");
 }
 
+/// An omitted note keeps what the day already holds; an explicit empty note clears it.
+async fn note_survives_omitted_update(client: &Client, at_day: &str) {
+    let noted: RoutineView = client
+        .put(at_day, &json!({"value": 1, "note": "5km"}))
+        .await
+        .ok_json();
+    assert_eq!(noted.this_week_done, 1, "the same day twice is one day");
+    assert_eq!(noted.logs[0].note, "5km", "the note is saved");
+    let kept: RoutineView = client.put(at_day, &json!({"value": 1})).await.ok_json();
+    assert_eq!(
+        kept.logs[0].note, "5km",
+        "omitting note keeps the existing note"
+    );
+    let cleared: RoutineView = client
+        .put(at_day, &json!({"value": 1, "note": ""}))
+        .await
+        .ok_json();
+    assert_eq!(
+        cleared.logs[0].note, "",
+        "explicit empty note clears the note"
+    );
+}
+
 #[tokio::test]
 async fn a_day_is_checked_in_one_tap_and_counts_toward_the_week() {
     let th = Setup::native().start().await.init_basic().await;
@@ -109,23 +132,15 @@ async fn a_day_is_checked_in_one_tap_and_counts_toward_the_week() {
     .await;
 
     let at_run = format!("{TEST_WS}/routines/{}/logs", run.id);
+    let at_run_today = format!("{at_run}/{today}");
     let checked: RoutineView = th
         .client
-        .put(&format!("{at_run}/{today}"), &json!({"value": 1}))
+        .put(&at_run_today, &json!({"value": 1}))
         .await
         .ok_json();
     assert_eq!(checked.this_week_done, 1);
     assert_eq!(checked.today_log.as_ref().map(|log| log.value), Some(1.0));
-    let again: RoutineView = th
-        .client
-        .put(
-            &format!("{at_run}/{today}"),
-            &json!({"value": 1, "note": "5km"}),
-        )
-        .await
-        .ok_json();
-    assert_eq!(again.this_week_done, 1, "the same day twice is one day");
-    assert_eq!(again.logs[0].note, "5km");
+    note_survives_omitted_update(&th.client, &at_run_today).await;
 
     let at_sleep = format!("{TEST_WS}/routines/{}/logs/{today}", sleep.id);
     let short: RoutineView = th

@@ -12,10 +12,16 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { addDays, isWritable } from '$lib/logic/routine-days.ts';
-  import { GRASS_WEEKS, grassCells, grassLevel, monthStarts } from '$lib/logic/routine-grass.ts';
+  import {
+    GRASS_WEEKS,
+    grassCells,
+    grassLevel,
+    monthStarts,
+    type GrassCell,
+  } from '$lib/logic/routine-grass.ts';
   import type { RoutineLog, RoutineView } from '$lib/state/routine-types.ts';
 
-  import { dateText, dayLine } from './routine-text.ts';
+  import { dateText, dayLine, dayState } from './routine-text.ts';
 
   interface Props {
     routine: RoutineView;
@@ -40,6 +46,13 @@
 
   const focused = $derived(active ?? today);
   const cells = $derived(grassCells(today));
+  const rows = $derived.by(() => {
+    const grouped: GrassCell[][] = [[], [], [], [], [], [], []];
+    for (const item of cells) {
+      if (!item.future) grouped[item.weekday]?.push(item);
+    }
+    return grouped;
+  });
   const days = $derived(new Map(routine.logs.map((log) => [log.date, log])));
   const cell = $derived(Math.max(8, Math.min(14, Math.floor((width - LABEL) / GRASS_WEEKS) - GAP)));
   const pitch = $derived(cell + GAP);
@@ -132,42 +145,42 @@
           <text x={0} y={TOP + day.row * pitch + cell - 1}>{day.label}</text>
         {/each}
       </g>
-      {#each [0, 1, 2, 3, 4, 5, 6] as row (row)}
+      {#each rows as rowCells, row (row)}
         <g role="row">
-          {#each cells as day (day.date)}
-            {#if day.weekday === row && !day.future}
-              {@const log = days.get(day.date)}
-              <rect
-                role="gridcell"
-                class="l{level(log)}"
-                class:today={day.date === today}
-                data-date={day.date}
-                data-level={level(log)}
-                x={LABEL + day.week * pitch}
-                y={TOP + row * pitch}
-                width={cell}
-                height={cell}
-                rx="2"
-                tabindex={day.date === focused ? 0 : -1}
-                aria-label={dayLine(routine, day.date, log, locale)}
-                aria-selected={day.date === focused}
-                {onkeydown}
-                onpointerenter={(event) => {
-                  show(day.date, event.currentTarget);
-                }}
-                onfocus={(event) => {
-                  active = day.date;
-                  show(day.date, event.currentTarget);
-                }}
-                onblur={() => {
-                  tip = undefined;
-                }}
-                onclick={() => {
-                  active = day.date;
-                  if (onPick && isWritable(day.date, today)) onPick(day.date);
-                }}
-              />
-            {/if}
+          {#each rowCells as day (day.date)}
+            {@const log = days.get(day.date)}
+            {@const writable = Boolean(onPick && isWritable(day.date, today))}
+            <rect
+              role="gridcell"
+              class="l{level(log)}"
+              class:today={day.date === today}
+              data-date={day.date}
+              data-level={level(log)}
+              data-writable={writable ? '' : undefined}
+              x={LABEL + day.week * pitch}
+              y={TOP + row * pitch}
+              width={cell}
+              height={cell}
+              rx="2"
+              tabindex={day.date === focused ? 0 : -1}
+              aria-label={dayLine(routine, day.date, log, locale)}
+              aria-selected={day.date === focused}
+              {onkeydown}
+              onpointerenter={(event) => {
+                show(day.date, event.currentTarget);
+              }}
+              onfocus={(event) => {
+                active = day.date;
+                show(day.date, event.currentTarget);
+              }}
+              onblur={() => {
+                tip = undefined;
+              }}
+              onclick={() => {
+                active = day.date;
+                if (writable && onPick) onPick(day.date);
+              }}
+            />
           {/each}
         </g>
       {/each}
@@ -184,7 +197,7 @@
       data-testid="routine-grass-tip"
     >
       <strong>{dateText(tip.date, locale)}</strong>
-      <span>{dayLine(routine, tip.date, log, locale).split(' · ').slice(1).join(' · ')}</span>
+      <span>{dayState(routine, log, locale)}{log?.note ? ` · ${log.note}` : ''}</span>
     </div>
   {/if}
   <div class="legend" aria-hidden="true">
@@ -223,6 +236,10 @@
   rect {
     cursor: default;
     outline: none;
+  }
+
+  rect[data-writable] {
+    cursor: pointer;
   }
 
   rect:focus-visible {

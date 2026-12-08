@@ -5,7 +5,7 @@
 use fvoci_model::WorkspaceRole;
 use fvoci_model::routine::{
     NewRoutine, ROUTINES_MAX_ACTIVE, RoutineChange, RoutineColor, RoutineKind, RoutineLogWrite,
-    RoutineWindow,
+    RoutineWindow, RoutineWrite,
 };
 use fvoci_store::{Store, StoreError};
 
@@ -70,8 +70,12 @@ async fn team(store: &Store, admin: &str, members: &[&str]) -> String {
 fn day(value: f64, note: &str) -> RoutineLogWrite {
     RoutineLogWrite {
         value,
-        note: note.to_owned(),
+        note: Some(note.to_owned()),
     }
+}
+
+fn day_keep_note(value: f64) -> RoutineLogWrite {
+    RoutineLogWrite { value, note: None }
 }
 
 /// Seeds the personal learning and lifelog rows of `user_id` in a course of the
@@ -133,9 +137,11 @@ async fn routines_are_ordered_capped_and_taken_away_with_their_days() {
         archived: Some(true),
         ..RoutineChange::default()
     };
-    test.patch_routine(&ws, &alice, &water.id, &archive, T0 + 1)
+    let archived = test
+        .patch_routine(&ws, &alice, &water.id, &archive, T0 + 1)
         .await
         .expect("archived");
+    assert!(matches!(archived, RoutineWrite::Applied(_)), "{archived:?}");
     let extra = test
         .create_routine(&ws, &alice, &habit("in its place"), T0)
         .await
@@ -162,9 +168,11 @@ async fn routines_are_ordered_capped_and_taken_away_with_their_days() {
     )
     .await
     .expect("a day");
-    test.delete_routine(&ws, &alice, &sleep.id)
+    let taken = test
+        .delete_routine(&ws, &alice, &sleep.id)
         .await
         .expect("taken away");
+    assert_eq!(taken, RoutineWrite::Applied(()));
     let left = test
         .texts_unchecked(&format!(
             "SELECT log_date FROM routine_logs WHERE routine_id = '{}'",
@@ -173,8 +181,22 @@ async fn routines_are_ordered_capped_and_taken_away_with_their_days() {
         .await
         .expect("read");
     assert!(left.is_empty(), "the days went with the routine");
+    let max_order = RoutineChange {
+        sort_order: Some(i32::MAX),
+        ..RoutineChange::default()
+    };
+    let maxed = test
+        .patch_routine(&ws, &alice, &extra.id, &max_order, T0 + 3)
+        .await
+        .expect("max sort_order");
+    assert!(matches!(maxed, RoutineWrite::Applied(_)), "{maxed:?}");
+    let after_max = test
+        .create_routine(&ws, &alice, &habit("after max order"), T0 + 4)
+        .await
+        .expect("saturating sort_order never overflows int4");
+    assert_eq!(after_max.sort_order, i32::MAX);
     let missing = test.delete_routine(&ws, &alice, &extra.id).await;
-    assert!(missing.is_ok());
+    assert_eq!(missing.expect("deleted"), RoutineWrite::Applied(()));
     let again = test.delete_routine(&ws, &alice, &extra.id).await;
     assert!(matches!(again, Err(StoreError::NotFound(_))), "{again:?}");
 }
@@ -213,6 +235,20 @@ async fn a_day_is_one_members_and_counts_toward_their_week() {
         .expect("there");
     assert!((written.value - 7.0).abs() < f64::EPSILON);
     assert_eq!(written.note, "다시");
+    let stepped = test
+        .put_routine_day(
+            &ws,
+            &alice,
+            &sleep.id,
+            "2026-12-08",
+            Some(&day_keep_note(7.5)),
+            T0 + 2,
+        )
+        .await
+        .expect("stepped without note")
+        .expect("there");
+    assert!((stepped.value - 7.5).abs() < f64::EPSILON);
+    assert_eq!(stepped.note, "다시", "omitted note keeps existing note");
     test.put_routine_day(
         &ws,
         &bob,
@@ -309,6 +345,20 @@ async fn the_team_sees_values_of_members_never_notes_nor_guests() {
         matches!(refused, Err(StoreError::NotFound(_))),
         "a guest writes no day"
     );
+    let rename = RoutineChange {
+        title: Some("hijack".to_owned()),
+        ..RoutineChange::default()
+    };
+    let member_patch = test
+        .patch_routine(&ws, &bob, &run.id, &rename, T0 + 1)
+        .await
+        .expect("checked under member lock");
+    assert_eq!(member_patch, RoutineWrite::Forbidden);
+    let member_delete = test
+        .delete_routine(&ws, &bob, &run.id)
+        .await
+        .expect("checked under member lock");
+    assert_eq!(member_delete, RoutineWrite::Forbidden);
 }
 
 #[tokio::test]

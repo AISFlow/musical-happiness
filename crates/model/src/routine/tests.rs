@@ -105,29 +105,39 @@ fn a_habit_has_no_unit_and_a_target_of_one() {
 #[test]
 fn values_are_finite_and_bounded() {
     for value in [f64::NAN, f64::INFINITY, -1.0, 1_000_001.0] {
-        let log = PutRoutineLog {
-            value,
-            note: String::new(),
-        };
+        let log = PutRoutineLog { value, note: None };
         assert!(log.check_request(RoutineKind::Metric).is_err(), "{value}");
     }
     // A habit's day is done or not: 0 (-0 as well) or 1, nothing between or past.
     for (value, kept) in [(0.5, false), (2.0, false), (1.0, true), (-0.0, true)] {
-        let day = PutRoutineLog {
-            value,
-            note: String::new(),
-        };
+        let day = PutRoutineLog { value, note: None };
         let checked = day.check_request(RoutineKind::Check);
         assert_eq!(checked.is_ok(), kept, "{value}");
     }
+    let omitted = PutRoutineLog {
+        value: 2.0,
+        note: None,
+    }
+    .check_request(RoutineKind::Metric)
+    .expect("omitted note")
+    .expect("written");
+    assert_eq!(omitted.note, None);
+    let cleared = PutRoutineLog {
+        value: 2.0,
+        note: Some("   ".to_owned()),
+    }
+    .check_request(RoutineKind::Metric)
+    .expect("cleared note")
+    .expect("written");
+    assert_eq!(cleared.note.as_deref(), Some(""));
     let zero = PutRoutineLog {
         value: 0.0,
-        note: "gone".to_owned(),
+        note: Some("gone".to_owned()),
     };
     assert_eq!(zero.check_request(RoutineKind::Metric), Ok(None));
     let long = PutRoutineLog {
         value: 1.0,
-        note: "가".repeat(281),
+        note: Some("가".repeat(281)),
     };
     assert!(long.check_request(RoutineKind::Check).is_err());
     let target = PatchRoutine {

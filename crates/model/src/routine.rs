@@ -122,6 +122,16 @@ impl RoutineEditing {
     }
 }
 
+/// The outcome of changing or removing a routine under the workspace's row lock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoutineWrite<T> {
+    /// The write succeeded.
+    Applied(T),
+    /// The caller was neither the routine's maker, a workspace admin, nor the space's
+    /// owner when the write ran.
+    Forbidden,
+}
+
 /// A routine as the store keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Routine {
