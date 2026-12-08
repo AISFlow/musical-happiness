@@ -1,18 +1,17 @@
 //! Atomic WebDAV resource `PUT` and TUS-over-DAV commit transactions.
 //!
-//! All three paths (`put_dav_empty_resource`, `commit_dav_short_blob_hit`, and
-//! `commit_dav_uploaded_blob`) point the node at its new blob the same way
-//! (`swap_in_blob_in_tx`), in the global lock rank order:
+//! All three paths point the node at its new blob the same way (`swap_in_blob_in_tx`),
+//! with the request's guard checked under the tree's lock, in the global lock rank order:
 //! `Upload -> DavTree -> DavNode (sorted IDs) -> Blob (sorted IDs) -> OrgStorage`.
 
-use fvoci_model::dav::{DavNode, DavNodeKind, is_finder_metadata_chatter};
+use fvoci_model::dav::{DavNode, DavNodeKind, DavWriteGuard, is_finder_metadata_chatter};
 use fvoci_model::{BlobKey, BlobRef, Sha256Digest, new_id};
 
 use crate::Store;
 use crate::blobs::{self, CommitBlobFile, CompleteTusUpload};
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::{find_child_in_tx, lock_dav_nodes_in_tx};
-use crate::dav::tree;
+use crate::dav::{guard, tree};
 use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
 use crate::loose_objects::{self, LooseState};
@@ -50,6 +49,8 @@ pub struct PutEmptyDav<'a> {
     pub reservation: Option<(&'a str, i64)>,
     /// Optional TUS upload session to mark completed in the same transaction.
     pub complete_upload: Option<CompleteTusUpload<'a>>,
+    /// What the request's checks found, checked again with the tree held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 /// Inputs for committing a `<= 10 MiB` WebDAV dedup hit (zero `PutObject`).
@@ -75,6 +76,8 @@ pub struct CommitDavShortHit<'a> {
     pub cap: i64,
     /// Optional TUS upload session to fence and complete atomically.
     pub complete_upload: Option<CompleteTusUpload<'a>>,
+    /// What the request's checks found, checked again with the tree held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 /// Inputs for committing a freshly written `blobs/{new_blob_id}` object into a WebDAV node.
@@ -102,6 +105,8 @@ pub struct CommitDavUploaded<'a> {
     pub cap: i64,
     /// Optional TUS upload session to fence and complete atomically.
     pub complete_upload: Option<CompleteTusUpload<'a>>,
+    /// What the request's checks found, checked again with the tree held.
+    pub guard: DavWriteGuard<'a>,
 }
 
 /// Locks parent + optional existing child in ascending `id` order under `LockRank::DavNode`,
@@ -149,6 +154,7 @@ struct SwapIn<'a> {
     /// `None` to change nothing then.
     new_blob_id: Option<&'a str>,
     complete_upload: Option<CompleteTusUpload<'a>>,
+    guard: DavWriteGuard<'a>,
 }
 
 /// A node pointed at the blob of its content.
@@ -259,6 +265,7 @@ async fn swap_in_blob_in_tx(
 ) -> Result<Option<Swapped>, StoreError> {
     let (parent, existing) =
         lock_parent_and_target_in_tx(scope, input.parent_id, input.name).await?;
+    guard::check_in_tx(scope, &input.guard).await?;
     let old_blob_id = existing.as_ref().and_then(|n| n.blob_id.clone());
     let old_size = existing.as_ref().map_or(0, |n| n.size);
     let peeked = peek_blob_id_by_sha256(scope, input.sha256).await?;
@@ -299,6 +306,41 @@ async fn swap_in_blob_in_tx(
         blob_id,
         zeroed_blob_paths,
     }))
+}
+
+/// [`Store::put_dav_empty_resource`] in the caller's transaction.
+pub(crate) async fn put_empty_in_tx(
+    scope: &mut Scope<'_>,
+    params: PutEmptyDav<'_>,
+) -> Result<PutDavOutcome, StoreError> {
+    if let Some(complete) = params.complete_upload {
+        uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
+    }
+    let new_blob_id = new_id();
+    let input = SwapIn {
+        parent_id: params.parent_id,
+        name: params.name,
+        content_type: params.content_type,
+        actor_id: params.actor_id,
+        mtime: params.mtime,
+        sha256: fvoci_model::dav::empty_blob_sha256(),
+        size: 0,
+        new_blob_id: Some(&new_blob_id),
+        complete_upload: params.complete_upload,
+        guard: params.guard,
+    };
+    let swapped = swap_in_blob_in_tx(scope, input)
+        .await?
+        .ok_or(StoreError::NoRows)?;
+    if let Some((res_id, cap)) = params.reservation {
+        storage_quota::settle_in_tx(scope, res_id, 0, cap).await?;
+    }
+    Ok(PutDavOutcome {
+        node: swapped.node,
+        created: swapped.created,
+        zeroed_blob_paths: swapped.zeroed_blob_paths,
+        discard_path: None,
+    })
 }
 
 impl Store {
@@ -352,36 +394,8 @@ impl Store {
         &self,
         params: PutEmptyDav<'_>,
     ) -> Result<PutDavOutcome, StoreError> {
-        self.transaction(async |scope| {
-            if let Some(complete) = params.complete_upload {
-                uploads::lock_and_verify_tus_lease_in_tx(scope, complete).await?;
-            }
-            let new_blob_id = new_id();
-            let input = SwapIn {
-                parent_id: params.parent_id,
-                name: params.name,
-                content_type: params.content_type,
-                actor_id: params.actor_id,
-                mtime: params.mtime,
-                sha256: fvoci_model::dav::empty_blob_sha256(),
-                size: 0,
-                new_blob_id: Some(&new_blob_id),
-                complete_upload: params.complete_upload,
-            };
-            let swapped = swap_in_blob_in_tx(scope, input)
-                .await?
-                .ok_or(StoreError::NoRows)?;
-            if let Some((res_id, cap)) = params.reservation {
-                storage_quota::settle_in_tx(scope, res_id, 0, cap).await?;
-            }
-            Ok(PutDavOutcome {
-                node: swapped.node,
-                created: swapped.created,
-                zeroed_blob_paths: swapped.zeroed_blob_paths,
-                discard_path: None,
-            })
-        })
-        .await
+        self.transaction(async |scope| put_empty_in_tx(scope, params).await)
+            .await
     }
 
     /// Attempts a zero-`PutObject` dedup commit for a `<= 10 MiB` WebDAV `PUT` or TUS
@@ -409,6 +423,7 @@ impl Store {
                 size: params.size,
                 new_blob_id: None,
                 complete_upload: params.complete_upload,
+                guard: params.guard,
             };
             let Some(swapped) = swap_in_blob_in_tx(scope, input).await? else {
                 return Ok(None);
@@ -458,6 +473,7 @@ impl Store {
                 size: params.size,
                 new_blob_id: Some(params.new_blob_id),
                 complete_upload: params.complete_upload,
+                guard: params.guard,
             };
             let swapped = swap_in_blob_in_tx(scope, input)
                 .await?

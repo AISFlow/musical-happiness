@@ -93,6 +93,25 @@ impl ExternalOrigin {
         }
     }
 
+    /// Formats an absolute external URL (`scheme://authority<base_path><path_under_base>`)
+    /// so clients like `rclone` oCIS/TUS receive a valid absolute `Location` header behind
+    /// reverse proxies.
+    pub(super) fn url_for(&self, path_under_base: &str) -> String {
+        let host = if self.host.contains(':') && !self.host.starts_with('[') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        let authority = match self.port {
+            Some(p) => format!("{host}:{p}"),
+            None => host,
+        };
+        format!(
+            "{}://{authority}{}{path_under_base}",
+            self.scheme, self.base_path
+        )
+    }
+
     /// Returns `true` when `(scheme, host, port)` matches this server's external origin
     /// (or the configured `server_url` origin, allowing reverse proxies that rewrite `Host`).
     fn matches_origin(&self, app: &App, scheme: &str, host: &str, port: Option<u16>) -> bool {
@@ -149,22 +168,33 @@ pub(super) fn parse_destination(
             "Destination header is empty".to_owned(),
         ));
     }
+    parse_dav_uri(app, headers, peer, raw, PathMode::Write)
+}
+
+/// Parses an absolute URI or origin-form absolute path (such as `Destination` or an `If`
+/// header `<Resource-Tag>`) into a [`DavRoute`], enforcing trusted-proxy external origin.
+pub(super) fn parse_dav_uri(
+    app: &App,
+    headers: &HeaderMap,
+    peer: Option<Peer>,
+    raw: &str,
+    mode: PathMode,
+) -> Result<DavRoute, DestinationError> {
     let origin = ExternalOrigin::from_request(app, headers, peer);
     let raw_path = if raw.starts_with('/') {
-        // Origin-form absolute-path destination (RFC 4918 / `litmus` `copy_abspath`).
         raw.split(['?', '#']).next().unwrap_or(raw).to_owned()
     } else {
-        let uri: Uri = raw.parse().map_err(|_| {
-            DestinationError::BadRequest("Destination header is not a valid URI".to_owned())
-        })?;
+        let uri: Uri = raw
+            .parse()
+            .map_err(|_| DestinationError::BadRequest("URI is malformed".to_owned()))?;
         let Some(scheme) = uri.scheme_str() else {
             return Err(DestinationError::BadRequest(
-                "Destination URI must be an absolute URI or absolute path".to_owned(),
+                "URI must be an absolute URI or absolute path".to_owned(),
             ));
         };
         let Some(authority) = uri.authority() else {
             return Err(DestinationError::BadRequest(
-                "Destination URI is missing authority".to_owned(),
+                "URI is missing authority".to_owned(),
             ));
         };
         let (host, port) = parse_authority(authority);
@@ -175,10 +205,10 @@ pub(super) fn parse_destination(
     };
     if raw.contains('#') {
         return Err(DestinationError::BadRequest(
-            "Destination URI must not contain a fragment".to_owned(),
+            "URI must not contain a fragment".to_owned(),
         ));
     }
-    parse_dav_route(&raw_path, &origin.base_path, PathMode::Write).map_err(|err| match err {
+    parse_dav_route(&raw_path, &origin.base_path, mode).map_err(|err| match err {
         RouteParseError::NotUnderDav => DestinationError::OutsideDav,
         RouteParseError::BadRequest(msg) => DestinationError::BadRequest(msg),
     })

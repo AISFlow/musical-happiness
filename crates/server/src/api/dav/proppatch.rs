@@ -1,23 +1,28 @@
 //! Atomic document-order `PROPPATCH` handler and shared live/dead property validation.
 
 use axum::body::Body;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fvoci_webdav::{
     DavSegment, Href, LiveName, MultiStatus, Precondition, Prop, PropResult, Property,
     PropertyChange, PropertyUpdate, Status,
 };
 
+use super::if_guard::{LockTarget, Taken, check_if_and_locks};
 use super::{
-    DavContext, body_error_response, dav_precondition_response, href_for_node, read_bounded_xml,
-    xml_response,
+    DavContext, ancestor_href_map, body_error_response, dav_precondition_response, href_for_node,
+    read_bounded_xml, xml_response,
 };
 use crate::app::dav::{DavDeadPropOp, DavLiveUpdate, DavProppatchOutcome, DisplayNameChange};
 
 /// Handles `PROPPATCH` atomically in document order, returning `207 Multi-Status` with
 /// `403 <D:cannot-modify-protected-property/>` or `507 <D:sufficient-disk-space/>` +
 /// `424 Failed Dependency` on any rejection.
-pub(super) async fn handle_proppatch(ctx: &DavContext, body: Body) -> Response {
+pub(super) async fn handle_proppatch(
+    ctx: &DavContext,
+    req_headers: &HeaderMap,
+    body: Body,
+) -> Response {
     if !ctx.root_access.can_write {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -33,13 +38,28 @@ pub(super) async fn handle_proppatch(ctx: &DavContext, body: Body) -> Response {
         Ok(r) => r,
         Err(resp) => return resp.into_response(),
     };
-    let Some(target) = resolved.node else {
+    let Some(target) = &resolved.node else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let href = match href_for_node(ctx, &ctx.segments, target.kind) {
         Ok(h) => h,
         Err(resp) => return resp.into_response(),
     };
+    let lock_target = LockTarget {
+        taken: Taken::Node,
+        ancestor_ids: &resolved.ancestor_ids,
+        node: Some(target),
+        check_subtree: false,
+        check_parent_membership: false,
+        fallback_href: href.clone(),
+        href_map: ancestor_href_map(ctx, &resolved.ancestor_ids, Some((target, &href))),
+        name: &target.name,
+    };
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
 
     let mut ops: Vec<DavDeadPropOp<'_>> = Vec::new();
     let mut live_display = DisplayNameChange::Keep;
@@ -58,7 +78,7 @@ pub(super) async fn handle_proppatch(ctx: &DavContext, body: Body) -> Response {
     };
     match ctx
         .org_app()
-        .proppatch_dav_node(&target.id, &ops, live_patch)
+        .proppatch_dav_node(&target.id, &ops, live_patch, &checks.guard(&targets))
         .await
     {
         Ok(DavProppatchOutcome::Applied) => {
@@ -83,7 +103,7 @@ pub(super) async fn handle_proppatch(ctx: &DavContext, body: Body) -> Response {
                 Some(&Precondition::SufficientDiskSpace),
             )
         }
-        Err(err) => err.into_response(),
+        Err(err) => ctx.write_failed(err),
     }
 }
 

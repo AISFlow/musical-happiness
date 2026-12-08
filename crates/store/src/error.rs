@@ -209,6 +209,11 @@ pub enum StoreError {
         limit: usize,
     },
 
+    /// A guarded WebDAV write found its place locked against it or changed since the
+    /// request's checks, in its own transaction (`fvoci_model::dav::DavWriteGuard`).
+    #[error("the WebDAV write was refused: {0:?}")]
+    DavRefused(fvoci_model::dav::DavRefusal),
+
     /// A TUS `PATCH` request's `Upload-Offset` did not match the committed session offset.
     #[error("upload offset mismatch: expected {expected}, got {actual}")]
     UploadOffsetConflict {

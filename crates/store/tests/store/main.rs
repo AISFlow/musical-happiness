@@ -55,6 +55,7 @@ mod course_meetings;
 mod course_schedules;
 mod courses;
 mod dav;
+mod dav_tree;
 mod diaries;
 mod diary_schema;
 mod due_reminders;

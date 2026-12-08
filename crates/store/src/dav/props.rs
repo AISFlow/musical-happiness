@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 
-use fvoci_model::dav::{DAV_MAX_PROPS_BYTES_PER_NODE, DavNode, DavProp};
+use fvoci_model::dav::{DAV_MAX_PROPS_BYTES_PER_NODE, DavNode, DavProp, DavWriteGuard};
 use fvoci_model::new_id;
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::lock_dav_nodes_in_tx;
+use crate::dav::{guard, tree};
 use crate::db::{Id, Param, Scope, Time};
 use crate::error::StoreError;
 
@@ -137,8 +138,11 @@ impl Store {
         node_id: &str,
         ops: &[DavPropOp<'_>],
         live: DavLivePropPatch<'_>,
+        guard: &DavWriteGuard<'_>,
     ) -> Result<DavNode, StoreError> {
         self.transaction(async |scope| {
+            tree::lock_trees_in_tx(scope, &[node_id]).await?;
+            guard::check_in_tx(scope, guard).await?;
             let locked = lock_dav_nodes_in_tx(scope, &[node_id]).await?;
             let Some(current) = locked.into_iter().next() else {
                 return Err(StoreError::not_found("dav_node"));

@@ -1,7 +1,7 @@
 //! TUS v1.0.0 resumable upload endpoints (`creation`, `creation-with-upload`,
 //! `checksum`, `expiration`, `termination`).
 
-mod headers;
+pub(crate) mod headers;
 
 use std::collections::HashMap;
 

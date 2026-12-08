@@ -5,7 +5,9 @@
 //! [`Store::system`]; all tree, property, copy/move, and lock mutations run strictly
 //! behind the organization's `org_wall` RLS handle.
 
+pub mod acquire;
 pub mod copy_move;
+pub(crate) mod guard;
 pub mod locks;
 pub mod nodes;
 pub mod props;
@@ -23,8 +25,8 @@ use crate::Store;
 use crate::db::{FromRow, Id, Param, Row, Time};
 use crate::error::StoreError;
 
+pub use acquire::{DavLockOutcome, DavLockPlace, NewDavLock};
 pub use copy_move::{CopyDavParams, CopyMoveOutcome, MoveDavParams};
-pub use locks::{DavLockOutcome, NewDavLock};
 pub use nodes::{DavPathLookup, DeleteDavOutcome};
 pub use props::DavPropOp;
 pub use put::{CommitDavShortHit, CommitDavUploaded, PutDavOutcome, PutEmptyDav};

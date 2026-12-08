@@ -2,12 +2,10 @@
 //! caps, indirect refresh, and atomic conflict checks.
 
 use fvoci_model::dav::DavLockRecord;
-use fvoci_model::new_id;
 
 use crate::Store;
-use crate::dav::nodes::lock_dav_nodes_in_tx;
 use crate::dav::tree;
-use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
+use crate::db::{Id, LockRank, RowLock, Scope, Time};
 use crate::error::StoreError;
 
 macro_rules! lock_columns {
@@ -17,61 +15,18 @@ macro_rules! lock_columns {
     };
 }
 
-const LOCK_COLUMNS: &str = lock_columns!();
+pub(crate) const LOCK_COLUMNS: &str = lock_columns!();
 
 /// The locks of a subtree (`tree::subtree_sql`) that have not expired by the time bound
 /// after it.
-const SUBTREE_LOCKS: &str = concat!(
+pub(crate) const SUBTREE_LOCKS: &str = concat!(
     "SELECT ",
     lock_columns!(),
     " FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
      AND expires_at > "
 );
 
-/// Maximum active shared locks allowed on a single resource (matches `fvoci_webdav::MAX_SHARED_LOCKS`).
-pub const MAX_SHARED_LOCKS_PER_NODE: usize = 64;
-
-/// Inputs to acquire a new WebDAV write lock on an existing `dav_nodes` row.
-#[derive(Debug, Clone, Copy)]
-pub struct NewDavLock<'a> {
-    /// Target `dav_nodes.id`.
-    pub node_id: &'a str,
-    /// Strict ancestor node IDs from the root down to the target's parent.
-    pub ancestor_ids: &'a [&'a str],
-    /// Owning user UUID.
-    pub owner_user_id: &'a str,
-    /// `"exclusive"` or `"shared"`.
-    pub scope: &'a str,
-    /// `"0"` or `"infinity"`.
-    pub depth: &'a str,
-    /// Optional canonical `<DAV:owner>` XML fragment (`<= 16 KiB`).
-    pub owner_xml: Option<&'a str>,
-    /// Granted timeout in seconds (`1..=86400`).
-    pub timeout_secs: i32,
-    /// Current timestamp (ms since Unix epoch).
-    pub now: i64,
-}
-
-/// Outcome of attempting to create a new write lock.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DavLockOutcome {
-    /// Lock granted: returns the created lock and all active locks covering the target.
-    Acquired {
-        /// Newly granted lock.
-        created: DavLockRecord,
-        /// All active locks on the target (for `<D:lockdiscovery>`).
-        active_on_target: Vec<DavLockRecord>,
-    },
-    /// Conflicting lock on the target, an ancestor (`depth = 'infinity'`), or a descendant.
-    Conflict {
-        /// `node_id` of the conflicting lock's root (for `<D:no-conflicting-lock><D:href>`).
-        conflicting_node_id: String,
-    },
-    /// Shared lock cap ([`MAX_SHARED_LOCKS_PER_NODE`]) reached on the target resource.
-    TooManySharedLocks,
-}
-
-async fn covering_locks_in_tx(
+pub(crate) async fn covering_locks_in_tx(
     scope: &mut Scope<'_>,
     ancestor_ids: &[&str],
     target_id: &str,
@@ -94,7 +49,7 @@ async fn covering_locks_in_tx(
     scope.all(sql).await
 }
 
-async fn prune_expired_for_nodes_in_tx(
+pub(crate) async fn prune_expired_for_nodes_in_tx(
     scope: &mut Scope<'_>,
     node_ids: &[&str],
     now: i64,
@@ -194,121 +149,7 @@ impl Store {
     }
 }
 
-/// The node of the first unexpired lock under `node_id` (not on it) that a new lock of
-/// `req_scope` conflicts with: any, for an exclusive one; an exclusive one, for a shared.
-/// Expired locks under it are dropped first. The tree is held.
-async fn descendant_conflict_in_tx(
-    scope: &mut Scope<'_>,
-    node_id: &str,
-    req_scope: &str,
-    now: i64,
-) -> Result<Option<String>, StoreError> {
-    let mut prune = tree::subtree_sql(
-        scope,
-        &[node_id],
-        "DELETE FROM dav_locks WHERE node_id IN (SELECT id FROM tree WHERE NOT in_cycle) \
-         AND expires_at <= ",
-    );
-    prune.bind(Time(now));
-    scope.execute(prune).await?;
-    let mut sql = tree::subtree_sql(scope, &[node_id], SUBTREE_LOCKS);
-    sql.bind(Time(now))
-        .push_bind(" AND node_id <> ", Id(node_id))
-        .push_bind(" AND (scope = 'exclusive' OR ", req_scope == "exclusive")
-        .push(") ORDER BY created_at ASC, token ASC LIMIT 1");
-    let found: Option<DavLockRecord> = scope.first(sql).await?;
-    Ok(found.map(|lock| lock.node_id))
-}
-
 impl Store {
-    /// Atomically acquires a new exclusive or shared write lock on `params.node_id`,
-    /// checking ancestor `infinity` locks, target locks, descendant locks (for `Depth: infinity`),
-    /// and the per-resource shared lock cap (`64`).
-    ///
-    /// # Errors
-    ///
-    /// Returns [`StoreError::NotFound`] if `params.node_id` does not exist, or [`StoreError::Database`].
-    pub async fn create_dav_lock(
-        &self,
-        params: NewDavLock<'_>,
-    ) -> Result<DavLockOutcome, StoreError> {
-        self.transaction(async |scope| {
-            tree::lock_trees_in_tx(scope, &[params.node_id]).await?;
-            let mut lock_node_ids: Vec<&str> = Vec::new();
-            lock_node_ids.extend_from_slice(params.ancestor_ids);
-            lock_node_ids.push(params.node_id);
-            let locked = lock_dav_nodes_in_tx(scope, &lock_node_ids).await?;
-            if !locked.iter().any(|n| n.id == params.node_id) {
-                return Err(StoreError::not_found("dav_node"));
-            }
-
-            prune_expired_for_nodes_in_tx(scope, &lock_node_ids, params.now).await?;
-            let covering =
-                covering_locks_in_tx(scope, params.ancestor_ids, params.node_id, params.now)
-                    .await?;
-            if let Some(existing) = covering
-                .iter()
-                .find(|existing| params.scope == "exclusive" || existing.scope == "exclusive")
-            {
-                return Ok(DavLockOutcome::Conflict {
-                    conflicting_node_id: existing.node_id.clone(),
-                });
-            }
-            if params.depth == "infinity"
-                && let Some(conflicting_node_id) =
-                    descendant_conflict_in_tx(scope, params.node_id, params.scope, params.now)
-                        .await?
-            {
-                return Ok(DavLockOutcome::Conflict {
-                    conflicting_node_id,
-                });
-            }
-            if covering.len() >= MAX_SHARED_LOCKS_PER_NODE {
-                return Ok(DavLockOutcome::TooManySharedLocks);
-            }
-
-            let token = new_id();
-            let expires_at = params
-                .now
-                .saturating_add(i64::from(params.timeout_secs).saturating_mul(1_000));
-            let mut ins = scope.sql(
-                "INSERT INTO dav_locks \
-                 (token, node_id, owner_user_id, scope, depth, owner_xml, timeout_secs, \
-                  created_at, expires_at) VALUES (",
-            );
-            ins.bind(Id(&token))
-                .push_bind(", ", Id(params.node_id))
-                .push_bind(", ", Id(params.owner_user_id))
-                .push_bind(", ", params.scope)
-                .push_bind(", ", params.depth)
-                .push_bind(", ", Param::OptText(params.owner_xml.map(str::to_owned)))
-                .push_bind(", ", i64::from(params.timeout_secs))
-                .push_bind(", ", Time(params.now))
-                .push_bind(", ", Time(expires_at))
-                .push(")");
-            scope.execute(ins).await?;
-
-            let created = DavLockRecord {
-                token,
-                node_id: params.node_id.to_owned(),
-                owner_user_id: params.owner_user_id.to_owned(),
-                scope: params.scope.to_owned(),
-                depth: params.depth.to_owned(),
-                owner_xml: params.owner_xml.map(str::to_owned),
-                timeout_secs: params.timeout_secs,
-                created_at: params.now,
-                expires_at,
-            };
-            let mut active_on_target = covering;
-            active_on_target.push(created.clone());
-            Ok(DavLockOutcome::Acquired {
-                created,
-                active_on_target,
-            })
-        })
-        .await
-    }
-
     /// Refreshes an existing unexpired lock identified by `token` if it covers `target_id`
     /// directly or indirectly via a `Depth: infinity` lock on any ancestor in `ancestor_ids`.
     ///
@@ -406,6 +247,51 @@ impl Store {
             del.bind(Id(token));
             scope.execute(del).await?;
             Ok(true)
+        })
+        .await
+    }
+
+    /// Lists all active locks that would block writing `(parent_id, name)` (used by TUS
+    /// completion when only `(parent_id, name)` is stored on the upload row): if the child
+    /// exists, returns its covering locks (direct + `Depth: infinity` on `parent_id` and
+    /// ancestors); if unmapped, returns locks covering `parent_id` (including `Depth: 0` on
+    /// `parent_id`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on failure.
+    pub async fn list_locks_blocking_dav_target(
+        &self,
+        parent_id: &str,
+        name: &str,
+        now: i64,
+    ) -> Result<Vec<DavLockRecord>, StoreError> {
+        self.with_conn(async |scope| {
+            let child = crate::dav::nodes::find_child_in_tx(scope, parent_id, name).await?;
+            let mut sql = scope.sql(["WITH RECURSIVE anc(id, parent_id) AS (\
+                     SELECT id, parent_id FROM dav_nodes WHERE id = "]);
+            sql.bind(Id(parent_id))
+                .push(
+                    " UNION ALL \
+                      SELECT n.id, n.parent_id FROM dav_nodes AS n \
+                      JOIN anc AS a ON n.id = a.parent_id\
+                 ) CYCLE id SET in_cycle USING walked SELECT ",
+                )
+                .push(LOCK_COLUMNS)
+                .push(" FROM dav_locks WHERE expires_at > ")
+                .bind(Time(now))
+                .push(" AND (");
+            if let Some(node) = child {
+                sql.push("node_id = ")
+                    .bind(Id(&node.id))
+                    .push(" OR (depth = 'infinity' AND node_id IN (SELECT id FROM anc))");
+            } else {
+                sql.push("node_id = ")
+                    .bind(Id(parent_id))
+                    .push(" OR (depth = 'infinity' AND node_id IN (SELECT id FROM anc))");
+            }
+            sql.push(") ORDER BY created_at ASC, token ASC");
+            scope.all(sql).await
         })
         .await
     }

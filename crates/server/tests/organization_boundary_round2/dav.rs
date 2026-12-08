@@ -13,7 +13,7 @@ use fvoci_store::Tenant;
 use reqwest::{Method, StatusCode};
 use serde_json::json;
 
-use super::common::{Client, Setup, TEST_WORKSPACE_ID};
+use super::common::{Client, Setup, TEST_WORKSPACE_ID, TestServer};
 use super::open;
 
 async fn issue_token(client: &Client, payload: serde_json::Value) -> IssuedDavToken {
@@ -299,6 +299,8 @@ async fn a_workspace_guest_reaches_nothing_of_its_drive() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "a member reads the drive");
+    // An upload a member opened is finished by no guest.
+    let upload = opened_upload(&ts, &org_id, &bob, &bob_pinned.token).await;
 
     ts.app
         .scoped(Tenant::org(&org_id).expect("org"))
@@ -326,5 +328,53 @@ async fn a_workspace_guest_reaches_nothing_of_its_drive() {
             assert_eq!(s, StatusCode::NOT_FOUND, "{m} {p}: {body}");
         }
     }
+    finishes_nothing(&ts, &upload, &bob_pinned.token, &alice_tok.token).await;
     ts.teardown().await;
+}
+
+/// The `/dav/_tus/{id}` of the upload of 4 bytes (`t.bin`, base64 `dC5iaW4=`) that
+/// `user_id` opens in the test workspace with `token`.
+async fn opened_upload(ts: &TestServer, org_id: &str, user_id: &str, token: &str) -> String {
+    let tus = [
+        ("tus-resumable", "1.0.0"),
+        ("upload-length", "4"),
+        ("upload-metadata", "filename dC5iaW4="),
+    ];
+    let drive = format!("/dav/w/{TEST_WORKSPACE_ID}/");
+    let opened = dav_req(
+        &ts.base_url,
+        "POST",
+        &drive,
+        Some(token),
+        None,
+        &tus,
+        vec![],
+    );
+    assert_eq!(opened.await.0, StatusCode::CREATED, "the upload is opened");
+    let org_app = ts.app.scoped(Tenant::org(org_id).expect("org"));
+    let of_user = format!("SELECT id::text FROM uploads WHERE user_id = '{user_id}'");
+    let upload = org_app
+        .store()
+        .texts_unchecked(&of_user)
+        .await
+        .expect("upload");
+    format!("/dav/_tus/{}", upload.first().expect("one"))
+}
+
+/// Asserts that `token` reaches nothing of `upload` and makes no `t.bin` of it, which
+/// `reader` would see.
+async fn finishes_nothing(ts: &TestServer, upload: &str, token: &str, reader: &str) {
+    let patch = [
+        ("tus-resumable", "1.0.0"),
+        ("upload-offset", "0"),
+        ("content-type", "application/offset+octet-stream"),
+    ];
+    for m in ["HEAD", "PATCH", "DELETE"] {
+        let body = b"data".to_vec();
+        let (s, _) = dav_req(&ts.base_url, m, upload, Some(token), None, &patch, body).await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{m} {upload}");
+    }
+    let file = format!("/dav/w/{TEST_WORKSPACE_ID}/t.bin");
+    let (s, _) = dav_req(&ts.base_url, "GET", &file, Some(reader), None, &[], vec![]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "nothing written");
 }

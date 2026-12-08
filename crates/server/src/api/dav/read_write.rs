@@ -12,8 +12,9 @@ use fvoci_model::CleanFilename;
 use fvoci_model::dav::{DavNode, DavNodeKind};
 use fvoci_webdav::EntityTag;
 
+use super::if_guard::{LockTarget, Taken, check_if_and_locks, evaluate_if_only};
 use super::propfind::millis_to_http_time;
-use super::{DavContext, DavReject, dav_error_response, href_for_node, reject};
+use super::{DavContext, DavReject, ancestor_href_map, dav_error_response, href_for_node, reject};
 use crate::api::disposition::{Disposition, content_disposition};
 use crate::api::etag::if_none_match_matches;
 use crate::app::dav::{DavEmptyResource, DavPutResult};
@@ -40,6 +41,9 @@ pub(super) async fn handle_get_or_head(
         Ok(r) => r,
         Err(resp) => return resp.into_response(),
     };
+    if let Err(resp) = evaluate_if_only(ctx, req_headers, &resolved).await {
+        return resp.into_response();
+    }
     let Some(node) = resolved.node else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -172,32 +176,38 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
         Ok(r) => r,
         Err(resp) => return resp.into_response(),
     };
-    if let Some(existing) = &resolved.node {
-        if existing.kind == DavNodeKind::Collection {
-            return StatusCode::METHOD_NOT_ALLOWED.into_response();
-        }
-        if let Ok(etag) = EntityTag::strong(&existing.etag) {
-            let tag_str = etag.to_string();
-            if !check_if_match(req_headers, &tag_str)
-                || if_none_match_matches(req_headers, &tag_str)
-            {
-                return StatusCode::PRECONDITION_FAILED.into_response();
-            }
-        }
-    } else if req_headers.contains_key(IF_MATCH) {
-        return StatusCode::PRECONDITION_FAILED.into_response();
+    if let Some(refused) = put_refusal(req_headers, resolved.node.as_ref()) {
+        return refused.into_response();
     }
-    let Some(parent) = resolved.parent else {
+    let Some(parent) = &resolved.parent else {
         return StatusCode::CONFLICT.into_response();
     };
+    let fallback_href = match href_for_node(ctx, &ctx.segments, DavNodeKind::Resource) {
+        Ok(h) => h,
+        Err(resp) => return resp.into_response(),
+    };
+    let lock_target = LockTarget {
+        taken: Taken::Place,
+        ancestor_ids: &resolved.ancestor_ids,
+        node: resolved.node.as_ref(),
+        check_subtree: false,
+        check_parent_membership: resolved.node.is_none(),
+        href_map: ancestor_href_map(
+            ctx,
+            &resolved.ancestor_ids,
+            resolved.node.as_ref().map(|n| (n, &fallback_href)),
+        ),
+        fallback_href,
+        name,
+    };
+    let checks = match check_if_and_locks(ctx, req_headers, &resolved, &[lock_target]).await {
+        Ok(checks) => checks,
+        Err(resp) => return resp.into_response(),
+    };
+    let targets = checks.targets();
+    let guard = checks.guard(&targets);
 
-    let content_type = req_headers
-        .get(CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
-        .unwrap_or("application/octet-stream")
-        .to_owned();
+    let content_type = put_content_type(req_headers);
     let declared_len = req_headers
         .get(CONTENT_LENGTH)
         .and_then(|v| v.to_str().ok())
@@ -212,25 +222,49 @@ pub(super) async fn handle_put(ctx: &DavContext, req_headers: &HeaderMap, body: 
                 content_type: &content_type,
                 actor_id: &ctx.verified.user_id,
                 mtime: None,
+                guard,
             })
             .await
         {
             Ok(out) => out,
-            Err(err) => return err.into_response(),
+            Err(err) => return ctx.write_failed(err),
         }
     } else {
+        let target = DavPutTarget {
+            parent_id: &parent.id,
+            name,
+            content_type: &content_type,
+            actor_id: &ctx.verified.user_id,
+            mtime: None,
+            guard,
+        };
         // The file replaced gives its bytes back as the new ones are counted.
         let replaced = resolved
             .node
             .as_ref()
-            .map_or(0, |node| u64::try_from(node.size).unwrap_or(0));
-        let sizes = (declared_len, replaced);
-        match stream_put_into_sink(ctx, &parent.id, name, &content_type, sizes, body).await {
+            .map_or(0, |node| node.size.unsigned_abs());
+        match stream_put_into_sink(ctx, target, (declared_len, replaced), body).await {
             Ok(out) => out,
             Err(resp) => return resp.into_response(),
         }
     };
     put_response(ctx, &outcome)
+}
+
+/// What refuses a `PUT` before its locks are read: a collection is not written over, and
+/// `If-Match` and `If-None-Match` are held to the file there, or to there being none.
+fn put_refusal(req_headers: &HeaderMap, existing: Option<&DavNode>) -> Option<StatusCode> {
+    let Some(existing) = existing else {
+        return req_headers
+            .contains_key(IF_MATCH)
+            .then_some(StatusCode::PRECONDITION_FAILED);
+    };
+    if existing.kind == DavNodeKind::Collection {
+        return Some(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    let tag = EntityTag::strong(&existing.etag).ok()?.to_string();
+    (!check_if_match(req_headers, &tag) || if_none_match_matches(req_headers, &tag))
+        .then_some(StatusCode::PRECONDITION_FAILED)
 }
 
 fn put_response(ctx: &DavContext, outcome: &DavPutResult) -> Response {
@@ -252,11 +286,20 @@ fn put_response(ctx: &DavContext, outcome: &DavPutResult) -> Response {
     }
 }
 
+/// The media type a `PUT` stores: its `Content-Type`, if it is one to keep.
+fn put_content_type(headers: &HeaderMap) -> String {
+    headers
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control))
+        .unwrap_or("application/octet-stream")
+        .to_owned()
+}
+
 async fn stream_put_into_sink(
     ctx: &DavContext,
-    parent_id: &str,
-    name: &str,
-    content_type: &str,
+    target: DavPutTarget<'_>,
     (declared_len, replaced): (Option<u64>, u64),
     body: Body,
 ) -> Result<DavPutResult, DavReject> {
@@ -277,15 +320,9 @@ async fn stream_put_into_sink(
             return Err(reject(err.into_response()));
         }
     }
-    sink.finish_dav(DavPutTarget {
-        parent_id,
-        name,
-        content_type,
-        actor_id: &ctx.verified.user_id,
-        mtime: None,
-    })
-    .await
-    .map_err(|err| reject(err.into_response()))
+    sink.finish_dav(target)
+        .await
+        .map_err(|err| reject(ctx.write_failed(err)))
 }
 
 fn download_headers(node: &DavNode, etag: &str, modtime_str: &str) -> Result<HeaderMap, AppError> {
@@ -326,9 +363,13 @@ enum ByteRange {
 }
 
 fn parse_single_range(header: &str, size: u64) -> ByteRange {
-    let Some(spec_list) = header.trim().strip_prefix("bytes=") else {
-        return ByteRange::Invalid;
+    // A range unit other than `bytes` is not understood, and so ignored (RFC 9110 §14.2).
+    let Some((unit, spec_list)) = header.trim().split_once('=') else {
+        return ByteRange::Full;
     };
+    if !unit.trim().eq_ignore_ascii_case("bytes") {
+        return ByteRange::Full;
+    }
     let specs: Vec<&str> = spec_list
         .split(',')
         .map(str::trim)

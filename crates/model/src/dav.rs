@@ -9,7 +9,12 @@ use thiserror::Error;
 
 use crate::Sha256Digest;
 
+mod guard;
 pub mod library_item;
+
+pub use self::guard::{
+    DavGuardReach, DavGuardTarget, DavRefusal, DavWriteGuard, first_unsatisfied_lock,
+};
 
 /// Prefix shared by every issued WebDAV / library-sync device token.
 pub const DAV_TOKEN_PREFIX: &str = "fvoci_dav_";
