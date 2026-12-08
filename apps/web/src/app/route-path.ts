@@ -75,7 +75,8 @@ export type Route =
       readonly containerId: string;
       readonly fileId: string;
     }
-  | { readonly kind: 'graph'; readonly workspaceId: string };
+  | { readonly kind: 'graph'; readonly workspaceId: string }
+  | { readonly kind: 'library'; readonly workspaceId: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -147,6 +148,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
+    case 'library':
       return route.workspaceId;
     default:
       return undefined;
@@ -316,6 +318,7 @@ export function settled(target: RouteTarget): Route {
     return { kind: 'learningToday', workspaceId };
   }
   if (route.kind === 'graph') return { kind: 'graph', workspaceId };
+  if (route.kind === 'library') return { kind: 'library', workspaceId };
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -407,6 +410,8 @@ export function routePath(target: RouteTarget, basePath: string): string {
     }
     case 'graph':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
+    case 'library':
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/library`, basePath);
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(

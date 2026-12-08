@@ -50,6 +50,7 @@ export const FORBIDDEN_IN_PREAUTH: ReadonlySet<string> = new Set([
   'i18n-file-versions',
   'i18n-rnr',
   'i18n-fsrs',
+  'i18n-library',
 ]);
 
 /** Source module suffixes forbidden inside any pre-authentication entry's static import closure. */
@@ -144,6 +145,9 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/app/LibraryPage.svelte',
+  'src/lib/api/library.ts',
+  'src/lib/state/library.svelte.ts',
 ] as const;
 
 /**
@@ -193,4 +197,5 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  { directory: 'src/lib/features/library/', opens: [] },
 ];

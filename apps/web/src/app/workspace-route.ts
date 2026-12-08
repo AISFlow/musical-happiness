@@ -60,6 +60,7 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
   }
   if (section === 'containers') return studioRoute(workspaceId, segments.slice(3));
   if (section === 'graph' && boardId === undefined) return { kind: 'graph', workspaceId };
+  if (section === 'library' && boardId === undefined) return { kind: 'library', workspaceId };
   if (
     section === 'learning' &&
     boardId === 'reviews' &&

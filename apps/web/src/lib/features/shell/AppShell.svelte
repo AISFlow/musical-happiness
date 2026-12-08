@@ -62,6 +62,7 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    library?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -86,8 +87,8 @@
     onCreateOrganization?: (name: string) => Promise<void>;
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
-    /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
+    /** Fetches ahead the page of a kind of container, of Today, of the graph, or of the library. */
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'library') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -100,6 +101,7 @@
     onOpenTime,
     todayHub,
     graph,
+    library,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -218,6 +220,7 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
+  const libraryEntry = $derived(drawerEntry(library));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -390,6 +393,7 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      library={libraryEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

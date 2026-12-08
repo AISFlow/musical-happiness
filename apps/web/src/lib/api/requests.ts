@@ -24,6 +24,7 @@ import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { LibraryApi } from '../state/library-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -197,6 +198,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** Paper RAG library & citations, fetched as their own chunk on first use (`library.ts`). */
+  readonly library = (): Promise<LibraryApi> =>
+    (this.#library ??= import('./library.ts').then(
+      ({ ServerLibrary }) => new ServerLibrary(this.#http),
+      (error: unknown) => {
+        this.#library = undefined;
+        throw error;
+      },
+    ));
+  #library: Promise<LibraryApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

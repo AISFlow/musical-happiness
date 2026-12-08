@@ -49,6 +49,7 @@ import type { DiariesOfBackend } from './diary-types.ts';
 import type { FavoritesOfBackend } from './favorite-types.ts';
 import type { FsrsOfBackend } from './fsrs-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
+import type { LibraryOfBackend } from './library-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
@@ -125,6 +126,7 @@ export interface Backend
     WatchesOfBackend,
     FavoritesOfBackend,
     GraphOfBackend,
+    LibraryOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,
