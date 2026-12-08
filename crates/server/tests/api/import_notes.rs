@@ -385,13 +385,21 @@ async fn bear_textbundles_keep_tags_assets_links_and_dates() {
         ("Bear/Plan.textbundle/assets/pic.png", PNG),
         ("Bear/Plan.textbundle/assets/spec v1.pdf", PDF),
         ("Bear/Notes.textbundle/text.md", b"# Notes\n- one\n- two"),
+        ("Bear/Notes.textbundle/info.json", b"[\"not\", \"Bear's\"]"),
         ("Bear/Old.textbundle/text.md", b"# Old\nbye"),
         ("Bear/Old.textbundle/info.json", trashed.to_string().as_bytes()),
     ]);
     let path = dir.write("backup.bear2bk", &bytes);
-    import(&ts, &path, ImportFormat::Bear, &NoteImport::default())
+    let summary = import(&ts, &path, ImportFormat::Bear, &NoteImport::default())
         .await
         .expect("bear");
+    assert!(
+        summary
+            .warnings
+            .iter()
+            .any(|warning| warning.item.ends_with("Notes.textbundle/info.json")),
+        "an info.json Bear does not write is told: {summary:?}"
+    );
     let (wiki, pages) = the_wiki(&ts).await;
     assert_eq!(titles(&pages).len(), 2, "{:?}", titles(&pages));
     let plan = page(&pages, "Plan");
