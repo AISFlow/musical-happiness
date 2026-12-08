@@ -263,4 +263,148 @@ describe('RoutinesStore concurrency, note omission, create recovery, and rollove
     expect(store.routine('r1')?.todayLog?.value).toBe(1);
     store.dispose();
   });
+
+  it('preserves undefined baseline across queued taps on an originally unlogged day', async () => {
+    const d1 = deferred<RoutineView>();
+    const d2 = deferred<RoutineView>();
+    const d3 = deferred<RoutineView>();
+    const base = sampleRoutine({
+      id: 'r1',
+      kind: 'metric',
+      targetValue: 0.5,
+      targetDaysPerWeek: 2,
+    });
+    const put = vi
+      .fn<RoutinesApi['putLog']>()
+      .mockReturnValueOnce(d1.promise)
+      .mockReturnValueOnce(d2.promise)
+      .mockReturnValueOnce(d3.promise);
+    const api = mockApi({ list: vi.fn(async () => sampleList([base])), putLog: put });
+    const made = await withMockRoutines(api);
+    const store = new RoutinesStore(made.workspace, made.world.workspace.id);
+    await store.load();
+
+    const p1 = store.setDay('r1', YESTERDAY, 0.5);
+    const p2 = store.setDay('r1', TODAY, 0.5);
+    const p3 = store.setDay('r1', TODAY, 1.0);
+    await flush();
+
+    d1.resolve(
+      sampleRoutine({
+        ...base,
+        logs: [{ date: YESTERDAY, value: 0.5, note: '' }],
+        thisWeekDone: 1,
+        currentWeeklyStreak: 0,
+      }),
+    );
+    await p1;
+    expect(store.routine('r1')?.currentWeeklyStreak).toBe(1);
+
+    // Tap 2 succeeds with 0.5, then Tap 3 fails: rollback must keep confirmed 0.5, not undefined.
+    d2.resolve(
+      sampleRoutine({
+        ...base,
+        logs: [
+          { date: YESTERDAY, value: 0.5, note: '' },
+          { date: TODAY, value: 0.5, note: '' },
+        ],
+        todayLog: { date: TODAY, value: 0.5, note: '' },
+        thisWeekDone: 2,
+        currentWeeklyStreak: 1,
+      }),
+    );
+    await p2;
+    (api.list as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('offline'));
+    d3.reject(new Error('offline'));
+    await p3;
+    expect(store.routine('r1')?.todayLog?.value).toBe(0.5);
+    store.dispose();
+  });
+
+  it('rolls back check-then-uncheck failure on unlogged habit to unchecked and skips stale load', async () => {
+    const base = sampleRoutine({ id: 'r1', targetDaysPerWeek: 1 });
+    const staleList = deferred<RoutineList>();
+    const listFn = vi
+      .fn<RoutinesApi['list']>()
+      .mockResolvedValueOnce(sampleList([base]))
+      .mockReturnValueOnce(staleList.promise)
+      .mockRejectedValue(new Error('offline'));
+    const put1 = deferred<RoutineView>();
+    const del2 = deferred<RoutineView>();
+    const api = mockApi({
+      list: listFn,
+      putLog: vi.fn<RoutinesApi['putLog']>().mockReturnValueOnce(put1.promise),
+      deleteLog: vi.fn<RoutinesApi['deleteLog']>().mockReturnValueOnce(del2.promise),
+    });
+    const made = await withMockRoutines(api);
+    const store = new RoutinesStore(made.workspace, made.world.workspace.id);
+    await store.load();
+
+    // Offline check -> uncheck failure must keep todayLog null (not stuck checked).
+    const p1 = store.setDay('r1', TODAY, 1);
+    const p2 = store.setDay('r1', TODAY, 0);
+    await flush();
+    put1.reject(new Error('offline'));
+    del2.reject(new Error('offline'));
+    await Promise.all([p1, p2]);
+    expect(store.routine('r1')?.todayLog).toBeNull();
+
+    // A stale load started before a settled write must not overwrite the settled write.
+    const confirmed = sampleRoutine({
+      ...base,
+      logs: [{ date: TODAY, value: 1, note: '' }],
+      todayLog: { date: TODAY, value: 1, note: '' },
+      thisWeekDone: 1,
+      currentWeeklyStreak: 1,
+    });
+    (api.putLog as ReturnType<typeof vi.fn>).mockResolvedValueOnce(confirmed);
+    const pLoad = store.load();
+    await store.setDay('r1', TODAY, 1);
+    staleList.resolve(sampleList([base]));
+    await pLoad;
+    await flush();
+    expect(store.routine('r1')?.todayLog?.value).toBe(1);
+    store.dispose();
+  });
+
+  it('drains queued rollover and failed setDay reload across trailing writes', async () => {
+    const base = sampleRoutine({ id: 'r1', targetDaysPerWeek: 1 });
+    const listFn = vi.fn<RoutinesApi['list']>(async () => sampleList([base]));
+    const d1 = deferred<RoutineView>();
+    const d2 = deferred<RoutineView>();
+    const api = mockApi({
+      list: listFn,
+      putLog: vi
+        .fn<RoutinesApi['putLog']>()
+        .mockReturnValueOnce(d1.promise)
+        .mockReturnValueOnce(d2.promise)
+        .mockRejectedValueOnce(new Error('fail')),
+      patch: vi.fn<RoutinesApi['patch']>().mockRejectedValueOnce(new Error('patch fail')),
+    });
+    const made = await withMockRoutines(api);
+    const store = new RoutinesStore(made.workspace, made.world.workspace.id);
+    await store.load();
+
+    // Rollover detected on write 1 even when write 2 is queued behind it.
+    const w1 = store.setDay('r1', TODAY, 1);
+    const w2 = store.setDay('r1', YESTERDAY, 1);
+    await flush();
+    d1.resolve(
+      sampleRoutine({ ...base, logs: [{ date: TODAY, value: 1, note: '' }], todayLog: null }),
+    );
+    d2.resolve(
+      sampleRoutine({ ...base, logs: [{ date: YESTERDAY, value: 1, note: '' }], todayLog: null }),
+    );
+    await Promise.all([w1, w2]);
+    await flush();
+    expect(listFn).toHaveBeenCalledTimes(2);
+
+    // Failed trailing patch drains deferred reload from earlier failed setDay.
+    const w3 = store.setDay('r1', TODAY, 1);
+    const pPatch = store.patch('r1', { title: 'New' }).catch(() => 'caught');
+    await Promise.all([w3, pPatch]);
+    await flush();
+    expect(listFn).toHaveBeenCalledTimes(3);
+    store.dispose();
+  });
 });

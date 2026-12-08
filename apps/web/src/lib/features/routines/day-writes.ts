@@ -6,13 +6,20 @@
  * read or earlier response settled meanwhile to re-apply it.
  */
 
-export type WriteOutcome<T> =
-  | { readonly ok: true; readonly value: T; readonly latest: boolean; readonly itemLatest: boolean }
+export type WriteOutcome<T, P = undefined> =
+  | {
+      readonly ok: true;
+      readonly value: T;
+      readonly latest: boolean;
+      readonly itemLatest: boolean;
+      readonly tapped: P | undefined;
+    }
   | {
       readonly ok: false;
       readonly error: unknown;
       readonly latest: boolean;
       readonly itemLatest: boolean;
+      readonly tapped: P | undefined;
     };
 
 export class DayWrites<P = undefined> {
@@ -57,7 +64,7 @@ export class DayWrites<P = undefined> {
     tapped: P,
     send: () => Promise<T>,
     itemKey = key,
-  ): Promise<WriteOutcome<T>> {
+  ): Promise<WriteOutcome<T, P>> {
     const turn = (this.#turns.get(key) ?? 0) + 1;
     this.#turns.set(key, turn);
     const hasTapped = tapped !== undefined;
@@ -72,9 +79,24 @@ export class DayWrites<P = undefined> {
     const latest = () => this.#turns.get(key) === turn;
     const itemLatest = () => !hasTapped || this.#itemTurns.get(itemKey) === itemTurn;
     try {
-      return { ok: true, value: await sent, latest: latest(), itemLatest: itemLatest() };
+      const value = await sent;
+      const settledTapped = hasTapped ? this.#tapped.get(itemKey) : undefined;
+      return {
+        ok: true,
+        value,
+        latest: latest(),
+        itemLatest: itemLatest(),
+        tapped: settledTapped,
+      };
     } catch (error) {
-      return { ok: false, error, latest: latest(), itemLatest: itemLatest() };
+      const settledTapped = hasTapped ? this.#tapped.get(itemKey) : undefined;
+      return {
+        ok: false,
+        error,
+        latest: latest(),
+        itemLatest: itemLatest(),
+        tapped: settledTapped,
+      };
     } finally {
       if (this.#tails.get(key) === sent) this.#tails.delete(key);
       if (hasTapped && itemLatest()) {

@@ -90,6 +90,10 @@ export class RoutinesStore {
     try {
       const list = await (await this.#api()).list(this.#workspaceId, undefined, stop.signal);
       if (turn !== this.#asked) return;
+      if (this.#settled !== settledAtStart && this.list?.today === list.today) {
+        await this.load();
+        return;
+      }
       this.list = { ...list, routines: ordered(list.routines) };
       for (const tapped of this.#writes.tapped()) {
         if (!tapped) continue;
@@ -118,7 +122,8 @@ export class RoutinesStore {
     if (!before || !today) return;
     const itemKey = `${routineId} ${date}`;
     const kept = before.logs.find((one) => one.date === date);
-    const baseline = this.#writes.pending(itemKey)?.before ?? kept;
+    const existing = this.#writes.pending(itemKey);
+    const baseline = existing ? existing.before : kept;
     const log = value > 0 ? { date, value, note: note ?? kept?.note ?? '' } : undefined;
     this.writeFailed = false;
     this.#change(routineId, (view) => withDay(view, date, log, today));
@@ -149,19 +154,20 @@ export class RoutinesStore {
         if (pending) this.#writes.updatePending(itemKey, { ...pending, before: answerLog });
       }
       this.#mergeAnswer(routineId, outcome.value, date, currentToday);
+      if (date === this.list?.today && todayMismatch(outcome.value, date)) {
+        this.#writes.markReload(routineId);
+      }
       if (outcome.latest) {
         this.writesDone += 1;
-        const reloadNeeded = this.#writes.takeReload(routineId);
-        if (reloadNeeded || (date === this.list?.today && todayMismatch(outcome.value, date))) {
-          void this.load();
-        }
+        if (this.#writes.takeReload(routineId)) void this.load();
       }
     } else {
       if (outcome.itemLatest) {
         // What the server kept of the writes before is not known: shown as before the tap,
         // then read again once the routine's queue settles.
+        const rollback = outcome.tapped ? outcome.tapped.before : baseline;
         this.writeFailed = true;
-        this.#change(routineId, (view) => withDay(view, date, baseline, currentToday));
+        this.#change(routineId, (view) => withDay(view, date, rollback, currentToday));
         this.#writes.markReload(routineId);
       }
       if (outcome.latest && this.#writes.takeReload(routineId)) void this.load();
@@ -183,7 +189,12 @@ export class RoutinesStore {
       (await this.#api()).patch(this.#workspaceId, routineId, request),
     );
     this.#settled += 1;
-    if (!outcome.ok) throw outcome.error;
+    if (!outcome.ok) {
+      if (!this.#disposed && outcome.latest && this.#writes.takeReload(routineId)) {
+        void this.load();
+      }
+      throw outcome.error;
+    }
     if (this.#disposed) return;
     const today = this.list?.today ?? '';
     this.#mergeAnswer(routineId, outcome.value, today, today);
@@ -197,7 +208,12 @@ export class RoutinesStore {
       (await this.#api()).remove(this.#workspaceId, routineId),
     );
     this.#settled += 1;
-    if (!outcome.ok) throw outcome.error;
+    if (!outcome.ok) {
+      if (!this.#disposed && outcome.latest && this.#writes.takeReload(routineId)) {
+        void this.load();
+      }
+      throw outcome.error;
+    }
     if (this.#disposed) return;
     this.#writes.takeReload(routineId);
     this.#change(routineId, () => undefined);
