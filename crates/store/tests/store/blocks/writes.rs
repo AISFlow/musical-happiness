@@ -616,6 +616,11 @@ async fn an_import_keeps_the_times_its_blocks_came_with() {
         workspace_id,
         ..
     } = fixture(store).await;
+    // What is imported is made by a member of the workspace.
+    store
+        .add_workspace_member(&workspace_id, &user_id, fvoci_model::WorkspaceRole::Member)
+        .await
+        .expect("the user joins the workspace");
     let before = i64::try_from(
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
