@@ -12,7 +12,7 @@ use unicode_normalization::UnicodeNormalization as _;
 
 use super::snippet::extract_nfc_snippet;
 use crate::Store;
-use crate::db::{Id, Row, Scope, Sql};
+use crate::db::{Id, Row, Scope};
 use crate::error::StoreError;
 
 /// Minimum characters required before running the `pg_trgm` `ILIKE` fallback so the
@@ -114,77 +114,11 @@ fn escape_ilike(input: &str) -> String {
     out
 }
 
-fn push_page_visibility(sql: &mut Sql, caller_id: &str, workspace_id: &str, scope: PaperScope) {
-    sql.push(" AND NOT n.is_metadata_hidden AND n.kind = 'resource' AND (");
+fn scope_str(scope: PaperScope) -> &'static str {
     match scope {
-        PaperScope::All => {
-            sql.push_bind(
-                "(li.item_key IS NOT NULL AND (li.owner_id = ",
-                Id(caller_id),
-            )
-            .push_bind(
-                " OR (li.visibility = 'workspace' AND li.workspace_id = ",
-                Id(workspace_id),
-            )
-            .push("))) OR (li.item_key IS NULL AND (")
-            .push_bind("(n.root_kind = 'personal' AND n.owner_id = ", Id(caller_id))
-            .push_bind(
-                " AND NOT EXISTS (SELECT 1 FROM library_items AS sh JOIN dav_nodes AS sn \
-                 ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id WHERE sh.owner_id = ",
-                Id(caller_id),
-            )
-            .push(" AND sn.blob_id = n.blob_id AND sn.id <> n.id))")
-            .push_bind(
-                " OR (n.root_kind = 'workspace' AND n.workspace_id = ",
-                Id(workspace_id),
-            )
-            .push(")))");
-        }
-        PaperScope::Mine => {
-            sql.push_bind("(li.item_key IS NOT NULL AND li.owner_id = ", Id(caller_id))
-                .push(") OR (li.item_key IS NULL AND n.root_kind = 'personal' AND n.owner_id = ")
-                .bind(Id(caller_id))
-                .push_bind(
-                    " AND NOT EXISTS (SELECT 1 FROM library_items AS sh JOIN dav_nodes AS sn \
-                     ON sn.org_id = sh.org_id AND sn.id = sh.dav_node_id WHERE sh.owner_id = ",
-                    Id(caller_id),
-                )
-                .push(" AND sn.blob_id = n.blob_id AND sn.id <> n.id))");
-        }
-        PaperScope::Shared => {
-            sql.push_bind(
-                "(li.item_key IS NOT NULL AND li.visibility = 'workspace' AND li.workspace_id = ",
-                Id(workspace_id),
-            )
-            .push_bind(
-                ") OR (li.item_key IS NULL AND n.root_kind = 'workspace' AND n.workspace_id = ",
-                Id(workspace_id),
-            )
-            .push(")");
-        }
-    }
-    sql.push(")");
-}
-
-fn push_item_visibility(sql: &mut Sql, caller_id: &str, workspace_id: &str, scope: PaperScope) {
-    match scope {
-        PaperScope::All => {
-            sql.push_bind(" AND (li.owner_id = ", Id(caller_id))
-                .push_bind(
-                    " OR (li.visibility = 'workspace' AND li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push("))");
-        }
-        PaperScope::Mine => {
-            sql.push_bind(" AND li.owner_id = ", Id(caller_id));
-        }
-        PaperScope::Shared => {
-            sql.push_bind(
-                " AND li.visibility = 'workspace' AND li.workspace_id = ",
-                Id(workspace_id),
-            );
-        }
+        PaperScope::All => "all",
+        PaperScope::Mine => "mine",
+        PaperScope::Shared => "shared",
     }
 }
 
@@ -232,37 +166,14 @@ async fn run_page_fts(
     trgm_query: &str,
     fetch_limit: i64,
 ) -> Result<Vec<RawHit>, StoreError> {
-    let mut sql = scope.sql(
-        "WITH matched AS MATERIALIZED (\
-             SELECT org_id, dav_node_id, page_number, content_text, search_vector \
-             FROM library_pages WHERE search_vector @@ ",
-    );
-    sql.bind(tsquery)
-        .push(
-            "::tsquery\
-         ) \
-         SELECT COALESCE(li.owner_id, n.owner_id), li.library_id, li.item_key, p.dav_node_id, \
-         CASE WHEN li.item_key IS NOT NULL THEN li.visibility \
-              WHEN n.root_kind = 'workspace' THEN 'workspace' ELSE 'owner' END, \
-         COALESCE(NULLIF(li.title, ''), n.name), li.authors, li.year::bigint, li.doi, \
-         li.venue, li.citekey, p.page_number::bigint, p.content_text, \
-         (1.0 + ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, ",
-        )
-        .bind(tsquery)
-        .push("::tsquery, 32)::double precision + 0.05 * word_similarity(")
-        .bind(trgm_query)
-        .push(
-            ", left(p.content_text, 4096))::double precision) AS score \
-             FROM matched AS p \
-             JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-             LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id \
-             WHERE true",
-        );
-    push_page_visibility(&mut sql, input.caller_id, input.workspace_id, input.scope);
-    sql.push_bind(
-        " ORDER BY score DESC, p.page_number ASC LIMIT ",
-        fetch_limit,
-    );
+    let mut sql = scope.sql("SELECT * FROM paper_search_pages_fts(");
+    sql.bind(Id(input.caller_id))
+        .push_bind(", ", Id(input.workspace_id))
+        .push_bind(", ", scope_str(input.scope))
+        .push_bind(", ", tsquery)
+        .push_bind("::tsquery, ", trgm_query)
+        .push_bind(", ", fetch_limit)
+        .push("::integer)");
     scope
         .fetch_all(sql)
         .await?
@@ -278,35 +189,14 @@ async fn run_item_fts(
     trgm_query: &str,
     fetch_limit: i64,
 ) -> Result<Vec<RawHit>, StoreError> {
-    let mut sql = scope.sql(
-        "WITH matched AS MATERIALIZED (\
-             SELECT org_id, owner_id, library_id, item_key, search_text, search_vector \
-             FROM library_item_search WHERE search_vector @@ ",
-    );
-    sql.bind(tsquery)
-        .push(
-            "::tsquery\
-         ) \
-         SELECT li.owner_id, li.library_id, li.item_key, li.dav_node_id, li.visibility, \
-         COALESCE(NULLIF(li.title, ''), li.citekey, li.item_key), li.authors, li.year::bigint, \
-         li.doi, li.venue, li.citekey, NULL::bigint, s.search_text, \
-         (1.0 + 1.15 * ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', s.search_vector, ",
-        )
-        .bind(tsquery)
-        .push("::tsquery, 32)::double precision + 0.05 * word_similarity(")
-        .bind(trgm_query)
-        .push(
-            ", s.search_text)::double precision) AS score \
-             FROM matched AS s \
-             JOIN library_items AS li ON li.org_id = s.org_id AND li.owner_id = s.owner_id \
-               AND li.library_id = s.library_id AND li.item_key = s.item_key \
-             WHERE true",
-        );
-    push_item_visibility(&mut sql, input.caller_id, input.workspace_id, input.scope);
-    sql.push_bind(
-        " ORDER BY score DESC, li.updated_at DESC LIMIT ",
-        fetch_limit,
-    );
+    let mut sql = scope.sql("SELECT * FROM paper_search_items_fts(");
+    sql.bind(Id(input.caller_id))
+        .push_bind(", ", Id(input.workspace_id))
+        .push_bind(", ", scope_str(input.scope))
+        .push_bind(", ", tsquery)
+        .push_bind("::tsquery, ", trgm_query)
+        .push_bind(", ", fetch_limit)
+        .push("::integer)");
     scope
         .fetch_all(sql)
         .await?
@@ -322,40 +212,15 @@ async fn run_trgm_fallback(
     fetch_limit: i64,
 ) -> Result<Vec<RawHit>, StoreError> {
     let like_pat = escape_ilike(trgm_query);
-    let mut page_sql = scope.sql(
-        "WITH matched AS MATERIALIZED (\
-             SELECT org_id, dav_node_id, page_number, content_text \
-             FROM library_pages WHERE content_text ILIKE ",
-    );
+    let mut page_sql = scope.sql("SELECT * FROM paper_search_pages_trgm(");
     page_sql
-        .bind(&like_pat)
-        .push(
-            ") \
-             SELECT COALESCE(li.owner_id, n.owner_id), li.library_id, li.item_key, p.dav_node_id, \
-             CASE WHEN li.item_key IS NOT NULL THEN li.visibility \
-                  WHEN n.root_kind = 'workspace' THEN 'workspace' ELSE 'owner' END, \
-             COALESCE(NULLIF(li.title, ''), n.name), li.authors, li.year::bigint, li.doi, \
-             li.venue, li.citekey, p.page_number::bigint, p.content_text, \
-             (0.25 * GREATEST(word_similarity(",
-        )
-        .bind(trgm_query)
-        .push(
-            ", left(p.content_text, 4096))::double precision, 0.01)) AS score \
-             FROM matched AS p \
-             JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-             LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id \
-             WHERE true",
-        );
-    push_page_visibility(
-        &mut page_sql,
-        input.caller_id,
-        input.workspace_id,
-        input.scope,
-    );
-    page_sql.push_bind(
-        " ORDER BY score DESC, p.page_number ASC LIMIT ",
-        fetch_limit,
-    );
+        .bind(Id(input.caller_id))
+        .push_bind(", ", Id(input.workspace_id))
+        .push_bind(", ", scope_str(input.scope))
+        .push_bind(", ", &like_pat)
+        .push_bind(", ", trgm_query)
+        .push_bind(", ", fetch_limit)
+        .push("::integer)");
     let mut hits: Vec<RawHit> = scope
         .fetch_all(page_sql)
         .await?
@@ -363,38 +228,15 @@ async fn run_trgm_fallback(
         .map(decode_raw_hit)
         .collect::<Result<_, _>>()?;
 
-    let mut item_sql = scope.sql(
-        "WITH matched AS MATERIALIZED (\
-             SELECT org_id, owner_id, library_id, item_key, search_text \
-             FROM library_item_search WHERE search_text ILIKE ",
-    );
+    let mut item_sql = scope.sql("SELECT * FROM paper_search_items_trgm(");
     item_sql
-        .bind(&like_pat)
-        .push(
-            ") \
-             SELECT li.owner_id, li.library_id, li.item_key, li.dav_node_id, li.visibility, \
-             COALESCE(NULLIF(li.title, ''), li.citekey, li.item_key), li.authors, li.year::bigint, \
-             li.doi, li.venue, li.citekey, NULL::bigint, s.search_text, \
-             (0.25 * GREATEST(word_similarity(",
-        )
-        .bind(trgm_query)
-        .push(
-            ", s.search_text)::double precision, 0.01)) AS score \
-             FROM matched AS s \
-             JOIN library_items AS li ON li.org_id = s.org_id AND li.owner_id = s.owner_id \
-               AND li.library_id = s.library_id AND li.item_key = s.item_key \
-             WHERE true",
-        );
-    push_item_visibility(
-        &mut item_sql,
-        input.caller_id,
-        input.workspace_id,
-        input.scope,
-    );
-    item_sql.push_bind(
-        " ORDER BY score DESC, li.updated_at DESC LIMIT ",
-        fetch_limit,
-    );
+        .bind(Id(input.caller_id))
+        .push_bind(", ", Id(input.workspace_id))
+        .push_bind(", ", scope_str(input.scope))
+        .push_bind(", ", &like_pat)
+        .push_bind(", ", trgm_query)
+        .push_bind(", ", fetch_limit)
+        .push("::integer)");
     hits.extend(
         scope
             .fetch_all(item_sql)

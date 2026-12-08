@@ -10,8 +10,7 @@ use fvoci_model::paper::{CreateCitationRequest, PaperCitationView};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::auth::LibrarySyncWorkspace;
-use super::reader_of;
+use super::auth::{LibrarySyncWorkspace, reader_of};
 use crate::api::cards::card_reached;
 use crate::api::contract::params::{BlockId, CardId, CitationId, ContainerId, MemberWorkspaceId};
 use crate::api::contract::tag;

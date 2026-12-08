@@ -28,20 +28,6 @@ pub(super) fn guest_fsrs_empty(
                 && absent_status == StatusCode::NOT_FOUND,
         );
     }
-    if operation == "listLibraryItems" {
-        return Some(
-            hidden.status == StatusCode::OK
-                && answer(hidden).1 == json!({"items": [], "total": 0})
-                && absent_status == StatusCode::NOT_FOUND,
-        );
-    }
-    if operation == "searchLibraryPapers" {
-        return Some(
-            hidden.status == StatusCode::OK
-                && answer(hidden).1 == json!({"hits": [], "queryCut": false})
-                && absent_status == StatusCode::NOT_FOUND,
-        );
-    }
     None
 }
 
@@ -288,13 +274,6 @@ pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "exportTripGpx",
     "exportTripGeoJson",
     "exportTripIcs",
-    "getLibraryItemDetail",
-    "batchUpdateLibraryVisibility",
-    "readLibraryPages",
-    "downloadLibraryFile",
-    "ingestPaperIdentifier",
-    "importBibliography",
-    "listPaperBacklinks",
     "listCardCitations",
     "createCardCitation",
     "deleteCardCitation",

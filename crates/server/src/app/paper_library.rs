@@ -10,7 +10,7 @@ use fvoci_model::paper::{
     PageRange, PaperBacklinkView, PaperPagesResponse, PaperScope, PaperSearchResponse,
     PaperVisibilityKind, VISIBILITY_BATCH_MAX_ITEMS,
 };
-use fvoci_model::{BlobKey, ContainerKind, WorkspaceRole};
+use fvoci_model::{BlobKey, ContainerKind, OrgKind, WorkspaceRole};
 use fvoci_store::paper::{PaperSearchInput, VisibleLibraryItemRow};
 
 use super::App;
@@ -27,6 +27,28 @@ pub struct PaperReader<'a> {
     pub workspace_id: &'a str,
     /// Caller's workspace role (enforces guest boundaries on backlinks and sharing).
     pub role: WorkspaceRole,
+    /// Kind of the active workspace's organization (`Personal` forbids outbound DOI/arXiv HTTP).
+    pub org_kind: OrgKind,
+}
+
+/// Identifies a library item or backing WebDAV file for page reads and backlink lookups.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LibraryItemLocator<'a> {
+    /// Optional 8-character Zotero item key.
+    pub item_key: Option<&'a str>,
+    /// Optional owning member UUID for disambiguating shared items.
+    pub owner_id: Option<&'a str>,
+    /// Optional Zotero library identifier (`users/<id>` or `groups/<id>`).
+    pub library_id: Option<&'a str>,
+    /// Optional backing WebDAV node UUID.
+    pub dav_node_id: Option<&'a str>,
+}
+
+pub(crate) fn require_non_guest(reader: PaperReader<'_>) -> Result<(), AppError> {
+    if reader.role == WorkspaceRole::Guest {
+        return Err(AppError::not_found("workspace"));
+    }
+    Ok(())
 }
 
 pub(crate) fn to_item_view(
@@ -84,11 +106,52 @@ impl App {
             .collect())
     }
 
+    pub(crate) async fn resolve_visible_library_item(
+        &self,
+        reader: PaperReader<'_>,
+        item_key: &str,
+        owner_id: Option<&str>,
+        library_id: Option<&str>,
+    ) -> Result<VisibleLibraryItemRow, AppError> {
+        let key = ZoteroItemKey::parse(item_key)
+            .map_err(|e| AppError::bad_request(format_args!("invalid item_key: {e}")))?;
+        let parsed_lib: Option<ZoteroLibraryId> = library_id
+            .map(|raw| {
+                raw.parse::<ZoteroLibraryId>()
+                    .map_err(|e| AppError::bad_request(format_args!("invalid library_id: {e}")))
+            })
+            .transpose()?;
+        match owner_id {
+            Some(owner) => {
+                self.store()
+                    .get_visible_library_item(
+                        reader.user_id,
+                        reader.workspace_id,
+                        owner,
+                        parsed_lib.unwrap_or(ZoteroLibraryId::User(1)),
+                        &key,
+                    )
+                    .await?
+            }
+            None => {
+                self.store()
+                    .find_visible_library_item_by_key(
+                        reader.user_id,
+                        reader.workspace_id,
+                        parsed_lib,
+                        &key,
+                    )
+                    .await?
+            }
+        }
+        .ok_or_else(|| AppError::not_found("library_item"))
+    }
+
     /// Lists library items visible to `reader` in `reader.workspace_id`.
     ///
     /// # Errors
     ///
-    /// Returns store errors on failure.
+    /// Returns `404` for workspace guests or store errors on failure.
     pub async fn list_library_items(
         &self,
         reader: PaperReader<'_>,
@@ -96,6 +159,7 @@ impl App {
         limit: i64,
         offset: i64,
     ) -> Result<LibraryItemListResponse, AppError> {
+        require_non_guest(reader)?;
         let (rows, total) = self
             .store()
             .list_visible_library_items(reader.user_id, reader.workspace_id, scope, limit, offset)
@@ -134,31 +198,10 @@ impl App {
         owner_id: Option<&str>,
         library_id: Option<&str>,
     ) -> Result<LibraryItemDetailView, AppError> {
-        let key = ZoteroItemKey::parse(item_key)
-            .map_err(|e| AppError::bad_request(format_args!("invalid item_key: {e}")))?;
-        let row = match (owner_id, library_id) {
-            (Some(owner), lib) => {
-                let lib_id: ZoteroLibraryId = lib
-                    .unwrap_or("users/1")
-                    .parse()
-                    .map_err(|e| AppError::bad_request(format_args!("invalid library_id: {e}")))?;
-                self.store()
-                    .get_visible_library_item(
-                        reader.user_id,
-                        reader.workspace_id,
-                        owner,
-                        lib_id,
-                        &key,
-                    )
-                    .await?
-            }
-            (None, _) => {
-                self.store()
-                    .find_visible_library_item_by_key(reader.user_id, reader.workspace_id, &key)
-                    .await?
-            }
-        }
-        .ok_or_else(|| AppError::not_found("library_item"))?;
+        require_non_guest(reader)?;
+        let row = self
+            .resolve_visible_library_item(reader, item_key, owner_id, library_id)
+            .await?;
 
         let readable = self.readable_citation_container_ids(reader).await?;
         let backlinks = self
@@ -186,20 +229,12 @@ impl App {
         reader: PaperReader<'_>,
         req: BatchVisibilityRequest,
     ) -> Result<BatchVisibilityResponse, AppError> {
+        require_non_guest(reader)?;
         if req.items.is_empty() || req.items.len() > VISIBILITY_BATCH_MAX_ITEMS {
             return Err(AppError::bad_request(format_args!(
                 "items must contain between 1 and {VISIBILITY_BATCH_MAX_ITEMS} entries"
             )));
         }
-        if req.visibility == PaperVisibilityKind::Workspace && reader.role == WorkspaceRole::Guest {
-            return Err(AppError::forbidden(
-                "guests cannot share items with a workspace",
-            ));
-        }
-        let target_ws = match req.visibility {
-            PaperVisibilityKind::Owner => None,
-            PaperVisibilityKind::Workspace => Some(reader.workspace_id),
-        };
         let mut parsed = Vec::with_capacity(req.items.len());
         for entry in &req.items {
             let lib_id: ZoteroLibraryId = entry
@@ -217,9 +252,9 @@ impl App {
             .store()
             .batch_set_library_visibility(
                 reader.user_id,
+                reader.workspace_id,
                 &parsed,
                 req.visibility,
-                target_ws,
                 limits.max_storage_bytes,
             )
             .await?;
@@ -287,6 +322,7 @@ impl App {
         scope: PaperScope,
         limit: usize,
     ) -> Result<PaperSearchResponse, AppError> {
+        require_non_guest(reader)?;
         let trimmed = query.trim();
         if trimmed.is_empty() {
             return Ok(PaperSearchResponse {
@@ -319,19 +355,20 @@ impl App {
     pub async fn read_library_pages(
         &self,
         reader: PaperReader<'_>,
-        item_key: Option<&str>,
-        dav_node_id: Option<&str>,
+        locator: LibraryItemLocator<'_>,
         range: PageRange,
     ) -> Result<PaperPagesResponse, AppError> {
-        let (resolved_dav_id, item_row) = match (item_key, dav_node_id) {
+        require_non_guest(reader)?;
+        let (resolved_dav_id, item_row) = match (locator.item_key, locator.dav_node_id) {
             (Some(raw_key), _) => {
-                let key = ZoteroItemKey::parse(raw_key)
-                    .map_err(|e| AppError::bad_request(format_args!("invalid item_key: {e}")))?;
                 let row = self
-                    .store()
-                    .find_visible_library_item_by_key(reader.user_id, reader.workspace_id, &key)
-                    .await?
-                    .ok_or_else(|| AppError::not_found("library_item"))?;
+                    .resolve_visible_library_item(
+                        reader,
+                        raw_key,
+                        locator.owner_id,
+                        locator.library_id,
+                    )
+                    .await?;
                 let nid = row
                     .item
                     .dav_node_id
@@ -387,6 +424,7 @@ impl App {
         reader: PaperReader<'_>,
         dav_node_id: &str,
     ) -> Result<(String, String, i64, FileStream), AppError> {
+        require_non_guest(reader)?;
         let node = self
             .store()
             .get_visible_library_dav_node(reader.user_id, reader.workspace_id, dav_node_id)
@@ -413,15 +451,15 @@ impl App {
         reader: PaperReader<'_>,
         req: IngestIdentifierRequest,
     ) -> Result<IngestIdentifierResponse, AppError> {
-        if req.visibility == PaperVisibilityKind::Workspace && reader.role == WorkspaceRole::Guest {
-            return Err(AppError::forbidden(
-                "guests cannot ingest directly into a shared workspace",
-            ));
+        require_non_guest(reader)?;
+        if reader.org_kind == OrgKind::Personal {
+            return Err(AppError::not_found("workspace"));
         }
         let (stored, pdf_queued) = self
             .ingest_remote_paper(
                 reader.user_id,
                 reader.workspace_id,
+                reader.org_kind,
                 &req.identifier,
                 req.visibility,
             )

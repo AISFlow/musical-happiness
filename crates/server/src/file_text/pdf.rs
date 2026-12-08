@@ -21,15 +21,23 @@ pub(crate) fn is_pdf_prefix(prefix: &[u8]) -> bool {
 
 /// Extracts plain text from PDF `bytes` via the sandboxed `extractor`, joining pages with
 /// blank lines up to [`MAX_EXTRACTED_BYTES`].
-pub(crate) async fn extract_pdf_bytes_async(extractor: &Extractor, bytes: &[u8]) -> ExtractedText {
+///
+/// Permanent unreadable/hostile outcomes (`Encrypted`, `NoTextLayer`, `Malformed`,
+/// `TimedOut`, `Killed`, `Protocol`) fail open to `Ok(ExtractedText::EMPTY)`. Transient
+/// worker saturation or spawn failures (`Busy`, `Unavailable`) return `Err(error)` so
+/// callers skip caching empty text and can retry later.
+pub(crate) async fn extract_pdf_bytes_async(
+    extractor: &Extractor,
+    bytes: &[u8],
+) -> Result<ExtractedText, ExtractError> {
     if !is_pdf_prefix(bytes) {
-        return ExtractedText::EMPTY;
+        return Ok(ExtractedText::EMPTY);
     }
     if bytes.len() > MAX_EXTRACT_INPUT_BYTES {
-        return ExtractedText {
+        return Ok(ExtractedText {
             text: String::new(),
             truncated: true,
-        };
+        });
     }
     match extractor.extract(bytes.to_vec()).await {
         Ok(extraction) => {
@@ -60,17 +68,29 @@ pub(crate) async fn extract_pdf_bytes_async(extractor: &Extractor, bytes: &[u8])
                     break;
                 }
             }
-            ExtractedText { text, truncated }
+            Ok(ExtractedText { text, truncated })
         }
-        Err(ExtractError::TooLarge { .. }) => ExtractedText {
+        Err(ExtractError::TooLarge { .. }) => Ok(ExtractedText {
             text: String::new(),
             truncated: true,
-        },
+        }),
+        Err(err @ (ExtractError::Busy { .. } | ExtractError::Unavailable(_))) => Err(err),
         Err(error) => {
             tracing::debug!(%error, "PDF file_text extraction yielded no text");
-            ExtractedText::EMPTY
+            Ok(ExtractedText::EMPTY)
         }
     }
+}
+
+/// Transient error while reading or extracting a staged file path.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PathExtractError {
+    #[error("file text blocking task failed: {0}")]
+    Join(#[from] tokio::task::JoinError),
+    #[error("reading staged file for PDF extraction: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("transient PDF extraction failure: {0}")]
+    Pdf(#[from] ExtractError),
 }
 
 /// Reads a staged file at `path` (bounded by [`MAX_EXTRACT_INPUT_BYTES`]) and extracts
@@ -80,7 +100,7 @@ pub(crate) async fn extract_path_with_pdf_async(
     extractor: &Extractor,
     path: std::path::PathBuf,
     len: u64,
-) -> Result<ExtractedText, tokio::task::JoinError> {
+) -> Result<ExtractedText, PathExtractError> {
     let head = read_head_async(&path).await;
     if is_pdf_prefix(&head) {
         if len > u64::try_from(MAX_EXTRACT_INPUT_BYTES).unwrap_or(u64::MAX) {
@@ -89,12 +109,10 @@ pub(crate) async fn extract_path_with_pdf_async(
                 truncated: true,
             });
         }
-        let Ok(bytes) = tokio::fs::read(&path).await else {
-            return Ok(ExtractedText::EMPTY);
-        };
-        return Ok(extract_pdf_bytes_async(extractor, &bytes).await);
+        let bytes = tokio::fs::read(&path).await?;
+        return Ok(extract_pdf_bytes_async(extractor, &bytes).await?);
     }
-    super::extract_file_text_from_path_async(path, len).await
+    Ok(super::extract_file_text_from_path_async(path, len).await?)
 }
 
 async fn read_head_async(path: &Path) -> Vec<u8> {

@@ -9,9 +9,11 @@ use fvoci_model::paper::{
     CITATION_QUOTE_MAX_CHARS, CitationTargetKind, PAPER_MAX_PAGE_NUMBER, PaperBacklinkView,
     PaperCitationView,
 };
-use fvoci_model::{BlockType, ContainerKind, new_id};
+use fvoci_model::{BlockType, ContainerKind, WorkspaceRole, new_id};
 use unicode_normalization::UnicodeNormalization as _;
 
+use super::items::{decode_backlink_row, parse_opt_authors, push_item_visible_sql};
+use super::jobs::is_extractable_dav_resource;
 use crate::Store;
 use crate::db::{Id, OptId, Param, Row, Scope, Time};
 use crate::error::StoreError;
@@ -35,6 +37,9 @@ pub struct NewPaperCitation<'a> {
     pub actor_id: &'a str,
     /// Active workspace UUID for checking caller visibility of the cited source.
     pub workspace_id: &'a str,
+    /// Active workspace role of the caller (`WorkspaceRole::Guest` forbids accessing
+    /// workspace-scoped `library_items` / `dav_nodes`).
+    pub actor_role: WorkspaceRole,
 }
 
 #[derive(Default)]
@@ -78,30 +83,12 @@ async fn resolve_target_kind_in_tx(
     }
 }
 
-fn parse_opt_authors(
-    row: &Row,
-    idx: usize,
-    col: &'static str,
-) -> Result<Option<Vec<LibraryAuthor>>, StoreError> {
-    let val = row.json(idx, col)?;
-    if val.is_null() {
-        return Ok(None);
-    }
-    serde_json::from_value(val)
-        .map(Some)
-        .map_err(|e| StoreError::Corrupt {
-            column: col,
-            reason: e.to_string(),
-        })
-}
-
 async fn resolve_item_snapshot_in_tx(
     scope: &mut Scope<'_>,
     owner_id: &str,
     lib_id: ZoteroLibraryId,
     item_key: &ZoteroItemKey,
-    actor_id: &str,
-    workspace_id: &str,
+    input: &NewPaperCitation<'_>,
 ) -> Result<CitationSnapshot, StoreError> {
     let mut sql = scope.sql(
         "SELECT li.title, li.authors, li.year::bigint, li.doi, li.venue, li.citekey, \
@@ -111,13 +98,14 @@ async fn resolve_item_snapshot_in_tx(
     );
     sql.bind(Id(owner_id))
         .push_bind(" AND li.library_id = ", lib_id.to_string())
-        .push_bind(" AND li.item_key = ", item_key.as_str())
-        .push_bind(" AND (li.owner_id = ", Id(actor_id))
-        .push_bind(
-            " OR (li.visibility = 'workspace' AND li.workspace_id = ",
-            Id(workspace_id),
-        )
-        .push("))");
+        .push_bind(" AND li.item_key = ", item_key.as_str());
+    if input.actor_role == WorkspaceRole::Guest {
+        sql.push_bind(" AND li.owner_id = ", Id(input.actor_id))
+            .push(" AND li.visibility = 'owner'");
+    } else {
+        sql.push(" AND ");
+        push_item_visible_sql(&mut sql, input.actor_id, input.workspace_id);
+    }
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Err(StoreError::not_found("library_item"));
     };
@@ -148,36 +136,34 @@ async fn resolve_source_snapshot_in_tx(
     input: &NewPaperCitation<'_>,
 ) -> Result<CitationSnapshot, StoreError> {
     if let Some((owner_id, lib_id, item_key)) = input.item_ref {
-        return resolve_item_snapshot_in_tx(
-            scope,
-            owner_id,
-            lib_id,
-            item_key,
-            input.actor_id,
-            input.workspace_id,
-        )
-        .await;
+        return resolve_item_snapshot_in_tx(scope, owner_id, lib_id, item_key, input).await;
     }
-    let Some(dav_node_id) = input.dav_node_id else {
-        return Err(StoreError::InvalidInput(
-            "citation must reference either a library item or a DAV file",
-        ));
-    };
-    let mut sql = scope.sql("SELECT name FROM dav_nodes WHERE id = ");
+    let dav_node_id = input.dav_node_id.ok_or(StoreError::InvalidInput(
+        "citation must reference either a library item or a DAV file",
+    ))?;
+    let mut sql = scope.sql("SELECT name, content_type FROM dav_nodes WHERE id = ");
     sql.bind(Id(dav_node_id))
         .push(" AND kind = 'resource' AND NOT is_metadata_hidden AND (")
         .push_bind(
             "(root_kind = 'personal' AND owner_id = ",
             Id(input.actor_id),
-        )
-        .push_bind(
+        );
+    if input.actor_role == WorkspaceRole::Guest {
+        sql.push("))");
+    } else {
+        sql.push_bind(
             ") OR (root_kind = 'workspace' AND workspace_id = ",
             Id(input.workspace_id),
         )
         .push("))");
-    let Some(name): Option<String> = scope.first(sql).await? else {
+    }
+    let Some(row) = scope.fetch_optional(sql).await? else {
         return Err(StoreError::not_found("dav_node"));
     };
+    let (name, content_type) = (row.text(0)?, row.text(1)?);
+    if !is_extractable_dav_resource(&name, &content_type) {
+        return Err(StoreError::not_found("dav_node"));
+    }
     Ok(CitationSnapshot {
         dav_node_id: Some(dav_node_id.to_owned()),
         title: if name.trim().is_empty() {
@@ -189,7 +175,7 @@ async fn resolve_source_snapshot_in_tx(
     })
 }
 
-fn parse_target_kind(row: &Row, idx: usize) -> Result<CitationTargetKind, StoreError> {
+pub(super) fn parse_target_kind(row: &Row, idx: usize) -> Result<CitationTargetKind, StoreError> {
     row.text(idx)?.parse().map_err(|_| StoreError::Corrupt {
         column: "target_kind",
         reason: "unknown target_kind".to_owned(),
@@ -198,17 +184,14 @@ fn parse_target_kind(row: &Row, idx: usize) -> Result<CitationTargetKind, StoreE
 
 fn decode_citation_view(row: &Row) -> Result<PaperCitationView, StoreError> {
     let target_kind = parse_target_kind(row, 3)?;
-    let can_open_file = row.bool(17)?;
-    let (owner_id, library_id, item_key, dav_node_id) = if can_open_file {
-        (
-            row.opt_id(4)?,
-            row.opt_text(5)?,
-            row.opt_text(6)?,
-            row.opt_id(7)?,
-        )
+    let can_see_item = row.bool(17)?;
+    let can_open_file = row.bool(18)?;
+    let (owner_id, library_id, item_key) = if can_see_item {
+        (row.opt_id(4)?, row.opt_text(5)?, row.opt_text(6)?)
     } else {
-        (None, None, None, None)
+        (None, None, None)
     };
+    let dav_node_id = if can_open_file { row.opt_id(7)? } else { None };
     let block_id = row.id(2)?;
     Ok(PaperCitationView {
         id: row.id(0)?,
@@ -233,21 +216,6 @@ fn decode_citation_view(row: &Row) -> Result<PaperCitationView, StoreError> {
     })
 }
 
-fn decode_backlink_row(row: &Row) -> Result<PaperBacklinkView, StoreError> {
-    Ok(PaperBacklinkView {
-        citation_id: row.id(0)?,
-        workspace_id: row.id(1)?,
-        container_id: row.id(2)?,
-        container_title: row.text(3)?,
-        block_id: row.id(4)?,
-        block_title: row.text(5)?,
-        target_kind: parse_target_kind(row, 6)?,
-        page_number: row.opt_int(7)?.and_then(|p| u32::try_from(p).ok()),
-        quote: row.opt_text(8)?,
-        created_at: row.time(9)?,
-    })
-}
-
 impl Store {
     /// Creates a citation on a board card or wiki page referencing a visible library item
     /// or WebDAV file. Never permits citations on diaries.
@@ -259,8 +227,9 @@ impl Store {
         &self,
         input: &NewPaperCitation<'_>,
     ) -> Result<PaperCitationView, StoreError> {
-        if let Some(p) = input.page_number
-            && (p == 0 || p > PAPER_MAX_PAGE_NUMBER)
+        if input
+            .page_number
+            .is_some_and(|p| p == 0 || p > PAPER_MAX_PAGE_NUMBER)
         {
             return Err(StoreError::InvalidInput("page_number out of bounds"));
         }
@@ -268,8 +237,9 @@ impl Store {
             .quote
             .map(|q| q.trim().nfc().collect::<String>())
             .filter(|q| !q.is_empty());
-        if let Some(ref q) = clean_quote
-            && q.chars().count() > CITATION_QUOTE_MAX_CHARS
+        if clean_quote
+            .as_ref()
+            .is_some_and(|q| q.chars().count() > CITATION_QUOTE_MAX_CHARS)
         {
             return Err(StoreError::InvalidInput(
                 "citation quote exceeds 2000 chars",
@@ -311,6 +281,18 @@ impl Store {
                 .push_bind(", ", Time(now))
                 .push(")");
             scope.execute(ins).await?;
+            let is_guest = input.actor_role == WorkspaceRole::Guest;
+            let (owner_id, library_id, item_key, dav_node_id) = if is_guest {
+                (None, None, None, None)
+            } else {
+                (
+                    snap.item_owner_id,
+                    snap.item_library_id,
+                    snap.item_key,
+                    snap.dav_node_id,
+                )
+            };
+            let can_open_file = !is_guest && dav_node_id.is_some();
             Ok(PaperCitationView {
                 id,
                 card_id: (target_kind == CitationTargetKind::Card)
@@ -318,10 +300,10 @@ impl Store {
                 container_id: input.container_id.to_owned(),
                 block_id: input.block_id.to_owned(),
                 target_kind,
-                owner_id: snap.item_owner_id,
-                library_id: snap.item_library_id,
-                item_key: snap.item_key,
-                dav_node_id: snap.dav_node_id,
+                owner_id,
+                library_id,
+                item_key,
+                dav_node_id,
                 page: input.page_number,
                 quote: clean_quote,
                 title: Some(snap.title),
@@ -330,7 +312,7 @@ impl Store {
                 doi: snap.doi,
                 venue: snap.venue,
                 citekey: snap.citekey,
-                can_open_file: true,
+                can_open_file,
                 created_at: now,
             })
         })
@@ -338,7 +320,8 @@ impl Store {
     }
 
     /// Lists all citations attached to `(container_id, block_id)`, redacting private
-    /// item/DAV IDs when `can_open_file` is false for `caller_id`.
+    /// item/DAV IDs when invisible to `caller_id` (and always setting `can_open_file = false`
+    /// for workspace guests or metadata-only citations with no backing file).
     ///
     /// # Errors
     ///
@@ -349,6 +332,7 @@ impl Store {
         workspace_id: &str,
         container_id: &str,
         block_id: &str,
+        viewer_role: WorkspaceRole,
     ) -> Result<Vec<PaperCitationView>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
@@ -356,16 +340,15 @@ impl Store {
                  pc.item_owner_id, pc.item_library_id, pc.item_key, \
                  COALESCE(li.dav_node_id, pc.dav_node_id), pc.page_number::bigint, pc.quote, \
                  pc.snapshot_title, pc.snapshot_authors, pc.snapshot_year::bigint, \
-                 pc.snapshot_doi, pc.snapshot_venue, pc.snapshot_citekey, pc.created_at, \
-                 (CASE WHEN li.item_key IS NOT NULL THEN (li.owner_id = ",
+                 pc.snapshot_doi, pc.snapshot_venue, pc.snapshot_citekey, pc.created_at, ",
             );
-            sql.bind(Id(caller_id))
-                .push_bind(
-                    " OR (li.visibility = 'workspace' AND li.workspace_id = ",
-                    Id(workspace_id),
-                )
-                .push(
-                    ")) WHEN dn.id IS NOT NULL THEN (NOT dn.is_metadata_hidden AND \
+            if viewer_role == WorkspaceRole::Guest {
+                sql.push("false AS can_see_item, false AS can_open_file");
+            } else {
+                sql.push("(li.item_key IS NOT NULL AND ");
+                push_item_visible_sql(&mut sql, caller_id, workspace_id);
+                sql.push(
+                    ") AS can_see_item, (dn.id IS NOT NULL AND NOT dn.is_metadata_hidden AND \
                      ((dn.root_kind = 'personal' AND dn.owner_id = ",
                 )
                 .bind(Id(caller_id))
@@ -373,18 +356,22 @@ impl Store {
                     ") OR (dn.root_kind = 'workspace' AND dn.workspace_id = ",
                     Id(workspace_id),
                 )
-                .push(
-                    "))) ELSE false END) AS can_open_file FROM paper_citations AS pc \
-                     LEFT JOIN library_items AS li ON li.org_id = pc.org_id \
-                       AND li.owner_id = pc.item_owner_id AND li.library_id = pc.item_library_id \
-                       AND li.item_key = pc.item_key \
-                     LEFT JOIN dav_nodes AS dn ON dn.org_id = pc.org_id \
-                       AND dn.id = COALESCE(li.dav_node_id, pc.dav_node_id) \
-                     WHERE pc.container_id = ",
-                )
-                .bind(Id(container_id))
-                .push_bind(" AND pc.block_id = ", Id(block_id))
-                .push(" ORDER BY pc.created_at ASC, pc.id ASC");
+                .push(")) AND (li.item_key IS NULL OR ");
+                push_item_visible_sql(&mut sql, caller_id, workspace_id);
+                sql.push(")) AS can_open_file");
+            }
+            sql.push(
+                " FROM paper_citations AS pc \
+                 LEFT JOIN library_items AS li ON li.org_id = pc.org_id \
+                   AND li.owner_id = pc.item_owner_id AND li.library_id = pc.item_library_id \
+                   AND li.item_key = pc.item_key \
+                 LEFT JOIN dav_nodes AS dn ON dn.org_id = pc.org_id \
+                   AND dn.id = COALESCE(li.dav_node_id, pc.dav_node_id) \
+                 WHERE pc.container_id = ",
+            )
+            .bind(Id(container_id))
+            .push_bind(" AND pc.block_id = ", Id(block_id))
+            .push(" ORDER BY pc.created_at ASC, pc.id ASC");
             scope
                 .fetch_all(sql)
                 .await?

@@ -58,10 +58,10 @@ pub(super) async fn seed(
         .value();
     let raw_token = text(&dav_token, "token");
     let put = reqwest::Client::new()
-        .put(format!("{}/dav/personal/sweep-note.txt", server.base_url))
+        .put(format!("{}/dav/personal/sweep-paper.pdf", server.base_url))
         .basic_auth("member", Some(&raw_token))
-        .header("Content-Type", "text/plain")
-        .body("sweep note content")
+        .header("Content-Type", "application/pdf")
+        .body("%PDF-1.7\n%%EOF\n")
         .send()
         .await
         .expect("dav PUT");
@@ -73,7 +73,7 @@ pub(super) async fn seed(
         .await
         .expect("personal root");
     let node = org_store
-        .resolve_dav_path(&root.id, &["sweep-note.txt"])
+        .resolve_dav_path(&root.id, &["sweep-paper.pdf"])
         .await
         .expect("resolve dav node")
         .target

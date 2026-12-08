@@ -383,6 +383,7 @@ async fn copy_in_tx(
     let net = tree::byte_count(&added).saturating_sub(freed);
     settle_net_bytes_in_tx(scope, net, params.storage_cap).await?;
     let node = written_in_tx(scope, params.dest_parent_id, params.dest_name).await?;
+    crate::paper::jobs::on_dav_copied_in_tx(scope, &node.id).await?;
     Ok(CopyMoveOutcome::Done {
         node: Box::new(node),
         created: plan.existing_dest.is_none(),

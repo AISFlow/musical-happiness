@@ -11,13 +11,19 @@ mod parse;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
-use fvoci_model::dav::library_item::{LibraryVisibility, UpsertLibraryItem, ZoteroLibraryId};
+use fvoci_model::dav::library_item::{
+    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
+};
 use fvoci_model::dav::{DavWriteGuard, is_finder_metadata_chatter};
 use fvoci_model::paper::{PaperIdentifier, PaperVisibilityKind, deterministic_item_key};
-use fvoci_model::{Capability, CleanFilename};
+use fvoci_model::{Capability, CleanFilename, OrgKind};
 use reqwest::Url;
 
-use self::parse::{ResolvedRemotePaper, parse_arxiv_atom, parse_crossref_json, percent_encode_doi};
+pub use self::parse::validate_remote_paper_url;
+use self::parse::{
+    PaperRemoteConfig, ResolvedRemotePaper, parse_arxiv_atom, parse_crossref_json,
+    percent_encode_doi,
+};
 use super::App;
 use super::blob_sink::{BlobCapture, DavPutTarget, StreamingBlobSink};
 use crate::egress::{self, Addresses};
@@ -33,31 +39,6 @@ const MAX_METADATA_BYTES: usize = 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 3;
 const USER_AGENT: &str = "fvoci-paper-rag/1.0 (+https://fvoci.dev)";
-
-/// Production or test-override endpoint configuration for remote DOI/arXiv fetches.
-#[derive(Debug, Clone)]
-pub(crate) struct PaperRemoteConfig {
-    pub(crate) crossref_base: String,
-    pub(crate) arxiv_api_base: String,
-    pub(crate) arxiv_pdf_base: String,
-    pub(crate) allowed_hosts: Vec<String>,
-    pub(crate) addresses: Addresses,
-}
-
-impl Default for PaperRemoteConfig {
-    fn default() -> Self {
-        Self {
-            crossref_base: "https://api.crossref.org".to_owned(),
-            arxiv_api_base: "https://export.arxiv.org".to_owned(),
-            arxiv_pdf_base: "https://arxiv.org".to_owned(),
-            allowed_hosts: PAPER_REMOTE_ALLOWED_HOSTS
-                .iter()
-                .map(|h| (*h).to_owned())
-                .collect(),
-            addresses: Addresses::PublicOnly,
-        }
-    }
-}
 
 /// Test-only override pointing Crossref/arXiv endpoints at a local mock HTTP server.
 #[cfg(feature = "test-util")]
@@ -75,55 +56,40 @@ pub struct PaperRemoteOverride {
     pub addresses: Addresses,
 }
 
-/// Validates `url` against `#227` [`egress::check_target`] AND the closed host allowlist.
-///
-/// # Errors
-///
-/// Returns `AppError::bad_request` explaining the SSRF refusal.
-pub fn validate_remote_paper_url(
-    url: &Url,
-    allowed_hosts: &[String],
-    addresses: Addresses,
-) -> Result<(), AppError> {
-    egress::check_target(url, addresses)
-        .map_err(|why| AppError::bad_request(format_args!("outbound target refused: {why}")))?;
-    let host = url
-        .host_str()
-        .map_or_default(|h| h.trim_end_matches('.').to_ascii_lowercase());
-    if !allowed_hosts.iter().any(|allowed| allowed == &host) {
-        return Err(AppError::bad_request(format_args!(
-            "outbound host {host:?} is outside the DOI/arXiv allowlist"
-        )));
-    }
-    Ok(())
+/// Builds a reusable DNS-pinned HTTP client for outbound DOI/arXiv requests.
+pub(crate) fn build_paper_http_client(addresses: Addresses) -> anyhow::Result<reqwest::Client> {
+    egress::guarded_client(addresses)
+        .connect_timeout(Duration::from_secs(5))
+        .user_agent(USER_AGENT)
+        .build()
+        .map_err(|e| anyhow::anyhow!("build paper HTTP client: {e}"))
 }
 
 /// Executes a bounded GET request with manual redirect handling (up to [`MAX_REDIRECTS`]),
-/// re-validating EVERY hop against [`validate_remote_paper_url`] and using DNS-pinned
-/// [`egress::guarded_client`].
+/// re-validating EVERY hop against [`validate_remote_paper_url`] and reusing the cached
+/// DNS-pinned `reqwest::Client` (`P3-2`).
 pub(crate) async fn fetch_allowlisted(
+    client: &reqwest::Client,
     cfg: &PaperRemoteConfig,
     initial_url: &str,
     timeout: Duration,
 ) -> Result<reqwest::Response, AppError> {
-    let client = egress::guarded_client(cfg.addresses)
-        .timeout(timeout)
-        .connect_timeout(Duration::from_secs(5))
-        .user_agent(USER_AGENT)
-        .build()
-        .map_err(|e| AppError::internal(format_args!("build paper HTTP client: {e}")))?;
-
     let mut current =
         Url::parse(initial_url).map_err(|_| AppError::bad_request("invalid remote paper URL"))?;
     for hop in 0..=MAX_REDIRECTS {
         validate_remote_paper_url(&current, &cfg.allowed_hosts, cfg.addresses)?;
-        let resp = client.get(current.clone()).send().await.map_err(|e| {
-            if egress::is_refused_address(&e) {
-                AppError::bad_request("outbound target resolved to a disallowed IP address")
-            } else {
-                AppError::bad_request(format_args!("remote paper request failed: {e}"))
-            }
-        })?;
+        let resp = client
+            .get(current.clone())
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| {
+                if egress::is_refused_address(&e) {
+                    AppError::bad_request("outbound target resolved to a disallowed IP address")
+                } else {
+                    AppError::bad_request(format_args!("remote paper request failed: {e}"))
+                }
+            })?;
         if resp.status().is_redirection() {
             if hop == MAX_REDIRECTS {
                 return Err(AppError::bad_request("too many redirects from paper host"));
@@ -163,6 +129,7 @@ async fn read_metadata_bounded(resp: reqwest::Response) -> Result<Vec<u8>, AppEr
 }
 
 async fn resolve_identifier_metadata(
+    client: &reqwest::Client,
     cfg: &PaperRemoteConfig,
     ident: &PaperIdentifier,
 ) -> Result<ResolvedRemotePaper, AppError> {
@@ -173,7 +140,7 @@ async fn resolve_identifier_metadata(
                 "{}/works/{encoded}",
                 cfg.crossref_base.trim_end_matches('/')
             );
-            let resp = fetch_allowlisted(cfg, &url, METADATA_TIMEOUT).await?;
+            let resp = fetch_allowlisted(client, cfg, &url, METADATA_TIMEOUT).await?;
             let bytes = read_metadata_bounded(resp).await?;
             parse_crossref_json(&bytes, doi.as_str(), cfg)
         }
@@ -183,11 +150,16 @@ async fn resolve_identifier_metadata(
                 cfg.arxiv_api_base.trim_end_matches('/'),
                 arxiv.as_str()
             );
-            let resp = fetch_allowlisted(cfg, &url, METADATA_TIMEOUT).await?;
+            let resp = fetch_allowlisted(client, cfg, &url, METADATA_TIMEOUT).await?;
             let bytes = read_metadata_bounded(resp).await?;
             parse_arxiv_atom(&bytes, arxiv.as_str(), cfg)
         }
     }
+}
+
+enum RemotePdfOutcome {
+    Queued(String),
+    Kept(Option<String>),
 }
 
 impl App {
@@ -225,14 +197,26 @@ impl App {
             .expect("paper remote override lock poisoned") = ov;
     }
 
+    fn paper_http_client(&self, cfg: &PaperRemoteConfig) -> Result<reqwest::Client, AppError> {
+        if cfg.addresses == Addresses::PublicOnly {
+            return Ok(self.inner.paper_http.clone());
+        }
+        build_paper_http_client(cfg.addresses).map_err(|e| AppError::internal(format_args!("{e}")))
+    }
+
     /// 1-click SSRF-allowlisted DOI / arXiv ingestion gated by `can_ingest_doi_arxiv`.
+    /// Never makes outbound requests from a Personal Space (`OrgKind::Personal`).
     pub(crate) async fn ingest_remote_paper(
         &self,
         caller_id: &str,
         workspace_id: &str,
+        org_kind: OrgKind,
         raw_identifier: &str,
         visibility: PaperVisibilityKind,
     ) -> Result<(fvoci_model::dav::library_item::LibraryItem, bool), AppError> {
+        if org_kind == OrgKind::Personal {
+            return Err(AppError::not_found("workspace"));
+        }
         let entitlements = self.entitlements().await?;
         if !entitlements.can_ingest_doi_arxiv {
             return Err(AppError::plan_limit(Capability::CanIngestDoiArxiv));
@@ -240,7 +224,8 @@ impl App {
         let ident = PaperIdentifier::parse(raw_identifier)
             .map_err(|e| AppError::bad_request(e.to_string()))?;
         let cfg = self.paper_remote_config();
-        let meta = resolve_identifier_metadata(&cfg, &ident).await?;
+        let client = self.paper_http_client(&cfg)?;
+        let meta = resolve_identifier_metadata(&client, &cfg, &ident).await?;
         let existing = self
             .store()
             .find_owner_library_item_by_doi_or_citekey(
@@ -253,68 +238,162 @@ impl App {
             || deterministic_item_key(&ident.canonical_seed()),
             |e| e.item_key.clone(),
         );
-        let (dav_node_id, pdf_queued) = match meta.oa_pdf_url.as_deref() {
+        let pdf_fetch = match meta.oa_pdf_url.as_deref() {
             Some(pdf_url) => match self
                 .stream_oa_pdf_into_dav(
+                    &client,
                     &cfg,
                     pdf_url,
                     caller_id,
                     workspace_id,
                     visibility,
+                    &item_key,
                     &meta.citekey,
                 )
                 .await
             {
-                Ok(Some(node_id)) => (Some(node_id), true),
-                Ok(None) => (existing.as_ref().and_then(|e| e.dav_node_id.clone()), false),
+                Ok(Some(node_id)) => RemotePdfOutcome::Queued(node_id),
+                Ok(None) => {
+                    RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone()))
+                }
                 Err(err) => {
                     tracing::warn!(%err, pdf_url, "OA PDF download skipped; keeping metadata");
-                    (existing.as_ref().and_then(|e| e.dav_node_id.clone()), false)
+                    RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone()))
                 }
             },
-            None => (existing.as_ref().and_then(|e| e.dav_node_id.clone()), false),
+            None => RemotePdfOutcome::Kept(existing.as_ref().and_then(|e| e.dav_node_id.clone())),
         };
-        let vis = match visibility {
+        let pdf_queued = matches!(pdf_fetch, RemotePdfOutcome::Queued(_));
+        let (item, needs_vis_transition) = self
+            .persist_remote_paper_item(
+                caller_id,
+                workspace_id,
+                visibility,
+                item_key,
+                pdf_fetch,
+                existing.as_ref(),
+                meta,
+            )
+            .await?;
+        let item = if needs_vis_transition {
+            self.transition_reingested_visibility(caller_id, workspace_id, visibility, item)
+                .await?
+        } else {
+            item
+        };
+        Ok((item, pdf_queued))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal helper persisting a resolved remote paper with non-destructive merge"
+    )]
+    async fn persist_remote_paper_item(
+        &self,
+        caller_id: &str,
+        workspace_id: &str,
+        visibility: PaperVisibilityKind,
+        item_key: ZoteroItemKey,
+        pdf_fetch: RemotePdfOutcome,
+        existing: Option<&fvoci_model::dav::library_item::LibraryItem>,
+        meta: ResolvedRemotePaper,
+    ) -> Result<(fvoci_model::dav::library_item::LibraryItem, bool), AppError> {
+        let (dav_node_id, pdf_queued) = match pdf_fetch {
+            RemotePdfOutcome::Queued(id) => (Some(id), true),
+            RemotePdfOutcome::Kept(id) => (id, false),
+        };
+        let target_vis = match visibility {
             PaperVisibilityKind::Owner => LibraryVisibility::Owner,
             PaperVisibilityKind::Workspace => LibraryVisibility::Workspace(workspace_id.to_owned()),
+        };
+        let needs_vis_transition = !pdf_queued
+            && existing.is_some_and(|e| e.dav_node_id.is_some() && e.visibility != target_vis);
+        let upsert_vis = if needs_vis_transition {
+            existing.map_or_else(|| target_vis.clone(), |e| e.visibility.clone())
+        } else {
+            target_vis
+        };
+        let (title, authors, year, doi, venue) = match existing {
+            Some(prev) => (
+                meta.title.or_else(|| prev.title.clone()),
+                meta.authors.or_else(|| prev.authors.clone()),
+                meta.year.or(prev.year),
+                meta.doi.or_else(|| prev.doi.clone()),
+                meta.venue.or_else(|| prev.venue.clone()),
+            ),
+            None => (meta.title, meta.authors, meta.year, meta.doi, meta.venue),
         };
         let item = self
             .store()
             .upsert_library_item(&UpsertLibraryItem {
                 owner_id: caller_id.to_owned(),
-                library_id: existing
-                    .as_ref()
-                    .map_or(ZoteroLibraryId::User(1), |e| e.library_id),
+                library_id: existing.map_or(ZoteroLibraryId::User(1), |e| e.library_id),
                 item_key,
-                visibility: vis,
-                title: meta.title,
-                authors: meta.authors,
-                year: meta.year,
-                doi: meta.doi,
-                venue: meta.venue,
+                visibility: upsert_vis,
+                title,
+                authors,
+                year,
+                doi,
+                venue,
                 citekey: Some(meta.citekey),
                 dav_node_id,
             })
             .await?;
-        Ok((item, pdf_queued))
+        Ok((item, needs_vis_transition))
     }
 
+    async fn transition_reingested_visibility(
+        &self,
+        caller_id: &str,
+        workspace_id: &str,
+        visibility: PaperVisibilityKind,
+        item: fvoci_model::dav::library_item::LibraryItem,
+    ) -> Result<fvoci_model::dav::library_item::LibraryItem, AppError> {
+        let limits = self.file_limits().await?;
+        let moved = self
+            .store()
+            .batch_set_library_visibility(
+                caller_id,
+                workspace_id,
+                &[(item.library_id, item.item_key.clone())],
+                visibility,
+                limits.max_storage_bytes,
+            )
+            .await?;
+        for path in &moved.zeroed_blob_paths {
+            let _ = self.remove_doomed_now(path).await;
+        }
+        Ok(moved
+            .updated
+            .into_iter()
+            .next()
+            .map_or(item, |updated| updated.item))
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal OA PDF streaming helper taking validated remote fetch parameters"
+    )]
     async fn stream_oa_pdf_into_dav(
         &self,
+        client: &reqwest::Client,
         cfg: &PaperRemoteConfig,
         pdf_url: &str,
         caller_id: &str,
         workspace_id: &str,
         visibility: PaperVisibilityKind,
+        item_key: &ZoteroItemKey,
         citekey: &str,
     ) -> Result<Option<String>, AppError> {
-        let resp = fetch_allowlisted(cfg, pdf_url, PDF_TIMEOUT).await?;
+        let resp = fetch_allowlisted(client, cfg, pdf_url, PDF_TIMEOUT).await?;
         let parent_id = self
             .ensure_ingest_dav_folder(caller_id, workspace_id, visibility)
             .await?;
-        let raw_name = format!("{citekey}.pdf");
-        let clean_name = CleanFilename::parse(&raw_name)
-            .map_or_else(|_| "paper.pdf".to_owned(), |c| c.as_str().to_owned());
+        let raw_name = format!("{}-{citekey}.pdf", item_key.as_str());
+        let clean_name = CleanFilename::parse(&raw_name).map_or_else(
+            |_| format!("{}.pdf", item_key.as_str()),
+            |c| c.as_str().to_owned(),
+        );
         if is_finder_metadata_chatter(&clean_name) {
             return Ok(None);
         }
@@ -414,45 +493,6 @@ impl App {
                 .target
                 .map(|d| d.id)
                 .ok_or_else(|| AppError::internal("unable to ensure library DAV folder"))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ssrf_allowlist_blocks_non_allowlisted_http_userinfo_and_private_ips() {
-        let cfg = PaperRemoteConfig::default();
-        for bad in [
-            "https://evil.example/works/10.1000/abc",
-            "https://api.crossref.org.evil.com/works/10.1000/abc",
-            "http://api.crossref.org/works/10.1000/abc",
-            "https://user:pass@api.crossref.org/works/10.1000/abc",
-            "https://127.0.0.1/pdf/2401.00001.pdf",
-            "https://10.0.0.1/pdf/2401.00001.pdf",
-            "https://192.168.1.1/pdf/2401.00001.pdf",
-            "https://169.254.169.254/latest/meta-data/",
-            "https://[::1]/pdf/2401.00001.pdf",
-            "ftp://arxiv.org/pdf/2401.00001.pdf",
-        ] {
-            let url = reqwest::Url::parse(bad).expect("parsable url");
-            assert!(
-                validate_remote_paper_url(&url, &cfg.allowed_hosts, cfg.addresses).is_err(),
-                "must refuse SSRF URL: {bad}"
-            );
-        }
-        for good in [
-            "https://api.crossref.org/works/10.48550/arXiv.2401.12345",
-            "https://export.arxiv.org/api/query?id_list=2401.12345",
-            "https://arxiv.org/pdf/2401.12345.pdf",
-        ] {
-            let url = reqwest::Url::parse(good).expect("parsable url");
-            assert!(
-                validate_remote_paper_url(&url, &cfg.allowed_hosts, cfg.addresses).is_ok(),
-                "must allow official URL: {good}"
-            );
         }
     }
 }

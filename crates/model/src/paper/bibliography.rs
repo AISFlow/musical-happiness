@@ -418,8 +418,9 @@ fn strip_outer_braces(s: &str) -> String {
 }
 
 fn clean_text(raw: &str, max_chars: usize) -> String {
-    let mut out = String::new();
+    let mut out = String::with_capacity(raw.len().min(max_chars.saturating_mul(4)));
     let mut prev_space = true;
+    let mut char_count = 0_usize;
     for ch in raw.nfc() {
         if ch.is_control() && !matches!(ch, '\n' | '\r' | '\t') {
             continue;
@@ -427,13 +428,15 @@ fn clean_text(raw: &str, max_chars: usize) -> String {
         if ch.is_whitespace() {
             if !prev_space {
                 out.push(' ');
+                char_count += 1;
                 prev_space = true;
             }
         } else {
             out.push(ch);
+            char_count += 1;
             prev_space = false;
         }
-        if out.chars().count() >= max_chars {
+        if char_count >= max_chars {
             break;
         }
     }

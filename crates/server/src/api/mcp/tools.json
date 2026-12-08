@@ -904,6 +904,20 @@
               "null"
             ]
           },
+          "libraryId": {
+            "description": "Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ownerId": {
+            "description": "Optional owning member user UUID when disambiguating shared library items.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "toPage": {
             "description": "Inclusive 1-based ending page number (at most 10 pages per call, total capped at 32 KiB).",
             "format": "int32",

@@ -373,9 +373,15 @@ impl App {
             return StoredTextExtraction::TransientFailure;
         };
         match read_stream_bounded(full_stream, MAX_EXTRACT_INPUT_BYTES).await {
-            ReadBounded::Bytes(bytes) if is_pdf_prefix(&bytes) => StoredTextExtraction::Completed(
-                extract_pdf_bytes_async(self.pdf_extractor(), &bytes).await,
-            ),
+            ReadBounded::Bytes(bytes) if is_pdf_prefix(&bytes) => {
+                match extract_pdf_bytes_async(self.pdf_extractor(), &bytes).await {
+                    Ok(extracted) => StoredTextExtraction::Completed(extracted),
+                    Err(error) => {
+                        tracing::warn!(%error, "transient PDF text extraction failure");
+                        StoredTextExtraction::TransientFailure
+                    }
+                }
+            }
             ReadBounded::Bytes(bytes) => match extract_file_text_async_with_status(bytes).await {
                 Ok(extracted) => StoredTextExtraction::Completed(extracted),
                 Err(error) => {

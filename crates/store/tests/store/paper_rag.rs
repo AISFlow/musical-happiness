@@ -3,31 +3,34 @@
 //! semantics, visibility share/unshare & cross-member isolation, card/wiki citations,
 //! permission-filtered backlinks, Korean search/snippet fidelity, and 10k-paper EXPLAIN.
 
+mod security;
+
 use fvoci_model::dav::DavWriteGuard;
 use fvoci_model::dav::library_item::{
     LibraryAuthor, LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
 };
 use fvoci_model::paper::{IngestStatus, PageRange, PaperScope, PaperVisibilityKind, SkipReason};
-use fvoci_model::{BlobKey, Block, BlockType, DiaryMaking, NewDiaryEntry, Sha256Digest, new_id};
+use fvoci_model::{BlobKey, Block, BlockType, Sha256Digest, WorkspaceRole, new_id};
+use fvoci_store::Store;
 use fvoci_store::dav::{CommitDavUploaded, CopyDavParams, CopyMoveOutcome, MoveDavParams};
 use fvoci_store::paper::{
     IngestJobKind, NewPaperCitation, PaperSearchInput, prepare_pages_for_storage,
 };
-use fvoci_store::{Store, StoreError};
 
 use crate::common;
 
-const FREE: DavWriteGuard<'static> = DavWriteGuard {
+pub(super) const FREE: DavWriteGuard<'static> = DavWriteGuard {
     user_id: "",
     tokens: &[],
     targets: &[],
     now: 0,
 };
 
-async fn upload_dav_file(
+pub(super) async fn upload_dav_file_ct(
     store: &Store,
     parent_id: &str,
     name: &str,
+    content_type: &str,
     user_id: &str,
     tag: u8,
 ) -> fvoci_model::dav::DavNode {
@@ -47,7 +50,7 @@ async fn upload_dav_file(
         .commit_dav_uploaded_blob(CommitDavUploaded {
             parent_id,
             name,
-            content_type: "application/pdf",
+            content_type,
             actor_id: user_id,
             mtime: None,
             new_blob_id: &blob_id,
@@ -61,6 +64,16 @@ async fn upload_dav_file(
         .await
         .expect("commit dav upload");
     out.node
+}
+
+pub(super) async fn upload_dav_file(
+    store: &Store,
+    parent_id: &str,
+    name: &str,
+    user_id: &str,
+    tag: u8,
+) -> fvoci_model::dav::DavNode {
+    upload_dav_file_ct(store, parent_id, name, "application/pdf", user_id, tag).await
 }
 
 /// Seeds `library_pages`, `library_item_search`, `library_ingest_jobs`, and `paper_citations`
@@ -125,6 +138,7 @@ pub(crate) async fn seed_for_tenancy(
             quote: Some("핵심 인용 문장"),
             actor_id: user_id,
             workspace_id,
+            actor_role: WorkspaceRole::Member,
         })
         .await
         .expect("paper citation");
@@ -141,7 +155,7 @@ async fn pg_trgm_show_trgm_produces_hangul_trigrams() {
     test.teardown().await;
 }
 
-async fn search_hits(
+pub(super) async fn search_hits(
     store: &Store,
     caller_id: &str,
     workspace_id: &str,
@@ -160,7 +174,7 @@ async fn search_hits(
         .hits
 }
 
-async fn upsert_simple_item(
+pub(super) async fn upsert_simple_item(
     store: &Store,
     owner_id: &str,
     key: &ZoteroItemKey,
@@ -185,7 +199,7 @@ async fn upsert_simple_item(
         .expect("upsert library item");
 }
 
-async fn read_pages_1_to_5(
+pub(super) async fn read_pages_1_to_5(
     store: &Store,
     caller_id: &str,
     workspace_id: &str,
@@ -202,19 +216,19 @@ async fn read_pages_1_to_5(
         .expect("read pages")
 }
 
-async fn set_vis(
+pub(super) async fn set_vis(
     store: &Store,
     caller_id: &str,
+    workspace_id: &str,
     key: &ZoteroItemKey,
     vis: PaperVisibilityKind,
-    ws: Option<&str>,
 ) -> fvoci_store::paper::BatchVisibilityResult {
     store
         .batch_set_library_visibility(
             caller_id,
+            workspace_id,
             &[(ZoteroLibraryId::User(1), key.clone())],
             vis,
-            ws,
             100 * 1024 * 1024,
         )
         .await
@@ -478,9 +492,9 @@ async fn visibility_share_unshare_and_cross_member_isolation() {
     let bob_share = set_vis(
         &test,
         &bob,
+        &test.workspace_id,
         &key,
         PaperVisibilityKind::Workspace,
-        Some(&test.workspace_id),
     )
     .await;
     assert_eq!(bob_share.updated.len(), 0);
@@ -490,9 +504,9 @@ async fn visibility_share_unshare_and_cross_member_isolation() {
     let shared = set_vis(
         &test,
         &alice,
+        &test.workspace_id,
         &key,
         PaperVisibilityKind::Workspace,
-        Some(&test.workspace_id),
     )
     .await;
     assert_eq!(shared.updated.len(), 1);
@@ -517,7 +531,14 @@ async fn visibility_share_unshare_and_cross_member_isolation() {
     );
 
     // Alice unshares -> Bob immediately sees 0 hits & pages; Alice keeps her private item.
-    set_vis(&test, &alice, &key, PaperVisibilityKind::Owner, None).await;
+    set_vis(
+        &test,
+        &alice,
+        &test.workspace_id,
+        &key,
+        PaperVisibilityKind::Owner,
+    )
+    .await;
     assert_eq!(
         search_hits(&test, &bob, &test.workspace_id, "양자컴퓨팅")
             .await
@@ -530,51 +551,6 @@ async fn visibility_share_unshare_and_cross_member_isolation() {
             .is_none()
     );
     test.teardown().await;
-}
-
-async fn assert_diary_citation_rejected(test: &common::TestStore, alice: &str) {
-    let (own, own_ws) = common::in_own_space(test, alice).await;
-    let made = own
-        .create_diary(
-            crate::diaries::new_diary(&own_ws),
-            alice,
-            DiaryMaking::Another,
-        )
-        .await
-        .expect("diary");
-    let diary_entry = own
-        .create_diary_entry(
-            &made.diary.id,
-            "2026-12-08".parse().expect("date"),
-            NewDiaryEntry {
-                date: "2026-12-08".to_owned(),
-                mood: None,
-                weather: String::new(),
-                place: String::new(),
-            },
-            fvoci_model::ENTRIES_PER_DIARY,
-            alice,
-        )
-        .await
-        .expect("diary entry");
-    let own_key = ZoteroItemKey::parse("DIAR2345").expect("key");
-    upsert_simple_item(&own, alice, &own_key, "Own Space Paper", None).await;
-    let diary_err = own
-        .create_paper_citation(&NewPaperCitation {
-            container_id: &made.diary.id,
-            block_id: &diary_entry.entry.id,
-            item_ref: Some((alice, ZoteroLibraryId::User(1), &own_key)),
-            dav_node_id: None,
-            page_number: Some(2),
-            quote: Some("never"),
-            actor_id: alice,
-            workspace_id: &own_ws,
-        })
-        .await;
-    assert!(
-        matches!(diary_err, Err(StoreError::InvalidInput(_))),
-        "expected InvalidInput for diary citation, got {diary_err:?}"
-    );
 }
 
 #[tokio::test]
@@ -604,7 +580,7 @@ async fn citations_reject_diaries_redact_private_links_and_filter_backlinks() {
     common::insert_blocks(&test, std::slice::from_mut(&mut card_a), &alice).await;
     common::insert_blocks(&test, std::slice::from_mut(&mut card_b), &alice).await;
 
-    assert_diary_citation_rejected(&test, &alice).await;
+    security::assert_diary_citation_rejected(&test, &alice).await;
 
     let key = ZoteroItemKey::parse("CITE2345").expect("key");
     upsert_simple_item(&test, &alice, &key, "Transformer Scaling Laws", None).await;
@@ -622,13 +598,20 @@ async fn citations_reject_diaries_redact_private_links_and_filter_backlinks() {
             quote: Some(q),
             actor_id: &alice,
             workspace_id: &test.workspace_id,
+            actor_role: WorkspaceRole::Member,
         })
         .await
         .expect("cite");
     }
 
     let bob_cites = test
-        .list_citations_for_block(&bob, &test.workspace_id, &board_a.id, &card_a.id)
+        .list_citations_for_block(
+            &bob,
+            &test.workspace_id,
+            &board_a.id,
+            &card_a.id,
+            WorkspaceRole::Member,
+        )
         .await
         .expect("bob cites");
     assert_eq!(bob_cites.len(), 1);
@@ -789,38 +772,9 @@ async fn seed_ten_thousand_papers(
     admin.close().await.expect("close admin");
 }
 
-const BENCH_FTS_SQL: &str = "EXPLAIN (ANALYZE, BUFFERS) \
-     WITH matched AS MATERIALIZED (\
-         SELECT org_id, dav_node_id, page_number, content_text, search_vector \
-         FROM library_pages WHERE search_vector @@ $1::tsquery\
-     ) \
-     SELECT p.dav_node_id, p.page_number, \
-            (1.0 + ts_rank_cd('{0.1, 0.2, 0.4, 1.0}', p.search_vector, $1::tsquery, 32)::double precision \
-             + 0.05 * word_similarity($2, left(p.content_text, 4096))::double precision) AS score \
-     FROM matched AS p \
-     JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-     LEFT JOIN library_items AS li ON li.org_id = n.org_id AND li.dav_node_id = n.id \
-     WHERE NOT n.is_metadata_hidden AND n.kind = 'resource' \
-       AND ((n.root_kind = 'personal' AND n.owner_id = $3::uuid) \
-            OR (n.root_kind = 'workspace' AND n.workspace_id = $4::uuid)) \
-     ORDER BY score DESC, p.page_number ASC LIMIT 20";
-
-const BENCH_TRGM_SQL: &str = "EXPLAIN (ANALYZE, BUFFERS) \
-     WITH matched AS MATERIALIZED (\
-         SELECT org_id, dav_node_id, page_number, content_text \
-         FROM library_pages WHERE content_text ILIKE $2\
-     ) \
-     SELECT p.dav_node_id, p.page_number, \
-            (0.25 * GREATEST(word_similarity($1, left(p.content_text, 4096))::double precision, 0.01)) AS score \
-     FROM matched AS p \
-     JOIN dav_nodes AS n ON n.org_id = p.org_id AND n.id = p.dav_node_id \
-     WHERE NOT n.is_metadata_hidden AND n.kind = 'resource' \
-       AND ((n.root_kind = 'personal' AND n.owner_id = $3::uuid) \
-            OR (n.root_kind = 'workspace' AND n.workspace_id = $4::uuid)) \
-     ORDER BY score DESC, p.page_number ASC LIMIT 20";
-
-/// 10,000-paper × 20-page (200,000 rows) EXPLAIN (ANALYZE, BUFFERS) benchmark running as
-/// the non-superuser `fvoci` role (`NOBYPASSRLS`) with `org_wall` RLS active.
+/// 10,000-paper × 20-page (200,000 rows) EXPLAIN (ANALYZE, BUFFERS) benchmark proving
+/// PG18 executes composite `btree_gin` `Bitmap Index Scan` (zero `Seq Scan`) under the
+/// non-superuser `fvoci` role (`NOBYPASSRLS`) via the `SECURITY DEFINER` search helpers.
 #[tokio::test]
 #[ignore = "10k-paper x 20-page EXPLAIN benchmark; run explicitly with --ignored --nocapture"]
 async fn benchmark_ten_thousand_papers_explain_analyze() {
@@ -837,7 +791,7 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     let seed_node = upload_dav_file(&test, &ws_root.id, "seed-blob.pdf", &alice, 99).await;
     let seed_blob = seed_node.blob_id.expect("blob id");
     seed_ten_thousand_papers(
-        &test.database_connection(),
+        &test.owner_database_connection(),
         &org_id,
         &test.workspace_id,
         &ws_root.id,
@@ -846,17 +800,10 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     )
     .await;
 
-    let mut conn = sqlx::PgConnection::connect(&test.database_connection())
+    let mut owner_conn = sqlx::PgConnection::connect(&test.owner_database_connection())
         .await
-        .expect("app role connect");
-    let mut tx = conn.begin().await.expect("begin");
-    sqlx::query(
-        "SELECT set_config('fvoci.org', $1, true), set_config('fvoci.system', 'off', true)",
-    )
-    .bind(&org_id)
-    .execute(&mut *tx)
-    .await
-    .expect("set_config");
+        .expect("owner connect");
+    let (fts_before, trgm_before, seq_before) = security::read_pg_scan_stats(&mut owner_conn).await;
 
     let q_ko = fvoci_analyzer::analyze_query("비공개 협력사 보고서")
         .expect("ko query")
@@ -864,47 +811,39 @@ async fn benchmark_ten_thousand_papers_explain_analyze() {
     let q_en = fvoci_analyzer::analyze_query("quantum retrieval architecture")
         .expect("en query")
         .tsquery();
-    for (label, q_ts, q_raw) in [
-        ("KO FTS", &q_ko, "비공개 협력사 보고서"),
-        ("EN FTS", &q_en, "quantum retrieval architecture"),
-    ] {
-        let plan: Vec<String> = sqlx::query_scalar(BENCH_FTS_SQL)
-            .bind(q_ts)
-            .bind(q_raw)
-            .bind(&alice)
-            .bind(&test.workspace_id)
-            .fetch_all(&mut *tx)
-            .await
-            .expect("explain fts");
-        println!("=== EXPLAIN {label} (200k pages, NOBYPASSRLS) ===");
-        for line in &plan {
-            println!("{line}");
-        }
-        assert!(
-            plan.first().is_some_and(|l| l.contains("rows=3.00")),
-            "{label} must return 3 matching pages: {plan:?}"
-        );
-    }
+    security::explain_via_app_role(
+        &test.database_connection(),
+        &org_id,
+        &alice,
+        &test.workspace_id,
+        &q_ko,
+        &q_en,
+    )
+    .await;
 
-    let explain_trgm: Vec<String> = sqlx::query_scalar(BENCH_TRGM_SQL)
-        .bind("양자컴퓨팅")
-        .bind("%양자컴퓨팅%")
-        .bind(&alice)
-        .bind(&test.workspace_id)
-        .fetch_all(&mut *tx)
-        .await
-        .expect("explain trgm");
-    println!("=== EXPLAIN TRGM (200k pages, NOBYPASSRLS) ===");
-    for line in &explain_trgm {
-        println!("{line}");
-    }
+    let (fts_after, trgm_after, seq_after) = security::read_pg_scan_stats(&mut owner_conn).await;
     assert!(
-        explain_trgm
-            .first()
-            .is_some_and(|l| l.contains("rows=3.00")),
-        "trgm fallback must return 3 matching pages: {explain_trgm:?}"
+        fts_after >= fts_before + 2,
+        "FTS GIN idx_scan must increment under NOBYPASSRLS: before={fts_before}, after={fts_after}"
     );
-    tx.rollback().await.expect("rollback");
-    conn.close().await.expect("close");
+    assert!(
+        trgm_after > trgm_before,
+        "TRGM GIN idx_scan must increment under NOBYPASSRLS: before={trgm_before}, after={trgm_after}"
+    );
+    assert_eq!(
+        seq_after, seq_before,
+        "library_pages must have 0 seq_scan under NOBYPASSRLS: before={seq_before}, after={seq_after}"
+    );
+
+    security::assert_inner_gin_plans(
+        &mut owner_conn,
+        &org_id,
+        &alice,
+        &test.workspace_id,
+        &q_ko,
+        &q_en,
+    )
+    .await;
+    owner_conn.close().await.expect("close owner");
     test.teardown().await;
 }

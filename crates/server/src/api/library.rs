@@ -11,21 +11,21 @@ mod citations;
 use axum::body::{Body, Bytes};
 use axum::extract::Path;
 use axum::http::header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, X_CONTENT_TYPE_OPTIONS};
-use axum::http::{HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse as _;
+use fvoci_model::CleanFilename;
 use fvoci_model::paper::{
     BatchVisibilityRequest, BatchVisibilityResponse, BibliographyFormat,
     ImportBibliographyResponse, IngestIdentifierRequest, IngestIdentifierResponse,
     LibraryItemDetailView, LibraryItemListResponse, MAX_BIBLIOGRAPHY_BYTES,
     PAPER_SEARCH_DEFAULT_LIMIT, PAPER_SEARCH_MAX_LIMIT, PAPER_SEARCH_MAX_QUERY_CHARS, PageRange,
-    PaperBacklinksResponse, PaperPagesResponse, PaperScope, PaperSearchResponse,
-    PaperVisibilityKind,
+    PaperBacklinksResponse, PaperPagesResponse, PaperSearchResponse, PaperVisibilityKind,
 };
-use fvoci_model::{CleanFilename, is_id};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use self::auth::{optional_uuid, parse_scope, reader_of};
 use super::contract::params::{
     LibraryDavNodeIdPath, LibraryDavNodeIdQuery, LibraryFormatParam, LibraryFromPage,
     LibraryItemKeyPath, LibraryItemKeyQuery, LibraryLimitParam, LibraryOffsetParam,
@@ -34,10 +34,11 @@ use super::contract::params::{
 };
 use super::contract::tag;
 use super::disposition::{Disposition, content_disposition};
+use super::limits::read_bounded_body;
 use super::query::{QueryParams, non_empty_opt};
 use super::workspace::InLinked;
 use super::{ApiResult, decode_object, json_response};
-use crate::app::{App, PaperReader};
+use crate::app::{App, LibraryItemLocator};
 use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -55,14 +56,6 @@ pub(super) fn routes() -> OpenApiRouter<App> {
 
 pub(super) fn upload_routes() -> OpenApiRouter<App> {
     OpenApiRouter::new().routes(routes!(handle_import_bibliography))
-}
-
-fn reader_of(ws: &super::workspace::InWorkspace) -> PaperReader<'_> {
-    PaperReader {
-        user_id: &ws.caller.user_id,
-        workspace_id: &ws.workspace_id,
-        role: ws.role,
-    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -92,6 +85,8 @@ struct SearchLibraryQuery {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct ReadPagesQuery {
     item_key: String,
+    owner_id: String,
+    library_id: String,
     dav_node_id: String,
     from_page: String,
     to_page: String,
@@ -101,6 +96,8 @@ struct ReadPagesQuery {
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct BacklinksQuery {
     item_key: String,
+    owner_id: String,
+    library_id: String,
     dav_node_id: String,
 }
 
@@ -109,11 +106,6 @@ struct BacklinksQuery {
 struct ImportBibQuery {
     format: String,
     visibility: String,
-}
-
-fn parse_scope(raw: &str) -> Result<PaperScope, AppError> {
-    raw.parse::<PaperScope>()
-        .map_err(|e| AppError::bad_request(e.to_string()).with_parameter("scope"))
 }
 
 /// List visible library items
@@ -133,6 +125,7 @@ async fn handle_list_library_items(
     InLinked(ws): InLinked,
     QueryParams(query): QueryParams<ListLibraryQuery>,
 ) -> ApiResult {
+    let ws = ws.require_no_guest()?;
     let scope = parse_scope(&query.scope)?;
     let limit = if query.limit.is_empty() {
         50
@@ -183,12 +176,8 @@ async fn handle_get_library_item_detail(
     Path((_, item_key)): Path<(String, String)>,
     QueryParams(query): QueryParams<ItemDetailQuery>,
 ) -> ApiResult {
-    let owner_id = non_empty_opt(&query.owner_id);
-    if let Some(ref oid) = owner_id
-        && !is_id(oid)
-    {
-        return Err(AppError::bad_request("ownerId must be a UUID").with_parameter("ownerId"));
-    }
+    let ws = ws.require_no_guest()?;
+    let owner_id = optional_uuid(&query.owner_id, "ownerId")?;
     let library_id = non_empty_opt(&query.library_id);
     let detail = ws
         .app
@@ -221,6 +210,7 @@ async fn handle_batch_update_library_visibility(
     auth: auth::LibrarySyncWorkspace,
     body: Bytes,
 ) -> ApiResult {
+    auth.require_no_guest()?;
     let req: BatchVisibilityRequest = decode_object(&body)?;
     let res = auth
         .app
@@ -246,6 +236,7 @@ async fn handle_search_library_papers(
     InLinked(ws): InLinked,
     QueryParams(query): QueryParams<SearchLibraryQuery>,
 ) -> ApiResult {
+    let ws = ws.require_no_guest()?;
     if query.q.chars().count() > PAPER_SEARCH_MAX_QUERY_CHARS {
         return Err(AppError::bad_request(format_args!(
             "q must be at most {PAPER_SEARCH_MAX_QUERY_CHARS} characters"
@@ -287,6 +278,8 @@ async fn handle_search_library_papers(
     params(
         MemberWorkspaceId,
         LibraryItemKeyQuery,
+        LibraryOwnerIdParam,
+        ZoteroLibraryIdParam,
         LibraryDavNodeIdQuery,
         LibraryFromPage,
         LibraryToPage,
@@ -297,6 +290,7 @@ async fn handle_read_library_pages(
     InLinked(ws): InLinked,
     QueryParams(query): QueryParams<ReadPagesQuery>,
 ) -> ApiResult {
+    let ws = ws.require_no_guest()?;
     let from = if query.from_page.is_empty() {
         1
     } else {
@@ -314,20 +308,18 @@ async fn handle_read_library_pages(
     let range = PageRange::new(from, to)
         .map_err(|e| AppError::bad_request(e.to_string()).with_parameter("toPage"))?;
     let item_key = non_empty_opt(&query.item_key);
-    let dav_node_id = non_empty_opt(&query.dav_node_id);
-    if let Some(ref nid) = dav_node_id
-        && !is_id(nid)
-    {
-        return Err(AppError::bad_request("davNodeId must be a UUID").with_parameter("davNodeId"));
-    }
+    let owner_id = optional_uuid(&query.owner_id, "ownerId")?;
+    let library_id = non_empty_opt(&query.library_id);
+    let dav_node_id = optional_uuid(&query.dav_node_id, "davNodeId")?;
+    let locator = LibraryItemLocator {
+        item_key: item_key.as_deref(),
+        owner_id: owner_id.as_deref(),
+        library_id: library_id.as_deref(),
+        dav_node_id: dav_node_id.as_deref(),
+    };
     let res = ws
         .app
-        .read_library_pages(
-            reader_of(&ws),
-            item_key.as_deref(),
-            dav_node_id.as_deref(),
-            range,
-        )
+        .read_library_pages(reader_of(&ws), locator, range)
         .await?;
     Ok(json_response(&res))
 }
@@ -348,6 +340,7 @@ async fn handle_download_library_file(
     InLinked(ws): InLinked,
     Path((_, dav_node_id)): Path<(String, String)>,
 ) -> ApiResult {
+    let ws = ws.require_no_guest()?;
     let (name, content_type, size, stream) = ws
         .app
         .open_library_file(reader_of(&ws), &dav_node_id)
@@ -376,7 +369,8 @@ async fn handle_download_library_file(
 /// Ingest a paper by DOI or arXiv identifier
 ///
 /// Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or
-/// arXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`.
+/// arXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`. Returns 404 for
+/// guests and personal spaces (no outbound network calls from personal spaces).
 #[utoipa::path(
     post,
     path = "/w/{workspaceId}/library/ingest/identifier",
@@ -387,6 +381,7 @@ async fn handle_download_library_file(
     responses((status = 201, description = "Ingested library item.", body = IngestIdentifierResponse)),
 )]
 async fn handle_ingest_paper_identifier(InLinked(ws): InLinked, body: Bytes) -> ApiResult {
+    let ws = ws.require_people()?;
     let req: IngestIdentifierRequest = decode_object(&body)?;
     let res = ws.app.ingest_paper_identifier(reader_of(&ws), req).await?;
     Ok(super::created(&res))
@@ -407,14 +402,11 @@ async fn handle_ingest_paper_identifier(InLinked(ws): InLinked, body: Bytes) -> 
 )]
 async fn handle_import_bibliography(
     InLinked(ws): InLinked,
+    headers: HeaderMap,
     QueryParams(query): QueryParams<ImportBibQuery>,
-    body: Bytes,
+    body: Body,
 ) -> ApiResult {
-    if body.len() > MAX_BIBLIOGRAPHY_BYTES {
-        return Err(AppError::bad_request(format_args!(
-            "bibliography upload exceeds {MAX_BIBLIOGRAPHY_BYTES} bytes"
-        )));
-    }
+    let ws = ws.require_no_guest()?;
     let format = match query.format.as_str() {
         "" => None,
         "bibtex" | "bib" => Some(BibliographyFormat::BibTex),
@@ -435,9 +427,11 @@ async fn handle_import_bibliography(
             );
         }
     };
+    let limit = u64::try_from(MAX_BIBLIOGRAPHY_BYTES).unwrap_or(2 * 1024 * 1024);
+    let bytes = read_bounded_body(&headers, body, limit).await?;
     let res = ws
         .app
-        .import_bibliography(reader_of(&ws), &body, format, visibility)
+        .import_bibliography(reader_of(&ws), bytes, format, visibility)
         .await?;
     Ok(json_response(&res))
 }
@@ -451,23 +445,30 @@ async fn handle_import_bibliography(
     path = "/w/{workspaceId}/library/backlinks",
     operation_id = "listPaperBacklinks",
     tag = tag::LIBRARY,
-    params(MemberWorkspaceId, LibraryItemKeyQuery, LibraryDavNodeIdQuery),
+    params(
+        MemberWorkspaceId,
+        LibraryItemKeyQuery,
+        LibraryOwnerIdParam,
+        ZoteroLibraryIdParam,
+        LibraryDavNodeIdQuery,
+    ),
     responses((status = 200, description = "Caller-readable citation backlinks.", body = PaperBacklinksResponse)),
 )]
 async fn handle_list_paper_backlinks(
     InLinked(ws): InLinked,
     QueryParams(query): QueryParams<BacklinksQuery>,
 ) -> ApiResult {
+    let ws = ws.require_no_guest()?;
     let item_key = non_empty_opt(&query.item_key);
-    let dav_node_id = non_empty_opt(&query.dav_node_id);
-    if let Some(ref nid) = dav_node_id
-        && !is_id(nid)
-    {
-        return Err(AppError::bad_request("davNodeId must be a UUID").with_parameter("davNodeId"));
-    }
-    let res = ws
-        .app
-        .list_paper_backlinks(reader_of(&ws), item_key.as_deref(), dav_node_id.as_deref())
-        .await?;
+    let owner_id = optional_uuid(&query.owner_id, "ownerId")?;
+    let library_id = non_empty_opt(&query.library_id);
+    let dav_node_id = optional_uuid(&query.dav_node_id, "davNodeId")?;
+    let locator = LibraryItemLocator {
+        item_key: item_key.as_deref(),
+        owner_id: owner_id.as_deref(),
+        library_id: library_id.as_deref(),
+        dav_node_id: dav_node_id.as_deref(),
+    };
+    let res = ws.app.list_paper_backlinks(reader_of(&ws), locator).await?;
     Ok(json_response(&res))
 }
