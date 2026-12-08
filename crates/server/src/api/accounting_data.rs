@@ -196,16 +196,17 @@ async fn handle_export(AccountingWorkspace(ws): AccountingWorkspace, body: Bytes
     }))
 }
 
-/// The name an export is stored under: `fileName`, with the format's extension where it
-/// is missing.
+/// The name an export is stored under: `fileName`, checked as a filename first so an
+/// empty, blank, dot or directory-only name is refused, with the format's extension
+/// added where it is missing.
 fn export_name(request: &AccountingExportRequest) -> Result<CleanFilename, AppError> {
+    let base = CleanFilename::parse(&request.file_name)
+        .map_err(|unfit| AppError::bad_request(unfit.to_string()).with_field("fileName"))?;
     let extension = request.format.extension();
-    let sent = request.file_name.trim();
-    let named = if sent.to_lowercase().ends_with(extension) {
-        sent.to_owned()
-    } else {
-        format!("{sent}{extension}")
-    };
+    if base.as_str().to_ascii_lowercase().ends_with(extension) {
+        return Ok(base);
+    }
+    let named = format!("{}{extension}", base.as_str());
     CleanFilename::parse(&named)
         .map_err(|unfit| AppError::bad_request(unfit.to_string()).with_field("fileName"))
 }

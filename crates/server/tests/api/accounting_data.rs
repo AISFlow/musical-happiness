@@ -13,8 +13,10 @@ use crate::common::{
     ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer,
 };
 use crate::fake_accounting::{BRIDGE_TOKEN, FakeAccounting, LICENSED_VIEW, RELEASE_ID};
-use crate::oidc::org_of;
+use crate::fake_oidc::FakeProvider;
+use crate::oidc::{org_of, set_provider, with_key_and_private_addresses};
 use crate::plans::{grant, on, operator};
+use crate::sso::{Passwords, admin_through_provider, require_sso};
 
 /// A synthetic specification of an extraction, as the service reads it.
 pub(crate) fn spec() -> Value {
@@ -486,4 +488,61 @@ async fn a_guest_is_told_nothing_of_the_module() {
     );
     assert!(bridge.requests().is_empty(), "nothing reached the service");
     ts.teardown().await;
+}
+
+/// Behind an SSO wall, a password session gets the no-route 404 on every accounting
+/// route — whether the module is off or on — and is told nothing of the module in its
+/// workspace list; only a session made through the organization's provider opens it.
+#[tokio::test]
+async fn an_organization_behind_the_sso_wall_keeps_the_module_behind_it() {
+    let fake = FakeProvider::start().await;
+    let bridge = FakeAccounting::start().await;
+    let settings = bridge.settings();
+    let ts = Setup::local_mode()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(with_key_and_private_addresses)
+        .configure(move |config| config.accounting_data = settings)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+    let sso_admin = admin_through_provider(&ts, &fake, &org_id).await;
+    require_sso(&sso_admin, &org_id, &fake, Passwords::Refused)
+        .await
+        .check_ok();
+
+    // Off behind the wall: password and SSO sessions alike get the no-route 404.
+    check_no_route(&ts.client, ROOT_WORKSPACE_ID, "sso walled, off, password").await;
+    check_no_route(&sso_admin, ROOT_WORKSPACE_ID, "sso walled, off, sso").await;
+
+    // Operator step-up turns the module on using user1's password session.
+    let op = operator(&ts, &ts.client).await;
+    switch(&op, &org_id, &switched_on("sso wall test"))
+        .await
+        .check_ok();
+
+    // Password session still does not open the organization: no route and no bootstrap hint.
+    check_no_route(&op, ROOT_WORKSPACE_ID, "sso walled, on, password").await;
+    let pw_text = bootstrap_text(&op).await;
+    assert!(
+        !pw_text.contains("secretAccounting"),
+        "a walled password session must not see the switch: {pw_text}"
+    );
+    assert!(bridge.requests().is_empty(), "nothing reached the service");
+
+    // The provider's session opens the organization and its accounting module.
+    let sso_text = bootstrap_text(&sso_admin).await;
+    assert!(
+        sso_text.contains("\"secretAccountingEnabled\":true"),
+        "the provider session sees the switch: {sso_text}"
+    );
+    let status: Value = sso_admin
+        .get(&format!("{ROOT_WS}/accounting-data/status"))
+        .await
+        .ok_json();
+    assert_eq!(status["configured"], true, "{status}");
+    ts.teardown().await;
+    fake.stop();
 }
