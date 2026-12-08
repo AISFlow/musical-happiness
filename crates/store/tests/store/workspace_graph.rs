@@ -5,7 +5,7 @@ use fvoci_model::{
     Block, BlockType, Body, Container, ContainerKind, ContainerVisibility, DiaryMaking, JsonMap,
     new_id,
 };
-use fvoci_store::Store;
+use fvoci_store::{GraphLink, Store};
 use serde_json::json;
 
 use crate::boards::new_board;
@@ -322,7 +322,7 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
         store.graph_links_touching(&[], &[&card], 10).await,
         store.graph_links_touching(&shown, &[&card], 0).await,
     ] {
-        assert!(nothing.expect("read").links.is_empty());
+        assert_eq!(nothing.expect("read").links, Vec::<GraphLink>::new());
     }
     test.teardown().await;
 }
