@@ -28,7 +28,7 @@
   import SiteContents from '$lib/features/public-site/SiteContents.svelte';
   import SiteSearchDialog from '$lib/features/public-site/SiteSearchDialog.svelte';
   import { entriesOf, SiteView } from '$lib/features/public-site/site-view.svelte.ts';
-  import { applyTheme, theme } from '$lib/theme.svelte.ts';
+  import { display } from '$lib/display.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { startPublicSites } from './backend.ts';
@@ -90,8 +90,14 @@
     location.assign(router.href({}));
   }
 
+  const dark = $derived(display.resolved.theme === 'dark');
+
+  /**
+   * The other of light and dark, for this visit alone: `watchDisplay` applies it as it
+   * does every setting, and what the device remembers (an account's, if any) stays.
+   */
   function toggleTheme(): void {
-    applyTheme(theme.resolved === 'dark' ? 'light' : 'dark');
+    display.settings = { ...display.settings, theme: dark ? 'light' : 'dark' };
   }
 
   function onKeydown(event: KeyboardEvent): void {
@@ -146,11 +152,11 @@
         variant="ghost"
         size="icon"
         class="bar-button"
-        aria-label={theme.resolved === 'dark' ? m.site_theme_to_light() : m.site_theme_to_dark()}
+        aria-label={dark ? m.site_theme_to_light() : m.site_theme_to_dark()}
         data-testid="site-theme"
         onclick={toggleTheme}
       >
-        {#if theme.resolved === 'dark'}<MoonIcon />{:else}<SunIcon />{/if}
+        {#if dark}<MoonIcon />{:else}<SunIcon />{/if}
       </Button>
       {#if shell?.allowTemplateClone}
         <Button
