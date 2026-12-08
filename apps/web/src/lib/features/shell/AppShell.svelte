@@ -62,6 +62,8 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    /** The accounting data workbench, where the organization has the module on. */
+    accountingData?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -100,6 +102,7 @@
     onOpenTime,
     todayHub,
     graph,
+    accountingData,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -218,6 +221,7 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
+  const accountingEntry = $derived(drawerEntry(accountingData));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -390,6 +394,7 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      accountingData={accountingEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

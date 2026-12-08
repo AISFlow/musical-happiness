@@ -213,6 +213,10 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'graph', workspaceId });
   };
+  const openAccountingData = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'accountingData', workspaceId });
+  };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
   };
@@ -306,6 +310,9 @@
   }}
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    : undefined}
+  accountingData={workspace.secretAccountingEnabled && workspace.backend.accountingData
+    ? { active: router.route.kind === 'accountingData', onOpen: openAccountingData }
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites

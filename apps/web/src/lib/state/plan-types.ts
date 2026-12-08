@@ -244,3 +244,17 @@ export interface EntitlementGrantRequest {
   overrides?: Partial<EntitlementOverrides>;
   reason: string;
 }
+
+/** The secret modules of a shared organization, as the operator reads them. */
+export interface OperatorSecretModules {
+  orgId: string;
+  name: string;
+  /** Whether the accounting data module (and its studios) is on. */
+  secretAccountingEnabled: boolean;
+}
+
+/** What the operator sets of an organization's secret modules, with a 1-500 character reason. */
+export interface OperatorSecretModulesRequest {
+  secretAccountingEnabled: boolean;
+  reason: string;
+}

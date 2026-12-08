@@ -14,6 +14,7 @@ import type {
   ContainerPatch,
 } from '../logic/wire.ts';
 
+import type { AccountingDataOfBackend } from './accounting-types.ts';
 import type { CardActivityOfBackend } from './activity-types.ts';
 import type { ContainerPermissions, ServerAuthorityOfBackend } from './authority-types.ts';
 import type {
@@ -125,6 +126,7 @@ export interface Backend
     WatchesOfBackend,
     FavoritesOfBackend,
     GraphOfBackend,
+    AccountingDataOfBackend,
     MarkdownOfBackend,
     ReactionsOfBackend,
     TimeOfBackend,

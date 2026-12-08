@@ -18,11 +18,8 @@ import {
 
 import { fail } from './refuse.ts';
 import { copy } from './shapes.ts';
-import { organizationsOf } from './spaces.ts';
+import { MEMORY_SHARED_ORG_ID, organizationsOf } from './spaces.ts';
 import type { World } from './world.ts';
-
-/** Fallback shared organization ID when `world.workspace.orgId` is not explicitly seeded. */
-export const MEMORY_SHARED_ORG_ID = '01930000-0000-7000-8000-00000000f001';
 
 /** Shared organizations a user belongs to in the memory world (never personal spaces). */
 export function sharedOrgsOf(

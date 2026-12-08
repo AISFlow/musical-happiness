@@ -14,6 +14,7 @@
   const todayHubChunk = new LazyChunk(() => import('./TodayHubPage.svelte'));
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
+  const accountingPageChunk = new LazyChunk(() => import('./AccountingDataPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
 </script>
 
@@ -278,6 +279,18 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'accountingData'}
+  {@const accounting = workspace.backend.accountingData}
+  {#if accounting && workspace.secretAccountingEnabled && !isOwnSpace(shown)}
+    {@const workspaceId = router.route.workspaceId}
+    <LazyView chunk={accountingPageChunk}>
+      {#snippet children(AccountingDataPage)}
+        <AccountingDataPage {workspace} {router} {workspaceId} load={accounting} />
       {/snippet}
     </LazyView>
   {:else}

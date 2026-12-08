@@ -16,6 +16,7 @@ import {
   type User,
   type WorkspaceEntry,
 } from '../state/backend.ts';
+import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
 import type { CardActivity } from '../state/activity-types.ts';
@@ -129,6 +130,21 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #trips: Promise<Trips> | undefined;
+  /** The accounting data module's calls, fetched as their own chunk when its page opens. */
+  readonly accountingData = (): Promise<AccountingData> =>
+    (this.#accounting ??= import('./accounting-data.ts').then(
+      ({ ServerAccountingData }) =>
+        new ServerAccountingData((path, params, options, workspaceId) =>
+          this.inWorkspace(path, params, options, workspaceId),
+        ),
+      (error: unknown) => {
+        // Not kept: the next opening of the page asks for the chunk again.
+        this.#accounting = undefined;
+        throw error;
+      },
+    ));
+
+  #accounting: Promise<AccountingData> | undefined;
   /** The intake forms of boards, fetched as their own chunk the first time (`board-forms.ts`). */
   readonly boardForms = (): Promise<BoardForms> =>
     (this.#boardForms ??= import('./board-forms.ts').then(

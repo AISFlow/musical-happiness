@@ -1,6 +1,7 @@
 <!--
   Where the studios a body's `/` opens are drawn, for a page that draws
-  bodies (`BodyStudios`): each fetched only when it first opens.
+  bodies (`BodyStudios`): each fetched only when it first opens, and none
+  mounted where the secret accounting data module is off (`secret`).
 -->
 <script lang="ts">
   import AcademicStudioHost from '$lib/features/academic/AcademicStudioHost.svelte';
@@ -10,10 +11,14 @@
 
   interface Props {
     studios: BodyStudios;
+    /** Whether the workspace's organization has the module on. */
+    secret: boolean;
   }
 
-  let { studios }: Props = $props();
+  let { studios, secret }: Props = $props();
 </script>
 
-<AcademicStudioHost opener={studios.academic} />
-<FilingCompareHost opener={studios.filing} />
+{#if secret}
+  <AcademicStudioHost opener={studios.academic} />
+  <FilingCompareHost opener={studios.filing} />
+{/if}

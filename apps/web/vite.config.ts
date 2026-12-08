@@ -253,6 +253,14 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The accounting data workbench's strings, fetched with its page only where an
+              // organization has the module on: kept out of the board's group.
+              name: 'i18n-accounting',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]accounting_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

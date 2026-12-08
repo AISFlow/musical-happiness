@@ -37,6 +37,9 @@
  * (`tools/fake-anthropic.ts`), on a port the system picks, with the fake's
  * key as the operator's; its address is in `server-<port>.json` too
  * (`anthropic`), where `e2e-live/ai-assistant.spec.ts` reads what reached it.
+ * Its accounting data module reads the tests' fake accounting data service
+ * (`tools/fake-accounting.ts`, synthetic data), on a port the system picks too, with
+ * the fake's token as the operator's; its address is there as `accounting`.
  *
  * With `--organizations` it takes several organizations (`org_creation`
  * `open`), without the fake provider.
@@ -56,6 +59,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
+import { FAKE_ACCOUNTING_TOKEN, startFakeAccounting } from './fake-accounting.ts';
 import { FAKE_ANTHROPIC_KEY, startFakeAnthropic } from './fake-anthropic.ts';
 
 const WEB_ROOT = path.resolve(import.meta.dirname, '..');
@@ -112,9 +116,15 @@ const data = path.join(REPO_ROOT, 'target/web-live', `${stamp}-${port}`);
 mkdirSync(path.join(data, 'files'), { recursive: true });
 const socket = path.join(tmpdir(), `fvoci-live-${port}.socket`);
 const anthropic = withProvider ? await startFakeAnthropic() : undefined;
+const accounting = withProvider ? await startFakeAccounting() : undefined;
 writeFileSync(
   path.join(REPO_ROOT, 'target/web-live', `server-${port}.json`),
-  JSON.stringify({ data, socket, ...(anthropic ? { anthropic: anthropic.url } : {}) }),
+  JSON.stringify({
+    data,
+    socket,
+    ...(anthropic ? { anthropic: anthropic.url } : {}),
+    ...(accounting ? { accounting: accounting.url } : {}),
+  }),
 );
 // Holding the helper's stdin keeps its database alive. EOF removes only that database.
 let databaseClosing = false;
@@ -177,6 +187,9 @@ writeFileSync(
       ...(verifying ? { email_verification: true } : {}),
       ...(anthropic
         ? { anthropic_api_url: anthropic.url, anthropic_api_key: FAKE_ANTHROPIC_KEY }
+        : {}),
+      ...(accounting
+        ? { accounting_data_url: accounting.url, accounting_data_token: FAKE_ACCOUNTING_TOKEN }
         : {}),
     },
     null,
@@ -324,6 +337,7 @@ const end = (): void => {
   for (const child of [...providers, ...children]) child.kill('SIGTERM');
   smtp.kill('SIGTERM');
   anthropic?.close();
+  accounting?.close();
   server.kill('SIGTERM');
   // A server that does not stop within the time it gives its own requests is ended.
   setTimeout(() => server.kill('SIGKILL'), 12_000).unref();

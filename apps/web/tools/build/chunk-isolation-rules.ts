@@ -144,6 +144,10 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/app/AccountingDataPage.svelte',
+  'src/lib/api/accounting-data.ts',
+  'src/lib/features/accounting-data/AccountingWorkbench.svelte',
+  'src/lib/features/accounting-data/workbench.svelte.ts',
 ] as const;
 
 /**
@@ -193,4 +197,12 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // The secret accounting data workbench: fetched only when its page opens, which only an
+  // organization the operator turned the module on for has (`WorkspacePane`); its calls
+  // come with it (`ServerRequests.accountingData`).
+  {
+    directory: 'src/lib/features/accounting-data/',
+    opens: [],
+    elsewhere: ['src/app/AccountingDataPage.svelte', 'src/lib/api/accounting-data.ts'],
+  },
 ];

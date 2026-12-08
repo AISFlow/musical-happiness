@@ -14,6 +14,7 @@
   the graph, or the focus coming to it, fetches its page ahead (`onWarm`).
 -->
 <script lang="ts">
+  import DatabaseIcon from '@lucide/svelte/icons/database';
   import LockIcon from '@lucide/svelte/icons/lock';
   import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
   import PlusIcon from '@lucide/svelte/icons/plus';
@@ -58,6 +59,8 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     /** The knowledge graph of the workspace; none of an own space. */
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    /** The accounting data workbench, where the organization has the module on. */
+    accountingData?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -86,6 +89,7 @@
     onOpenTime,
     todayHub,
     graph,
+    accountingData,
     containerHref,
     favoritePlaces,
     beside,
@@ -305,6 +309,17 @@
 {:else}
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
+{/if}
+{#if accountingData && !ownSpace && workspace.me?.id}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-accounting-data"
+      active={accountingData.active}
+      label={m.sidebar_accounting_data()}
+      onclick={accountingData.onOpen}
+      icon={DatabaseIcon}
+    />
+  </div>
 {/if}
 
 {#snippet tools(part: 'diary' | 'rest' | 'drawer')}
