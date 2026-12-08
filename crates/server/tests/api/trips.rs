@@ -687,3 +687,231 @@ async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
         .check_not_found();
     ts.teardown().await;
 }
+
+/// Uploads a synthetic file to `container_id` and returns its stored `fileId`.
+async fn upload_trip_file(client: &Client, container_id: &str, name: &str, bytes: &[u8]) -> String {
+    let part = reqwest::multipart::Part::bytes(bytes.to_vec()).file_name(name.to_owned());
+    let form = reqwest::multipart::Form::new().part("file", part);
+    let resp = Client::send(
+        client
+            .request(
+                reqwest::Method::POST,
+                &format!("{ROOT_WS}/containers/{container_id}/files"),
+            )
+            .multipart(form),
+    )
+    .await;
+    resp.check_created();
+    resp.value()["fileId"]
+        .as_str()
+        .expect("uploaded fileId")
+        .to_owned()
+}
+
+/// Public-share file endpoints enforce `shareHideSensitiveNotes` and `shareHideExpenses`,
+/// and hiding expenses strips `budgetHomeMinor` and `exchangeRates` from the snapshot.
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies all four redaction states on shared trip files and snapshot settings"
+)]
+async fn trip_public_link_file_redaction_and_hidden_budget() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Alps Redaction", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let settings = format!("{base}/settings");
+    ts.client
+        .put(
+            &settings,
+            &json!({
+                "budgetHomeMinor": 2_500_000,
+                "exchangeRates": { "USD": 1380.0 },
+                "shareHideSensitiveNotes": true,
+                "shareHideExpenses": true,
+            }),
+        )
+        .await
+        .check_ok();
+
+    let passport = upload_trip_file(&ts.client, &trip.id, "passport.pdf", b"PDF-SECRET").await;
+    let photo = upload_trip_file(&ts.client, &trip.id, "day-photo.png", b"PNG-DAY").await;
+    let receipt = upload_trip_file(&ts.client, &trip.id, "receipt.png", b"PNG-RECEIPT").await;
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    ts.client
+        .patch(
+            &format!("{base}/notes/{}", snap.notes[0].id),
+            &json!({
+                "readAt": snap.notes[0].updated_at,
+                "body": { "type": "doc", "content": [{ "type": "file", "attrs": { "fileId": passport } }] }
+            }),
+        )
+        .await
+        .check_ok();
+    ts.client
+        .patch(
+            &format!("{base}/notes/{}", snap.notes[1].id),
+            &json!({
+                "readAt": snap.notes[1].updated_at,
+                "body": { "type": "doc", "content": [{ "type": "image", "attrs": { "fileId": photo } }] }
+            }),
+        )
+        .await
+        .check_ok();
+    ts.client
+        .post(
+            &format!("{base}/expenses"),
+            &json!({
+                "expenseDate": "2026-09-01",
+                "title": "Mountain Lift",
+                "amountMinor": 4500,
+                "currency": "USD",
+                "fileIds": [receipt],
+            }),
+        )
+        .await
+        .check_created();
+
+    let link: Value = ts
+        .client
+        .post(
+            &format!("{ROOT_WS}/containers/{}/public-link", trip.id),
+            &json!({ "enabled": true }),
+        )
+        .await
+        .ok_json();
+    let tok = link["token"].as_str().expect("read token");
+    let anon = ts.anonymous();
+    let file_url = |id: &str| format!("/shared/{}/files/{id}?readToken={tok}", trip.id);
+    let info_url = |id: &str| format!("/shared/{}/files/{id}/info?readToken={tok}", trip.id);
+    let trip_url = format!("/shared/{}/trip?readToken={tok}", trip.id);
+
+    // 1) shareHideSensitiveNotes=true & shareHideExpenses=true -> all files 404, budget/rates stripped.
+    let redacted_resp = anon.get(&trip_url).await;
+    let redacted_text = redacted_resp.text();
+    let redacted: SharedTripSnapshot = redacted_resp.ok_json();
+    assert_eq!(redacted.settings.budget_home_minor, None, "budget stripped");
+    assert!(
+        redacted.settings.exchange_rates.is_empty(),
+        "exchange rates stripped"
+    );
+    assert!(!redacted_text.contains("2500000"), "budget absent on wire");
+    for file in [&passport, &photo, &receipt] {
+        anon.get(&file_url(file)).await.check_not_found();
+        anon.get(&info_url(file)).await.check_not_found();
+    }
+
+    // 2) shareHideSensitiveNotes=false & shareHideExpenses=true -> note files allowed, receipt 404, budget/rates stripped.
+    ts.client
+        .put(
+            &settings,
+            &json!({ "shareHideSensitiveNotes": false, "shareHideExpenses": true }),
+        )
+        .await
+        .check_ok();
+    let no_exp: SharedTripSnapshot = anon.get(&trip_url).await.ok_json();
+    assert_eq!(no_exp.settings.budget_home_minor, None);
+    assert!(no_exp.settings.exchange_rates.is_empty());
+    for file in [&passport, &photo] {
+        anon.get(&file_url(file)).await.check_ok();
+        anon.get(&info_url(file)).await.check_ok();
+    }
+    anon.get(&file_url(&receipt)).await.check_not_found();
+    anon.get(&info_url(&receipt)).await.check_not_found();
+
+    // 3) Both false -> expense receipt and budget/rates become accessible.
+    ts.client
+        .put(&settings, &json!({ "shareHideExpenses": false }))
+        .await
+        .check_ok();
+    let open: SharedTripSnapshot = anon.get(&trip_url).await.ok_json();
+    assert_eq!(open.settings.budget_home_minor, Some(2_500_000));
+    assert_eq!(open.settings.exchange_rates.get("USD"), Some(&1380.0));
+    anon.get(&file_url(&receipt)).await.check_ok();
+    anon.get(&info_url(&receipt)).await.check_ok();
+    ts.teardown().await;
+}
+
+/// Settings explicitly clear `startDate`, `endDate`, and `budgetHomeMinor` via `null` or `""`,
+/// and `PATCH .../notes/{id}` rolls back title/field updates when `after` fails.
+#[tokio::test]
+async fn trip_settings_clear_and_atomic_note_patch() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = create_trip(&ts.client, ROOT_WS, "Clear & Atomic", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    let settings = format!("{base}/settings");
+    let set: fvoci_model::TripSettings = ts
+        .client
+        .put(
+            &settings,
+            &json!({ "startDate": "2026-07-01", "endDate": "2026-07-05", "budgetHomeMinor": 500_000 }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(set.start_date.as_deref(), Some("2026-07-01"));
+    assert_eq!(set.end_date.as_deref(), Some("2026-07-05"));
+    assert_eq!(set.budget_home_minor, Some(500_000));
+
+    // Omitted fields keep existing values.
+    let kept: fvoci_model::TripSettings = ts.client.put(&settings, &json!({})).await.ok_json();
+    assert_eq!(kept.start_date.as_deref(), Some("2026-07-01"));
+    assert_eq!(kept.end_date.as_deref(), Some("2026-07-05"));
+    assert_eq!(kept.budget_home_minor, Some(500_000));
+
+    // Explicit nulls clear all three.
+    let cleared: fvoci_model::TripSettings = ts
+        .client
+        .put(
+            &settings,
+            &json!({ "startDate": null, "endDate": null, "budgetHomeMinor": null }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(
+        (
+            cleared.start_date,
+            cleared.end_date,
+            cleared.budget_home_minor
+        ),
+        (None, None, None),
+        "null clears dates and budget"
+    );
+
+    // Empty string clears startDate while preserving omitted endDate.
+    ts.client
+        .put(
+            &settings,
+            &json!({ "startDate": "2026-07-01", "endDate": "2026-07-05" }),
+        )
+        .await
+        .check_ok();
+    let half: fvoci_model::TripSettings = ts
+        .client
+        .put(&settings, &json!({ "startDate": "" }))
+        .await
+        .ok_json();
+    assert_eq!(half.start_date, None);
+    assert_eq!(half.end_date.as_deref(), Some("2026-07-05"));
+
+    // Failed `after` move rolls back concurrent `title` patch atomically.
+    let snap: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let day = &snap.notes[1];
+    let failed = ts
+        .client
+        .patch(
+            &format!("{base}/notes/{}", day.id),
+            &json!({ "title": "Should Roll Back", "after": UNKNOWN_ID }),
+        )
+        .await;
+    assert!(failed.status.is_client_error(), "invalid after fails");
+    let after: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let unchanged = after
+        .notes
+        .iter()
+        .find(|n| n.id == day.id)
+        .expect("note still exists");
+    assert_eq!(
+        unchanged.title, day.title,
+        "title must not commit on failed move"
+    );
+    ts.teardown().await;
+}

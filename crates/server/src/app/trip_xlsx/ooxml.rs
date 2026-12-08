@@ -1,7 +1,7 @@
 //! Bounded pure-Rust OOXML (`.xlsx`) reader using workspace `zip` crate.
 //!
 //! Enforces strict ZIP-bomb ceilings (`<= 128` entries, `<= 64` sheets, `<= 32 MiB` for what
-//! the archive decompresses to and what its cells hold together, `<= 5,000` rows/sheet,
+//! the archive decompresses to and what its cells hold together, `<= 20,000` rows/sheet,
 //! `<= 64` columns/row, `<= 32,767` characters a cell) and decodes `sharedStrings.xml`,
 //! `inlineStr`, Excel serial dates/times, `<hyperlinks>`, and `=HYPERLINK("url", "label")`.
 //!
@@ -30,8 +30,8 @@ const MAX_SHEETS: usize = 64;
 const MAX_CELL_CHARS: usize = 32_767;
 /// Maximum ZIP entries accepted in a single `.xlsx` archive.
 const MAX_ZIP_ENTRIES: usize = 128;
-/// Maximum rows parsed per worksheet.
-const MAX_SHEET_ROWS: usize = 5_000;
+/// Maximum rows parsed per worksheet (accommodates 5,000 expenses + 200 travelers + notes).
+const MAX_SHEET_ROWS: usize = 20_000;
 /// Maximum columns parsed per row.
 const MAX_ROW_COLS: usize = 64;
 /// What one shared-string entry is charged beyond its text: its slot in the table and the

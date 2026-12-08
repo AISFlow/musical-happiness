@@ -22,14 +22,18 @@ mod rows;
 mod tests;
 mod writer;
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
 use fvoci_model::{
-    Block, Container, TripImportResult, TripSectionKind, TripSeedLanguage, TripSettings,
-    seed_trip_notes, shown_name,
+    Block, Container, TripImportResult, TripSeedLanguage, TripSettings, seed_trip_notes, shown_name,
 };
 use fvoci_store::TripImportBundle;
 
 use self::ooxml::{Workbook, read_workbook_sheets};
-use self::rows::{Warnings, cell_at, find_col, header_map, matches_any, text_at};
+use self::rows::{
+    InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, matches_any, text_at,
+};
 use self::writer::{Cell, Sheet, write_workbook};
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::trip_exports::file_stem_of;
@@ -103,7 +107,7 @@ impl App {
         accept_language: Option<&str>,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
-        let slot = self.start_import(user_id)?;
+        let slot = Arc::new(self.start_import(user_id)?);
         let defaults = TripSettings {
             allow_external_geo: self.external_geo_default().await?
                 == fvoci_store::ExternalGeoDefault::Allowed,
@@ -116,7 +120,7 @@ impl App {
             defaults,
             language,
             Reading::New,
-            slot,
+            Arc::clone(&slot),
         )
         .await?;
         let (container, _) = self
@@ -129,6 +133,7 @@ impl App {
             std::slice::from_ref(&container.id),
         )
         .await?;
+        drop(slot);
         let app = self.clone();
         let created = container.clone();
         self.spawn_background(async move {
@@ -160,7 +165,7 @@ impl App {
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
         let trip = self.editing_trip(trip_id, user_id).await?;
-        let slot = self.start_import(user_id)?;
+        let slot = Arc::new(self.start_import(user_id)?);
         let read = self.store().read_trip(trip_id).await?;
         let language = self.trip_seed_language(user_id, None).await?;
         let parsed = parse_off_thread(
@@ -169,7 +174,7 @@ impl App {
             read.settings,
             language,
             Reading::Over,
-            slot,
+            Arc::clone(&slot),
         )
         .await?;
         let mut notes = read.notes;
@@ -194,16 +199,17 @@ impl App {
                         .await?)
                 })
                 .await;
-            // A note added since the trip was read: read its notes again, so that its
-            // room is held too.
+            // A note added or deleted since the trip was read: refresh live notes so only
+            // live rooms are held; if the trip itself went, `read_trip` returns 404.
             tries += 1;
             match replaced {
-                Err(error) if tries < REPLACE_TRIES && error.status() == 409 => {
+                Err(error) if tries < REPLACE_TRIES && matches!(error.status(), 404 | 409) => {
                     notes = self.store().read_trip(trip_id).await?.notes;
                 }
                 other => break other?,
             }
         };
+        drop(slot);
         self.tell_replaced(&trip, written, trashed).await;
         Ok(result_of(trip, &parsed))
     }
@@ -211,11 +217,17 @@ impl App {
     /// Tells who reads the trip of the notes a workbook wrote and trashed, and that the
     /// trip changed.
     async fn tell_replaced(&self, trip: &Container, written: Vec<Block>, trashed: Vec<Block>) {
-        for note in written.iter().chain(&trashed) {
+        for note in &written {
             log_notification(ChangeNotification::Send, ChangeAction::Update, &note.id);
         }
-        let changed = written.into_iter().chain(trashed);
-        self.tell(Changes::in_workspace(&trip.workspace_id).changed(changed));
+        for note in &trashed {
+            log_notification(ChangeNotification::Send, ChangeAction::Delete, &note.id);
+        }
+        self.tell(
+            Changes::in_workspace(&trip.workspace_id)
+                .changed(written)
+                .deleted(trashed),
+        );
         self.notify_trip_changed(&trip.workspace_id, &trip.id, "import")
             .await;
     }
@@ -395,13 +407,31 @@ fn parse_workbook(
     }
     let mut w = Warnings::default();
     let read_notes = notes_sheet.map_or_default(|sheet| note_rows::import_notes(sheet, &mut w));
+    let defaults = if reading == Reading::Over {
+        TripSettings {
+            start_date: None,
+            end_date: None,
+            exchange_rates: BTreeMap::new(),
+            budget_home_minor: None,
+            ..defaults
+        }
+    } else {
+        defaults
+    };
     let money = match money_sheet {
         Some(sheet) => money_rows::import_money(sheet, defaults, &mut w),
         None => money_rows::SheetMoney::of_settings(defaults),
     };
     warn_skipped(&book, &mut w);
     let mut settings = money.settings;
-    infer_dates(&mut settings, &read_notes.notes);
+    infer_dates(
+        &mut settings,
+        &read_notes.notes,
+        InferBounds {
+            start: reading == Reading::New || !money.explicit_start,
+            end: reading == Reading::New || !money.explicit_end,
+        },
+    );
     let notes = if read_notes.notes.is_empty() {
         seed_trip_notes(
             settings.start_date.as_deref(),
@@ -437,28 +467,5 @@ fn warn_skipped(book: &Workbook, w: &mut Warnings) {
         if !matches_any(&name.to_lowercase(), &["안내", "guide", "help"]) {
             w.push(format!("skipped unrecognized sheet: {}", shown_name(name)));
         }
-    }
-}
-
-/// The trip's dates, where the money sheet gives none, from the days of its notes.
-fn infer_dates(settings: &mut TripSettings, notes: &[fvoci_model::TripNoteSeed]) {
-    let days = notes
-        .iter()
-        .filter(|note| note.section_kind == TripSectionKind::Day)
-        .filter_map(|note| note.day_date.as_deref());
-    let (first, last) = days.fold(
-        (None, None),
-        |(min, max): (Option<&str>, Option<&str>), day| {
-            (
-                Some(min.map_or(day, |min| min.min(day))),
-                Some(max.map_or(day, |max| max.max(day))),
-            )
-        },
-    );
-    if settings.start_date.is_none() {
-        settings.start_date = first.map(str::to_owned);
-    }
-    if settings.end_date.is_none() {
-        settings.end_date = last.map(str::to_owned);
     }
 }

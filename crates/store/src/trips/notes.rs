@@ -5,13 +5,16 @@
 //! new one goes among them, the notes a trip starts with, and moving one.
 
 use fvoci_model::{
-    Block, BlockType, Body, JsonMap, NewTripNote, PAGE_ORDER_FIELD, PageLimits, TripList,
-    TripNoteSeed, TripSettings, new_id, note_field_map, spread_orders,
+    Block, BlockType, Body, JsonMap, NewTripNote, PAGE_ORDER_FIELD, PageLimits, RefusalReason,
+    Refusals, TRIP_DAY_DATE_FIELD, TripList, TripNotePatch, TripNoteSeed, TripSectionKind,
+    TripSettings, new_id, note_field_map, note_fields, spread_orders,
 };
 use serde_json::Value;
 
 use super::{ExternalGeoDefault, guards, insert_default_settings, lock_trip_container};
+use crate::body_versions::BodyWrite;
 use crate::db::Scope;
+use crate::notification_noting::Telling;
 use crate::pages::{Written, page_tree, write_place};
 use crate::{Store, StoreError, blocks};
 
@@ -126,6 +129,103 @@ impl Store {
         })
         .await
     }
+
+    /// Patches a note of a trip — title, section, day, body and/or `after` position —
+    /// atomically in one transaction under the trip's lock, checking `sectionKind`/`dayDate`
+    /// against the locked row so concurrent updates are neither clobbered nor half-committed.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if the trip has no such note,
+    /// [`StoreError::Refused`] if `dayDate` is given to a non-day note,
+    /// [`StoreError::InvalidBlock`] if `after` or patched fields are invalid, and
+    /// [`StoreError::Stale`] if `readAt` does not match.
+    pub async fn patch_trip_note(
+        &self,
+        trip_id: &str,
+        note_id: &str,
+        patch: &TripNotePatch,
+        user_id: &str,
+    ) -> Result<Written, StoreError> {
+        self.transaction(async |scope| {
+            lock_trip_container(scope, trip_id).await?;
+            let mut existing = blocks::find_block(scope, note_id)
+                .await?
+                .filter(|block| block.container_id == trip_id && is_note(block))
+                .ok_or_else(|| StoreError::not_found("note"))?;
+            let (section, _) = note_fields(&existing.fields);
+            if patch.section_kind.unwrap_or(section) != TripSectionKind::Day
+                && matches!(patch.day_date, Some(Some(_)))
+            {
+                let mut refused = Refusals::new();
+                refused.refuse(
+                    TRIP_DAY_DATE_FIELD,
+                    RefusalReason::Invalid,
+                    "only a note of the section day has a dayDate",
+                );
+                return Err(StoreError::Refused(refused));
+            }
+            let (new_order, renumbered) = match patch.after.as_deref() {
+                Some(after) => {
+                    place_moved_note(scope, trip_id, note_id, after, &mut existing).await?
+                }
+                None => (None, Vec::new()),
+            };
+            let has_block_change = patch.title.is_some()
+                || patch.section_kind.is_some()
+                || patch.day_date.is_some()
+                || !patch.body.is_keep()
+                || patch.read_at.is_some();
+            if has_block_change {
+                let mut block_patch = patch.clone().into_block_patch(&existing.fields);
+                if let Some(order) = new_order {
+                    block_patch
+                        .updated_fields
+                        .insert(PAGE_ORDER_FIELD.to_owned(), Value::from(order));
+                }
+                let telling = Telling::of(scope);
+                let note = blocks::patch_block(
+                    scope,
+                    note_id,
+                    &block_patch,
+                    user_id,
+                    BodyWrite::Whole,
+                    telling,
+                )
+                .await?;
+                Ok(Written::of(note, renumbered))
+            } else if new_order.is_some() {
+                blocks::insert_block(scope, &mut existing, user_id).await?;
+                Ok(Written::of(existing, renumbered))
+            } else {
+                Ok(Written::of(existing, Vec::new()))
+            }
+        })
+        .await
+    }
+}
+
+/// Validates and writes sibling renumbering for moving `note_id` after `after` inside an
+/// open trip-locked transaction, returning the new order string if the note moved.
+async fn place_moved_note(
+    scope: &mut Scope<'_>,
+    trip_id: &str,
+    note_id: &str,
+    after: &str,
+    note: &mut Block,
+) -> Result<(Option<String>, Vec<Block>), StoreError> {
+    let invalid = |source| StoreError::InvalidBlock {
+        id: note_id.to_owned(),
+        source,
+    };
+    let tree = page_tree(scope, trip_id).await?;
+    if tree.is_at(note_id, "", Some(after)).map_err(invalid)? {
+        return Ok((None, Vec::new()));
+    }
+    let place = tree.place("", Some(after), note_id).map_err(invalid)?;
+    let order = place.order.clone();
+    let renumbered = write_place(scope, note, place).await?;
+    Ok((Some(order), renumbered))
 }
 
 /// Whether `block`, a block of a trip, is a note of it: a page at the top of it.

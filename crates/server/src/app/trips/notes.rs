@@ -4,14 +4,11 @@
 //! around the room's document (`App::patch_block_as`), and the members are told of every
 //! note written as of any block.
 
-use fvoci_model::{
-    Block, Container, ContainerKind, NewTripNote, TripNote, TripNotePatch, TripSectionKind,
-    note_fields,
-};
+use fvoci_model::{Block, Container, ContainerKind, NewTripNote, TripNote, TripNotePatch};
 
 use super::EDIT_DENIED;
-use crate::app::App;
-use crate::app::blocks::{ChangeAction, ChangeNotification};
+use crate::app::blocks::{ChangeAction, ChangeNotification, log_notification};
+use crate::app::{App, Changes};
 use crate::error::{AppError, OrMissing as _};
 use crate::permissions::ContainerPermission;
 
@@ -92,40 +89,33 @@ impl App {
         patch.check_request()?;
         let trip = self.editing_trip(trip_id, user_id).await?;
         let note = self.trip_note_of(trip_id, note_id).await?;
-        let (section, _) = note_fields(&note.fields);
-        if patch.section_kind.unwrap_or(section) != TripSectionKind::Day
-            && matches!(patch.day_date, Some(Some(_)))
-        {
-            return Err(
-                AppError::bad_request("only a note of the section day has a dayDate")
-                    .with_field("dayDate"),
-            );
-        }
         self.check_body_files(trip_id, patch.body.new_body())
             .await?;
-        let after = patch.after.clone();
-        let block_patch = patch.into_block_patch(&note.fields);
-        let mut written = self
-            .patch_block_as(
-                &note.id,
-                &block_patch,
-                user_id,
-                ChangeNotification::Send,
-                None,
-            )
+        let whole_body = if patch.body.is_keep() {
+            Vec::new()
+        } else {
+            vec![(note.id.clone(), trip.id.clone())]
+        };
+        let (trip_owned, note_owned, user_owned) =
+            (trip.id.clone(), note.id.clone(), user_id.to_owned());
+        let written = self
+            .write_blocks(vec![trip.id.clone()], whole_body, async move |app| {
+                Ok(app
+                    .store_telling(ChangeNotification::Send)
+                    .patch_trip_note(&trip_owned, &note_owned, &patch, &user_owned)
+                    .await?)
+            })
             .await?;
-        if let Some(after) = after {
-            written = self
-                .write_tree(&trip, ChangeAction::Update, async || {
-                    self.store()
-                        .move_trip_note(trip_id, note_id, &after, user_id)
-                        .await
-                })
-                .await?;
-        }
+        log_notification(
+            ChangeNotification::Send,
+            ChangeAction::Update,
+            &written.first.id,
+        );
+        let first = written.first.clone();
+        self.tell(Changes::in_workspace(&trip.workspace_id).changed(written.into_blocks()));
         self.notify_trip_changed(&trip.workspace_id, trip_id, "notes")
             .await;
-        Ok(TripNote::from(written))
+        Ok(TripNote::from(first))
     }
 
     /// Deletes a note of a trip for an editor of it, with the comments on it, into the

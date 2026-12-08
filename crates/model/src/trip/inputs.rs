@@ -13,18 +13,27 @@ use crate::refusal::{RefusalReason, Refusals};
 
 /// Body for `PUT /api/v1/w/{workspaceId}/trips/{tripId}/settings`.
 ///
-/// Omitted fields preserve their current stored values; passing an empty string `""` for
-/// `startDate` or `endDate` clears that date, and `null` for `budgetHomeMinor` clears the
-/// budget.
+/// Omitted fields preserve their current stored values; passing `null` (or `""` for
+/// `startDate`/`endDate`) clears `startDate`, `endDate`, or `budgetHomeMinor`.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TripSettingsUpdate {
-    /// Optional trip start date (`YYYY-MM-DD`, or `""` to clear).
-    #[serde(default)]
-    pub start_date: Option<String>,
-    /// Optional trip end date (`YYYY-MM-DD`, or `""` to clear).
-    #[serde(default)]
-    pub end_date: Option<String>,
+    /// Optional trip start date (`YYYY-MM-DD`; `null` or `""` clears it).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub start_date: Option<Option<String>>,
+    /// Optional trip end date (`YYYY-MM-DD`; `null` or `""` clears it).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::serde_util::nullable_patch"
+    )]
+    #[schema(value_type = Option<String>)]
+    pub end_date: Option<Option<String>>,
     /// Home settlement currency code (e.g. `"KRW"`).
     #[serde(default)]
     pub home_currency: Option<String>,
@@ -62,8 +71,16 @@ impl TripSettingsUpdate {
     /// Returns [`Refusals`] when any field violates its constraints.
     pub fn validate(&self) -> Result<(), Refusals> {
         let mut refused = Refusals::new();
-        let start = self.start_date.as_deref().filter(|s| !s.is_empty());
-        let end = self.end_date.as_deref().filter(|s| !s.is_empty());
+        let start = self
+            .start_date
+            .as_ref()
+            .and_then(Option::as_deref)
+            .filter(|s| !s.is_empty());
+        let end = self
+            .end_date
+            .as_ref()
+            .and_then(Option::as_deref)
+            .filter(|s| !s.is_empty());
         check_opt_date(&mut refused, "startDate", start);
         check_opt_date(&mut refused, "endDate", end);
         if let (Some(start), Some(end)) = (start, end)

@@ -190,6 +190,8 @@ impl App {
         let notes = shared_notes(read.notes, &read.settings);
         let plan = extract_trip_note_places(&notes);
         let (expenses, settlement) = if read.settings.share_hide_expenses {
+            read.settings.budget_home_minor = None;
+            read.settings.exchange_rates.clear();
             (Vec::new(), None)
         } else {
             let summary = compute_trip_settlement(&read.settings, &read.travelers, &read.expenses);
@@ -208,6 +210,44 @@ impl App {
             expenses,
             settlement,
         })
+    }
+
+    /// Whether a public link on trip `container_id` exposes `file_id`: nothing when
+    /// `shareHideSensitiveNotes` is on, otherwise files shown by live notes and (unless
+    /// `shareHideExpenses` is on) receipts attached to expenses.
+    ///
+    /// # Errors
+    ///
+    /// Returns 404 if `container_id` is not a live `Trip`, or store errors.
+    pub async fn shared_trip_shows_file(
+        &self,
+        container_id: &str,
+        file_id: &str,
+    ) -> Result<bool, AppError> {
+        let settings = self.store().get_trip_settings(container_id).await?;
+        if settings.share_hide_sensitive_notes {
+            return Ok(false);
+        }
+        self.write_container_bodies(container_id).await?;
+        let read = self.store().read_trip(container_id).await?;
+        if read.settings.share_hide_sensitive_notes {
+            return Ok(false);
+        }
+        let in_notes = read
+            .notes
+            .iter()
+            .filter_map(|note| note.body.as_ref())
+            .any(|body| body.file_ids().contains(&file_id));
+        if in_notes {
+            return Ok(true);
+        }
+        if read.settings.share_hide_expenses {
+            return Ok(false);
+        }
+        Ok(read
+            .expenses
+            .iter()
+            .any(|expense| expense.file_ids.iter().any(|id| id == file_id)))
     }
 
     /// Broadcasts `tripChanged` to workspace listeners ONLY when the handle belongs to a

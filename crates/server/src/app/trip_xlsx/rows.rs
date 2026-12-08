@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{Refusals, TripList, shown_name};
+use fvoci_model::{Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, shown_name};
 
 use super::ooxml::{ParsedSheet, XlsxCell};
 use super::writer;
@@ -104,4 +104,50 @@ pub(super) fn text_at(row: &[XlsxCell], idx: Option<usize>) -> String {
     cell_at(row, idx).map_or_else(String::new, |c| {
         writer::unescape_formula(&c.text).to_owned()
     })
+}
+
+/// Which missing trip date bounds may be inferred from Day notes.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct InferBounds {
+    pub(super) start: bool,
+    pub(super) end: bool,
+}
+
+/// The trip's dates, where the money sheet gives none, from the days of its notes,
+/// never producing an inverted range (`end_date < start_date`).
+pub(super) fn infer_dates(
+    settings: &mut TripSettings,
+    notes: &[TripNoteSeed],
+    bounds: InferBounds,
+) {
+    let days = notes
+        .iter()
+        .filter(|note| note.section_kind == TripSectionKind::Day)
+        .filter_map(|note| note.day_date.as_deref());
+    let (first, last) = days.fold(
+        (None, None),
+        |(min, max): (Option<&str>, Option<&str>), day| {
+            (
+                Some(min.map_or(day, |min| min.min(day))),
+                Some(max.map_or(day, |max| max.max(day))),
+            )
+        },
+    );
+    if bounds.start
+        && settings.start_date.is_none()
+        && let Some(first) = first
+        && settings.end_date.as_deref().is_none_or(|end| first <= end)
+    {
+        settings.start_date = Some(first.to_owned());
+    }
+    if bounds.end
+        && settings.end_date.is_none()
+        && let Some(last) = last
+        && settings
+            .start_date
+            .as_deref()
+            .is_none_or(|start| last >= start)
+    {
+        settings.end_date = Some(last.to_owned());
+    }
 }

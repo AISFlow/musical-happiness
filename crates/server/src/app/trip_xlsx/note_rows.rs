@@ -341,15 +341,21 @@ fn run_of(node: &Value) -> Option<Run> {
     })
 }
 
-/// The time a line starts with (`H:MM` or `HH:MM`, then a space or nothing), and the rest.
+/// The time a line starts with (`H:MM` or `HH:MM`, `0:00`..=`23:59`, then a space or nothing), and the rest.
 fn split_time(text: &str) -> (&str, &str) {
     let digits = text.bytes().take_while(u8::is_ascii_digit).count();
     let clock_end = digits + 3;
     let is_clock = (1..=2).contains(&digits)
         && text.as_bytes().get(digits) == Some(&b':')
         && text
+            .get(..digits)
+            .and_then(|hh| hh.parse::<u32>().ok())
+            .is_some_and(|hh| hh < 24)
+        && text
             .get(digits + 1..clock_end)
-            .is_some_and(|mm| mm.bytes().all(|b| b.is_ascii_digit()))
+            .filter(|mm| mm.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|mm| mm.parse::<u32>().ok())
+            .is_some_and(|mm| mm < 60)
         && text[clock_end..]
             .chars()
             .next()

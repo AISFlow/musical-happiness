@@ -249,15 +249,15 @@ fn merge_settings_update(
     current: TripSettings,
     update: &TripSettingsUpdate,
 ) -> Result<TripSettings, StoreError> {
-    let start_date = match update.start_date.as_deref() {
+    let start_date = match update.start_date.as_ref().map(Option::as_deref) {
         None => current.start_date,
-        Some("") => None,
-        Some(d) => Some(d.to_owned()),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
     };
-    let end_date = match update.end_date.as_deref() {
+    let end_date = match update.end_date.as_ref().map(Option::as_deref) {
         None => current.end_date,
-        Some("") => None,
-        Some(d) => Some(d.to_owned()),
+        Some(None | Some("")) => None,
+        Some(Some(d)) => Some(d.to_owned()),
     };
     if let (Some(s), Some(e)) = (&start_date, &end_date)
         && e < s

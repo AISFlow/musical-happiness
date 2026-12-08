@@ -5,14 +5,17 @@
 
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+use std::time::Duration;
 
+use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{Body, TripImportResult, TripSnapshot};
 use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
-use serde_json::Value;
+use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-use crate::common::{Client, ROOT_WS, Setup};
+use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, carried_out};
 use crate::fake_geo::FakeGeo;
 
 /// A worksheet of inline-string cells, `None` for a cell left empty.
@@ -290,6 +293,147 @@ async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
         .get(&format!("{base}/export.xlsx"))
         .await
         .check_not_found();
+    // Unauthorized editor gets 404/403 before buffering upload.
+    send_workbook(
+        &ts.client2,
+        reqwest::Method::PUT,
+        &replace,
+        exported.body.clone(),
+    )
+    .await
+    .check_not_found();
+    ts.teardown().await;
+}
+
+fn build_replace_clearing_xlsx() -> Vec<u8> {
+    let workbook = r#"<workbook xmlns:r="r"><sheets>
+<sheet name="1_일정_노트" sheetId="1" r:id="rId1"/><sheet name="2_경비_정산" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
+    let rels = r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
+<Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>"#;
+    let notes = sheet_xml(&[
+        &[Some("구분/날짜"), Some("시각"), Some("장소 또는 내용")],
+        &[Some("2026-07-01"), None, Some("Day 1")],
+    ]);
+    let money = sheet_xml(&[
+        &[Some("여행 설정"), Some("값")],
+        &[Some("시작일"), Some("2026-07-10")],
+        &[Some("종료일")],
+        &[Some("환율")],
+        &[Some("예산(기준 통화)")],
+    ]);
+    let mut cursor = Cursor::new(Vec::new());
+    {
+        let mut zw = ZipWriter::new(&mut cursor);
+        for (name, body) in [
+            ("xl/workbook.xml", workbook.to_owned()),
+            ("xl/_rels/workbook.xml.rels", rels.to_owned()),
+            ("xl/worksheets/sheet1.xml", notes),
+            ("xl/worksheets/sheet2.xml", money),
+        ] {
+            zw.start_file(name, SimpleFileOptions::default())
+                .expect("start");
+            zw.write_all(body.as_bytes()).expect("write");
+        }
+        zw.finish().expect("finish");
+    }
+    cursor.into_inner()
+}
+
+/// Replacing a trip via `.xlsx` broadcasts trashed notes and comments as `blockDeleted`
+/// (not `blockChanged`) and clears `endDate`/`budgetHomeMinor` without creating inverted dates.
+#[tokio::test]
+async fn replace_trip_from_xlsx_broadcasts_deletions_and_clears_settings() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = crate::trips::create_trip(&ts.client, ROOT_WS, "WS Replace", "private").await;
+    let base = format!("{ROOT_WS}/trips/{}", trip.id);
+    ts.client
+        .put(
+            &format!("{base}/settings"),
+            &json!({
+                "startDate": "2026-07-01",
+                "endDate": "2026-07-05",
+                "budgetHomeMinor": 100_000,
+                "exchangeRates": { "USD": 1350.0 },
+            }),
+        )
+        .await
+        .check_ok();
+    let extra: fvoci_model::TripNote = ts
+        .client
+        .post(
+            &format!("{base}/notes"),
+            &json!({ "title": "Extra Day", "sectionKind": "day", "dayDate": "2026-07-04" }),
+        )
+        .await
+        .created_json();
+    let comment: Value = ts
+        .client
+        .post(
+            &format!("{base}/notes/{}/comments", extra.id),
+            &json!({ "body": crate::trips::lines_body(&["Gone with note"]) }),
+        )
+        .await
+        .created_json();
+    let comment_id = comment["id"].as_str().expect("comment id").to_owned();
+
+    let mut socket = ts.client.connect_websocket().await;
+    socket
+        .send(Message::Text(
+            json!({ "type": "subscribeWorkspace", "workspaceId": ROOT_WORKSPACE_ID })
+                .to_string()
+                .into(),
+        ))
+        .await
+        .expect("subscribe");
+    let _ = carried_out(ts.app.ws(), &mut socket).await;
+
+    send_workbook(
+        &ts.client,
+        reqwest::Method::PUT,
+        &format!("{base}/import-xlsx"),
+        build_replace_clearing_xlsx(),
+    )
+    .await
+    .check_ok();
+
+    let after: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(after.settings.start_date.as_deref(), Some("2026-07-10"));
+    assert_eq!(
+        after.settings.end_date, None,
+        "endDate cleared, not inverted"
+    );
+    assert_eq!(after.settings.budget_home_minor, None, "budget cleared");
+    assert!(after.settings.exchange_rates.is_empty(), "rates cleared");
+
+    let mut deleted_ids = Vec::new();
+    let mut live_updates = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(3), async {
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let val: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            if val["type"] == "blockChanged"
+                && let Some(id) = val["block"]["id"].as_str()
+                && (id == extra.id || id == comment_id)
+            {
+                if val["block"]["deletedAt"].as_i64().is_some() {
+                    deleted_ids.push(id.to_owned());
+                } else {
+                    live_updates.push(id.to_owned());
+                }
+            }
+            if deleted_ids.contains(&extra.id) && deleted_ids.contains(&comment_id) {
+                break;
+            }
+        }
+    })
+    .await;
+    assert!(
+        live_updates.is_empty(),
+        "trashed blocks must not broadcast as live updates: {live_updates:?}"
+    );
+    assert!(
+        deleted_ids.contains(&extra.id) && deleted_ids.contains(&comment_id),
+        "trashed note and comment broadcast with deletedAt tombstone: {deleted_ids:?}"
+    );
     ts.teardown().await;
 }
 

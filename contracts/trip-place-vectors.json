@@ -64,6 +64,36 @@
         { "ordinal": 1, "line": 0, "label": "이동", "time": "14:00", "lat": -33.8568, "lng": 151.2153, "source": "decimal_coords" },
         { "ordinal": 2, "line": 0, "label": "이동", "time": "14:00", "lat": -33.8523, "lng": 151.2108, "source": "decimal_coords" }
       ]
+    },
+    {
+      "name": "inline-formatted map link emits one place with its full label",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "12:00 " },
+          { "type": "text", "text": "Ichiran ", "marks": [{ "type": "link", "attrs": { "href": "https://maps.google.com/?q=35.6595,139.7005" } }] },
+          { "type": "text", "text": "Ramen", "marks": [{ "type": "link", "attrs": { "href": "https://maps.google.com/?q=35.6595,139.7005" } }, { "type": "bold" }] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "Ichiran Ramen", "time": "12:00", "lat": 35.6595, "lng": 139.7005, "source": "google_maps_url", "url": "https://maps.google.com/?q=35.6595,139.7005" }
+      ]
+    },
+    {
+      "name": "inline-formatted bare coordinates and URL stay whole",
+      "body": { "type": "doc", "content": [
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "10:30 시부야 35.6595, " },
+          { "type": "text", "text": "139.7005", "marks": [{ "type": "bold" }] }
+        ] },
+        { "type": "paragraph", "content": [
+          { "type": "text", "text": "https://www.google.com/maps/place/Senso-ji/@35.7148," },
+          { "type": "text", "text": "139.7967,17z", "marks": [{ "type": "italic" }] }
+        ] }
+      ] },
+      "places": [
+        { "ordinal": 1, "line": 0, "label": "시부야", "time": "10:30", "lat": 35.6595, "lng": 139.7005, "source": "decimal_coords" },
+        { "ordinal": 2, "line": 1, "label": "Senso-ji", "lat": 35.7148, "lng": 139.7967, "source": "google_maps_url", "url": "https://www.google.com/maps/place/Senso-ji/@35.7148,139.7967,17z" }
+      ]
     }
   ]
 }
