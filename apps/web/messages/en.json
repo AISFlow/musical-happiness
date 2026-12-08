@@ -4418,5 +4418,6 @@
   "shell_export_vault": "As an Obsidian vault (.zip)",
   "shell_import_format_obsidian": "Obsidian vault (.zip or folder)",
   "shell_import_hint_obsidian": "An Obsidian vault as a ZIP or a folder. Its notes become a wiki in {workspace}, with their front matter and links.",
-  "shell_import_vault": "Import an Obsidian vault as a new wiki"
+  "shell_import_vault": "Import an Obsidian vault as a new wiki",
+  "knowledge_not_read": "Properties not read: {detail}"
 }

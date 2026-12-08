@@ -62,8 +62,9 @@
       .then((read) => {
         if (here) kept = read;
       })
-      .catch(() => {
-        // The page is shown without its front matter; opening it again reads it again.
+      .catch((error: unknown) => {
+        // Said, not shown empty: an empty bar saved would write the page's front matter away.
+        if (here) problem = m.knowledge_not_read({ detail: detailOf(error) });
       });
     return () => {
       here = false;
@@ -85,6 +86,10 @@
 
   const fieldClass =
     'h-8 max-w-full min-w-0 rounded-lg border border-input-border bg-transparent px-1.5 text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50 dark:bg-input/30 fine:md:text-sm';
+
+  function detailOf(error: unknown): string {
+    return isBackendError(error) ? error.message : String(error);
+  }
 
   function shown(property: PageProperty): string {
     if (property.type === 'checkbox') {
@@ -158,9 +163,7 @@
       });
       editing = false;
     } catch (error) {
-      problem = m.knowledge_not_saved({
-        detail: isBackendError(error) ? error.message : String(error),
-      });
+      problem = m.knowledge_not_saved({ detail: detailOf(error) });
     } finally {
       saving = false;
     }
@@ -303,4 +306,6 @@
       </form>
     {/if}
   </section>
+{:else if knowledge && !kept && problem}
+  <p role="alert" class="pb-2 text-sm text-destructive">{problem}</p>
 {/if}

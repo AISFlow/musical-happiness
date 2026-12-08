@@ -4418,5 +4418,6 @@
   "shell_export_vault": "Obsidian 볼트(.zip)로",
   "shell_import_format_obsidian": "Obsidian 볼트 (.zip 또는 폴더)",
   "shell_import_hint_obsidian": "ZIP이나 폴더로 된 Obsidian 볼트입니다. 노트는 프런트매터와 링크를 지닌 채 {workspace}의 위키가 됩니다.",
-  "shell_import_vault": "Obsidian 볼트를 새 위키로 가져오기"
+  "shell_import_vault": "Obsidian 볼트를 새 위키로 가져오기",
+  "knowledge_not_read": "속성을 읽지 못했습니다: {detail}"
 }
