@@ -273,14 +273,26 @@ fn optional_token(
     text.map_or(Ok(()), |text| token(field, text))
 }
 
-/// Whether `text` is a period: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, in digits.
+/// Whether `text` is a calendar-valid period: `YYYY`, `YYYY-MM` or `YYYY-MM-DD`.
 fn is_period(text: &str) -> bool {
-    let digits =
-        |part: &str, len: usize| part.len() == len && part.bytes().all(|b| b.is_ascii_digit());
-    let mut parts = text.split('-');
-    let year = parts.next().is_some_and(|year| digits(year, 4));
-    let rest: Vec<&str> = parts.collect();
-    year && rest.len() <= 2 && rest.iter().all(|part| digits(part, 2))
+    let bytes = text.as_bytes();
+    let number = |slice: &[u8]| {
+        slice.iter().try_fold(0_u32, |sum, byte| {
+            byte.is_ascii_digit()
+                .then(|| sum * 10 + u32::from(byte - b'0'))
+        })
+    };
+    match bytes.len() {
+        4 => number(bytes).is_some_and(|year| year >= 1),
+        7 if bytes[4] == b'-' => {
+            matches!(
+                (number(&bytes[0..4]), number(&bytes[5..7])),
+                (Some(year), Some(month)) if year >= 1 && (1..=12).contains(&month)
+            )
+        }
+        10 => crate::is_calendar_date(text),
+        _ => false,
+    }
 }
 
 /// Refuses a list that is empty or longer than `most`, or names an item twice or one

@@ -18,7 +18,6 @@ use axum::routing::get;
 use crate::error::{AppError, ErrorKind, PROBLEMS_PATH, Reason, type_reference};
 use crate::error_response::problems_only;
 
-mod accounting;
 mod ai;
 mod archive;
 mod geo;
@@ -263,7 +262,6 @@ fn describe_reason(reason: Reason) -> &'static str {
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
         .or_else(|| geo::describe_geo(reason))
-        .or_else(|| accounting::describe_accounting(reason))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| archive::describe_archive(reason))

@@ -209,15 +209,12 @@ impl Server {
     pub fn router(&self) -> Router {
         let measured = self.app.metrics().is_kept();
         let api = api::router(&self.app)
-            .route_layer(middleware::from_fn_with_state(
-                self.app.clone(),
-                api::run_to_completion,
-            ))
             // Under the API prefix nothing is ever answered with the web app's page.
             .fallback(api_not_found)
             .method_not_allowed_fallback(method_not_allowed)
-            // Nor with an error in the framework's words.
-            .layer(middleware::from_fn(error_response::problems_only));
+            // Nor with an error in the framework's words, nor kept in any cache.
+            .layer(middleware::from_fn(error_response::problems_only))
+            .layer(middleware::from_fn(api::mark_not_cacheable));
         let api = if self.app.config().compress_responses {
             api.layer(compression())
                 .layer(middleware::from_fn(identity_is_always_acceptable))

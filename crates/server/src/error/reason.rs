@@ -364,11 +364,6 @@ reasons! {
     GeoRateLimited => "geo_rate_limited", "Too many geo proxy requests";
     /// Google Maps Platform did not answer or returned an invalid response.
     GeoUnavailable => "geo_unavailable", "Geo proxy unavailable";
-    /// The operator's accounting data service is not configured, did not answer in time,
-    /// or answered what its protocol does not say.
-    AccountingBridgeUnavailable => "accounting_bridge_unavailable", "Accounting data unavailable";
-    /// The operator's accounting data service refused the extraction as it was asked.
-    AccountingRequestRefused => "accounting_request_refused", "Extraction refused";
     /// Only free shared organizations can self-verify for the EDU plan.
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.

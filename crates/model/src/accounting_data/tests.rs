@@ -38,6 +38,36 @@ fn a_spec_is_held_to_its_shape_and_bounds() {
 }
 
 #[test]
+fn periods_must_be_calendar_real_dates() {
+    for good in ["2024", "2024-02", "2024-02-29", "2026-12-31"] {
+        let mut asked = spec();
+        asked.period_from = Some(good.to_owned());
+        asked.period_to = Some(good.to_owned());
+        assert_eq!(asked.check(), Ok(()), "{good}");
+    }
+    for bad in [
+        "0000",
+        "0000-01",
+        "0000-99-99",
+        "2026-00",
+        "2026-13",
+        "2026-00-45",
+        "2026-02-29",
+        "2026-02-31",
+        "2026-04-31",
+    ] {
+        let mut asked = spec();
+        asked.period_from = Some(bad.to_owned());
+        asked.period_to = None;
+        assert_eq!(
+            asked.check().map_err(|e| e.field),
+            Err("periodFrom"),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
 fn an_extraction_is_a_spec_or_its_text_and_not_both() {
     let of = |spec: Option<AccountingSpec>, text: Option<&str>| AccountingExtraction {
         spec,

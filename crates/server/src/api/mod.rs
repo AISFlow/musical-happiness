@@ -113,7 +113,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, MatchedPath, Request, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
-use axum::middleware::{self, Next};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -159,6 +159,8 @@ pub const MAX_USER_IDS: usize = 200;
 struct Routes {
     /// The routes that take JSON from a session.
     json: OpenApiRouter<App>,
+    /// The secret accounting data routes, gated before any matched-route middleware runs.
+    accounting: OpenApiRouter<App>,
     /// The routes anyone can send a body to: they come before there is a session.
     unauthenticated: OpenApiRouter<App>,
     /// The routes that take files.
@@ -176,7 +178,6 @@ fn routes() -> Routes {
         .merge(operator::routes())
         .merge(operator_mail::routes())
         .merge(operator_secret_modules::routes())
-        .merge(accounting_data::routes())
         .merge(plans::routes())
         .merge(api_tokens::routes())
         .merge(calendar_feed::routes())
@@ -258,6 +259,7 @@ fn routes() -> Routes {
     let unauthenticated = unauthenticated_routes();
     Routes {
         json,
+        accounting: accounting_data::routes(),
         unauthenticated,
         uploads,
         shared: shared::routes()
@@ -292,25 +294,18 @@ pub fn router(app: &App) -> Router<App> {
         limit: BodyLimit(app.config().max_request_bytes),
     };
     let routes = routes();
-    let json = Router::from(routes.json).layer(middleware::from_fn_with_state(
-        session_limit,
+    let unauth_limit = from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body);
+    let json = Router::from(routes.json).layer(from_fn_with_state(
+        session_limit.clone(),
         limit_session_request_body,
     ));
-    let unauthenticated = Router::from(routes.unauthenticated).layer(
-        middleware::from_fn_with_state(UNAUTHENTICATED_BODY_LIMIT, limit_request_body),
-    );
-    // Not behind the limits above. A file upload is limited to one part
-    // (`upload_part_bytes`) as it is read, and a part of an upload to its size. An
-    // archive comes as an upload in parts; its import is a JSON request.
+    let unauthenticated = Router::from(routes.unauthenticated).layer(unauth_limit.clone());
+    // Not behind the limits above: uploads and archives bound parts as they are read.
     let uploads = Router::from(routes.uploads);
-    // A shared board is read as anybody with its link reads it: a session that comes
-    // along is not looked at, not even to be renewed.
-    let shared = Router::from(routes.shared).layer(middleware::from_fn_with_state(
-        UNAUTHENTICATED_BODY_LIMIT,
-        limit_request_body,
-    ));
-    // The providers' events are posted by servers, with no session.
-    let mail_events = Router::from(routes.mail_events).layer(middleware::from_fn_with_state(
+    // Shared boards are read with their read token alone; any session is ignored.
+    let shared = Router::from(routes.shared).layer(unauth_limit);
+    // Mail provider webhooks are signed, with no session.
+    let mail_events = Router::from(routes.mail_events).layer(from_fn_with_state(
         mail_events::BODY_LIMIT,
         limit_request_body,
     ));
@@ -319,22 +314,22 @@ pub fn router(app: &App) -> Router<App> {
         .merge(json)
         .merge(unauthenticated)
         .merge(uploads)
-        .route_layer(middleware::from_fn_with_state(
+        .route_layer(from_fn_with_state(
             app.clone(),
             session::renew_session_cookie,
         ))
         .merge(shared)
         .merge(mail_events)
-        // The limits above are the ones that count, and they answer in the API's own
-        // shape; the framework's limit of 2 MB on what an extractor reads would cut in
-        // below them with an answer of its own.
+        // Enforce the limits above rather than Axum's default 2 MiB body cap.
         .layer(DefaultBodyLimit::disable())
-        .route_layer(middleware::from_fn_with_state(
-            app.clone(),
-            guard_against_forgery,
+        .route_layer(from_fn_with_state(app.clone(), guard_against_forgery))
+        .route_layer(from_fn(session::mark_safe_reads))
+        .route_layer(from_fn_with_state(app.clone(), run_to_completion))
+        .merge(accounting_data::gated_router(
+            app,
+            routes.accounting,
+            session_limit,
         ))
-        .route_layer(middleware::from_fn(mark_not_cacheable))
-        .route_layer(middleware::from_fn(session::mark_safe_reads))
 }
 
 /// The administration routes, with their full paths (`/api/v1/admin/...`).
@@ -345,7 +340,7 @@ pub fn admin_router() -> Router<App> {
     // The one body this socket takes is a password; it gets the small limit, and the
     // refusal in the API's own format.
     admin::routes()
-        .layer(middleware::from_fn_with_state(
+        .layer(from_fn_with_state(
             UNAUTHENTICATED_BODY_LIMIT,
             limit_request_body,
         ))
@@ -442,7 +437,7 @@ pub(crate) async fn run_to_completion(
 }
 
 /// API responses depend on who asks and change at any time, so no cache may keep them.
-async fn mark_not_cacheable(request: Request, next: Next) -> Response {
+pub(crate) async fn mark_not_cacheable(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
         .headers_mut()
