@@ -4,9 +4,12 @@
 //! workspace's `Shared Library` collection (leaving the owner's `/dav/personal/` tree
 //! untouched so Zotero sync never breaks) and copies `library_pages` in the same tx.
 //! Unsharing rebinds `dav_node_id` back to the owner's personal tree and deletes the
-//! managed workspace copy, cascading its `library_pages` atomically.
+//! managed `Shared Library` copy only when no other `library_items` row references it.
+//!
+//! Locks follow the strict global rank order:
+//! `Users -> LibraryItem (sorted) -> DavTree (sorted) -> Blob (sorted, once) -> OrgStorage`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fvoci_model::dav::library_item::{
     LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
@@ -16,12 +19,16 @@ use fvoci_model::paper::PaperVisibilityKind;
 use fvoci_model::{WorkspaceRole, new_id};
 
 use super::items::{VISIBLE_SELECT, VisibleLibraryItemRow, decode_visible_item_row};
+use super::pages::{
+    copy_pages_and_job_in_tx, ensure_managed_collection_in_tx, ensure_personal_root_in_tx,
+    ensure_workspace_root_in_tx, find_root_in_tx,
+};
 use crate::Store;
 use crate::blobs;
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::dav::nodes::find_child_in_tx;
 use crate::dav::tree;
-use crate::db::{Id, OptId, Param, Scope, Time};
+use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::storage_quota;
 
@@ -31,111 +38,26 @@ const PERSONAL_LIBRARY_DIR: &str = "Library";
 /// Result of [`Store::batch_set_library_visibility`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BatchVisibilityResult {
-    /// Updated items in request order.
+    /// Updated items in deduplicated request order.
     pub updated: Vec<VisibleLibraryItemRow>,
-    /// Requested item keys not owned by the caller.
+    /// Requested item keys not owned by the caller (or scoped to another workspace).
     pub not_found: Vec<String>,
     /// S3 blob paths whose `ref_count` dropped to `0` on unshare (delete after commit).
     pub zeroed_blob_paths: Vec<String>,
 }
 
-async fn ensure_managed_collection_in_tx(
-    scope: &mut Scope<'_>,
-    root: &DavNode,
-    name: &str,
-    actor_id: &str,
-) -> Result<DavNode, StoreError> {
-    if let Some(existing) = find_child_in_tx(scope, &root.id, name).await? {
-        return Ok(existing);
-    }
-    let now = scope.now_millis();
-    let id = new_id();
-    let etag = new_id();
-    let mut ins = scope.sql(
-        "INSERT INTO dav_nodes \
-         (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, size, etag, \
-          content_type, is_metadata_hidden, created_by, created_at, updated_at) VALUES (",
-    );
-    ins.bind(Id(&id))
-        .push_bind(", ", root.root_kind.as_str())
-        .push_bind(", ", OptId(root.owner_id.as_deref().unwrap_or_default()))
-        .push_bind(
-            ", ",
-            OptId(root.workspace_id.as_deref().unwrap_or_default()),
-        )
-        .push_bind(", ", Id(&root.id))
-        .push_bind(", ", name)
-        .push(", 'collection', NULL, 0")
-        .push_bind(", ", &etag)
-        .push(", 'httpd/unix-directory', false")
-        .push_bind(", ", OptId(actor_id))
-        .push_bind(", ", Time(now))
-        .push_bind(", ", Time(now))
-        .push(") ON CONFLICT DO NOTHING");
-    scope.execute(ins).await?;
-    find_child_in_tx(scope, &root.id, name)
-        .await?
-        .ok_or(StoreError::NoRows)
-}
-
-async fn copy_pages_and_job_in_tx(
-    scope: &mut Scope<'_>,
-    src_id: &str,
-    dst_id: &str,
-    dst_etag: &str,
-    now: i64,
-) -> Result<(), StoreError> {
-    let mut cp_pages = scope.sql(
-        "INSERT INTO library_pages \
-         (dav_node_id, page_number, content_text, search_vector, analyzer_version, source_etag, updated_at) \
-         SELECT ",
-    );
-    cp_pages
-        .bind(Id(dst_id))
-        .push(", page_number, content_text, search_vector, analyzer_version, ")
-        .bind(dst_etag)
-        .push_bind(", ", Time(now))
-        .push_bind(" FROM library_pages WHERE dav_node_id = ", Id(src_id));
-    scope.execute(cp_pages).await?;
-
-    let mut cp_job = scope.sql(
-        "INSERT INTO library_ingest_jobs \
-         (id, dav_node_id, node_etag, job_kind, status, attempts, max_attempts, next_attempt_at, \
-          leased_until, skip_reason, dead_letter_reason, page_count, created_at, updated_at) \
-         SELECT ",
-    );
-    cp_job
-        .bind(Id(&new_id()))
-        .push_bind(", ", Id(dst_id))
-        .push_bind(", ", dst_etag)
-        .push(
-            ", job_kind, CASE WHEN status = 'running' THEN 'pending' ELSE status END, \
-             0, max_attempts, ",
-        )
-        .bind(Time(now))
-        .push(", NULL, skip_reason, dead_letter_reason, page_count, ")
-        .bind(Time(now))
-        .push_bind(", ", Time(now))
-        .push_bind(" FROM library_ingest_jobs WHERE dav_node_id = ", Id(src_id));
-    scope.execute(cp_job).await?;
-    Ok(())
-}
-
-async fn clone_node_for_visibility_in_tx(
+async fn clone_node_prelocked_in_tx(
     scope: &mut Scope<'_>,
     src: &DavNode,
     dest_parent: &DavNode,
     dest_name: &str,
     actor_id: &str,
-    storage_cap: i64,
-) -> Result<DavNode, StoreError> {
+) -> Result<String, StoreError> {
     let Some(blob_id) = src.blob_id.as_deref() else {
         return Err(StoreError::InvalidInput("source DAV node has no blob"));
     };
-    let locked = blobs::lock_blobs_in_tx(scope, &[blob_id]).await?;
     let now = scope.now_millis();
-    let new_node_id = new_id();
-    let etag = new_id();
+    let (new_node_id, etag) = (new_id(), new_id());
     let mut ins = scope.sql(
         "INSERT INTO dav_nodes \
          (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, size, etag, \
@@ -166,20 +88,8 @@ async fn clone_node_for_visibility_in_tx(
         .push_bind(", ", Time(now))
         .push(")");
     scope.execute(ins).await?;
-
-    let deltas = vec![(blob_id.to_owned(), None, 1_i64)];
-    blobs::apply_locked_deltas_in_tx(scope, &locked, &deltas)
-        .await?
-        .ok_or_else(|| StoreError::not_found("blob"))?;
-    if src.size > 0 {
-        let expires = now.saturating_add(60_000);
-        let res = storage_quota::reserve_in_tx(scope, src.size, storage_cap, expires).await?;
-        storage_quota::settle_in_tx(scope, &res.id, src.size, storage_cap).await?;
-    }
     copy_pages_and_job_in_tx(scope, &src.id, &new_node_id, &etag, now).await?;
-    let mut sel = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
-    sel.bind(Id(&new_node_id));
-    scope.first(sel).await?.ok_or(StoreError::NoRows)
+    Ok(new_node_id)
 }
 
 async fn find_personal_node_for_blob_in_tx(
@@ -205,136 +115,14 @@ async fn unique_managed_name_in_tx(
     item_key: &str,
     base_name: &str,
 ) -> Result<String, StoreError> {
-    let prefix = format!("{item_key}-");
-    let stripped = base_name.strip_prefix(&prefix).unwrap_or(base_name);
+    let stripped = base_name
+        .strip_prefix(&format!("{item_key}-"))
+        .unwrap_or(base_name);
     let candidate = format!("{item_key}-{stripped}");
     if find_child_in_tx(scope, dir_id, &candidate).await?.is_none() {
         return Ok(candidate);
     }
     Ok(format!("{item_key}-{}-{stripped}", &new_id()[..8]))
-}
-
-async fn resolve_target_node_in_tx(
-    scope: &mut Scope<'_>,
-    item: &LibraryItem,
-    desired: &LibraryVisibility,
-    src: &DavNode,
-    personal_root: Option<&DavNode>,
-    workspace_root: Option<&DavNode>,
-    storage_cap: i64,
-) -> Result<(String, Option<String>), StoreError> {
-    let cleanup = (src.root_kind == DavRootKind::Workspace).then(|| src.id.clone());
-    match desired {
-        LibraryVisibility::Workspace(_) => {
-            let ws_root = workspace_root.ok_or_else(|| StoreError::not_found("dav_root"))?;
-            let dir =
-                ensure_managed_collection_in_tx(scope, ws_root, SHARED_LIBRARY_DIR, &item.owner_id)
-                    .await?;
-            let name = unique_managed_name_in_tx(scope, &dir.id, item.item_key.as_str(), &src.name)
-                .await?;
-            let cloned = clone_node_for_visibility_in_tx(
-                scope,
-                src,
-                &dir,
-                &name,
-                &item.owner_id,
-                storage_cap,
-            )
-            .await?;
-            Ok((cloned.id, cleanup))
-        }
-        LibraryVisibility::Owner => {
-            let reused = match src.blob_id.as_deref() {
-                Some(bid) => find_personal_node_for_blob_in_tx(scope, &item.owner_id, bid).await?,
-                None => None,
-            };
-            let node = if let Some(n) = reused {
-                n
-            } else {
-                let p_root = personal_root.ok_or_else(|| StoreError::not_found("dav_root"))?;
-                let dir = ensure_managed_collection_in_tx(
-                    scope,
-                    p_root,
-                    PERSONAL_LIBRARY_DIR,
-                    &item.owner_id,
-                )
-                .await?;
-                let name =
-                    unique_managed_name_in_tx(scope, &dir.id, item.item_key.as_str(), &src.name)
-                        .await?;
-                clone_node_for_visibility_in_tx(
-                    scope,
-                    src,
-                    &dir,
-                    &name,
-                    &item.owner_id,
-                    storage_cap,
-                )
-                .await?
-            };
-            Ok((node.id, cleanup))
-        }
-    }
-}
-
-async fn transition_one_item_in_tx(
-    scope: &mut Scope<'_>,
-    item: &LibraryItem,
-    desired: &LibraryVisibility,
-    personal_root: Option<&DavNode>,
-    workspace_root: Option<&DavNode>,
-    storage_cap: i64,
-    zeroed_blobs: &mut Vec<String>,
-) -> Result<(), StoreError> {
-    if &item.visibility == desired {
-        return Ok(());
-    }
-    let old_node: Option<DavNode> = match item.dav_node_id.as_deref() {
-        Some(node_id) => {
-            let mut q = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id = "]);
-            q.bind(Id(node_id));
-            scope.first(q).await?
-        }
-        None => None,
-    };
-    let (new_node_id, old_managed) = match old_node {
-        Some(ref src) => {
-            let (nid, clean) = resolve_target_node_in_tx(
-                scope,
-                item,
-                desired,
-                src,
-                personal_root,
-                workspace_root,
-                storage_cap,
-            )
-            .await?;
-            (Some(nid), clean)
-        }
-        None => (None, None),
-    };
-    let now = scope.now_millis();
-    let (vis_str, ws_val) = match desired {
-        LibraryVisibility::Owner => ("owner", ""),
-        LibraryVisibility::Workspace(ws) => ("workspace", ws.as_str()),
-    };
-    let mut upd = scope.sql("UPDATE library_items SET visibility = ");
-    upd.bind(vis_str)
-        .push_bind(", workspace_id = ", OptId(ws_val))
-        .push_bind(
-            ", dav_node_id = ",
-            OptId(new_node_id.as_deref().unwrap_or_default()),
-        )
-        .push_bind(", updated_at = ", Time(now))
-        .push_bind(" WHERE owner_id = ", Id(&item.owner_id))
-        .push_bind(" AND library_id = ", item.library_id.to_string())
-        .push_bind(" AND item_key = ", item.item_key.as_str());
-    scope.execute(upd).await?;
-    if let Some(old_ws_node_id) = old_managed {
-        let deleted = tree::release_subtree_in_tx(scope, &old_ws_node_id).await?;
-        zeroed_blobs.extend(deleted.zeroed_blob_paths);
-    }
-    Ok(())
 }
 
 async fn check_non_guest_workspace_member_in_tx(
@@ -343,8 +131,7 @@ async fn check_non_guest_workspace_member_in_tx(
     caller_id: &str,
 ) -> Result<(), StoreError> {
     let mut member = scope.sql(
-        "SELECT 1 FROM workspace_members AS wm \
-         JOIN workspaces AS w ON w.id = wm.workspace_id \
+        "SELECT 1 FROM workspace_members AS wm JOIN workspaces AS w ON w.id = wm.workspace_id \
          WHERE w.deleted_at IS NULL AND wm.workspace_id = ",
     );
     member
@@ -358,111 +145,346 @@ async fn check_non_guest_workspace_member_in_tx(
     }
 }
 
+async fn lock_owner_items_in_tx(
+    scope: &mut Scope<'_>,
+    caller_id: &str,
+    sorted_keys: &[(ZoteroLibraryId, ZoteroItemKey)],
+) -> Result<HashMap<(ZoteroLibraryId, ZoteroItemKey), LibraryItem>, StoreError> {
+    let lock_keys: Vec<String> = sorted_keys
+        .iter()
+        .map(|(lib, key)| format!("{caller_id}:{lib}:{}", key.as_str()))
+        .collect();
+    let mut sql = scope.sql(
+        "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
+         title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
+         updated_at FROM library_items WHERE owner_id = ",
+    );
+    sql.bind(Id(caller_id))
+        .push(" AND (library_id, item_key) IN (");
+    for (idx, (lib, key)) in sorted_keys.iter().enumerate() {
+        sql.push_bind(if idx == 0 { "(" } else { ", (" }, lib.to_string())
+            .push_bind(", ", key.as_str())
+            .push(")");
+    }
+    sql.push(") ORDER BY library_id ASC, item_key ASC")
+        .push_lock(scope.rows_lock(
+            LockRank::LibraryItem,
+            lock_keys.iter().map(String::as_str),
+            RowLock::Update,
+        ));
+    let rows: Vec<LibraryItem> = scope.all(sql).await?;
+    Ok(rows
+        .into_iter()
+        .map(|it| ((it.library_id, it.item_key.clone()), it))
+        .collect())
+}
+
+struct BatchContext<'a> {
+    workspace_id: &'a str,
+    desired: &'a LibraryVisibility,
+    personal_root: Option<&'a DavNode>,
+    workspace_root: Option<&'a DavNode>,
+    shared_dir_id: Option<String>,
+    storage_cap: i64,
+}
+
+async fn resolve_node_prelocked_in_tx(
+    scope: &mut Scope<'_>,
+    item: &LibraryItem,
+    src: &DavNode,
+    ctx: &BatchContext<'_>,
+) -> Result<(String, bool), StoreError> {
+    let (root, folder) = match ctx.desired {
+        LibraryVisibility::Workspace(_) => (ctx.workspace_root, SHARED_LIBRARY_DIR),
+        LibraryVisibility::Owner => {
+            if let Some(bid) = src.blob_id.as_deref()
+                && let Some(reused) =
+                    find_personal_node_for_blob_in_tx(scope, &item.owner_id, bid).await?
+            {
+                return Ok((reused.id, false));
+            }
+            (ctx.personal_root, PERSONAL_LIBRARY_DIR)
+        }
+    };
+    let root = root.ok_or_else(|| StoreError::not_found("dav_root"))?;
+    let dir = ensure_managed_collection_in_tx(scope, root, folder, &item.owner_id).await?;
+    let name = unique_managed_name_in_tx(scope, &dir.id, item.item_key.as_str(), &src.name).await?;
+    let id = clone_node_prelocked_in_tx(scope, src, &dir, &name, &item.owner_id).await?;
+    Ok((id, true))
+}
+
+async fn apply_batch_transitions_in_tx(
+    scope: &mut Scope<'_>,
+    ctx: &BatchContext<'_>,
+    changing: &[LibraryItem],
+    sources: &HashMap<String, DavNode>,
+    locked_blobs: &[(String, String, i64, i64)],
+) -> Result<Vec<String>, StoreError> {
+    let mut blob_deltas: Vec<(String, Option<String>, i64)> = Vec::new();
+    let mut net_bytes = 0_i64;
+    let mut cleanup: BTreeMap<String, DavNode> = BTreeMap::new();
+    let now = scope.now_millis();
+    let (vis_str, ws_val) = match ctx.desired {
+        LibraryVisibility::Owner => ("owner", ""),
+        LibraryVisibility::Workspace(ws) => ("workspace", ws.as_str()),
+    };
+    for item in changing {
+        let src = item.dav_node_id.as_deref().and_then(|n| sources.get(n));
+        let new_node_id = match src {
+            Some(node) => {
+                if node.root_kind == DavRootKind::Workspace
+                    && node.workspace_id.as_deref() == Some(ctx.workspace_id)
+                    && ctx
+                        .shared_dir_id
+                        .as_deref()
+                        .is_some_and(|sid| node.parent_id.as_deref() == Some(sid))
+                {
+                    cleanup.insert(node.id.clone(), node.clone());
+                }
+                let (nid, cloned) = resolve_node_prelocked_in_tx(scope, item, node, ctx).await?;
+                if cloned {
+                    if let Some(bid) = node.blob_id.as_deref() {
+                        blob_deltas.push((bid.to_owned(), None, 1));
+                    }
+                    net_bytes = net_bytes.saturating_add(node.size);
+                }
+                Some(nid)
+            }
+            None => None,
+        };
+        let mut upd = scope.sql("UPDATE library_items SET visibility = ");
+        upd.bind(vis_str)
+            .push_bind(", workspace_id = ", OptId(ws_val))
+            .push_bind(
+                ", dav_node_id = ",
+                OptId(new_node_id.as_deref().unwrap_or_default()),
+            )
+            .push_bind(", updated_at = ", Time(now))
+            .push_bind(" WHERE owner_id = ", Id(&item.owner_id))
+            .push_bind(" AND library_id = ", item.library_id.to_string())
+            .push_bind(" AND item_key = ", item.item_key.as_str());
+        scope.execute(upd).await?;
+    }
+    for (old_id, old_node) in cleanup {
+        let mut ref_check = scope.sql("SELECT 1 FROM library_items WHERE dav_node_id = ");
+        ref_check.bind(Id(&old_id));
+        if scope.exists(ref_check).await? {
+            continue;
+        }
+        let mut del = scope.sql("DELETE FROM dav_nodes WHERE id = ");
+        del.bind(Id(&old_id));
+        scope.execute(del).await?;
+        if let Some(bid) = old_node.blob_id.as_deref() {
+            blob_deltas.push((bid.to_owned(), None, -1));
+        }
+        net_bytes = net_bytes.saturating_sub(old_node.size);
+    }
+    let zeroed = if blob_deltas.is_empty() {
+        Vec::new()
+    } else {
+        blobs::apply_locked_deltas_in_tx(scope, locked_blobs, &blob_deltas)
+            .await?
+            .ok_or_else(|| StoreError::not_found("blob"))?
+    };
+    if net_bytes > 0 {
+        let res =
+            storage_quota::reserve_in_tx(scope, net_bytes, ctx.storage_cap, now + 60_000).await?;
+        storage_quota::settle_in_tx(scope, &res.id, net_bytes, ctx.storage_cap).await?;
+    } else if net_bytes < 0 {
+        storage_quota::adjust_used_bytes_in_tx(scope, None, net_bytes).await?;
+    }
+    Ok(zeroed)
+}
+
+async fn run_visibility_batch_in_tx(
+    scope: &mut Scope<'_>,
+    caller_id: &str,
+    workspace_id: &str,
+    unique_items: &[(ZoteroLibraryId, ZoteroItemKey)],
+    sorted_keys: &[(ZoteroLibraryId, ZoteroItemKey)],
+    target: PaperVisibilityKind,
+    storage_cap: i64,
+) -> Result<BatchVisibilityResult, StoreError> {
+    check_non_guest_workspace_member_in_tx(scope, workspace_id, caller_id).await?;
+    let desired = match target {
+        PaperVisibilityKind::Owner => LibraryVisibility::Owner,
+        PaperVisibilityKind::Workspace => LibraryVisibility::Workspace(workspace_id.to_owned()),
+    };
+    let personal_root = match target {
+        PaperVisibilityKind::Owner => Some(ensure_personal_root_in_tx(scope, caller_id).await?),
+        PaperVisibilityKind::Workspace => {
+            find_root_in_tx(scope, DavRootKind::Personal, caller_id).await?
+        }
+    };
+    let workspace_root = match target {
+        PaperVisibilityKind::Workspace => {
+            Some(ensure_workspace_root_in_tx(scope, workspace_id, caller_id).await?)
+        }
+        PaperVisibilityKind::Owner => {
+            find_root_in_tx(scope, DavRootKind::Workspace, workspace_id).await?
+        }
+    };
+    let locked_items = lock_owner_items_in_tx(scope, caller_id, sorted_keys).await?;
+    let (mut not_found, mut touched, mut changing) = (Vec::new(), Vec::new(), Vec::new());
+    let mut tree_nodes: BTreeSet<String> = personal_root
+        .iter()
+        .chain(workspace_root.iter())
+        .map(|r| r.id.clone())
+        .collect();
+    for (lib_id, key) in unique_items {
+        let Some(item) = locked_items.get(&(*lib_id, key.clone())) else {
+            not_found.push(key.as_str().to_owned());
+            continue;
+        };
+        if let LibraryVisibility::Workspace(ref ws) = item.visibility
+            && ws != workspace_id
+        {
+            not_found.push(key.as_str().to_owned());
+            continue;
+        }
+        touched.push((*lib_id, key.clone()));
+        if item.visibility != desired {
+            if let Some(ref nid) = item.dav_node_id {
+                tree_nodes.insert(nid.clone());
+            }
+            changing.push(item.clone());
+        }
+    }
+    let zeroed_blob_paths = if changing.is_empty() {
+        Vec::new()
+    } else {
+        execute_changing_items_in_tx(
+            scope,
+            &tree_nodes,
+            &changing,
+            workspace_id,
+            &desired,
+            personal_root.as_ref(),
+            workspace_root.as_ref(),
+            storage_cap,
+        )
+        .await?
+    };
+    let mut updated = Vec::with_capacity(touched.len());
+    for (lib_id, key) in touched {
+        let mut reload = scope.sql([VISIBLE_SELECT, "WHERE li.owner_id = "]);
+        reload
+            .bind(Id(caller_id))
+            .push_bind(" AND li.library_id = ", lib_id.to_string())
+            .push_bind(" AND li.item_key = ", key.as_str());
+        if let Some(row) = scope.fetch_optional(reload).await? {
+            updated.push(decode_visible_item_row(&row)?);
+        }
+    }
+    Ok(BatchVisibilityResult {
+        updated,
+        not_found,
+        zeroed_blob_paths,
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal batch transition helper grouping already-validated transaction state"
+)]
+async fn execute_changing_items_in_tx(
+    scope: &mut Scope<'_>,
+    tree_nodes: &BTreeSet<String>,
+    changing: &[LibraryItem],
+    workspace_id: &str,
+    desired: &LibraryVisibility,
+    personal_root: Option<&DavNode>,
+    workspace_root: Option<&DavNode>,
+    storage_cap: i64,
+) -> Result<Vec<String>, StoreError> {
+    let tree_refs: Vec<&str> = tree_nodes.iter().map(String::as_str).collect();
+    tree::lock_trees_in_tx(scope, &tree_refs).await?;
+    let src_ids: Vec<&str> = changing
+        .iter()
+        .filter_map(|it| it.dav_node_id.as_deref())
+        .collect();
+    let sources: HashMap<String, DavNode> = if src_ids.is_empty() {
+        HashMap::new()
+    } else {
+        let mut sql = scope.sql(["SELECT ", DAV_NODE_COLUMNS, " FROM dav_nodes WHERE id IN ("]);
+        sql.bind_list(src_ids.iter().map(|id| Id(id))).push(")");
+        let nodes: Vec<DavNode> = scope.all(sql).await?;
+        nodes.into_iter().map(|n| (n.id.clone(), n)).collect()
+    };
+    let blob_ids: Vec<&str> = sources
+        .values()
+        .filter_map(|n| n.blob_id.as_deref())
+        .collect();
+    let locked_blobs = if blob_ids.is_empty() {
+        Vec::new()
+    } else {
+        blobs::lock_blobs_in_tx(scope, &blob_ids).await?
+    };
+    let shared_dir_id = match workspace_root {
+        Some(ws_root) => find_child_in_tx(scope, &ws_root.id, SHARED_LIBRARY_DIR)
+            .await?
+            .map(|d| d.id),
+        None => None,
+    };
+    let ctx = BatchContext {
+        workspace_id,
+        desired,
+        personal_root,
+        workspace_root,
+        shared_dir_id,
+        storage_cap,
+    };
+    apply_batch_transitions_in_tx(scope, &ctx, changing, &sources, &locked_blobs).await
+}
+
 impl Store {
     /// Atomically changes visibility (`owner` <-> `workspace`) for one or more library items
-    /// owned by `caller_id`. Only the caller's own items are ever touched.
+    /// owned by `caller_id` within `workspace_id`.
     ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if the target workspace does not exist or `caller_id`
-    /// is not a non-guest member, [`StoreError::StorageFull`] if sharing exceeds org quota,
-    /// or [`StoreError::Database`].
+    /// Returns [`StoreError::NotFound`] if `workspace_id` does not exist or `caller_id` is
+    /// not a non-guest member, [`StoreError::StorageFull`] if sharing exceeds org quota, or
+    /// [`StoreError::Database`].
     pub async fn batch_set_library_visibility(
         &self,
         caller_id: &str,
+        workspace_id: &str,
         items: &[(ZoteroLibraryId, ZoteroItemKey)],
         target: PaperVisibilityKind,
-        target_workspace_id: Option<&str>,
         storage_cap: i64,
     ) -> Result<BatchVisibilityResult, StoreError> {
-        if items.is_empty() {
+        let mut seen = BTreeSet::new();
+        let mut unique_items = Vec::with_capacity(items.len());
+        for (lib_id, key) in items {
+            if seen.insert((lib_id.to_string(), key.as_str().to_owned())) {
+                unique_items.push((*lib_id, key.clone()));
+            }
+        }
+        if unique_items.is_empty() {
             return Ok(BatchVisibilityResult {
                 updated: Vec::new(),
                 not_found: Vec::new(),
                 zeroed_blob_paths: Vec::new(),
             });
         }
-        let desired = match (target, target_workspace_id) {
-            (PaperVisibilityKind::Owner, _) => LibraryVisibility::Owner,
-            (PaperVisibilityKind::Workspace, Some(ws)) => {
-                LibraryVisibility::Workspace(ws.to_owned())
-            }
-            (PaperVisibilityKind::Workspace, None) => {
-                return Err(StoreError::InvalidInput("workspace_id required to share"));
-            }
-        };
-        let personal_root = self.ensure_personal_root(caller_id).await.ok();
-        let workspace_root = match &desired {
-            LibraryVisibility::Workspace(ws) => {
-                Some(self.ensure_workspace_root(ws, caller_id).await?)
-            }
-            LibraryVisibility::Owner => None,
-        };
+        let mut sorted_keys = unique_items.clone();
+        sorted_keys.sort_by(|a, b| {
+            a.0.to_string()
+                .cmp(&b.0.to_string())
+                .then_with(|| a.1.as_str().cmp(b.1.as_str()))
+        });
         self.transaction(async |scope| {
-            if let LibraryVisibility::Workspace(ws) = &desired {
-                check_non_guest_workspace_member_in_tx(scope, ws, caller_id).await?;
-            }
-            let mut tree_nodes: BTreeSet<String> = BTreeSet::new();
-            if let Some(ref r) = personal_root {
-                tree_nodes.insert(r.id.clone());
-            }
-            if let Some(ref r) = workspace_root {
-                tree_nodes.insert(r.id.clone());
-            }
-            let mut found = Vec::with_capacity(items.len());
-            for (lib_id, key) in items {
-                let mut q = scope.sql(
-                    "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
-                     title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
-                     updated_at FROM library_items WHERE owner_id = ",
-                );
-                q.bind(Id(caller_id))
-                    .push_bind(" AND library_id = ", lib_id.to_string())
-                    .push_bind(" AND item_key = ", key.as_str());
-                let item: Option<LibraryItem> = scope.first(q).await?;
-                if let Some(ref it) = item
-                    && let Some(ref nid) = it.dav_node_id
-                {
-                    tree_nodes.insert(nid.clone());
-                }
-                found.push((item, *lib_id, key.clone()));
-            }
-            if !tree_nodes.is_empty() {
-                let refs: Vec<&str> = tree_nodes.iter().map(String::as_str).collect();
-                tree::lock_trees_in_tx(scope, &refs).await?;
-            }
-            let mut zeroed_blob_paths = Vec::new();
-            let mut updated = Vec::new();
-            let mut not_found = Vec::new();
-            for (maybe_item, lib_id, key) in found {
-                let Some(item) = maybe_item else {
-                    not_found.push(key.as_str().to_owned());
-                    continue;
-                };
-                transition_one_item_in_tx(
-                    scope,
-                    &item,
-                    &desired,
-                    personal_root.as_ref(),
-                    workspace_root.as_ref(),
-                    storage_cap,
-                    &mut zeroed_blob_paths,
-                )
-                .await?;
-                let mut reload = scope.sql([VISIBLE_SELECT, "WHERE li.owner_id = "]);
-                reload
-                    .bind(Id(caller_id))
-                    .push_bind(" AND li.library_id = ", lib_id.to_string())
-                    .push_bind(" AND li.item_key = ", key.as_str());
-                if let Some(row) = scope.fetch_optional(reload).await? {
-                    updated.push(decode_visible_item_row(&row)?);
-                }
-            }
-            Ok(BatchVisibilityResult {
-                updated,
-                not_found,
-                zeroed_blob_paths,
-            })
+            run_visibility_batch_in_tx(
+                scope,
+                caller_id,
+                workspace_id,
+                &unique_items,
+                &sorted_keys,
+                target,
+                storage_cap,
+            )
+            .await
         })
         .await
     }

@@ -265,10 +265,10 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
     // deleteBoardAutomation, enableBoardAutomation, disableBoardAutomation,
     // listBoardAutomationRuns), 106 with FSRS flashcards under `/learning/fsrs/`
     // (listFsrsCards, createFsrsCard, patchFsrsCard, deleteFsrsCard, reviewFsrsCard,
-    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), and 119 with Wave 25B
-    // library and card/block citation operations.
+    // resolveFsrsCardSource, importAnkiTsv, exportAnkiTsv), and 112 with the six Wave 25B
+    // card/block citation operations (all `/library/**` routes answer 404 to guests).
     assert_eq!(
-        count, 119,
+        count, 112,
         "the operations that moved or came after under the workspace, and the two that went"
     );
     assert!(violations.is_empty(), "{}", violations.join("\n"));

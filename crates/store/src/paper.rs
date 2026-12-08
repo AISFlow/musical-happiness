@@ -12,6 +12,9 @@ pub mod snippet;
 pub mod visibility;
 
 use fvoci_model::dav::library_item::{LibraryAuthor, LibraryItem, UpsertLibraryItem};
+use fvoci_model::dav::{DavNode, DavNodeKind};
+use fvoci_model::new_id;
+use fvoci_model::paper::{IngestStatus, SkipReason};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
@@ -19,7 +22,7 @@ use crate::db::{Id, Scope, Time};
 use crate::error::StoreError;
 
 pub use citations::NewPaperCitation;
-pub use items::VisibleLibraryItemRow;
+pub use items::{BatchImportBibliographyResult, VisibleLibraryItemRow};
 pub use jobs::{ClaimedIngestJob, IngestFailure, IngestJobKind, NodeIngestInfo};
 pub use pages::{PreparedPage, ReadPagesResult, StaleAnalyzerNode, prepare_pages_for_storage};
 pub use search::{PaperSearchInput, PaperSearchResult};
@@ -178,6 +181,203 @@ pub(crate) async fn upsert_item_search_in_tx(
              updated_at = EXCLUDED.updated_at",
         );
     scope.execute(sql).await?;
+    Ok(())
+}
+
+/// Atomic hook called from `dav::put::swap_in_blob_in_tx` whenever a WebDAV resource is
+/// created or overwritten (`previous.is_some()`).
+pub(crate) async fn on_dav_resource_written_in_tx(
+    scope: &mut Scope<'_>,
+    node: &DavNode,
+    previous: Option<&DavNode>,
+) -> Result<(), StoreError> {
+    let replaced = previous.is_some();
+    if replaced {
+        let mut del_pages = scope.sql("DELETE FROM library_pages WHERE dav_node_id = ");
+        del_pages.bind(Id(&node.id));
+        scope.execute(del_pages).await?;
+    }
+    if node.kind != DavNodeKind::Resource {
+        return Ok(());
+    }
+    if !jobs::is_extractable_dav_resource(&node.name, &node.content_type) {
+        if replaced {
+            let mut del_job = scope.sql("DELETE FROM library_ingest_jobs WHERE dav_node_id = ");
+            del_job.bind(Id(&node.id));
+            scope.execute(del_job).await?;
+        }
+        return Ok(());
+    }
+    let now = scope.now_millis();
+    let (status, skip_reason) = if node.size == 0 {
+        (IngestStatus::Skipped, Some(SkipReason::EmptyFile))
+    } else {
+        (IngestStatus::Pending, None)
+    };
+    jobs::upsert_job_in_tx(
+        scope,
+        &node.id,
+        &node.etag,
+        IngestJobKind::Extract,
+        status,
+        skip_reason,
+        now,
+    )
+    .await
+}
+
+/// Atomic hook called from `dav::copy_move::rebind_moved_in_tx` after a WebDAV `MOVE`.
+pub(crate) async fn on_dav_moved_in_tx(
+    scope: &mut Scope<'_>,
+    source: &DavNode,
+    dest_name: &str,
+    new_etag: &str,
+) -> Result<(), StoreError> {
+    if source.kind != DavNodeKind::Resource {
+        return Ok(());
+    }
+    if !jobs::is_extractable_dav_resource(dest_name, &source.content_type) {
+        for stmt in [
+            "DELETE FROM library_pages WHERE dav_node_id = ",
+            "DELETE FROM library_ingest_jobs WHERE dav_node_id = ",
+        ] {
+            let mut del = scope.sql(stmt);
+            del.bind(Id(&source.id));
+            scope.execute(del).await?;
+        }
+        return Ok(());
+    }
+    let now = scope.now_millis();
+    let mut upd_pages = scope.sql("UPDATE library_pages SET source_etag = ");
+    upd_pages
+        .bind(new_etag)
+        .push_bind(", updated_at = ", Time(now))
+        .push_bind(" WHERE dav_node_id = ", Id(&source.id));
+    scope.execute(upd_pages).await?;
+
+    let mut cur_job = scope.sql("SELECT status FROM library_ingest_jobs WHERE dav_node_id = ");
+    cur_job.bind(Id(&source.id));
+    let existing_status: Option<String> = scope.first(cur_job).await?;
+    let source_was_extractable =
+        jobs::is_extractable_dav_resource(&source.name, &source.content_type);
+    match existing_status.as_deref() {
+        Some("done" | "skipped" | "dead_letter") if source_was_extractable => {
+            let mut upd_job = scope.sql("UPDATE library_ingest_jobs SET node_etag = ");
+            upd_job
+                .bind(new_etag)
+                .push_bind(", updated_at = ", Time(now))
+                .push_bind(" WHERE dav_node_id = ", Id(&source.id));
+            scope.execute(upd_job).await?;
+            Ok(())
+        }
+        Some("pending" | "running") => {
+            let mut reset_job = scope.sql("UPDATE library_ingest_jobs SET node_etag = ");
+            reset_job
+                .bind(new_etag)
+                .push_bind(
+                    ", status = 'pending', leased_until = NULL, next_attempt_at = ",
+                    Time(now),
+                )
+                .push_bind(", updated_at = ", Time(now))
+                .push_bind(" WHERE dav_node_id = ", Id(&source.id));
+            scope.execute(reset_job).await?;
+            Ok(())
+        }
+        _ => {
+            let (status, skip_reason) = if source.size == 0 {
+                (IngestStatus::Skipped, Some(SkipReason::EmptyFile))
+            } else {
+                (IngestStatus::Pending, None)
+            };
+            jobs::upsert_job_in_tx(
+                scope,
+                &source.id,
+                new_etag,
+                IngestJobKind::Extract,
+                status,
+                skip_reason,
+                now,
+            )
+            .await
+        }
+    }
+}
+
+/// Atomic hook called from `dav::copy_move::copy_in_tx` after inserting copied `dav_nodes`
+/// and `library_pages`: records a completed job when pages were copied, or enqueues a fresh
+/// extraction job for every copied extractable resource that has no indexed pages yet.
+pub(crate) async fn on_dav_copied_in_tx(
+    scope: &mut Scope<'_>,
+    copied_root_id: &str,
+) -> Result<(), StoreError> {
+    let sql = crate::dav::tree::subtree_sql(
+        scope,
+        &[copied_root_id],
+        "SELECT d.id, d.name, d.content_type, d.size, d.etag, \
+         (SELECT count(*)::bigint FROM library_pages AS p \
+          WHERE p.org_id = d.org_id AND p.dav_node_id = d.id) \
+         FROM tree AS t \
+         JOIN dav_nodes AS d ON d.id = t.id \
+         WHERE NOT t.in_cycle AND d.kind = 'resource' AND NOT d.is_metadata_hidden \
+           AND (lower(d.content_type) = 'application/pdf' \
+                OR lower(d.name) LIKE '%.pdf' \
+                OR lower(d.name) LIKE '%.zip')",
+    );
+    let rows = scope.fetch_all(sql).await?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let now = scope.now_millis();
+    for row in &rows {
+        let (id, name, ct, size, etag, page_count) = (
+            row.id(0)?,
+            row.text(1)?,
+            row.text(2)?,
+            row.int(3)?,
+            row.text(4)?,
+            row.int(5)?,
+        );
+        if !jobs::is_extractable_dav_resource(&name, &ct) {
+            continue;
+        }
+        if page_count > 0 {
+            let mut ins = scope.sql(
+                "INSERT INTO library_ingest_jobs \
+                 (id, dav_node_id, node_etag, job_kind, status, attempts, max_attempts, \
+                  next_attempt_at, leased_until, skip_reason, dead_letter_reason, page_count, \
+                  created_at, updated_at) VALUES (",
+            );
+            ins.bind(Id(&new_id()))
+                .push_bind(", ", Id(&id))
+                .push_bind(", ", &etag)
+                .push_bind(
+                    ", 'extract', 'done', 0, ",
+                    i64::from(jobs::DEFAULT_INGEST_MAX_ATTEMPTS),
+                )
+                .push_bind(", ", Time(now))
+                .push_bind(", NULL, NULL, NULL, ", page_count)
+                .push_bind(", ", Time(now))
+                .push_bind(", ", Time(now))
+                .push(") ON CONFLICT (org_id, dav_node_id) DO NOTHING");
+            scope.execute(ins).await?;
+        } else {
+            let (status, skip_reason) = if size == 0 {
+                (IngestStatus::Skipped, Some(SkipReason::EmptyFile))
+            } else {
+                (IngestStatus::Pending, None)
+            };
+            jobs::upsert_job_in_tx(
+                scope,
+                &id,
+                &etag,
+                IngestJobKind::Extract,
+                status,
+                skip_reason,
+                now,
+            )
+            .await?;
+        }
+    }
     Ok(())
 }
 

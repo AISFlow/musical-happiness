@@ -1,5 +1,7 @@
 //! Bounded RIS (Research Information Systems) bibliography parser and bibliography unit tests.
 
+use crate::dav::library_item::{LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS};
+
 use super::{
     BibliographyParseError, MAX_BIBLIOGRAPHY_ENTRIES, ParsedBibEntry, RawEntry, extract_year,
     parse_single_author,
@@ -45,6 +47,7 @@ pub(super) fn parse_ris(text: &str) -> Result<Vec<ParsedBibEntry>, BibliographyP
             if !cont.is_empty()
                 && matches!(tag, "TI" | "T1" | "CT")
                 && let Some(ref mut t) = entry.title
+                && t.len() < LIBRARY_TITLE_MAX_CHARS.saturating_mul(4)
             {
                 t.push(' ');
                 t.push_str(cont);
@@ -83,7 +86,9 @@ fn apply_ris_field(entry: &mut RawEntry, tag: &str, val: &str) {
     match tag {
         "TI" | "T1" | "CT" if entry.title.is_none() => entry.title = Some(val.to_owned()),
         "AU" | "A1" | "A2" => {
-            if let Some(author) = parse_single_author(val) {
+            if entry.authors.len() < LIBRARY_MAX_AUTHORS
+                && let Some(author) = parse_single_author(val)
+            {
                 entry.authors.push(author);
             }
         }
@@ -151,6 +156,40 @@ mod tests {
         assert_eq!(
             parse_bibliography(huge.as_bytes(), Some(BibliographyFormat::BibTex)),
             Err(BibliographyParseError::TooManyEntries)
+        );
+    }
+
+    #[test]
+    fn large_bibtex_parses_in_linear_time_and_ris_caps_authors_early() {
+        let long_title = "word ".repeat(380);
+        let mut big_bib = String::with_capacity(1_900_000);
+        for i in 0..950 {
+            let _ = writeln!(
+                big_bib,
+                "@article{{key{i}, title = {{{long_title}{i}}}, author = {{Kim, Mina}}, year = {{2026}}}}"
+            );
+        }
+        assert!(big_bib.len() < super::super::MAX_BIBLIOGRAPHY_BYTES);
+        let started = std::time::Instant::now();
+        let parsed = parse_bibliography(big_bib.as_bytes(), Some(BibliographyFormat::BibTex))
+            .expect("950 long bib entries parse");
+        assert_eq!(parsed.len(), 950);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(2),
+            "clean_text must stay O(n), took {:?}",
+            started.elapsed()
+        );
+
+        let mut many_authors = String::from("TY  - JOUR\nTI  - Hyper-authored paper\n");
+        for i in 0..800 {
+            let _ = writeln!(many_authors, "AU  - Author{i}, First{i}");
+        }
+        many_authors.push_str("ER  -\n");
+        let ris_parsed = parse_bibliography(many_authors.as_bytes(), Some(BibliographyFormat::Ris))
+            .expect("hyper-authored ris");
+        assert_eq!(
+            ris_parsed[0].authors.as_ref().map(Vec::len),
+            Some(LIBRARY_MAX_AUTHORS)
         );
     }
 }

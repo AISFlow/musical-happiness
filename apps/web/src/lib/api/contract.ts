@@ -8194,7 +8194,8 @@ export interface paths {
         /**
          * Ingest a paper by DOI or arXiv identifier
          * @description Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or
-         *     arXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`.
+         *     arXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`. Returns 404 for
+         *     guests and personal spaces (no outbound network calls from personal spaces).
          */
         post: operations["ingestPaperIdentifier"];
         delete?: never;
@@ -34295,6 +34296,10 @@ export interface operations {
             query?: {
                 /** @description 8-character uppercase Zotero item key. */
                 itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
                 /** @description WebDAV resource UUID backing a library document. */
                 davNodeId?: string;
             };
@@ -34521,6 +34526,10 @@ export interface operations {
             query?: {
                 /** @description 8-character uppercase Zotero item key. */
                 itemKey?: string;
+                /** @description Owning member user UUID when disambiguating shared library items. */
+                ownerId?: string;
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`. */
+                libraryId?: string;
                 /** @description WebDAV resource UUID backing a library document. */
                 davNodeId?: string;
                 /** @description Inclusive 1-based starting page number (default 1). */

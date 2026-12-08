@@ -135,7 +135,7 @@ pub use paper_ingest::tend as tend_paper_ingest;
 pub(crate) use paper_ingest::{
     start_upkeep as start_paper_ingest_upkeep, warm_analyzer as warm_paper_analyzer,
 };
-pub use paper_library::PaperReader;
+pub use paper_library::{LibraryItemLocator, PaperReader};
 #[cfg(feature = "test-util")]
 pub use paper_remote::PaperRemoteOverride;
 pub use paper_remote::{PAPER_REMOTE_ALLOWED_HOSTS, validate_remote_paper_url};
@@ -352,6 +352,7 @@ struct Inner {
     basemap: Option<BasemapStore>,
     dav_token_limits: crate::auth::api_token::TokenLimits,
     pdf_extractor: fvoci_pdf_text::Extractor,
+    paper_http: reqwest::Client,
     paper_ingest_turn: tokio::sync::Mutex<()>,
     #[cfg(feature = "test-util")]
     paper_remote_override: std::sync::Mutex<Option<paper_remote::PaperRemoteOverride>>,

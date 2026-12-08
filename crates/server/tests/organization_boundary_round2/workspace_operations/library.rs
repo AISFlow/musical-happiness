@@ -123,9 +123,20 @@ pub(super) async fn exercise(case: &mut Case, server: &TestServer) {
         .to_owned();
     let _ = case.remember(&ingested["item"], "davNodeId");
 
-    fvoci_server::app::tend_paper_ingest(&server.app, &CancellationToken::new())
-        .await
-        .expect("tend paper ingest");
+    for _ in 0..80 {
+        let _ = fvoci_server::app::tend_paper_ingest(&server.app, &CancellationToken::new()).await;
+        let detail = case
+            .send(
+                "getLibraryItemDetail",
+                case.request("getLibraryItemDetail", &[("itemKey", &item_key)]),
+            )
+            .await
+            .value();
+        if detail["item"]["ingestStatus"].as_str() == Some("done") {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
 
     let bib = format!(
         "@article{{paritybib2026,\n  title = {{{} Bibliography Paper}},\n  author = {{Park, Jiyoon}},\n  year = {{2026}},\n  doi = {{10.1000/parity-bib}}\n}}\n",

@@ -3,15 +3,98 @@
 
 use std::fmt::Write as _;
 
-use fvoci_model::dav::library_item::LibraryAuthor;
+use fvoci_model::dav::library_item::{
+    LIBRARY_KEY_MAX_CHARS, LIBRARY_MAX_AUTHORS, LIBRARY_TITLE_MAX_CHARS, LIBRARY_VENUE_MAX_CHARS,
+    LibraryAuthor,
+};
 use fvoci_model::paper::deterministic_citekey;
 use quick_xml::Reader;
 use quick_xml::events::Event;
 use reqwest::Url;
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{PaperRemoteConfig, validate_remote_paper_url};
+use super::PAPER_REMOTE_ALLOWED_HOSTS;
+use crate::egress::{self, Addresses};
 use crate::error::AppError;
+
+/// Production or test-override endpoint configuration for remote DOI/arXiv fetches.
+#[derive(Debug, Clone)]
+pub(crate) struct PaperRemoteConfig {
+    pub(crate) crossref_base: String,
+    pub(crate) arxiv_api_base: String,
+    pub(crate) arxiv_pdf_base: String,
+    pub(crate) allowed_hosts: Vec<String>,
+    pub(crate) addresses: Addresses,
+}
+
+impl Default for PaperRemoteConfig {
+    fn default() -> Self {
+        Self {
+            crossref_base: "https://api.crossref.org".to_owned(),
+            arxiv_api_base: "https://export.arxiv.org".to_owned(),
+            arxiv_pdf_base: "https://arxiv.org".to_owned(),
+            allowed_hosts: PAPER_REMOTE_ALLOWED_HOSTS
+                .iter()
+                .map(|h| (*h).to_owned())
+                .collect(),
+            addresses: Addresses::PublicOnly,
+        }
+    }
+}
+
+/// Validates `url` against `#227` [`egress::check_target`] AND the closed host allowlist.
+///
+/// # Errors
+///
+/// Returns `AppError::bad_request` explaining the SSRF refusal.
+pub fn validate_remote_paper_url(
+    url: &Url,
+    allowed_hosts: &[String],
+    addresses: Addresses,
+) -> Result<(), AppError> {
+    egress::check_target(url, addresses)
+        .map_err(|why| AppError::bad_request(format_args!("outbound target refused: {why}")))?;
+    let host = url
+        .host_str()
+        .map_or_default(|h| h.trim_end_matches('.').to_ascii_lowercase());
+    if !allowed_hosts.iter().any(|allowed| allowed == &host) {
+        return Err(AppError::bad_request(format_args!(
+            "outbound host {host:?} is outside the DOI/arXiv allowlist"
+        )));
+    }
+    Ok(())
+}
+
+const MAX_AUTHOR_PART_CHARS: usize = 200;
+
+/// Normalizes remote metadata text to NFC, strips NUL and control characters, collapses
+/// whitespace, and truncates to `max_chars` in O(n) time.
+fn sanitize_remote_text(raw: &str, max_chars: usize) -> Option<String> {
+    let mut out = String::with_capacity(raw.len().min(max_chars.saturating_mul(4)));
+    let mut prev_space = true;
+    let mut count = 0_usize;
+    for ch in raw.nfc() {
+        if ch == '\0' || (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t')) {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !prev_space {
+                out.push(' ');
+                count += 1;
+                prev_space = true;
+            }
+        } else {
+            out.push(ch);
+            count += 1;
+            prev_space = false;
+        }
+        if count >= max_chars {
+            break;
+        }
+    }
+    let trimmed = out.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
 
 /// Metadata parsed from Crossref JSON or arXiv Atom XML.
 #[derive(Debug, Clone)]
@@ -80,22 +163,31 @@ pub(crate) fn parse_crossref_json(
     let title = w
         .title
         .into_iter()
-        .find(|t| !t.trim().is_empty())
-        .map(|t| t.trim().nfc().collect::<String>());
+        .find_map(|t| sanitize_remote_text(&t, LIBRARY_TITLE_MAX_CHARS));
     let authors: Vec<LibraryAuthor> = w
         .author
         .into_iter()
         .filter_map(|a| {
-            if a.family.is_none() && a.given.is_none() && a.name.is_none() {
+            let family = a
+                .family
+                .and_then(|s| sanitize_remote_text(&s, MAX_AUTHOR_PART_CHARS));
+            let given = a
+                .given
+                .and_then(|s| sanitize_remote_text(&s, MAX_AUTHOR_PART_CHARS));
+            let literal = a
+                .name
+                .and_then(|s| sanitize_remote_text(&s, MAX_AUTHOR_PART_CHARS));
+            if family.is_none() && given.is_none() && literal.is_none() {
                 None
             } else {
                 Some(LibraryAuthor {
-                    family: a.family.map(|s| s.trim().nfc().collect()),
-                    given: a.given.map(|s| s.trim().nfc().collect()),
-                    literal: a.name.map(|s| s.trim().nfc().collect()),
+                    family,
+                    given,
+                    literal,
                 })
             }
         })
+        .take(LIBRARY_MAX_AUTHORS)
         .collect();
     let authors = (!authors.is_empty()).then_some(authors);
     let year = w
@@ -107,10 +199,17 @@ pub(crate) fn parse_crossref_json(
     let venue = w
         .container_title
         .into_iter()
-        .find(|v| !v.trim().is_empty())
-        .map(|v| v.trim().nfc().collect::<String>());
-    let doi = w.doi.unwrap_or_else(|| doi_str.to_owned());
-    let citekey = deterministic_citekey(authors.as_deref(), year, title.as_deref(), &doi);
+        .find_map(|v| sanitize_remote_text(&v, LIBRARY_VENUE_MAX_CHARS));
+    let doi = w
+        .doi
+        .and_then(|d| sanitize_remote_text(&d, LIBRARY_KEY_MAX_CHARS))
+        .or_else(|| sanitize_remote_text(doi_str, LIBRARY_KEY_MAX_CHARS))
+        .unwrap_or_else(|| doi_str.chars().take(LIBRARY_KEY_MAX_CHARS).collect());
+    let citekey = sanitize_remote_text(
+        &deterministic_citekey(authors.as_deref(), year, title.as_deref(), &doi),
+        LIBRARY_KEY_MAX_CHARS,
+    )
+    .unwrap_or_else(|| "paper".to_owned());
 
     let mut oa_pdf_url = w.link.into_iter().find_map(|link| {
         let url_str = link.url?;
@@ -149,6 +248,44 @@ pub(crate) fn parse_crossref_json(
     })
 }
 
+#[derive(Default)]
+struct ArxivEntryAcc {
+    title: Option<String>,
+    authors: Vec<LibraryAuthor>,
+    year: Option<i32>,
+    doi: Option<String>,
+    venue: Option<String>,
+}
+
+impl ArxivEntryAcc {
+    fn apply_author_name(&mut self, cleaned: &str) {
+        if self.authors.len() < LIBRARY_MAX_AUTHORS
+            && let Some(author) = split_author_name(cleaned)
+        {
+            self.authors.push(author);
+        }
+    }
+
+    fn apply_entry_tag(&mut self, tag: &[u8], cleaned: &str) {
+        match tag {
+            b"title" => self.title = sanitize_remote_text(cleaned, LIBRARY_TITLE_MAX_CHARS),
+            b"published" => {
+                self.year = cleaned
+                    .get(..4)
+                    .and_then(|y| y.parse::<i32>().ok())
+                    .filter(|y| (1000..=9999).contains(y));
+            }
+            b"arxiv:doi" | b"doi" => {
+                self.doi = sanitize_remote_text(cleaned, LIBRARY_KEY_MAX_CHARS);
+            }
+            b"arxiv:journal_ref" | b"journal_ref" => {
+                self.venue = sanitize_remote_text(cleaned, LIBRARY_VENUE_MAX_CHARS);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Parses an arXiv Atom XML response (`export.arxiv.org/api/query`) using `quick-xml`.
 pub(crate) fn parse_arxiv_atom(
     bytes: &[u8],
@@ -158,14 +295,9 @@ pub(crate) fn parse_arxiv_atom(
     let mut reader = Reader::from_reader(bytes);
     reader.config_mut().trim_text(true);
     let mut buf = Vec::with_capacity(512);
-    let mut in_entry = false;
-    let mut in_author = false;
+    let (mut in_entry, mut in_author) = (false, false);
     let mut tag: Vec<u8> = Vec::new();
-    let mut title: Option<String> = None;
-    let mut authors: Vec<LibraryAuthor> = Vec::new();
-    let mut year: Option<i32> = None;
-    let mut doi: Option<String> = None;
-    let mut venue: Option<String> = None;
+    let mut acc = ArxivEntryAcc::default();
     let mut events = 0_usize;
 
     loop {
@@ -186,36 +318,21 @@ pub(crate) fn parse_arxiv_atom(
             }
             Ok(Event::End(e)) => {
                 let raw_name = e.name();
-                let name = raw_name.as_ref();
-                if name == b"entry" {
-                    break;
-                } else if name == b"author" {
-                    in_author = false;
+                match raw_name.as_ref() {
+                    b"entry" => break,
+                    b"author" => in_author = false,
+                    _ => {}
                 }
                 tag.clear();
             }
             Ok(Event::Text(t)) if in_entry => {
                 let Ok(text) = t.decode() else { continue };
                 let cleaned = text.split_whitespace().collect::<Vec<_>>().join(" ");
-                if cleaned.is_empty() {
-                    continue;
-                }
-                if in_author && tag == b"name" {
-                    authors.push(split_author_name(&cleaned));
-                } else if !in_author {
-                    match tag.as_slice() {
-                        b"title" => title = Some(cleaned.nfc().collect()),
-                        b"published" => {
-                            year = cleaned
-                                .get(..4)
-                                .and_then(|y| y.parse::<i32>().ok())
-                                .filter(|y| (1000..=9999).contains(y));
-                        }
-                        b"arxiv:doi" | b"doi" => doi = Some(cleaned),
-                        b"arxiv:journal_ref" | b"journal_ref" => {
-                            venue = Some(cleaned.nfc().collect());
-                        }
-                        _ => {}
+                if !cleaned.is_empty() {
+                    if in_author && tag == b"name" {
+                        acc.apply_author_name(&cleaned);
+                    } else if !in_author {
+                        acc.apply_entry_tag(&tag, &cleaned);
                     }
                 }
             }
@@ -231,14 +348,23 @@ pub(crate) fn parse_arxiv_atom(
     if !in_entry {
         return Err(AppError::not_found("arxiv_paper"));
     }
-    let authors_opt = (!authors.is_empty()).then_some(authors);
-    let venue_val = venue.or_else(|| Some("arXiv".to_owned()));
-    let citekey = deterministic_citekey(authors_opt.as_deref(), year, title.as_deref(), arxiv_id);
+    let authors_opt = (!acc.authors.is_empty()).then_some(acc.authors);
+    let venue_val = acc.venue.or_else(|| Some("arXiv".to_owned()));
+    let citekey = sanitize_remote_text(
+        &deterministic_citekey(
+            authors_opt.as_deref(),
+            acc.year,
+            acc.title.as_deref(),
+            arxiv_id,
+        ),
+        LIBRARY_KEY_MAX_CHARS,
+    )
+    .unwrap_or_else(|| "paper".to_owned());
     Ok(ResolvedRemotePaper {
-        title,
+        title: acc.title,
         authors: authors_opt,
-        year,
-        doi,
+        year: acc.year,
+        doi: acc.doi,
         venue: venue_val,
         citekey,
         oa_pdf_url: Some(format!(
@@ -248,20 +374,20 @@ pub(crate) fn parse_arxiv_atom(
     })
 }
 
-fn split_author_name(full: &str) -> LibraryAuthor {
-    let nfc: String = full.nfc().collect();
-    if let Some((given, family)) = nfc.rsplit_once(' ') {
-        LibraryAuthor {
+fn split_author_name(full: &str) -> Option<LibraryAuthor> {
+    let cleaned = sanitize_remote_text(full, MAX_AUTHOR_PART_CHARS)?;
+    if let Some((given, family)) = cleaned.rsplit_once(' ') {
+        Some(LibraryAuthor {
             family: Some(family.trim().to_owned()),
             given: Some(given.trim().to_owned()),
             literal: None,
-        }
+        })
     } else {
-        LibraryAuthor {
+        Some(LibraryAuthor {
             family: None,
             given: None,
-            literal: Some(nfc),
-        }
+            literal: Some(cleaned),
+        })
     }
 }
 
@@ -275,4 +401,74 @@ pub(crate) fn percent_encode_doi(doi: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crossref_and_arxiv_parsers_cap_authors_lengths_and_strip_nul() {
+        let cfg = PaperRemoteConfig::default();
+        let long_title = format!("Hyper\0Title {}", "A".repeat(3_000));
+        let long_venue = format!("CERN\0Journal {}", "V".repeat(2_000));
+        let authors_json: Vec<serde_json::Value> = (0..700)
+            .map(|i| serde_json::json!({"family": format!("Fam\0{i}"), "given": "G"}))
+            .collect();
+        let payload = serde_json::json!({
+            "message": {
+                "title": [long_title],
+                "container-title": [long_venue],
+                "author": authors_json,
+                "DOI": "10.1000/cern\0paper"
+            }
+        });
+        let parsed =
+            parse_crossref_json(payload.to_string().as_bytes(), "10.1000/cern", &cfg).expect("ok");
+        assert_eq!(
+            parsed.authors.as_ref().map(Vec::len),
+            Some(LIBRARY_MAX_AUTHORS)
+        );
+        let title = parsed.title.as_deref().expect("title");
+        assert!(title.chars().count() <= LIBRARY_TITLE_MAX_CHARS);
+        assert!(!title.contains('\0'));
+        let venue = parsed.venue.as_deref().expect("venue");
+        assert!(venue.chars().count() <= LIBRARY_VENUE_MAX_CHARS);
+        assert!(!venue.contains('\0'));
+        assert!(!parsed.doi.as_deref().unwrap_or("").contains('\0'));
+    }
+
+    #[test]
+    fn ssrf_allowlist_blocks_non_allowlisted_http_userinfo_and_private_ips() {
+        let cfg = PaperRemoteConfig::default();
+        for bad in [
+            "https://evil.example/works/10.1000/abc",
+            "https://api.crossref.org.evil.com/works/10.1000/abc",
+            "http://api.crossref.org/works/10.1000/abc",
+            "https://user:pass@api.crossref.org/works/10.1000/abc",
+            "https://127.0.0.1/pdf/2401.00001.pdf",
+            "https://10.0.0.1/pdf/2401.00001.pdf",
+            "https://192.168.1.1/pdf/2401.00001.pdf",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://[::1]/pdf/2401.00001.pdf",
+            "ftp://arxiv.org/pdf/2401.00001.pdf",
+        ] {
+            let url = reqwest::Url::parse(bad).expect("parsable url");
+            assert!(
+                validate_remote_paper_url(&url, &cfg.allowed_hosts, cfg.addresses).is_err(),
+                "must refuse SSRF URL: {bad}"
+            );
+        }
+        for good in [
+            "https://api.crossref.org/works/10.48550/arXiv.2401.12345",
+            "https://export.arxiv.org/api/query?id_list=2401.12345",
+            "https://arxiv.org/pdf/2401.12345.pdf",
+        ] {
+            let url = reqwest::Url::parse(good).expect("parsable url");
+            assert!(
+                validate_remote_paper_url(&url, &cfg.allowed_hosts, cfg.addresses).is_ok(),
+                "must allow official URL: {good}"
+            );
+        }
+    }
 }

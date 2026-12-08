@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use axum::Router;
 use axum::http::StatusCode as AxumStatus;
@@ -245,45 +247,72 @@ pub(super) fn build_symlink_zip() -> Vec<u8> {
     buf.into_inner()
 }
 
-/// Local mock server standing in for Crossref and arXiv during 1-click DOI/arXiv tests.
-pub(super) async fn start_mock_paper_remote(
-    pdf_bytes: Vec<u8>,
-) -> (String, tokio::task::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
-    let addr = listener.local_addr().expect("mock addr");
-    let base = format!("http://{addr}");
+struct MockRemotePayloads {
+    crossref: String,
+    evil_redirect: String,
+    same_a: String,
+    same_b: String,
+    reingest_no_pdf: String,
+    atom: String,
+}
 
-    let crossref_json = serde_json::json!({
-        "message": {
-            "DOI": "10.48550/arXiv.2401.12345",
-            "title": ["PostgreSQL 기반 한국어 논문 검색"],
-            "author": [{"given": "Jihoon", "family": "Lee"}],
-            "container-title": ["VLDB Workshop"],
-            "published-online": { "date-parts": [[2026, 2, 1]] },
-            "link": [{
-                "URL": format!("{base}/pdf/2401.12345.pdf"),
-                "content-type": "application/pdf"
-            }]
-        }
-    })
-    .to_string();
-
-    let evil_redirect_crossref = serde_json::json!({
-        "message": {
-            "DOI": "10.1000/evil-redirect",
-            "title": ["Redirect Trap Paper"],
-            "author": [{"given": "Ada", "family": "Lovelace"}],
-            "published-online": { "date-parts": [[2026, 1, 1]] },
-            "link": [{
-                "URL": format!("{base}/redirect-evil"),
-                "content-type": "application/pdf"
-            }]
-        }
-    })
-    .to_string();
-
-    let atom = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
+fn mock_remote_payloads(base: &str) -> MockRemotePayloads {
+    let same_citekey = |doi: &str, suffix: &str| {
+        serde_json::json!({
+            "message": {
+                "DOI": doi,
+                "title": [format!("Paper Study {suffix}")],
+                "author": [{"given": "Jihoon", "family": "Lee"}],
+                "published-online": { "date-parts": [[2026, 3, 1]] },
+                "link": [{
+                    "URL": format!("{base}/pdf/2401.12345.pdf"),
+                    "content-type": "application/pdf"
+                }]
+            }
+        })
+        .to_string()
+    };
+    MockRemotePayloads {
+        crossref: serde_json::json!({
+            "message": {
+                "DOI": "10.48550/arXiv.2401.12345",
+                "title": ["PostgreSQL 기반 한국어 논문 검색"],
+                "author": [{"given": "Jihoon", "family": "Lee"}],
+                "container-title": ["VLDB Workshop"],
+                "published-online": { "date-parts": [[2026, 2, 1]] },
+                "link": [{
+                    "URL": format!("{base}/pdf/2401.12345.pdf"),
+                    "content-type": "application/pdf"
+                }]
+            }
+        })
+        .to_string(),
+        evil_redirect: serde_json::json!({
+            "message": {
+                "DOI": "10.1000/evil-redirect",
+                "title": ["Redirect Trap Paper"],
+                "author": [{"given": "Ada", "family": "Lovelace"}],
+                "published-online": { "date-parts": [[2026, 1, 1]] },
+                "link": [{
+                    "URL": format!("{base}/redirect-evil"),
+                    "content-type": "application/pdf"
+                }]
+            }
+        })
+        .to_string(),
+        same_a: same_citekey("10.1000/same-citekey-a", "Alpha"),
+        same_b: same_citekey("10.1000/same-citekey-b", "Beta"),
+        reingest_no_pdf: serde_json::json!({
+            "message": {
+                "DOI": "10.1000/reingest-vis",
+                "title": ["Reingest Visibility Paper"],
+                "author": [{"given": "Mina", "family": "Park"}],
+                "published-online": { "date-parts": [[2026, 4, 1]] }
+            }
+        })
+        .to_string(),
+        atom: format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <entry>
     <id>http://arxiv.org/abs/2401.12345v1</id>
@@ -293,49 +322,107 @@ pub(super) async fn start_mock_paper_remote(
     <link title="pdf" href="{base}/pdf/2401.12345.pdf" rel="related" type="application/pdf"/>
   </entry>
 </feed>"#
-    );
+        ),
+    }
+}
 
+/// Local mock server standing in for Crossref and arXiv during 1-click DOI/arXiv tests,
+/// returning `(base_url, request_counter, server_handle)`.
+pub(super) async fn start_mock_paper_remote(
+    pdf_bytes: Vec<u8>,
+) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind mock");
+    let addr = listener.local_addr().expect("mock addr");
+    let base = format!("http://{addr}");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let p = mock_remote_payloads(&base);
+    let count_hit = || {
+        let c = Arc::clone(&hits);
+        move || {
+            c.fetch_add(1, Ordering::SeqCst);
+        }
+    };
+    let (c1, c2, c3, c4, c5, c6, c7, c8) = (
+        count_hit(),
+        count_hit(),
+        count_hit(),
+        count_hit(),
+        count_hit(),
+        count_hit(),
+        count_hit(),
+        count_hit(),
+    );
     let router = Router::new()
         .route(
             "/works/10.48550/arXiv.2401.12345",
             get(move || {
-                let body = crossref_json.clone();
+                c1();
+                let body = p.crossref.clone();
                 async move { ([(CONTENT_TYPE, "application/json")], body) }
             }),
         )
         .route(
             "/works/10.1000/evil-redirect",
             get(move || {
-                let body = evil_redirect_crossref.clone();
+                c2();
+                let body = p.evil_redirect.clone();
+                async move { ([(CONTENT_TYPE, "application/json")], body) }
+            }),
+        )
+        .route(
+            "/works/10.1000/same-citekey-a",
+            get(move || {
+                c3();
+                let body = p.same_a.clone();
+                async move { ([(CONTENT_TYPE, "application/json")], body) }
+            }),
+        )
+        .route(
+            "/works/10.1000/same-citekey-b",
+            get(move || {
+                c4();
+                let body = p.same_b.clone();
+                async move { ([(CONTENT_TYPE, "application/json")], body) }
+            }),
+        )
+        .route(
+            "/works/10.1000/reingest-vis",
+            get(move || {
+                c5();
+                let body = p.reingest_no_pdf.clone();
                 async move { ([(CONTENT_TYPE, "application/json")], body) }
             }),
         )
         .route(
             "/api/query",
             get(move || {
-                let body = atom.clone();
+                c6();
+                let body = p.atom.clone();
                 async move { ([(CONTENT_TYPE, "application/atom+xml")], body) }
             }),
         )
         .route(
             "/pdf/2401.12345.pdf",
             get(move || {
+                c7();
                 let bytes = pdf_bytes.clone();
                 async move { ([(CONTENT_TYPE, "application/pdf")], bytes) }
             }),
         )
         .route(
             "/redirect-evil",
-            get(|| async {
-                (
-                    AxumStatus::FOUND,
-                    [(LOCATION, "https://evil.example/secret.pdf")],
-                )
+            get(move || {
+                c8();
+                async {
+                    (
+                        AxumStatus::FOUND,
+                        [(LOCATION, "https://evil.example/secret.pdf")],
+                    )
+                }
             }),
         );
-
     let handle = tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
-    (base, handle)
+    (base, hits, handle)
 }

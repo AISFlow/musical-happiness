@@ -1,10 +1,14 @@
 //! Page-level NFC text and `tsvector` persistence (`library_pages`) and bounded page reads.
 
+use fvoci_model::dav::{DavNode, DavRootKind};
+use fvoci_model::new_id;
 use fvoci_model::paper::{PAPER_READ_MAX_BYTES, PageRange, PaperPageView};
 use unicode_normalization::UnicodeNormalization as _;
 
 use crate::Store;
-use crate::db::{Id, Scope, Time};
+use crate::dav::DAV_NODE_COLUMNS;
+use crate::dav::nodes::find_child_in_tx;
+use crate::db::{Id, LockRank, OptId, RowLock, Scope, Time};
 use crate::error::StoreError;
 use crate::paper::{MAX_ANALYZED_INPUT_BYTES, MAX_LEXEMES_BYTES, truncate_lexemes, truncate_utf8};
 
@@ -161,7 +165,8 @@ impl Store {
             let mut check = scope.sql("SELECT etag FROM dav_nodes WHERE id = ");
             check
                 .bind(Id(dav_node_id))
-                .push(" AND kind = 'resource' AND NOT is_metadata_hidden");
+                .push(" AND kind = 'resource' AND NOT is_metadata_hidden")
+                .push_lock(scope.row_lock(LockRank::DavNode, dav_node_id, RowLock::Share));
             let current_etag: Option<String> = scope.first(check).await?;
             if current_etag.as_deref() != Some(expected_etag) {
                 return Ok(false);
@@ -309,4 +314,179 @@ impl Store {
         })
         .await
     }
+}
+
+pub(super) async fn find_root_in_tx(
+    scope: &mut Scope<'_>,
+    root_kind: DavRootKind,
+    owner_or_ws_id: &str,
+) -> Result<Option<DavNode>, StoreError> {
+    let col = match root_kind {
+        DavRootKind::Personal => "owner_id",
+        DavRootKind::Workspace => "workspace_id",
+    };
+    let mut sel = scope.sql([
+        "SELECT ",
+        DAV_NODE_COLUMNS,
+        " FROM dav_nodes WHERE parent_id IS NULL AND root_kind = ",
+    ]);
+    sel.bind(root_kind.as_str())
+        .push(" AND ")
+        .push(col)
+        .push_bind(" = ", Id(owner_or_ws_id));
+    scope.first(sel).await
+}
+
+async fn insert_collection_in_tx(
+    scope: &mut Scope<'_>,
+    root_kind: DavRootKind,
+    owner_id: Option<&str>,
+    workspace_id: Option<&str>,
+    parent_id: Option<&str>,
+    name: &str,
+    actor_id: &str,
+) -> Result<(), StoreError> {
+    let now = scope.now_millis();
+    let (id, etag) = (new_id(), new_id());
+    let mut ins = scope.sql(
+        "INSERT INTO dav_nodes \
+         (id, root_kind, owner_id, workspace_id, parent_id, name, kind, blob_id, size, etag, \
+          content_type, is_metadata_hidden, created_by, created_at, updated_at) VALUES (",
+    );
+    ins.bind(Id(&id))
+        .push_bind(", ", root_kind.as_str())
+        .push_bind(", ", OptId(owner_id.unwrap_or_default()))
+        .push_bind(", ", OptId(workspace_id.unwrap_or_default()))
+        .push_bind(", ", OptId(parent_id.unwrap_or_default()))
+        .push_bind(", ", name)
+        .push(", 'collection', NULL, 0")
+        .push_bind(", ", &etag)
+        .push(", 'httpd/unix-directory', false")
+        .push_bind(", ", OptId(actor_id))
+        .push_bind(", ", Time(now))
+        .push_bind(", ", Time(now))
+        .push(") ON CONFLICT DO NOTHING");
+    scope
+        .execute(ins)
+        .await
+        .map_err(|e| e.missing_reference("workspace"))?;
+    Ok(())
+}
+
+pub(super) async fn ensure_personal_root_in_tx(
+    scope: &mut Scope<'_>,
+    owner_id: &str,
+) -> Result<DavNode, StoreError> {
+    if let Some(root) = find_root_in_tx(scope, DavRootKind::Personal, owner_id).await? {
+        return Ok(root);
+    }
+    let mut member = scope.sql("SELECT 1 FROM organization_members WHERE org_id = ");
+    member
+        .bind(scope.org()?)
+        .push_bind(" AND user_id = ", Id(owner_id));
+    if !crate::users::hold_in_use(scope, owner_id).await? || !scope.exists(member).await? {
+        return Err(StoreError::not_found("organization_member"));
+    }
+    insert_collection_in_tx(
+        scope,
+        DavRootKind::Personal,
+        Some(owner_id),
+        None,
+        None,
+        "",
+        owner_id,
+    )
+    .await?;
+    find_root_in_tx(scope, DavRootKind::Personal, owner_id)
+        .await?
+        .ok_or(StoreError::NoRows)
+}
+
+pub(super) async fn ensure_workspace_root_in_tx(
+    scope: &mut Scope<'_>,
+    workspace_id: &str,
+    actor_id: &str,
+) -> Result<DavNode, StoreError> {
+    if let Some(root) = find_root_in_tx(scope, DavRootKind::Workspace, workspace_id).await? {
+        return Ok(root);
+    }
+    insert_collection_in_tx(
+        scope,
+        DavRootKind::Workspace,
+        None,
+        Some(workspace_id),
+        None,
+        "",
+        actor_id,
+    )
+    .await?;
+    find_root_in_tx(scope, DavRootKind::Workspace, workspace_id)
+        .await?
+        .ok_or(StoreError::NoRows)
+}
+
+pub(super) async fn ensure_managed_collection_in_tx(
+    scope: &mut Scope<'_>,
+    root: &DavNode,
+    name: &str,
+    actor_id: &str,
+) -> Result<DavNode, StoreError> {
+    if let Some(existing) = find_child_in_tx(scope, &root.id, name).await? {
+        return Ok(existing);
+    }
+    insert_collection_in_tx(
+        scope,
+        root.root_kind,
+        root.owner_id.as_deref(),
+        root.workspace_id.as_deref(),
+        Some(&root.id),
+        name,
+        actor_id,
+    )
+    .await?;
+    find_child_in_tx(scope, &root.id, name)
+        .await?
+        .ok_or(StoreError::NoRows)
+}
+
+pub(super) async fn copy_pages_and_job_in_tx(
+    scope: &mut Scope<'_>,
+    src_id: &str,
+    dst_id: &str,
+    dst_etag: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    let mut cp_pages = scope.sql(
+        "INSERT INTO library_pages \
+         (dav_node_id, page_number, content_text, search_vector, analyzer_version, source_etag, updated_at) \
+         SELECT ",
+    );
+    cp_pages
+        .bind(Id(dst_id))
+        .push(", page_number, content_text, search_vector, analyzer_version, ")
+        .bind(dst_etag)
+        .push_bind(", ", Time(now))
+        .push_bind(" FROM library_pages WHERE dav_node_id = ", Id(src_id));
+    scope.execute(cp_pages).await?;
+    let mut cp_job = scope.sql(
+        "INSERT INTO library_ingest_jobs \
+         (id, dav_node_id, node_etag, job_kind, status, attempts, max_attempts, next_attempt_at, \
+          leased_until, skip_reason, dead_letter_reason, page_count, created_at, updated_at) \
+         SELECT ",
+    );
+    cp_job
+        .bind(Id(&new_id()))
+        .push_bind(", ", Id(dst_id))
+        .push_bind(", ", dst_etag)
+        .push(
+            ", job_kind, CASE WHEN status = 'running' THEN 'pending' ELSE status END, \
+             0, max_attempts, ",
+        )
+        .bind(Time(now))
+        .push(", NULL, skip_reason, dead_letter_reason, page_count, ")
+        .bind(Time(now))
+        .push_bind(", ", Time(now))
+        .push_bind(" FROM library_ingest_jobs WHERE dav_node_id = ", Id(src_id));
+    scope.execute(cp_job).await?;
+    Ok(())
 }

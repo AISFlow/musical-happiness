@@ -43698,6 +43698,24 @@
             }
           },
           {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "description": "WebDAV resource UUID backing a library document.",
             "in": "query",
             "name": "davNodeId",
@@ -43856,7 +43874,7 @@
     },
     "/api/v1/w/{workspaceId}/library/ingest/identifier": {
       "post": {
-        "description": "Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or\narXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`.",
+        "description": "Fetches bibliographic metadata (and Open-Access PDF when allowlisted) from Crossref or\narXiv under strict SSRF controls, gated by `can_ingest_doi_arxiv`. Returns 404 for\nguests and personal spaces (no outbound network calls from personal spaces).",
         "operationId": "ingestPaperIdentifier",
         "parameters": [
           {
@@ -44069,6 +44087,24 @@
             "description": "8-character uppercase Zotero item key.",
             "in": "query",
             "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Owning member user UUID when disambiguating shared library items.",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.",
+            "in": "query",
+            "name": "libraryId",
             "required": false,
             "schema": {
               "type": "string"

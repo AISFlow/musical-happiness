@@ -1,172 +1,82 @@
 //! Wave 25B `.bib`/`.ris` batch import, card/wiki citation management, and
 //! permission-filtered Lab Citation Backlinks.
 
-use fvoci_model::WorkspaceRole;
-use fvoci_model::dav::library_item::{
-    LibraryVisibility, UpsertLibraryItem, ZoteroItemKey, ZoteroLibraryId,
-};
+use fvoci_model::dav::library_item::{ZoteroItemKey, ZoteroLibraryId};
 use fvoci_model::paper::{
     BibliographyFormat, CreateCitationRequest, ImportBibliographyResponse, PaperBacklinksResponse,
-    PaperCitationView, PaperVisibilityKind, deterministic_citekey, deterministic_item_key,
-    parse_bibliography,
+    PaperCitationView, PaperVisibilityKind, parse_bibliography,
 };
+use fvoci_model::{WorkspaceRole, is_id};
 use fvoci_store::paper::NewPaperCitation;
 
 use super::App;
-use super::paper_library::{PaperReader, to_item_view};
+use super::paper_library::{LibraryItemLocator, PaperReader, require_non_guest, to_item_view};
 use crate::error::AppError;
 
 impl App {
     /// Imports `.bib` (BibTeX) or `.ris` bibliographic records (`<= 2 MiB`, `<= 1,000`
-    /// entries, zero external network calls), deduplicating per owner by DOI or citekey.
+    /// entries, zero external network calls) atomically in one transaction, deduplicating
+    /// per owner by DOI or citekey without overwriting existing fields with `None`.
     ///
     /// # Errors
     ///
-    /// Returns `400` on invalid/oversized bibliography, `403` for guests sharing to workspace.
+    /// Returns `400` on invalid/oversized bibliography, `404` for workspace guests.
     pub async fn import_bibliography(
         &self,
         reader: PaperReader<'_>,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         format: Option<BibliographyFormat>,
         visibility: PaperVisibilityKind,
     ) -> Result<ImportBibliographyResponse, AppError> {
-        if visibility == PaperVisibilityKind::Workspace && reader.role == WorkspaceRole::Guest {
-            return Err(AppError::forbidden(
-                "guests cannot import directly into a shared workspace",
-            ));
-        }
-        let entries =
-            parse_bibliography(bytes, format).map_err(|e| AppError::bad_request(e.to_string()))?;
-        let (mut imported, mut updated, mut skipped) = (0_u32, 0_u32, 0_u32);
-        let mut views = Vec::new();
-        for entry in entries {
-            if entry.title.is_none() && entry.doi.is_none() && entry.citekey.is_none() {
-                skipped += 1;
-                continue;
-            }
-            let (was_update, view) = self
-                .import_one_bib_entry(reader, entry, visibility, views.len())
-                .await?;
-            if was_update {
-                updated += 1;
-            } else {
-                imported += 1;
-            }
-            if let Some(v) = view {
-                views.push(v);
-            }
-        }
-        Ok(ImportBibliographyResponse {
-            imported,
-            updated,
-            skipped,
-            items: views,
-        })
-    }
-
-    async fn import_one_bib_entry(
-        &self,
-        reader: PaperReader<'_>,
-        entry: fvoci_model::paper::ParsedBibEntry,
-        visibility: PaperVisibilityKind,
-        current_views: usize,
-    ) -> Result<(bool, Option<fvoci_model::paper::LibraryItemView>), AppError> {
-        let citekey = entry.citekey.clone().unwrap_or_else(|| {
-            deterministic_citekey(
-                entry.authors.as_deref(),
-                entry.year,
-                entry.title.as_deref(),
-                entry.doi.as_deref().unwrap_or("paper"),
-            )
-        });
-        let existing = self
+        require_non_guest(reader)?;
+        let entries = tokio::task::spawn_blocking(move || parse_bibliography(&bytes, format))
+            .await
+            .map_err(|e| AppError::internal(format_args!("bibliography parse task failed: {e}")))?
+            .map_err(|e| AppError::bad_request(e.to_string()))?;
+        let batch = self
             .store()
-            .find_owner_library_item_by_doi_or_citekey(
+            .batch_import_bibliography_items(
                 reader.user_id,
-                entry.doi.as_deref(),
-                Some(&citekey),
+                reader.workspace_id,
+                visibility,
+                &entries,
             )
             .await?;
-        let was_update = existing.is_some();
-        let (item_key, lib_id, existing_dav, existing_vis) = if let Some(prev) = existing {
-            (
-                prev.item_key,
-                prev.library_id,
-                prev.dav_node_id,
-                Some(prev.visibility),
-            )
-        } else {
-            let seed = entry.doi.as_deref().map_or_else(
-                || format!("citekey:{citekey}"),
-                |d| format!("doi:{}", d.to_ascii_lowercase()),
-            );
-            (
-                deterministic_item_key(&seed),
-                ZoteroLibraryId::User(1),
-                None,
-                None,
-            )
-        };
-        let target_vis = existing_vis.unwrap_or_else(|| match visibility {
-            PaperVisibilityKind::Owner => LibraryVisibility::Owner,
-            PaperVisibilityKind::Workspace => {
-                LibraryVisibility::Workspace(reader.workspace_id.to_owned())
-            }
-        });
-        let stored = self
-            .store()
-            .upsert_library_item(&UpsertLibraryItem {
-                owner_id: reader.user_id.to_owned(),
-                library_id: lib_id,
-                item_key,
-                visibility: target_vis,
-                title: entry.title,
-                authors: entry.authors,
-                year: entry.year,
-                doi: entry.doi,
-                venue: entry.venue,
-                citekey: Some(citekey),
-                dav_node_id: existing_dav,
-            })
-            .await?;
-        let view = if current_views < 50 {
-            self.store()
-                .get_visible_library_item(
-                    reader.user_id,
-                    reader.workspace_id,
-                    &stored.owner_id,
-                    stored.library_id,
-                    &stored.item_key,
-                )
-                .await?
-                .map(|row| to_item_view(row, reader.user_id, 0))
-        } else {
-            None
-        };
-        Ok((was_update, view))
+        let items = batch
+            .items
+            .into_iter()
+            .map(|row| to_item_view(row, reader.user_id, 0))
+            .collect();
+        Ok(ImportBibliographyResponse {
+            imported: batch.imported,
+            updated: batch.updated,
+            skipped: batch.skipped,
+            items,
+        })
     }
 
     /// Returns permission-filtered Lab Citation Backlinks for a visible paper or DAV file.
     ///
     /// # Errors
     ///
-    /// Returns `400` on missing/invalid identifier or `404` if the paper is invisible.
+    /// Returns `400` on missing/invalid identifier or `404` if invisible or caller is a guest.
     pub async fn list_paper_backlinks(
         &self,
         reader: PaperReader<'_>,
-        item_key: Option<&str>,
-        dav_node_id: Option<&str>,
+        locator: LibraryItemLocator<'_>,
     ) -> Result<PaperBacklinksResponse, AppError> {
+        require_non_guest(reader)?;
         let readable = self.readable_citation_container_ids(reader).await?;
-        let backlinks = match (item_key, dav_node_id) {
+        let backlinks = match (locator.item_key, locator.dav_node_id) {
             (Some(raw_key), _) => {
-                let key = ZoteroItemKey::parse(raw_key)
-                    .map_err(|e| AppError::bad_request(format_args!("invalid itemKey: {e}")))?;
                 let row = self
-                    .store()
-                    .find_visible_library_item_by_key(reader.user_id, reader.workspace_id, &key)
-                    .await?
-                    .ok_or_else(|| AppError::not_found("library_item"))?;
+                    .resolve_visible_library_item(
+                        reader,
+                        raw_key,
+                        locator.owner_id,
+                        locator.library_id,
+                    )
+                    .await?;
                 self.store()
                     .list_paper_backlinks(
                         Some((&row.item.owner_id, row.item.library_id, &row.item.item_key)),
@@ -207,7 +117,13 @@ impl App {
     ) -> Result<Vec<PaperCitationView>, AppError> {
         Ok(self
             .store()
-            .list_citations_for_block(reader.user_id, reader.workspace_id, container_id, block_id)
+            .list_citations_for_block(
+                reader.user_id,
+                reader.workspace_id,
+                container_id,
+                block_id,
+                reader.role,
+            )
             .await?)
     }
 
@@ -223,32 +139,58 @@ impl App {
         block_id: &str,
         req: &CreateCitationRequest,
     ) -> Result<PaperCitationView, AppError> {
+        let is_guest = reader.role == WorkspaceRole::Guest;
         let parsed_item = match req.item_key.as_deref() {
             Some(raw_key) => {
                 let key = ZoteroItemKey::parse(raw_key)
                     .map_err(|e| AppError::bad_request(format_args!("invalid itemKey: {e}")))?;
-                let owner = req
-                    .owner_id
-                    .as_deref()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(reader.user_id)
-                    .to_owned();
-                let lib_id: ZoteroLibraryId = match req
+                let req_owner = req.owner_id.as_deref().filter(|s| !s.is_empty());
+                if let Some(oid) = req_owner
+                    && !is_id(oid)
+                {
+                    return Err(
+                        AppError::bad_request("ownerId must be a UUID").with_field("ownerId")
+                    );
+                }
+                let req_lib: Option<ZoteroLibraryId> = req
                     .library_id
                     .as_deref()
                     .filter(|s| !s.is_empty())
-                {
-                    Some(raw_lib) => raw_lib.parse().map_err(|e| {
-                        AppError::bad_request(format_args!("invalid libraryId: {e}"))
-                    })?,
-                    None => match self
-                        .store()
-                        .find_visible_library_item_by_key(reader.user_id, reader.workspace_id, &key)
-                        .await?
+                    .map(|raw| {
+                        raw.parse::<ZoteroLibraryId>().map_err(|e| {
+                            AppError::bad_request(format_args!("invalid libraryId: {e}"))
+                        })
+                    })
+                    .transpose()?;
+                let (owner, lib_id) = if is_guest {
+                    if let Some(oid) = req_owner
+                        && oid != reader.user_id
                     {
-                        Some(row) if row.item.owner_id == owner => row.item.library_id,
-                        _ => ZoteroLibraryId::User(1),
-                    },
+                        return Err(AppError::not_found("library_item"));
+                    }
+                    let lib = match req_lib {
+                        Some(l) => l,
+                        None => self
+                            .store()
+                            .find_owner_library_item_by_key(reader.user_id, &key)
+                            .await?
+                            .map_or(ZoteroLibraryId::User(1), |it| it.library_id),
+                    };
+                    (reader.user_id.to_owned(), lib)
+                } else if let Some(oid) = req_owner {
+                    (oid.to_owned(), req_lib.unwrap_or(ZoteroLibraryId::User(1)))
+                } else {
+                    let row = self
+                        .store()
+                        .find_visible_library_item_by_key(
+                            reader.user_id,
+                            reader.workspace_id,
+                            req_lib,
+                            &key,
+                        )
+                        .await?
+                        .ok_or_else(|| AppError::not_found("library_item"))?;
+                    (row.item.owner_id, row.item.library_id)
                 };
                 Some((owner, lib_id, key))
             }
@@ -268,6 +210,7 @@ impl App {
                 quote: req.quote.as_deref(),
                 actor_id: reader.user_id,
                 workspace_id: reader.workspace_id,
+                actor_role: reader.role,
             })
             .await?)
     }

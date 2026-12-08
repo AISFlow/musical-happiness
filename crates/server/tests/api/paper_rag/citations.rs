@@ -1,15 +1,16 @@
 //! Citations, Lab Citation Backlinks, DOI/arXiv ingest + entitlement gate, `.bib`/`.ris`,
 //! and PDF `file_text` integration tests for Wave 25B.
 
+use std::sync::atomic::Ordering;
+
 use fvoci_model::{ContainerMember, ContainerRole, ContainerVisibility, WorkspaceRole};
 use fvoci_server::app::PaperRemoteOverride;
 use fvoci_server::egress::Addresses;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
-use super::bearer_post;
 use super::fixtures::{build_unicode_pdf, start_mock_paper_remote};
+use super::{bearer_post, dav_put_ok, drain_dav_nodes, drain_personal_files};
 use crate::common::{Client, Setup, TEST_WORKSPACE_ID, TEST_WS, TestServer};
 use crate::dav_client::issue_dav_token;
 use crate::files::{upload, uploaded_id};
@@ -77,6 +78,20 @@ async fn setup_citation_targets(
         .created_json();
     let page_open = page_val["id"].as_str().expect("page id").to_owned();
 
+    let bob_id = ts.client2.me().await.id;
+    ts.client
+        .add_member_in(
+            TEST_WORKSPACE_ID,
+            &ContainerMember {
+                container_id: board_open.id.clone(),
+                user_id: bob_id,
+                role: ContainerRole::Editor,
+                synthetic: false,
+                inherited_role: None,
+            },
+        )
+        .await
+        .check_ok();
     ts.client
         .add_member_in(
             TEST_WORKSPACE_ID,
@@ -181,7 +196,20 @@ async fn assert_citation_validation_and_backlinks(
         .get(&format!("{TEST_WS}/cards/{card_open_id}/citations"))
         .await
         .ok_json();
-    assert_eq!(bob_shared[0]["canOpenFile"], true, "{bob_shared}");
+    // P3-3: metadata-only citation (no backing file) reveals item metadata once shared,
+    // while keeping `canOpenFile == false`.
+    assert_eq!(bob_shared[0]["ownerId"], alice_id, "{bob_shared}");
+    assert_eq!(bob_shared[0]["canOpenFile"], false, "{bob_shared}");
+    // P2-4: non-owner Bob can cite Alice's shared item omitting `ownerId`.
+    let created_by_bob: Value = ts
+        .client2
+        .post(
+            &format!("{TEST_WS}/cards/{card_open_id}/citations"),
+            &json!({"itemKey": item_key, "page": 2, "quote": "bob cites shared paper"}),
+        )
+        .await
+        .created_json();
+    assert_eq!(created_by_bob["ownerId"], alice_id, "{created_by_bob}");
 
     let alice_bl: Value = ts
         .client
@@ -190,40 +218,31 @@ async fn assert_citation_validation_and_backlinks(
         .ok_json();
     assert_eq!(
         alice_bl["backlinks"].as_array().map(Vec::len),
-        Some(3),
+        Some(4),
         "{alice_bl}"
     );
     let bob_bl: Value = ts
         .client2
-        .get(&format!("{TEST_WS}/library/backlinks?itemKey={item_key}"))
+        .get(&format!(
+            "{TEST_WS}/library/backlinks?itemKey={item_key}&ownerId={alice_id}&libraryId=users/1"
+        ))
         .await
         .ok_json();
     assert_eq!(
         bob_bl["backlinks"].as_array().map(Vec::len),
-        Some(2),
+        Some(3),
         "{bob_bl}"
     );
     assert!(
         !bob_bl.to_string().contains(card_secret_id),
         "secret card leaked: {bob_bl}"
     );
-    let carol_bl: Value = carol
+    // P0-1: Guest Carol is blocked with 404 on `/library/backlinks`.
+    carol
         .get(&format!("{TEST_WS}/library/backlinks?itemKey={item_key}"))
         .await
-        .ok_json();
-    assert_eq!(
-        carol_bl["backlinks"].as_array().map(Vec::len),
-        Some(1),
-        "{carol_bl}"
-    );
-    assert!(
-        carol_bl.to_string().contains(card_open_id),
-        "open card missing: {carol_bl}"
-    );
-    assert!(
-        !carol_bl.to_string().contains(page_open),
-        "wiki leaked to guest: {carol_bl}"
-    );
+        .check_not_found();
+    let _ = page_open;
     let bob_detail: Value = ts
         .client2
         .get(&format!("{TEST_WS}/library/items/{item_key}"))
@@ -375,18 +394,15 @@ async fn assert_ris_dedup_and_size_limit(ts: &TestServer) {
             .body(vec![b' '; 2 * 1024 * 1024 + 16]),
     )
     .await;
-    assert!(
-        matches!(
-            big_resp.status,
-            StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE
-        ),
-        "oversized bibliography should fail: {}",
+    assert_eq!(
+        big_resp.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "oversized bibliography must be rejected with 413 Payload Too Large: {}",
         big_resp.status
     );
 }
 
-#[tokio::test]
-async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
+async fn assert_doi_entitlement_gate() {
     let gated = Setup::native()
         .configure(entitlements_on)
         .start()
@@ -401,7 +417,11 @@ async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
         )
         .await;
     denied.check_forbidden();
-    assert_eq!(denied.error_reason(), "plan_limit");
+    assert_eq!(
+        denied.error_reason(),
+        "plan_limit",
+        "entitlement gate must return plan_limit"
+    );
     assert!(
         denied.text().contains("can_ingest_doi_arxiv"),
         "{}",
@@ -419,9 +439,123 @@ async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
         "{mcp_denied}"
     );
     gated.teardown().await;
+}
+
+async fn assert_same_citekey_and_reingest_visibility(
+    ts: &TestServer,
+    org_id: &str,
+    alice_id: &str,
+) {
+    let same_a: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/library/ingest/identifier"),
+            &json!({"identifier": "10.1000/same-citekey-a"}),
+        )
+        .await
+        .created_json();
+    let same_b: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/library/ingest/identifier"),
+            &json!({"identifier": "10.1000/same-citekey-b"}),
+        )
+        .await
+        .created_json();
+    assert_ne!(
+        same_a["item"]["davNodeId"], same_b["item"]["davNodeId"],
+        "distinct DOIs with identical citekey must keep distinct DAV files"
+    );
+
+    let dav_tok = issue_dav_token(
+        &ts.client,
+        json!({"name": "reingest-dav", "scopes": ["dav"], "orgId": org_id}),
+    )
+    .await;
+    dav_put_ok(
+        ts,
+        &dav_tok.token,
+        "/dav/personal/reingest-linked.pdf",
+        build_unicode_pdf(&["재수집 가시성 전환 본문"]),
+        "application/pdf",
+    )
+    .await;
+    drain_personal_files(ts, org_id, alice_id, &["reingest-linked.pdf"]).await;
+    let first_meta: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/library/ingest/identifier"),
+            &json!({"identifier": "10.1000/reingest-vis", "visibility": "owner"}),
+        )
+        .await
+        .created_json();
+    let reingest_key = first_meta["item"]["itemKey"]
+        .as_str()
+        .expect("key")
+        .to_owned();
+    let org_store = ts.app.store().for_org(org_id).expect("org");
+    let p_root = org_store
+        .ensure_personal_root(alice_id)
+        .await
+        .expect("root");
+    let linked_pdf = org_store
+        .resolve_dav_path(&p_root.id, &["reingest-linked.pdf"])
+        .await
+        .expect("resolve")
+        .target
+        .expect("pdf");
+    org_store
+        .upsert_library_item(&fvoci_model::dav::library_item::UpsertLibraryItem {
+            owner_id: alice_id.to_owned(),
+            library_id: fvoci_model::dav::library_item::ZoteroLibraryId::User(1),
+            item_key: fvoci_model::dav::library_item::ZoteroItemKey::parse(&reingest_key)
+                .expect("k"),
+            visibility: fvoci_model::dav::library_item::LibraryVisibility::Owner,
+            title: Some("Reingest Visibility Paper".to_owned()),
+            authors: None,
+            year: Some(2026),
+            doi: Some("10.1000/reingest-vis".to_owned()),
+            venue: None,
+            citekey: Some("park2026reingest".to_owned()),
+            dav_node_id: Some(linked_pdf.id),
+        })
+        .await
+        .expect("link pdf");
+    let transitioned: Value = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/library/ingest/identifier"),
+            &json!({"identifier": "10.1000/reingest-vis", "visibility": "workspace"}),
+        )
+        .await
+        .created_json();
+    assert_eq!(
+        transitioned["item"]["visibility"], "workspace",
+        "{transitioned}"
+    );
+    let bob_seen: Value = ts
+        .client2
+        .get(&format!("{TEST_WS}/library/items/{reingest_key}"))
+        .await
+        .ok_json();
+    assert_eq!(bob_seen["item"]["canOpenFile"], true, "{bob_seen}");
+}
+
+#[tokio::test]
+async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
+    assert_doi_entitlement_gate().await;
 
     let ts = Setup::native().start().await.init_basic().await;
-    let (mock_base, mock_handle) =
+    let alice_id = ts.client.me().await.id;
+    let org_id = ts
+        .app
+        .store()
+        .resolve_workspace(&alice_id, TEST_WORKSPACE_ID)
+        .await
+        .expect("ws")
+        .expect("ws")
+        .org_id;
+    let (mock_base, _hits, mock_handle) =
         start_mock_paper_remote(build_unicode_pdf(&["PostgreSQL 18 오픈액세스 논문 본문"])).await;
     ts.app.set_paper_remote_override(Some(PaperRemoteOverride {
         crossref_base: mock_base.clone(),
@@ -458,9 +592,13 @@ async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
         .created_json();
     assert_eq!(trap_res["pdfQueued"], false);
 
-    fvoci_server::app::tend_paper_ingest(&ts.app, &CancellationToken::new())
-        .await
-        .expect("tend");
+    assert_same_citekey_and_reingest_visibility(&ts, &org_id, &alice_id).await;
+
+    let doi_node = doi_res["item"]["davNodeId"]
+        .as_str()
+        .expect("doi node")
+        .to_owned();
+    drain_dav_nodes(&ts, &org_id, &[doi_node]).await;
     let found: Value = ts
         .client
         .get(&format!("{TEST_WS}/library/search?q=오픈액세스"))
@@ -469,6 +607,69 @@ async fn doi_arxiv_ingest_entitlement_gate_ssrf_and_bib_ris_import() {
     assert_ne!(found["hits"].as_array().expect("hits").len(), 0);
 
     assert_ris_dedup_and_size_limit(&ts).await;
+    mock_handle.abort();
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn personal_space_refuses_doi_arxiv_ingest_with_zero_outbound_http() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let (mock_base, hits, mock_handle) =
+        start_mock_paper_remote(build_unicode_pdf(&["never fetched"])).await;
+    ts.app.set_paper_remote_override(Some(PaperRemoteOverride {
+        crossref_base: mock_base.clone(),
+        arxiv_api_base: mock_base.clone(),
+        arxiv_pdf_base: mock_base,
+        allowed_hosts: vec!["127.0.0.1".to_owned()],
+        addresses: Addresses::Any,
+    }));
+
+    let workspaces: Value = ts.client.get("/users/me/workspaces").await.ok_json();
+    let personal_ws = workspaces
+        .as_array()
+        .expect("workspaces array")
+        .iter()
+        .find(|w| w["kind"].as_str() == Some("personal"))
+        .and_then(|w| w["id"].as_str())
+        .expect("personal workspace id")
+        .to_owned();
+
+    ts.client
+        .post(
+            &format!("/w/{personal_ws}/library/ingest/identifier"),
+            &json!({"identifier": "arXiv:2401.12345"}),
+        )
+        .await
+        .check_not_found();
+
+    let issued: fvoci_model::IssuedApiToken = ts
+        .client
+        .post(
+            "/users/me/api-tokens",
+            &json!({
+                "name": "personal-paper-agent",
+                "scope": "write",
+                "workspaceIds": [],
+                "allowPersonalSpace": true,
+                "password": crate::common::PASSWORD,
+            }),
+        )
+        .await
+        .created_json();
+    let agent = ts.client_with_token(&issued.token);
+    let mcp_refused = refused(
+        &agent,
+        "paper_ingest_identifier",
+        &json!({"workspaceId": personal_ws, "identifier": "10.48550/arXiv.2401.12345"}),
+    )
+    .await;
+    assert_eq!(mcp_refused["status"], 404, "{mcp_refused}");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "Personal Space must make ZERO outbound HTTP requests on identifier ingest"
+    );
+
     mock_handle.abort();
     ts.teardown().await;
 }

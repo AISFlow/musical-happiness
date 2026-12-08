@@ -28,14 +28,15 @@ use crate::scheduler::RecurringTask;
 /// Interval between background extraction sweeps.
 const UPKEEP_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Jobs claimed per sweep.
-const CLAIM_BATCH: i64 = 8;
+/// Jobs claimed per batch (matches `fvoci_pdf_text::Limits::concurrent_children = 2` so no
+/// leased job sits idle waiting for an extraction slot).
+const CLAIM_BATCH: i64 = 2;
 
-/// Concurrent extraction jobs per server (matches `fvoci_pdf_text::Limits::concurrent_children`).
-const CONCURRENCY: usize = 2;
+/// Maximum batches drained in one upkeep sweep (`CLAIM_BATCH * MAX_BATCHES_PER_SWEEP = 8`).
+const MAX_BATCHES_PER_SWEEP: usize = 4;
 
-/// Lease duration while extracting a single PDF or Zotero archive (2 minutes).
-const LEASE_MILLIS: i64 = 120_000;
+/// Lease duration while extracting a single PDF or Zotero archive (3 minutes, > 2x `wall_time`).
+const LEASE_MILLIS: i64 = 180_000;
 
 /// Per-archive timeout when unpacking a Zotero `.zip`.
 const ZOTERO_ZIP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -106,29 +107,28 @@ pub async fn tend(app: &App, stop: &CancellationToken) -> Result<usize, AppError
         }
     }
 
-    let now = now_millis();
-    let jobs = everyone
-        .store()
-        .claim_library_ingest_jobs(now, now.saturating_add(LEASE_MILLIS), CLAIM_BATCH)
-        .await?;
-    let total = jobs.len();
-    if jobs.is_empty() {
-        return Ok(0);
-    }
-
-    let mut queue = jobs.into_iter();
-    let mut in_flight = FuturesUnordered::new();
-    for _ in 0..CONCURRENCY {
-        if let Some(job) = queue.next() {
-            in_flight.push(process_job(app.clone(), job, stop.clone()));
-        }
-    }
-    while in_flight.next().await.is_some() {
+    let mut total = 0_usize;
+    for _ in 0..MAX_BATCHES_PER_SWEEP {
         if stop.is_cancelled() {
             break;
         }
-        if let Some(job) = queue.next() {
+        let now = now_millis();
+        let jobs = everyone
+            .store()
+            .claim_library_ingest_jobs(now, now.saturating_add(LEASE_MILLIS), CLAIM_BATCH)
+            .await?;
+        let batch_len = jobs.len();
+        if batch_len == 0 {
+            break;
+        }
+        total += batch_len;
+        let mut in_flight = FuturesUnordered::new();
+        for job in jobs {
             in_flight.push(process_job(app.clone(), job, stop.clone()));
+        }
+        while in_flight.next().await.is_some() {}
+        if i64::try_from(batch_len).unwrap_or(i64::MAX) < CLAIM_BATCH {
+            break;
         }
     }
     Ok(total)
@@ -308,8 +308,16 @@ async fn resolve_pdf_payload(
         .or_else(|| node.name.strip_suffix(".ZIP"))
         && let Ok(key) = ZoteroItemKey::parse(&stem.to_ascii_uppercase())
     {
-        // Best-effort read of sibling `<KEY>.prop` XML via `quick-xml` (bounded).
-        let _prop = load_sibling_zotero_prop(org_app, node, key.as_str()).await;
+        // Best-effort O(1) lookup of sibling `<KEY>.prop` XML via `quick-xml` (bounded).
+        if let Some(prop) = load_sibling_zotero_prop(org_app, node, key.as_str()).await {
+            tracing::debug!(
+                dav_node_id = %node.id,
+                item_key = %key.as_str(),
+                mtime_ms = ?prop.mtime_ms,
+                hash = ?prop.hash,
+                "parsed Zotero .prop sidecar"
+            );
+        }
         let unpacked = tokio::time::timeout(
             ZOTERO_ZIP_TIMEOUT,
             tokio::task::spawn_blocking(move || extract_pdf_from_zotero_zip(&raw)),
@@ -340,14 +348,12 @@ async fn load_sibling_zotero_prop(
 ) -> Option<super::paper_zotero::ZoteroProp> {
     let parent_id = node.parent_id.as_deref()?;
     let prop_name = format!("{item_key}.prop");
-    let children = org_app
+    let prop_node = org_app
         .store()
-        .list_dav_children_page(parent_id, None, 1024)
+        .resolve_dav_path(parent_id, &[&prop_name])
         .await
-        .ok()?;
-    let prop_node = children
-        .into_iter()
-        .find(|c| c.name.eq_ignore_ascii_case(&prop_name))?;
+        .ok()?
+        .target?;
     let blob_id = prop_node.blob_id.as_deref()?;
     let max = u64::try_from(MAX_ZOTERO_PROP_BYTES).unwrap_or(65_536);
     let bytes = read_blob_bounded(org_app, blob_id, prop_node.size, max)
@@ -365,40 +371,52 @@ async fn upsert_zotero_item_fallback(
     let Some(owner_id) = node.owner_id.as_deref().or(node.created_by.as_deref()) else {
         return;
     };
-    let visibility = match (node.root_kind, node.workspace_id.as_deref()) {
+    let node_visibility = match (node.root_kind, node.workspace_id.as_deref()) {
         (DavRootKind::Workspace, Some(ws)) => LibraryVisibility::Workspace(ws.to_owned()),
         _ => LibraryVisibility::Owner,
     };
-    let existing = org_app
+    let existing = match org_app
         .store()
-        .get_library_item(owner_id, ZoteroLibraryId::User(1), item_key)
+        .find_owner_library_item_by_key(owner_id, item_key)
         .await
-        .ok()
-        .flatten();
+    {
+        Ok(found) => found,
+        Err(error) => {
+            tracing::warn!(%error, item_key = %item_key.as_str(), "lookup zotero item failed");
+            return;
+        }
+    };
     let title_fallback = filename
         .strip_suffix(".pdf")
         .or_else(|| filename.strip_suffix(".PDF"))
         .unwrap_or(filename)
         .to_owned();
     let upsert = match existing {
-        Some(prev) => UpsertLibraryItem {
-            owner_id: prev.owner_id,
-            library_id: prev.library_id,
-            item_key: prev.item_key,
-            visibility: prev.visibility,
-            title: prev.title.or(Some(title_fallback)),
-            authors: prev.authors,
-            year: prev.year,
-            doi: prev.doi,
-            venue: prev.venue,
-            citekey: prev.citekey,
-            dav_node_id: Some(node.id.clone()),
-        },
+        Some(prev) => {
+            let dav_node_id = if prev.visibility == node_visibility {
+                Some(node.id.clone())
+            } else {
+                prev.dav_node_id
+            };
+            UpsertLibraryItem {
+                owner_id: prev.owner_id,
+                library_id: prev.library_id,
+                item_key: prev.item_key,
+                visibility: prev.visibility,
+                title: prev.title.or(Some(title_fallback)),
+                authors: prev.authors,
+                year: prev.year,
+                doi: prev.doi,
+                venue: prev.venue,
+                citekey: prev.citekey,
+                dav_node_id,
+            }
+        }
         None => UpsertLibraryItem {
             owner_id: owner_id.to_owned(),
             library_id: ZoteroLibraryId::User(1),
             item_key: item_key.clone(),
-            visibility,
+            visibility: node_visibility,
             title: Some(title_fallback),
             authors: None,
             year: None,
@@ -408,7 +426,14 @@ async fn upsert_zotero_item_fallback(
             dav_node_id: Some(node.id.clone()),
         },
     };
-    let _ = org_app.store().upsert_library_item(&upsert).await;
+    if let Err(error) = org_app.store().upsert_library_item(&upsert).await {
+        tracing::warn!(
+            %error,
+            dav_node_id = %node.id,
+            item_key = %item_key.as_str(),
+            "zotero fallback library_item upsert failed"
+        );
+    }
 }
 
 enum ReadBlobErr {

@@ -175,7 +175,11 @@ fn validate_safe_entry_path(path: &str) -> Result<(), ZoteroZipError> {
         return Err(ZoteroZipError::ZipSlip);
     }
     for seg in path.split('/') {
-        if seg == ".." || (seg.len() >= 2 && seg.as_bytes()[1] == b':') {
+        if seg == ".."
+            || (seg.len() >= 2
+                && seg.as_bytes()[0].is_ascii_alphabetic()
+                && seg.as_bytes()[1] == b':')
+        {
             return Err(ZoteroZipError::ZipSlip);
         }
     }
@@ -316,6 +320,11 @@ mod tests {
             validate_safe_entry_path("/abs/file.pdf"),
             Err(ZoteroZipError::ZipSlip)
         ));
+        assert!(matches!(
+            validate_safe_entry_path("C:evil.pdf"),
+            Err(ZoteroZipError::ZipSlip)
+        ));
+        assert!(validate_safe_entry_path("1: Introduction.pdf").is_ok());
         assert!(is_zotero_or_os_junk("__MACOSX/paper.pdf"));
         assert!(is_zotero_or_os_junk("._paper.pdf"));
         assert!(is_zotero_or_os_junk(".DS_Store"));

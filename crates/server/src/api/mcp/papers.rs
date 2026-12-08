@@ -14,7 +14,7 @@ use utoipa::ToSchema;
 
 use super::reads::to_json;
 use super::tools::{ToolError, enter};
-use crate::app::{App, Caller, PaperReader};
+use crate::app::{App, Caller, LibraryItemLocator, PaperReader};
 
 /// Arguments for `paper_search`.
 #[derive(Debug, Deserialize, ToSchema)]
@@ -41,6 +41,12 @@ pub(super) struct PaperReadPagesArguments {
     /// 8-character uppercase Zotero item key (provide either `itemKey` or `davNodeId`).
     #[serde(default)]
     pub(super) item_key: Option<String>,
+    /// Optional owning member user UUID when disambiguating shared library items.
+    #[serde(default)]
+    pub(super) owner_id: Option<String>,
+    /// Optional Zotero library identifier (`users/<id>` or `groups/<id>`), default `users/1`.
+    #[serde(default)]
+    pub(super) library_id: Option<String>,
     /// WebDAV file UUID (provide either `itemKey` or `davNodeId`).
     #[serde(default)]
     pub(super) dav_node_id: Option<String>,
@@ -75,7 +81,8 @@ pub(super) async fn paper_search(
         ApiTokenScope::Read,
         ContainerKinds::LINKED,
     )
-    .await?;
+    .await?
+    .require_no_guest()?;
     if args.query.trim().is_empty() || args.query.chars().count() > PAPER_SEARCH_MAX_QUERY_CHARS {
         return Err(ToolError::arguments(
             "query must be between 1 and 400 characters",
@@ -98,6 +105,7 @@ pub(super) async fn paper_search(
         user_id: &ws.caller.user_id,
         workspace_id: &ws.workspace_id,
         role: ws.role,
+        org_kind: ws.kind,
     };
     let res = ws
         .app
@@ -118,13 +126,19 @@ pub(super) async fn paper_read_pages(
         ApiTokenScope::Read,
         ContainerKinds::LINKED,
     )
-    .await?;
+    .await?
+    .require_no_guest()?;
     let range = PageRange::new(args.from_page, args.to_page)
         .map_err(|e| ToolError::arguments(&e.to_string()))?;
     if args.item_key.is_none() && args.dav_node_id.is_none() {
         return Err(ToolError::arguments(
             "either itemKey or davNodeId must be provided",
         ));
+    }
+    if let Some(ref oid) = args.owner_id
+        && !is_id(oid)
+    {
+        return Err(ToolError::arguments("ownerId must be a UUID"));
     }
     if let Some(ref nid) = args.dav_node_id
         && !is_id(nid)
@@ -135,16 +149,15 @@ pub(super) async fn paper_read_pages(
         user_id: &ws.caller.user_id,
         workspace_id: &ws.workspace_id,
         role: ws.role,
+        org_kind: ws.kind,
     };
-    let res = ws
-        .app
-        .read_library_pages(
-            reader,
-            args.item_key.as_deref(),
-            args.dav_node_id.as_deref(),
-            range,
-        )
-        .await?;
+    let locator = LibraryItemLocator {
+        item_key: args.item_key.as_deref(),
+        owner_id: args.owner_id.as_deref(),
+        library_id: args.library_id.as_deref(),
+        dav_node_id: args.dav_node_id.as_deref(),
+    };
+    let res = ws.app.read_library_pages(reader, locator, range).await?;
     Ok(to_json(&res)?)
 }
 
@@ -160,7 +173,8 @@ pub(super) async fn paper_ingest_identifier(
         ApiTokenScope::Write,
         ContainerKinds::LINKED,
     )
-    .await?;
+    .await?
+    .require_people()?;
     let visibility = match args.visibility.as_deref() {
         None | Some("owner") => PaperVisibilityKind::Owner,
         Some("workspace") => PaperVisibilityKind::Workspace,
@@ -174,6 +188,7 @@ pub(super) async fn paper_ingest_identifier(
         user_id: &ws.caller.user_id,
         workspace_id: &ws.workspace_id,
         role: ws.role,
+        org_kind: ws.kind,
     };
     let res = ws
         .app

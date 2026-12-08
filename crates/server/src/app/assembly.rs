@@ -88,6 +88,7 @@ impl App {
                 mail,
                 mail_events,
                 pdf_extractor: Self::build_pdf_extractor(config)?,
+                paper_http: super::paper_remote::build_paper_http_client(Addresses::PublicOnly)?,
                 auth,
                 login_limiter,
                 password_work,

@@ -1,8 +1,8 @@
 //! Durable PostgreSQL extraction & reindex job queue (`library_ingest_jobs`) plus atomic
 //! WebDAV `PUT` / `MOVE` / `COPY` page-purge and enqueue hooks.
 
+use fvoci_model::dav::is_finder_metadata_chatter;
 use fvoci_model::dav::library_item::ZoteroItemKey;
-use fvoci_model::dav::{DavNode, DavNodeKind, is_finder_metadata_chatter};
 use fvoci_model::new_id;
 use fvoci_model::paper::{IngestStatus, SkipReason, is_os_junk_filename};
 
@@ -128,96 +128,7 @@ pub enum IngestFailure {
     DeadLetter(i64),
 }
 
-/// Atomic hook called from `dav::put::swap_in_blob_in_tx` whenever a WebDAV resource is
-/// created or overwritten (`previous.is_some()`).
-///
-/// # Errors
-///
-/// Returns [`StoreError::Database`] on failure.
-pub(crate) async fn on_dav_resource_written_in_tx(
-    scope: &mut Scope<'_>,
-    node: &DavNode,
-    previous: Option<&DavNode>,
-) -> Result<(), StoreError> {
-    let replaced = previous.is_some();
-    if replaced {
-        let mut del_pages = scope.sql("DELETE FROM library_pages WHERE dav_node_id = ");
-        del_pages.bind(Id(&node.id));
-        scope.execute(del_pages).await?;
-    }
-    if node.kind != DavNodeKind::Resource {
-        return Ok(());
-    }
-    if !is_extractable_dav_resource(&node.name, &node.content_type) {
-        if replaced {
-            let mut del_job = scope.sql("DELETE FROM library_ingest_jobs WHERE dav_node_id = ");
-            del_job.bind(Id(&node.id));
-            scope.execute(del_job).await?;
-        }
-        return Ok(());
-    }
-    let now = scope.now_millis();
-    let (status, skip_reason) = if node.size == 0 {
-        (IngestStatus::Skipped, Some(SkipReason::EmptyFile))
-    } else {
-        (IngestStatus::Pending, None)
-    };
-    upsert_job_in_tx(
-        scope,
-        &node.id,
-        &node.etag,
-        IngestJobKind::Extract,
-        status,
-        skip_reason,
-        now,
-    )
-    .await
-}
-
-/// Atomic hook called from `dav::copy_move::rebind_moved_in_tx` after a WebDAV `MOVE`.
-///
-/// - If the destination name is Finder metadata chatter, OS junk, or non-extractable (for
-///   a moved resource), purges its `library_pages` and `library_ingest_jobs` immediately.
-/// - Otherwise updates `library_pages.source_etag` and any pending job's `node_etag` to
-///   `new_etag` so the moved resource stays consistent without stale etags.
-///
-/// # Errors
-///
-/// Returns [`StoreError::Database`] on failure.
-pub(crate) async fn on_dav_moved_in_tx(
-    scope: &mut Scope<'_>,
-    source: &DavNode,
-    dest_name: &str,
-    new_etag: &str,
-) -> Result<(), StoreError> {
-    if source.kind != DavNodeKind::Resource {
-        return Ok(());
-    }
-    if !is_extractable_dav_resource(dest_name, &source.content_type) {
-        let mut del_pages = scope.sql("DELETE FROM library_pages WHERE dav_node_id = ");
-        del_pages.bind(Id(&source.id));
-        scope.execute(del_pages).await?;
-        let mut del_job = scope.sql("DELETE FROM library_ingest_jobs WHERE dav_node_id = ");
-        del_job.bind(Id(&source.id));
-        scope.execute(del_job).await?;
-        return Ok(());
-    }
-    let now = scope.now_millis();
-    let mut upd_pages = scope.sql("UPDATE library_pages SET source_etag = ");
-    upd_pages
-        .bind(new_etag)
-        .push_bind(", updated_at = ", Time(now))
-        .push_bind(" WHERE dav_node_id = ", Id(&source.id));
-    scope.execute(upd_pages).await?;
-    let mut upd_job = scope.sql("UPDATE library_ingest_jobs SET node_etag = ");
-    upd_job
-        .bind(new_etag)
-        .push_bind(", updated_at = ", Time(now))
-        .push_bind(" WHERE dav_node_id = ", Id(&source.id))
-        .push(" AND status = 'pending'");
-    scope.execute(upd_job).await?;
-    Ok(())
-}
+pub(crate) use super::{on_dav_copied_in_tx, on_dav_moved_in_tx, on_dav_resource_written_in_tx};
 
 /// Upserts one `library_ingest_jobs` row keyed by `(org_id, dav_node_id)`.
 pub(crate) async fn upsert_job_in_tx(
@@ -313,6 +224,20 @@ impl Store {
         batch_size: i64,
     ) -> Result<Vec<ClaimedIngestJob>, StoreError> {
         self.transaction(async |scope| {
+            let mut reap = scope.sql(
+                "UPDATE library_ingest_jobs SET \
+                 status = 'dead_letter', leased_until = NULL, \
+                 dead_letter_reason = COALESCE(dead_letter_reason, 'lease expired at max attempts'), \
+                 updated_at = ",
+            );
+            reap.bind(Time(now))
+                .push_bind(
+                    " WHERE status = 'running' AND leased_until IS NOT NULL AND leased_until <= ",
+                    Time(now),
+                )
+                .push(" AND attempts >= max_attempts");
+            scope.execute(reap).await?;
+
             let skip_locked = scope.skipping_held(RowLock::Update.of("q"));
             let mut sql = scope.sql(
                 "WITH picked AS (\

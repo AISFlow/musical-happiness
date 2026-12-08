@@ -1,14 +1,69 @@
 //! Visibility-filtered reads and deduplication lookups for `library_items` and backing
 //! WebDAV files.
 
+use fvoci_model::WorkspaceRole;
 use fvoci_model::dav::DavNode;
-use fvoci_model::dav::library_item::{LibraryItem, ZoteroItemKey, ZoteroLibraryId};
-use fvoci_model::paper::{IngestStatus, PaperScope, SkipReason};
+use fvoci_model::dav::library_item::{
+    LibraryItem, LibraryVisibility, ZoteroItemKey, ZoteroLibraryId,
+};
+use fvoci_model::paper::{
+    IngestStatus, PaperScope, PaperVisibilityKind, ParsedBibEntry, SkipReason,
+};
 
 use crate::Store;
 use crate::dav::DAV_NODE_COLUMNS;
 use crate::db::{FromRow as _, Id, Row, Sql};
 use crate::error::StoreError;
+use crate::library_items::{
+    lock_existing_bib_matches_in_tx, plan_bib_upserts, upsert_library_item_row_in_tx,
+};
+
+pub(super) fn parse_opt_authors(
+    row: &Row,
+    idx: usize,
+    col: &'static str,
+) -> Result<Option<Vec<fvoci_model::dav::library_item::LibraryAuthor>>, StoreError> {
+    let val = row.json(idx, col)?;
+    if val.is_null() {
+        return Ok(None);
+    }
+    serde_json::from_value(val)
+        .map(Some)
+        .map_err(|e| StoreError::Corrupt {
+            column: col,
+            reason: e.to_string(),
+        })
+}
+
+pub(super) fn decode_backlink_row(
+    row: &Row,
+) -> Result<fvoci_model::paper::PaperBacklinkView, StoreError> {
+    Ok(fvoci_model::paper::PaperBacklinkView {
+        citation_id: row.id(0)?,
+        workspace_id: row.id(1)?,
+        container_id: row.id(2)?,
+        container_title: row.text(3)?,
+        block_id: row.id(4)?,
+        block_title: row.text(5)?,
+        target_kind: super::citations::parse_target_kind(row, 6)?,
+        page_number: row.opt_int(7)?.and_then(|p| u32::try_from(p).ok()),
+        quote: row.opt_text(8)?,
+        created_at: row.time(9)?,
+    })
+}
+
+/// Atomic result of [`Store::batch_import_bibliography_items`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchImportBibliographyResult {
+    /// Count of newly created items.
+    pub imported: u32,
+    /// Count of existing items updated via DOI/citekey deduplication.
+    pub updated: u32,
+    /// Count of skipped empty entries.
+    pub skipped: u32,
+    /// Up to 50 created/updated items ready for HTTP response rendering.
+    pub items: Vec<VisibleLibraryItemRow>,
+}
 
 /// Joined row returned by [`Store::list_visible_library_items`] and [`Store::get_visible_library_item`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,24 +121,36 @@ pub(crate) fn decode_visible_item_row(row: &Row) -> Result<VisibleLibraryItemRow
     })
 }
 
+pub(crate) fn push_item_visible_sql(sql: &mut Sql, caller_id: &str, workspace_id: &str) {
+    sql.push_bind("((li.owner_id = ", Id(caller_id))
+        .push_bind(
+            " AND (li.visibility = 'owner' OR li.workspace_id = ",
+            Id(workspace_id),
+        )
+        .push_bind(
+            ")) OR (li.visibility = 'workspace' AND li.workspace_id = ",
+            Id(workspace_id),
+        )
+        .push("))");
+}
+
 fn push_scope_where(sql: &mut Sql, caller_id: &str, workspace_id: &str, scope_filter: PaperScope) {
     match scope_filter {
-        PaperScope::All => {
+        PaperScope::All => push_item_visible_sql(sql, caller_id, workspace_id),
+        PaperScope::Mine => {
             sql.push_bind("(li.owner_id = ", Id(caller_id))
                 .push_bind(
-                    " OR (li.visibility = 'workspace' AND li.workspace_id = ",
+                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
                     Id(workspace_id),
                 )
                 .push("))");
         }
-        PaperScope::Mine => {
-            sql.push_bind("li.owner_id = ", Id(caller_id));
-        }
         PaperScope::Shared => {
             sql.push_bind(
-                "li.visibility = 'workspace' AND li.workspace_id = ",
+                "(li.visibility = 'workspace' AND li.workspace_id = ",
                 Id(workspace_id),
-            );
+            )
+            .push(")");
         }
     }
 }
@@ -145,9 +212,13 @@ impl Store {
             sql.bind(Id(owner_id))
                 .push_bind(" AND li.library_id = ", library_id.to_string())
                 .push_bind(" AND li.item_key = ", item_key.as_str())
-                .push_bind(" AND (li.owner_id = ", Id(caller_id))
+                .push_bind(" AND ((li.owner_id = ", Id(caller_id))
                 .push_bind(
-                    " OR (li.visibility = 'workspace' AND li.workspace_id = ",
+                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
+                    Id(workspace_id),
+                )
+                .push_bind(
+                    ")) OR (li.visibility = 'workspace' AND li.workspace_id = ",
                     Id(workspace_id),
                 )
                 .push("))");
@@ -161,8 +232,8 @@ impl Store {
         .await
     }
 
-    /// Looks up a single visible library item by `item_key` alone (preferring caller-owned
-    /// first, then shared with `workspace_id`).
+    /// Looks up a single visible library item by `item_key` (and optional `library_id`),
+    /// preferring caller-owned items first, then items shared with `workspace_id`.
     ///
     /// # Errors
     ///
@@ -171,14 +242,22 @@ impl Store {
         &self,
         caller_id: &str,
         workspace_id: &str,
+        library_id: Option<ZoteroLibraryId>,
         item_key: &ZoteroItemKey,
     ) -> Result<Option<VisibleLibraryItemRow>, StoreError> {
         self.with_conn(async |scope| {
             let mut sql = scope.sql([VISIBLE_SELECT, "WHERE li.item_key = "]);
-            sql.bind(item_key.as_str())
-                .push_bind(" AND (li.owner_id = ", Id(caller_id))
+            sql.bind(item_key.as_str());
+            if let Some(lib_id) = library_id {
+                sql.push_bind(" AND li.library_id = ", lib_id.to_string());
+            }
+            sql.push_bind(" AND ((li.owner_id = ", Id(caller_id))
                 .push_bind(
-                    " OR (li.visibility = 'workspace' AND li.workspace_id = ",
+                    " AND (li.visibility = 'owner' OR li.workspace_id = ",
+                    Id(workspace_id),
+                )
+                .push_bind(
+                    ")) OR (li.visibility = 'workspace' AND li.workspace_id = ",
                     Id(workspace_id),
                 )
                 .push_bind(")) ORDER BY (li.owner_id = ", Id(caller_id))
@@ -189,6 +268,31 @@ impl Store {
                 .as_ref()
                 .map(decode_visible_item_row)
                 .transpose()
+        })
+        .await
+    }
+
+    /// Finds an existing library item owned by `owner_id` with `item_key` across any
+    /// Zotero `library_id` (preferring `users/1`, then most recently updated).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] or [`StoreError::Corrupt`] on failure.
+    pub async fn find_owner_library_item_by_key(
+        &self,
+        owner_id: &str,
+        item_key: &ZoteroItemKey,
+    ) -> Result<Option<LibraryItem>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(
+                "SELECT org_id, owner_id, library_id, item_key, visibility, workspace_id, \
+                 title, authors, year::bigint, doi, venue, citekey, dav_node_id, created_at, \
+                 updated_at FROM library_items WHERE owner_id = ",
+            );
+            sql.bind(Id(owner_id))
+                .push_bind(" AND item_key = ", item_key.as_str())
+                .push(" ORDER BY (library_id = 'users/1') DESC, updated_at DESC LIMIT 1");
+            scope.first(sql).await
         })
         .await
     }
@@ -218,7 +322,8 @@ impl Store {
             match (doi, citekey) {
                 (Some(d), Some(c)) => {
                     sql.push_bind("lower(doi) = lower(", d)
-                        .push_bind(") OR citekey = ", c);
+                        .push_bind(") OR (doi IS NULL AND citekey = ", c)
+                        .push(")");
                 }
                 (Some(d), None) => {
                     sql.push_bind("lower(doi) = lower(", d).push(")");
@@ -228,7 +333,7 @@ impl Store {
                 }
                 (None, None) => unreachable!(),
             }
-            sql.push(") ORDER BY updated_at DESC LIMIT 1");
+            sql.push(") ORDER BY (doi IS NOT NULL) DESC, updated_at DESC LIMIT 1");
             scope.first(sql).await
         })
         .await
@@ -257,10 +362,108 @@ impl Store {
                 )
                 .push("))");
             match scope.fetch_optional(sql).await {
-                Ok(Some(row)) => DavNode::from_row(&row).map(Some),
+                Ok(Some(row)) => {
+                    let node = DavNode::from_row(&row)?;
+                    if super::jobs::is_extractable_dav_resource(&node.name, &node.content_type) {
+                        return Ok(Some(node));
+                    }
+                    // Also allow Zotero/library archives explicitly linked to a visible
+                    // `library_items` row (e.g. `Shared Library/<key>-<key>.zip`), while
+                    // continuing to refuse arbitrary unlinked workspace files (`salary.csv`).
+                    let mut linked =
+                        scope.sql("SELECT 1 FROM library_items AS li WHERE li.dav_node_id = ");
+                    linked.bind(Id(&node.id)).push(" AND ");
+                    push_item_visible_sql(&mut linked, caller_id, workspace_id);
+                    linked.push(" LIMIT 1");
+                    if scope.fetch_optional(linked).await?.is_some() {
+                        Ok(Some(node))
+                    } else {
+                        Ok(None)
+                    }
+                }
                 Ok(None) | Err(StoreError::InvalidId(_)) => Ok(None),
                 Err(err) => Err(err),
             }
+        })
+        .await
+    }
+
+    /// Atomically imports a batch of parsed `.bib`/`.ris` entries inside one transaction,
+    /// deduplicating by DOI, citekey, or `item_key` and merging non-destructively.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::InvalidInput`], [`StoreError::NotFound`], or [`StoreError::Database`].
+    pub async fn batch_import_bibliography_items(
+        &self,
+        owner_id: &str,
+        workspace_id: &str,
+        visibility: PaperVisibilityKind,
+        entries: &[ParsedBibEntry],
+    ) -> Result<BatchImportBibliographyResult, StoreError> {
+        let mut valid: Vec<&ParsedBibEntry> = Vec::with_capacity(entries.len());
+        let mut skipped = 0_u32;
+        for entry in entries {
+            if entry.title.is_none() && entry.doi.is_none() && entry.citekey.is_none() {
+                skipped += 1;
+            } else {
+                valid.push(entry);
+            }
+        }
+        if valid.is_empty() {
+            return Ok(BatchImportBibliographyResult {
+                imported: 0,
+                updated: 0,
+                skipped,
+                items: Vec::new(),
+            });
+        }
+        let default_vis = match visibility {
+            PaperVisibilityKind::Owner => LibraryVisibility::Owner,
+            PaperVisibilityKind::Workspace => LibraryVisibility::Workspace(workspace_id.to_owned()),
+        };
+        self.transaction(async |scope| {
+            if let LibraryVisibility::Workspace(ref ws) = default_vis {
+                let mut member = scope.sql(
+                    "SELECT 1 FROM workspace_members AS wm \
+                     JOIN workspaces AS w ON w.id = wm.workspace_id \
+                     WHERE w.deleted_at IS NULL AND wm.workspace_id = ",
+                );
+                member
+                    .bind(Id(ws))
+                    .push_bind(" AND wm.user_id = ", Id(owner_id))
+                    .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str());
+                if !scope.exists(member).await? {
+                    return Err(StoreError::not_found("workspace"));
+                }
+            }
+            let existing = lock_existing_bib_matches_in_tx(scope, owner_id, &valid).await?;
+            let (imported, updated, upserts) =
+                plan_bib_upserts(owner_id, &default_vis, &valid, existing)?;
+            let mut view_keys: Vec<(ZoteroLibraryId, ZoteroItemKey)> = Vec::new();
+            for upsert in upserts {
+                let analyzed = crate::paper::analyze_item_metadata(&upsert);
+                let stored = upsert_library_item_row_in_tx(scope, &upsert, &analyzed).await?;
+                if view_keys.len() < 50 {
+                    view_keys.push((stored.library_id, stored.item_key));
+                }
+            }
+            let mut items = Vec::with_capacity(view_keys.len());
+            for (lib_id, key) in view_keys {
+                let mut sel = scope.sql([VISIBLE_SELECT, "WHERE li.owner_id = "]);
+                sel.bind(Id(owner_id))
+                    .push_bind(" AND li.library_id = ", lib_id.to_string())
+                    .push_bind(" AND li.item_key = ", key.as_str());
+                if let Some(row) = scope.fetch_optional(sel).await? {
+                    items.push(decode_visible_item_row(&row)?);
+                }
+            }
+            Ok(BatchImportBibliographyResult {
+                imported,
+                updated,
+                skipped,
+                items,
+            })
         })
         .await
     }
