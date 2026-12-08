@@ -3,7 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use fvoci_model::{Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, shown_name};
+use fvoci_model::{
+    Refusals, TripList, TripNoteSeed, TripSectionKind, TripSettings, TripSettingsUpdate, shown_name,
+};
 
 use super::ooxml::{ParsedSheet, XlsxCell};
 use super::writer;
@@ -149,5 +151,26 @@ pub(super) fn infer_dates(
             .is_none_or(|start| last >= start)
     {
         settings.end_date = Some(last.to_owned());
+    }
+}
+
+/// What a workbook says of a trip's dates where its money sheet says none ([`InferBounds`]):
+/// the days of its notes, as [`infer_dates`] reads them, next to the dates it does say.
+pub(super) fn infer_update_dates(
+    update: &mut TripSettingsUpdate,
+    notes: &[TripNoteSeed],
+    bounds: InferBounds,
+) {
+    let mut said = TripSettings {
+        start_date: update.start_date.clone().flatten(),
+        end_date: update.end_date.clone().flatten(),
+        ..TripSettings::default()
+    };
+    infer_dates(&mut said, notes, bounds);
+    if update.start_date.is_none() {
+        update.start_date = said.start_date.map(Some);
+    }
+    if update.end_date.is_none() {
+        update.end_date = said.end_date.map(Some);
     }
 }

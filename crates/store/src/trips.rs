@@ -29,7 +29,7 @@ pub(crate) use self::links::{
 pub use self::notes::is_note as is_trip_note;
 pub use self::snapshot::TripRead;
 #[cfg(feature = "test-util")]
-pub(crate) use self::snapshot::read_trip_sql;
+pub(crate) use self::snapshot::{notes_sql, read_trip_sql};
 pub(crate) use self::today::empty_today_trips;
 use crate::Store;
 use crate::blocks::{CopyChanges, CopyTitles};
@@ -249,6 +249,7 @@ fn merge_settings_update(
     current: TripSettings,
     update: &TripSettingsUpdate,
 ) -> Result<TripSettings, StoreError> {
+    update.check_budget_currency(&current)?;
     let start_date = match update.start_date.as_ref().map(Option::as_deref) {
         None => current.start_date,
         Some(None | Some("")) => None,

@@ -1,16 +1,19 @@
-//! A trip read whole in one statement: its settings, travelers, notes with their bodies,
-//! and expenses with their splits, each part a JSON aggregate of one subquery, so that
-//! every part is of the same moment and the database is asked once.
+//! A trip read whole in one snapshot (`REPEATABLE READ READ ONLY`), so that every part
+//! is of the same moment: its settings, travelers, and expenses with their splits in one
+//! statement, each a JSON aggregate of a subquery, and its notes with their bodies as
+//! rows of a second. A note's body may be as large as a body may be (8 MiB), so the notes
+//! are not aggregated: 200 of them would pass the largest value PostgreSQL makes of one
+//! `jsonb` (256 MiB).
 
-use fvoci_model::{Block, BlockType, JsonMap, TripExpense, TripNote, TripSettings, TripTraveler};
+use fvoci_model::{Block, BlockType, Body, TripExpense, TripNote, TripSettings, TripTraveler};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::Store;
-use crate::db::{Id, Scope, Sql};
+use crate::db::{Id, Row, Scope, Sql};
 use crate::error::StoreError;
 
-/// A trip as one statement reads it.
+/// A trip as one snapshot reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TripRead {
     /// The settings; the defaults if the trip has no row of them.
@@ -52,18 +55,6 @@ const TRAVELERS: &str = concat!(
      FROM trip_travelers r WHERE r.container_id = t.id AND r.org_id = t.org_id)"
 );
 
-const NOTES: &str = concat!(
-    "(SELECT COALESCE(jsonb_agg(jsonb_build_object('id', b.id, 'containerId', b.container_id, \
-     'title', b.title, 'fields', b.fields, 'body', b.body, \
-     'createdBy', COALESCE(b.created_by::text, ''), \
-     'modifiedBy', COALESCE(b.modified_by::text, ''), 'createdAt', ",
-    millis!("b.created_at"),
-    ", 'updatedAt', ",
-    millis!("b.updated_at"),
-    ")), '[]'::jsonb) FROM blocks b WHERE b.container_id = t.id AND b.org_id = t.org_id \
-     AND b.type = 'page' AND b.parent_id IS NULL)"
-);
-
 const EXPENSES: &str = concat!(
     "(SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.id, 'containerId', e.container_id, \
      'expenseDate', e.expense_date, 'category', e.category, 'title', e.title, \
@@ -80,40 +71,28 @@ const EXPENSES: &str = concat!(
      FROM trip_expenses e WHERE e.container_id = t.id AND e.org_id = t.org_id)"
 );
 
-/// A note's page as [`NOTES`] gives it: its body as stored, which is read as it is.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NoteJson {
-    id: String,
-    container_id: String,
-    title: String,
-    fields: JsonMap,
-    body: Option<Value>,
-    created_by: String,
-    modified_by: String,
-    created_at: i64,
-    updated_at: i64,
-}
+/// The columns of a note's page that [`note_of`] reads.
+const NOTE_COLUMNS: &str = "SELECT b.id, b.container_id, b.title, b.fields, b.body, \
+     b.created_by, b.modified_by, b.created_at, b.updated_at FROM blocks b WHERE b.container_id = ";
 
-impl From<NoteJson> for TripNote {
-    fn from(note: NoteJson) -> Self {
-        Self::from(Block {
-            id: note.id,
-            container_id: note.container_id,
-            block_type: BlockType::Page,
-            title: note.title,
-            fields: note.fields,
-            body: note
-                .body
-                .filter(|body| !body.is_null())
-                .map(fvoci_model::Body::from_stored),
-            created_by: note.created_by,
-            modified_by: note.modified_by,
-            created_at: note.created_at,
-            updated_at: note.updated_at,
-            ..Block::default()
-        })
-    }
+/// The note of a row of [`notes_sql`], its body as stored.
+fn note_of(row: &Row) -> Result<TripNote, StoreError> {
+    Ok(TripNote::from(Block {
+        id: row.id(0)?,
+        container_id: row.id(1)?,
+        block_type: BlockType::Page,
+        title: row.text(2)?,
+        fields: row.json_map(3, "fields")?,
+        body: match row.json(4, "body")? {
+            Value::Null => None,
+            document => Some(Body::from_stored(document)),
+        },
+        created_by: row.id(5)?,
+        modified_by: row.id(6)?,
+        created_at: row.time(7)?,
+        updated_at: row.time(8)?,
+        ..Block::default()
+    }))
 }
 
 /// Reads `value`, one part of the statement's row, as `T`.
@@ -124,11 +103,10 @@ fn part<T: for<'de> Deserialize<'de>>(value: Value, column: &'static str) -> Res
     })
 }
 
-/// The one statement that reads the trip `trip_id` whole.
+/// The statement that reads the trip `trip_id` but its notes: its settings, travelers
+/// and expenses.
 pub(crate) fn read_trip_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, StoreError> {
-    let mut sql = scope.sql([
-        "SELECT ", SETTINGS, ", ", TRAVELERS, ", ", NOTES, ", ", EXPENSES,
-    ]);
+    let mut sql = scope.sql(["SELECT ", SETTINGS, ", ", TRAVELERS, ", ", EXPENSES]);
     sql.push(" FROM containers t WHERE t.id = ")
         .bind(Id(trip_id))
         .push_bind(" AND t.org_id = ", scope.org()?)
@@ -136,11 +114,19 @@ pub(crate) fn read_trip_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, Sto
     Ok(sql)
 }
 
-/// Reads the trip `trip_id` whole in one statement ([`TripRead`]).
-pub(super) async fn read_trip(
-    scope: &mut Scope<'_>,
-    trip_id: &str,
-) -> Result<TripRead, StoreError> {
+/// The statement that reads the notes of the trip `trip_id`: the pages at its top, a
+/// row each.
+pub(crate) fn notes_sql(scope: &Scope<'_>, trip_id: &str) -> Result<Sql, StoreError> {
+    let mut sql = scope.sql(NOTE_COLUMNS);
+    sql.bind(Id(trip_id))
+        .push_bind(" AND b.org_id = ", scope.org()?)
+        .push(" AND b.type = 'page' AND b.parent_id IS NULL");
+    Ok(sql)
+}
+
+/// Reads the trip `trip_id` whole ([`TripRead`]) in `scope`, which is to be one
+/// snapshot: its two statements see the same moment.
+async fn read_trip(scope: &mut Scope<'_>, trip_id: &str) -> Result<TripRead, StoreError> {
     let sql = read_trip_sql(scope, trip_id)?;
     let row = scope
         .fetch_optional(sql)
@@ -153,21 +139,24 @@ pub(super) async fn read_trip(
         },
         value => part(value, "trip_settings")?,
     };
-    let mut notes: Vec<TripNote> = part::<Vec<NoteJson>>(row.json(2, "blocks")?, "blocks")?
-        .into_iter()
-        .map(TripNote::from)
-        .collect();
+    let sql = notes_sql(scope, trip_id)?;
+    let mut notes = scope
+        .fetch_all(sql)
+        .await?
+        .iter()
+        .map(note_of)
+        .collect::<Result<Vec<TripNote>, StoreError>>()?;
     notes.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
     Ok(TripRead {
         settings,
         travelers: part(row.json(1, "trip_travelers")?, "trip_travelers")?,
         notes,
-        expenses: part(row.json(3, "trip_expenses")?, "trip_expenses")?,
+        expenses: part(row.json(2, "trip_expenses")?, "trip_expenses")?,
     })
 }
 
 impl Store {
-    /// Reads a trip whole in one statement: its settings, travelers, notes and expenses
+    /// Reads a trip whole in one snapshot: its settings, travelers, notes and expenses
     /// as of one moment.
     ///
     /// # Errors
@@ -175,7 +164,7 @@ impl Store {
     /// Returns [`StoreError::NotFound`] if `trip_id` is not a live `Trip`, and
     /// [`StoreError::Corrupt`] if a part cannot be read.
     pub async fn read_trip(&self, trip_id: &str) -> Result<TripRead, StoreError> {
-        self.with_conn(async |scope| read_trip(scope, trip_id).await)
+        self.read_snapshot(async |snapshot| read_trip(snapshot.scope(), trip_id).await)
             .await
     }
 }

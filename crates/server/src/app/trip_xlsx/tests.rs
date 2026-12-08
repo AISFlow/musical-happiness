@@ -348,8 +348,12 @@ fn exports_over_5000_rows_round_trip_cleanly() {
     assert_eq!(big_parsed.bundle.expenses.len(), 5_000);
 }
 
+fn over(bytes: &[u8], trip: TripSettings) -> Result<ParsedWorkbook, AppError> {
+    parse_workbook(bytes, "T", trip, TripSeedLanguage::Korean, Reading::Over)
+}
+
 #[test]
-fn infer_dates_never_inverts_and_replace_clears_settings() {
+fn infer_dates_never_inverts_and_a_blank_row_clears_a_setting() {
     let notes = inline_sheet(&[
         &["구분/날짜", "시각", "장소 또는 내용"],
         &["2026-07-01", "", "Day 1"],
@@ -370,21 +374,19 @@ fn infer_dates_never_inverts_and_replace_clears_settings() {
         exchange_rates: std::collections::BTreeMap::from([("USD".to_owned(), 1380.0)]),
         ..TripSettings::default()
     };
-    let over = parse_workbook(
-        &bytes,
-        "T",
-        existing,
-        TripSeedLanguage::Korean,
-        Reading::Over,
-    )
-    .expect("over");
+    let update = over(&bytes, existing).expect("over").bundle.settings_update;
+    assert_eq!(update.start_date, Some(Some("2026-08-01".to_owned())));
     assert_eq!(
-        over.bundle.settings.start_date.as_deref(),
-        Some("2026-08-01")
+        update.end_date,
+        Some(None),
+        "cleared, not inferred before the start"
     );
-    assert_eq!(over.bundle.settings.end_date, None, "no inverted end_date");
-    assert_eq!(over.bundle.settings.budget_home_minor, None);
-    assert!(over.bundle.settings.exchange_rates.is_empty());
+    assert_eq!(update.budget_home_minor, Some(None));
+    assert_eq!(
+        update.exchange_rates,
+        Some(std::collections::BTreeMap::new())
+    );
+    assert_eq!(update.home_currency, None, "no row, no word of it");
 
     // New import also refuses to infer end_date < start_date.
     let fresh = parse(&bytes).expect("new");
@@ -395,5 +397,305 @@ fn infer_dates_never_inverts_and_replace_clears_settings() {
     assert_eq!(
         fresh.bundle.settings.end_date, None,
         "infer_dates never inverts"
+    );
+}
+
+#[test]
+fn a_workbook_says_of_a_trip_s_settings_only_what_its_rows_say() {
+    let notes = inline_sheet(&[
+        &["구분/날짜", "시각", "장소 또는 내용"],
+        &["2026-07-01", "", "Day 1"],
+        &["2026-07-03", "", "Day 2"],
+    ]);
+    let trip = TripSettings {
+        home_currency: "USD".to_owned(),
+        budget_home_minor: Some(9_900),
+        exchange_rates: std::collections::BTreeMap::from([("JPY".to_owned(), 0.0068)]),
+        ..TripSettings::default()
+    };
+    // No budget, rate nor date row: what the trip has of them stays; the notes' days are
+    // its dates where it says none.
+    let money = inline_sheet(&[&["여행 설정", "값"], &["여행 통화", "JPY"]]);
+    let bytes = workbook(
+        &[("1_일정_노트", notes.clone()), ("2_경비_정산", money)],
+        "<sst/>",
+    );
+    let update = over(&bytes, trip.clone())
+        .expect("over")
+        .bundle
+        .settings_update;
+    assert_eq!(update.budget_home_minor, None);
+    assert_eq!(update.exchange_rates, None);
+    assert_eq!(update.home_currency, None);
+    assert_eq!(update.default_trip_currency.as_deref(), Some("JPY"));
+    assert_eq!(update.start_date, Some(Some("2026-07-01".to_owned())));
+    assert_eq!(update.end_date, Some(Some("2026-07-03".to_owned())));
+
+    // A budget without a currency is one of the currency it was read in, and says it.
+    let money = inline_sheet(&[&["여행 설정", "값"], &["예산", "150.25"]]);
+    let bytes = workbook(&[("1_일정_노트", notes), ("2_경비_정산", money)], "<sst/>");
+    let update = over(&bytes, trip).expect("over").bundle.settings_update;
+    assert_eq!(update.budget_home_minor, Some(Some(15_025)));
+    assert_eq!(update.home_currency.as_deref(), Some("USD"));
+}
+
+#[test]
+fn a_workbook_with_two_sheets_of_one_kind_is_not_written_over_a_trip() {
+    let notes = || {
+        inline_sheet(&[
+            &["구분/날짜", "시각", "장소 또는 내용"],
+            &["개요", "", "Overview"],
+        ])
+    };
+    let money = || inline_sheet(&[&["여행 설정", "값"]]);
+    for sheets in [
+        vec![
+            ("1_일정_노트", notes()),
+            ("Notes", notes()),
+            ("2_경비_정산", money()),
+        ],
+        vec![
+            ("1_일정_노트", notes()),
+            ("2_경비_정산", money()),
+            ("Expenses", money()),
+        ],
+    ] {
+        let bytes = workbook(&sheets, "<sst/>");
+        let refused = over(&bytes, TripSettings::default()).err();
+        assert_eq!(
+            refused.as_ref().map(AppError::status),
+            Some(422),
+            "{refused:?}"
+        );
+        let message = refused.map_or_else(String::new, |err| err.to_string());
+        assert!(
+            message.contains(sheets[1].0) || message.contains(sheets[2].0),
+            "{message}"
+        );
+        // A new trip is made of the first, as it was.
+        assert!(parse(&bytes).is_ok());
+    }
+}
+
+#[test]
+fn a_traveler_named_as_a_header_is_a_traveler() {
+    use fvoci_model::{TripExpense, TripExpenseSplit, TripExpenseSplitMode, TripTraveler};
+
+    let names = ["Alex", "Name", "이름", "Traveler"];
+    let travelers: Vec<TripTraveler> = names
+        .iter()
+        .map(|name| TripTraveler {
+            id: fvoci_model::new_id(),
+            name: (*name).to_owned(),
+            ..TripTraveler::default()
+        })
+        .collect();
+    let expenses = vec![TripExpense {
+        id: fvoci_model::new_id(),
+        expense_date: "2026-07-10".to_owned(),
+        title: "Dinner".to_owned(),
+        paid_by_traveler_id: Some(travelers[1].id.clone()),
+        amount_minor: 3_000,
+        currency: "KRW".to_owned(),
+        split_mode: TripExpenseSplitMode::EqualSelected,
+        splits: travelers
+            .iter()
+            .map(|traveler| TripExpenseSplit {
+                traveler_id: traveler.id.clone(),
+                share_minor: 0,
+                weight: 1,
+            })
+            .collect(),
+        ..TripExpense::default()
+    }];
+    let settings = TripSettings::default();
+    let bytes = workbook_of(
+        Vec::new(),
+        money_rows::export_rows("T", &settings, &travelers, &expenses),
+    )
+    .expect("written");
+    let parsed = parse(&bytes).expect("parsed");
+    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+    let read: Vec<&str> = parsed
+        .bundle
+        .travelers
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(read, names);
+    let expense = &parsed.bundle.expenses[0];
+    assert_eq!(
+        expense.paid_by_traveler_id.as_ref(),
+        Some(&parsed.bundle.travelers[1].id)
+    );
+    assert_eq!(expense.splits.len(), 4);
+
+    // A header is still a header after the travelers: its other columns say so.
+    let money = inline_sheet(&[
+        &["동행자", "역할"],
+        &["Name", ""],
+        &["Name", "역할"],
+        &["Alex", ""],
+    ]);
+    let parsed = parse(&workbook(&[("2_경비_정산", money)], "<sst/>")).expect("parsed");
+    let read: Vec<&str> = parsed
+        .bundle
+        .travelers
+        .iter()
+        .map(|t| t.name.as_str())
+        .collect();
+    assert_eq!(read, ["Name", "Alex"]);
+}
+
+#[test]
+fn an_expense_dated_wrong_is_skipped_and_only_an_undated_one_is_of_the_day_before() {
+    let money = inline_sheet(&[
+        &["날짜", "내역", "분류", "결제자", "금액", "통화"],
+        &["2026-07-10", "Breakfast", "", "", "1000", "KRW"],
+        &["2026-07-99", "Typo", "", "", "2000", "KRW"],
+        &["", "Lunch", "", "", "3000", "KRW"],
+        &["tomorrow", "Dinner", "", "", "4000", "KRW"],
+    ]);
+    let parsed = parse(&workbook(&[("2_경비_정산", money)], "<sst/>")).expect("parsed");
+    let read: Vec<(&str, &str)> = parsed
+        .bundle
+        .expenses
+        .iter()
+        .map(|e| (e.title.as_str(), e.expense_date.as_str()))
+        .collect();
+    assert_eq!(read, [("Breakfast", "2026-07-10"), ("Lunch", "2026-07-10")]);
+    for (row, text) in [(3, "2026-07-99"), (5, "tomorrow")] {
+        let said = format!("row {row}: skipped (invalid date \"{text}\")");
+        assert!(
+            parsed.warnings.iter().any(|w| w.contains(&said)),
+            "{said}: {:?}",
+            parsed.warnings
+        );
+    }
+}
+
+#[test]
+fn a_name_with_a_semicolon_or_backslash_is_one_name_written_and_read_again() {
+    use fvoci_model::{TripExpense, TripExpenseSplit, TripExpenseSplitMode, TripTraveler};
+
+    use super::money_values::{detail_name, split_equal_tokens};
+
+    assert_eq!(detail_name(r"A\B;C"), r"A\\B\;C");
+    let none = |_: &str| false;
+    assert_eq!(
+        split_equal_tokens(r"Kim\; Min; Lee", none),
+        ["Kim; Min", "Lee"]
+    );
+    assert_eq!(split_equal_tokens("A; B", none), ["A", "B"]);
+    assert_eq!(split_equal_tokens(r"A\B; C\\D", none), [r"A\B", r"C\D"]);
+    assert_eq!(split_equal_tokens("A, B", none), ["A", "B"]);
+    assert_eq!(
+        split_equal_tokens("Kim, Min", |name| name == "Kim, Min"),
+        ["Kim, Min"]
+    );
+
+    let names = ["Kim; Min", r"A\B", "Lee", r"x\;y"];
+    let travelers: Vec<TripTraveler> = names
+        .iter()
+        .map(|name| TripTraveler {
+            id: fvoci_model::new_id(),
+            name: (*name).to_owned(),
+            ..TripTraveler::default()
+        })
+        .collect();
+    let split = |at: usize, share_minor| TripExpenseSplit {
+        traveler_id: travelers[at].id.clone(),
+        share_minor,
+        weight: 1,
+    };
+    let expense = |title: &str, split_mode, splits| TripExpense {
+        id: fvoci_model::new_id(),
+        expense_date: "2026-07-10".to_owned(),
+        title: title.to_owned(),
+        amount_minor: 1_000,
+        currency: "USD".to_owned(),
+        split_mode,
+        splits,
+        ..TripExpense::default()
+    };
+    let expenses = vec![
+        expense(
+            "Equal",
+            TripExpenseSplitMode::EqualSelected,
+            vec![split(0, 0), split(1, 0), split(3, 0)],
+        ),
+        expense(
+            "Alone",
+            TripExpenseSplitMode::EqualSelected,
+            vec![split(0, 0)],
+        ),
+        expense(
+            "Exact",
+            TripExpenseSplitMode::ExactAmounts,
+            vec![split(0, 600), split(2, 400)],
+        ),
+    ];
+    let settings = TripSettings::default();
+    let bytes = workbook_of(
+        Vec::new(),
+        money_rows::export_rows("T", &settings, &travelers, &expenses),
+    )
+    .expect("written");
+    let parsed = parse(&bytes).expect("parsed");
+    assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+    let name_of = |id: &str| {
+        let at = parsed.bundle.travelers.iter().position(|t| t.id == id);
+        at.map(|at| names[at])
+    };
+    let read: Vec<Vec<(Option<&str>, i64)>> = parsed
+        .bundle
+        .expenses
+        .iter()
+        .map(|e| {
+            e.splits
+                .iter()
+                .map(|s| (name_of(&s.traveler_id), s.share_minor))
+                .collect()
+        })
+        .collect();
+    let travelers_of = |at: usize| read[at].iter().map(|(name, _)| *name).collect::<Vec<_>>();
+    assert_eq!(
+        travelers_of(0),
+        [Some(names[0]), Some(names[1]), Some(names[3])]
+    );
+    assert_eq!(travelers_of(1), [Some(names[0])]);
+    assert_eq!(read[2], [(Some(names[0]), 600), (Some(names[2]), 400)]);
+}
+
+#[test]
+fn a_note_whose_lines_cannot_be_its_body_is_not_written_over_a_trip() {
+    use self::writer::Cell;
+
+    let line = "가".repeat(30_000);
+    let mut rows: Vec<Vec<Cell>> = vec![
+        note_rows::HEADER
+            .iter()
+            .map(|title| Cell::text(*title))
+            .collect(),
+        vec![Cell::text("2026-07-10"), Cell::Empty, Cell::text("Day 1")],
+    ];
+    rows.extend((0..100).map(|_| vec![Cell::Empty, Cell::Empty, Cell::text(line.as_str())]));
+    let settings = TripSettings::default();
+    let bytes =
+        workbook_of(rows, money_rows::export_rows("T", &settings, &[], &[])).expect("written");
+    // A new trip has the note without the lines, and is told so.
+    let fresh = parse(&bytes).expect("new");
+    assert_eq!(fresh.bundle.notes.len(), 1, "{:?}", fresh.warnings);
+    assert!(fresh.bundle.notes[0].body.is_none());
+    assert!(
+        fresh.warnings.iter().any(|w| w.contains("lines skipped")),
+        "{:?}",
+        fresh.warnings
+    );
+    let refused = over(&bytes, settings).err();
+    assert_eq!(
+        refused.as_ref().map(AppError::status),
+        Some(422),
+        "{refused:?}"
     );
 }

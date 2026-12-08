@@ -7,15 +7,17 @@ use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 use std::time::Duration;
 
-use futures_util::{SinkExt as _, StreamExt as _};
-use fvoci_model::{Body, TripImportResult, TripSnapshot};
+use bytes::Bytes;
+use futures_util::{SinkExt as _, StreamExt as _, stream};
+use fvoci_model::{Body, ContainerMember, ContainerRole, TripImportResult, TripSnapshot};
 use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
+use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use zip::write::{SimpleFileOptions, ZipWriter};
 
-use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, carried_out};
+use crate::common::{Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WS, carried_out};
 use crate::fake_geo::FakeGeo;
 
 /// A worksheet of inline-string cells, `None` for a cell left empty.
@@ -306,6 +308,17 @@ async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
 }
 
 fn build_replace_clearing_xlsx() -> Vec<u8> {
+    two_sheets_xlsx(&[
+        &[Some("여행 설정"), Some("값")],
+        &[Some("시작일"), Some("2026-07-10")],
+        &[Some("종료일")],
+        &[Some("환율")],
+        &[Some("예산(기준 통화)")],
+    ])
+}
+
+/// A workbook of a day of notes and the money sheet of `money` rows.
+fn two_sheets_xlsx(money: &[&[Option<&str>]]) -> Vec<u8> {
     let workbook = r#"<workbook xmlns:r="r"><sheets>
 <sheet name="1_일정_노트" sheetId="1" r:id="rId1"/><sheet name="2_경비_정산" sheetId="2" r:id="rId2"/></sheets></workbook>"#;
     let rels = r#"<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/>
@@ -314,13 +327,7 @@ fn build_replace_clearing_xlsx() -> Vec<u8> {
         &[Some("구분/날짜"), Some("시각"), Some("장소 또는 내용")],
         &[Some("2026-07-01"), None, Some("Day 1")],
     ]);
-    let money = sheet_xml(&[
-        &[Some("여행 설정"), Some("값")],
-        &[Some("시작일"), Some("2026-07-10")],
-        &[Some("종료일")],
-        &[Some("환율")],
-        &[Some("예산(기준 통화)")],
-    ]);
+    let money = sheet_xml(money);
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut zw = ZipWriter::new(&mut cursor);
@@ -472,4 +479,159 @@ fn with_sheets_named(bytes: &[u8], names: &[&str]) -> Vec<u8> {
         written.finish().expect("finished");
     }
     cursor.into_inner()
+}
+
+/// An editor demoted or removed after the trip was reached for their workbook, while it
+/// is read, writes none of it: who may write is asked again under the trip's lock. As
+/// an editor, a workbook says of the trip's settings only what its rows say.
+#[tokio::test]
+async fn a_workbook_is_written_only_by_who_may_edit_the_trip_when_it_is_written() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let trip = crate::trips::create_trip(&ts.client, TEST_WS, "Held", "private").await;
+    let base = format!("{TEST_WS}/trips/{}", trip.id);
+    ts.client
+        .put(
+            &format!("{base}/settings"),
+            &json!({
+                "startDate": "2026-07-01",
+                "endDate": "2026-07-15",
+                "budgetHomeMinor": 100_000,
+                "exchangeRates": { "USD": 1350.0 },
+            }),
+        )
+        .await
+        .check_ok();
+    let editor = ts.client2.me().await;
+    let member = |role| ContainerMember::new(&trip.id, &editor.id, role);
+    ts.app
+        .add_member_to_container(&member(ContainerRole::Editor))
+        .await
+        .expect("an editor");
+    let before: TripSnapshot = ts.client.get(&base).await.ok_json();
+    let workbook = || {
+        two_sheets_xlsx(&[
+            &[Some("여행 설정"), Some("값")],
+            &[Some("시작일"), Some("2026-07-10")],
+        ])
+    };
+
+    for removed in [false, true] {
+        let on = ts
+            .app
+            .trip_to_write_over(&trip.id, &editor.id)
+            .await
+            .expect("an editor may write over the trip");
+        let slot = ts.app.start_import(&editor.id).expect("a place");
+        if removed {
+            ts.app
+                .delete_container_member(&trip.id, &editor.id)
+                .await
+                .expect("removed");
+        } else {
+            ts.app
+                .update_container_member(&member(ContainerRole::Viewer))
+                .await
+                .expect("demoted");
+        }
+        let refused = ts.app.replace_trip_from_xlsx(&on, workbook(), slot).await;
+        assert_eq!(refused.err().map(|err| err.status()), Some(404));
+        let after: TripSnapshot = ts.client.get(&base).await.ok_json();
+        assert_eq!(after.settings, before.settings, "removed {removed}");
+        let ids = |read: &TripSnapshot| read.notes.iter().map(|n| n.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&after), ids(&before), "removed {removed}");
+        let again = member(ContainerRole::Editor);
+        if removed {
+            ts.app.add_member_to_container(&again).await.map(drop)
+        } else {
+            ts.app.update_container_member(&again).await.map(drop)
+        }
+        .expect("an editor again");
+    }
+
+    send_workbook(
+        &ts.client2,
+        reqwest::Method::PUT,
+        &format!("{base}/import-xlsx"),
+        workbook(),
+    )
+    .await
+    .check_ok();
+    let after: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(after.settings.start_date.as_deref(), Some("2026-07-10"));
+    assert_eq!(after.settings.end_date.as_deref(), Some("2026-07-15"));
+    assert_eq!(after.settings.budget_home_minor, Some(100_000));
+    assert_eq!(
+        after.settings.exchange_rates,
+        before.settings.exchange_rates
+    );
+
+    // Another home currency, and the trip's budget left as a number of the old one: 422.
+    let other_home = two_sheets_xlsx(&[
+        &[Some("여행 설정"), Some("값")],
+        &[Some("기준 통화"), Some("USD")],
+    ]);
+    send_workbook(
+        &ts.client2,
+        reqwest::Method::PUT,
+        &format!("{base}/import-xlsx"),
+        other_home,
+    )
+    .await
+    .check_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let kept: TripSnapshot = ts.client.get(&base).await.ok_json();
+    assert_eq!(kept.settings, after.settings);
+    ts.teardown().await;
+}
+
+/// An import the user may not run now is answered 429 before its workbook is read: the
+/// answer comes while the upload has not ended, whether the client waits to be told it
+/// may send it (`Expect: 100-continue`) or not.
+#[tokio::test]
+async fn an_import_refused_for_one_running_is_answered_before_its_workbook_is_read() {
+    let ts = Setup::local_mode().start().await.init_basic().await;
+    let me = ts.client.me().await;
+    let trip = crate::trips::create_trip(&ts.client, ROOT_WS, "Busy", "private").await;
+    let running = ts.app.start_import(&me.id).expect("a place");
+    let new_trip = format!("{ROOT_WS}/trips/import-xlsx");
+    let over_trip = format!("{ROOT_WS}/trips/{}/import-xlsx", trip.id);
+    for (method, path, waits) in [
+        (reqwest::Method::POST, &new_trip, false),
+        (reqwest::Method::PUT, &over_trip, false),
+        (reqwest::Method::POST, &new_trip, true),
+        (reqwest::Method::PUT, &over_trip, true),
+    ] {
+        let (tx, rx) = mpsc::channel::<Result<Bytes, std::io::Error>>(4);
+        let body = reqwest::Body::wrap_stream(stream::unfold(rx, |mut rx| async move {
+            rx.recv().await.map(|item| (item, rx))
+        }));
+        let mut request = ts
+            .client
+            .request(method.clone(), path)
+            .header("Content-Type", "multipart/form-data; boundary=WORKBOOK")
+            .body(body);
+        if waits {
+            request = request.header("Expect", "100-continue");
+        }
+        let opening = "--WORKBOOK\r\nContent-Disposition: form-data; name=\"file\"; \
+                       filename=\"plan.xlsx\"\r\nContent-Type: application/octet-stream\r\n\r\nPK";
+        tx.send(Ok(Bytes::from(opening))).await.expect("sent");
+        // The upload never ends: read before the place was asked for, it would be
+        // waited for until the part's idle limit (a minute) and answered 400.
+        let answer = tokio::time::timeout(Duration::from_secs(20), Client::send(request))
+            .await
+            .unwrap_or_else(|_| panic!("{method} {path} (waits {waits}) answered in time"));
+        answer.check_status(StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(answer.error_reason(), "import_running");
+        drop(tx);
+    }
+    drop(running);
+    send_workbook(
+        &ts.client,
+        reqwest::Method::POST,
+        &new_trip,
+        build_synthetic_xlsx(),
+    )
+    .await
+    .check_status(StatusCode::CREATED);
+    ts.teardown().await;
 }

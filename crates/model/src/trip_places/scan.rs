@@ -35,13 +35,21 @@ fn coalesce(segments: &[Segment]) -> Vec<Segment> {
     merged
 }
 
-/// The places of one line, in the order they are written.
-pub(super) fn places_of_line(segments: &[Segment]) -> Vec<NotePlace> {
+/// The first `limit` places of one line, in the order they are written. The line is
+/// read only as far as it takes to find them: the words of the line besides its time and
+/// the places it gives (each place's label, unless it is a link's text) are those of the
+/// whole line.
+pub(super) fn places_of_line(segments: &[Segment], limit: usize) -> Vec<NotePlace> {
     let segments = coalesce(segments);
     let mut plain = String::new();
     let mut found = Vec::new();
     for segment in &segments {
         let at = plain.len();
+        plain.push_str(&segment.text);
+        let left = limit.saturating_sub(found.len());
+        if left == 0 {
+            continue;
+        }
         if let Some(href) = &segment.href
             && let Some(parsed) = parse_location_text(href)
         {
@@ -51,18 +59,15 @@ pub(super) fn places_of_line(segments: &[Segment]) -> Vec<NotePlace> {
                     .then(|| shown.to_owned());
             found.push(Found {
                 at,
-                span: Some((at, at + segment.text.len())),
+                span: Some((at, plain.len())),
                 link_text,
                 parsed,
                 url: Some(href.clone()),
             });
-            plain.push_str(&segment.text);
             continue;
         }
-        plain.push_str(&segment.text);
-        let text_end = plain.len();
         found.extend(
-            scan_text(&plain[at..text_end])
+            scan_text(&plain[at..], left)
                 .into_iter()
                 .map(|found| Found {
                     at: found.at + at,
@@ -96,12 +101,22 @@ pub(super) fn places_of_line(segments: &[Segment]) -> Vec<NotePlace> {
         .collect()
 }
 
-/// The places written in text that is no link: bare map URLs, pairs of decimal
-/// coordinates and pairs of DMS coordinates.
-fn scan_text(text: &str) -> Vec<Found> {
+/// The first `limit` places, in reading order, of text that is no link: bare map URLs,
+/// pairs of DMS coordinates and pairs of decimal coordinates. A span of text is one
+/// place: a URL takes it before coordinates, DMS before decimal coordinates, and of two
+/// of one kind the first. Each kind is read only up to where `limit` places stand before
+/// it, and whether a span is taken is a binary search: a text costs its length and the
+/// logarithm of what it holds, whatever it holds past the places given.
+fn scan_text(text: &str, limit: usize) -> Vec<Found> {
+    let mut taken = Vec::new();
     let mut found = Vec::new();
-    let mut taken: Vec<(usize, usize)> = Vec::new();
     for (start, end) in urls(text) {
+        if found.len() == limit {
+            // Every span from here on has `limit` places before it: a coordinate that
+            // would overlap one of these URLs starts after those places, or overlaps one
+            // of them, and is read by no kind.
+            break;
+        }
         taken.push((start, end));
         let url = &text[start..end];
         if let Some(parsed) = parse_location_text(url) {
@@ -114,8 +129,36 @@ fn scan_text(text: &str) -> Vec<Found> {
             });
         }
     }
-    for (start, end) in dms_pairs(text).into_iter().chain(decimal_pairs(text)) {
-        if !outside(&taken, start, end) {
+    let dms = coordinates(text, dms_pairs(text), &taken, &found, limit);
+    taken.extend(dms.iter().filter_map(|place| place.span));
+    taken.sort_unstable();
+    found.extend(dms);
+    found.sort_by_key(|place| place.at);
+    let decimal = coordinates(text, decimal_pairs(text), &taken, &found, limit);
+    found.extend(decimal);
+    found.sort_by_key(|place| place.at);
+    found.truncate(limit);
+    found
+}
+
+/// The places among `candidates`, spans of coordinates in reading order: each that
+/// overlaps none of `taken` (spans of the kinds before, sorted and apart) nor a place
+/// of its own kind before it, read while fewer than `limit` of `before` (the places of
+/// the kinds before, in reading order) and of its own stand before the next.
+fn coordinates(
+    text: &str,
+    candidates: impl Iterator<Item = (usize, usize)>,
+    taken: &[(usize, usize)],
+    before: &[Found],
+    limit: usize,
+) -> Vec<Found> {
+    let mut found: Vec<Found> = Vec::new();
+    let mut own_end = 0;
+    for (start, end) in candidates {
+        if before.partition_point(|place| place.at < start) + found.len() >= limit {
+            break;
+        }
+        if start < own_end || overlaps(taken, start, end) {
             continue;
         }
         let Some(parsed) = parse_location_text(&text[start..end]) else {
@@ -125,7 +168,7 @@ fn scan_text(text: &str) -> Vec<Found> {
             parsed.source,
             TripLocationSource::DecimalCoords | TripLocationSource::DmsCoords
         ) {
-            taken.push((start, end));
+            own_end = end;
             found.push(Found {
                 at: start,
                 span: Some((start, end)),
@@ -138,9 +181,11 @@ fn scan_text(text: &str) -> Vec<Found> {
     found
 }
 
-/// Whether `start..end` overlaps none of `taken`.
-fn outside(taken: &[(usize, usize)], start: usize, end: usize) -> bool {
-    taken.iter().all(|&(s, e)| end <= s || start >= e)
+/// Whether `start..end` overlaps one of `taken`, spans sorted by their starts that do
+/// not overlap each other: only the last that starts before `end` can.
+fn overlaps(taken: &[(usize, usize)], start: usize, end: usize) -> bool {
+    let starting_before = taken.partition_point(|&(span_start, _)| span_start < end);
+    starting_before > 0 && taken[starting_before - 1].1 > start
 }
 
 fn is_url(text: &str) -> bool {
@@ -148,82 +193,95 @@ fn is_url(text: &str) -> bool {
     lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Where the `http://` and `https://` URLs of `text` are: each to the first space,
-/// without the punctuation that ends a sentence.
-fn urls(text: &str) -> Vec<(usize, usize)> {
+/// Where the `http://` and `https://` URLs of `text` are, in reading order: each to the
+/// first space, without the punctuation that ends a sentence.
+fn urls(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let lower = text.to_ascii_lowercase();
-    let mut spans = Vec::new();
     let mut from = 0;
-    while let Some(found) = lower[from..].find("http") {
-        let start = from + found;
-        let rest = &lower[start..];
-        if !(rest.starts_with("http://") || rest.starts_with("https://")) {
-            from = start + 4;
-            continue;
+    std::iter::from_fn(move || {
+        while let Some(found) = lower[from..].find("http") {
+            let start = from + found;
+            let rest = &lower[start..];
+            if !(rest.starts_with("http://") || rest.starts_with("https://")) {
+                from = start + 4;
+                continue;
+            }
+            let mut end = text[start..]
+                .find(char::is_whitespace)
+                .map_or(text.len(), |offset| start + offset);
+            while end > start
+                && text[..end].ends_with(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''])
+            {
+                end -= 1;
+            }
+            from = end.max(start + 4);
+            return Some((start, end));
         }
-        let mut end = text[start..]
-            .find(char::is_whitespace)
-            .map_or(text.len(), |offset| start + offset);
-        while end > start
-            && text[..end].ends_with(['.', ',', ';', ':', '!', '?', ')', ']', '}', '"', '\''])
-        {
-            end -= 1;
+        None
+    })
+}
+
+/// The spans of each two neighbours of `parts` (spans in reading order) that the text
+/// between them `joins`, from the first's start to the second's end, in reading order.
+fn joined_pairs<'t>(
+    text: &'t str,
+    parts: impl Iterator<Item = (usize, usize)> + 't,
+    joins: fn(&str) -> bool,
+) -> impl Iterator<Item = (usize, usize)> + 't {
+    let mut parts = parts.peekable();
+    std::iter::from_fn(move || {
+        loop {
+            let first = parts.next()?;
+            let second = *parts.peek()?;
+            if joins(&text[first.1..second.0]) {
+                return Some((first.0, second.1));
+            }
         }
-        spans.push((start, end));
-        from = end.max(start + 4);
-    }
-    spans
+    })
 }
 
 /// Where the pairs of decimal coordinates of `text` are (`35.6572, 139.7027`): two
 /// numbers with [`MIN_COORDINATE_DECIMALS`] decimals or more, a comma between them,
 /// neither one the middle of a longer word or number.
-fn decimal_pairs(text: &str) -> Vec<(usize, usize)> {
-    let numbers = decimal_numbers(text);
-    numbers
-        .windows(2)
-        .filter(|pair| {
-            let between = &text[pair[0].1..pair[1].0];
-            between.trim() == ","
-        })
-        .map(|pair| (pair[0].0, pair[1].1))
-        .collect()
+fn decimal_pairs(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    joined_pairs(text, decimal_numbers(text), |between| between.trim() == ",")
 }
 
 /// The numbers of `text` with a decimal point and [`MIN_COORDINATE_DECIMALS`] decimals,
-/// with an optional sign, standing alone.
-fn decimal_numbers(text: &str) -> Vec<(usize, usize)> {
+/// with an optional sign, standing alone, in reading order.
+fn decimal_numbers(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let bytes = text.as_bytes();
-    let mut numbers = Vec::new();
     let mut index = 0;
-    while index < bytes.len() {
-        let start = index;
-        let mut cursor = index;
-        if matches!(bytes[cursor], b'-' | b'+') {
+    std::iter::from_fn(move || {
+        while index < bytes.len() {
+            let start = index;
+            let mut cursor = index;
+            if matches!(bytes[cursor], b'-' | b'+') {
+                cursor += 1;
+            }
+            let int_start = cursor;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            let int_digits = cursor - int_start;
+            if int_digits == 0 || int_digits > 3 || bytes.get(cursor) != Some(&b'.') {
+                index = if cursor > start { cursor } else { start + 1 };
+                continue;
+            }
             cursor += 1;
+            let frac_start = cursor;
+            while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            index = cursor;
+            let before_ok = start == 0 || !is_word_byte(bytes[start - 1]);
+            let after_ok = cursor == bytes.len() || !is_word_byte(bytes[cursor]);
+            if cursor - frac_start >= MIN_COORDINATE_DECIMALS && before_ok && after_ok {
+                return Some((start, cursor));
+            }
         }
-        let int_start = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        let int_digits = cursor - int_start;
-        if int_digits == 0 || int_digits > 3 || bytes.get(cursor) != Some(&b'.') {
-            index = if cursor > start { cursor } else { start + 1 };
-            continue;
-        }
-        cursor += 1;
-        let frac_start = cursor;
-        while cursor < bytes.len() && bytes[cursor].is_ascii_digit() {
-            cursor += 1;
-        }
-        let before_ok = start == 0 || !is_word_byte(bytes[start - 1]);
-        let after_ok = cursor == bytes.len() || !is_word_byte(bytes[cursor]);
-        if cursor - frac_start >= MIN_COORDINATE_DECIMALS && before_ok && after_ok {
-            numbers.push((start, cursor));
-        }
-        index = cursor;
-    }
-    numbers
+        None
+    })
 }
 
 /// A byte a number standing alone is not next to: a letter, a digit, a point, or a
@@ -235,9 +293,8 @@ fn is_word_byte(byte: u8) -> bool {
 
 /// Where the pairs of DMS coordinates of `text` are: each a number of degrees, `°`,
 /// minutes and seconds, then `N`, `S`, `E` or `W`, the two next to each other.
-fn dms_pairs(text: &str) -> Vec<(usize, usize)> {
-    let mut parts = Vec::new();
-    for (degree, _) in text.match_indices('°') {
+fn dms_pairs(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let parts = text.match_indices('°').filter_map(|(degree, _)| {
         let start = text[..degree]
             .char_indices()
             .rev()
@@ -245,34 +302,22 @@ fn dms_pairs(text: &str) -> Vec<(usize, usize)> {
             .last()
             .map_or(degree, |(at, _)| at);
         if start == degree {
-            continue;
+            return None;
         }
         let after = degree + '°'.len_utf8();
-        let mut end = None;
         for (offset, ch) in text[after..].char_indices() {
             if matches!(ch, 'N' | 'S' | 'E' | 'W') {
-                end = Some(after + offset + 1);
-                break;
+                return Some((start, after + offset + 1));
             }
             if !(ch.is_ascii_digit() || ch.is_whitespace() || "'\".′″’”".contains(ch)) {
-                break;
+                return None;
             }
         }
-        if let Some(end) = end {
-            parts.push((start, end));
-        }
-    }
-    parts
-        .windows(2)
-        .filter(|pair| {
-            text[pair[0].1..pair[1].0]
-                .trim()
-                .trim_matches(',')
-                .trim()
-                .is_empty()
-        })
-        .map(|pair| (pair[0].0, pair[1].1))
-        .collect()
+        None
+    });
+    joined_pairs(text, parts, |between| {
+        between.trim().trim_matches(',').trim().is_empty()
+    })
 }
 
 /// The time a line starts with (`9:05` or `09:05`, then nothing, a space or a dash),

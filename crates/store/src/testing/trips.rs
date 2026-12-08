@@ -3,13 +3,13 @@
 
 use crate::Store;
 use crate::error::StoreError;
-use crate::trips::read_trip_sql;
+use crate::trips::{notes_sql, read_trip_sql};
 
 impl Store {
-    /// The plan of the one statement that reads the trip `trip_id` whole, as it ran
+    /// The plans of the two statements that read the trip `trip_id` whole, as they ran
     /// (`EXPLAIN (ANALYZE, BUFFERS)`) where PostgreSQL is not to scan a table whole
-    /// (`enable_seqscan` off): the lines of its plan. A table read whole all the same
-    /// has no index for what the statement asks of it.
+    /// (`enable_seqscan` off): the lines of their plans. A table read whole all the same
+    /// has no index for what a statement asks of it.
     ///
     /// # Errors
     ///
@@ -18,8 +18,12 @@ impl Store {
         self.transaction(async |scope| {
             let off = scope.sql_unchecked("SET LOCAL enable_seqscan = off");
             scope.execute(off).await?;
-            let sql = read_trip_sql(scope, trip_id)?.explained();
-            scope.all(sql).await
+            let mut lines: Vec<String> = Vec::new();
+            for sql in [read_trip_sql(scope, trip_id)?, notes_sql(scope, trip_id)?] {
+                let plan: Vec<String> = scope.all(sql.explained()).await?;
+                lines.extend(plan);
+            }
+            Ok(lines)
         })
         .await
     }

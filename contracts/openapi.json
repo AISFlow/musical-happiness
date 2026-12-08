@@ -16952,7 +16952,7 @@
             ]
           },
           "homeCurrency": {
-            "description": "Home settlement currency code (e.g. `\"KRW\"`).",
+            "description": "Home settlement currency code (e.g. `\"KRW\"`). A change of it on a trip with a\nbudget says `budgetHomeMinor` too, in the new currency or `null` (400 otherwise).",
             "type": [
               "string",
               "null"
@@ -40944,7 +40944,7 @@
     },
     "/api/v1/w/{workspaceId}/trips/import-xlsx": {
       "post": {
-        "description": "Reads a workbook of the template's shape (at most 32 MiB compressed and 32 MiB\ndecompressed) into a new trip, its notes, travelers and expenses, in one\ntransaction; a workbook without notes gives the starter notes. Rows that are refused\nare skipped and said in `warnings`. Malformed files or ZIP bombs are 422. Guests are\nrefused (403).\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`.",
+        "description": "Reads a workbook of the template's shape (at most 32 MiB compressed and 32 MiB\ndecompressed) into a new trip, its notes, travelers and expenses, in one\ntransaction; a workbook without notes gives the starter notes. Rows that are refused\nare skipped and said in `warnings`. Malformed files or ZIP bombs are 422. Guests are\nrefused (403).\n\nIt is an import as `importArchive` is: a user runs one import at a time, and the\nserver as many as its setting `max_concurrent_imports` (2 unless set). Over either it\nis 429 with the reason `import_running` or `server_imports_busy`, before the workbook\nis read.",
         "operationId": "importTripXlsx",
         "parameters": [
           {
@@ -41817,7 +41817,7 @@
     },
     "/api/v1/w/{workspaceId}/trips/{tripId}/import-xlsx": {
       "put": {
-        "description": "Reads a workbook of the template's shape, which must have both sheets (422\notherwise), and writes it over the trip in one transaction under the trip's lock:\nits dates, currencies, rates and budget; its travelers and expenses anew; and its\nnotes, each over the trip's note of the same section and day, the rest added, and\nthe trip's notes the workbook has none for moved to the trash. What the notes'\neditors typed is written first and kept as a version, and they are sent the new\nbodies. The trip keeps its title and its privacy settings. Requires editor access;\nan import as `importTripXlsx` is.",
+        "description": "Reads a workbook of the template's shape, which must have both sheets (422\notherwise), and writes it over the trip in one transaction under the trip's lock:\nits dates, currencies, rates and budget; its travelers and expenses anew; and its\nnotes, each over the trip's note of the same section and day, the rest added, and\nthe trip's notes the workbook has none for moved to the trash. What the notes'\neditors typed is written first and kept as a version, and they are sent the new\nbodies. The trip keeps its title, its privacy settings and the settings the workbook\nleaves out. A workbook with two sheets of notes or of money is 422, and so is one\nwhose note's lines cannot be its body, or that changes the home currency of a trip\nwith a budget without saying the budget. Requires editor access, checked again where\nthe workbook is written (404 for an editor demoted or removed meanwhile); an import\nas `importTripXlsx` is.",
         "operationId": "replaceTripFromXlsx",
         "parameters": [
           {

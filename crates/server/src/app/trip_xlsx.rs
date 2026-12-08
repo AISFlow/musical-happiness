@@ -12,6 +12,7 @@
 //! the warnings are bounded.
 
 mod money_rows;
+mod money_settings;
 mod money_values;
 mod note_rows;
 mod ooxml;
@@ -22,50 +23,33 @@ mod rows;
 mod tests;
 mod writer;
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fvoci_model::{
-    Block, Container, TripImportResult, TripSeedLanguage, TripSettings, seed_trip_notes, shown_name,
+    Block, Container, ContainerKind, TripImportResult, TripSeedLanguage, TripSettings,
+    seed_trip_notes, shown_name,
 };
-use fvoci_store::TripImportBundle;
+use fvoci_store::{Standing, StoreError, TripImportBundle};
 
 use self::ooxml::{Workbook, read_workbook_sheets};
 use self::rows::{
-    InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, matches_any, text_at,
+    InferBounds, Warnings, cell_at, find_col, header_map, infer_dates, infer_update_dates,
+    matches_any, text_at,
 };
-use self::writer::{Cell, Sheet, write_workbook};
+pub use self::writer::trip_template_xlsx;
+use self::writer::workbook_of;
 use super::blocks::{ChangeAction, ChangeNotification, log_notification};
 use super::trip_exports::file_stem_of;
-use super::{App, Changes};
+use super::{App, Changes, ContainerAccess, Reached, Slot};
 use crate::error::AppError;
 use crate::permissions::ContainerPermission;
 
 /// Maximum compressed `.xlsx` request payload size (32 MiB).
 pub const MAX_XLSX_UPLOAD_BYTES: usize = 32 * 1024 * 1024;
 
-/// The sheet of help, which the importer does not read.
 /// How many times a workbook is written over a trip whose notes keep changing before
 /// the conflict is answered.
 const REPLACE_TRIES: u32 = 3;
-
-const GUIDE_SHEET: &str = "00_안내";
-
-/// What the sheet of help says, a row a line.
-const GUIDE_LINES: [&str; 12] = [
-    "fvoci 여행 양식 · fvoci trip workbook",
-    "",
-    "1_일정_노트: 첫 칸(구분/날짜)에 개요, 날짜(2026-07-10), Day, 후보를 쓴 줄이 노트를 시작합니다. 그 줄의 '장소 또는 내용'이 노트 제목입니다.",
-    "  그 아래 첫 칸이 빈 줄 하나가 노트의 한 줄입니다: 시각(09:00), 장소 또는 내용, 지도 링크나 좌표(35.6586, 139.7454), 체크(Y/N이면 체크리스트), 메모.",
-    "2_경비_정산: 위의 설정(여행 이름, 시작일, 종료일, 기준 통화, 여행 통화, 환율 JPY=9.1, 예산), '동행자' 아래 동행자, '날짜 | 내역 | …' 아래 경비.",
-    "  금액은 그 통화의 단위로(1234.50), 결제자와 분담 상세는 동행자 이름으로 씁니다: 균등은 'A; B', 금액 지정은 'A=10.00; B=5.00'.",
-    "",
-    "1_일정_노트: a row whose first cell is 개요/overview, a date, Day or 후보/Plan B starts a note; its third cell is the note's title.",
-    "  Each row below it with an empty first cell is a line of the note: time, place or text, map link or coordinates, check (Y/N makes a checklist), memo.",
-    "2_경비_정산: the settings first, travelers under '동행자', expenses under the '날짜 | 내역 | …' header; amounts in the currency's units.",
-    "",
-    "가져오기는 이 안내 시트를 읽지 않습니다 · Importing never reads this sheet.",
-];
 
 /// A workbook read: the trip it gives, the lines written into its notes, and what was
 /// left out.
@@ -89,15 +73,15 @@ impl App {
     /// one transaction, `user_id` its admin. A workbook without notes gives the starter
     /// notes in `user_id`'s language.
     ///
-    /// The import takes one of the user's import places ([`Self::start_import`]) and
-    /// holds it until the parse has ended and the trip is stored, even when the request
-    /// goes away meanwhile.
+    /// The import holds `slot`, one of the user's import places ([`Self::start_import`]),
+    /// taken before the workbook was read off the request, until the parse has ended and
+    /// the trip is stored, even when the request goes away meanwhile.
     ///
     /// # Errors
     ///
-    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 429 if the user or the
-    /// server has as many imports running as it may, 422 if the `.xlsx` file is corrupt,
-    /// empty, missing a workbook, or exceeds ZIP-bomb decompression bounds, or store errors.
+    /// Returns 413 if `bytes` exceeds [`MAX_XLSX_UPLOAD_BYTES`], 422 if the `.xlsx` file
+    /// is corrupt, empty, missing a workbook, or exceeds ZIP-bomb decompression bounds,
+    /// or store errors.
     pub async fn import_trip_xlsx(
         &self,
         workspace_id: &str,
@@ -105,9 +89,10 @@ impl App {
         bytes: Vec<u8>,
         fallback_title: String,
         accept_language: Option<&str>,
+        slot: Slot,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
-        let slot = Arc::new(self.start_import(user_id)?);
+        let slot = Arc::new(slot);
         let defaults = TripSettings {
             allow_external_geo: self.external_geo_default().await?
                 == fvoci_store::ExternalGeoDefault::Allowed,
@@ -144,28 +129,58 @@ impl App {
         Ok(result_of(container, &parsed))
     }
 
-    /// Writes a workbook over the trip `trip_id` for an editor of it, in one transaction
-    /// under the trip's lock: its dates, currencies, rates and budget, its travelers and
-    /// expenses anew, and its notes — each written over the trip's note of the same
-    /// section and day, the rest added and the trip's notes the workbook has none for
-    /// moved to the trash. What the notes' editors typed is written first, and they are
-    /// sent the new bodies. The trip keeps its title, its privacy toggles and whether it
-    /// may ask the map proxy.
+    /// The trip `trip_id` as `user_id` reaches it, if they may write a workbook over it:
+    /// what [`Self::replace_trip_from_xlsx`] is given, checked before the workbook is read.
     ///
     /// # Errors
     ///
-    /// Returns 403/404 if `user_id` may not edit the trip, 413/429/422 as
-    /// [`App::import_trip_xlsx`], 422 if the workbook lacks either sheet, and the errors
-    /// of a write of whole bodies.
-    pub async fn replace_trip_from_xlsx(
+    /// Returns 403/404 if `user_id` may not edit the trip.
+    pub async fn trip_to_write_over(
         &self,
         trip_id: &str,
         user_id: &str,
+    ) -> Result<Reached, AppError> {
+        let on = self.reach(user_id, trip_id).await?;
+        editable_trip(&on)?;
+        Ok(on)
+    }
+
+    /// Writes a workbook over the trip `on` reaches ([`Self::trip_to_write_over`]), for
+    /// its editor, in one transaction under the trip's lock: its dates, currencies, rates
+    /// and budget as the workbook says them, its travelers and expenses anew, and its
+    /// notes — each written over the trip's note of the same section and day, the rest
+    /// added and the trip's notes the workbook has none for moved to the trash. What the
+    /// notes' editors typed is written first, and they are sent the new bodies. The trip
+    /// keeps its title, its privacy toggles, whether it may ask the map proxy, and the
+    /// settings the workbook leaves out. The import's place `slot` is held as
+    /// [`App::import_trip_xlsx`] holds it.
+    ///
+    /// The editor is checked again where the workbook is written: one demoted or removed
+    /// while it was read writes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Returns 403/404 if the editor may not edit the trip, or no longer may where it is
+    /// written (404), 413/422 as [`App::import_trip_xlsx`], 422 if the workbook lacks
+    /// either sheet or has two of one, if a note's lines cannot be its body, or if its
+    /// settings would change the home currency of a trip with a budget it does not say,
+    /// and the errors of a write of whole bodies.
+    pub async fn replace_trip_from_xlsx(
+        &self,
+        on: &Reached,
         bytes: Vec<u8>,
+        slot: Slot,
     ) -> Result<TripImportResult, AppError> {
         refuse_oversized(&bytes)?;
-        let trip = self.editing_trip(trip_id, user_id).await?;
-        let slot = Arc::new(self.start_import(user_id)?);
+        let (trip, access) = editable_trip(on)?;
+        let (trip_id, user_id) = (trip.id.as_str(), on.user_id());
+        let asked = Standing {
+            user_id,
+            workspace_role: access.actor.workspace,
+            member: access.member.as_ref(),
+            team_role: access.team_role,
+        };
+        let slot = Arc::new(slot);
         let read = self.store().read_trip(trip_id).await?;
         let language = self.trip_seed_language(user_id, None).await?;
         let parsed = parse_off_thread(
@@ -185,18 +200,29 @@ impl App {
                 .iter()
                 .map(|id| (id.clone(), trip_id.to_owned()))
                 .collect();
-            let (bundle, id, by) = (
-                parsed.bundle.clone(),
-                trip_id.to_owned(),
-                user_id.to_owned(),
-            );
+            let (bundle, id) = (parsed.bundle.clone(), trip_id.to_owned());
+            let (by, member) = (user_id.to_owned(), asked.member.cloned());
+            let (workspace_role, team_role) = (asked.workspace_role, asked.team_role);
             let replaced = self
                 .collab()
                 .write_whole(self, rooms, async move |app| {
-                    Ok(app
-                        .store()
-                        .replace_trip_from_bundle(&id, &bundle, &held, &by)
-                        .await?)
+                    let asked = Standing {
+                        user_id: &by,
+                        workspace_role,
+                        member: member.as_ref(),
+                        team_role,
+                    };
+                    app.store()
+                        .replace_trip_from_bundle(&id, &bundle, &held, asked)
+                        .await
+                        .map_err(|error| match error {
+                            // What the workbook says of the settings is in the file, not
+                            // a member of the request.
+                            StoreError::Refused(refused) => AppError::unprocessable_entity(
+                                format_args!("the workbook's settings are refused: {refused}"),
+                            ),
+                            other => other.into(),
+                        })
                 })
                 .await;
             // A note added or deleted since the trip was read: refresh live notes so only
@@ -210,8 +236,8 @@ impl App {
             }
         };
         drop(slot);
-        self.tell_replaced(&trip, written, trashed).await;
-        Ok(result_of(trip, &parsed))
+        self.tell_replaced(trip, written, trashed).await;
+        Ok(result_of(trip.clone(), &parsed))
     }
 
     /// Tells who reads the trip of the notes a workbook wrote and trashed, and that the
@@ -261,69 +287,13 @@ impl App {
     }
 }
 
-/// The template: the sheet of help, an overview, one day and the Plan B, and the money
-/// sheet's settings, travelers and expenses headers.
-///
-/// # Errors
-///
-/// Returns an internal error if the archive cannot be written.
-pub fn trip_template_xlsx() -> Result<Vec<u8>, AppError> {
-    let seeds = seed_trip_notes(None, None, TripSeedLanguage::Korean);
-    let notes: Vec<fvoci_model::TripNote> = seeds
-        .into_iter()
-        .map(|seed| {
-            fvoci_model::TripNote::from(Block {
-                title: seed.title,
-                fields: fvoci_model::note_field_map(seed.section_kind, seed.day_date.as_deref()),
-                body: seed.body,
-                ..Block::default()
-            })
-        })
-        .collect();
-    let mut note_sheet = note_rows::export_rows(&notes);
-    let day = note_sheet
-        .iter()
-        .position(|row| row.first() == Some(&Cell::text("Day")))
-        .map_or(note_sheet.len(), |at| at + 1);
-    note_sheet.insert(
-        day,
-        vec![
-            Cell::Empty,
-            Cell::text("09:00"),
-            Cell::text("도쿄 타워"),
-            Cell::text("35.6586, 139.7454"),
-            Cell::Empty,
-            Cell::text("입장권 예매"),
-        ],
-    );
-    let settings = TripSettings::default();
-    let money = money_rows::export_rows("", &settings, &[], &[]);
-    workbook_of(note_sheet, money)
-}
-
-/// A workbook of the sheet of help and the two sheets of `notes` and `money` rows.
-fn workbook_of(notes: Vec<Vec<Cell>>, money: Vec<Vec<Cell>>) -> Result<Vec<u8>, AppError> {
-    let guide = GUIDE_LINES
-        .iter()
-        .map(|line| vec![Cell::text(*line)])
-        .collect();
-    write_workbook(&[
-        Sheet {
-            name: GUIDE_SHEET.to_owned(),
-            widths: vec![120],
-            rows: guide,
-        },
-        Sheet {
-            name: note_rows::SHEET_NAME.to_owned(),
-            widths: vec![14, 8, 36, 32, 10, 30],
-            rows: notes,
-        },
-        Sheet {
-            name: money_rows::SHEET_NAME.to_owned(),
-            widths: vec![16, 24, 10, 12, 14, 8, 12, 28, 30],
-            rows: money,
-        },
-    ])
+/// The trip `on` reaches and what its writer is there, if they may edit it.
+fn editable_trip(on: &Reached) -> Result<(&Container, &ContainerAccess), AppError> {
+    let trip = on.require(ContainerPermission::ManageCards, super::trips::EDIT_DENIED)?;
+    match on.access() {
+        Some(access) if trip.kind == ContainerKind::Trip => Ok((trip, access)),
+        _ => Err(AppError::not_found("trip")),
+    }
 }
 
 fn refuse_oversized(bytes: &[u8]) -> Result<(), AppError> {
@@ -392,46 +362,58 @@ fn parse_workbook(
     reading: Reading,
 ) -> Result<ParsedWorkbook, AppError> {
     let book = read_workbook_sheets(bytes, |name| sheet_kind(name).is_some())?;
-    let sheet_of = |kind| {
+    let sheets_of = |kind| {
         book.sheets
             .iter()
-            .find(|sheet| sheet_kind(&sheet.name) == Some(kind))
+            .filter(move |sheet| sheet_kind(&sheet.name) == Some(kind))
     };
-    let (notes_sheet, money_sheet) = (sheet_of(SheetKind::Notes), sheet_of(SheetKind::Money));
-    if reading == Reading::Over && (notes_sheet.is_none() || money_sheet.is_none()) {
-        return Err(AppError::unprocessable_entity(format_args!(
-            "the workbook has no sheet {} and {}: it is no trip's",
-            note_rows::SHEET_NAME,
-            money_rows::SHEET_NAME
-        )));
+    let (notes_sheet, money_sheet) = (
+        sheets_of(SheetKind::Notes).next(),
+        sheets_of(SheetKind::Money).next(),
+    );
+    // Written over a trip, a workbook would empty what it lacks, or leave one of two
+    // sheets of a kind unread.
+    if reading == Reading::Over {
+        if notes_sheet.is_none() || money_sheet.is_none() {
+            return Err(AppError::unprocessable_entity(format_args!(
+                "the workbook has no sheet {} and {}: it is no trip's",
+                note_rows::SHEET_NAME,
+                money_rows::SHEET_NAME
+            )));
+        }
+        for kind in [SheetKind::Notes, SheetKind::Money] {
+            let names: Vec<String> = sheets_of(kind)
+                .map(|sheet| shown_name(&sheet.name))
+                .collect();
+            if names.len() > 1 {
+                return Err(AppError::unprocessable_entity(format_args!(
+                    "the workbook has more than one sheet of {kind:?}: {}",
+                    names.join(", ")
+                )));
+            }
+        }
     }
     let mut w = Warnings::default();
     let read_notes = notes_sheet.map_or_default(|sheet| note_rows::import_notes(sheet, &mut w));
-    let defaults = if reading == Reading::Over {
-        TripSettings {
-            start_date: None,
-            end_date: None,
-            exchange_rates: BTreeMap::new(),
-            budget_home_minor: None,
-            ..defaults
-        }
-    } else {
-        defaults
-    };
+    if reading == Reading::Over
+        && let Some(why) = &read_notes.unreadable
+    {
+        // Over a trip, a note without its body would empty the note it is written over.
+        return Err(AppError::unprocessable_entity(why));
+    }
     let money = match money_sheet {
         Some(sheet) => money_rows::import_money(sheet, defaults, &mut w),
         None => money_rows::SheetMoney::of_settings(defaults),
     };
     warn_skipped(&book, &mut w);
     let mut settings = money.settings;
-    infer_dates(
-        &mut settings,
-        &read_notes.notes,
-        InferBounds {
-            start: reading == Reading::New || !money.explicit_start,
-            end: reading == Reading::New || !money.explicit_end,
-        },
-    );
+    let bounds = InferBounds {
+        start: reading == Reading::New || !money.explicit_start,
+        end: reading == Reading::New || !money.explicit_end,
+    };
+    infer_dates(&mut settings, &read_notes.notes, bounds);
+    let mut settings_update = money.update;
+    infer_update_dates(&mut settings_update, &read_notes.notes, bounds);
     let notes = if read_notes.notes.is_empty() {
         seed_trip_notes(
             settings.start_date.as_deref(),
@@ -452,6 +434,7 @@ fn parse_workbook(
                 title
             },
             settings,
+            settings_update,
             travelers: money.travelers,
             notes,
             expenses: money.expenses,

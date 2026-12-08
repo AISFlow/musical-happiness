@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use serde_json::{Value, json};
 
 use super::*;
@@ -108,4 +110,129 @@ fn a_note_gives_at_most_its_share_of_places() {
         extract_note_places(&paragraphs(&lines)).len(),
         TRIP_MAX_PLACES_PER_NOTE
     );
+}
+
+#[test]
+fn a_line_of_a_hundred_thousand_pairs_is_read_up_to_its_share_and_no_further() {
+    let line = (0..100_000).fold(String::new(), |mut line, index| {
+        let _ = write!(line, "{}.{:04}, 139.1234 ", 10 + index % 60, index % 10_000);
+        line
+    });
+    let started = std::time::Instant::now();
+    let places = extract_note_places(&paragraphs(&[&line]));
+    let took = started.elapsed();
+    assert_eq!(places.len(), TRIP_MAX_PLACES_PER_NOTE);
+    let ordinals: Vec<u32> = places.iter().map(|place| place.ordinal).collect();
+    let first_200: Vec<u32> = (1..=200).collect();
+    assert_eq!(ordinals, first_200);
+    // The first pairs of the line, in its order.
+    assert!((places[0].lat - 10.0).abs() < 1e-9, "{:?}", places[0]);
+    assert!((places[199].lat - (10.0 + 199.0 % 60.0 + 0.0199)).abs() < 1e-9);
+    // Read to the end, a line of n pairs took n² looks at the pairs taken before.
+    assert!(
+        took < std::time::Duration::from_secs(10),
+        "{took:?} for {} bytes",
+        line.len()
+    );
+}
+
+/// Lines where every kind of place overlaps another: a URL holding coordinates, DMS
+/// written right after decimals, decimals chained with commas, a link among them.
+fn crowded_lines() -> Vec<Vec<Segment>> {
+    let plain = |text: &str| Segment {
+        text: text.to_owned(),
+        href: None,
+    };
+    let repeated = "09:00 35.6812, 139.7671°12'N 45°30'E https://www.google.com/maps/@35.1234,139.5678,15z \
+                    1.234, 2.345, 3.456, 4.567 http://example.com/12.345,67.891 48°51'24\"N, 2°21'08\"E ";
+    vec![
+        vec![plain(&repeated.repeat(7))],
+        vec![
+            plain(&repeated.repeat(3)),
+            Segment {
+                text: "Tower".to_owned(),
+                href: Some("https://maps.google.com/?q=35.6586,139.7454".to_owned()),
+            },
+            plain(&repeated.repeat(3)),
+        ],
+    ]
+}
+
+#[test]
+fn a_line_read_up_to_a_number_of_places_gives_the_first_of_those_read_whole() {
+    let key = |place: &NotePlace| {
+        (
+            place.lat.to_bits(),
+            place.lng.to_bits(),
+            place.source,
+            place.url.clone(),
+        )
+    };
+    for line in crowded_lines() {
+        let whole = scan::places_of_line(&line, usize::MAX);
+        assert!(whole.len() > 20, "{whole:?}");
+        for source in [
+            TripLocationSource::GoogleMapsUrl,
+            TripLocationSource::DmsCoords,
+            TripLocationSource::DecimalCoords,
+        ] {
+            assert!(
+                whole.iter().any(|place| place.source == source),
+                "{source:?}: {whole:?}"
+            );
+        }
+        for limit in 0..=whole.len() + 1 {
+            let read: Vec<_> = scan::places_of_line(&line, limit).iter().map(key).collect();
+            let first: Vec<_> = whole.iter().take(limit).map(key).collect();
+            assert_eq!(read, first, "limit {limit}");
+        }
+    }
+}
+
+#[test]
+fn a_span_is_one_place_of_the_kind_that_comes_first() {
+    let line = [Segment {
+        text: "https://www.google.com/maps/@35.1234,139.5678,15z 1.2345, 48.857°N 2.351°E \
+               1.234, 2.345, 3.456"
+            .to_owned(),
+        href: None,
+    }];
+    let found: Vec<(TripLocationSource, f64)> = scan::places_of_line(&line, usize::MAX)
+        .iter()
+        .map(|place| (place.source, place.lat))
+        .collect();
+    // The URL's numbers are the URL's; the DMS pair takes `48.857`, which leaves
+    // `1.2345, 48.857` no pair; of the chained decimals the first two pair.
+    assert_eq!(
+        found,
+        [
+            (TripLocationSource::GoogleMapsUrl, 35.1234),
+            (TripLocationSource::DmsCoords, 48.857),
+            (TripLocationSource::DecimalCoords, 1.234),
+        ]
+    );
+}
+
+/// The line that crosses the cap is read up to it: a place it leaves unread is words of
+/// the label of those it gives. `apps/web/tests/logic/trip-places.test.ts` holds the web
+/// app to the same label.
+#[test]
+fn the_line_that_crosses_the_cap_keeps_its_unread_places_in_its_label() {
+    let first = (0..199).fold(String::new(), |mut line, index| {
+        let _ = write!(line, "{}.{:04}, 1.0001 ", 10 + index % 60, index);
+        line
+    });
+    let places = extract_note_places(&paragraphs(&[
+        &first,
+        "12:30 Lunch 37.5665, 126.9780 then 37.5512, 126.9882",
+    ]));
+    assert_eq!(places.len(), TRIP_MAX_PLACES_PER_NOTE);
+    let last = &places[199];
+    assert_eq!(last.line, 1);
+    assert!(
+        (last.lat - 37.5665).abs() < 1e-9 && (last.lng - 126.978).abs() < 1e-9,
+        "{last:?}"
+    );
+    assert_eq!(last.label, "Lunch then 37.5512, 126.9882");
+    assert_eq!(last.time.as_deref(), Some("12:30"));
 }

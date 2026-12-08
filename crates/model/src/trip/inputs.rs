@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use super::records::TripSettings;
 use super::validation::{
     TRIP_MAX_AMOUNT_MINOR, TRIP_MAX_SHORT_CHARS, TRIP_MAX_TITLE_CHARS, check_currency,
     check_opt_date, check_required_text, check_sort_order, check_text,
@@ -34,7 +35,8 @@ pub struct TripSettingsUpdate {
     )]
     #[schema(value_type = Option<String>)]
     pub end_date: Option<Option<String>>,
-    /// Home settlement currency code (e.g. `"KRW"`).
+    /// Home settlement currency code (e.g. `"KRW"`). A change of it on a trip with a
+    /// budget says `budgetHomeMinor` too, in the new currency or `null` (400 otherwise).
     #[serde(default)]
     pub home_currency: Option<String>,
     /// Default spending currency code (e.g. `"USD"`).
@@ -120,6 +122,32 @@ impl TripSettingsUpdate {
                 "budgetHomeMinor",
                 RefusalReason::Invalid,
                 format!("budgetHomeMinor must be between 0 and {TRIP_MAX_AMOUNT_MINOR}"),
+            );
+        }
+        refused.into_result()
+    }
+
+    /// Refuses a change of the home currency from `current`'s that says no budget while
+    /// `current` has one: the budget is a number of minor units of the home currency,
+    /// and kept under another currency it would be another amount (`100000` KRW read as
+    /// `1000.00` USD). Such a change says the budget in the new currency, or `null`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusals`] on `budgetHomeMinor` for a change of the home currency of a
+    /// trip with a budget that leaves `budgetHomeMinor` out.
+    pub fn check_budget_currency(&self, current: &TripSettings) -> Result<(), Refusals> {
+        let changes_home = self
+            .home_currency
+            .as_deref()
+            .is_some_and(|code| !code.trim().eq_ignore_ascii_case(&current.home_currency));
+        let mut refused = Refusals::new();
+        if changes_home && current.budget_home_minor.is_some() && self.budget_home_minor.is_none() {
+            refused.refuse(
+                "budgetHomeMinor",
+                RefusalReason::Required,
+                "budgetHomeMinor must be given in the new homeCurrency, or null, when \
+                 homeCurrency changes on a trip with a budget",
             );
         }
         refused.into_result()

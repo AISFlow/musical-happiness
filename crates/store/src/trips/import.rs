@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use fvoci_model::{
     Block, BlockPatch, BodyChange, Container, ContainerKind, ContainerMember, ContainerRole,
     ContainerVisibility, PAGE_ORDER_FIELD, TripExpense, TripExpenseSplit, TripImportCounts,
-    TripNoteSeed, TripSettings, TripTraveler, new_id, note_field_map, note_fields, spread_orders,
+    TripNoteSeed, TripSettings, TripSettingsUpdate, TripTraveler, new_id, note_field_map,
+    note_fields, spread_orders,
 };
 use serde_json::Value;
 
@@ -17,6 +18,7 @@ use super::notes::{insert_notes, insert_notes_at, is_note};
 use crate::Store;
 use crate::blocks::{self, patch_block};
 use crate::body_versions::BodyWrite;
+use crate::container_membership::{Standing, standing_holds};
 use crate::containers;
 use crate::db::{Id, OptId, Param, Scope, Time};
 use crate::error::StoreError;
@@ -28,9 +30,13 @@ use crate::trash;
 pub struct TripImportBundle {
     /// Trip container title.
     pub title: String,
-    /// Dates, currencies, rates and budget; on a trip written over, its privacy toggles
-    /// and `allowExternalGeo` stay its own.
+    /// Dates, currencies, rates and budget of a new trip.
     pub settings: TripSettings,
+    /// What the workbook says of the dates, currencies, rates and budget, written over
+    /// a trip's own as they are under its lock ([`Store::replace_trip_from_bundle`]):
+    /// what it leaves out stays as the trip has it, and so do its privacy toggles and
+    /// `allowExternalGeo`.
+    pub settings_update: TripSettingsUpdate,
     /// Travelers, whose identifiers the expenses' payers and splits name; each gets a
     /// new one.
     pub travelers: Vec<TripTraveler>,
@@ -268,38 +274,49 @@ impl Store {
         .await
     }
 
-    /// Writes `bundle` over the trip `trip_id` in one transaction under its lock: its
-    /// dates, currencies, rates and budget; its travelers and expenses anew; and its
-    /// notes, each note of the workbook over the trip's note of the same section and
-    /// day (or, of the days without one, the same place among them), whose body is
-    /// written whole by `user_id` with its versions kept, the rest of the workbook's
+    /// Writes `bundle` over the trip `trip_id` in one transaction under its lock, for
+    /// the editor `asked` says, as their permission was checked: its settings as
+    /// `bundle.settings_update` says over the trip's own; its travelers and expenses
+    /// anew; and its notes, each note of the workbook over the trip's note of the same
+    /// section and day (or, of the days without one, the same place among them), whose
+    /// body is written whole by them with its versions kept, the rest of the workbook's
     /// added after, and the trip's notes the workbook has none for moved to the trash.
     /// The caller writes around the documents of the notes `held`, which must be every
     /// note the trip has. Returns the notes written or added, and the notes moved to
     /// the trash.
     ///
+    /// The writer is read again with the organization and the trip held, as
+    /// [`Store::add_member_asked`] reads who asks: one demoted or removed since the
+    /// check (while the workbook was read) writes nothing, and the trip is not there for
+    /// them.
+    ///
     /// # Errors
     ///
-    /// Returns [`StoreError::NotFound`] if `trip_id` is not a `Trip`, and
-    /// [`StoreError::Stale`] for a note of the trip that is not in `held` (added since
-    /// the caller read the trip): nothing is written.
+    /// Returns [`StoreError::NotFound`] if `trip_id` is not a `Trip` or the writer is
+    /// no longer what `asked` says, [`StoreError::Refused`] for settings the trip's
+    /// would not take ([`TripSettingsUpdate::check_budget_currency`], dates out of
+    /// order), and [`StoreError::Stale`] for a note of the trip that is not in `held`
+    /// (added since the caller read the trip): nothing is written.
     pub async fn replace_trip_from_bundle(
         &self,
         trip_id: &str,
         bundle: &TripImportBundle,
         held: &[String],
-        user_id: &str,
+        asked: Standing<'_>,
     ) -> Result<(Vec<Block>, Vec<Block>), StoreError> {
+        bundle.settings_update.validate()?;
         self.transaction(async |scope| {
+            standing_holds(scope, trip_id, asked).await?;
             super::lock_trip_container(scope, trip_id).await?;
             let current = super::read_settings(scope, trip_id).await?;
+            let settings = super::merge_settings_update(current, &bundle.settings_update)?;
             clear_rows(scope, trip_id).await?;
-            let mut raw = raw_of(bundle);
-            raw.settings.allow_external_geo = current.allow_external_geo;
-            raw.settings.share_hide_expenses = current.share_hide_expenses;
-            raw.settings.share_hide_sensitive_notes = current.share_hide_sensitive_notes;
+            let raw = TripRawData {
+                settings,
+                ..raw_of(bundle)
+            };
             clone_raw_data(scope, trip_id, &raw).await?;
-            write_notes_over(scope, trip_id, &bundle.notes, held, user_id).await
+            write_notes_over(scope, trip_id, &bundle.notes, held, asked.user_id).await
         })
         .await
     }

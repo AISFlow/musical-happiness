@@ -36,6 +36,9 @@ const MEMO_SEPARATOR: &str = " — ";
 pub(super) struct SheetNotes {
     pub(super) notes: Vec<TripNoteSeed>,
     pub(super) lines: usize,
+    /// Why the lines of the first note that has them could not be its body: such a note
+    /// has none, which over a trip's note would empty it.
+    pub(super) unreadable: Option<String>,
 }
 
 /// A note being read: its seed and its lines, as the body's blocks.
@@ -219,10 +222,11 @@ fn finish(reading: Reading, out: &mut SheetNotes, w: &mut Warnings) {
                 seed.body = Some(body);
                 out.lines += count;
             }
-            Err(err) => w.push(format!(
-                "{SHEET_NAME} {}: lines skipped ({err})",
-                seed.title
-            )),
+            Err(err) => {
+                let why = format!("{SHEET_NAME} {}: lines skipped ({err})", seed.title);
+                out.unreadable.get_or_insert_with(|| why.clone());
+                w.push(why);
+            }
         }
     }
     out.notes.push(seed);
