@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
-use fvoci_model::new_id;
+use fvoci_model::{CleanFilename, new_id};
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 
@@ -194,7 +194,9 @@ fn file_markdown(file: &Attached) -> String {
 fn resource_name(resource: &Resource) -> String {
     let own = resource.file_name.trim();
     let own = own.rsplit(['/', '\\']).next().unwrap_or(own).trim();
-    if !own.is_empty() && !own.contains('\0') {
+    // A name fvoci would not keep (a control or hidden character, too long) is left for
+    // one made of the kind of file, so that one attachment does not refuse the notebook.
+    if !own.is_empty() && CleanFilename::parse(own).is_ok() {
         return own.to_owned();
     }
     let extension = match resource.mime.trim() {

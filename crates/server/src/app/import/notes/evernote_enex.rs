@@ -54,16 +54,28 @@ pub(super) async fn read_enex(
 }
 
 /// The input, refusing to give more once [`MOST_HELD_BYTES`] were taken since `held` was
-/// last set to 0: the reader holds an event's bytes until the event ends.
+/// last set to 0: the reader holds an event's bytes until the event ends. `taken` counts
+/// every byte taken from the file, a byte order mark too, which the reader's own position
+/// leaves out: where an attachment's base64 is in the file is told by it.
 struct Metered<R> {
     inner: R,
     held: usize,
+    taken: u64,
+}
+
+impl<R> Metered<R> {
+    fn take(&mut self, amount: usize) {
+        self.held = self.held.saturating_add(amount);
+        self.taken = self
+            .taken
+            .saturating_add(u64::try_from(amount).unwrap_or(u64::MAX));
+    }
 }
 
 impl<R: Read> Read for Metered<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let read = self.inner.read(buf)?;
-        self.held = self.held.saturating_add(read);
+        self.take(read);
         Ok(read)
     }
 }
@@ -77,7 +89,7 @@ impl<R: BufRead> BufRead for Metered<R> {
     }
 
     fn consume(&mut self, amount: usize) {
-        self.held = self.held.saturating_add(amount);
+        self.take(amount);
         self.inner.consume(amount);
     }
 }
@@ -123,6 +135,7 @@ impl EnexReader {
         let input = Metered {
             inner: BufReader::with_capacity(READ_BUFFER_BYTES, file),
             held: 0,
+            taken: 0,
         };
         let mut reader = Reader::from_reader(input);
         let config = reader.config_mut();
@@ -329,7 +342,7 @@ impl EnexReader {
     /// decoded size, or passes over another (`<alternate-data>`, which is not imported).
     fn read_data(&mut self, data: Data) -> Result<(), AppError> {
         let kept = data == Data::Kept;
-        let start = self.reader.buffer_position();
+        let start = self.reader.get_ref().taken;
         let most = self.limits.max_file_bytes;
         let mut hasher = Md5::new();
         let mut decoded: u64 = 0;
@@ -381,7 +394,7 @@ impl EnexReader {
             .with_reason(Reason::ArchiveTooLarge));
         }
         if let Some(resource) = &mut self.resource {
-            let len = self.reader.buffer_position().saturating_sub(start);
+            let len = self.reader.get_ref().taken.saturating_sub(start);
             resource.decoded_bytes = decoded;
             if decoded <= most && decoded > 0 {
                 resource.hash = hex(&hasher.finalize());

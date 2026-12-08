@@ -227,6 +227,41 @@ async fn evernote_enex_streams_attachments_and_keeps_tags_and_dates() {
     ts.teardown().await;
 }
 
+/// A byte order mark before the export moves none of its attachments, and an attachment
+/// whose name fvoci keeps no file under (a hidden character, too long) is kept under a
+/// name of its kind.
+#[tokio::test]
+async fn evernote_enex_with_a_byte_order_mark_and_unfit_names_keeps_its_files() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let dir = TestDir::new();
+    let long_name = format!("{}.pdf", "a".repeat(5000));
+    let note = format!(
+        "<note><title>Marked</title><content><![CDATA[<en-note><en-media hash=\"{}\" type=\"image/png\"/></en-note>]]></content>\
+<resource><data encoding=\"base64\">{}</data><mime>image/png</mime><resource-attributes><file-name>photo\u{202e}gnp.exe</file-name></resource-attributes></resource>\
+<resource><data encoding=\"base64\">{}</data><mime>application/pdf</mime><resource-attributes><file-name>{long_name}</file-name></resource-attributes></resource></note>\n",
+        md5_hex(PNG),
+        base64_lines(PNG),
+        base64_lines(PDF),
+    );
+    let mut bytes = b"\xEF\xBB\xBF".to_vec();
+    bytes.extend_from_slice(enex(&note, ENEX_DOCTYPE).as_bytes());
+    let path = dir.write("Marked.enex", &bytes);
+    let summary = import(&ts, &path, ImportFormat::Evernote, &NoteImport::default())
+        .await
+        .expect("an .enex with a byte order mark is imported");
+    assert_eq!(summary.imported.files, 2, "{summary:?}");
+    let (wiki, pages) = the_wiki(&ts).await;
+    let body = body(&ts, &wiki, &page(&pages, "Marked").id).await;
+    let images = nodes(&body, "image");
+    assert_eq!(images.len(), 1, "{body}");
+    assert_eq!(images[0]["attrs"]["alt"], "image.png", "{body}");
+    assert_eq!(file_bytes(&ts, &wiki, images[0]).await, PNG);
+    let files = nodes(&body, "file");
+    assert_eq!(files.len(), 1, "{body}");
+    assert_eq!(file_bytes(&ts, &wiki, files[0]).await, PDF);
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn evernote_enex_with_entities_is_refused_with_nothing_stored() {
     let ts = Setup::native().start().await.init_basic().await;
