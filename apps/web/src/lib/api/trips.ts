@@ -1,19 +1,30 @@
 /**
  * A trip on the server: the operations under `/w/{workspaceId}/trips` of the
- * contract (`getTrip`, the lists' `create*`/`patch*`/`delete*`, `shiftTripDay`,
- * `putTripSettings`, the exports, the geo proxy and `importTripXlsx`). Fetched
- * as its own chunk the first time a trip is opened (`ServerRequests.trips`).
+ * contract (`getTrip`, its notes with their comments and versions, travelers and
+ * expenses, `putTripSettings`, the exports, the workbook, and the geo proxy).
+ * Fetched as its own chunk the first time a trip is opened (`ServerRequests.trips`).
  *
  * The records are passed through as the contract has them; the assignments
  * typed both ways below keep `logic/trip-wire.ts` from drifting from it.
  */
-import type { TripListName, TripLists, TripSnapshot, Trips } from '../state/trip-types.ts';
 import type { DownloadedFile } from '../state/backend-model.ts';
+import type {
+  TripDraft,
+  TripListName,
+  TripLists,
+  TripNoteComments,
+  TripNoteDetail,
+  TripSnapshot,
+  Trips,
+} from '../state/trip-types.ts';
+import { BlockTurns } from '../state/write.ts';
 
-import { containerOf, type Schemas } from './convert.ts';
+import { ServerNoteVersions } from './body-versions.ts';
+import { bodyOf, containerOf, type Schemas } from './convert.ts';
 import { downloadWithProgress } from './download.ts';
 import type { Http, RequestOptions } from './http.ts';
-import { underWorkspace } from './requests.ts';
+import { ServerItemComments } from './item-comments.ts';
+import { underWorkspace, type WorkspacePath } from './requests.ts';
 import { fileForm } from './upload-name.ts';
 
 /** Fails to compile where the web's record and the contract's differ. */
@@ -21,53 +32,85 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type All<T extends readonly true[]> = T;
 export type TripTypesAgree = All<
   [
-    Same<TripLists['stops']['row'], Schemas['TripStop']>,
-    Same<TripLists['bookings']['row'], Schemas['TripBooking']>,
     Same<TripLists['travelers']['row'], Schemas['TripTraveler']>,
     Same<TripLists['expenses']['row'], Schemas['TripExpense']>,
-    Same<TripLists['packing']['row'], Schemas['TripPackingItem']>,
-    Same<TripLists['tasks']['row'], Schemas['TripTask']>,
-    Same<TripLists['contacts']['row'], Schemas['TripContact']>,
-    Same<TripLists['wishlist']['row'], Schemas['TripWishlistItem']>,
-    Same<TripLists['stops']['patch'], Schemas['TripStopPatch']>,
     Same<TripLists['expenses']['draft'], Schemas['NewTripExpense']>,
     Same<Omit<TripSnapshot, 'container'>, Omit<Schemas['TripSnapshot'], 'container'>>,
+    Same<Parameters<Trips['addNote']>[2], Schemas['NewTripNote']>,
+    Same<Parameters<Trips['patchNote']>[3], Schemas['TripNotePatch']>,
   ]
 >;
 
 const LIST_PATHS = {
-  stops: ['/trips/{tripId}/stops', '/trips/{tripId}/stops/{stopId}', 'stopId'],
-  bookings: ['/trips/{tripId}/bookings', '/trips/{tripId}/bookings/{bookingId}', 'bookingId'],
   travelers: ['/trips/{tripId}/travelers', '/trips/{tripId}/travelers/{travelerId}', 'travelerId'],
   expenses: ['/trips/{tripId}/expenses', '/trips/{tripId}/expenses/{expenseId}', 'expenseId'],
-  packing: ['/trips/{tripId}/packing', '/trips/{tripId}/packing/{itemId}', 'itemId'],
-  tasks: ['/trips/{tripId}/tasks', '/trips/{tripId}/tasks/{taskId}', 'taskId'],
-  contacts: ['/trips/{tripId}/contacts', '/trips/{tripId}/contacts/{contactId}', 'contactId'],
-  wishlist: ['/trips/{tripId}/wishlist', '/trips/{tripId}/wishlist/{itemId}', 'itemId'],
 } as const satisfies Record<TripListName, readonly [string, string, string]>;
+
+const EXPORT_PATHS = {
+  gpx: '/trips/{tripId}/export.gpx',
+  geojson: '/trips/{tripId}/export.geojson',
+  ics: '/trips/{tripId}/export.ics',
+  xlsx: '/trips/{tripId}/export.xlsx',
+} as const satisfies Record<string, WorkspacePath>;
+
+export function noteDetailOf(note: Schemas['TripNote']): TripNoteDetail {
+  return { ...note, body: bodyOf(note.body) };
+}
 
 export class ServerTrips implements Trips {
   readonly #http: Http;
   readonly #learn: (containers: readonly Schemas['Container'][]) => void;
+  /** The workspace of each trip asked about, for the calls that name only the trip. */
+  readonly #places = new Map<string, string>();
+  readonly noteComments: TripNoteComments;
+  readonly bodyVersions: ServerNoteVersions<TripNoteDetail>;
 
   constructor(http: Http, learn: (containers: readonly Schemas['Container'][]) => void) {
     this.#http = http;
     this.#learn = learn;
+    const inTrip = <T>(
+      path: WorkspacePath,
+      params: Record<string, string>,
+      options: RequestOptions = {},
+    ): Promise<T> => {
+      const workspaceId = this.#places.get(params.tripId ?? '') ?? '';
+      return this.#http.request<T>(underWorkspace(path), { ...params, workspaceId }, options);
+    };
+    this.bodyVersions = new ServerNoteVersions(inTrip, noteDetailOf);
+    const comments = new ServerItemComments(inTrip, new BlockTurns(), {
+      list: '/trips/{tripId}/notes/{noteId}/comments',
+      one: '/trips/{tripId}/notes/{noteId}/comments/{commentId}',
+      restore: '/trips/{tripId}/notes/{noteId}/comments/{commentId}/restore',
+      versions: '/trips/{tripId}/notes/{noteId}/comments/{commentId}/versions',
+      containerKey: 'tripId',
+      itemKey: 'noteId',
+    });
+    this.noteComments = {
+      comments: (tripId, noteId) => comments.comments(tripId, noteId),
+      createComment: (tripId, noteId, body) => comments.createComment(tripId, noteId, body),
+      patchComment: (tripId, noteId, id, write) => comments.patchComment(tripId, noteId, id, write),
+      deleteComment: (tripId, noteId, id) => comments.deleteComment(tripId, noteId, id),
+      restoreComment: (tripId, noteId, id) => comments.restoreComment(tripId, noteId, id),
+      commentVersions: (tripId, noteId, id) => comments.commentVersions(tripId, noteId, id),
+    };
   }
 
   #ask<T>(
-    path: Parameters<typeof underWorkspace>[0],
+    path: WorkspacePath,
     params: Record<string, string>,
     options: RequestOptions = {},
   ): Promise<T> {
+    if (params.tripId && params.workspaceId) this.#places.set(params.tripId, params.workspaceId);
     return this.#http.request<T>(underWorkspace(path), params, options);
   }
 
-  async createTrip(workspaceId: string, draft: Parameters<Trips['createTrip']>[1]) {
+  async createTrip(workspaceId: string, draft: TripDraft) {
     const json: Schemas['NewTrip'] = {
       title: draft.title,
       visibility: draft.visibility,
       ...(draft.icon ? { icon: draft.icon } : {}),
+      ...(draft.startDate ? { startDate: draft.startDate } : {}),
+      ...(draft.endDate ? { endDate: draft.endDate } : {}),
     };
     const made = await this.#ask<Schemas['Container']>(
       '/trips',
@@ -88,6 +131,20 @@ export class ServerTrips implements Trips {
     );
     this.#learn([made.container]);
     return { ...made, container: containerOf(made.container) };
+  }
+
+  async replaceXlsx(workspaceId: string, tripId: string, file: File) {
+    const made = await this.#ask<Schemas['TripImportResult']>(
+      '/trips/{tripId}/import-xlsx',
+      { workspaceId, tripId },
+      { method: 'PUT', form: fileForm(file) },
+    );
+    return { ...made, container: containerOf(made.container) };
+  }
+
+  templateXlsx(workspaceId: string): Promise<DownloadedFile> {
+    const path = underWorkspace('/trips/template.xlsx');
+    return downloadWithProgress(this.#http, path, { workspaceId }, 'trip-template.xlsx');
   }
 
   async snapshot(workspaceId: string, tripId: string, signal?: AbortSignal): Promise<TripSnapshot> {
@@ -133,44 +190,36 @@ export class ServerTrips implements Trips {
     await this.#ask(path, { workspaceId, tripId, [key]: id }, { method: 'DELETE' });
   }
 
-  shiftDay(
-    workspaceId: string,
-    tripId: string,
-    dayDate: string,
-    fromStopId: string,
-    delta: number,
-  ) {
-    const json: Schemas['TripDayShiftRequest'] = { fromStopId, deltaMinutes: delta };
-    return this.#ask<Schemas['TripDayShiftResult']>(
-      '/trips/{tripId}/days/{dayDate}/shift',
-      { workspaceId, tripId, dayDate },
-      { method: 'POST', json },
+  async note(workspaceId: string, tripId: string, noteId: string) {
+    const read = await this.#ask<Schemas['TripNote']>('/trips/{tripId}/notes/{noteId}', {
+      workspaceId,
+      tripId,
+      noteId,
+    });
+    return noteDetailOf(read);
+  }
+
+  addNote(workspaceId: string, tripId: string, draft: Schemas['NewTripNote']) {
+    return this.#ask<Schemas['TripNote']>(
+      '/trips/{tripId}/notes',
+      { workspaceId, tripId },
+      { method: 'POST', json: draft },
     );
   }
 
-  promote(
-    workspaceId: string,
-    tripId: string,
-    itemId: string,
-    ask: Schemas['TripWishlistPromoteRequest'],
-  ) {
-    return this.#ask<Schemas['TripStop']>(
-      '/trips/{tripId}/wishlist/{itemId}/promote',
-      { workspaceId, tripId, itemId },
-      { method: 'POST', json: ask },
+  patchNote(workspaceId: string, tripId: string, noteId: string, patch: Schemas['TripNotePatch']) {
+    return this.#ask<Schemas['TripNote']>(
+      '/trips/{tripId}/notes/{noteId}',
+      { workspaceId, tripId, noteId },
+      { method: 'PATCH', json: patch },
     );
   }
 
-  demote(
-    workspaceId: string,
-    tripId: string,
-    stopId: string,
-    ask: Schemas['TripStopDemoteRequest'],
-  ) {
-    return this.#ask<Schemas['TripWishlistItem']>(
-      '/trips/{tripId}/stops/{stopId}/demote',
-      { workspaceId, tripId, stopId },
-      { method: 'POST', json: ask },
+  async removeNote(workspaceId: string, tripId: string, noteId: string) {
+    await this.#ask(
+      '/trips/{tripId}/notes/{noteId}',
+      { workspaceId, tripId, noteId },
+      { method: 'DELETE' },
     );
   }
 
@@ -184,13 +233,9 @@ export class ServerTrips implements Trips {
   exportFile(
     workspaceId: string,
     tripId: string,
-    format: 'gpx' | 'geojson' | 'ics',
+    format: keyof typeof EXPORT_PATHS,
   ): Promise<DownloadedFile> {
-    const path = {
-      gpx: underWorkspace('/trips/{tripId}/export.gpx'),
-      geojson: underWorkspace('/trips/{tripId}/export.geojson'),
-      ics: underWorkspace('/trips/{tripId}/export.ics'),
-    }[format];
+    const path = underWorkspace(EXPORT_PATHS[format]);
     return downloadWithProgress(this.#http, path, { workspaceId, tripId }, `trip.${format}`);
   }
 

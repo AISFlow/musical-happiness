@@ -1,35 +1,43 @@
 <!--
-  A trip: its title, the thin bar of its sums (nights and days, distance,
-  readiness, offline files, the companions' link), and four tabs: the plan of
-  the days, bookings and vouchers, expenses and settling up, and what to do
-  and pack before leaving with whom to call. The same for the reader's trip
-  (`edit`, changes allowed by its role) and one read by its link (none).
+  A trip: its title and sums, and a stage of three panes, the notes (an
+  overview, a note a day, the Plan B), the open note, and beside them the map
+  of the places the notes name with the money (expenses and settling up). The
+  stage is as wide as the screen: three panes on a large monitor, the notes
+  over the note beside the map and money on a laptop, and one pane at a time
+  on a phone (`tab`). The map follows the open note as it is typed: its places
+  are read from its room's document, the others' from the trip as read. The
+  same for the reader's trip (`edit`, changes allowed by its role) and one read
+  by its link (none).
 -->
 <script lang="ts">
-  import SettingsIcon from '@lucide/svelte/icons/settings';
   import type { Snippet } from 'svelte';
 
-  import IconButton from '$lib/components/icon-button/IconButton.svelte';
-
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { paneCovered } from '$lib/layout/over-pane.svelte.ts';
+  import { daySummary, notePlaces } from '$lib/logic/trip-places.ts';
   import type { MapBasemapConfig } from '$lib/state/backend.ts';
+  import type { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
+  import type { NotePlace, TripNotePlace } from '$lib/state/trip-types.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
 
-  import BookingsTab from './BookingsTab.svelte';
   import ExpensesTab from './ExpensesTab.svelte';
-  import ItineraryTab from './ItineraryTab.svelte';
-  import PrepTab from './PrepTab.svelte';
-  import PrintSheet from './PrintSheet.svelte';
   import type { TripFiles } from './trip-files.ts';
-  import type { TripShown, TripTabName } from './trip-format.ts';
-  import TripSettingsDrawer from './TripSettingsDrawer.svelte';
-  import TripSummaryBar from './TripSummaryBar.svelte';
+  import { placesMap, type TripShown, type TripTabName } from './trip-format.ts';
+  import TripHead from './TripHead.svelte';
+  import TripNotePane from './TripNotePane.svelte';
+  import TripNotesNav from './TripNotesNav.svelte';
+  import TripRouteMap from './TripRouteMap.svelte';
 
   interface Props {
     trip: TripShown;
     /** The reader's trip, to change; none for one read by its link. */
     edit?: TripStore | undefined;
+    /** The note open in its room, on the reader's trip: what its map reads as it is typed. */
+    open?: TripNoteStore | undefined;
+    /** The body of the note open in its room, drawn by the page (`TripNoteBody`). */
+    noteBody?: Snippet | undefined;
+    /** The note shown. */
+    noteId: string | undefined;
+    onNote: (noteId: string) => void;
     files: TripFiles;
     locale: string;
     tab: TripTabName;
@@ -38,8 +46,10 @@
     own?: boolean;
     /** Tools at the end of the bar given by the page: the companions' link. */
     tools?: Snippet | undefined;
-    /** A word from the page under the bar: what an import read. */
+    /** A word from the page under the bar: what a workbook gave. */
     notice?: Snippet | undefined;
+    /** Writes a workbook over the trip; none where the reader may not. */
+    onReplace?: ((file: File) => void) | undefined;
     /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
     basemap?: MapBasemapConfig | undefined;
   }
@@ -47,6 +57,10 @@
   let {
     trip,
     edit,
+    open,
+    noteBody,
+    noteId,
+    onNote,
     files,
     locale,
     tab,
@@ -54,127 +68,171 @@
     own = false,
     tools: pageTools,
     notice,
+    onReplace,
     basemap,
   }: Props = $props();
 
-  let settingsOpen = $state(false);
-  let settingsKey = $state(0);
-  let settingsButton = $state<HTMLElement | null>(null);
+  /** The map of the open note alone, or of the whole trip. */
+  let wholeTrip = $state(false);
 
-  const uid = $props.id();
-  const TABS: readonly { id: TripTabName; label: () => string }[] = [
-    { id: 'plan', label: m.trip_tab_plan },
-    { id: 'bookings', label: m.trip_tab_bookings },
-    { id: 'expenses', label: m.trip_tab_expenses },
-    { id: 'prep', label: m.trip_tab_prep },
-  ];
+  const note = $derived(trip.notes.find((one) => one.id === noteId));
 
-  /** Arrow keys move between the tabs, as a tab list does. */
-  function onTabKey(event: KeyboardEvent): void {
-    const at = TABS.findIndex((one) => one.id === tab);
-    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
-    if (step === 0) return;
-    event.preventDefault();
-    const next = TABS[(at + step + TABS.length) % TABS.length];
-    if (!next) return;
-    onTab(next.id);
-    document.getElementById(`${uid}-tab-${next.id}`)?.focus();
+  /**
+   * The open note's places as its room's document has them now: once the
+   * server's document has arrived, and while it reads as a body; until then,
+   * and after, those of the trip as read.
+   */
+  let live = $state.raw<{ noteId: string; places: NotePlace[] } | undefined>(undefined);
+  $effect(() => {
+    const doc = open?.room?.doc;
+    const id = open?.noteId;
+    if (!doc || !id) {
+      live = undefined;
+      return;
+    }
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = (): void => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        void import('$lib/editor/room-body.ts').then(({ bodyOfDoc }) => {
+          if (!alive) return;
+          const body = bodyOfDoc(doc);
+          live = body === undefined ? undefined : { noteId: id, places: notePlaces(body) };
+        });
+      }, 300);
+    };
+    read();
+    doc.on('update', read);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+      doc.off('update', read);
+    };
+  });
+
+  /** The trip's places and days, the open note's as it is being written. */
+  const places = $derived.by((): { places: TripNotePlace[]; days: TripShown['daySummaries'] } => {
+    const written = live && trip.notes.find((one) => one.id === live?.noteId);
+    if (!live || !written) return { places: trip.extractedPlaces, days: trip.daySummaries };
+    const mine = live.places.map((place) => ({
+      ...place,
+      noteId: written.id,
+      sectionKind: written.sectionKind,
+      ...(written.dayDate ? { dayDate: written.dayDate } : {}),
+    }));
+    const others = trip.extractedPlaces.filter((place) => place.noteId !== written.id);
+    const at = trip.notes.findIndex((one) => one.id === written.id);
+    const before = new Set(trip.notes.slice(0, at).map((one) => one.id));
+    return {
+      places: [
+        ...others.filter((p) => before.has(p.noteId)),
+        ...mine,
+        ...others.filter((p) => !before.has(p.noteId)),
+      ],
+      days: trip.daySummaries.map((day) =>
+        day.noteId === written.id ? daySummary(written, live?.places ?? []) : day,
+      ),
+    };
+  });
+  const day = $derived(places.days.find((one) => one.noteId === noteId));
+  const noteHasPlaces = $derived(places.places.some((place) => place.noteId === noteId));
+  const mapped = $derived(
+    placesMap(places.places, places.days, wholeTrip || !noteHasPlaces ? undefined : noteId),
+  );
+  const totalKm = $derived(places.days.reduce((sum, one) => sum + one.distanceKm, 0));
+  /** The day the map shows, when it shows one note's: its picture is of that day. */
+  const shownDay = $derived(wholeTrip || !noteHasPlaces ? undefined : (note?.dayDate ?? undefined));
+  /** The map service's picture of the days shown, where the trip may use it. */
+  const picture = $derived(
+    edit && trip.geoStatus?.externalGeoAllowed
+      ? async (width: number, height: number) => {
+          const store = edit;
+          const api = await store.api();
+          return api.staticMap(store.workspaceId, store.tripId, { day: shownDay, width, height });
+        }
+      : undefined,
+  );
+
+  function deleteNote(): void {
+    if (!edit || !note) return;
+    const at = trip.notes.findIndex((one) => one.id === note.id);
+    const next = trip.notes[at + 1] ?? trip.notes[at - 1];
+    void edit.removeNote(note.id).catch(() => undefined);
+    if (next) onNote(next.id);
   }
 </script>
 
-<div class="trip-screen" data-testid="trip-screen">
-  <!-- Under the plan's map, out over the pane on a phone, the head is not to be reached. -->
-  <header class="trip-head" inert={paneCovered() || undefined}>
-    <h1 class="trip-title" data-testid="trip-title">
-      {#if trip.container.icon}<span aria-hidden="true">{trip.container.icon}</span>{/if}
-      {trip.container.title || m.trip_untitled()}
-    </h1>
-    <TripSummaryBar {trip} {edit}>
-      {#snippet tools()}
-        {@render pageTools?.()}
-        {#if edit?.canEdit}
-          <IconButton
-            bind:ref={settingsButton}
-            label={m.trip_settings()}
-            data-testid="trip-settings"
-            onclick={() => {
-              settingsKey += 1;
-              settingsOpen = true;
-            }}
-          >
-            <SettingsIcon />
-          </IconButton>
-        {/if}
-      {/snippet}
-    </TripSummaryBar>
-    {#if edit?.problem}
-      <p class="trip-problem" role="alert" data-testid="trip-problem">
-        {m.trip_change_refused()}
-        <button type="button" class="trip-problem-close" onclick={() => (edit.problem = undefined)}>
-          {m.ui_close()}
-        </button>
-      </p>
-    {/if}
-    {#if notice}
-      <div class="trip-notice" role="status" data-testid="trip-notice">{@render notice()}</div>
-    {/if}
-    <div
-      class="trip-tabs"
-      role="tablist"
-      tabindex="-1"
-      aria-label={m.trip_tabs()}
-      onkeydown={onTabKey}
-    >
-      {#each TABS as one (one.id)}
-        <button
-          type="button"
-          role="tab"
-          id={`${uid}-tab-${one.id}`}
-          aria-selected={tab === one.id}
-          aria-controls={`${uid}-panel`}
-          tabindex={tab === one.id ? 0 : -1}
-          data-testid={`trip-tab-${one.id}`}
-          class="trip-tab"
-          onclick={() => {
-            onTab(one.id);
-          }}
-        >
-          {one.label()}
-        </button>
-      {/each}
+<div class="trip-screen" data-testid="trip-screen" data-pane={tab}>
+  <TripHead {trip} {edit} {own} {totalKm} {tab} {onTab} tools={pageTools} {notice} {onReplace} />
+  <div class="trip-stage" data-testid="trip-stage">
+    <div class="trip-notes">
+      <TripNotesNav
+        notes={trip.notes}
+        days={places.days}
+        selected={noteId}
+        onSelect={onNote}
+        onAddDay={edit?.canEdit
+          ? (draft: { title: string; dayDate?: string; after?: string }) => {
+              void edit.addNote({ ...draft, sectionKind: 'day' }).then(
+                (made) => {
+                  onNote(made.id);
+                },
+                () => undefined,
+              );
+            }
+          : undefined}
+      />
+      {#if note}
+        {#key note.id}
+          <TripNotePane
+            {note}
+            {day}
+            body={open?.noteId === note.id ? noteBody : undefined}
+            {edit}
+            onDelete={trip.notes.length > 1 ? deleteNote : undefined}
+          />
+        {/key}
+      {/if}
     </div>
-  </header>
-  <div
-    id={`${uid}-panel`}
-    role="tabpanel"
-    aria-labelledby={`${uid}-tab-${tab}`}
-    class="trip-panel"
-    data-tab={tab}
-  >
-    {#if tab === 'plan'}
-      <ItineraryTab {trip} {edit} {files} {basemap} />
-    {:else if tab === 'bookings'}
-      <BookingsTab {trip} {edit} {files} {locale} />
-    {:else if tab === 'expenses'}
-      <ExpensesTab {trip} {edit} {files} {locale} />
-    {:else}
-      <PrepTab {trip} {edit} />
-    {/if}
+    <aside class="trip-side" aria-label={m.trip_tab_map()}>
+      <section class="trip-map" data-testid="trip-map-pane">
+        <div class="trip-map-head">
+          <span class="trip-map-title">{m.trip_route_map()}</span>
+          {#if noteHasPlaces}
+            <button
+              type="button"
+              class="trip-map-scope"
+              aria-pressed={wholeTrip}
+              data-testid="trip-map-whole"
+              onclick={() => (wholeTrip = !wholeTrip)}
+            >
+              {m.trip_all_days()}
+            </button>
+          {/if}
+        </div>
+        {#if mapped.stops.length + mapped.lodgings.length + mapped.planB.length > 0}
+          <TripRouteMap
+            stops={mapped.stops}
+            numbers={mapped.numbers}
+            lodgings={mapped.lodgings}
+            planB={mapped.planB}
+            selected={undefined}
+            onSelect={() => undefined}
+            fitKey={wholeTrip || !noteHasPlaces ? 'all' : (noteId ?? 'all')}
+            {picture}
+            {basemap}
+          />
+        {:else}
+          <p class="trip-map-empty" data-testid="trip-map-empty">{m.trip_map_empty()}</p>
+        {/if}
+      </section>
+      <section class="trip-money" data-testid="trip-money-pane">
+        <ExpensesTab {trip} {edit} {files} {locale} />
+      </section>
+    </aside>
   </div>
-  <PrintSheet {trip} />
 </div>
-
-{#if edit && settingsOpen}
-  {#key settingsKey}
-    <TripSettingsDrawer
-      bind:open={settingsOpen}
-      {trip}
-      {edit}
-      {own}
-      returnFocus={() => settingsButton}
-    />
-  {/key}
-{/if}
 
 <style>
   /* Roomy as the `roomy:` variant is: the density chosen, or a finger where none is. */
@@ -195,85 +253,115 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
+  }
+  /* A phone: one pane at a time, as the tab says. */
+  .trip-stage {
+    flex: 1;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .trip-head {
-    display: grid;
-    gap: 0.5rem;
-    padding: 1rem 1rem 0;
-    border-bottom: 1px solid var(--border);
-    background: var(--background);
+  .trip-notes,
+  .trip-side {
+    min-width: 0;
   }
-  .trip-title {
+  [data-pane='notes'] .trip-side,
+  [data-pane='map'] .trip-notes,
+  [data-pane='map'] .trip-money,
+  [data-pane='money'] .trip-notes,
+  [data-pane='money'] .trip-map {
+    display: none;
+  }
+  .trip-side {
+    display: grid;
+    gap: 0.75rem;
+    align-content: start;
+    padding: 0.75rem;
+  }
+  .trip-map {
+    display: grid;
+    grid-template-rows: auto minmax(18rem, 1fr);
+    gap: 0.5rem;
+    min-height: 22rem;
+  }
+  .trip-map-head {
     display: flex;
     gap: 0.5rem;
     align-items: center;
-    font-size: var(--text-xl);
+  }
+  .trip-map-title {
+    font-size: var(--text-sm);
     font-weight: 600;
-    line-height: 1.3;
-    overflow-wrap: anywhere;
   }
-  .trip-tabs {
-    display: flex;
-    gap: 0.25rem;
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-  .trip-tab {
+  .trip-map-scope {
     min-height: 2.75rem;
+    margin-inline-start: auto;
     padding: 0 0.75rem;
-    white-space: nowrap;
-    color: var(--muted-foreground);
-    border-bottom: 2px solid transparent;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
     font-size: var(--text-sm);
   }
-  .trip-tab[aria-selected='true'] {
-    color: var(--foreground);
-    border-bottom-color: var(--primary);
-    font-weight: 600;
-  }
-  .trip-tab:focus-visible {
+  .trip-map-scope:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
   }
-  .trip-problem {
-    display: flex;
-    gap: 0.5rem;
-    align-items: center;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--radius-md);
-    background: color-mix(in oklab, var(--destructive) 12%, transparent);
-    color: var(--destructive);
+  .trip-map-scope[aria-pressed='true'] {
+    background: var(--accent);
+  }
+  .trip-map-empty {
+    padding: 1rem;
+    color: var(--muted-foreground);
     font-size: var(--text-sm);
   }
-  .trip-problem-close {
-    margin-inline-start: auto;
-    min-height: 2.75rem;
-    padding: 0 0.5rem;
-    text-decoration: underline;
-  }
-  .trip-notice {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem 0.5rem;
-    align-items: center;
-    padding: 0.5rem 0.75rem;
-    border-radius: var(--radius-md);
-    background: var(--muted);
-    font-size: var(--text-sm);
-  }
-  .trip-panel {
-    flex: 1;
-    min-height: 0;
-  }
-  @media print {
-    .trip-head {
-      display: none;
+  /* A laptop: the notes over the open note, beside the map over the money. */
+  @media (min-width: 1024px) {
+    .trip-stage {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(22rem, 28rem);
+      overflow: hidden;
     }
-    .trip-screen {
-      overflow: visible;
-      height: auto;
+    [data-pane] .trip-notes {
+      display: block;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    [data-pane] .trip-side {
+      display: grid;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      border-inline-start: 1px solid var(--border);
+    }
+    [data-pane] .trip-map {
+      display: grid;
+    }
+    [data-pane] .trip-money {
+      display: block;
+    }
+  }
+  /* A large monitor: the notes down the side, the note, the map and money. */
+  @media (min-width: 1600px) {
+    .trip-stage {
+      grid-template-columns: 17rem minmax(0, 1fr) minmax(26rem, 34rem);
+    }
+    [data-pane] .trip-notes {
+      display: contents;
+    }
+    .trip-notes > :global(.notes-nav) {
+      overflow-y: auto;
+      border-inline-end: 1px solid var(--border);
+    }
+    .trip-notes > :global(.note-pane) {
+      overflow-y: auto;
+      width: 100%;
+      max-width: none;
+    }
+  }
+  @media (min-width: 2200px) {
+    .trip-stage {
+      grid-template-columns: 20rem minmax(0, 1fr) minmax(32rem, 44rem);
+    }
+    .trip-map {
+      min-height: 32rem;
     }
   }
 </style>

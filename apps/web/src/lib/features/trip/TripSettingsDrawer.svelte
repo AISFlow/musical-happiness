@@ -15,7 +15,7 @@
   import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { rebasedRates } from '$lib/logic/trip-settle.ts';
+  import { currencyExponent, parseMoney, rebasedRates } from '$lib/logic/trip-settle.ts';
   import type { TripStore } from '$lib/state/trip.svelte.ts';
   import type { TripSettingsUpdate } from '$lib/state/trip-types.ts';
   import { Button } from '$lib/ui/button/index.js';
@@ -42,6 +42,12 @@
   let endDate = $state(start.endDate ?? '');
   let homeCurrency = $state(start.homeCurrency);
   let tripCurrency = $state(start.defaultTripCurrency);
+  /** The budget in the home currency, as written (`120000`, `1500.50`); empty for none. */
+  let budget = $state(
+    start.budgetHomeMinor === null || start.budgetHomeMinor === undefined
+      ? ''
+      : String(start.budgetHomeMinor / 10 ** currencyExponent(start.homeCurrency)),
+  );
   let hideExpenses = $state(start.shareHideExpenses);
   let hideNotes = $state(start.shareHideSensitiveNotes);
   let externalGeo = $state(start.allowExternalGeo);
@@ -51,6 +57,14 @@
   const geo = $derived(trip.geoStatus);
   const serviceReady = $derived(geo !== undefined && geo.effectiveSource !== 'none');
 
+  let budgetInvalid = $state(false);
+
+  /** The budget in minor units of the home currency; null for none, undefined for what is no amount. */
+  function budgetMinor(): number | null | undefined {
+    if (!budget.trim()) return null;
+    return parseMoney(budget, homeCurrency.trim().toUpperCase() || start.homeCurrency);
+  }
+
   /** The settings as written here. */
   function written(): TripSettingsUpdate {
     return {
@@ -58,6 +72,7 @@
       endDate: endDate || null,
       homeCurrency: homeCurrency.trim().toUpperCase(),
       defaultTripCurrency: tripCurrency.trim().toUpperCase(),
+      budgetHomeMinor: budgetMinor() ?? null,
       shareHideExpenses: hideExpenses,
       shareHideSensitiveNotes: hideNotes,
       allowExternalGeo: externalGeo,
@@ -68,6 +83,8 @@
 
   async function save(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    budgetInvalid = budgetMinor() === undefined;
+    if (budgetInvalid) return;
     const changes = changedFields(written(), opened);
     if (changes.homeCurrency) {
       // The rates are to the home currency: they move with it, as they are now.
@@ -125,6 +142,20 @@
         <span>{m.trip_trip_currency()}</span><Input bind:value={tripCurrency} maxlength={3} />
       </label>
     </div>
+    <label class="field">
+      <span>{m.trip_budget()}</span><Input
+        bind:value={budget}
+        inputmode="decimal"
+        aria-invalid={budgetInvalid || undefined}
+        aria-describedby={budgetInvalid ? `${uid}-budget-error` : undefined}
+        data-testid="trip-budget"
+      />
+    </label>
+    {#if budgetInvalid}
+      <p id={`${uid}-budget-error`} class="failed" role="alert" data-testid="trip-budget-invalid">
+        {m.trip_amount_invalid()}
+      </p>
+    {/if}
     <fieldset class="group">
       <legend>{m.trip_shared_link_hides()}</legend>
       <label class="switch"><Switch bind:checked={hideExpenses} />{m.trip_hide_expenses()}</label>

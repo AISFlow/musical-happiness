@@ -1,42 +1,36 @@
 /**
- * One trip on the screen: its snapshot (the four tabs at once), what the reader
- * may do with it, and every change, each followed by a fresh read so that the
- * computed parts (days, conflicts, settlement) stay the server's.
+ * One trip on the screen: its snapshot (notes, the places they name, travelers,
+ * expenses, settlement), what the reader may do with it, who is on it, and every
+ * change, each followed by a fresh read so that the computed parts (the places
+ * and days of the notes, the settlement) stay the server's. A note's body is not
+ * written here: it is edited in its room (`TripNoteStore`).
  *
  * Order: a read is shown only if no write began or ended while it was on the
  * way (`#generation`); one overtaken is read again once the writes settle.
- * Changes heard from others (`tripChanged`, a resync) and the echo of the
- * reader's own come together into one read (`#soon`).
- *
- * A change of the stops that makes a measured leg another (a place moved, the
- * way changed, another stop before it) clears that leg's route, distance and
- * time, so that neither the map nor the day's sums keep a journey no longer
- * planned (`staleLegs`).
+ * Changes heard from others (`tripChanged`, a note written in its room, a resync)
+ * and the echo of the reader's own come together into one read (`#soon`).
  */
-import { staleLegs } from '../logic/trip-timeline.ts';
-import type { TripStop } from '../logic/trip-wire.ts';
-import type { Container } from '../logic/wire.ts';
+import type { Container, ContainerMember } from '../logic/wire.ts';
 
 import type { ContainerPermissions } from './authority-types.ts';
 import type { Backend } from './backend.ts';
 import { BackendError, isBackendError } from './problems.ts';
 import type {
+  NewTripNote,
   TripDraft,
+  TripImport,
   TripListName,
   TripLists,
+  TripNote,
+  TripNotePatch,
   TripSettings,
   TripSettingsUpdate,
   TripSnapshot,
   Trips,
-  TripStopDemoteRequest,
-  TripWishlistPromoteRequest,
 } from './trip-types.ts';
 import type { ActiveTrip } from './workspace-types.ts';
 
 export type TripStatus = 'loading' | 'ready' | 'missing' | 'failed';
-
-/** A leg's measurement cleared: its route is to be asked for again. */
-const UNMEASURED = { routePolyline: null, distanceKm: null, transitMinutes: null } as const;
 
 /** Loads the trips' calls of `backend`, or refuses where it has none. */
 export async function tripsOf(backend: Backend): Promise<Trips> {
@@ -66,6 +60,10 @@ export class TripStore implements ActiveTrip {
   problem = $state.raw<unknown>(undefined);
   /** Writes on the way. */
   pending = $state(0);
+  /** Who is on the trip, for the notes' mentions. */
+  members = $state.raw<ContainerMember[]>([]);
+  /** Bumped when a workbook was written over the trip: its notes' rooms are made anew. */
+  replaced = $state(0);
   readonly canEdit = $derived(this.permissions?.canEdit ?? false);
   readonly canShare = $derived(this.permissions?.canShare ?? false);
   readonly canDelete = $derived(this.permissions?.canDelete ?? false);
@@ -77,6 +75,7 @@ export class TripStore implements ActiveTrip {
   readonly joinable = false;
 
   #trips: Promise<Trips> | undefined;
+  #loaded: Trips | undefined;
   #generation = 0;
   #reading: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -90,8 +89,11 @@ export class TripStore implements ActiveTrip {
   readonly #shown: ((snapshot: TripSnapshot) => TripSnapshot)[] = [];
   /** Reads of the permissions asked; an answer to an older one than the last is dropped. */
   #askedPermissions = 0;
+  #askedMembers = 0;
   /** The last save of a rate on its way: the next waits for it (`setRate`). */
   #rates: Promise<unknown> = Promise.resolve();
+  /** Told of each read, for the open note to read itself again when it changed. */
+  #onNotes: ((notes: readonly TripNote[]) => void) | undefined;
 
   constructor(backend: Backend, workspaceId: string, tripId: string) {
     this.#backend = backend;
@@ -101,22 +103,37 @@ export class TripStore implements ActiveTrip {
 
   #api(): Promise<Trips> {
     // A chunk that failed to load is asked for again by the next call (Try again).
-    return (this.#trips ??= tripsOf(this.#backend).catch((error: unknown) => {
-      this.#trips = undefined;
-      throw error;
-    }));
+    return (this.#trips ??= tripsOf(this.#backend).then(
+      (trips) => (this.#loaded = trips),
+      (error: unknown) => {
+        this.#trips = undefined;
+        throw error;
+      },
+    ));
+  }
+
+  /** The trips' calls once loaded (after the first read): what needs them at once. */
+  get loaded(): Trips | undefined {
+    return this.#loaded;
   }
 
   /** Starts: the first read, the permissions, and listening to changes. */
   open(): void {
     this.#stop = this.#backend.watchContainer(this.tripId, (change) => {
-      if (change.kind === 'trip' || change.kind === 'resync' || change.kind === 'container') {
+      if (
+        change.kind === 'trip' ||
+        change.kind === 'resync' ||
+        change.kind === 'container' ||
+        change.kind === 'blocks' ||
+        change.kind === 'blocksDeleted'
+      ) {
         this.#soon();
         // The trip's sharing may have changed with it: who may edit is asked again.
-        if (change.kind !== 'trip') this.#readPermissions();
+        if (change.kind === 'resync' || change.kind === 'container') this.#readPermissions();
       } else if (change.kind === 'members' || change.kind === 'workspaceRole') {
         // A role given or taken, on the trip or in its workspace: who may edit is asked again.
         this.#readPermissions();
+        this.#readMembers();
       } else if (change.kind === 'containerDeleted' && change.containerId === this.tripId) {
         // Gone: a read already on its way is not to bring it back.
         this.#gone = true;
@@ -128,6 +145,23 @@ export class TripStore implements ActiveTrip {
     });
     void this.load();
     this.#readPermissions();
+    this.#readMembers();
+  }
+
+  #readMembers(): void {
+    this.#askedMembers += 1;
+    const asked = this.#askedMembers;
+    void this.#backend.members(this.tripId).then(
+      (members) => {
+        if (!this.#closed && asked === this.#askedMembers) this.members = members;
+      },
+      () => undefined,
+    );
+  }
+
+  /** Tells `listen` the notes of each read; one listener, the open note's. */
+  listenNotes(listen: ((notes: readonly TripNote[]) => void) | undefined): void {
+    this.#onNotes = listen;
   }
 
   /**
@@ -198,6 +232,7 @@ export class TripStore implements ActiveTrip {
       this.#confirmed = read;
       this.snapshot = read;
       this.status = 'ready';
+      this.#onNotes?.(read.notes);
     } catch (error) {
       if (reading.signal.aborted) return;
       if (isBackendError(error) && (error.status === 404 || error.status === 403)) {
@@ -249,10 +284,7 @@ export class TripStore implements ActiveTrip {
   }
 
   add<L extends TripListName>(list: L, draft: TripLists[L]['draft']): Promise<TripLists[L]['row']> {
-    const written = this.#write((api) => api.add(this.workspaceId, this.tripId, list, draft));
-    return list === 'stops'
-      ? written.then((row) => this.#afterNewStop(row as TripStop, row))
-      : written;
+    return this.#write((api) => api.add(this.workspaceId, this.tripId, list, draft));
   }
 
   patch<L extends TripListName>(
@@ -260,47 +292,58 @@ export class TripStore implements ActiveTrip {
     id: string,
     patch: TripLists[L]['patch'],
   ): Promise<TripLists[L]['row']> {
-    const change =
-      (fields: object) =>
-      (snapshot: TripSnapshot): TripSnapshot =>
-        withRow(snapshot, list, id, (row) => ({ ...row, ...defined(fields) }));
-    const stale = list === 'stops' ? this.#staleAfter(change(patch)) : [];
-    // The stop's own leg is cleared in the same write; its neighbours' after it.
-    const own = stale.includes(id) ? { ...patch, ...UNMEASURED } : patch;
-    return this.#unmeasureAfter(
-      this.#write((api) => api.patch(this.workspaceId, this.tripId, list, id, own), change(own)),
-      stale.filter((one) => one !== id),
-    );
+    const change = (snapshot: TripSnapshot): TripSnapshot =>
+      withRow(snapshot, list, id, (row) => ({ ...row, ...defined(patch) }));
+    return this.#write((api) => api.patch(this.workspaceId, this.tripId, list, id, patch), change);
   }
 
   remove(list: TripListName, id: string): Promise<void> {
     const change = (snapshot: TripSnapshot): TripSnapshot =>
       withRow(snapshot, list, id, () => undefined);
-    const stale = list === 'stops' ? this.#staleAfter(change) : [];
-    return this.#unmeasureAfter(
-      this.#write((api) => api.remove(this.workspaceId, this.tripId, list, id), change),
-      stale,
+    return this.#write((api) => api.remove(this.workspaceId, this.tripId, list, id), change);
+  }
+
+  /** Adds a note where `draft.after` says (last when it says nothing). */
+  addNote(draft: NewTripNote): Promise<TripNote> {
+    return this.#write((api) => api.addNote(this.workspaceId, this.tripId, draft));
+  }
+
+  /** Changes a note's title, section or day, shown at once; or moves it (`after`). */
+  patchNote(noteId: string, patch: TripNotePatch): Promise<TripNote> {
+    const { title, sectionKind, dayDate } = patch;
+    const change = (snapshot: TripSnapshot): TripSnapshot => ({
+      ...snapshot,
+      notes: snapshot.notes.map((note) =>
+        note.id === noteId
+          ? {
+              ...note,
+              ...(title ? { title } : {}),
+              ...(sectionKind ? { sectionKind } : {}),
+              ...(dayDate === undefined ? {} : { dayDate }),
+            }
+          : note,
+      ),
+    });
+    return this.#write(
+      (api) => api.patchNote(this.workspaceId, this.tripId, noteId, patch),
+      patch.after === undefined ? change : undefined,
     );
   }
 
-  /** The stops whose measured leg `change` makes another (`staleLegs`). */
-  #staleAfter(change: (snapshot: TripSnapshot) => TripSnapshot): string[] {
-    const shown = this.snapshot;
-    return shown ? staleLegs(shown.stops, change(shown).stops) : [];
+  /** Moves a note to the trash; it is gone from the list at once. */
+  removeNote(noteId: string): Promise<void> {
+    const change = (snapshot: TripSnapshot): TripSnapshot => ({
+      ...snapshot,
+      notes: snapshot.notes.filter((note) => note.id !== noteId),
+    });
+    return this.#write((api) => api.removeNote(this.workspaceId, this.tripId, noteId), change);
   }
 
-  /** Once `written` is done, clears the measured legs of `stops`; its answer, whatever they do. */
-  async #unmeasureAfter<T>(written: Promise<T>, stops: readonly string[]): Promise<T> {
-    const done = await written;
-    // A clearing refused leaves its leg as it was, told in `problem`; the change itself is made.
-    await Promise.allSettled(stops.map((id) => this.patch('stops', id, UNMEASURED)));
+  /** Writes a workbook over the trip; the open note reads itself anew (`replaced`). */
+  async replaceXlsx(file: File): Promise<TripImport> {
+    const done = await this.#write((api) => api.replaceXlsx(this.workspaceId, this.tripId, file));
+    this.replaced += 1;
     return done;
-  }
-
-  /** After a stop is made (added, or from Plan B): the legs it comes between are cleared. */
-  #afterNewStop<T>(stop: TripStop, answer: T): Promise<T> {
-    const others = (this.snapshot?.stops ?? []).filter((one) => one.id !== stop.id);
-    return this.#unmeasureAfter(Promise.resolve(answer), staleLegs(others, [...others, stop]));
   }
 
   putSettings(update: TripSettingsUpdate) {
@@ -326,28 +369,6 @@ export class TripStore implements ActiveTrip {
     return saving;
   }
 
-  shiftDay(dayDate: string, fromStopId: string, delta: number) {
-    return this.#write((api) =>
-      api.shiftDay(this.workspaceId, this.tripId, dayDate, fromStopId, delta),
-    );
-  }
-
-  promote(itemId: string, ask: TripWishlistPromoteRequest) {
-    return this.#write((api) => api.promote(this.workspaceId, this.tripId, itemId, ask)).then(
-      (stop) => this.#afterNewStop(stop, stop),
-    );
-  }
-
-  demote(stopId: string, ask: TripStopDemoteRequest) {
-    const stale = this.#staleAfter((snapshot) =>
-      withRow(snapshot, 'stops', stopId, () => undefined),
-    );
-    return this.#unmeasureAfter(
-      this.#write((api) => api.demote(this.workspaceId, this.tripId, stopId, ask)),
-      stale,
-    );
-  }
-
   /** The trips' calls, for what reads without changing (geo, exports). */
   api(): Promise<Trips> {
     return this.#api();
@@ -371,14 +392,8 @@ function defined<T extends object>(patch: T): Partial<T> {
 }
 
 const SNAPSHOT_LISTS = {
-  stops: 'stops',
-  bookings: 'bookings',
   travelers: 'travelers',
   expenses: 'expenses',
-  packing: 'packingItems',
-  tasks: 'tasks',
-  contacts: 'contacts',
-  wishlist: 'wishlist',
 } as const satisfies Record<TripListName, keyof TripSnapshot>;
 
 /** The snapshot with the row `id` of `list` changed (or gone, for `undefined`). */

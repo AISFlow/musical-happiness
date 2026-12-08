@@ -3,12 +3,13 @@ import { describe, expect, it } from 'vitest';
 import {
   computeSettlement,
   currencyExponent,
+  formatMoney,
   minimizeTransfers,
+  parseMoney,
   rebasedRates,
   splitEqual,
   toHomeMinor,
 } from '../../src/lib/logic/trip-settle.ts';
-import { formatMoney, parseMoney } from '../../src/lib/logic/trip-timeline.ts';
 
 import { expense, traveler } from './support/trip-fixtures.ts';
 

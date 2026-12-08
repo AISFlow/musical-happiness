@@ -33,7 +33,6 @@
     isOwnSpace,
     type TodayCardItem,
     type TodayMeetingItem,
-    type TodayTripCancelWarning,
     type TodayTripItem,
     type TodayReviewEntry,
     type TodayUnitEntry,
@@ -96,7 +95,6 @@
       (data?.reviews.length ?? 0) +
       (data?.meetings.length ?? 0) +
       (data?.trips.length ?? 0) +
-      (data?.tripCancelWarnings.length ?? 0) +
       unwrittenDiariesCount,
   );
   const learningCount = $derived(
@@ -121,8 +119,7 @@
           data.hasMoreUnits ||
           data.hasMoreReviews ||
           data.hasMoreMeetings ||
-          data.hasMoreTrips ||
-          data.hasMoreTripCancelWarnings),
+          data.hasMoreTrips),
       ),
     },
     {
@@ -191,7 +188,6 @@
       data.reviews.length === 0 &&
       data.meetings.length === 0 &&
       data.trips.length === 0 &&
-      data.tripCancelWarnings.length === 0 &&
       store.diaries.every((diary) => diary.writtenToday),
   );
   /** A space of the reader's own that is locked: what it has is not known, so nothing is new. */
@@ -399,16 +395,12 @@
         {:else if data}
           <TodayTrips
             trips={data.trips}
-            warnings={data.tripCancelWarnings}
             {spaceOf}
             onOpen={(trip: TodayTripItem) => {
-              router.go({ workspaceId: trip.workspace.workspaceId, tripId: trip.containerId });
-            }}
-            onOpenBookings={(warning: TodayTripCancelWarning) => {
               router.go({
-                workspaceId: warning.workspace.workspaceId,
-                tripId: warning.containerId,
-                tripTab: 'bookings',
+                workspaceId: trip.workspace.workspaceId,
+                tripId: trip.containerId,
+                ...(trip.todayNote ? { tripNote: trip.todayNote.noteId } : {}),
               });
             }}
           />

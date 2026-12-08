@@ -1,8 +1,9 @@
 <!--
-  One trip (`/w/<workspace>/trips/<trip>?tab=…`): the trip screen of
-  `features/trip/` over its store, its files from the workspace (vouchers and
-  receipts, opened in the file viewer), and the companions' link of
-  `features/shell/` (`SharePublicLink`) for one who may share the trip.
+  One trip (`/w/<workspace>/trips/<trip>?note=…&tab=…`): the trip screen of
+  `features/trip/` over its store and its open note (the one asked for, else
+  today's, else the first day's), its files from the workspace (receipts,
+  opened in the file viewer), a workbook written over it, and the companions'
+  link of `features/shell/` (`SharePublicLink`) for one who may share the trip.
   Fetched as its own chunk the first time a trip is opened.
 -->
 <script lang="ts">
@@ -20,12 +21,14 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { isOwnSpace, type MapBasemapConfig } from '$lib/state/backend.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
-  import { takeImportNote } from '$lib/state/trip-create.ts';
+  import { takeImportNote, type TripImportNote } from '$lib/state/trip-create.ts';
+  import { TripNoteStore } from '$lib/state/trip-note.svelte.ts';
   import { TripStore } from '$lib/state/trip.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
 
   import NotFound from './NotFound.svelte';
+  import TripNoteBody from './TripNoteBody.svelte';
   import type { Router, TripTab } from './router.svelte.ts';
 
   let { workspace, router }: { workspace: Workspace; router: Router } = $props();
@@ -33,10 +36,39 @@
   const route = $derived(router.route.kind === 'trip' ? router.route : undefined);
   const workspaceId = $derived(route?.workspaceId);
   const tripId = $derived(route?.tripId);
-  const tab = $derived<TripTabName>(route?.tripTab ?? 'plan');
+  const tab = $derived<TripTabName>(route?.tripTab ?? 'notes');
   const store = $derived(
     workspaceId && tripId ? new TripStore(workspace.backend, workspaceId, tripId) : undefined,
   );
+  /** The note shown: the one asked for, else today's, else the first day's, else the first. */
+  const noteId = $derived.by(() => {
+    const notes = store?.snapshot?.notes ?? [];
+    const asked = route?.tripNote;
+    if (asked && notes.some((note) => note.id === asked)) return asked;
+    const today = new Intl.DateTimeFormat('en-CA').format(new Date());
+    const days = notes.filter((note) => note.sectionKind === 'day');
+    return (days.find((note) => note.dayDate === today) ?? days[0] ?? notes[0])?.id;
+  });
+  /** The note open in its room; made anew when a workbook was written over the trip. */
+  const opened = $derived.by(() => {
+    if (!store || !noteId || store.replaced < 0) return undefined;
+    return new TripNoteStore(store, workspace, noteId);
+  });
+  $effect(() => {
+    const note = opened;
+    const trip = store;
+    if (!note || !trip) return;
+    untrack(() => {
+      void note.load();
+      trip.listenNotes((notes) => {
+        note.notesRead(notes);
+      });
+    });
+    return () => {
+      trip.listenNotes(undefined);
+      note.close();
+    };
+  });
   const files = $derived(
     tripId ? tripFiles(workspace.backend, tripId, m.trip_voucher()) : undefined,
   );
@@ -78,8 +110,20 @@
 
   nameWindow(() => [store?.snapshot?.container.title || m.trip_untitled()]);
 
-  /** What the sheet a new trip was read from gave, told until put away (the page is per trip). */
-  let importNote = $state.raw(untrack(() => (tripId ? takeImportNote(tripId) : undefined)));
+  /** What a workbook gave the trip, told until put away (the page is per trip). */
+  let importNote = $state.raw<TripImportNote | undefined>(
+    untrack(() => (tripId ? takeImportNote(tripId) : undefined)),
+  );
+
+  function replace(file: File): void {
+    if (!store) return;
+    void store.replaceXlsx(file).then(
+      (done) => {
+        importNote = done;
+      },
+      () => undefined,
+    );
+  }
 
   let sharing = $state(false);
   let shareVersion = $state(0);
@@ -90,10 +134,10 @@
     },
   );
 
-  function goToTab(next: TripTabName): void {
+  function goTo(next: TripTabName, note: string | undefined): void {
     if (!workspaceId || !tripId) return;
-    const tripTab: TripTab | undefined = next === 'plan' ? undefined : next;
-    router.go({ workspaceId, tripId, tripTab }, { replace: true });
+    const tripTab: TripTab | undefined = next === 'notes' ? undefined : next;
+    router.go({ workspaceId, tripId, tripTab, tripNote: note }, { replace: true });
   }
 </script>
 
@@ -102,11 +146,9 @@
   {#if importNote}
     <span data-testid="trip-imported">
       {m.trip_imported({
-        stops: importNote.counts.stops,
-        bookings: importNote.counts.bookings,
+        notes: importNote.counts.notes,
         expenses: importNote.counts.expenses,
         travelers: importNote.counts.travelers,
-        items: importNote.counts.packingItems,
       })}
     </span>
     <button type="button" class="import-close" onclick={() => (importNote = undefined)}>
@@ -142,14 +184,25 @@
   <TripScreen
     trip={store.snapshot}
     edit={store}
+    open={opened}
+    {noteId}
+    onNote={(note: string) => {
+      goTo(tab === 'notes' ? tab : 'notes', note);
+    }}
     {files}
     locale={workspace.locale}
     {tab}
-    onTab={goToTab}
+    onTab={(next: TripTabName) => {
+      goTo(next, route?.tripNote);
+    }}
     own={isOwnSpace(workspace.info)}
     {basemap}
     notice={importNote ? imported : undefined}
+    onReplace={store.canEdit ? replace : undefined}
   >
+    {#snippet noteBody()}
+      {#if opened}<TripNoteBody note={opened} trip={store} />{/if}
+    {/snippet}
     {#snippet tools()}
       {#if store.canShare}
         <Button

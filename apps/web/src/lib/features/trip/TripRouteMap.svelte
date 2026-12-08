@@ -20,15 +20,15 @@
   import { fitView, panBy, toScreen, zoomAt, type MapView } from '$lib/logic/trip-map.ts';
   import { decodePolyline, geodesicPoints } from '$lib/logic/trip-polyline.ts';
   import type { MapBasemapConfig } from '$lib/state/backend.ts';
-  import type { GeoPoint, TripStop } from '$lib/state/trip-types.ts';
+  import type { GeoPoint } from '$lib/state/trip-types.ts';
 
-  import { type MapMark } from './trip-format.ts';
+  import type { MapMark, MapStop } from './trip-format.ts';
   import { tripVectorPins, tripVectorRoutes } from './trip-map-pins.ts';
   import TripRouteSvg from './TripRouteSvg.svelte';
 
   interface Props {
     /** The stops shown, each day in order; those without a place are left out. */
-    stops: readonly TripStop[];
+    stops: readonly MapStop[];
     numbers: ReadonlyMap<string, number>;
     lodgings: readonly MapMark[];
     planB: readonly MapMark[];
@@ -61,7 +61,7 @@
   const box = new Room();
   const placed = $derived(
     stops.filter(
-      (stop): stop is TripStop & GeoPoint =>
+      (stop): stop is MapStop & GeoPoint =>
         typeof stop.lat === 'number' && typeof stop.lng === 'number',
     ),
   );

@@ -1,48 +1,61 @@
 /**
  * Trips in memory, answering as the server does (`api/trips.ts`): fetched with
- * the trip screen, the first time one is opened. The map service is the one
- * of the organization in memory (`World.tripGeo`): without a key it is none,
- * the routes are estimated offline, and there is no picture of a map.
+ * the trip screen, the first time one is opened. Its notes are pages
+ * (`trip-notes.ts`), their places read as the server reads them
+ * (`logic/trip-places.ts`). The map service is the one of the organization in
+ * memory (`World.tripGeo`): without a key it is none, the routes are estimated
+ * offline, and there is no picture of a map. A workbook is not read here.
  */
-import { estimateRoute, planDayShift } from '../../logic/trip-days.ts';
 import { parseLocationText } from '../../logic/trip-location.ts';
+import { estimateRoute } from '../../logic/trip-places.ts';
 import { encodePolyline, geodesicPoints } from '../../logic/trip-polyline.ts';
 import { createBoard, type Container } from '../../logic/wire.ts';
 import type { DownloadedFile } from '../backend-model.ts';
 import type {
+  NewTripNote,
   StaticMapAsk,
   TripDraft,
   TripExportFormat,
   TripGeoStatus,
   TripListName,
   TripLists,
+  TripNoteComments,
+  TripNotePatch,
   TripPlaceCandidate,
   Trips,
   TripSettingsUpdate,
   TripSnapshot,
-  TripStopDemoteRequest,
   TripTransitMode,
-  TripWishlistPromoteRequest,
 } from '../trip-types.ts';
 
+import { MemoryBodyVersions } from './body-versions.ts';
 import { fileAsNew } from './categories.ts';
 import { memberRole } from './container-access.ts';
 import { fail } from './refuse.ts';
 import { copy, memberOf } from './shapes.ts';
 import { checkWorkspace } from './spaces.ts';
 import { exportText } from './trip-exports.ts';
+import { MemoryTripNoteWrites, noteOf, notesOf, seedNotes } from './trip-notes.ts';
 import { emptyTrip, newRow, patched, snapshotOf, type MemoryTripData } from './trip-rows.ts';
 import type { World } from './world.ts';
+
+const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 export class MemoryTrips implements Trips {
   readonly #world: World;
   readonly #userId: string;
   readonly #gate: () => Promise<void>;
+  readonly #notes: MemoryTripNoteWrites;
+  readonly noteComments: TripNoteComments;
+  readonly bodyVersions: MemoryBodyVersions;
 
   constructor(world: World, userId: string, gate: () => Promise<void>) {
     this.#world = world;
     this.#userId = userId;
     this.#gate = gate;
+    this.#notes = new MemoryTripNoteWrites(world, userId);
+    this.noteComments = this.#notes.comments(gate);
+    this.bodyVersions = new MemoryBodyVersions(world, userId, gate, 'page', 'trip');
   }
 
   #personal(workspaceId: string): boolean {
@@ -113,7 +126,9 @@ export class MemoryTrips implements Trips {
     };
     this.#world.containers.set(trip.id, trip);
     this.#world.members.set(trip.id, [memberOf(trip.id, this.#userId, 'admin')]);
-    this.#world.trips.set(trip.id, emptyTrip(trip.id, now, this.#personal(workspaceId)));
+    const dates = { startDate: draft.startDate, endDate: draft.endDate };
+    this.#world.trips.set(trip.id, emptyTrip(trip.id, now, this.#personal(workspaceId), dates));
+    seedNotes(this.#world, trip.id, this.#userId, dates);
     this.#world.tellContainer(trip.id, { kind: 'container', container: copy(trip) });
     this.#world.tellUsers([this.#userId], { kind: 'container', container: copy(trip) });
     fileAsNew(this.#world, this.#userId, trip);
@@ -124,22 +139,41 @@ export class MemoryTrips implements Trips {
     const name = title.trim() || file.name.replace(/\.xlsx$/i, '');
     const container = await this.createTrip(workspaceId, { title: name, visibility: 'open' });
     const counts = {
-      stops: 0,
-      bookings: 0,
+      notes: notesOf(this.#world, container.id).length,
+      lines: 0,
       travelers: 0,
       expenses: 0,
-      packingItems: 0,
-      tasks: 0,
-      contacts: 0,
-      wishlist: 0,
     };
     return { container, counts, warnings: ['workbook_not_read_in_memory'] };
+  }
+
+  async replaceXlsx(workspaceId: string, tripId: string, _file: File) {
+    await this.#gate();
+    this.#write(workspaceId, tripId);
+    const { container } = this.#read(workspaceId, tripId);
+    const counts = {
+      notes: notesOf(this.#world, tripId).length,
+      lines: 0,
+      travelers: 0,
+      expenses: 0,
+    };
+    return { container: copy(container), counts, warnings: ['workbook_not_read_in_memory'] };
+  }
+
+  async templateXlsx(): Promise<DownloadedFile> {
+    await this.#gate();
+    return { bytes: new Blob([], { type: XLSX }), name: 'trip-template.xlsx' };
   }
 
   async snapshot(workspaceId: string, tripId: string): Promise<TripSnapshot> {
     await this.#gate();
     const { container, trip } = this.#read(workspaceId, tripId);
-    return snapshotOf(container, trip, this.#geoStatus(trip.settings));
+    return snapshotOf(
+      container,
+      trip,
+      notesOf(this.#world, tripId),
+      this.#geoStatus(trip.settings),
+    );
   }
 
   async putSettings(workspaceId: string, tripId: string, update: TripSettingsUpdate) {
@@ -197,108 +231,33 @@ export class MemoryTrips implements Trips {
     this.#told(tripId, list);
   }
 
-  async shiftDay(
-    workspaceId: string,
-    tripId: string,
-    dayDate: string,
-    fromStopId: string,
-    delta: number,
-  ) {
+  async note(workspaceId: string, tripId: string, noteId: string) {
     await this.#gate();
-    const trip = this.#write(workspaceId, tripId);
-    const day = snapshotOf(
-      this.#read(workspaceId, tripId).container,
-      trip,
-      this.#geoStatus(trip.settings),
-    ).stops.filter((stop) => stop.dayDate === dayDate);
-    const plan = planDayShift(day, fromStopId, delta);
-    if (!plan.ok && plan.reason === 'stop_not_found') fail(404, 'no such stop on that day');
-    if (!plan.ok)
-      fail(409, `${plan.title} would cross midnight`, { reason: 'shift_crosses_midnight' });
-    for (const update of plan.updates) {
-      const at = trip.stops.findIndex((stop) => stop.id === update.stopId);
-      const stop = trip.stops[at];
-      if (stop) trip.stops[at] = { ...stop, ...update, updatedAt: this.#world.now() };
-    }
-    this.#told(tripId, 'stops');
-    const after = snapshotOf(
-      this.#read(workspaceId, tripId).container,
-      trip,
-      this.#geoStatus(trip.settings),
-    );
-    return {
-      dayDate,
-      shiftedCount: plan.updates.length,
-      stops: after.stops.filter((stop) => stop.dayDate === dayDate),
-    };
+    this.#read(workspaceId, tripId);
+    return noteOf(this.#notes.page(tripId, noteId));
   }
 
-  async promote(
-    workspaceId: string,
-    tripId: string,
-    itemId: string,
-    ask: TripWishlistPromoteRequest,
-  ) {
+  async addNote(workspaceId: string, tripId: string, draft: NewTripNote) {
     await this.#gate();
-    const trip = this.#write(workspaceId, tripId);
-    const item = trip.wishlist.find((one) => one.id === itemId);
-    if (!item) fail(404, 'no such Plan B place');
-    const ids = { id: this.#world.newId(), containerId: tripId, now: this.#world.now() };
-    const day = trip.stops.filter((stop) => stop.dayDate === ask.dayDate);
-    const stop = newRow(
-      'stops',
-      {
-        dayDate: ask.dayDate,
-        title: item.title,
-        arriveTime: ask.arriveTime ?? null,
-        departTime: ask.departTime ?? null,
-        lat: item.lat ?? null,
-        lng: item.lng ?? null,
-        countryCode: item.countryCode ?? null,
-        googlePlaceId: item.googlePlaceId ?? null,
-        formattedAddress: item.formattedAddress ?? '',
-        mapsUrl: item.mapsUrl,
-        tipsNote: item.notes,
-        ...(ask.sortOrder === undefined || ask.sortOrder === null
-          ? {}
-          : { sortOrder: ask.sortOrder }),
-      },
-      day,
-      ids,
-    );
-    trip.stops.push(stop);
-    trip.wishlist = trip.wishlist.filter((one) => one.id !== itemId);
-    this.#told(tripId, 'stops');
-    return structuredClone(stop);
+    this.#write(workspaceId, tripId);
+    const note = this.#notes.add(tripId, draft);
+    this.#told(tripId, 'notes');
+    return note;
   }
 
-  async demote(workspaceId: string, tripId: string, stopId: string, ask: TripStopDemoteRequest) {
+  async patchNote(workspaceId: string, tripId: string, noteId: string, patch: TripNotePatch) {
     await this.#gate();
-    const trip = this.#write(workspaceId, tripId);
-    const stop = trip.stops.find((one) => one.id === stopId);
-    if (!stop) fail(404, 'no such stop');
-    const ids = { id: this.#world.newId(), containerId: tripId, now: this.#world.now() };
-    const item = newRow(
-      'wishlist',
-      {
-        title: stop.title,
-        category: ask.category ?? 'other',
-        region: ask.region ?? '',
-        lat: stop.lat ?? null,
-        lng: stop.lng ?? null,
-        countryCode: stop.countryCode ?? null,
-        googlePlaceId: stop.googlePlaceId ?? null,
-        formattedAddress: stop.formattedAddress || null,
-        mapsUrl: stop.mapsUrl,
-        notes: stop.tipsNote,
-      },
-      trip.wishlist,
-      ids,
-    );
-    trip.wishlist.push(item);
-    trip.stops = trip.stops.filter((one) => one.id !== stopId);
-    this.#told(tripId, 'wishlist');
-    return structuredClone(item);
+    this.#write(workspaceId, tripId);
+    const note = this.#notes.patch(tripId, noteId, patch);
+    this.#told(tripId, 'notes');
+    return note;
+  }
+
+  async removeNote(workspaceId: string, tripId: string, noteId: string) {
+    await this.#gate();
+    this.#write(workspaceId, tripId);
+    this.#notes.remove(tripId, noteId);
+    this.#told(tripId, 'notes');
   }
 
   async settlement(workspaceId: string, tripId: string) {
@@ -311,15 +270,14 @@ export class MemoryTrips implements Trips {
     format: TripExportFormat,
   ): Promise<DownloadedFile> {
     const read = await this.snapshot(workspaceId, tripId);
+    const name = `${read.container.title || 'trip'}.${format}`;
+    if (format === 'xlsx') return { bytes: new Blob([], { type: XLSX }), name };
     const type = {
       gpx: 'application/gpx+xml',
       geojson: 'application/geo+json',
       ics: 'text/calendar',
     }[format];
-    return {
-      bytes: new Blob([exportText(read, format)], { type }),
-      name: `${read.container.title || 'trip'}.${format}`,
-    };
+    return { bytes: new Blob([exportText(read, format)], { type }), name };
   }
 
   async searchPlaces(
