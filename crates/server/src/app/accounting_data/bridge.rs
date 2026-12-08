@@ -180,6 +180,7 @@ impl AccountingBridge {
         let request = self
             .client
             .post(self.address("/v1/extract/export"))
+            .header("accept", "*/*")
             .json(body);
         let response = self.send(request, EXPORT_DEADLINE).await?;
         let header = |name: &str| -> Result<String, BridgeFailure> {
@@ -233,7 +234,6 @@ impl AccountingBridge {
     ) -> Result<reqwest::Response, BridgeFailure> {
         let response = request
             .bearer_auth(self.token.expose())
-            .header("accept", "application/json")
             .timeout(deadline)
             .send()
             .await
@@ -255,7 +255,9 @@ impl AccountingBridge {
         deadline: Duration,
         bound: usize,
     ) -> Result<BridgeDocument, BridgeFailure> {
-        let mut response = self.send(request, deadline).await?;
+        let mut response = self
+            .send(request.header("accept", "application/json"), deadline)
+            .await?;
         let declared = response.content_length().map(usize::try_from);
         if declared.is_some_and(|len| len.map_or(true, |len| len > bound)) {
             return Err(BridgeFailure::TooLarge);

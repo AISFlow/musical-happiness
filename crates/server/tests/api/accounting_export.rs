@@ -61,6 +61,19 @@ async fn an_export_streams_into_a_board_file_and_one_too_large_leaves_nothing() 
         json!({ "spec": spec(), "format": "csv", "allowLicensed": false }),
         "no name, board or person goes to the service"
     );
+    let export_headers = bridge
+        .requests()
+        .into_iter()
+        .rev()
+        .find(|request| request.path == "/v1/extract/export")
+        .expect("export request")
+        .headers;
+    assert!(
+        !export_headers
+            .iter()
+            .any(|(name, value)| name == "accept" && value == "application/json"),
+        "binary/CSV export must not force Accept: application/json: {export_headers:?}"
+    );
     let bytes = client
         .get(&format!(
             "{ROOT_WS}/containers/{}/files/{}",
@@ -110,5 +123,21 @@ async fn an_export_streams_into_a_board_file_and_one_too_large_leaves_nothing() 
         StatusCode::NOT_FOUND,
         "a private board of another"
     );
+
+    // Blank, dot or directory-only export filenames are refused before appending an extension.
+    for bad in ["", "   ", ".", "..", "dir/"] {
+        let [_, _, _, (_, _, mut body), _] = routes();
+        body["containerId"] = json!(drive.id);
+        body["fileName"] = json!(bad);
+        let refused = client
+            .post(&format!("{ROOT_WS}/accounting-data/export-to-drive"), &body)
+            .await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{bad:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.body).contains("fileName"),
+            "{bad:?}: {}",
+            refused.text()
+        );
+    }
     ts.teardown().await;
 }

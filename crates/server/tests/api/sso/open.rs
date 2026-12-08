@@ -1,0 +1,179 @@
+//! The operations of the contract skipped by `sso::sweep`, with why each is outside the
+//! organization's SSO wall or tested on its own.
+
+/// The operations of the contract that are the account's own, come before there is a
+/// session, read a board or wiki by its public link, or answer every un-authorized
+/// caller as no route rather than `sso_required`.
+pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
+    // Deleting the account is the account's own, and so is leaving an organization by
+    // it. An organization that would go with the account is asked for
+    // (`account_deletion::an_organization_behind_the_wall_does_not_go_by_a_password`).
+    "cancelAccountDeletion",
+    // The account's address is the account's own: asked to change under its password
+    // (`requestEmailChange`), and changed by whoever holds the link mailed to the new
+    // one, signed in or not (`email_change`).
+    "cancelEmailChange",
+    "changePassword",
+    // Confirming an email or EDU link asks for no session.
+    "completeEduVerification",
+    "completeEmailVerification",
+    // Password confirmation opens only the account's own space (`confirmed_password`).
+    "confirmEmailChange",
+    "confirmPassword",
+    // Recovering a password asks for no session; what it changes is the account's own.
+    "completePasswordReset",
+    // The account's personal API tokens are the account's own: a workspace of an
+    // organization the session does not open is given to none
+    // (`api_tokens::an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_while_it_lets`).
+    "createApiToken",
+    // The account's personal `.ics` calendar feed management is the account's own, and
+    // the secret-token `.ics` endpoint skips SSO-walled organizations and personal spaces
+    // (checked live below).
+    "createCalendarFeed",
+    // Starting an organization is the account's own: the new one is no part of the
+    // organization the session does not open, and nothing of that one is read for it.
+    "createOrganization",
+    "deleteCalendarFeed",
+    // Personal time entries live across organizations, leaving out any organization the
+    // session does not open (`time_entries_obey_the_sso_wall`, `time_entries_isolation`):
+    // `startTimeEntry` and `createTimeEntry` stay in the sweep below targeting the walled
+    // organization's card.
+    "deleteTimeEntry",
+    // The secret accounting data module answers every caller without access — including
+    // a session that does not open an organization behind the SSO wall — with the
+    // no-route 404 rather than `401 sso_required`, so feature existence is never
+    // disclosed (`accounting_data::an_organization_behind_the_sso_wall_keeps_the_module_behind_it`).
+    "exportAccountingExtraction",
+    // The two ends of a sign-in held for a browser come before there is a session, as
+    // the sign-in itself does: they look at the browser's cookie of it, and at none.
+    "finishHeldOidcLogin",
+    "finishOidcLogin",
+    "getAccountingDataStatus",
+    "getAccountingDictionary",
+    "getClientConfig",
+    "getAccountDeletion",
+    // Aggregates across organizations opened by the session, excluding walled organizations
+    // and counting their locked workspaces (`lockedWorkspaceCount`).
+    "getAccountToday",
+    "getActiveTimeEntry",
+    "getApiTokens",
+    "getCalendarFeed",
+    "getCalendarFeedIcs",
+    "getClientState",
+    "getLoginOptions",
+    "getMe",
+    "getMyIdentities",
+    // Lists across organizations, leaving out the boards of one the session does not
+    // open: asked below.
+    "getMyMemberships",
+    // Listing the account's organizations is the account's own, so settings can show
+    // and leave an organization even when it takes only sessions through its provider.
+    "getMyOrganizations",
+    // PIPA Article 35 self-service personal data export carries account metadata,
+    // consent history, and shared organization/workspace membership names only (zero
+    // organization content, matching `getMyOrganizations` and `getMyWorkspaces`).
+    "getMyPersonalData",
+    "getMyWorkspaces",
+    // What the account was told, in every organization its session opens: those of
+    // one it does not open are left out of the list and of the count, and are not
+    // marked as read
+    // (`notifications_isolation::a_session_its_organization_does_not_take_reaches_nothing_it_was_told_there`).
+    "getNotifications",
+    "getUnreadNotifications",
+    "getSharedBlocks",
+    "getSharedContainer",
+    "getSharedCardPreviews",
+    "getSharedCards",
+    "getSharedFile",
+    "getSharedFileRecord",
+    "getSharedPage",
+    "getSharedPageTree",
+    "getSharedTrip",
+    "getSharedUnit",
+    "getSharedUnitTree",
+    // A board's intake form is filled in by anyone with its link, and asks for no
+    // session; a token that opens no form answers as nothing (`board_form_submissions`).
+    "getPublicForm",
+    "submitPublicForm",
+    "getUserSettings",
+    "hello",
+    // Leaving an organization is the account's own, as deleting the account takes it
+    // out of one: the session that leaves need not open it.
+    "leaveOrganization",
+    "listTimeEntries",
+    "login",
+    "logout",
+    // The server's operator (`users.is_admin` and a recent `confirmPassword`): account
+    // metadata, the PIPA registers, SSO recovery, the mail suppression list (digests),
+    // the organizations' plans and secret module switches, never an organization's
+    // content or a personal space.
+    "operatorEraseUser",
+    "operatorGetOrgEntitlements",
+    "operatorGetOrgSecretModules",
+    "operatorGetPersonalDataPackage",
+    "operatorInspectAuditRegister",
+    "operatorLiftMailSuppression",
+    "operatorListAuditRegister",
+    "operatorListDestructionRegister",
+    "operatorListMailSuppressions",
+    "operatorListPrivilegeRegister",
+    "operatorLookupMailSuppression",
+    "operatorOverview",
+    "operatorProductStats",
+    "operatorReleaseOrgSso",
+    "operatorSearchUsers",
+    "operatorSetOrgEntitlements",
+    "operatorSetOrgSecretModules",
+    "operatorSetUserSuspension",
+    "operatorSuppressMailAddress",
+    "operatorUpdatePolicies",
+    "operatorVerifyUserEmail",
+    "patchClientState",
+    "patchMe",
+    "patchTimeEntry",
+    "patchUserSettings",
+    "ping",
+    // The MCP server takes a personal API token and no session: a session is answered
+    // 401 before anything is read. What a token reaches behind the wall is asked as a
+    // tool enters its workspace
+    // (`api_tokens::an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_while_it_lets`).
+    "postMcp",
+    "previewAccountingExtraction",
+    // What a link leads into is shown to whoever holds it, signed in or not.
+    "previewInvitation",
+    // Marking as read what the account was told, as listing it (`getNotifications`):
+    // nothing of an organization the session does not open is marked.
+    "readNotification",
+    "readNotifications",
+    // Sorting the inbox, as marking it read: nothing of an organization the session
+    // does not open is marked unread, put away or taken back (the same test).
+    "archiveNotification",
+    "archiveReadNotifications",
+    "unarchiveNotification",
+    "unreadNotification",
+    "ready",
+    // Recording updated terms/privacy/age consent is the account's own (`user_consent_log`).
+    "reconsent",
+    "register",
+    "requestAccountDeletion",
+    "requestEmailChange",
+    "requestEmailVerification",
+    "requestPasswordReset",
+    "resendEmailChange",
+    "resolveAccountingLineage",
+    // Giving an account the address it had back asks for no session: whoever holds the
+    // link mailed to that address uses it (`email_revert`).
+    "revertEmailChange",
+    "revokeApiToken",
+    // The first password of an account that has none is the account's own, as
+    // changing one is.
+    "setPassword",
+    "startOidcCarryOver",
+    "startOidcLogin",
+    "stopTimeEntry",
+    // The mail providers' events are posted by SNS and a relay, signed, and look at no
+    // session: a browser's is not read, and they name no organization.
+    "takeSignedMailEvent",
+    "takeSnsMailEvent",
+    "unlinkIdentity",
+];
