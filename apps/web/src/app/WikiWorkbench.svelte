@@ -114,6 +114,18 @@
     event.stopPropagation();
   }
 
+  /** Keeps `width` the workbench's own while the two are side by side, and only then. */
+  function measured(element: HTMLElement): () => void {
+    const watch = new ResizeObserver(() => {
+      width = element.clientWidth;
+    });
+    width = element.clientWidth;
+    watch.observe(element);
+    return () => {
+      watch.disconnect();
+    };
+  }
+
   function tabKey(event: KeyboardEvent): void {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
@@ -132,7 +144,7 @@
 
 <div
   class="workbench"
-  bind:clientWidth={width}
+  {@attach besideId !== undefined && !tabbed && measured}
   onclickcapture={clicked}
   data-testid="wiki-workbench"
   data-split={besideId === undefined ? undefined : tabbed ? 'tabs' : 'columns'}
