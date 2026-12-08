@@ -202,6 +202,13 @@ pub enum StoreError {
         limit: i64,
     },
 
+    /// Dead properties on a WebDAV node would exceed the per-node byte ceiling (64 KiB).
+    #[error("WebDAV dead properties exceed {limit} bytes on a single node")]
+    DavPropsTooLarge {
+        /// Per-node byte ceiling.
+        limit: usize,
+    },
+
     /// A TUS `PATCH` request's `Upload-Offset` did not match the committed session offset.
     #[error("upload offset mismatch: expected {expected}, got {actual}")]
     UploadOffsetConflict {
