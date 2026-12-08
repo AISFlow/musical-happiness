@@ -58,6 +58,7 @@ pub(super) struct CachedRootSurvey {
     pub(super) kept_blocks: usize,
     pub(super) kept_nodes: u64,
     pub(super) kept_board_views: u64,
+    pub(super) kept_transclusions: u64,
     pub(super) kept_json_bytes: u64,
     pub(super) only_empty_paragraph: bool,
     pub(super) changes: Changes,
@@ -151,6 +152,9 @@ impl<T: ReadTxn> Survey<'_, T> {
                 out.kept_board_views = out
                     .kept_board_views
                     .saturating_add(u64::from(summary.board_views));
+                out.kept_transclusions = out
+                    .kept_transclusions
+                    .saturating_add(u64::from(summary.transclusions));
                 out.kept_json_bytes = out
                     .kept_json_bytes
                     .saturating_add(u64::from(summary.json_bytes));
@@ -200,6 +204,9 @@ impl<T: ReadTxn> Survey<'_, T> {
                 out.kept_board_views = out
                     .kept_board_views
                     .saturating_add(u64::try_from(summary.board_views).unwrap_or(u64::MAX));
+                out.kept_transclusions = out
+                    .kept_transclusions
+                    .saturating_add(u64::try_from(summary.transclusions).unwrap_or(u64::MAX));
                 out.kept_json_bytes = out.kept_json_bytes.saturating_add(bytes);
                 out.only_empty_paragraph = out.kept_blocks == 1 && summary.is_empty_paragraph;
                 if let Some((id, element)) = elem {
@@ -214,6 +221,8 @@ impl<T: ReadTxn> Survey<'_, T> {
                                 is_empty_paragraph: summary.is_empty_paragraph,
                                 has_empty_row_text: false,
                                 board_views: u32::try_from(summary.board_views).unwrap_or(u32::MAX),
+                                transclusions: u32::try_from(summary.transclusions)
+                                    .unwrap_or(u32::MAX),
                             },
                             file_ids: summary.file_ids.into_boxed_slice(),
                         },
