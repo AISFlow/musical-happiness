@@ -13,7 +13,7 @@ use fvoci_model::{
     BLOCK_TITLE_MAX_CHARS, Block, BlockPatch, BlockType, BodyChange, CANVAS_POSITIONS_FIELD,
     CANVAS_POSITIONS_MAX, CARD_VALUES_FIELD, CONTENT_ORDER_FIELD, CardsPlan, Container,
     ContainerKind, JsonMap, PropertyType, RELATION_LIMIT, RelationLink, SpreadsheetWarnings,
-    first_chars, new_id,
+    VIEW_TYPE_FIELD, first_chars, new_id,
 };
 use fvoci_store::PlannedAppend;
 use serde_json::{Value, json};
@@ -98,14 +98,16 @@ impl App {
     /// heading's text), the rest its body. An edge between two of them is a relation of
     /// the board's first property of relations, from the card the edge ends at to the
     /// one it starts at. With `view_id`, a canvas view of the board, the cards are
-    /// placed there where their nodes are.
+    /// placed there where their nodes are, once they are made: a place not written
+    /// (the view changed twice as it was written) is `placed` `false`, never an error,
+    /// as the cards are there by then.
     ///
     /// # Errors
     ///
     /// Returns [`IMPORT_CANVAS_DENIED`] as [`Reached::require`] does, 400 at the member
-    /// of the canvas refused, a not-found error for a view that is no view of the board,
-    /// 409 where the board's properties changed as the canvas was read, and what a write
-    /// of the cards refuses.
+    /// of the canvas refused or for a view that is no canvas view, a not-found error for
+    /// a view that is no view of the board, 409 where the board's properties changed as
+    /// the canvas was read, and what a write of the cards refuses; nothing is made then.
     pub async fn import_canvas(
         &self,
         on: &Reached,
@@ -114,56 +116,19 @@ impl App {
     ) -> Result<CanvasImported, AppError> {
         let board = board_of(on, ContainerPermission::ManageCards, IMPORT_CANVAS_DENIED)?.clone();
         let canvas = canvas.checked().map_err(refused)?;
-        let view = match view_id {
-            Some(view_id) => Some(self.canvas_view(on, view_id).await?),
-            None => None,
-        };
-        let mut imported = CanvasImported::default();
-        let mut cards = Vec::new();
-        let mut card_of: HashMap<&str, usize> = HashMap::new();
-        for node in &canvas.nodes {
-            let Some(text) = node.text.as_deref().filter(|_| node.kind == "text") else {
-                imported.skipped_nodes += 1;
-                continue;
-            };
-            card_of.insert(node.id.as_str(), cards.len());
-            cards.push(card_of_text(&board.id, text)?);
-        }
-        let relation = board
-            .card_properties
-            .iter()
-            .find(|property| property.property_type == PropertyType::Relation)
-            .map(|property| property.id.clone());
-        for edge in &canvas.edges {
-            let (Some(relation), Some(&from), Some(&to)) = (
-                relation.as_deref(),
-                card_of.get(edge.from_node.as_str()),
-                card_of.get(edge.to_node.as_str()),
-            ) else {
-                imported.skipped_edges += 1;
-                continue;
-            };
-            let related = cards[from].id.clone();
-            if from == to || !relate(&mut cards[to], relation, related) {
-                imported.skipped_edges += 1;
-                continue;
+        if let Some(view_id) = view_id {
+            let view = self.canvas_view(on, view_id).await?;
+            if view.fields.get(VIEW_TYPE_FIELD).and_then(Value::as_str) != Some("canvas") {
+                return Err(AppError::bad_request(
+                    "viewId names no canvas view of the board",
+                ));
             }
-            imported.relations += 1;
         }
+        let mut imported = CanvasImported::default();
+        let (cards, places) = cards_of_canvas(&board, &canvas, &mut imported)?;
         if cards.is_empty() {
             return Ok(imported);
         }
-        let places: Vec<(String, i64, i64)> = canvas
-            .nodes
-            .iter()
-            .filter_map(|node| {
-                Some((
-                    cards[*card_of.get(node.id.as_str())?].id.clone(),
-                    node.x,
-                    node.y,
-                ))
-            })
-            .collect();
         let plan = CardsPlan {
             card_properties: board.card_properties.clone(),
             added_property_ids: Vec::new(),
@@ -188,10 +153,30 @@ impl App {
                 .changed(appended.renumbered),
         )
         .await;
-        if let Some(view) = view {
-            imported.placed = self.place_cards(on, &view, &places).await?;
+        if let Some(view_id) = view_id {
+            imported.placed = self.place_imported(on, view_id, &places).await;
         }
         Ok(imported)
+    }
+
+    /// Places the cards made on the view as [`App::place_cards`] does, on the view read
+    /// again, twice at most where it changed as it was written; whether it did.
+    async fn place_imported(
+        &self,
+        on: &Reached,
+        view_id: &str,
+        places: &[(String, i64, i64)],
+    ) -> bool {
+        for _ in 0..2 {
+            let Ok(view) = self.canvas_view(on, view_id).await else {
+                return false;
+            };
+            match self.place_cards(on, &view, places).await {
+                Ok(placed) => return placed,
+                Err(error) => tracing::info!(%error, "the cards of a canvas were not placed"),
+            }
+        }
+        false
     }
 
     /// The view `view_id` of the board `on` reached.
@@ -259,6 +244,55 @@ fn board_of<'on>(
     } else {
         Err(AppError::not_found("board"))
     }
+}
+
+/// The cards the nodes of text of `canvas` make on the board, related as its edges say,
+/// and where each lies; what it skipped counted in `imported`.
+fn cards_of_canvas(
+    board: &Container,
+    canvas: &JsonCanvas,
+    imported: &mut CanvasImported,
+) -> Result<(Vec<Block>, Vec<(String, i64, i64)>), AppError> {
+    let mut cards = Vec::new();
+    let mut card_of: HashMap<&str, usize> = HashMap::new();
+    for node in &canvas.nodes {
+        let Some(text) = node.text.as_deref().filter(|_| node.kind == "text") else {
+            imported.skipped_nodes += 1;
+            continue;
+        };
+        card_of.insert(node.id.as_str(), cards.len());
+        cards.push(card_of_text(&board.id, text)?);
+    }
+    let relation = board
+        .card_properties
+        .iter()
+        .find(|property| property.property_type == PropertyType::Relation)
+        .map(|property| property.id.clone());
+    for edge in &canvas.edges {
+        let (Some(relation), Some(&from), Some(&to)) = (
+            relation.as_deref(),
+            card_of.get(edge.from_node.as_str()),
+            card_of.get(edge.to_node.as_str()),
+        ) else {
+            imported.skipped_edges += 1;
+            continue;
+        };
+        let related = cards[from].id.clone();
+        if from == to || !relate(&mut cards[to], relation, related) {
+            imported.skipped_edges += 1;
+            continue;
+        }
+        imported.relations += 1;
+    }
+    let places = canvas
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let card = &cards[*card_of.get(node.id.as_str())?];
+            Some((card.id.clone(), node.x, node.y))
+        })
+        .collect();
+    Ok((cards, places))
 }
 
 /// The text of a card's node: its title as a heading, then its body.

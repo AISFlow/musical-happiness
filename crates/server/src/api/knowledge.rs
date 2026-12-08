@@ -286,10 +286,7 @@ async fn handle_export_canvas(
         .app
         .export_canvas(&on, ws.markdown_reader(), &view_id)
         .await?;
-    let stem = CleanFilename::from_title(&title)
-        .map_or_else(|| "canvas".to_owned(), |name| name.as_str().to_owned());
-    let name = CleanFilename::parse(&format!("{stem}.canvas"))
-        .map_err(|unfit| AppError::internal(format_args!("the canvas's name {stem:?} {unfit}")))?;
+    let name = canvas_file_name(&title)?;
     let (disposition, saved_as) = content_disposition(Disposition::Attachment, &name)?;
     let mut response = json_response(&canvas).into_response();
     response.headers_mut().insert(disposition, saved_as);
@@ -297,6 +294,18 @@ async fn handle_export_canvas(
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     Ok(response)
+}
+
+/// The name a canvas view is saved as: its title with `.canvas`, the title cut where the
+/// two are too long for a name, or `canvas.canvas` where the title leaves no name.
+fn canvas_file_name(title: &str) -> Result<CleanFilename, AppError> {
+    let stem = if CleanFilename::from_title(title).is_some() {
+        title
+    } else {
+        "canvas"
+    };
+    CleanFilename::from_title(&format!("{stem}.canvas"))
+        .ok_or_else(|| AppError::internal(format_args!("no name for the canvas {stem:?}")))
 }
 
 /// Import a canvas onto a board
@@ -339,4 +348,21 @@ async fn handle_import_canvas(
         .import_canvas(&on, query.view_id.as_deref(), canvas)
         .await?;
     Ok(json_response(&imported))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::canvas_file_name;
+
+    #[test]
+    fn a_canvas_is_named_as_its_view_and_keeps_its_extension() {
+        let named = |title: &str| canvas_file_name(title).expect("a name").into_string();
+        assert_eq!(named("Plan v1.2"), "Plan v1.2.canvas");
+        assert_eq!(named(""), "canvas.canvas");
+        assert_eq!(named(" . "), "canvas.canvas");
+        assert_eq!(named("a/b"), "a_b.canvas");
+        let long = named(&"계획".repeat(200));
+        assert!(long.ends_with("계획.canvas"), "{long}");
+        assert!(long.len() <= fvoci_model::MAX_FILENAME_BYTES, "{long}");
+    }
 }

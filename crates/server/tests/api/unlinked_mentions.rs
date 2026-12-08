@@ -214,9 +214,45 @@ async fn a_diary_says_nothing_to_a_note_and_is_found_by_no_question() {
         );
     }
     let kept = client.get(&entry).await.value().to_string();
+    assert!(!kept.contains(&ledger), "the diary names no note: {kept}");
     assert!(
         kept.contains("[[Roadmap]]"),
         "the diary is not written to: {kept}"
     );
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn a_note_is_told_of_fifty_mentions_at_most() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let wiki = wiki_of(client, TEST_WS, "Research").await;
+    let ledger = page_of(client, TEST_WS, &wiki, "Ledger").await;
+    let board = client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({"title": "Tasks", "visibility": "private"}),
+        )
+        .await;
+    board.check_created();
+    let board = text_of(&board.value(), "id");
+    let nodes: Vec<Value> = (0..55)
+        .map(|n| {
+            json!({"id": format!("n{n}"), "type": "text", "x": 0, "y": 0, "width": 1,
+                   "height": 1, "text": format!("# Task {n}\n\nclose the ledger")})
+        })
+        .collect();
+    let made = client
+        .post(
+            &format!("{TEST_WS}/boards/{board}/import-canvas"),
+            &json!({"nodes": nodes}),
+        )
+        .await;
+    made.check_ok();
+    assert_eq!(
+        made.value()["createdCardIds"].as_array().map(Vec::len),
+        Some(55)
+    );
+    assert_eq!(mentions_of(client, TEST_WS, &ledger).await.len(), 50);
     th.teardown().await;
 }

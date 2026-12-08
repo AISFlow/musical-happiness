@@ -169,6 +169,8 @@ async fn an_import_is_refused_past_its_limits_and_to_whom_may_not_add_cards() {
     assert!(refused.text().contains("/nodes/1/id"), "{}", refused.text());
     let huge = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024)});
     let too_large = client.post(&import, &huge).await;
+    let fits = json!({"nodes": [], "padding": "x".repeat(5 * 1024 * 1024 - 64)});
+    client.post(&import, &fits).await.check_ok();
     assert_eq!(
         too_large.status,
         StatusCode::PAYLOAD_TOO_LARGE,

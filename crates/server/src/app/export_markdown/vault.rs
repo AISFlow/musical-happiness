@@ -169,28 +169,67 @@ fn yaml_value(property: &PageProperty) -> String {
 /// inside it as they are; in a table, a `|` in it stays escaped, as a vault reads it.
 pub(super) fn title_links_restored(markdown: &str) -> String {
     let mut out = String::with_capacity(markdown.len());
+    let mut fence: Option<String> = None;
     for line in markdown.split_inclusive('\n') {
-        // A `|` of a link in a row of a table stays `\|`, as the table has it.
-        let bar = if line.trim_start().starts_with('|') {
-            "\\|"
-        } else {
-            "|"
-        };
-        let mut rest = line;
-        while let Some(open) = rest.find("\\[\\[") {
-            let inside = &rest[open + 4..];
-            let Some(close) = closing_of(inside) else {
-                break;
-            };
-            out.push_str(&rest[..open]);
-            out.push_str("[[");
-            out.push_str(&unescaped(&inside[..close], bar));
-            out.push_str("]]");
-            rest = &inside[close + 4..];
+        // What is code is as it was written: a block of code whole, a span of it in a line.
+        let opened = line.trim_start_matches(' ');
+        let marker: String = opened
+            .chars()
+            .take_while(|c| matches!(c, '`' | '~'))
+            .collect();
+        if let Some(open) = &fence {
+            if marker.len() >= open.len() && marker.starts_with(&open[..1]) {
+                fence = None;
+            }
+            out.push_str(line);
+            continue;
         }
-        out.push_str(rest);
+        if marker.len() >= 3 && line.len() - opened.len() <= 3 {
+            fence = Some(marker);
+            out.push_str(line);
+            continue;
+        }
+        // A `|` of a link in a row of a table stays `\|`, as the table has it.
+        let bar = if opened.starts_with('|') { "\\|" } else { "|" };
+        let mut rest = line;
+        while let Some(tick) = code_span_at(rest) {
+            restore_text(&rest[..tick], bar, &mut out);
+            let run = rest[tick..].chars().take_while(|c| *c == '`').count();
+            let after = &rest[tick + run..];
+            let ticks = &rest[tick..tick + run];
+            let end = after
+                .find(ticks)
+                .map_or(tick + run, |close| tick + run + close + run);
+            out.push_str(&rest[tick..end]);
+            rest = &rest[end..];
+        }
+        restore_text(rest, bar, &mut out);
     }
     out
+}
+
+/// Where the first span of code of `text` opens: a backtick no backslash escapes.
+fn code_span_at(text: &str) -> Option<usize> {
+    text.match_indices('`')
+        .map(|(at, _)| at)
+        .find(|at| !text[..*at].ends_with('\\'))
+}
+
+/// The links by title of a text outside code restored, their `|` written as `bar`.
+fn restore_text(text: &str, bar: &str, out: &mut String) {
+    let mut rest = text;
+    while let Some(open) = rest.find("\\[\\[") {
+        let inside = &rest[open + 4..];
+        let Some(close) = closing_of(inside) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str("[[");
+        out.push_str(&unescaped(&inside[..close], bar));
+        out.push_str("]]");
+        rest = &inside[close + 4..];
+    }
+    out.push_str(rest);
 }
 
 /// Where an escaped link by title's `\]\]` is in `inside`: before any bracket of its own.
@@ -256,6 +295,12 @@ mod tests {
         assert_eq!(
             title_links_restored("\\[\\[\\]\\] \\[\\[a\\[b\\]\\]\n"),
             "\\[\\[\\]\\] \\[\\[a\\[b\\]\\]\n"
+        );
+        // What is code stays as it was written.
+        let code = "`\\[\\[x\\]\\]` \\` \\[\\[y\\]\\]\n```\n\\[\\[z\\]\\]\n```\n\\[\\[w\\]\\]\n";
+        assert_eq!(
+            title_links_restored(code),
+            "`\\[\\[x\\]\\]` \\` [[y]]\n```\n\\[\\[z\\]\\]\n```\n[[w]]\n"
         );
     }
 

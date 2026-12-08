@@ -265,19 +265,41 @@ async fn the_questions_are_planned_on_their_indexes_behind_the_wall() {
         tag_prefix: "work".to_owned(),
         ..NoteQuery::default()
     };
+    let role = test
+        .texts_unchecked("SELECT current_user::text")
+        .await
+        .expect("the role");
     let plan = test
         .plan_of_the_note_query(&workspace, &[wiki.id.as_str()], &query)
         .await
-        .expect("a plan")
-        .join("\n");
-    assert!(plan.contains("page_tags_tag_idx"), "{plan}");
+        .expect("a plan");
+    eprintln!("note query plan as {role:?}:\n{}", plan.join("\n"));
+    // The tag's own condition, leakproof, is the index's: not a filter after the wall.
+    assert!(
+        plan.iter().any(|line| line.contains("Index Cond:")
+            && (line.contains("tag = ") || line.contains("tag ~>=~ "))),
+        "{plan:#?}"
+    );
+    assert!(
+        plan.iter().any(|line| line.contains("page_tags_tag_idx")),
+        "{plan:#?}"
+    );
     let plan = test
         .plan_of_the_alias_search(&workspace, &[wiki.id.as_str()], &["boo".to_owned()])
         .await
-        .expect("a plan")
-        .join("\n");
-    assert!(plan.contains("page_aliases_"), "{plan}");
-    assert!(!plan.contains("Seq Scan on page_aliases"), "{plan}");
+        .expect("a plan");
+    eprintln!("alias search plan as {role:?}:\n{}", plan.join("\n"));
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("Index Cond:") && line.contains("container_id")),
+        "{plan:#?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|line| line.contains("Seq Scan on page_aliases")),
+        "{plan:#?}"
+    );
     test.teardown().await;
 }
 

@@ -10,6 +10,7 @@ mod links;
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use fvoci_model::knowledge::{
     PAGE_FRONTMATTER_FIELD, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar,
@@ -69,6 +70,7 @@ pub(super) async fn convert_vault(
     limits: &BundleLimits,
     page_limits: PageLimits,
 ) -> Result<StagedArchive, AppError> {
+    let deadline = Instant::now() + limits.parse_timeout;
     let (wrapper_title, logical) = strip_single_wrapper(bundle.entries());
     let mut summary = ImportSummary::new(ImportFormat::Obsidian);
     for skipped in bundle.skipped() {
@@ -94,7 +96,7 @@ pub(super) async fn convert_vault(
         } else {
             index.file(path);
         }
-        kept.push(item);
+        kept.push(item.clone());
     }
     if notes.is_empty() {
         return Err(AppError::bad_request("the vault holds no Markdown note"));
@@ -112,7 +114,7 @@ pub(super) async fn convert_vault(
     let mut metas: HashMap<String, NoteMeta> = HashMap::new();
     for note in &notes {
         let text = bundle
-            .read_text(note.entry, limits.max_text_entry_bytes)
+            .read_text_before(note.entry, limits.max_text_entry_bytes, deadline)
             .await?;
         let meta = note_meta(&text, &note.logical_path, &mut summary);
         for name in meta.title.iter().chain(&meta.frontmatter.aliases) {
@@ -122,7 +124,12 @@ pub(super) async fn convert_vault(
     }
     let lookup = Arc::new(build_asset_lookup(&kept, md_to_block_id));
     let wiki_id = fvoci_model::new_id();
-    let mut converted = Converted::default();
+    let mut converted = Converted {
+        deadline,
+        placeholders: HashMap::new(),
+        files: Vec::new(),
+        budget: BodyBudget::default(),
+    };
     let mut blocks = Vec::with_capacity(plan.pages.len());
     for page in &plan.pages {
         let meta = page
@@ -163,9 +170,10 @@ pub(super) async fn convert_vault(
     })
 }
 
-/// The files the bodies show so far, and the budget of the bodies.
-#[derive(Default)]
+/// The files the bodies show so far, the budget of the bodies, and when the reading of
+/// the vault is to be done by.
 struct Converted {
+    deadline: Instant,
     placeholders: HashMap<String, String>,
     files: Vec<StagedFile>,
     budget: BodyBudget,
@@ -189,7 +197,7 @@ impl Converted {
         summary: &mut ImportSummary,
     ) -> Result<Option<fvoci_model::Body>, AppError> {
         let text = bundle
-            .read_text(source.entry, limits.max_text_entry_bytes)
+            .read_text_before(source.entry, limits.max_text_entry_bytes, self.deadline)
             .await?;
         let (_, rest) = front_matter::split(&text);
         let rest = without_title_heading(rest, title);
