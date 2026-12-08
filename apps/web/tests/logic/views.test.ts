@@ -4,6 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
+import { forgetComputed, keepComputed } from '$lib/logic/computed.svelte.ts';
 import { CSV_BOM, csvCell, csvText, tableRows } from '$lib/logic/csv.ts';
 import { calendarDate } from '$lib/logic/dates.ts';
 import { diagnostics } from '$lib/logic/diagnostics.ts';
@@ -436,6 +437,36 @@ describe('CSV rows', () => {
       ['a', 'TRUE'],
       ['b', 'FALSE'],
     ]);
+  });
+
+  it('writes the values the server computed of a formula and a rollup, a fault blank', () => {
+    const total: PropertyTemplate = { id: 'total', name: 'Total', type: 'formula', options: [] };
+    const kids: PropertyTemplate = { id: 'kids', name: 'Kids', type: 'rollup', options: [] };
+    const shown = { ...view, shownProperties: ['total', 'kids'] };
+    const known = new Set<string>();
+    keepComputed(
+      {
+        '1': { total: { type: 'number', value: 24 }, kids: { type: 'number', value: 3 } },
+        '2': { total: { type: 'error', value: 'divisionByZero' } },
+      },
+      known,
+    );
+    try {
+      const rows = tableRows(
+        [card('1', 'a'), card('2', 'b'), card('3', 'c')],
+        [total, kids],
+        shown,
+        'N',
+        context,
+      );
+      expect(rows.slice(1)).toEqual([
+        ['a', 24, 3],
+        ['b', '', ''],
+        ['c', '', ''],
+      ]);
+    } finally {
+      forgetComputed(known);
+    }
   });
 
   it('writes a number as a number, and what is no number as its text', () => {
