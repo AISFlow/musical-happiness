@@ -983,6 +983,7 @@
   "editor_callout_danger": "Danger",
   "board_view_unseen": "A board view you cannot see",
   "editor_slash_board_view": "Board view",
+  "editor_transclusion_unseen": "An embedded note you cannot see",
   "editor_board_view_as_link": "As a link",
   "editor_board_view_as_embed": "As an embed",
   "editor_board_view_paste_label": "How to put the pasted view address",

@@ -33,12 +33,12 @@ const BLOCK_KIND: Record<ContainerKind, GraphNodeKind> = {
   course: 'unit',
 };
 
-/** What a body names: its references and the views of boards it shows. */
+/** What a body names: its references and transclusions, and the views of boards it shows. */
 function linkedIn(node: DocNode | null | undefined): string[] {
   if (!node) return [];
   const attrs = node.attrs ?? {};
   const own =
-    node.type === 'reference' && typeof attrs.id === 'string'
+    (node.type === 'reference' || node.type === 'transclusion') && typeof attrs.id === 'string'
       ? [attrs.id]
       : node.type === 'boardView' && typeof attrs.viewId === 'string'
         ? [attrs.viewId]
@@ -122,6 +122,7 @@ export function memoryGraph(
       : undefined;
   };
   const links: Link[] = [];
+  const seenLinks = new Set<string>();
   for (const block of world.blocks.values()) {
     const source = block.type === 'comment' ? block.parentId : block.id;
     if (!candidates.has(source)) continue;
@@ -132,7 +133,13 @@ export function memoryGraph(
         candidates.get(source)?.containerId,
         candidates.get(target)?.containerId ?? target,
       ];
-      if (center === undefined || sides.includes(center)) links.push({ source, target });
+      if (center === undefined || sides.includes(center)) {
+        const key = `${source}\0${target}`;
+        if (!seenLinks.has(key)) {
+          seenLinks.add(key);
+          links.push({ source, target });
+        }
+      }
     }
   }
   return chosenGraph(world, read, candidates, links, { kinds, center, limit });
