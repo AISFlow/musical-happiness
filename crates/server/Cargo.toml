@@ -38,6 +38,7 @@ flate2.workspace = true
 form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+html5ever.workspace = true
 httpdate.workspace = true
 jiff.workspace = true
 jsonwebtoken.workspace = true

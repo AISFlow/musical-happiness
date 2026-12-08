@@ -76,6 +76,7 @@ pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
+pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
