@@ -16,7 +16,7 @@ use super::contract::params::{AcceptLanguage, DeviceTimeZone};
 use super::contract::tag;
 use super::signup_cookie::{marker_of, with_marker};
 
-use super::session::AccountSession;
+use super::session::{AccountSession, RightsSession};
 use super::{ApiResult, RequiredSession, created, decode_object, device, no_content};
 use crate::app::App;
 use crate::client_address::ClientAddress;
@@ -440,7 +440,7 @@ async fn handle_set_password(
 )]
 async fn handle_confirm_password(
     State(app): State<App>,
-    RequiredSession(session): RequiredSession,
+    RightsSession(session): RightsSession,
     client: Option<Extension<ClientAddress>>,
     body: Bytes,
 ) -> ApiResult {

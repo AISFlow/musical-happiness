@@ -208,9 +208,7 @@ async fn handle_export_my_personal_data(
     RightsSession(session): RightsSession,
     connection: Option<Extension<ConnectInfo<Connection>>>,
 ) -> ApiResult {
-    app.require_personal_export_step_up(&session).await?;
-    let slot = app.start_export(&session.user_id)?;
-    let archive = app.export_my_personal_data(&session).await?;
+    let (archive, slot) = app.export_my_personal_data(&session).await?;
     let name = format!("fvoci-my-data-{}.zip", utc_day(crate::auth::now_millis()));
     let filename = CleanFilename::parse(&name)
         .map_err(|e| AppError::internal(format_args!("invalid export filename: {e}")))?;

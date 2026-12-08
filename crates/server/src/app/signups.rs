@@ -485,6 +485,14 @@ impl App {
         now: i64,
         operator_audit: Option<&NewOperatorAudit<'_>>,
     ) -> Result<Option<Confirmed>, AppError> {
+        if operator_audit.is_none()
+            && matches!(
+                signup.start,
+                SignupStart::Organization(_) | SignupStart::Alone
+            )
+        {
+            self.enforce_signup_valve(&signup.email).await?;
+        }
         let confirmed = match &signup.start {
             SignupStart::Organization(_) => {
                 self.confirm_founding(signup, proof, now, operator_audit)

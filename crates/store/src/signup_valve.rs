@@ -226,4 +226,50 @@ impl Store {
         })
         .await
     }
+
+    /// Permanently purges up to `batch_limit` waitlist entries older than `retention_millis`
+    /// at `now`, recording a single 0%-PII summary row in `privacy_destruction_log` when any
+    /// entries are removed (PIPA Article 21 retention compliance).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on failure.
+    pub async fn purge_waitlist_due(
+        &self,
+        now: i64,
+        retention_millis: i64,
+        batch_limit: i64,
+    ) -> Result<u64, StoreError> {
+        let limit = batch_limit.clamp(1, 500);
+        let cutoff = now.saturating_sub(retention_millis.max(0));
+        self.transaction(async |scope| {
+            let mut del = scope.sql(
+                "DELETE FROM signup_waitlist WHERE id IN (\
+                 SELECT id FROM signup_waitlist WHERE created_at < ",
+            );
+            del.changing_no_access()
+                .bind(Time(cutoff))
+                .push_bind(" ORDER BY created_at ASC, id ASC LIMIT ", limit)
+                .push(")");
+            let deleted = scope.execute(del).await?;
+            if deleted > 0 {
+                let subject_ref =
+                    subject_ref_hash("waitlist_retention", &format!("{now}:{deleted}"));
+                let destruction = NewPrivacyDestruction {
+                    subject_ref: &subject_ref,
+                    kind: PrivacyDestructionKind::WaitlistErased,
+                    actor_channel: PrivacyDestructionChannel::Housekeeping,
+                    actor_user_id: None,
+                    destroyed_items: json!({
+                        "waitlistEntries": deleted,
+                        "reason": "retention_ttl",
+                    }),
+                    created_at: now,
+                };
+                operator_compliance::record_privacy_destruction_in_tx(scope, &destruction).await?;
+            }
+            Ok(deleted)
+        })
+        .await
+    }
 }

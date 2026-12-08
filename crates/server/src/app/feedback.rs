@@ -116,22 +116,27 @@ impl App {
         Ok(submitted)
     }
 
+    /// Forwards feedback category, summary, and message into the configured intake board
+    /// form (omitting `contact_email` PII so account erasure leaves zero lingering copies).
+    /// The configured intake form should not require extra custom fields or consent gates.
     async fn forward_feedback_to_intake_form(&self, token: &str, feedback: &ValidatedFeedback) {
-        let Ok(Some((app, form))) = self.enter_board_form(token).await else {
-            return;
+        let (app, form) = match self.enter_board_form(token).await {
+            Ok(Some(found)) => found,
+            Ok(None) => {
+                tracing::warn!(
+                    "configured native feedback intake form token matched no active form"
+                );
+                return;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "failed to load native feedback intake form");
+                return;
+            }
         };
         let title = format!("[{}] {}", feedback.category.as_str(), feedback.summary);
-        let note = if feedback.contact_email.is_empty() {
-            feedback.message.clone()
-        } else {
-            format!(
-                "{}\n\nContact: {}",
-                feedback.message, feedback.contact_email
-            )
-        };
         let submission = FormSubmission {
             title,
-            note,
+            note: feedback.message.clone(),
             values: serde_json::Map::new(),
             consent_accepted: false,
             consent_digest: None,
@@ -171,7 +176,7 @@ impl App {
             detail: json!({ "returned": page.entries.len() }),
             created_at: now_millis(),
         };
-        let _ = self.store().record_operator_audit(&audit).await;
+        self.store().record_operator_audit(&audit).await?;
         Ok(page)
     }
 

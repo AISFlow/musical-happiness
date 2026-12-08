@@ -49,7 +49,7 @@ pub(super) fn describe_access(reason: Reason) -> Option<&'static str> {
             "Status 403: the server's signup valve is set to `waitlist`. Self-service registration is paused; join the waitlist or use a valid invitation link."
         }
         Reason::WaitlistClosed => {
-            "Status 403: the waitlist is only open while the server's signup valve is set to `edu_and_invite` or `waitlist`."
+            "Status 409: the waitlist is only open while the server's signup valve is set to `edu_and_invite` or `waitlist`."
         }
         Reason::ParentInTrash => {
             "Status 409: the WebDAV item's parent folder is currently in Trash. Restore the parent folder first."

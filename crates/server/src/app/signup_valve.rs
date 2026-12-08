@@ -168,7 +168,7 @@ impl App {
             detail: json!({ "returned": page.entries.len(), "total": page.total }),
             created_at: now_millis(),
         };
-        let _ = self.store().record_operator_audit(&audit).await;
+        self.store().record_operator_audit(&audit).await?;
         Ok(page)
     }
 

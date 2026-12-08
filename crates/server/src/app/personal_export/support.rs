@@ -5,9 +5,13 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use unicode_normalization::UnicodeNormalization as _;
+use fvoci_model::CleanFilename;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::error::{AppError, Reason};
+
+/// Maximum UTF-8 byte length of a cleaned path segment before `" (n)"` and `".md"`.
+const MAX_SEGMENT_BYTES: usize = 120;
 
 /// Maximum self-service portable exports per user within [`EXPORT_RATE_WINDOW`].
 const MAX_EXPORTS_PER_WINDOW: u32 = 5;
@@ -101,22 +105,100 @@ impl UniqueNames {
     }
 }
 
+fn is_blank_or_dot(c: char) -> bool {
+    c.is_whitespace() || c == '.'
+}
+
 fn clean_segment(raw: &str, fallback: &str) -> String {
-    let nfc: String = raw.nfc().collect();
-    let cleaned: String = nfc
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
+    let Some(from_title) = CleanFilename::from_title(raw) else {
+        return fallback.to_owned();
+    };
+    let trimmed = from_title.as_str().trim_matches(is_blank_or_dot);
+    let Ok(pre) = CleanFilename::parse(trimmed) else {
+        return fallback.to_owned();
+    };
+    let win = pre.windows_safe();
+    let source = win.as_str().trim_matches(is_blank_or_dot);
+    let mut kept = String::with_capacity(source.len().min(MAX_SEGMENT_BYTES));
+    for grapheme in source.graphemes(true) {
+        if kept.len() + grapheme.len() > MAX_SEGMENT_BYTES {
+            break;
+        }
+        kept.push_str(grapheme);
+    }
+    if kept.is_empty() {
+        for ch in source.chars() {
+            if kept.len() + ch.len_utf8() > MAX_SEGMENT_BYTES {
+                break;
             }
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        fallback.to_owned()
-    } else {
-        trimmed.chars().take(80).collect()
+            kept.push(ch);
+        }
+    }
+    match CleanFilename::parse(kept.trim_matches(is_blank_or_dot)) {
+        Ok(seg) => seg.windows_safe().into_string(),
+        Err(_) => fallback.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fvoci_model::is_portable_path;
+
+    use super::{MAX_SEGMENT_BYTES, UniqueNames, clean_segment};
+
+    #[test]
+    fn clean_segment_handles_reserved_names_dots_trailing_spaces_and_multibyte_utf8() {
+        let a79_space = format!("{} x", "a".repeat(79));
+        let a119_space = format!("{} x", "a".repeat(119));
+        let emoji65 = "🎉".repeat(65);
+        let cases = [
+            ("CON", "board"),
+            ("nul.txt", "untitled"),
+            (". .", "board"),
+            (a79_space.as_str(), "board"),
+            (a119_space.as_str(), "board"),
+            (emoji65.as_str(), "board"),
+        ];
+        for (raw, fallback) in cases {
+            let seg = clean_segment(raw, fallback);
+            assert!(
+                seg.len() <= MAX_SEGMENT_BYTES,
+                "segment exceeds {MAX_SEGMENT_BYTES} UTF-8 bytes for {raw:?}: len={}",
+                seg.len()
+            );
+            assert!(
+                is_portable_path(&seg),
+                "segment not portable for {raw:?}: {seg:?}"
+            );
+            assert!(
+                is_portable_path(&format!("{seg}.md")),
+                "markdown segment not portable for {raw:?}: {seg:?}"
+            );
+        }
+        assert_eq!(clean_segment("CON", "board"), "_CON", "CON escaped");
+        assert_eq!(
+            clean_segment("nul.txt", "untitled"),
+            "_nul.txt",
+            "nul.txt escaped"
+        );
+        assert_eq!(clean_segment(". .", "board"), "board", "dots fallback");
+        assert_eq!(
+            clean_segment(&emoji65, "board"),
+            "🎉".repeat(30),
+            "4-byte UTF-8 truncated to 120 bytes"
+        );
+
+        let mut names = UniqueNames::default();
+        let first = names.claim("CON", "board");
+        let second = names.claim("con", "board");
+        assert_eq!(first, "_CON", "first claim");
+        assert_eq!(
+            second, "_con (2)",
+            "second claim deduplicated case-insensitively"
+        );
+        assert!(
+            is_portable_path(&format!("boards/{first}/{second}.md")),
+            "deduplicated path portable"
+        );
     }
 }

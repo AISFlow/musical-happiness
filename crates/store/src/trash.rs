@@ -22,7 +22,9 @@ pub(crate) use memberships::{
     TrashedRoles, change_member_of_deleted_containers, hold_deleted_containers,
 };
 pub use purge::Purged;
-pub(crate) use purge::{Trashed, remove_containers, remove_what_they_left};
+pub(crate) use purge::{
+    Trashed, release_deleted_container_rows, remove_containers, remove_what_they_left,
+};
 pub(crate) use reactions::{KeptReactions, forget_reactions_of_organization};
 pub(crate) use watchers::{
     forget_watcher_of_container, forget_watcher_of_organization, forget_watcher_of_workspace,
