@@ -3,17 +3,19 @@
 
 use fvoci_model::{ATTACHMENT_SIZE_FIELD, BlockFields};
 use fvoci_model::{
-    Block, BlockType, FileRecord, JsonMap, NewCardAttachment, RefusalReason, Refusals, is_id,
-    new_id,
+    Block, BlockType, Card, ContainerKind, FileRecord, JsonMap, NewCardAttachment, RefusalReason,
+    Refusals, is_id, new_id,
 };
 use serde_json::Value;
 
 use super::lock_live_board;
 use crate::Store;
 use crate::blocks;
+use crate::containers;
 use crate::db::{FromRow, Id, LockRank, RowLock, Scope};
 use crate::error::StoreError;
-use crate::files::FILE_COLUMNS;
+use crate::files::{self, FILE_COLUMNS};
+use crate::loose_objects::{self, BlobAccounting};
 
 impl Store {
     /// Creates a verified `BlockType::Attachment` on live card `card_id` of `board_id`
@@ -64,6 +66,85 @@ impl Store {
             };
             blocks::insert_block(scope, &mut attachment, user_id).await?;
             Ok(attachment)
+        })
+        .await
+    }
+
+    /// Atomically commits a staged export file, a new ordinary card named by the file, and
+    /// its attachment block on live non-template board `board_id` of `workspace_id`, all
+    /// inside one transaction. Any failure (board deleted/template, 10,000-card cap, or DB
+    /// error) rolls back the entire write so no file row is left behind.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NotFound`] if `board_id` is gone, not a `Board`, a template,
+    /// or not in `workspace_id`; [`StoreError::InvalidBlock`] if the board is at the card
+    /// limit; [`StoreError::InvalidInput`] / [`StoreError::InvalidPath`] if `file` is
+    /// inconsistent; or [`StoreError::Database`].
+    pub async fn commit_exported_card_file(
+        &self,
+        workspace_id: &str,
+        board_id: &str,
+        file: &FileRecord,
+        user_id: &str,
+    ) -> Result<(Block, Block), StoreError> {
+        if file.container_id != board_id {
+            return Err(StoreError::InvalidInput("export file container mismatch"));
+        }
+        if file.blob_id.is_none() {
+            return Err(StoreError::InvalidInput(
+                "export file must reference a staged blob",
+            ));
+        }
+        files::check_new_path(&file.path)?;
+        self.transaction(async |scope| {
+            lock_live_board(scope, board_id).await?;
+            let Some(board) = containers::find_container(scope, board_id).await? else {
+                return Err(StoreError::not_found(format_args!("board ID={board_id}")));
+            };
+            if board.kind != ContainerKind::Board
+                || board.is_template
+                || board.workspace_id != workspace_id
+            {
+                return Err(StoreError::not_found(format_args!("board ID={board_id}")));
+            }
+            loose_objects::stage_written_files(scope, std::slice::from_ref(file), "export").await?;
+            let now = scope.now_millis();
+            let mut card = Block::from(Card {
+                id: new_id(),
+                board_id: board_id.to_owned(),
+                title: file.name.clone(),
+                created_by: user_id.to_owned(),
+                modified_by: user_id.to_owned(),
+                created_at: now,
+                updated_at: now,
+                ..Card::default()
+            });
+            blocks::insert_block(scope, &mut card, user_id).await?;
+            let mut fields = JsonMap::new();
+            fields.set_attachment_file(file.stored_name.clone());
+            fields.insert(
+                ATTACHMENT_SIZE_FIELD.to_owned(),
+                Value::Number(file.size.into()),
+            );
+            let mut attachment = Block {
+                id: new_id(),
+                parent_id: card.id.clone(),
+                container_id: board_id.to_owned(),
+                block_type: BlockType::Attachment,
+                title: file.name.clone(),
+                fields,
+                ..Block::default()
+            };
+            blocks::insert_block(scope, &mut attachment, user_id).await?;
+            loose_objects::commit_written_files(
+                scope,
+                std::slice::from_ref(file),
+                None,
+                BlobAccounting::AlreadyCommitted,
+            )
+            .await?;
+            Ok((card, attachment))
         })
         .await
     }

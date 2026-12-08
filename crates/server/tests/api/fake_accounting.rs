@@ -61,6 +61,7 @@ struct State {
     failure: Mutex<Option<(u16, &'static str)>>,
     export: Mutex<ExportBody>,
     released: Mutex<bool>,
+    export_gate: Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>)>>,
 }
 
 /// The fake accounting data service.
@@ -81,6 +82,7 @@ impl FakeAccounting {
             failure: Mutex::new(None),
             export: Mutex::new(ExportBody::Small),
             released: Mutex::new(true),
+            export_gate: Mutex::new(None),
         });
         let router = Router::new()
             .fallback(handle)
@@ -125,6 +127,16 @@ impl FakeAccounting {
     /// a 404 `no_release`.
     pub(crate) fn without_release(&self) {
         *self.state.released.lock().expect("unpoisoned") = false;
+    }
+
+    /// Pauses the next `/v1/extract/export` request before returning its body: notifies
+    /// `entered`, then waits for `release`.
+    pub(crate) fn pause_next_export(&self) -> (Arc<tokio::sync::Notify>, Arc<tokio::sync::Notify>) {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        *self.state.export_gate.lock().expect("unpoisoned") =
+            Some((Arc::clone(&entered), Arc::clone(&release)));
+        (entered, release)
     }
 }
 
@@ -197,10 +209,17 @@ async fn handle(
         ("GET", "/v1/dictionary") => json_answer(&dictionary()),
         ("POST", "/v1/extract/preview") => preview(&asked),
         ("POST", "/v1/lineage/resolve") => lineage(&asked),
-        ("POST", "/v1/extract/export") => match refusal(&asked) {
-            Some(refused) => refused,
-            None => export_answer(export, asked["format"].as_str()),
-        },
+        ("POST", "/v1/extract/export") => {
+            let gate = state.export_gate.lock().expect("unpoisoned").take();
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.notified().await;
+            }
+            match refusal(&asked) {
+                Some(refused) => refused,
+                None => export_answer(export, asked["format"].as_str()),
+            }
+        }
         _ => error(StatusCode::NOT_FOUND, "not_found", "no such path"),
     }
 }

@@ -18,18 +18,23 @@
 //! A refusal is `{"error": "<code>", "detail": "<text>"}`: of it the code alone, one of
 //! the service's own words, is told to the asker.
 //!
-//! No redirect is followed, no proxy of the environment is used, and every call has a
-//! deadline that covers its whole answer. What the service answered is never shown to
-//! the asker but as the JSON object it is: no address, status text or body of an error.
+//! No redirect is followed, no proxy of the environment is used, every connection checks
+//! resolved IPs against link-local/IMDS/unspecified/multicast/broadcast (and non-loopback
+//! IPs for plaintext `http://`), concurrency is bounded globally, per-org and per-user,
+//! and every call has a deadline that covers its whole answer.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use fvoci_model::JsonMap;
 use fvoci_model::accounting_data::is_accounting_token;
 use serde::Serialize;
 
-use crate::config::accounting_data::{AccountingDataService, AccountingDataToken};
+use super::concurrency::{BridgeConcurrency, BridgeSlot};
+use crate::config::accounting_data::{
+    AccountingDataService, AccountingDataToken, BridgeResolver, BridgeScheme,
+};
+use crate::error::AppError;
 
 /// The deadline of a health, release, dictionary or lineage call.
 pub(crate) const SHORT_DEADLINE: Duration = Duration::from_secs(5);
@@ -42,10 +47,10 @@ const CONNECT_DEADLINE: Duration = Duration::from_secs(3);
 
 /// The most bytes of a health or release answer.
 pub(crate) const SMALL_ANSWER_BYTES: usize = 64 * 1024;
-/// The most bytes of a dictionary or preview answer.
-pub(crate) const LARGE_ANSWER_BYTES: usize = 16 * 1024 * 1024;
-/// The most bytes of a lineage answer.
-pub(crate) const LINEAGE_ANSWER_BYTES: usize = 2 * 1024 * 1024;
+/// The most bytes of a dictionary or preview answer (4 MiB).
+pub(crate) const LARGE_ANSWER_BYTES: usize = 4 * 1024 * 1024;
+/// The most bytes of a lineage answer (1 MiB).
+pub(crate) const LINEAGE_ANSWER_BYTES: usize = 1024 * 1024;
 
 /// The most bytes of a refusal's body that are read for its code.
 const REFUSAL_BYTES: usize = 4 * 1024;
@@ -83,16 +88,58 @@ impl BridgeFailure {
     }
 }
 
-/// One JSON object the service answered, as its bytes: checked to be one, and passed on
-/// unchanged.
+/// Zero-allocation deserialization target verifying that JSON bytes parse as a single
+/// JSON object without building a `serde_json::Value` DOM on the heap.
+struct JsonObjectOnly;
+
+impl<'de> serde::Deserialize<'de> for JsonObjectOnly {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MapVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for MapVisitor {
+            type Value = JsonObjectOnly;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(JsonObjectOnly)
+            }
+        }
+
+        deserializer.deserialize_map(MapVisitor)
+    }
+}
+
+/// One JSON object the service answered, as its bytes: checked to be one in O(1) extra
+/// heap space, and passed on unchanged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BridgeDocument(Bytes);
 
 impl BridgeDocument {
-    /// `bytes` if they are one JSON object.
-    fn checked(bytes: Bytes) -> Result<Self, BridgeFailure> {
-        serde_json::from_slice::<JsonMap>(&bytes).map_err(|_| BridgeFailure::Malformed)?;
+    /// `bytes` if they are one JSON object (synchronously, O(1) heap overhead).
+    fn checked_sync(bytes: Bytes) -> Result<Self, BridgeFailure> {
+        serde_json::from_slice::<JsonObjectOnly>(&bytes).map_err(|_| BridgeFailure::Malformed)?;
         Ok(Self(bytes))
+    }
+
+    /// Validates `bytes` as a JSON object, offloading large payloads (> 64 KiB) to a
+    /// blocking worker so Tokio async executors are never stalled.
+    async fn checked(bytes: Bytes) -> Result<Self, BridgeFailure> {
+        if bytes.len() <= SMALL_ANSWER_BYTES {
+            return Self::checked_sync(bytes);
+        }
+        tokio::task::spawn_blocking(move || Self::checked_sync(bytes))
+            .await
+            .map_err(|_| BridgeFailure::Unreachable)?
     }
 
     /// The object's bytes.
@@ -125,26 +172,36 @@ pub(crate) struct AccountingBridge {
     client: reqwest::Client,
     origin: String,
     token: AccountingDataToken,
+    concurrency: BridgeConcurrency,
 }
 
 impl AccountingBridge {
-    /// A client of `service` that follows no redirect and uses no proxy of the
-    /// environment.
+    /// A client of `service` that follows no redirect, uses no proxy of the environment,
+    /// validates every resolved IP on connection, and bounds outbound concurrency.
     ///
     /// # Errors
     ///
     /// Returns an error if the TLS stack cannot be set up.
     pub(crate) fn new(service: AccountingDataService) -> anyhow::Result<Self> {
+        let scheme = BridgeScheme::of_origin(&service.origin);
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
+            .https_only(scheme == BridgeScheme::Https)
+            .dns_resolver(Arc::new(BridgeResolver::new(scheme)))
             .connect_timeout(CONNECT_DEADLINE)
             .build()?;
         Ok(Self {
             client,
             origin: service.origin,
             token: service.token,
+            concurrency: BridgeConcurrency::new(),
         })
+    }
+
+    /// Acquires a bounded concurrency slot (global + per-org + per-user), or returns `429`.
+    pub(super) fn try_acquire(&self, org_id: &str, user_id: &str) -> Result<BridgeSlot, AppError> {
+        self.concurrency.try_acquire(org_id, user_id)
     }
 
     /// `GET path`, answered by one JSON object of at most `bound` bytes.
@@ -273,22 +330,30 @@ impl AccountingBridge {
             }
             read.extend_from_slice(&chunk);
         }
-        BridgeDocument::checked(read.freeze())
+        BridgeDocument::checked(read.freeze()).await
     }
 }
 
 /// The code of a refusal (`{"error": "<code>"}`), if its body says one that is a word of
 /// the service: 1-64 lower-case ASCII letters, digits and `_`. Nothing else of the body
-/// is kept.
+/// is kept. Stream I/O errors return `None` rather than parsing a truncated buffer.
 async fn refusal_code(mut response: reqwest::Response) -> Option<String> {
     let mut read = BytesMut::new();
-    while let Ok(Some(chunk)) = response.chunk().await {
-        if read.len().saturating_add(chunk.len()) > REFUSAL_BYTES {
-            return None;
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if read.len().saturating_add(chunk.len()) > REFUSAL_BYTES {
+                    return None;
+                }
+                read.extend_from_slice(&chunk);
+            }
+            Ok(None) => return code_of(&read),
+            Err(error) => {
+                tracing::debug!(%error, "reading accounting refusal body failed");
+                return None;
+            }
         }
-        read.extend_from_slice(&chunk);
     }
-    code_of(&read)
 }
 
 fn code_of(body: &[u8]) -> Option<String> {
@@ -327,12 +392,19 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_document_is_one_json_object() {
-        assert!(BridgeDocument::checked(Bytes::from_static(b"{\"a\":[1,2]}")).is_ok());
-        for bytes in [&b"[1]"[..], b"\"text\"", b"{", b"", b"null"] {
+    #[tokio::test]
+    async fn a_document_is_one_json_object_checked_without_dom() {
+        assert!(
+            BridgeDocument::checked(Bytes::from_static(b"{\"a\":[1,2]}"))
+                .await
+                .is_ok()
+        );
+        // Exercise the spawn_blocking path (> SMALL_ANSWER_BYTES).
+        let large = format!("{{\"v\":\"{}\"}}", "x".repeat(SMALL_ANSWER_BYTES + 16));
+        assert!(BridgeDocument::checked(Bytes::from(large)).await.is_ok());
+        for bytes in [&b"[1]"[..], b"\"text\"", b"{", b"", b"null", b"{}{}"] {
             assert_eq!(
-                BridgeDocument::checked(Bytes::copy_from_slice(bytes)),
+                BridgeDocument::checked(Bytes::copy_from_slice(bytes)).await,
                 Err(BridgeFailure::Malformed),
                 "{bytes:?}"
             );

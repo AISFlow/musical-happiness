@@ -355,10 +355,8 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
     let refused = client.post(&preview, &licensed).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST, "licensed data");
     let text = String::from_utf8_lossy(&refused.body);
-    assert!(
-        text.contains("accounting_request_refused") && text.contains("(licensed_data)"),
-        "{text}"
-    );
+    assert_eq!(refused.problem_type(), "/problems/bad-request", "{text}");
+    assert!(text.contains("(licensed_data)"), "{text}");
     assert!(
         !text.contains("allowLicensed"),
         "nothing of the detail: {text}"
@@ -377,7 +375,11 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
             "the service's {status}"
         );
         let text = String::from_utf8_lossy(&failed.body);
-        assert!(text.contains("accounting_bridge_unavailable"), "{text}");
+        assert_eq!(
+            failed.problem_type(),
+            "/problems/service-unavailable",
+            "{text}"
+        );
         for leak in [
             "stack trace",
             "/srv/",
@@ -545,4 +547,162 @@ async fn an_organization_behind_the_sso_wall_keeps_the_module_behind_it() {
     assert_eq!(status["configured"], true, "{status}");
     ts.teardown().await;
     fake.stop();
+}
+
+/// Public unauthenticated `/problems` and `/problems/accounting-*` disclose zero strings
+/// about the secret accounting module, its operation IDs, or `FVOCI_ACCOUNTING_DATA_URL`.
+#[tokio::test]
+async fn public_problems_disclose_nothing_about_accounting_module() {
+    let ts = Setup::native().start().await;
+    let http = reqwest::Client::new();
+    let list = Client::send(http.get(format!("{}/problems", ts.base_url))).await;
+    list.check_ok();
+    let list_lower = list.text().to_ascii_lowercase();
+    for secret in [
+        "accounting",
+        "fvoci_accounting_data_url",
+        "previewaccountingextraction",
+        "exportaccountingextraction",
+        "resolveaccountinglineage",
+        "getaccountingdictionary",
+    ] {
+        assert!(
+            !list_lower.contains(secret),
+            "public /problems leaked {secret:?}"
+        );
+    }
+    for path in [
+        "/problems/accounting-bridge-unavailable",
+        "/problems/accounting-request-refused",
+    ] {
+        let missing = Client::send(http.get(format!("{}{path}", ts.base_url))).await;
+        missing.check_error(StatusCode::NOT_FOUND, "problem type not found");
+        assert_eq!(missing.problem_type(), "/problems/not-found", "{path}");
+    }
+    ts.teardown().await;
+}
+
+/// Normalized headers of a response for exact non-disclosure comparison (strips per-request
+/// `x-request-id`, `date`, and `content-length` which can vary only by dynamic values).
+fn comparable_headers(response: &ApiResponse) -> Vec<(String, String)> {
+    let mut pairs: Vec<(String, String)> = response
+        .headers
+        .iter()
+        .filter(|(name, _)| !matches!(name.as_str(), "x-request-id" | "date" | "content-length"))
+        .map(|(name, value)| {
+            (
+                name.as_str().to_owned(),
+                value.to_str().unwrap_or("<binary>").to_owned(),
+            )
+        })
+        .collect();
+    pairs.sort();
+    pairs
+}
+
+/// Wrong HTTP methods, missing CSRF header, foreign Origin, oversized bodies, bogus
+/// bearer tokens, and regular-org sessions due for renewal all produce the exact same
+/// 404 status, problem body, and response headers on `/accounting-data/*` as on an
+/// unknown route.
+#[tokio::test]
+async fn denied_callers_cannot_fingerprint_accounting_routes_by_method_csrf_body_or_headers() {
+    let bridge = FakeAccounting::start().await;
+    let settings = bridge.settings();
+    let ts = Setup::native()
+        .configure(move |config| config.accounting_data = settings)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let http = reqwest::Client::new();
+    let base = format!("{}/api/v1/w/{ROOT_WORKSPACE_ID}", ts.base_url);
+    let baseline = Client::send(http.get(format!("{base}/nonexistent-route"))).await;
+    let want_answer = answer(&baseline);
+    let want_headers = comparable_headers(&baseline);
+    assert_eq!(want_answer.0, StatusCode::NOT_FOUND);
+
+    let big = vec![b'a'; 65_537];
+    let unauth_probes = [
+        http.delete(format!("{base}/accounting-data/preview")),
+        http.put(format!("{base}/accounting-data/dictionary")),
+        http.post(format!("{base}/accounting-data/status")),
+        http.get(format!("{base}/accounting-data/preview")),
+        http.post(format!("{base}/accounting-data/preview"))
+            .body("{}"),
+        http.post(format!("{base}/accounting-data/preview"))
+            .header("Origin", "https://evil.example")
+            .body("{}"),
+        http.post(format!("{base}/accounting-data/preview"))
+            .header("X-Requested-With", "XMLHttpRequest")
+            .body(big.clone()),
+        http.post(format!("{base}/accounting-data/preview"))
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Authorization", "Bearer invalid-token")
+            .body(big.clone()),
+    ];
+    for (idx, req) in unauth_probes.into_iter().enumerate() {
+        let got = Client::send(req).await;
+        assert_eq!(answer(&got), want_answer, "unauth probe {idx}");
+        assert_eq!(
+            comparable_headers(&got),
+            want_headers,
+            "unauth headers {idx}"
+        );
+        assert!(got.headers.get("allow").is_none(), "no Allow header {idx}");
+        assert!(
+            got.headers.get("set-cookie").is_none(),
+            "no Set-Cookie header {idx}"
+        );
+    }
+
+    // Regular org member (module OFF): backdate session last_used_at so renewal is due,
+    // then verify wrong method, missing CSRF, oversized body, and GET all match
+    // `/nonexistent-route` identically with zero Set-Cookie and no session touch.
+    let session = ts
+        .app
+        .store()
+        .get_session(
+            &fvoci_server::auth::secret::token_digest(&ts.client.token),
+            0,
+            i64::MIN,
+        )
+        .await
+        .expect("session stored");
+    let due_at = fvoci_server::auth::now_millis() - 11 * 60_000;
+    ts.app
+        .store()
+        .set_session_last_used(&session.id, due_at)
+        .await
+        .expect("backdate session last_used_at");
+    let cookie_header = format!("fvoci_session={}", ts.client.token);
+    let member_probes = [
+        http.delete(format!("{base}/accounting-data/preview"))
+            .header("Cookie", &cookie_header),
+        http.put(format!("{base}/accounting-data/status"))
+            .header("Cookie", &cookie_header),
+        http.post(format!("{base}/accounting-data/preview"))
+            .header("Cookie", &cookie_header)
+            .body("{}"),
+        http.post(format!("{base}/accounting-data/preview"))
+            .header("Cookie", &cookie_header)
+            .header("X-Requested-With", "XMLHttpRequest")
+            .body(big),
+        http.get(format!("{base}/accounting-data/status"))
+            .header("Cookie", &cookie_header),
+    ];
+    for (idx, req) in member_probes.into_iter().enumerate() {
+        let got = Client::send(req).await;
+        assert_eq!(answer(&got), want_answer, "member probe {idx}");
+        assert_eq!(
+            comparable_headers(&got),
+            want_headers,
+            "member headers {idx}"
+        );
+        assert!(
+            got.headers.get("set-cookie").is_none(),
+            "denied member must not receive Set-Cookie {idx}"
+        );
+    }
+    assert!(bridge.requests().is_empty(), "nothing reached the service");
+    ts.teardown().await;
 }

@@ -14048,16 +14048,6 @@
             "type": "/problems/geo-unavailable"
           },
           {
-            "reason": "accounting_bridge_unavailable",
-            "title": "Accounting data unavailable",
-            "type": "/problems/accounting-bridge-unavailable"
-          },
-          {
-            "reason": "accounting_request_refused",
-            "title": "Extraction refused",
-            "type": "/problems/accounting-request-refused"
-          },
-          {
             "reason": "edu_not_eligible",
             "title": "Organization not eligible for EDU",
             "type": "/problems/edu-not-eligible"
@@ -29170,7 +29160,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/dictionary": {
       "get": {
-        "description": "The variables the accounting data service serves, with their units, sources, licence\nclasses and definitions, as the service answered them. 503\n(`accounting_bridge_unavailable`) if the service is not configured or fails. 404 as\n`getAccountingDataStatus`.",
+        "description": "The variables the accounting data service serves, with their units, sources, licence\nclasses and definitions, as the service answered them. 503 if the service is not\nconfigured or fails; 429 if busy. 404 as `getAccountingDataStatus`.",
         "operationId": "getAccountingDictionary",
         "parameters": [
           {
@@ -29213,7 +29203,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/export-to-drive": {
       "post": {
-        "description": "Streams the whole extraction from the service, as CSV or Parquet, into a new file of\nthe board `containerId` (constant memory, counted against the organization's\nstorage), and makes a card on the board, named by the file, that has it attached.\nFor the board's editors (403 otherwise; 404 for a board that is not there). The\nformat's extension is added to `fileName` where it is missing. 413 if the extraction\nis over 50 MiB or the file limit, 507 `storage_full`, and 400, 503 and 404 as\n`previewAccountingExtraction`.",
+        "description": "Streams the whole extraction from the service, as CSV or Parquet, into a new file of\nthe non-template board `containerId` (constant memory, counted against the\norganization's storage), and atomically makes a card on the board, named by the file,\nwith it attached. For the board's editors (403 otherwise; 404 for a missing or\ntemplate board). The format's extension is added to `fileName` where it is missing.\n413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,\n429, 503 and 404 as `previewAccountingExtraction`.",
         "operationId": "exportAccountingExtraction",
         "parameters": [
           {
@@ -29266,7 +29256,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/lineage": {
       "post": {
-        "description": "The lineage of an observation (`table`, `obsId`) or of raw bytes (`rawId`,\n`locator`, `resolver`): the raw document, the locator and the snippet of its bytes,\nas the service answered it. Licensed sources are shown only when\n`allowLicensed` asks. 400, 503 and 404 as `previewAccountingExtraction`.",
+        "description": "The lineage of an observation (`table`, `obsId`) or of raw bytes (`rawId`,\n`locator`, `resolver`): the raw document, the locator and the snippet of its bytes,\nas the service answered it. Licensed sources are shown only when\n`allowLicensed` asks. 400, 429, 503 and 404 as `previewAccountingExtraction`.",
         "operationId": "resolveAccountingLineage",
         "parameters": [
           {
@@ -29319,7 +29309,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/preview": {
       "post": {
-        "description": "Up to `limit` (1-500) rows of the extraction, with its schema, licence class,\nprovenance columns and canonical TOML specification, as the service answered them.\nNothing but the extraction is sent to the service. 400 for a request that is not as\nit must be, and `accounting_request_refused` for one the service refused; 503 and 404\nas `getAccountingDictionary`.",
+        "description": "Up to `limit` (1-500) rows of the extraction, with its schema, licence class,\nprovenance columns and canonical TOML specification, as the service answered them.\nNothing but the extraction is sent to the service. 400 for a request that is not as\nit must be or one the service refused; 429, 503 and 404 as `getAccountingDictionary`.",
         "operationId": "previewAccountingExtraction",
         "parameters": [
           {
@@ -29372,7 +29362,7 @@
     },
     "/api/v1/w/{workspaceId}/accounting-data/status": {
       "get": {
-        "description": "Whether the server's operator configured the accounting data service, and if so its\nhealth and the release it serves, as the service answered them. 503\n(`accounting_bridge_unavailable`) if the configured service fails. 404, as for no\nroute, unless the workspace's organization has the module on and the session's user\nis a member of the workspace who is no guest.",
+        "description": "Whether the server's operator configured the accounting data service, and if so its\nhealth and the release it serves, as the service answered them. 503 if the configured\nservice fails; 429 if concurrency caps are exceeded. 404, as for no route, unless the\nworkspace's organization has the module on and the session's user is a member of the\nworkspace who is no guest.",
         "operationId": "getAccountingDataStatus",
         "parameters": [
           {

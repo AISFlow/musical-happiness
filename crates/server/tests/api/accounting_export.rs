@@ -141,3 +141,95 @@ async fn an_export_streams_into_a_board_file_and_one_too_large_leaves_nothing() 
     }
     ts.teardown().await;
 }
+
+/// Template boards are rejected with 404 before calling the service; revoking board edit
+/// permission mid-export rolls back atomically with zero orphaned files or storage quota.
+#[tokio::test]
+async fn template_boards_are_refused_and_mid_export_revocation_leaves_no_orphan_file_or_quota() {
+    let bridge = FakeAccounting::start().await;
+    let (ts, client, _) = enabled_with(&bridge).await;
+
+    // 1. Template board in the workspace must be refused with 404 without calling the bridge.
+    let template: Container = client
+        .post(
+            &format!("{ROOT_WS}/boards"),
+            &json!({
+                "workspaceId": ROOT_WORKSPACE_ID,
+                "title": "Template board",
+                "visibility": "open",
+                "isTemplate": true,
+            }),
+        )
+        .await
+        .created_json();
+    let before_calls = bridge.requests().len();
+    let rejected = export(&client, &template.id).await;
+    assert_eq!(rejected.status, StatusCode::NOT_FOUND, "template board");
+    assert_eq!(
+        bridge.requests().len(),
+        before_calls,
+        "bridge must not be called for a template board"
+    );
+
+    // 2. Give user2 Editor on a private board, pause the export mid-flight, demote user2
+    //    to Viewer, and resume: export fails with 403 and leaves zero files and zero extra
+    //    org storage bytes.
+    let drive = board(&client).await;
+    let user2 = ts.client2.me().await;
+    client
+        .post(
+            &format!("{ROOT_WS}/containers/{}/members", drive.id),
+            &json!({ "userId": user2.id, "role": "editor" }),
+        )
+        .await
+        .check_ok();
+    let org_id = ts
+        .app
+        .store()
+        .org_of_container(&drive.id)
+        .await
+        .expect("org of board");
+    let org_store = ts
+        .app
+        .store()
+        .scoped(fvoci_store::Tenant::org(&org_id).expect("org tenant"));
+    let storage_before = org_store
+        .organization_storage_bytes()
+        .await
+        .expect("storage before");
+
+    let (entered, release) = bridge.pause_next_export();
+    let export_fut = export(&ts.client2, &drive.id);
+    let demote_fut = async {
+        entered.notified().await;
+        client
+            .put(
+                &format!("{ROOT_WS}/containers/{}/members/{}", drive.id, user2.id),
+                &json!({ "role": "viewer" }),
+            )
+            .await
+            .check_ok();
+        release.notify_one();
+    };
+    let (res, ()) = tokio::join!(export_fut, demote_fut);
+    assert_eq!(
+        res.status,
+        StatusCode::FORBIDDEN,
+        "revoked mid-export: {}",
+        res.text()
+    );
+    assert!(
+        files_of(&client, &drive.id).await.is_empty(),
+        "failed export must not leave an orphan file"
+    );
+    let storage_after = org_store
+        .organization_storage_bytes()
+        .await
+        .expect("storage after");
+    assert_eq!(
+        storage_after, storage_before,
+        "failed export must not leak org storage quota"
+    );
+
+    ts.teardown().await;
+}

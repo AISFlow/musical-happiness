@@ -3686,9 +3686,8 @@ export interface paths {
         /**
          * The variable dictionary
          * @description The variables the accounting data service serves, with their units, sources, licence
-         *     classes and definitions, as the service answered them. 503
-         *     (`accounting_bridge_unavailable`) if the service is not configured or fails. 404 as
-         *     `getAccountingDataStatus`.
+         *     classes and definitions, as the service answered them. 503 if the service is not
+         *     configured or fails; 429 if busy. 404 as `getAccountingDataStatus`.
          */
         get: operations["getAccountingDictionary"];
         put?: never;
@@ -3711,12 +3710,12 @@ export interface paths {
         /**
          * Store an extraction with a board
          * @description Streams the whole extraction from the service, as CSV or Parquet, into a new file of
-         *     the board `containerId` (constant memory, counted against the organization's
-         *     storage), and makes a card on the board, named by the file, that has it attached.
-         *     For the board's editors (403 otherwise; 404 for a board that is not there). The
-         *     format's extension is added to `fileName` where it is missing. 413 if the extraction
-         *     is over 50 MiB or the file limit, 507 `storage_full`, and 400, 503 and 404 as
-         *     `previewAccountingExtraction`.
+         *     the non-template board `containerId` (constant memory, counted against the
+         *     organization's storage), and atomically makes a card on the board, named by the file,
+         *     with it attached. For the board's editors (403 otherwise; 404 for a missing or
+         *     template board). The format's extension is added to `fileName` where it is missing.
+         *     413 if the extraction is over 50 MiB or the file limit, 507 `storage_full`, and 400,
+         *     429, 503 and 404 as `previewAccountingExtraction`.
          */
         post: operations["exportAccountingExtraction"];
         delete?: never;
@@ -3739,7 +3738,7 @@ export interface paths {
          * @description The lineage of an observation (`table`, `obsId`) or of raw bytes (`rawId`,
          *     `locator`, `resolver`): the raw document, the locator and the snippet of its bytes,
          *     as the service answered it. Licensed sources are shown only when
-         *     `allowLicensed` asks. 400, 503 and 404 as `previewAccountingExtraction`.
+         *     `allowLicensed` asks. 400, 429, 503 and 404 as `previewAccountingExtraction`.
          */
         post: operations["resolveAccountingLineage"];
         delete?: never;
@@ -3762,8 +3761,7 @@ export interface paths {
          * @description Up to `limit` (1-500) rows of the extraction, with its schema, licence class,
          *     provenance columns and canonical TOML specification, as the service answered them.
          *     Nothing but the extraction is sent to the service. 400 for a request that is not as
-         *     it must be, and `accounting_request_refused` for one the service refused; 503 and 404
-         *     as `getAccountingDictionary`.
+         *     it must be or one the service refused; 429, 503 and 404 as `getAccountingDictionary`.
          */
         post: operations["previewAccountingExtraction"];
         delete?: never;
@@ -3782,10 +3780,10 @@ export interface paths {
         /**
          * Whether the accounting data service is there
          * @description Whether the server's operator configured the accounting data service, and if so its
-         *     health and the release it serves, as the service answered them. 503
-         *     (`accounting_bridge_unavailable`) if the configured service fails. 404, as for no
-         *     route, unless the workspace's organization has the module on and the session's user
-         *     is a member of the workspace who is no guest.
+         *     health and the release it serves, as the service answered them. 503 if the configured
+         *     service fails; 429 if concurrency caps are exceeded. 404, as for no route, unless the
+         *     workspace's organization has the module on and the session's user is a member of the
+         *     workspace who is no guest.
          */
         get: operations["getAccountingDataStatus"];
         put?: never;
