@@ -30,6 +30,10 @@ export interface DavTokenProblem {
 
 /** Translates a backend refusal from `/users/me/dav-tokens` into localized copy. */
 export function davTokenProblemOf(error: unknown): DavTokenProblem {
+  // A token of the own space takes a session that showed the password.
+  if (isPasswordSignInRequired(error)) {
+    return { text: m.own_space_locked_title(), field: undefined };
+  }
   if (!isBackendError(error)) return { text: m.account_failed(), field: undefined };
   if (error.reason === 'api_tokens_disallowed') {
     return { text: m.account_dav_tokens_disallowed(), field: undefined };
@@ -39,10 +43,6 @@ export function davTokenProblemOf(error: unknown): DavTokenProblem {
   }
   if (error.reason === 'plan_limit') {
     return { text: m.account_api_tokens_plan_limit(), field: undefined };
-  }
-  // A token of the own space takes a session that showed the password.
-  if (isPasswordSignInRequired(error)) {
-    return { text: m.own_space_locked_title(), field: undefined };
   }
   if (error.status === 429) return { text: m.account_rate_limited(), field: undefined };
   if (error.status === 400 && error.refusalAt('/name')) {
