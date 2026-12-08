@@ -159,6 +159,9 @@ fn product(
             Times::Divide => total / number,
             Times::Remainder => total % number,
         };
+        if !empty && !total.is_finite() {
+            return FormulaValue::Fault(FormulaFault::NotFinite);
+        }
     }
     if empty {
         FormulaValue::Empty
@@ -223,19 +226,19 @@ pub(crate) fn day_start_millis(day: Date) -> i64 {
         .map_or(0, jiff::Timestamp::as_millisecond)
 }
 
-/// `and` or `or` of the operands, every one evaluated.
+/// `and` or `or` of the operands, short-circuiting as soon as the outcome is decided.
 fn logic(operands: impl Iterator<Item = FormulaValue>, join: Join) -> FormulaValue {
-    let mut result = join == Join::All;
     for value in operands {
         if let FormulaValue::Fault(fault) = value {
             return FormulaValue::Fault(fault);
         }
         match join {
-            Join::All => result &= truthy(&value),
-            Join::Any => result |= truthy(&value),
+            Join::All if !truthy(&value) => return FormulaValue::Bool(false),
+            Join::Any if truthy(&value) => return FormulaValue::Bool(true),
+            Join::All | Join::Any => {}
         }
     }
-    FormulaValue::Bool(result)
+    FormulaValue::Bool(join == Join::All)
 }
 
 fn call(
@@ -334,6 +337,9 @@ fn round(value: &FormulaValue, digits: Option<&FormulaValue>) -> FormulaValue {
         Some(FormulaValue::Fault(fault)) => return FormulaValue::Fault(*fault),
         _ => 0,
     };
+    if number.fract() == 0.0 {
+        return FormulaValue::number(*number);
+    }
     let scale = 10_f64.powi(digits);
     FormulaValue::number((number * scale).round() / scale)
 }

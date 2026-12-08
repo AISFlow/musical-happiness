@@ -23,6 +23,10 @@ pub use preview::{FORMULA_PREVIEW_CARDS, FormulaPreview, FormulaPreviewRequest};
 use rollup::RollupRead;
 pub use rollup::{RollupAggregate, RollupSettings, RollupSource};
 
+/// The most computed properties (formulas and rollups combined) a board may define,
+/// keeping per-board evaluation work and payload size bounded.
+pub const MAX_COMPUTED_PROPERTIES: usize = 50;
+
 /// What the server computes for a board, in the order it computes it.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ComputedPlan {
@@ -70,10 +74,20 @@ impl ComputedPlan {
     /// Returns [`CardPropertyError::InvalidFormula`] for a formula that cannot be read,
     /// names a property that is not there (or a name two have), reads one a formula does
     /// not read, or mixes types; [`CardPropertyError::InvalidRollup`] for a rollup of
-    /// what it cannot gather; and [`CardPropertyError::ComputedCycle`] where computed
-    /// properties read each other in a circle.
+    /// what it cannot gather; [`CardPropertyError::ComputedCycle`] where computed
+    /// properties read each other in a circle; and
+    /// [`CardPropertyError::TooManyComputedProperties`] past [`MAX_COMPUTED_PROPERTIES`].
     pub fn of(definitions: &[CardPropertyDefinition]) -> Result<Self, CardPropertyError> {
-        let mut pending = Vec::new();
+        let computed_count = definitions
+            .iter()
+            .filter(|definition| definition.property_type.is_computed())
+            .count();
+        if computed_count > MAX_COMPUTED_PROPERTIES {
+            return Err(CardPropertyError::TooManyComputedProperties {
+                limit: MAX_COMPUTED_PROPERTIES,
+            });
+        }
+        let mut pending = Vec::with_capacity(computed_count);
         for definition in definitions {
             if let Some(read) = Self::pending(definitions, definition)? {
                 pending.push(read);

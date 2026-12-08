@@ -132,23 +132,35 @@ impl ContainerPatch {
             by_id.remove(id);
         }
         let mut renamed: Vec<(String, String)> = Vec::new();
+        let mut supplied_formulas: HashSet<&str> = HashSet::new();
         for property in &self.updated_card_properties {
             if !property.id.is_empty() {
                 match by_id.get(&property.id) {
-                    None => order.push(property.id.clone()),
-                    Some(before) if before.name != property.name => {
-                        renamed.push((before.name.clone(), property.name.clone()));
+                    None => {
+                        order.push(property.id.clone());
+                        if property.formula.is_some() {
+                            supplied_formulas.insert(property.id.as_str());
+                        }
                     }
-                    Some(_) => {}
+                    Some(before) => {
+                        if before.name != property.name {
+                            renamed.push((before.name.clone(), property.name.clone()));
+                        }
+                        if property.formula.is_some() && before.formula != property.formula {
+                            supplied_formulas.insert(property.id.as_str());
+                        }
+                    }
                 }
                 by_id.insert(property.id.clone(), property.clone());
             }
         }
         // A formula names properties by their names: a renamed one is named anew, every
-        // rename at once, against the names from before the patch.
+        // rename at once, against the names from before the patch. Formulas added or
+        // edited in the same patch already target the post-patch names.
         if !renamed.is_empty() {
             for property in by_id.values_mut() {
-                if let Some(text) = &property.formula
+                if !supplied_formulas.contains(property.id.as_str())
+                    && let Some(text) = &property.formula
                     && let Some(renamed) = rename_references(text, &renamed)
                 {
                     property.formula = Some(renamed);

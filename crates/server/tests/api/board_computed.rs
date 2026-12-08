@@ -137,6 +137,32 @@ async fn a_definition_that_loops_or_names_nothing_is_refused_with_its_reason() {
     ]});
     let refused = ts.client.patch(&path, &summed_text).await;
     assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+
+    let extra: Vec<Value> = (0..fvoci_model::computed::MAX_COMPUTED_PROPERTIES)
+        .map(|index| {
+            json!({
+                "id": format!("extra{index}"),
+                "name": format!("Extra {index}"),
+                "type": "formula",
+                "options": [],
+                "formula": "1",
+            })
+        })
+        .collect();
+    let refused = ts
+        .client
+        .patch(&path, &json!({"updatedCardProperties": extra}))
+        .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.value()
+    );
+    assert_eq!(
+        refused.value()["limit"],
+        json!(fvoci_model::computed::MAX_COMPUTED_PROPERTIES)
+    );
     ts.teardown().await;
 }
 

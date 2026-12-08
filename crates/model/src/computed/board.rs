@@ -7,17 +7,22 @@ use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ComputedPlan, RollupSource, Step};
+use super::{ComputedPlan, RollupAggregate, RollupSource, Step};
 use crate::JsonMap;
 use crate::board_ops::{DoneWhen, is_card_done};
 use crate::card_property::{CardPropertyDefinition, CardPropertyError, PropertyType};
 use crate::formula::{Clock, ComputedValue, DatePoint, FormulaFault, FormulaValue};
 
-/// How many bytes of text a board's computed values hold together, at most: a text that
-/// does not fit in what is left is [`FormulaFault::TextTooLong`], as one past
-/// [`crate::formula::FORMULA_MAX_TEXT_CHARS`] is, so that ten thousand cards of a hundred
-/// formulas of long texts do not fill the server's memory.
+/// How many bytes a board's computed values may occupy together, at most: every non-empty
+/// cell charges a fixed per-cell overhead, and a text charges its UTF-8 length on top. A
+/// text that does not fit while room for a fault remains becomes
+/// [`FormulaFault::TextTooLong`]; once the budget is spent, remaining cells are omitted so
+/// large boards cannot exhaust server memory.
 pub const COMPUTED_TEXT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Byte weight charged for every emitted computed cell (number, boolean, date, fault, or
+/// the framing around a text value) against [`COMPUTED_TEXT_BYTES`].
+pub(super) const CELL_OVERHEAD_BYTES: usize = 32;
 
 /// A card as its computed values are made of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,17 +143,17 @@ impl ComputedPlan {
         self.values_within(board, COMPUTED_TEXT_BYTES)
     }
 
-    /// [`Self::values`], with texts of at most `text_bytes` bytes together, in the
+    /// [`Self::values`], with all emitted cells within `budget_bytes` together, in the
     /// order they are computed.
     pub(super) fn values_within(
         &self,
         board: &BoardCards<'_>,
-        text_bytes: usize,
+        budget_bytes: usize,
     ) -> Vec<HashMap<String, FormulaValue>> {
-        let mut left = text_bytes;
+        let mut left = budget_bytes;
         let mut computed: Vec<HashMap<String, FormulaValue>> =
             vec![HashMap::new(); board.cards.len()];
-        if self.steps.is_empty() {
+        if self.steps.is_empty() || left < CELL_OVERHEAD_BYTES {
             return computed;
         }
         let place: HashMap<&str, usize> = board
@@ -170,64 +175,16 @@ impl ComputedPlan {
             .iter()
             .map(|definition| (definition.id.as_str(), definition))
             .collect();
-        let read = |computed: &[HashMap<String, FormulaValue>], at: usize, id: &str| {
-            if let Some(value) = computed[at].get(id) {
-                return value.clone();
-            }
-            definitions
-                .get(id)
-                .map_or_default(|definition| stored_value(definition, &board.cards[at]))
-        };
-        for step in &self.steps {
+        'steps: for step in &self.steps {
             for at in 0..board.cards.len() {
-                let value = match step {
-                    Step::Formula { formula, .. } => {
-                        let values: Vec<FormulaValue> = formula
-                            .properties()
-                            .iter()
-                            .map(|id| read(&computed, at, id))
-                            .collect();
-                        formula.evaluate(&values, board.clock)
-                    }
-                    Step::Rollup { settings, .. } => {
-                        let property = settings.property_id.as_deref();
-                        match settings.source {
-                            RollupSource::SubCards => {
-                                let values: Vec<FormulaValue> = property.map_or_default(|id| {
-                                    children[at]
-                                        .iter()
-                                        .map(|child| read(&computed, *child, id))
-                                        .collect()
-                                });
-                                let done: Option<Vec<bool>> = board.done_when.map(|rule| {
-                                    children[at]
-                                        .iter()
-                                        .map(|child| {
-                                            is_card_done(
-                                                board.cards[*child].properties,
-                                                board.definitions,
-                                                Some(rule),
-                                            )
-                                        })
-                                        .collect()
-                                });
-                                let sized = if property.is_none() {
-                                    vec![FormulaValue::Empty; children[at].len()]
-                                } else {
-                                    values
-                                };
-                                settings.of_sub_cards(&sized, done.as_deref())
-                            }
-                            RollupSource::TimeEntries => {
-                                let estimate =
-                                    property.map_or_default(|id| read(&computed, at, id));
-                                let logged = board.logged.get(board.cards[at].id).copied();
-                                settings.of_time(logged, &estimate)
-                            }
-                        }
-                    }
-                };
-                computed[at].insert(step.id().to_owned(), within(value, &mut left));
+                if left < CELL_OVERHEAD_BYTES {
+                    break 'steps;
+                }
+                let value = evaluate_step(step, at, board, &definitions, &children[at], &computed);
+                let kept = within(value, &mut left);
+                if !kept.is_empty() {
+                    computed[at].insert(step.id().to_owned(), kept);
+                }
             }
         }
         computed
@@ -250,25 +207,106 @@ impl ComputedPlan {
     }
 }
 
-/// `value`, or [`FormulaFault::TextTooLong`] for a text longer than the `left` bytes of
-/// the board's budget of texts, which a text that fits takes its bytes from.
-fn within(value: FormulaValue, left: &mut usize) -> FormulaValue {
-    let size = match &value {
-        FormulaValue::Text(text) => text.len(),
-        _ => 0,
+/// Evaluates one planned step for card `at`.
+fn evaluate_step(
+    step: &Step,
+    at: usize,
+    board: &BoardCards<'_>,
+    definitions: &HashMap<&str, &CardPropertyDefinition>,
+    children: &[usize],
+    computed: &[HashMap<String, FormulaValue>],
+) -> FormulaValue {
+    let read = |card_index: usize, id: &str| {
+        if let Some(value) = computed[card_index].get(id) {
+            return value.clone();
+        }
+        definitions
+            .get(id)
+            .map_or_default(|definition| stored_value(definition, &board.cards[card_index]))
     };
-    if size > *left {
+    match step {
+        Step::Formula { formula, .. } => {
+            let values: Vec<FormulaValue> =
+                formula.properties().iter().map(|id| read(at, id)).collect();
+            formula.evaluate(&values, board.clock)
+        }
+        Step::Rollup { settings, .. } => {
+            let property = settings.property_id.as_deref();
+            match settings.source {
+                RollupSource::SubCards => {
+                    let values: Vec<FormulaValue> = property.map_or_default(|id| {
+                        children.iter().map(|child| read(*child, id)).collect()
+                    });
+                    let done: Option<Vec<bool>> = (settings.aggregate
+                        == RollupAggregate::CompletedPercent)
+                        .then_some(board.done_when)
+                        .flatten()
+                        .map(|rule| {
+                            children
+                                .iter()
+                                .map(|child| {
+                                    is_card_done(
+                                        board.cards[*child].properties,
+                                        board.definitions,
+                                        Some(rule),
+                                    )
+                                })
+                                .collect()
+                        });
+                    let sized = if property.is_none() {
+                        vec![FormulaValue::Empty; children.len()]
+                    } else {
+                        values
+                    };
+                    settings.of_sub_cards(&sized, done.as_deref())
+                }
+                RollupSource::TimeEntries => {
+                    let estimate = property.map_or_default(|id| read(at, id));
+                    let logged = board.logged.get(board.cards[at].id).copied();
+                    settings.of_time(logged, &estimate)
+                }
+            }
+        }
+    }
+}
+
+/// Byte cost of `value` against the board's output budget: empty values are omitted from
+/// the response and cost nothing; every emitted cell charges [`CELL_OVERHEAD_BYTES`], plus
+/// the string's UTF-8 length for text.
+fn cell_bytes(value: &FormulaValue) -> usize {
+    match value {
+        FormulaValue::Empty => 0,
+        FormulaValue::Text(text) if text.is_empty() => 0,
+        FormulaValue::Text(text) => CELL_OVERHEAD_BYTES.saturating_add(text.len()),
+        FormulaValue::Number(_)
+        | FormulaValue::Bool(_)
+        | FormulaValue::Date(_)
+        | FormulaValue::Fault(_) => CELL_OVERHEAD_BYTES,
+    }
+}
+
+/// `value` if it fits in the `left` bytes of the board's output budget; a text that does
+/// not fit becomes [`FormulaFault::TextTooLong`] while room for a fault remains; once the
+/// budget is spent, any non-empty value becomes [`FormulaValue::Empty`].
+fn within(value: FormulaValue, left: &mut usize) -> FormulaValue {
+    let size = cell_bytes(&value);
+    if size <= *left {
+        *left -= size;
+        return value;
+    }
+    if matches!(value, FormulaValue::Text(_)) && *left >= CELL_OVERHEAD_BYTES {
+        *left -= CELL_OVERHEAD_BYTES;
         return FormulaValue::Fault(FormulaFault::TextTooLong);
     }
-    *left -= size;
-    value
+    FormulaValue::Empty
 }
 
 /// What a formula reads of a card's stored value of a property: the number a number
-/// property's text begins with ([`leading_number`], finite), a checkbox's state, a date value's
-/// first point (a whole day of a property whose deadlines end in UTC or Anywhere on
-/// Earth as the moment it ends), the card's times, an option's label, the labels of options joined
-/// by `, `, and texts as they are.
+/// property's text begins with ([`leading_number`], finite), a checkbox's state, a date
+/// value's deadline point (`to` on a range, falling back to `from`, with a whole day of a
+/// property whose deadlines end in UTC or Anywhere on Earth as the moment it ends), the
+/// card's times, an option's label, the labels of options joined by `, `, and texts as
+/// they are.
 fn stored_value(definition: &CardPropertyDefinition, card: &ComputedCard<'_>) -> FormulaValue {
     let value = card.properties.get(&definition.id).unwrap_or(&Value::Null);
     match definition.property_type {
@@ -367,11 +405,13 @@ pub(super) fn leading_number(text: &str) -> Option<f64> {
     text[..end].parse().ok()
 }
 
-/// The first point of a date value: its day, or its moment.
+/// The deadline point of a date value: its last day (`to`) on a range, or its sole point
+/// (`from`), matching [`crate::board_ops::extract_card_due_point`].
 fn date_point(value: &Value) -> Option<DatePoint> {
-    let from = value.as_object()?.get("from")?;
-    if let Some(day) = from.as_str() {
+    let object = value.as_object()?;
+    let target = object.get("to").or_else(|| object.get("from"))?;
+    if let Some(day) = target.as_str() {
         return day.parse::<Date>().ok().map(DatePoint::Day);
     }
-    from.as_i64().map(DatePoint::Instant)
+    target.as_i64().map(DatePoint::Instant)
 }
