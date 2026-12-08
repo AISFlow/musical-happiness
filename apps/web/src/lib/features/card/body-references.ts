@@ -17,8 +17,33 @@ import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { noteQueryHost } from './knowledge/note-query-host.ts';
 
+/** A wiki holding pages whose waiting `[[Title]]` links can be resolved by an editor. */
+export interface WikiBodiesPlace {
+  readonly workspace: Workspace;
+  readonly wikiId: string;
+  readonly canEdit: boolean;
+  readonly openPage?: { readonly pageId: string } | undefined;
+  settleBody?: () => Promise<void>;
+}
+
 /** Where the bodies are: a board, whose cards `[[` offers before anything is typed, or a wiki. */
-export type BodiesPlace = BoardStore | { workspace: Workspace };
+export type BodiesPlace = BoardStore | WikiBodiesPlace | { workspace: Workspace };
+
+/** In-flight stub creation keys per workspace (`wikiId\0titleKey`), surviving re-renders. */
+const pendingStubs = new WeakMap<Workspace, Set<string>>();
+
+function pendingFor(workspace: Workspace): Set<string> {
+  let set = pendingStubs.get(workspace);
+  if (!set) {
+    set = new Set<string>();
+    pendingStubs.set(workspace, set);
+  }
+  return set;
+}
+
+function isWikiPlace(place: BodiesPlace): place is WikiBodiesPlace {
+  return 'wikiId' in place && typeof place.wikiId === 'string';
+}
 
 /**
  * What the list after `[[` or `#` says of a card or a page: a card's number,
@@ -45,13 +70,13 @@ function linkedOfNote(row: NoteRow): LinkedBlock {
 /** What is drawn of the references in the bodies of `place`; `around` is the card or the page the bodies are of, which `[[` does not offer. */
 export function bodyReferences(place: BodiesPlace, around?: string): BodyReferences {
   const board = 'realCards' in place ? place : undefined;
+  const wiki = isWikiPlace(place) ? place : undefined;
   const titles = referenceTitles(place.workspace);
-  const wikiId = 'wikiId' in place && typeof place.wikiId === 'string' ? place.wikiId : undefined;
   const knowledge = place.workspace.backend.knowledge;
   /** A link by title is put, waiting for its page, in a wiki's page alone. */
   const waiting = (query: string, found: readonly LinkedBlock[]) => {
     const title = query.trim();
-    if (!wikiId || !knowledge || title === '') return [];
+    if (!wiki || !wiki.canEdit || !knowledge || title === '') return [];
     const named = found.some(
       (linked) =>
         titleKey(linked.title) === titleKey(title) ||
@@ -89,24 +114,42 @@ export function bodyReferences(place: BodiesPlace, around?: string): BodyReferen
           .onBoard(typed, board, around)
           .map((linked) => ({ value: linked.id, label: offered(place, linked) })),
     }),
-    ...(wikiId &&
+    ...(wiki &&
+      wiki.canEdit &&
       knowledge && {
         stub: (title: string) => {
-          void knowledge.pageFromStub(wikiId, title).then(
-            (made) => {
-              titles.places?.open({
-                id: made.pageId,
-                kind: 'page',
-                title: made.title,
-                icon: '',
-                containerId: wikiId,
-                containerKind: 'wiki',
-              });
-            },
-            (error: unknown) => {
-              place.workspace.report('save', error);
-            },
-          );
+          const key = `${wiki.wikiId}\0${titleKey(title)}`;
+          const pending = pendingFor(place.workspace);
+          if (titleKey(title) === '' || pending.has(key)) return;
+          pending.add(key);
+          const wasActive = Object.is(place.workspace.activeContainer, wiki);
+          const currentPageId = (): string | undefined => wiki.openPage?.pageId;
+          const startPageId = currentPageId();
+          const settle = wiki.settleBody ? wiki.settleBody() : Promise.resolve();
+          void settle
+            .then(() => knowledge.pageFromStub(wiki.wikiId, title))
+            .then(
+              (made) => {
+                if (wasActive && !Object.is(place.workspace.activeContainer, wiki)) return;
+                const nowPageId = currentPageId();
+                if (startPageId !== undefined && nowPageId !== startPageId) return;
+                if (around !== undefined && nowPageId !== undefined && nowPageId !== around) return;
+                titles.places?.open({
+                  id: made.pageId,
+                  kind: 'page',
+                  title: made.title,
+                  icon: '',
+                  containerId: wiki.wikiId,
+                  containerKind: 'wiki',
+                });
+              },
+              (error: unknown) => {
+                place.workspace.report('save', error);
+              },
+            )
+            .finally(() => {
+              pending.delete(key);
+            });
         },
       }),
     ...(knowledge && {

@@ -36,7 +36,7 @@ export function parseNoteQuery(
 /** Draws what the questions find, once the drawing has been fetched. */
 export function noteQueryHost(questions: NoteQuestions): NoteQueryHost {
   return {
-    mount(target, source, editable, rewrite) {
+    mount(target, source, editable, rewrite, onReady) {
       let mounted: MountedNoteQuery | undefined;
       let gone = false;
       let latest = { source, editable };
@@ -44,6 +44,7 @@ export function noteQueryHost(questions: NoteQuestions): NoteQueryHost {
         ({ mountNoteQueryBlock }) => {
           if (gone) return;
           mounted = mountNoteQueryBlock(target, questions, latest.source, latest.editable, rewrite);
+          onReady?.();
         },
         (error: unknown) => {
           // The block stays its text, which is what it is: a reload fetches the drawing again.

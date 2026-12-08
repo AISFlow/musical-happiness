@@ -24,6 +24,7 @@ export class NoteQueryView implements NodeView {
   readonly #mounted: MountedNoteQuery | undefined;
   /** Follows the editor from read to write and back, which redraws no node. */
   readonly #editability: MutationObserver | undefined;
+  #ready = false;
   #node: ProseMirrorNode;
 
   constructor(
@@ -45,13 +46,22 @@ export class NoteQueryView implements NodeView {
     this.contentDOM.className = `language-${NOTE_QUERY_LANGUAGE}`;
     this.#source.append(this.contentDOM);
     this.dom.append(this.#drawn, this.#source);
-    this.#source.hidden = !view.editable && host !== undefined;
-    this.#mounted = host?.mount(this.#drawn, node.textContent, view.editable, (text) => {
-      this.#rewrite(text);
-    });
+    this.#source.hidden = false;
+    this.#mounted = host?.mount(
+      this.#drawn,
+      node.textContent,
+      view.editable,
+      (text) => {
+        this.#rewrite(text);
+      },
+      () => {
+        this.#ready = true;
+        this.#source.hidden = !this.#view.editable;
+      },
+    );
     if (this.#mounted) {
       this.#editability = new MutationObserver(() => {
-        this.#source.hidden = !this.#view.editable;
+        this.#source.hidden = this.#ready && !this.#view.editable;
         this.#mounted?.update(this.#node.textContent, this.#view.editable);
       });
       this.#editability.observe(view.dom, { attributeFilter: ['contenteditable'] });

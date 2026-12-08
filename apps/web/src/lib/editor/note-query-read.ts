@@ -28,6 +28,7 @@ export interface NoteQueryHost {
     source: string,
     editable: boolean,
     rewrite?: (source: string) => void,
+    onReady?: () => void,
   ): MountedNoteQuery;
 }
 
@@ -49,9 +50,12 @@ export function mountNoteQueries(
     const place = element.ownerDocument.createElement('div');
     place.dataset.noteQuery = '';
     pre.before(place);
-    pre.hidden = true;
-    const mounted = host.mount(place, code.textContent, false);
+    let undone = false;
+    const mounted = host.mount(place, code.textContent, false, undefined, () => {
+      if (!undone) pre.hidden = true;
+    });
     drawn.push(() => {
+      undone = true;
       mounted.destroy();
       place.remove();
       pre.hidden = false;

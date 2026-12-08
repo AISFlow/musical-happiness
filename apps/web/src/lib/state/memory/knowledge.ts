@@ -428,7 +428,8 @@ function passes(row: NoteRow, filter: NonNullable<NoteQuery['propertyFilters']>[
     (each) => titleKey(each.key) === titleKey(filter.key),
   );
   if (filter.op === 'exists') return property !== undefined;
-  if (!property || filter.value === undefined) return filter.op === 'neq' && !!property;
+  if (filter.value === undefined) return false;
+  if (!property) return filter.op === 'neq';
   const [have, want] = [property.value, filter.value];
   switch (filter.op) {
     case 'eq':

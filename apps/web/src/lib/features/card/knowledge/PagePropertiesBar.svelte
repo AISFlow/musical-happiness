@@ -129,13 +129,17 @@
       if (row.type === 'checkbox') {
         properties.push({ key, type: row.type, value: row.checked });
       } else if (row.type === 'number') {
-        const value = Number(row.value);
-        if (row.value.trim() === '' || !Number.isFinite(value)) {
+        const raw = row.value.trim();
+        const value = Number(raw);
+        if (raw === '' || !Number.isFinite(value)) {
           return m.knowledge_not_a_number({ key });
         }
         properties.push({ key, type: row.type, value });
-      } else if (row.value.trim() !== '') {
-        properties.push({ key, type: row.type, value: row.value.trim() });
+      } else {
+        const raw = row.value.trim();
+        if (raw !== '') {
+          properties.push({ key, type: row.type, value: raw });
+        }
       }
     }
     return {
@@ -283,7 +287,11 @@
                       : row.type === 'url'
                         ? 'url'
                         : 'text'}
-                  bind:value={row.value}
+                  step={row.type === 'number' ? 'any' : undefined}
+                  value={row.value}
+                  oninput={(event) => {
+                    row.value = event.currentTarget.value;
+                  }}
                 />
               {/if}
               <Button

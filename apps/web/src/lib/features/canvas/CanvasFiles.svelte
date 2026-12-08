@@ -1,7 +1,7 @@
 <!--
   The canvas as a JSON Canvas file (`.canvas`), the file Obsidian keeps a
   canvas in: saved, its cards nodes where they stand and its card relations
-  edges (`exportCanvas`); and brought in, each text and file node a card where
+  edges (`exportCanvas`); and brought in, each text node becomes a card where
   it stood and each edge between two of them a relation (`importCanvas`), 5 MiB
   and 500 nodes at most. Bringing in writes the board: one who may write it alone.
 -->

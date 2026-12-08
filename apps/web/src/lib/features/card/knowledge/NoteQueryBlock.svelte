@@ -99,7 +99,9 @@
   const SORTS: readonly string[] = ['updated_at', 'created_at', 'title'];
 
   function sorted(value: string): void {
-    if (SORTS.includes(value)) changed({ sortBy: value as NoteQuery['sortBy'] });
+    if (SORTS.includes(value) || value.startsWith('property:')) {
+      changed({ sortBy: value as NoteQuery['sortBy'] });
+    }
   }
 
   function open(event: MouseEvent, row: NoteRow): void {
@@ -155,6 +157,11 @@
           <option value="updated_at">{m.knowledge_sort_updated()}</option>
           <option value="created_at">{m.knowledge_sort_created()}</option>
           <option value="title">{m.knowledge_sort_title()}</option>
+          {#if parsed.query.sortBy?.startsWith('property:')}
+            <option value={parsed.query.sortBy}>
+              {parsed.query.sortBy.slice('property:'.length)}
+            </option>
+          {/if}
         </select>
       </label>
     </div>

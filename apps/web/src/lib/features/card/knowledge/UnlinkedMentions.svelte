@@ -11,6 +11,7 @@
   import { onMount } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { findMention } from '$lib/logic/title-links.ts';
   import type { UnlinkedMention } from '$lib/state/knowledge-types.ts';
   import { isBackendError } from '$lib/state/problems.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
@@ -72,13 +73,12 @@
 
   /** The snippet, its mention apart. */
   function parts(mention: UnlinkedMention): [string, string, string] {
-    const at = mention.snippet.toLowerCase().indexOf(mention.matchedTerm.toLowerCase());
-    if (at === -1) return [mention.snippet, '', ''];
-    const end = at + mention.matchedTerm.length;
+    const span = findMention(mention.snippet, mention.matchedTerm);
+    if (!span) return [mention.snippet, '', ''];
     return [
-      mention.snippet.slice(0, at),
-      mention.snippet.slice(at, end),
-      mention.snippet.slice(end),
+      mention.snippet.slice(0, span[0]),
+      mention.snippet.slice(span[0], span[1]),
+      mention.snippet.slice(span[1]),
     ];
   }
 

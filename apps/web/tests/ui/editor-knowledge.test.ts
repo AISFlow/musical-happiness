@@ -6,26 +6,45 @@
  * it finds, kept as the code block it is. Runs a real editor in a simulated
  * page, without layout.
  */
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { Editor } from '@tiptap/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { bodyExtensions } from '$lib/editor/extensions.ts';
-import { NOTE_QUERY_LANGUAGE, mountNoteQueries, noteQueryEntry } from '$lib/editor/note-query.ts';
+import {
+  NOTE_QUERY_LANGUAGE,
+  mountNoteQueries,
+  noteQueryEntry,
+  type NoteQueryHost,
+} from '$lib/editor/note-query.ts';
 import { renderBody } from '$lib/editor/render.ts';
 import { toStoredDoc, validateDoc, type DocNode } from '$lib/editor/schema.ts';
 import { STUB_CLASS } from '$lib/editor/stub-links.ts';
+import { bodyReferences, type WikiBodiesPlace } from '$lib/features/card/body-references.ts';
+import NoteQueryBlock from '$lib/features/card/knowledge/NoteQueryBlock.svelte';
+import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
+import UnlinkedMentions from '$lib/features/card/knowledge/UnlinkedMentions.svelte';
 import {
   noteQueryHost,
   parseNoteQuery,
   type NoteQuestions,
 } from '$lib/features/card/knowledge/note-query-host.ts';
-import type { NoteRow } from '$lib/state/knowledge-types.ts';
+import type {
+  Knowledge,
+  NoteRow,
+  PageFrontmatter,
+  StubPageMade,
+  UnlinkedMention,
+} from '$lib/state/knowledge-types.ts';
+import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 import { code, doc, paragraph, text } from '../support/body-docs.ts';
 
 let editor: Editor | undefined;
 
 afterEach(() => {
+  cleanup();
   editor?.destroy();
   editor = undefined;
   document.body.replaceChildren();
@@ -89,11 +108,14 @@ describe('links by title that wait for their page', () => {
     expect(make).toHaveBeenCalledTimes(1);
   });
 
-  it('takes no press where the body is only read', () => {
+  it('takes no press and omits pointer cursor and hint where the body is only read', () => {
     const make = vi.fn();
-    const target = create(body, { reference: { stubs: { maker: () => make, hint: '' } } });
+    const target = create(body, { reference: { stubs: { maker: () => make, hint: 'Make it' } } });
     target.setEditable(false);
-    expect(stubs(target)).toHaveLength(1);
+    const [stub] = stubs(target);
+    expect(stub).toBeDefined();
+    expect(stub?.getAttribute('style')).not.toContain('cursor: pointer');
+    expect(stub?.getAttribute('title')).toBeNull();
     expect(press(target, 1 + 'see [['.length)).toBe(false);
     expect(make).not.toHaveBeenCalled();
   });
@@ -189,10 +211,11 @@ describe('questions of the notes', () => {
     const { asked: questioned } = questions();
     const undo = mountNoteQueries(element, noteQueryHost(questioned));
     const pre = element.querySelector('pre');
-    expect(pre?.hidden).toBe(true);
+    expect(pre?.hidden).toBe(false);
     await vi.waitFor(
       () => {
         expect(element.querySelector('[data-note="' + ROW.id + '"]')).not.toBeNull();
+        expect(pre?.hidden).toBe(true);
       },
       { timeout: 3000 },
     );
@@ -200,5 +223,198 @@ describe('questions of the notes', () => {
     expect(element.querySelector('[data-note-query]')).toBeNull();
     expect(pre?.hidden).toBe(false);
     expect(mountNoteQueries(element, undefined)).toBeUndefined();
+  });
+
+  it('keeps the source pre visible if the lazy query chunk fails to mount', () => {
+    const rendered = renderBody(doc(asked));
+    if (!rendered.ok) throw new Error('the body does not render');
+    const element = document.body.appendChild(document.createElement('div'));
+    element.append(rendered.fragment);
+    const brokenHost: NoteQueryHost = {
+      mount: () => ({ update: vi.fn(), destroy: vi.fn() }),
+    };
+    const undo = mountNoteQueries(element, brokenHost);
+    expect(element.querySelector('pre')?.hidden).toBe(false);
+    undo?.();
+
+    const target = create(doc(asked), { notes: () => brokenHost });
+    target.setEditable(false);
+    expect(target.view.dom.querySelector<HTMLElement>('[data-note-query-block] pre')?.hidden).toBe(
+      false,
+    );
+  });
+});
+
+describe('knowledge components and stub handlers', () => {
+  function fakeWorkspace(overrides: Partial<Knowledge>): Workspace {
+    const knowledge = overrides as Knowledge;
+    return {
+      info: { id: 'ws-1' },
+      containers: [],
+      backend: { knowledge },
+      activeContainer: undefined,
+      report: vi.fn(),
+      onClose: () => vi.fn(),
+    } as unknown as Workspace;
+  }
+
+  it('PagePropertiesBar saves integer and decimal number properties without coercion errors', async () => {
+    let saved: PageFrontmatter | undefined;
+    const putProperties = vi.fn((_w: string, _p: string, front: PageFrontmatter) => {
+      saved = front;
+      return Promise.resolve(front);
+    });
+    const workspace = fakeWorkspace({
+      properties: vi.fn(() => Promise.resolve({ aliases: [], tags: [], properties: [] })),
+      putProperties,
+    });
+    render(PagePropertiesBar, {
+      props: { workspace, wikiId: 'wiki-1', pageId: 'page-1', canEdit: true },
+    });
+    await vi.waitFor(() => {
+      expect(screen.getByRole('button', { name: /add properties/i })).toBeTruthy();
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /add properties/i }));
+    await fireEvent.click(screen.getByRole('button', { name: /add a property/i }));
+
+    const rows = screen.getAllByTestId('page-property-row');
+    expect(rows).toHaveLength(2);
+    const setNumberRow = async (row: HTMLElement, key: string, value: string) => {
+      const nameInput = row.querySelector<HTMLInputElement>('input:not([type="checkbox"])');
+      const kindSelect = row.querySelector<HTMLSelectElement>('select');
+      if (!nameInput || !kindSelect) throw new Error('missing row inputs');
+      await fireEvent.input(nameInput, { target: { value: key } });
+      await fireEvent.change(kindSelect, { target: { value: 'number' } });
+      const valInput = row.querySelector<HTMLInputElement>('input[type="number"]');
+      expect(valInput?.getAttribute('step')).toBe('any');
+      if (!valInput) throw new Error('missing number input');
+      await fireEvent.input(valInput, { target: { value } });
+    };
+    const [firstRow, secondRow] = rows;
+    if (!firstRow || !secondRow) throw new Error('missing property rows');
+    await setNumberRow(firstRow, 'score', '42');
+    await setNumberRow(secondRow, 'weight', '2.5');
+    const form = firstRow.closest('form');
+    if (!form) throw new Error('missing properties form');
+    await fireEvent.submit(form);
+
+    await vi.waitFor(() => {
+      expect(putProperties).toHaveBeenCalledTimes(1);
+    });
+    expect(saved?.properties).toEqual([
+      { key: 'score', type: 'number', value: 42 },
+      { key: 'weight', type: 'number', value: 2.5 },
+    ]);
+  });
+
+  it('NoteQueryBlock shows property:<key> in the Sort select and allows switching back', async () => {
+    const rewrite = vi.fn();
+    const { asked: questioned } = questions();
+    render(NoteQueryBlock, {
+      props: {
+        questions: questioned,
+        source: JSON.stringify({ sortBy: 'property:score', sortDir: 'asc' }),
+        editable: true,
+        rewrite,
+      },
+    });
+    const select = screen.getByRole<HTMLSelectElement>('combobox');
+    expect(select.value).toBe('property:score');
+    expect(
+      Array.from(select.options).some(
+        (opt) => opt.value === 'property:score' && opt.text === 'score',
+      ),
+    ).toBe(true);
+    await fireEvent.change(select, { target: { value: 'updated_at' } });
+    expect(rewrite).toHaveBeenCalledTimes(1);
+    const rewritten: unknown = rewrite.mock.calls[0]?.[0];
+    expect(typeof rewritten).toBe('string');
+    expect(JSON.parse(String(rewritten))).toMatchObject({
+      sortBy: 'updated_at',
+    });
+  });
+
+  it('UnlinkedMentions highlights only whole-word matches and survives Unicode İ', async () => {
+    const mentions: UnlinkedMention[] = [
+      {
+        sourceId: 'src-1',
+        sourceKind: 'page',
+        sourceTitle: 'Log',
+        containerId: 'wiki-1',
+        containerTitle: 'Handbook',
+        snippet: 'Planet Earth needs a Plan',
+        matchedTerm: 'Plan',
+      },
+      {
+        sourceId: 'src-2',
+        sourceKind: 'page',
+        sourceTitle: 'Istanbul',
+        containerId: 'wiki-1',
+        containerTitle: 'Handbook',
+        snippet: 'İstanbul needs a Plan today',
+        matchedTerm: 'Plan',
+      },
+    ];
+    const workspace = fakeWorkspace({
+      unlinkedMentions: vi.fn(() => Promise.resolve(mentions)),
+    });
+    render(UnlinkedMentions, { props: { workspace, blockId: 'target-1' } });
+    await fireEvent.click(screen.getByRole('button', { name: /unlinked mentions/i }));
+    await vi.waitFor(() => {
+      expect(document.querySelectorAll('[data-mention]')).toHaveLength(2);
+    });
+    const first = document.querySelector('[data-mention="src-1"] strong');
+    const second = document.querySelector('[data-mention="src-2"] strong');
+    expect(first?.textContent).toBe('Plan');
+    expect(first?.previousSibling?.textContent).toBe('Planet Earth needs a ');
+    expect(second?.textContent).toBe('Plan');
+    expect(second?.previousSibling?.textContent).toBe('İstanbul needs a ');
+  });
+
+  it('bodyReferences hides stub for viewers, deduplicates clicks, and skips stale navigation', async () => {
+    let resolveStub!: (made: StubPageMade) => void;
+    const pageFromStub = vi.fn(
+      () =>
+        new Promise<StubPageMade>((resolve) => {
+          resolveStub = resolve;
+        }),
+    );
+    const workspace = fakeWorkspace({ pageFromStub });
+    const open = vi.fn();
+    referenceTitles(workspace).places = {
+      href: () => undefined,
+      open,
+      named: () => undefined,
+    };
+    const viewerWiki: WikiBodiesPlace = { workspace, wikiId: 'wiki-1', canEdit: false };
+    expect(bodyReferences(viewerWiki, 'page-1').stub).toBeUndefined();
+
+    const settleBody = vi.fn(() => Promise.resolve());
+    const editorWiki: WikiBodiesPlace & { openPage: { pageId: string } | undefined } = {
+      workspace,
+      wikiId: 'wiki-1',
+      canEdit: true,
+      openPage: { pageId: 'page-1' },
+      settleBody,
+    };
+    const refs = bodyReferences(editorWiki, 'page-1');
+    refs.stub?.('Roadmap');
+    refs.stub?.('roadmap');
+    await vi.waitFor(() => {
+      expect(pageFromStub).toHaveBeenCalledTimes(1);
+    });
+    expect(settleBody).toHaveBeenCalledTimes(1);
+    // Navigate to another page before stub finishes: should not hijack navigation.
+    editorWiki.openPage = { pageId: 'page-2' };
+    resolveStub({
+      pageId: 'page-new',
+      title: 'Roadmap',
+      created: true,
+      resolvedStubs: 1,
+      linkedSources: 1,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(open).not.toHaveBeenCalled();
   });
 });

@@ -155,5 +155,19 @@ describe('questions of the notes', () => {
     expect(doing.notes.map((row) => row.id)).toEqual([road.id]);
     const one = await knowledge.queryNotes(workspaceId, { tagPrefix: 'project', limit: 1 });
     expect(one).toMatchObject({ truncated: true });
+
+    const bare = await page('Bare');
+    await knowledge.putProperties(wiki.id, bare.id, {
+      aliases: [],
+      tags: ['project/bare'],
+      properties: [],
+    });
+    const notDone = await knowledge.queryNotes(workspaceId, {
+      tagPrefix: 'project',
+      propertyFilters: [{ key: 'status', op: 'neq', value: 'done' }],
+      sortBy: 'title',
+      sortDir: 'asc',
+    });
+    expect(notDone.notes.map((row) => row.title)).toEqual(['Bare', 'Road plan']);
   });
 });
