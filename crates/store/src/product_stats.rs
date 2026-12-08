@@ -132,6 +132,14 @@ impl Store {
                     &mut counts,
                 )
                 .await?;
+                count_active_surface(
+                    scope,
+                    day,
+                    OrgActivitySurface::Webdav,
+                    ProductStatMetric::ActiveOrgsWebdav,
+                    &mut counts,
+                )
+                .await?;
                 count_edu_conversions(scope, start_ms, end_ms, &mut counts).await?;
                 upsert_daily_stats(scope, day, &counts).await
             })
@@ -225,7 +233,7 @@ async fn count_storage_utilization(
     let ceiling = i64::try_from(server_max_org_storage_bytes).unwrap_or(i64::MAX);
     let mut sql = scope.sql(
         "SELECT \
-         (COALESCE(f.bytes, 0) + COALESCE(fv.bytes, 0) + COALESCE(u.bytes, 0))::bigint AS used, \
+         (COALESCE(f.bytes, 0) + COALESCE(fv.bytes, 0) + COALESCE(dn.bytes, 0) + COALESCE(u.bytes, 0))::bigint AS used, \
          LEAST(",
     );
     sql.bind(ceiling)
@@ -249,6 +257,8 @@ async fn count_storage_utilization(
                ON f.org_id = o.id \
              LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM file_versions GROUP BY org_id) AS fv \
                ON fv.org_id = o.id \
+             LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM dav_nodes WHERE kind = 'resource' GROUP BY org_id) AS dn \
+               ON dn.org_id = o.id \
              LEFT JOIN (SELECT org_id, SUM(size)::bigint AS bytes FROM uploads WHERE closed_at IS NULL GROUP BY org_id) AS u \
                ON u.org_id = o.id \
              WHERE o.deleted_at IS NULL AND NOT o.is_system AND o.kind = 'shared'",

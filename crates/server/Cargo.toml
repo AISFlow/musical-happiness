@@ -23,6 +23,7 @@ fvoci-collab.workspace = true
 fvoci-model.workspace = true
 fvoci-pdf-text.workspace = true
 fvoci-store.workspace = true
+fvoci-webdav.workspace = true
 
 anyhow.workspace = true
 argon2.workspace = true

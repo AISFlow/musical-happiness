@@ -202,6 +202,18 @@ pub enum StoreError {
         limit: i64,
     },
 
+    /// Dead properties on a WebDAV node would exceed the per-node byte ceiling (64 KiB).
+    #[error("WebDAV dead properties exceed {limit} bytes on a single node")]
+    DavPropsTooLarge {
+        /// Per-node byte ceiling.
+        limit: usize,
+    },
+
+    /// A guarded WebDAV write found its place locked against it or changed since the
+    /// request's checks, in its own transaction (`fvoci_model::dav::DavWriteGuard`).
+    #[error("the WebDAV write was refused: {0:?}")]
+    DavRefused(fvoci_model::dav::DavRefusal),
+
     /// A TUS `PATCH` request's `Upload-Offset` did not match the committed session offset.
     #[error("upload offset mismatch: expected {expected}, got {actual}")]
     UploadOffsetConflict {
