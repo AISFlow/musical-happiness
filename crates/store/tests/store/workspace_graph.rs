@@ -263,6 +263,28 @@ async fn a_diary_a_template_and_another_workspace_are_no_container_of_a_graph() 
     test.teardown().await;
 }
 
+/// A block of `block_type` on `on`, under `parent_id`, whose body names `targets`.
+async fn naming_block(
+    store: &Store,
+    on: &str,
+    parent_id: &str,
+    block_type: BlockType,
+    targets: &[&str],
+    user_id: &str,
+) -> String {
+    let body = body_naming("see", targets);
+    block(
+        store,
+        on,
+        parent_id,
+        block_type,
+        body,
+        JsonMap::new(),
+        user_id,
+    )
+    .await
+}
+
 /// The links that touch some blocks, for a step of a local graph: those their bodies and
 /// the comments on them name, and those that name them, held to the containers given and
 /// cut at the limit; a transclusion is a link as a reference is.
@@ -293,47 +315,10 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
         &user,
     )
     .await;
-    let naming = |targets: &[&str]| body_naming("see", targets);
-    block(
-        store,
-        &board,
-        &card,
-        BlockType::Comment,
-        naming(&[&far]),
-        none(),
-        &user,
-    )
-    .await;
-    block(
-        store,
-        &board,
-        "",
-        BlockType::Card,
-        naming(&[&card]),
-        none(),
-        &user,
-    )
-    .await;
-    block(
-        store,
-        &elsewhere,
-        "",
-        BlockType::Card,
-        naming(&[&card]),
-        none(),
-        &user,
-    )
-    .await;
-    block(
-        store,
-        &wiki,
-        "",
-        BlockType::Page,
-        naming(&[&far, &hidden]),
-        none(),
-        &user,
-    )
-    .await;
+    naming_block(store, &board, &card, BlockType::Comment, &[&far], &user).await;
+    naming_block(store, &board, "", BlockType::Card, &[&card], &user).await;
+    naming_block(store, &elsewhere, "", BlockType::Card, &[&card], &user).await;
+    naming_block(store, &wiki, "", BlockType::Page, &[&far, &hidden], &user).await;
 
     let shown = [board.as_str(), &wiki];
     let read = store
