@@ -6,11 +6,13 @@ use std::cell::Cell;
 
 use super::write::Xml;
 use crate::xml::{
-    BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, MAX_MULTISTATUS_BYTES, MAX_PROPERTY_BYTES, Status,
+    BodyError, MAX_BODY_BYTES, MAX_HELD_BYTES, MAX_LOCK_RESPONSE_BYTES, MAX_MULTISTATUS_BYTES,
+    MAX_PROPERTY_BYTES, MAX_RESPONSE_BYTES, MAX_SHARED_LOCKS, Status,
 };
 use crate::{
-    Href, MultiStatus, MultiStatusTooLarge, Prop, PropResult, Property, PropertyName,
-    PropertyUpdate, Propfind, mkcol_response,
+    ActiveLock, Depth, EntityTag, Href, LiveProperty, LockScope, LockToken, MultiStatus,
+    MultiStatusTooLarge, Prop, PropResult, Property, PropertyName, PropertyUpdate, Propfind,
+    ResourceKind, ResponseTooLarge, encode_properties_response, lock_response, mkcol_response,
 };
 
 thread_local! {
@@ -230,7 +232,7 @@ fn the_names_an_answer_gives_back_declare_their_namespace_once() {
         let results = missing(&names);
         let (most, answer) = most_during(|| {
             let mut multistatus = MultiStatus::new();
-            (multistatus.properties(&href, &results)).map(|()| multistatus.finish())
+            (multistatus.properties(&href, &results)).and_then(|()| multistatus.finish())
         });
         let answer = String::from_utf8(answer.expect("within the bound")).expect("UTF-8");
         println!(
@@ -298,19 +300,144 @@ fn one_response_stops_at_the_bound_as_it_is_written() {
         })
         .collect();
     let href = Href::resource(["f"]).expect("a name");
-    let (most, (written, length)) = most_during(|| {
+    let (most, (written, finished)) = most_during(|| {
         let mut multistatus = MultiStatus::new();
         let written = multistatus.properties(&href, &found);
-        (written, multistatus.finish().len())
+        (written, multistatus.finish())
     });
     println!(
-        "| {} bytes of PROPFIND, 10,000 x 16 KiB | {written:?} | {length} bytes | {} KiB most |",
+        "| {} bytes of PROPFIND, 10,000 x 16 KiB | {written:?} | {finished:?} | {} KiB most |",
         body.len(),
         most / 1024
     );
     assert_eq!(written, Err(MultiStatusTooLarge));
-    assert!(length <= MAX_MULTISTATUS_BYTES + "</D:multistatus>".len());
+    assert_eq!(finished, Err(MultiStatusTooLarge));
     assert!(most <= 2 * MAX_MULTISTATUS_BYTES, "{most} bytes");
+}
+
+#[test]
+fn end_root_near_bound_does_not_double_capacity() {
+    let declaration = r#"<?xml version="1.0" encoding="utf-8"?>"#;
+    let bound = 64 * 1024;
+    let mut xml = Xml::document_within(bound);
+    xml.start("D:multistatus", &[("xmlns:D", "DAV:")]);
+    let remaining = bound - declaration.len() - r#"<D:multistatus xmlns:D="DAV:">"#.len();
+    // Fill to within 4 bytes of the bound so closing tag crosses `bound`.
+    xml.text(&"a".repeat(remaining - 4));
+    assert!(!xml.is_full());
+    xml.end_root("D:multistatus");
+    assert!(!xml.is_full());
+    let bytes = xml.into_bytes();
+    assert!(bytes.ends_with(b"</D:multistatus>"));
+    // Without exact reservation, capacity would double to ~128 KiB.
+    assert!(
+        bytes.capacity() <= bound + 1024,
+        "capacity {} doubled past bound {bound}",
+        bytes.capacity()
+    );
+}
+
+#[test]
+fn streaming_100k_responses_holds_constant_memory() {
+    let etag = EntityTag::strong("etag-1").expect("etag");
+    let (most, total_bytes) = most_during(|| {
+        let mut total = 0_usize;
+        for i in 0..100_000_u32 {
+            let name = format!("file-{i:06}.pdf");
+            let href = Href::resource(["dav", "personal", &name]).expect("href");
+            let results = [
+                PropResult {
+                    prop: Prop::Live(LiveProperty::DisplayName(&name)),
+                    status: Status::Ok,
+                    error: None,
+                },
+                PropResult {
+                    prop: Prop::Live(LiveProperty::GetContentLength(4096)),
+                    status: Status::Ok,
+                    error: None,
+                },
+                PropResult {
+                    prop: Prop::Live(LiveProperty::GetEtag(&etag)),
+                    status: Status::Ok,
+                    error: None,
+                },
+                PropResult {
+                    prop: Prop::Live(LiveProperty::GetContentType("application/pdf")),
+                    status: Status::Ok,
+                    error: None,
+                },
+                PropResult {
+                    prop: Prop::Live(LiveProperty::SupportedLock),
+                    status: Status::Ok,
+                    error: None,
+                },
+                PropResult {
+                    prop: Prop::Live(LiveProperty::ResourceType(ResourceKind::Resource)),
+                    status: Status::Ok,
+                    error: None,
+                },
+            ];
+            let chunk = encode_properties_response(&href, &results).expect("fits per response");
+            total += chunk.len();
+        }
+        total
+    });
+    assert!(
+        total_bytes > MAX_MULTISTATUS_BYTES,
+        "100k entries ({total_bytes} B) must exceed the old 32 MiB in-memory cap"
+    );
+    assert!(
+        most < 256 * 1024,
+        "streaming 100k entries must stay O(1) memory, peaked at {most} bytes"
+    );
+}
+
+#[test]
+fn single_streamed_response_enforces_per_response_bound() {
+    let value = "v".repeat(MAX_PROPERTY_BYTES - "<x></x>".len());
+    let property = Property::from_xml(&format!("<x>{value}</x>")).expect("16 KiB");
+    let found: Vec<PropResult<'_>> = (0..200)
+        .map(|_| PropResult {
+            prop: Prop::Dead(&property),
+            status: Status::Ok,
+            error: None,
+        })
+        .collect();
+    let href = Href::resource(["f"]).expect("href");
+    let (most, result) = most_during(|| encode_properties_response(&href, &found));
+    assert_eq!(result, Err(ResponseTooLarge));
+    assert!(
+        most <= 2 * MAX_RESPONSE_BYTES,
+        "single response peaked at {most} bytes"
+    );
+}
+
+#[test]
+fn lock_response_with_max_shared_locks_and_max_owners_stays_bounded() {
+    let owner_body =
+        "o".repeat(MAX_PROPERTY_BYTES - r#"<p0:owner xmlns:p0="DAV:"></p0:owner>"#.len());
+    let owner = Property::from_xml(&format!(
+        r#"<D:owner xmlns:D="DAV:">{owner_body}</D:owner>"#
+    ))
+    .expect("16 KiB owner");
+    let token = LockToken::from_id("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b").expect("id");
+    let root = Href::resource(["dav", "personal", "shared.txt"]).expect("href");
+    let lock = ActiveLock {
+        scope: LockScope::Shared,
+        depth: Depth::Zero,
+        owner: Some(&owner),
+        timeout: std::time::Duration::from_secs(3600),
+        token: &token,
+        root: &root,
+    };
+    let locks = vec![lock; MAX_SHARED_LOCKS];
+    let (most, bytes) = most_during(|| lock_response(&locks));
+    let bytes = bytes.expect("64 locks x 16 KiB fit within MAX_LOCK_RESPONSE_BYTES");
+    assert!(bytes.len() <= MAX_LOCK_RESPONSE_BYTES + "</D:prop>".len());
+    assert!(
+        most <= 2 * MAX_LOCK_RESPONSE_BYTES,
+        "lock_response peaked at {most} bytes"
+    );
 }
 
 #[test]

@@ -444,37 +444,27 @@ impl Store {
     }
 }
 
-/// Recomputes one organization's `org_storage` counters in a single lock-free MVCC
-/// snapshot query and applies only the observed delta in a short `UPDATE`, avoiding
-/// holding `org_storage FOR UPDATE` across full scans of `files` and `file_versions`.
+/// Recomputes one organization's `org_storage` counters in one snapshot query and applies the delta.
 async fn reconcile_one_org(scope: &mut Scope<'_>, org_id: &str) -> Result<(i64, i64), StoreError> {
     init_org_storage(scope, Id(org_id).into()).await?;
     let mut sql = scope.sql(
         "SELECT s.used_bytes, s.reserved_bytes, \
-         CAST(COALESCE((SELECT SUM(f.size) FROM files AS f WHERE f.org_id = ",
+         CAST(COALESCE((SELECT SUM(f.size) FROM files AS f WHERE f.org_id = s.org_id \
+           AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
+             WHERE fv.org_id = f.org_id AND fv.file_id = f.id AND fv.version = f.version)), 0) + \
+           COALESCE((SELECT SUM(fv.size) FROM file_versions AS fv WHERE fv.org_id = s.org_id), 0) + \
+           COALESCE((SELECT SUM(dn.size) FROM dav_nodes AS dn \
+             WHERE dn.org_id = s.org_id AND dn.kind = 'resource'), 0) + \
+           COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
+             FROM deleted_containers AS d, jsonb_array_elements(d.files) AS tf \
+             WHERE d.org_id = s.org_id AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
+               WHERE fv.org_id = d.org_id AND fv.file_id = NULLIF(tf->>'id', '')::uuid \
+                 AND fv.version = COALESCE((tf->>'version')::bigint, 1))), 0) AS BIGINT), \
+         CAST(COALESCE((SELECT SUM(r.bytes) FROM storage_reservations AS r \
+           WHERE r.org_id = s.org_id), 0) AS BIGINT) \
+         FROM org_storage AS s WHERE s.org_id = ",
     );
-    sql.bind(Id(org_id))
-        .push(
-            " AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
-              WHERE fv.org_id = f.org_id AND fv.file_id = f.id AND fv.version = f.version)), 0) + \
-              COALESCE((SELECT SUM(fv.size) FROM file_versions AS fv WHERE fv.org_id = ",
-        )
-        .bind(Id(org_id))
-        .push(
-            "), 0) + COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
-              FROM deleted_containers AS d, jsonb_array_elements(d.files) AS tf \
-              WHERE d.org_id = ",
-        )
-        .bind(Id(org_id))
-        .push(
-            " AND NOT EXISTS (SELECT 1 FROM file_versions AS fv \
-              WHERE fv.org_id = d.org_id AND fv.file_id = NULLIF(tf->>'id', '')::uuid \
-                AND fv.version = COALESCE((tf->>'version')::bigint, 1))), 0) AS BIGINT), \
-         CAST(COALESCE((SELECT SUM(r.bytes) FROM storage_reservations AS r WHERE r.org_id = ",
-        )
-        .bind(Id(org_id))
-        .push("), 0) AS BIGINT) FROM org_storage AS s WHERE s.org_id = ")
-        .bind(Id(org_id));
+    sql.bind(Id(org_id));
     let Some(row) = scope.fetch_optional(sql).await? else {
         return Ok((0, 0));
     };

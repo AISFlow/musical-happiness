@@ -279,6 +279,9 @@ impl LiveProperty<'_> {
             }),
             LiveProperty::LockDiscovery(locks) => within(xml, local, |xml| {
                 for lock in *locks {
+                    if xml.is_full() {
+                        return;
+                    }
                     write_lock(xml, lock);
                 }
             }),

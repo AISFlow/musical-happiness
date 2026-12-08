@@ -2989,6 +2989,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/me/dav-tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List active WebDAV device tokens
+         * @description Returns every live (unrevoked, unexpired) WebDAV device token owned by the session user
+         *     across their organizations, newest first. Never includes raw token secrets.
+         */
+        get: operations["getDavTokens"];
+        put?: never;
+        /**
+         * Issue a WebDAV device token
+         * @description Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw
+         *     secret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients
+         *     (macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.
+         *     Optional `workspaceId` restricts the token to a single workspace root; omitting both
+         *     `orgId` and `workspaceId` binds the token to the caller's personal space. An account
+         *     holds at most 25 live device tokens in an organization (fewer if its plan says so),
+         *     counted apart from its API tokens.
+         */
+        post: operations["createDavToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/me/dav-tokens/{tokenId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a WebDAV device token
+         * @description Immediately revokes the token so subsequent `/dav/…` and library-sync requests using it
+         *     receive 401. Returns 404 if the token does not belong to the caller or is already revoked.
+         */
+        delete: operations["revokeDavToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/me/deletion": {
         parameters: {
             query?: never;
@@ -12335,6 +12387,50 @@ export interface components {
          * @enum {string}
          */
         Credential: "phd" | "md" | "dds" | "jd" | "edd" | "mba" | "ms" | "ma" | "cpa" | "cfa" | "pe" | "rn" | "kr_attorney" | "kr_patent_attorney" | "kr_tax_accountant" | "kr_cpa" | "kr_architect" | "kr_professional_engineer" | "kr_pharmacist" | "kr_korean_medicine_doctor";
+        /** @description A WebDAV device token as listed in user settings (never carries the raw secret). */
+        DavToken: {
+            /**
+             * Format: int64
+             * @description Creation time in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /**
+             * Format: int64
+             * @description Optional expiration time in milliseconds since Unix epoch.
+             */
+            expiresAt?: number | null;
+            /** @description Token identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Last-used time in milliseconds since Unix epoch, if ever used.
+             */
+            lastUsedAt?: number | null;
+            /** @description User-chosen label. */
+            name: string;
+            /** @description Organization the token is bound to. */
+            orgId: string;
+            /** @description Display name of the organization. */
+            orgName: string;
+            /** @description Granted capability scopes (`dav`, `library_sync`). */
+            scopes: components["schemas"]["DavTokenScope"][];
+            /** @description Non-secret prefix (`fvoci_dav_` + 6 chars) for identification. */
+            tokenPrefix: string;
+            /** @description Owning user. */
+            userId: string;
+            /**
+             * @description Optional workspace root restriction; `None` reaches the member's personal root and
+             *     all permitted workspaces in `org_id`.
+             */
+            workspaceId?: string | null;
+            /** @description Display name of the restricted workspace, when `workspace_id` is set. */
+            workspaceName?: string | null;
+        };
+        /**
+         * @description Capabilities a `DavToken` grants.
+         * @enum {string}
+         */
+        DavTokenScope: "dav" | "library_sync";
         /** @description A request to delete the account of the session. */
         DeleteAccountRequest: {
             /**
@@ -13731,6 +13827,13 @@ export interface components {
             /** @description Full `webcal://` subscription URL for Apple Calendar on macOS and iOS. */
             webcalUrl: string;
         };
+        /** @description Response body of `POST /api/v1/users/me/dav-tokens` (secret returned once). */
+        IssuedDavToken: {
+            /** @description Stored token metadata. */
+            davToken: components["schemas"]["DavToken"];
+            /** @description Raw token secret to use as the HTTP Basic password (never stored or shown again). */
+            token: string;
+        };
         /**
          * @description An endpoint with its signing secret: the one answer that shows the secret, to its
          *     registration and to the rotation of its secret.
@@ -14508,6 +14611,25 @@ export interface components {
             title: string;
             /** @description Identifiers of units covered by this meeting (at most 200 valid identifiers). */
             unitIds?: string[];
+        };
+        /** @description Request body for `POST /api/v1/users/me/dav-tokens`. */
+        NewDavToken: {
+            /**
+             * Format: int32
+             * @description Optional lifetime in days (1–365); omit for a non-expiring device token.
+             */
+            expiresInDays?: number | null;
+            /** @description User-chosen label (1–80 chars after trimming). */
+            name: string;
+            /**
+             * @description Target organization identifier (optional when `workspace_id` is given or when
+             *     issuing for the caller's personal space).
+             */
+            orgId?: string | null;
+            /** @description Requested scopes (defaults to `[Dav]` if omitted). */
+            scopes?: components["schemas"]["DavTokenScope"][];
+            /** @description Optional single-workspace restriction inside `org_id`. */
+            workspaceId?: string | null;
         };
         /** @description A diary to make. */
         NewDiary: {
@@ -16387,7 +16509,7 @@ export interface components {
          * @description Closed set of de-identified daily product metrics across live shared organizations.
          * @enum {string}
          */
-        ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "edu_conversions";
+        ProductStatMetric: "orgs_by_tier" | "storage_utilization" | "forms_utilization" | "mail_utilization" | "active_orgs_forms" | "active_orgs_mcp" | "active_orgs_webdav" | "edu_conversions";
         /**
          * @description Chip color shown for a `PropertyOption`.
          * @enum {string}
@@ -24153,6 +24275,98 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Me"];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDavTokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Active WebDAV device tokens. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DavToken"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createDavToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewDavToken"];
+            };
+        };
+        responses: {
+            /** @description The issued device token, shown this once. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IssuedDavToken"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeDavToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the WebDAV device token. */
+                tokenId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The WebDAV device token has been revoked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {

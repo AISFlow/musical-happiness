@@ -17,6 +17,7 @@ fvoci-collab = { path = "crates/collab" }
 fvoci-model = { path = "crates/model" }
 fvoci-pdf-text = { path = "crates/pdf-text" }
 fvoci-store = { path = "crates/store" }
+fvoci-webdav = { path = "crates/webdav" }
 
 anyhow = "1"
 # AES-256-GCM, which seals the client secrets of the providers in the database. The
