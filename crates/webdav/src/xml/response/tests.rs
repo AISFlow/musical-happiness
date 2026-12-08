@@ -5,7 +5,7 @@ use jiff::Timestamp;
 use super::*;
 use crate::header::Depth;
 use crate::token::{EntityTag, LockToken};
-use crate::xml::live::{HttpTime, LiveName, ResourceKind, TimeError};
+use crate::xml::live::{HttpTime, LiveName, LockScope, ResourceKind, TimeError};
 use crate::xml::read::{Item, Reader};
 use crate::xml::value::Node;
 use crate::{LockRequest, PropertyUpdate};
@@ -57,7 +57,7 @@ fn propstats_are_grouped_by_status_in_the_order_of_their_codes() {
         .properties(&Href::collection(["dav", "a b"]).expect("names"), &results)
         .expect("within the bound");
     assert_eq!(
-        text(multistatus.finish()),
+        text(multistatus.finish().expect("within the bound")),
         concat!(
             r#"<D:multistatus xmlns:D="DAV:"><D:response xmlns:n0="urn:x">"#,
             r#"<D:href>/dav/a%20b/</D:href>"#,
@@ -97,7 +97,7 @@ fn a_failed_proppatch_carries_its_condition_and_424_for_the_rest() {
         .properties(&href(&["f"]), &results)
         .expect("within the bound");
     assert_eq!(
-        text(multistatus.finish()),
+        text(multistatus.finish().expect("within the bound")),
         concat!(
             r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/f</D:href>"#,
             r#"<D:propstat><D:prop><D:getetag/></D:prop><D:status>HTTP/1.1 403 Forbidden</D:status>"#,
@@ -123,7 +123,7 @@ fn a_member_that_failed_as_a_whole_gets_its_status_and_condition() {
         .properties(&href(&["c", "x"]), &[])
         .expect("within the bound");
     assert_eq!(
-        text(multistatus.finish()),
+        text(multistatus.finish().expect("within the bound")),
         concat!(
             r#"<D:multistatus xmlns:D="DAV:"><D:response><D:href>/c/locked.txt</D:href>"#,
             r#"<D:status>HTTP/1.1 423 Locked</D:status><D:error><D:lock-token-submitted>"#,
@@ -216,7 +216,7 @@ fn a_lock_is_given_back_with_its_owner_as_the_client_wrote_it() {
         root: &root,
     };
     assert_eq!(
-        text(lock_response(&[lock])),
+        text(lock_response(&[lock]).expect("within lock bound")),
         concat!(
             r#"<D:prop xmlns:D="DAV:"><D:lockdiscovery><D:activelock>"#,
             r#"<D:lockscope><D:exclusive/></D:lockscope><D:locktype><D:write/></D:locktype>"#,
@@ -229,7 +229,7 @@ fn a_lock_is_given_back_with_its_owner_as_the_client_wrote_it() {
         )
     );
     assert_eq!(
-        text(lock_response(&[])),
+        text(lock_response(&[]).expect("empty lock list")),
         r#"<D:prop xmlns:D="DAV:"><D:lockdiscovery/></D:prop>"#
     );
 }
@@ -296,7 +296,7 @@ fn a_character_xml_cannot_hold_is_written_as_the_replacement_character() {
         error: None,
     }];
     (multistatus.properties(&href(&["f"]), &results)).expect("within the bound");
-    let answer = multistatus.finish();
+    let answer = multistatus.finish().expect("within the bound");
     let mut reader = Reader::new(&answer).expect("small");
     let root = reader.root().expect("a root");
     let mut texts = Vec::new();
@@ -347,5 +347,62 @@ fn live_names_read_back_and_quota_stays_out_of_allprop() {
             }],
         )
         .expect("within the bound");
-    assert!(text(multistatus.finish()).contains(dead.as_xml()));
+    assert!(text(multistatus.finish().expect("within the bound")).contains(dead.as_xml()));
+}
+
+#[test]
+fn streamed_response_matches_multistatus_bytes_exactly() {
+    let etag = EntityTag::strong("v2").expect("a tag");
+    let dead = Property::from_xml(r#"<p0:note xmlns:p0="urn:n">hi</p0:note>"#).expect("reads");
+    let missing = PropertyName::read("urn:m".into(), "absent".into());
+    let results = [
+        PropResult {
+            prop: Prop::Live(LiveProperty::GetEtag(&etag)),
+            status: Status::Ok,
+            error: None,
+        },
+        PropResult {
+            prop: Prop::Dead(&dead),
+            status: Status::Ok,
+            error: None,
+        },
+        PropResult {
+            prop: Prop::Name(&missing),
+            status: Status::NotFound,
+            error: None,
+        },
+    ];
+    let target = Href::resource(["dav", "personal", "a.txt"]).expect("href");
+    let mut ms = MultiStatus::new();
+    ms.properties(&target, &results).expect("within bound");
+    let expected = ms.finish().expect("finishes");
+
+    let mut streamed = Vec::new();
+    streamed.extend_from_slice(MULTISTATUS_OPEN);
+    streamed.extend_from_slice(
+        &encode_properties_response(&target, &results).expect("single response fits"),
+    );
+    streamed.extend_from_slice(MULTISTATUS_CLOSE);
+    assert_eq!(streamed, expected);
+}
+
+#[test]
+fn lock_response_caps_shared_locks_per_resource() {
+    let token = LockToken::from_id("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b").expect("id");
+    let root = href(&["dav", "personal", "shared.txt"]);
+    let lock = ActiveLock {
+        scope: LockScope::Shared,
+        depth: Depth::Zero,
+        owner: None,
+        timeout: Duration::from_secs(600),
+        token: &token,
+        root: &root,
+    };
+    let at_cap = vec![lock; MAX_SHARED_LOCKS];
+    assert!(lock_response(&at_cap).is_ok());
+
+    let over_cap = vec![lock; MAX_SHARED_LOCKS + 1];
+    let err = lock_response(&over_cap).expect_err("over shared lock cap");
+    assert_eq!(err, LockResponseError::TooManyLocks);
+    assert_eq!(err.status(), Status::InsufficientStorage);
 }

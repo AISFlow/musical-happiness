@@ -78,6 +78,10 @@ impl App {
             store.keep_search_outbox();
         }
         let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
+        let dav_token_limits = crate::auth::api_token::TokenLimits::new(
+            (config.login_address_attempts_per_minute > 0)
+                .then_some(config.login_address_attempts_per_minute),
+        );
         Ok(Self {
             store,
             ws,
@@ -120,6 +124,7 @@ impl App {
                 assistant,
                 geo,
                 basemap,
+                dav_token_limits,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),

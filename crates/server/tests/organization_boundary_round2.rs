@@ -67,6 +67,9 @@ mod org_deletion;
 #[path = "organization_boundary_round2/wiki_transfers.rs"]
 mod wiki_transfers;
 
+#[path = "organization_boundary_round2/dav.rs"]
+mod dav;
+
 use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};

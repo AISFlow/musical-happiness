@@ -1389,6 +1389,7 @@ dependencies = [
  "fvoci-pdf-text",
  "fvoci-server",
  "fvoci-store",
+ "fvoci-webdav",
  "getrandom 0.4.3",
  "httpdate",
  "jiff",

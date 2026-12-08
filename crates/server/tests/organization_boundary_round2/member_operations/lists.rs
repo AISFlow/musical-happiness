@@ -74,6 +74,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     // the member's to step up with: there is neither.
     "cancelOrgDeletion",
     "startPasskeyStepUp",
+    "revokeDavToken",
     "getCalendarFeedIcs",
     // An intake form's address the member was never given.
     "getPublicForm",
