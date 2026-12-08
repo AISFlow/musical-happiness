@@ -12,10 +12,10 @@ use super::{
     invitation_mail, invitations, library_sync, lists, mail_events, mcp, members, notifications,
     oidc, onboarding, operator, operator_mail, org, org_admin, org_ai, org_geo, org_oidc_domains,
     org_webhooks, organizations, overview, page_comments, page_versions, password_reset, plans,
-    public_links, reactions, references, search, shared, subscriptions, system, teams, templates,
-    time_entries, today, trash, trip_geo, trip_tabs, trips, unit_comments, unit_progress,
-    unit_reviews, unit_versions, uploads, users, views, wiki_seals, wikis, workspace,
-    workspace_members, zotero_downloads,
+    public_links, reactions, reader, references, search, shared, subscriptions, system, teams,
+    templates, time_entries, today, trash, trip_geo, trip_tabs, trips, unit_comments,
+    unit_progress, unit_reviews, unit_versions, uploads, users, views, wiki_seals, wikis,
+    workspace, workspace_members, zotero_downloads,
 };
 use crate::app::App;
 
@@ -131,6 +131,7 @@ fn domain_session_routes() -> OpenApiRouter<App> {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(org::routes())
         .merge(org_admin::routes())

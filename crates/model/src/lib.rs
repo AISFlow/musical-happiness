@@ -77,6 +77,7 @@ pub mod product_stats;
 mod public_containers;
 mod public_link;
 mod reaction;
+pub mod reader;
 mod recurrence;
 mod refusal;
 mod relation;
@@ -495,6 +496,5 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
 /// A JSON object with free-form keys, as used for block fields and board properties.
 pub type JsonMap = serde_json::Map<String, serde_json::Value>;

@@ -4354,6 +4354,7 @@
   "fsrs_source_kind_unit": "단원",
   "fsrs_source_kind_file": "파일",
   "fsrs_source_kind_paper": "논문",
+  "fsrs_source_kind_reader": "리더 하이라이트",
   "fsrs_source_page": "{page}쪽",
   "fsrs_source_unavailable": "연결된 원본이 삭제되었거나 더 이상 열람 권한이 없습니다.",
   "fsrs_paper_jump_notice": "논문 참조: {id}",

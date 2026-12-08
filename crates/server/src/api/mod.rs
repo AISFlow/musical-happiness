@@ -81,6 +81,7 @@ mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod routes;

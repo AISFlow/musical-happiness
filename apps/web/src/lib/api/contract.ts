@@ -8318,6 +8318,250 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/reader/clips": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clip a page
+         * @description Fetches the page at `url` and keeps its article as Markdown, to read offline: its
+         *     text, its links and images at `http(s)` addresses, and nothing of its markup,
+         *     scripts or styles. A plain `http` address is fetched as `https`. The address and each
+         *     redirect (at most 3) must be public, `https`, and without credentials (400
+         *     `reader_url_refused`); the fetch takes at most 10 seconds and 5 MiB, and what cannot
+         *     be read is 422 `reader_fetch_failed`. A page the workspace kept already is answered
+         *     as it is (200), without fetching it again. A user fetches at most 30 times a minute
+         *     (429).
+         */
+        post: operations["clipReaderUrl"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the feeds
+         * @description The workspace's feeds by folder and title, each with its unread entries, and the
+         *     counts of its items by view.
+         */
+        get: operations["listReaderFeeds"];
+        put?: never;
+        /**
+         * Subscribe to a feed
+         * @description Reads the RSS 2.0, Atom 1.0 or RSS 1.0 feed at `url`, fetched as a page is
+         *     (`clipReaderUrl`), and keeps its newest 100 entries as items, each address once. A
+         *     feed the workspace subscribes to already is answered as it is (200). At most 200
+         *     feeds a workspace (400).
+         */
+        post: operations["createReaderFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unsubscribe from a feed
+         * @description For whom subscribed and the workspace's administrators (403 for anybody else). The
+         *     entries it brought stay, as items of no feed.
+         */
+        delete: operations["deleteReaderFeed"];
+        options?: never;
+        head?: never;
+        /** Rename a feed or move it to a folder */
+        patch: operations["patchReaderFeed"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh a feed
+         * @description Reads the feed again and keeps its new entries, at most 100. A feed read in the last
+         *     15 minutes is not read again (`cooling_down`) unless `force` is `true`, which is
+         *     refused (429) within a minute of the feed's last reading.
+         */
+        post: operations["refreshReaderFeed"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the items
+         * @description The workspace's clipped pages and feed entries, newest first, a page at a time: ask
+         *     for the next with `cursor`, the `nextCursor` of the page before, which is absent on
+         *     the last. `q` searches their title, excerpt and text; a search that takes too long
+         *     is 422.
+         */
+        get: operations["listReaderItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an item
+         * @description The item with its snapshot in Markdown and its highlights, the caller's and others'.
+         */
+        get: operations["getReaderItem"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an item
+         * @description For whom saved it and the workspace's administrators (403 for anybody else). Its
+         *     highlights go with it; the cards made of them stay their authors'.
+         */
+        delete: operations["deleteReaderItem"];
+        options?: never;
+        head?: never;
+        /**
+         * Mark or tag an item
+         * @description Read, starred, archived, and its tags (at most 10, each at most 40 characters), for
+         *     every member of the workspace.
+         */
+        patch: operations["patchReaderItem"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Highlight a passage
+         * @description Marks the passage between `startOffset` and `endOffset` of the item's text as the
+         *     reader shows it, counted in UTF-16 code units, with a note if any. At most 500
+         *     highlights an item.
+         */
+        post: operations["createReaderHighlight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a highlight
+         * @description For its author alone (403 for anybody else). A card made of it stays.
+         */
+        delete: operations["deleteReaderHighlight"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a highlight's note or color
+         * @description For its author alone (403 for anybody else).
+         */
+        patch: operations["patchReaderHighlight"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make an FSRS card of a highlight
+         * @description For the highlight's author (403 for anybody else), once: asked again, the card made
+         *     already is answered (200). `qa` asks the note, or the item's title, and answers the
+         *     passage; `cloze` hides the passage, the title on the back; `front` and `back` replace
+         *     them. The card's source is the highlight, and leads back to
+         *     `/w/{workspaceId}/reader?item={readerItemId}#hl-{highlightId}`. Takes FSRS in the
+         *     plan (403 `plan_limit`), and a deck the caller reads (404).
+         */
+        post: operations["createReaderHighlightCard"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/reader/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh the feeds that are due
+         * @description Reads again at most 5 of the workspace's feeds whose 15 minutes have passed, those
+         *     read longest ago first, and says how many more are due.
+         */
+        post: operations["refreshReaderFeeds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/references/resolve": {
         parameters: {
             query?: never;
@@ -11881,6 +12125,16 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** @description Asks to clip the page at an address. */
+        ClipReaderUrl: {
+            /** @description Tags of the item (at most 10, each at most 40 characters without spaces). */
+            tags?: string[];
+            /**
+             * @description The address of the page: `https` (or `http` where the server allows private
+             *     addresses), at most 2048 characters, without credentials.
+             */
+            url: string;
+        };
         /**
          * @description What PIPA Article 20 asks to be told of an account: where its data came from, and
          *     how to have the processing stopped. What each source's data is processed for is not
@@ -12514,6 +12768,46 @@ export interface components {
             source?: components["schemas"]["FsrsSourceAnchor"] | null;
             /** @description Optional personal tags (at most 20 tags, each <= 64 characters). */
             tags?: string[];
+        };
+        /** @description Makes the caller's FSRS card of a highlight of theirs. */
+        CreateHighlightCard: {
+            /** @description The back, instead of the one made of the highlight. */
+            back?: string | null;
+            /**
+             * @description `qa` asks the note (or the item's title) and answers the passage; `cloze` hides
+             *     the passage under the item's title.
+             */
+            cardKind: components["schemas"]["FsrsCardKind"];
+            /** @description The deck (a course, wiki or board) to file the card under. */
+            deckContainerId?: string | null;
+            /** @description The front, instead of the one made of the highlight. */
+            front?: string | null;
+        };
+        /** @description Asks to subscribe to a feed. */
+        CreateReaderFeed: {
+            /** @description The folder to list it under (at most 60 characters); empty for none. */
+            folder?: string;
+            /** @description The address of the feed (RSS 2.0 or Atom 1.0). */
+            url: string;
+        };
+        /** @description Marks a passage of an item. */
+        CreateReaderHighlight: {
+            color?: components["schemas"]["HighlightColor"] | null;
+            /**
+             * Format: int32
+             * @description Where it ends, past its last character; after `startOffset`, at most 200,000.
+             */
+            endOffset: number;
+            /** @description A note on it (at most 2,000 characters). */
+            note?: string;
+            /** @description The passage (1 to 4,000 characters). */
+            quoteText: string;
+            /**
+             * Format: int32
+             * @description Where it begins in the text of the item as the reader shows it (the text of its
+             *     rendered Markdown), in UTF-16 code units, as a browser's selection counts them.
+             */
+            startOffset: number;
         };
         /** @description Request body for creating an immutable SHA-256 seal on a kept wiki revision. */
         CreateRevisionSealRequest: {
@@ -13573,7 +13867,7 @@ export interface components {
         FsrsSourceAnchor: {
             /** @description Owning container ID (wiki, board, or course; optional for `paper`). */
             containerId?: string | null;
-            /** @description Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`). */
+            /** @description Kind of origin (`wiki`, `card`, `unit`, `file`, `paper`, or `reader`). */
             kind: components["schemas"]["FsrsSourceKind"];
             /**
              * Format: int32
@@ -13621,7 +13915,7 @@ export interface components {
          * @description Kind of workspace source a review card is anchored to.
          * @enum {string}
          */
-        FsrsSourceKind: "wiki" | "card" | "unit" | "file" | "paper";
+        FsrsSourceKind: "wiki" | "card" | "unit" | "file" | "paper" | "reader";
         /**
          * @description Learning lifecycle state of an FSRS card.
          * @enum {string}
@@ -13707,6 +14001,11 @@ export interface components {
              */
             seconds: number;
         };
+        /**
+         * @description The color of a highlight.
+         * @enum {string}
+         */
+        HighlightColor: "yellow" | "green" | "blue" | "pink";
         /**
          * @description How the hours of a day are written. The names are those of the browsers' `Intl`.
          * @enum {string}
@@ -16430,6 +16729,30 @@ export interface components {
             /** @description Replacement tag list. */
             tags?: string[] | null;
         };
+        /** @description Renames a feed or moves it to another folder. */
+        PatchReaderFeed: {
+            /** @description Its new folder; empty for none. */
+            folder?: string | null;
+            /** @description Its new title (1 to 300 characters). */
+            title?: string | null;
+        };
+        /** @description Changes the note or the color of a highlight. */
+        PatchReaderHighlight: {
+            color?: components["schemas"]["HighlightColor"] | null;
+            /** @description Its new note; empty for none. */
+            note?: string | null;
+        };
+        /** @description Marks an item, or tags it. */
+        PatchReaderItem: {
+            /** @description Whether it is archived. */
+            isArchived?: boolean | null;
+            /** @description Whether it was read. */
+            isRead?: boolean | null;
+            /** @description Whether it is starred. */
+            isStarred?: boolean | null;
+            /** @description Its tags, all of them. */
+            tags?: string[] | null;
+        };
         /**
          * @description Request body for updating a personal note on a course unit.
          *
@@ -16928,6 +17251,252 @@ export interface components {
             /** @description Who answered with it, the first of them first; never empty. */
             userIds: string[];
         };
+        /** @description What the reader of a workspace counts. */
+        ReaderCounts: {
+            /**
+             * Format: int64
+             * @description Items archived.
+             */
+            archived: number;
+            /**
+             * Format: int64
+             * @description Items not archived.
+             */
+            inbox: number;
+            /**
+             * Format: int64
+             * @description Items not archived and not read.
+             */
+            inboxUnread: number;
+            /**
+             * Format: int64
+             * @description Items starred.
+             */
+            starred: number;
+            /**
+             * Format: int64
+             * @description Every item.
+             */
+            total: number;
+        };
+        /** @description A feed a workspace subscribes to. */
+        ReaderFeed: {
+            /**
+             * Format: int64
+             * @description When it was subscribed to.
+             */
+            createdAt: number;
+            /** @description Who subscribed to it; `null` once their account is gone. */
+            createdBy: string | null;
+            /** @description The address of the feed. */
+            feedUrl: string;
+            /** @description The folder it is listed under; empty for none. */
+            folder: string;
+            /** @description Its identifier. */
+            id: string;
+            /**
+             * @description The code of the last refresh that failed (`refused`, `unreachable`, `timeout`,
+             *     `http_<status>`, `too_large`, `not_a_feed`, `item_limit`); empty after one that
+             *     did not.
+             */
+            lastError: string;
+            /**
+             * Format: int64
+             * @description When it was last read with success.
+             */
+            lastFetchedAt: number | null;
+            /** @description The address of the site the feed is of; empty if it names none. */
+            siteUrl: string;
+            /** @description Its title, as the feed names itself or as renamed. */
+            title: string;
+            /**
+             * Format: int64
+             * @description Its items not read yet.
+             */
+            unreadCount: number;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+            /** @description Its workspace. */
+            workspaceId: string;
+        };
+        /** @description The feeds of a workspace and what its reader counts. */
+        ReaderFeedList: {
+            /** @description The counts of the items. */
+            counts: components["schemas"]["ReaderCounts"];
+            /**
+             * Format: int64
+             * @description The most feeds the workspace subscribes to.
+             */
+            feedLimit: number;
+            /** @description The feeds, by folder and title. */
+            feeds: components["schemas"]["ReaderFeed"][];
+            /**
+             * Format: int64
+             * @description The most items the workspace keeps.
+             */
+            itemLimit: number;
+        };
+        /** @description A highlight of an item. */
+        ReaderHighlight: {
+            /** @description Its color. */
+            color: components["schemas"]["HighlightColor"];
+            /**
+             * Format: int64
+             * @description When it was made.
+             */
+            createdAt: number;
+            /** @description Who marked it. */
+            createdBy: string;
+            /**
+             * Format: int32
+             * @description Where it ends, past its last character.
+             */
+            endOffset: number;
+            /**
+             * @description The caller's FSRS card made from it; `null` for none, and always for a
+             *     highlight of somebody else.
+             */
+            fsrsCardId: string | null;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Its item. */
+            itemId: string;
+            /** @description Whether the caller marked it: only its author changes it or makes a card of it. */
+            mine: boolean;
+            /** @description The note on it; empty for none. */
+            note: string;
+            /** @description The passage. */
+            quoteText: string;
+            /**
+             * Format: int32
+             * @description Where the passage begins in the text of the item as the reader shows it, in UTF-16
+             *     code units (`CreateReaderHighlight`).
+             */
+            startOffset: number;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+        };
+        /** @description A highlight and the caller's FSRS card made from it. */
+        ReaderHighlightCard: {
+            /** @description The card. */
+            card: components["schemas"]["FsrsCardView"];
+            /** @description Whether the card was made now, rather than made before. */
+            created: boolean;
+            /** @description The highlight, naming the card. */
+            highlight: components["schemas"]["ReaderHighlight"];
+        };
+        /** @description An item of the reader, without its snapshot. */
+        ReaderItem: {
+            /** @description Its author; empty if unknown. */
+            author: string;
+            /** @description The address the page names as its own; empty if none. */
+            canonicalUrl: string;
+            /**
+             * Format: int64
+             * @description When it was saved.
+             */
+            createdAt: number;
+            /** @description Its first words, plain text. */
+            excerpt: string;
+            /** @description The feed it is an entry of, while the workspace subscribes to it. */
+            feedId: string | null;
+            /**
+             * Format: int64
+             * @description How many highlights it has.
+             */
+            highlightCount: number;
+            /** @description Its identifier. */
+            id: string;
+            /** @description Whether it is archived. */
+            isArchived: boolean;
+            /** @description Whether it was read. */
+            isRead: boolean;
+            /** @description Whether it is starred. */
+            isStarred: boolean;
+            /**
+             * Format: int64
+             * @description When it was published, if it says.
+             */
+            publishedAt: number | null;
+            /**
+             * Format: int32
+             * @description About how many minutes it takes to read.
+             */
+            readingMinutes: number;
+            /** @description Who saved it (a feed's entry: who subscribed); `null` once their account is gone. */
+            savedBy: string | null;
+            /** @description The name of its site; empty if unknown. */
+            siteName: string;
+            /** @description Where it came from. */
+            sourceKind: components["schemas"]["ReaderSourceKind"];
+            /** @description Its tags. */
+            tags: string[];
+            /** @description Its title. */
+            title: string;
+            /**
+             * Format: int64
+             * @description When it last changed.
+             */
+            updatedAt: number;
+            /** @description Its address, as asked for (a feed's entry: as the feed links it). */
+            url: string;
+            /** @description Its workspace. */
+            workspaceId: string;
+        };
+        /** @description An item with its snapshot and its highlights. */
+        ReaderItemDetail: {
+            /** @description The page as it was read, Markdown without HTML: links and images are `http(s)`. */
+            contentMarkdown: string;
+            /** @description Its highlights, in the order of the text. */
+            highlights: components["schemas"]["ReaderHighlight"][];
+            /** @description The item. */
+            item: components["schemas"]["ReaderItem"];
+        };
+        /** @description A page of a list of items, the newest saved first. */
+        ReaderItemPage: {
+            /** @description The items. */
+            items: components["schemas"]["ReaderItem"][];
+            /** @description What to ask for the next page with (`cursor`); `null` after the last. */
+            nextCursor: string | null;
+        };
+        /** @description What a refresh of a feed did. */
+        ReaderRefresh: {
+            /**
+             * Format: int32
+             * @description How many entries were kept as new items.
+             */
+            added: number;
+            /** @description The feed after it. */
+            feed: components["schemas"]["ReaderFeed"];
+            /** @description How it ended. */
+            outcome: components["schemas"]["ReaderRefreshOutcome"];
+        };
+        /** @description What a refresh of the feeds that were due did. */
+        ReaderRefreshAll: {
+            /** @description The refreshes, one for each feed that was due and taken. */
+            refreshed: components["schemas"]["ReaderRefresh"][];
+            /**
+             * Format: int64
+             * @description How many feeds are due still: asked again, the next of them are taken.
+             */
+            remaining: number;
+        };
+        /**
+         * @description How a refresh of a feed ended.
+         * @enum {string}
+         */
+        ReaderRefreshOutcome: "refreshed" | "not_modified" | "cooling_down" | "failed";
+        /**
+         * @description Where an item came from.
+         * @enum {string}
+         */
+        ReaderSourceKind: "clip" | "rss";
         /** @description The checks of the readiness: what the server depends on to serve. */
         Readiness: {
             /**
@@ -33066,7 +33635,7 @@ export interface operations {
                 dueOnly?: boolean;
                 /** @description Optional course, wiki, or board container UUID to narrow FSRS cards or TSV export to one deck. */
                 deckContainerId?: string;
-                /** @description Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`. */
+                /** @description Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, `paper`, or `reader`. */
                 sourceKind?: string;
                 /** @description Optional source target identifier filter (page/card/unit/paper UUID or attachment `fileId`). */
                 sourceTargetId?: string;
@@ -33657,6 +34226,579 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceOverview"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    clipReaderUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClipReaderUrl"];
+            };
+        };
+        responses: {
+            /** @description The page the workspace kept already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The page, kept. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReaderFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feeds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeedList"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReaderFeed"];
+            };
+        };
+        responses: {
+            /** @description The feed the workspace subscribes to already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The feed, subscribed to. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The subscription ended. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderFeed: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderFeed"];
+            };
+        };
+        responses: {
+            /** @description The feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderFeed"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshReaderFeed: {
+        parameters: {
+            query?: {
+                /** @description `true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner). */
+                force?: boolean;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of a feed the workspace subscribes to. */
+                readerFeedId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description How the refresh ended, and the feed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderRefresh"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listReaderItems: {
+        parameters: {
+            query?: {
+                /** @description Which items: `inbox` (not archived; also when left out), `starred`, `archive` or `all`. Anything else is 400. */
+                view?: string;
+                /** @description Only the entries of this feed of the workspace. */
+                feedId?: string;
+                /** @description Only the items with this tag. */
+                tag?: string;
+                /** @description Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters. */
+                q?: string;
+                /** @description `true` lists only the items not read. */
+                unread?: boolean;
+                /** @description `nextCursor` of the page before. Anything else is 400. */
+                cursor?: string;
+                /** @description The most items of the page, 1 to 100; 30 if left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItemDetail"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The item is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderItem"];
+            };
+        };
+        responses: {
+            /** @description The item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderItem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReaderHighlight"];
+            };
+        };
+        responses: {
+            /** @description The highlight. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The highlight is deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PatchReaderHighlight"];
+            };
+        };
+        responses: {
+            /** @description The highlight. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createReaderHighlightCard: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+                /** @description The identifier of an item of the workspace's reader. */
+                readerItemId: string;
+                /** @description The identifier of a highlight of the item of the path. */
+                highlightId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateHighlightCard"];
+            };
+        };
+        responses: {
+            /** @description The card made already. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlightCard"];
+                };
+            };
+            /** @description The card, made. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlightCard"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    refreshReaderFeeds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The feeds refreshed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderRefreshAll"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -15,7 +15,8 @@ const T0: i64 = 1_760_000_000_000;
 
 /// Seeds one `fsrs_cards` row and one `fsrs_review_logs` row inside `a_course_with_progress`
 /// so `tenancy_tables::what_two_organizations_store_stays_apart_in_every_table` exercises
-/// the `org_wall` RLS policy on both FSRS tables.
+/// the `org_wall` RLS policy on both FSRS tables; and the reader's tables, whose
+/// highlights become cards (`reader::seed_tenancy`).
 pub(crate) async fn seed_tenancy(
     store: &Store,
     workspace_id: &str,
@@ -57,6 +58,7 @@ pub(crate) async fn seed_tenancy(
         )
         .await
         .expect("tenancy FSRS review log stored");
+    crate::reader::seed_tenancy(store, workspace_id, user_id).await;
 }
 
 async fn set_org_plan(test: &TestStore, column: &str, value: &str) {
