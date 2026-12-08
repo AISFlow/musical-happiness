@@ -2,7 +2,7 @@
 //! order of the blobs, and settled together, so that a transaction that both adds and
 //! takes references never holds two blob rows out of order.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fvoci_model::BlobKey;
 
@@ -61,10 +61,7 @@ pub(crate) async fn apply_locked_deltas_in_tx(
             .entry((blob_id.as_str(), org.as_deref()))
             .or_default() += *delta;
     }
-    if net
-        .iter()
-        .any(|(&id, &d)| d > 0 && !locked.iter().any(|(b, _, _, _)| b == id))
-    {
+    if !all_positive_locked(&net, locked) {
         return Ok(None);
     }
     let mut zeroed_paths = Vec::new();
@@ -141,4 +138,38 @@ pub(crate) async fn adjust_refs_in_tx(
     Ok(apply_locked_deltas_in_tx(scope, &locked, deltas)
         .await?
         .is_some())
+}
+
+fn all_positive_locked(net: &BTreeMap<&str, i64>, locked: &[(String, String, i64, i64)]) -> bool {
+    let locked_ids: HashSet<&str> = locked
+        .iter()
+        .map(|(blob_id, _, _, _)| blob_id.as_str())
+        .collect();
+    !net.iter()
+        .any(|(&id, &d)| d > 0 && !locked_ids.contains(id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn positive_delta_requires_locked_row_and_stays_linear_at_copy_cap() {
+        let cap: usize = 100_000;
+        let ids: Vec<String> = (0..cap)
+            .map(|i| format!("01900000-0000-7000-8000-{i:012x}"))
+            .collect();
+        let locked: Vec<(String, String, i64, i64)> = ids
+            .iter()
+            .map(|id| (id.clone(), String::new(), 1, 1))
+            .collect();
+        let mut net: BTreeMap<&str, i64> = ids.iter().map(|id| (id.as_str(), 1)).collect();
+        assert!(all_positive_locked(&net, &locked));
+
+        net.insert("01900000-0000-7000-8000-ffffffffffff", -1);
+        assert!(all_positive_locked(&net, &locked));
+
+        net.insert("01900000-0000-7000-8000-eeeeeeeeeeee", 1);
+        assert!(!all_positive_locked(&net, &locked));
+    }
 }

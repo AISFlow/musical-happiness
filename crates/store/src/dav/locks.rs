@@ -275,7 +275,7 @@ impl Store {
                     " UNION ALL \
                       SELECT n.id, n.parent_id FROM dav_nodes AS n \
                       JOIN anc AS a ON n.id = a.parent_id\
-                 ) SELECT ",
+                 ) CYCLE id SET in_cycle USING walked SELECT ",
                 )
                 .push(LOCK_COLUMNS)
                 .push(" FROM dav_locks WHERE expires_at > ")

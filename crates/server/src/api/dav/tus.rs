@@ -1,7 +1,7 @@
 //! Unified TUS v1.0.0 oCIS resumable uploads over WebDAV (`POST` on target collections
-//! and `HEAD` / `PATCH` / `DELETE` on `/dav/_tus/{upload_id}`), sharing 24B's atomic quota
-//! reservation, fenced `patch_lease`, `460` checksum verification, and strict `10 MiB`
-//! non-trailing S3 multipart engine.
+//! and `HEAD` / `PATCH` / `DELETE` on `/dav/_tus/{upload_id}`), sharing the upload engine's
+//! atomic quota reservation, fenced `patch_lease`, `460` checksum verification, and strict
+//! `10 MiB` non-trailing S3 multipart engine.
 
 use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, ETAG, LOCATION};
@@ -435,12 +435,11 @@ async fn handle_tus_delete(verified: &VerifiedDavToken, upload_id: &str) -> Resp
     }
 }
 
-/// The caller's WebDAV upload `upload_id`, if the caller may still write where it goes:
-/// the root of its collection is resolved again with the presenting token, as for any
-/// request, so a member who left or became a guest, a token pinned to another workspace,
-/// or a workspace in the trash stops it (`404`/`403`).
-/// The DAV upload `upload_id` of the account, and the root of the tree it may write it
-/// into: its commit writes into that tree alone.
+/// Resolves the caller's WebDAV upload and the tree root it may commit into.
+///
+/// The root of its collection is resolved again with the presenting token so a member who
+/// left or became a guest, a token pinned to another workspace, or a workspace in the trash
+/// stops the request (`404`/`403`).
 async fn writable_upload(
     verified: &VerifiedDavToken,
     upload_id: &str,

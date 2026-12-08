@@ -1,7 +1,7 @@
 //! WebDAV scale proofs, in a test binary of their own and one at a time: they measure
 //! the resident memory of the process, which any test beside them would grow.
 //!
-//! Wave 25A scale proofs:
+//! Scale proofs:
 //! - 100k-member collection `PROPFIND Depth: 1` streamed in constant memory (O(1) RSS).
 //! - 1 GiB streaming `PUT` (chunked, no `Content-Length`) and streaming `GET` in constant
 //!   memory with exact SHA-256 verification.

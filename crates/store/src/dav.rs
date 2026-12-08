@@ -200,7 +200,8 @@ impl Store {
                      JOIN users AS u ON u.id = t.user_id \
                      WHERE t.token_hash = ",
                 );
-                sql.bind(Param::Bytes(hash.to_vec()));
+                sql.bind(Param::Bytes(hash.to_vec()))
+                    .push(" AND u.deleted_at IS NULL");
                 let Some(row) = scope.fetch_optional(sql).await? else {
                     return Ok(None);
                 };

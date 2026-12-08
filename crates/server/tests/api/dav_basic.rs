@@ -7,7 +7,9 @@ use fvoci_model::dav::{DavToken, DavTokenScope, IssuedDavToken};
 use reqwest::StatusCode;
 use serde_json::json;
 
-use crate::common::{ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::common::{
+    PASSWORD, ROOT_WORKSPACE_ID, Setup, TEST_WORKSPACE_ID, TestServer, USER2_USERNAME,
+};
 
 pub(crate) use crate::dav_client::{DavResp, dav_send, issue_dav_token};
 
@@ -913,5 +915,29 @@ async fn dav_get_takes_no_range_of_an_unknown_unit() {
         (got.status, got.text()),
         (StatusCode::OK, "hello".to_owned())
     );
+    ts.teardown().await;
+}
+
+/// A DAV device token stops reading and writing as soon as its owner asks for deletion.
+#[tokio::test]
+async fn dav_token_stops_while_account_deletion_waits() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let tok = issue_dav_token(&ts.client2, json!({"name": "waiting"})).await;
+    let (base, file) = (&ts.base_url, "/dav/personal/before.txt");
+    let put = dav_send(base, "PUT", file, Some(&tok.token), &[], b"ok".to_vec());
+    assert_eq!(put.await.status, StatusCode::CREATED);
+    let body = json!({"username": USER2_USERNAME, "password": PASSWORD});
+    ts.client2
+        .post("/users/me/deletion", &body)
+        .await
+        .check_ok();
+    for (method, path, payload) in [
+        ("PROPFIND", "/dav/personal/", vec![]),
+        ("GET", file, vec![]),
+        ("PUT", "/dav/personal/after.txt", b"no".to_vec()),
+    ] {
+        let resp = dav_send(base, method, path, Some(&tok.token), &[], payload).await;
+        assert_eq!(resp.status, StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
     ts.teardown().await;
 }
