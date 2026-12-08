@@ -231,9 +231,12 @@ describe('property behaviour', () => {
       'number',
       'rollup',
     ]);
+    // A formula and a rollup are computed by the server, and filter nothing yet.
     expect(where((name) => propertyBehavior(name).isReadOnly)).toEqual([
       'createdBy',
       'createdTime',
+      'formula',
+      'rollup',
       'updatedBy',
       'updatedTime',
     ]);

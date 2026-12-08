@@ -105,9 +105,8 @@ pub fn card_deadline_mode(
 
 /// The deadline of a card's `values` by its board's due property, whose days end as
 /// `mode` says: what [`extract_card_due_point`] gives, with a whole day due in UTC or
-/// `AoE` turned into the moment it ends, and the day into that moment's day in UTC. The
-/// key of the deadline (`due_key`) stays the day's, which a change of the mode does not
-/// fire again.
+/// `AoE` turned into the moment it ends, and the day into that moment's day in UTC. A
+/// rule of `dueReached` keys it by [`deadline_key`], the same in every mode.
 #[must_use]
 pub fn deadline_point(
     values: &JsonMap,
@@ -126,13 +125,40 @@ pub fn deadline_point(
     Some(point)
 }
 
+/// What tells a card's deadline apart from another of the same card, for a rule of
+/// `dueReached` that takes each once (`board_automation_due_fired.due_key`), of its row's
+/// `day` (`due_date`) and moment (`due_at`, in milliseconds): the day as it is written for
+/// a whole day, whether it ends in the reader's zone (no moment) or in UTC or `AoE` (the
+/// moment is its 23:59:59 there), so that a change of the property's mode does not fire a
+/// rule again; the moment for a deadline with a time. A time set to the very second a
+/// day ends in UTC or `AoE` is taken for that day. The store's sweep says the same in
+/// SQL.
+#[must_use]
+pub fn deadline_key(day: &str, at: Option<i64>) -> String {
+    let Some(at) = at else {
+        return day.to_owned();
+    };
+    whole_day_of(at).map_or_else(|| at.to_string(), |whole| whole.to_string())
+}
+
+/// The day whose end, as a deadline in UTC or `AoE`, is the moment `at`.
+fn whole_day_of(at: i64) -> Option<Date> {
+    let moment = jiff::Timestamp::from_millisecond(at).ok()?;
+    [DeadlineTzMode::Utc, DeadlineTzMode::Aoe]
+        .into_iter()
+        .find_map(|mode| {
+            let there = mode.offset()?.to_datetime(moment);
+            (there.time() == Time::constant(23, 59, 59, 0)).then(|| there.date())
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use jiff::civil::date;
     use jiff::tz::TimeZone;
     use serde_json::json;
 
-    use super::{DeadlineTzMode, card_deadline_mode, deadline_point};
+    use super::{DeadlineTzMode, card_deadline_mode, deadline_key, deadline_point};
     use crate::{CardPropertyDefinition, PropertyType};
 
     fn millis_of(text: &str) -> i64 {
@@ -193,6 +219,31 @@ mod tests {
         assert_eq!(
             (local.due_date.as_str(), local.due_millis),
             ("2026-03-05", None)
+        );
+    }
+
+    #[test]
+    fn a_whole_day_keeps_its_key_in_every_mode_and_a_time_is_keyed_by_its_moment() {
+        let values = json!({"due": {"from": "2026-03-05"}});
+        let values = values.as_object().expect("an object");
+        for mode in [
+            DeadlineTzMode::Local,
+            DeadlineTzMode::Utc,
+            DeadlineTzMode::Aoe,
+        ] {
+            let point = deadline_point(values, Some("due"), mode).expect("due");
+            assert_eq!(
+                deadline_key(&point.due_date, point.due_millis),
+                "2026-03-05",
+                "{mode:?}"
+            );
+        }
+        let noon = millis_of("2026-03-05T12:00:00Z");
+        assert_eq!(deadline_key("2026-03-05", Some(noon)), noon.to_string());
+        let last_millisecond = millis_of("2026-03-05T23:59:59.999Z");
+        assert_eq!(
+            deadline_key("2026-03-05", Some(last_millisecond)),
+            last_millisecond.to_string()
         );
     }
 
