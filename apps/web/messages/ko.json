@@ -986,6 +986,8 @@
   "editor_slash_board_view": "보드 뷰",
   "editor_slash_transclusion": "문서 임베드",
   "editor_transclusion_unseen": "볼 수 없는 임베드 노트",
+  "editor_synced_block_unseen": "볼 수 없는 동기화 블록",
+  "editor_action_button_unseen": "사용할 수 없는 버튼",
   "editor_transclusion_label": "임베드: {title}",
   "editor_transclusion_open": "원본 열기",
   "editor_transclusion_cycle": "순환 참조: 이 문서는 이미 바깥에서 보여 주고 있습니다",

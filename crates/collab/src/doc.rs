@@ -430,21 +430,8 @@ impl BodyDoc {
     }
 
     /// The stored file names referenced by `image` and `file` blocks in the document,
-    /// deduplicated in exact document order (matching [`Body::file_ids`]). Each call
-    /// returns new copies of the names.
-    ///
-    /// With the block cache (after [`BodyDoc::new`], [`BodyDoc::from_body`],
-    /// [`BodyDoc::from_body_counted`], [`BodyDoc::from_state`],
-    /// [`BodyDoc::take_in_place`], or an unchanged [`BodyDoc::settle`]) nothing is
-    /// projected. The names are copied from the cache, in `O(files)`, when at most one
-    /// top-level block holds files, and when two or more do and their order is kept.
-    /// [`BodyDoc::take_in_place`] keeps that order after every change it takes, also an
-    /// incremental one that touched only some blocks. Where it is not kept (a cache
-    /// filled from a stored body, or one refreshed after a repair in place), the
-    /// top-level blocks of the root are walked once, in `O(blocks)`, to order the cached
-    /// names. Without the cache (the document a [`BodyDoc::take`] gives back, or one of
-    /// [`BodyDoc::rebuild`] or [`BodyDoc::replay_checkpoint`]) the whole document is
-    /// projected.
+    /// deduplicated in exact document order (matching [`Body::file_ids`]). Uses the
+    /// block cache when populated, otherwise projects the document.
     #[must_use]
     pub fn file_ids(&self) -> Vec<String> {
         if let Some(cache) = &self.cache {
@@ -456,9 +443,7 @@ impl BodyDoc {
             .map_or_default(|body| body.file_ids().into_iter().map(str::to_owned).collect())
     }
 
-    /// How many board views the document has (matching [`Body::board_view_count`]): from
-    /// the block cache when it is populated, as [`BodyDoc::file_ids`] reads, and
-    /// otherwise by projecting the document.
+    /// How many board views the document has (matching [`Body::board_view_count`]).
     #[must_use]
     pub fn board_views(&self) -> u64 {
         if let Some(cache) = &self.cache {
@@ -466,6 +451,19 @@ impl BodyDoc {
         }
         to_body(&self.doc).ok().flatten().map_or(0, |body| {
             u64::try_from(body.board_view_count()).unwrap_or(u64::MAX)
+        })
+    }
+
+    /// Count of workspace-only embeds (`boardView`, `syncedBlock`, `actionButton`).
+    #[must_use]
+    pub fn workspace_embeds(&self) -> u64 {
+        if let Some(cache) = &self.cache {
+            return cache.blocks.workspace_embeds();
+        }
+        to_body(&self.doc).ok().flatten().map_or(0, |body| {
+            let total =
+                body.board_view_count() + body.synced_block_count() + body.action_button_count();
+            u64::try_from(total).unwrap_or(u64::MAX)
         })
     }
 }

@@ -223,6 +223,7 @@ async fn the_paths_from_before_the_workspace_are_not_there() {
         .filter(|(_, suffix, _)| !suffix.starts_with("/courses"))
         .filter(|(_, suffix, _)| !suffix.starts_with("/trips"))
         .filter(|(_, suffix, _)| !suffix.starts_with("/references"))
+        .filter(|(_, suffix, _)| !suffix.starts_with("/synced-blocks"))
         .filter(|(_, _, operation)| REACHED_BY_ITEM.contains(operation))
         .map(|(method, suffix, operation)| (*method, fill_with_nothing(suffix), *operation))
         .chain([

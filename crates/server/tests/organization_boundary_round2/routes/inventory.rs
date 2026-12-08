@@ -1,9 +1,35 @@
 //! Inventory of every operation under `/w/{workspaceId}`.
 
+#[path = "inventory/extras.rs"]
+mod extras;
+
+type Route = (&'static str, &'static str, &'static str);
+
+const fn concat_routes<const N: usize>(a: &[Route], b: &[Route]) -> [Route; N] {
+    assert!(a.len() + b.len() == N, "route inventory length mismatch");
+    let mut out = [("", "", ""); N];
+    let mut i = 0;
+    while i < a.len() {
+        out[i] = a[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < b.len() {
+        out[a.len() + j] = b[j];
+        j += 1;
+    }
+    out
+}
+
+const ALL_ROUTES: [Route; CORE_ROUTES.len() + extras::EXTRA_ROUTES.len()] =
+    concat_routes(CORE_ROUTES, extras::EXTRA_ROUTES);
+
 // Method, path suffix, operation ID: every operation under `/w/{workspaceId}`, also
 // compared against the published contract. A parameter of the path is filled in with an
 // identifier of nothing; `{partNumber}` with 1, `{emoji}` with 👍.
-pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
+pub(in super::super) const WORKSPACE_ROUTES: &[Route] = &ALL_ROUTES;
+
+const CORE_ROUTES: &[Route] = &[
     ("GET", "", "getWorkspace"),
     (
         "GET",
@@ -869,124 +895,4 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
         "/categories/{categoryId}/containers/{containerId}",
         "putCategoryContainer",
     ),
-    ("GET", "/trips", "listTrips"),
-    ("POST", "/trips", "createTrip"),
-    ("POST", "/trips/import-xlsx", "importTripXlsx"),
-    ("GET", "/trips/{tripId}", "getTrip"),
-    ("PUT", "/trips/{tripId}/settings", "putTripSettings"),
-    ("GET", "/trips/{tripId}/travelers", "listTripTravelers"),
-    ("POST", "/trips/{tripId}/travelers", "createTripTraveler"),
-    (
-        "PATCH",
-        "/trips/{tripId}/travelers/{travelerId}",
-        "patchTripTraveler",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/travelers/{travelerId}",
-        "deleteTripTraveler",
-    ),
-    ("GET", "/trips/{tripId}/stops", "listTripStops"),
-    ("POST", "/trips/{tripId}/stops", "createTripStop"),
-    ("PATCH", "/trips/{tripId}/stops/{stopId}", "patchTripStop"),
-    ("DELETE", "/trips/{tripId}/stops/{stopId}", "deleteTripStop"),
-    (
-        "POST",
-        "/trips/{tripId}/days/{dayDate}/shift",
-        "shiftTripDay",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/stops/{stopId}/demote",
-        "demoteTripStop",
-    ),
-    ("GET", "/trips/{tripId}/wishlist", "listTripWishlist"),
-    ("POST", "/trips/{tripId}/wishlist", "createTripWishlistItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/wishlist/{itemId}",
-        "patchTripWishlistItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/wishlist/{itemId}",
-        "deleteTripWishlistItem",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/wishlist/{itemId}/promote",
-        "promoteTripWishlistItem",
-    ),
-    ("GET", "/trips/{tripId}/bookings", "listTripBookings"),
-    ("POST", "/trips/{tripId}/bookings", "createTripBooking"),
-    (
-        "PATCH",
-        "/trips/{tripId}/bookings/{bookingId}",
-        "patchTripBooking",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/bookings/{bookingId}",
-        "deleteTripBooking",
-    ),
-    ("GET", "/trips/{tripId}/expenses", "listTripExpenses"),
-    ("POST", "/trips/{tripId}/expenses", "createTripExpense"),
-    (
-        "PATCH",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "patchTripExpense",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/expenses/{expenseId}",
-        "deleteTripExpense",
-    ),
-    ("GET", "/trips/{tripId}/settlement", "getTripSettlement"),
-    ("GET", "/trips/{tripId}/tasks", "listTripTasks"),
-    ("POST", "/trips/{tripId}/tasks", "createTripTask"),
-    ("PATCH", "/trips/{tripId}/tasks/{taskId}", "patchTripTask"),
-    ("DELETE", "/trips/{tripId}/tasks/{taskId}", "deleteTripTask"),
-    ("GET", "/trips/{tripId}/packing", "listTripPackingItems"),
-    ("POST", "/trips/{tripId}/packing", "createTripPackingItem"),
-    (
-        "PATCH",
-        "/trips/{tripId}/packing/{itemId}",
-        "patchTripPackingItem",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/packing/{itemId}",
-        "deleteTripPackingItem",
-    ),
-    ("GET", "/trips/{tripId}/contacts", "listTripContacts"),
-    ("POST", "/trips/{tripId}/contacts", "createTripContact"),
-    (
-        "PATCH",
-        "/trips/{tripId}/contacts/{contactId}",
-        "patchTripContact",
-    ),
-    (
-        "DELETE",
-        "/trips/{tripId}/contacts/{contactId}",
-        "deleteTripContact",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/parse-location",
-        "parseTripLocation",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/places-search",
-        "searchTripPlaces",
-    ),
-    (
-        "POST",
-        "/trips/{tripId}/geo/compute-route",
-        "computeTripRoute",
-    ),
-    ("GET", "/trips/{tripId}/geo/static-map", "getTripStaticMap"),
-    ("GET", "/trips/{tripId}/export.gpx", "exportTripGpx"),
-    ("GET", "/trips/{tripId}/export.geojson", "exportTripGeoJson"),
-    ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
 ];

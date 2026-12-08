@@ -80,3 +80,49 @@ impl Exported {
         self.places.files.get(id).map(|to| self.link(to))
     }
 }
+
+/// Formats a `boardView` node as Markdown for export or inline display.
+pub(super) fn board_view_markdown(
+    names: &Names,
+    id: &str,
+    scheme: &str,
+    escape_fn: impl Fn(&str, bool) -> String,
+) -> String {
+    let name = names.views.get(id).map_or("Board view", String::as_str);
+    if names.export.is_some() {
+        return escape_fn(name, true);
+    }
+    format!("[{}]({scheme}{id})", escape_fn(name, false))
+}
+
+/// Formats a `syncedBlock` or `actionButton` node as Markdown.
+pub(super) fn synced_or_button_markdown(
+    kind: &str,
+    attr: &str,
+    escape_fn: impl Fn(&str) -> String,
+) -> String {
+    if kind == "syncedBlock" {
+        format!("[Synced block](fvoci://synced-block/{attr})")
+    } else {
+        format!("[{}]", escape_fn(attr))
+    }
+}
+
+/// Formats a `callout` block as a GitHub-style alert blockquote.
+pub(super) fn callout_markdown(
+    tone: &str,
+    inner: &str,
+    prefix_fn: impl Fn(&str) -> String,
+) -> String {
+    let marker = match tone {
+        "tip" => "TIP",
+        "warn" => "WARNING",
+        "danger" => "CAUTION",
+        _ => "NOTE",
+    };
+    if inner.is_empty() {
+        format!("> [!{marker}]")
+    } else {
+        format!("> [!{marker}]\n{}", prefix_fn(inner))
+    }
+}

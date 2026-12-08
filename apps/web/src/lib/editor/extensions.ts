@@ -36,6 +36,7 @@ import {
   type Trigger,
 } from '@tiptap/suggestion';
 
+import { ActionButton, type ActionButtonOptions } from './action-button.ts';
 import { BoardView, type BoardViewOptions } from './board-view.ts';
 import { Callout } from './callout.ts';
 import { Details, DetailsContent, DetailsSummary } from './details.ts';
@@ -49,6 +50,7 @@ import { KeyReadsCaret } from './key-caret.ts';
 import { BlockMath, InlineMath } from './math-nodes.ts';
 import { Reference, type ReferenceOptions } from './reference.ts';
 import { isAllowedHref, isFileId, isUserId } from './schema.ts';
+import { SyncedBlock, type SyncedBlockOptions } from './synced-block.ts';
 import { BodyDocument, BodyTable, BodyTableCell, BodyTableHeader, BodyTableRow } from './table.ts';
 import { BodyTaskItem } from './task-item.ts';
 import { Transclusion, type TransclusionOptions } from './transclusion.ts';
@@ -330,6 +332,10 @@ export interface BodyExtensionOptions {
   boardView?: BoardViewOptions;
   /** Without it none is written, and those there are drawn as what the reader may not see (transclusion.ts). */
   transclusion?: TransclusionOptions;
+  /** Without it synced blocks cannot be inserted and draw as unavailable placeholders. */
+  syncedBlock?: SyncedBlockOptions;
+  /** Without it action buttons cannot be inserted and draw as static disabled buttons. */
+  actionButton?: ActionButtonOptions;
 }
 
 /** Every extension of the body editor. The nodes and marks are exactly those of schema.ts. */
@@ -365,6 +371,8 @@ export function bodyExtensions(options: BodyExtensionOptions = {}): AnyExtension
     Callout,
     BoardView.configure(options.boardView ?? {}),
     Transclusion.configure(options.transclusion ?? { allowed: false }),
+    SyncedBlock.configure(options.syncedBlock ?? { allowed: false }),
+    ActionButton.configure(options.actionButton ?? { allowed: false }),
     // Marks
     Bold,
     Italic,

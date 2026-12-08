@@ -9,6 +9,11 @@
 import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 
 import {
+  ACTION_BUTTON_LABEL_MAX,
+  isActionButtonActions,
+  isActionButtonIcon,
+} from './action-button-schema.ts';
+import {
   isAllowedHref,
   isBlockId,
   isCalloutTone,
@@ -19,6 +24,22 @@ import {
 } from './schema.ts';
 import { isTransclusionHeading } from './schema-rules.ts';
 import { allowedSpan, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from './table-grid.ts';
+
+function checkActionButtonAttrs(attrs: Record<string, unknown>): void {
+  if (
+    typeof attrs.label !== 'string' ||
+    attrs.label.length === 0 ||
+    attrs.label.length > ACTION_BUTTON_LABEL_MAX
+  ) {
+    throw new RangeError('Invalid actionButton label attribute');
+  }
+  if (attrs.icon !== undefined && attrs.icon !== null && !isActionButtonIcon(attrs.icon)) {
+    throw new RangeError('Invalid actionButton icon attribute');
+  }
+  if (!isActionButtonActions(attrs.actionsJson)) {
+    throw new RangeError('Invalid actionButton actionsJson attribute');
+  }
+}
 
 function checkNodeAttrs(node: ProseMirrorNode): void {
   const attrs = node.attrs as Record<string, unknown>;
@@ -71,6 +92,12 @@ function checkNodeAttrs(node: ProseMirrorNode): void {
         !isTransclusionHeading(attrs.heading)
       )
         throw new RangeError('Invalid transclusion heading attribute');
+      break;
+    case 'syncedBlock':
+      if (!isBlockId(attrs.id)) throw new RangeError('Invalid syncedBlock id attribute');
+      break;
+    case 'actionButton':
+      checkActionButtonAttrs(attrs);
       break;
     case 'inlineMath':
     case 'blockMath':

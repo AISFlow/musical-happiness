@@ -4333,6 +4333,146 @@ ALTER TABLE wiki_revision_seal_signoffs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON wiki_revision_seal_signoffs USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- Bi-directional synced blocks shared across non-diary containers of one workspace
+-- (`synced_blocks`) and the blocks currently embedding them (`synced_block_usages`).
+-- Diaries are excluded at the database layer as well as in the server handlers.
+
+CREATE FUNCTION synced_blocks_of_no_diary() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    source_kind text;
+    source_workspace uuid;
+BEGIN
+    SELECT c.kind, c.workspace_id
+      INTO source_kind, source_workspace
+      FROM containers AS c
+     WHERE c.id = NEW.source_container_id AND c.org_id = NEW.org_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'synced block source container not found'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF source_kind = 'diary' THEN
+        RAISE EXCEPTION 'a diary cannot own a synced block'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    IF source_workspace <> NEW.workspace_id THEN
+        RAISE EXCEPTION 'synced block source container must belong to the same workspace'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION synced_blocks_of_no_diary() FROM PUBLIC;
+
+CREATE FUNCTION synced_block_usages_of_no_diary() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path FROM CURRENT
+    AS $$
+DECLARE
+    target_kind text;
+    target_workspace uuid;
+    synced_workspace uuid;
+    block_container uuid;
+BEGIN
+    SELECT c.kind, c.workspace_id
+      INTO target_kind, target_workspace
+      FROM containers AS c
+     WHERE c.id = NEW.container_id AND c.org_id = NEW.org_id;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'synced block usage container not found'
+            USING ERRCODE = 'foreign_key_violation';
+    END IF;
+    IF target_kind = 'diary' THEN
+        RAISE EXCEPTION 'a diary cannot attach a synced block'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    SELECT sb.workspace_id
+      INTO synced_workspace
+      FROM synced_blocks AS sb
+     WHERE sb.id = NEW.synced_block_id AND sb.org_id = NEW.org_id;
+    IF NOT FOUND OR synced_workspace <> target_workspace THEN
+        RAISE EXCEPTION 'synced block usage must belong to the same workspace'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    SELECT b.container_id
+      INTO block_container
+      FROM blocks AS b
+     WHERE b.id = NEW.block_id AND b.org_id = NEW.org_id;
+    IF NOT FOUND OR block_container <> NEW.container_id THEN
+        RAISE EXCEPTION 'synced block usage block must belong to its container'
+            USING ERRCODE = 'restrict_violation';
+    END IF;
+    RETURN NEW;
+END $$;
+REVOKE ALL ON FUNCTION synced_block_usages_of_no_diary() FROM PUBLIC;
+
+CREATE TABLE synced_blocks (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    source_container_id uuid NOT NULL,
+    title text NOT NULL DEFAULT '',
+    body_json jsonb NOT NULL,
+    body_markdown text NOT NULL DEFAULT '',
+    version bigint NOT NULL DEFAULT 1,
+    created_by uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT synced_blocks_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT synced_blocks_title_len_check CHECK (char_length(title) <= 120),
+    CONSTRAINT synced_blocks_version_check CHECK (version >= 1),
+    CONSTRAINT synced_blocks_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT synced_blocks_source_container_org_fkey
+        FOREIGN KEY (org_id, source_container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT synced_blocks_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX synced_blocks_workspace_idx
+    ON synced_blocks (org_id, workspace_id, updated_at DESC, id);
+CREATE INDEX synced_blocks_source_container_idx
+    ON synced_blocks (org_id, source_container_id);
+CREATE INDEX synced_blocks_created_by_idx
+    ON synced_blocks (created_by)
+    WHERE created_by IS NOT NULL;
+CREATE TRIGGER synced_blocks_no_diary
+    BEFORE INSERT OR UPDATE ON synced_blocks
+    FOR EACH ROW EXECUTE FUNCTION synced_blocks_of_no_diary();
+ALTER TABLE synced_blocks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE synced_blocks FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON synced_blocks USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+CREATE TABLE synced_block_usages (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    synced_block_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT synced_block_usages_pkey PRIMARY KEY (org_id, synced_block_id, block_id),
+    CONSTRAINT synced_block_usages_synced_block_org_fkey
+        FOREIGN KEY (org_id, synced_block_id) REFERENCES synced_blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT synced_block_usages_container_org_fkey
+        FOREIGN KEY (org_id, container_id) REFERENCES containers (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT synced_block_usages_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE
+);
+CREATE INDEX synced_block_usages_container_idx
+    ON synced_block_usages (org_id, container_id);
+CREATE INDEX synced_block_usages_block_idx
+    ON synced_block_usages (org_id, block_id);
+CREATE TRIGGER synced_block_usages_no_diary
+    BEFORE INSERT OR UPDATE ON synced_block_usages
+    FOR EACH ROW EXECUTE FUNCTION synced_block_usages_of_no_diary();
+ALTER TABLE synced_block_usages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE synced_block_usages FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON synced_block_usages USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 -- The record of the migrations is read, never written, by every role but its owner, the
 -- one that migrates: a server broken into does not make the schema read as another
 -- build's. The migrator made the record before this file, so a role the owner's default

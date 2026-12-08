@@ -145,6 +145,7 @@ mod sso;
 mod startup;
 mod store_metrics;
 mod subscriptions;
+mod synced_blocks;
 mod teams;
 mod template_stock;
 mod templates;

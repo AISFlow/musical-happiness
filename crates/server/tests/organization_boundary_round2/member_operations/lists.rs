@@ -178,4 +178,5 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "exportTripGeoJson",
     "exportTripIcs",
     "getSharedTrip",
+    "getSyncedBlock",
 ];

@@ -86,6 +86,13 @@ export const transclusion = (id: string, heading?: string): DocNode => ({
   type: 'transclusion',
   attrs: heading === undefined ? { id } : { id, heading },
 });
+/** A bi-directional synced block referenced by its identifier. */
+export const syncedBlock = (id: string): DocNode => ({ type: 'syncedBlock', attrs: { id } });
+/** A 1-click declarative action button block. */
+export const actionButton = (label: string, actionsJson: string, icon?: string): DocNode => ({
+  type: 'actionButton',
+  attrs: icon === undefined ? { label, actionsJson } : { label, icon, actionsJson },
+});
 export const callout = (tone: string, ...content: DocNode[]): DocNode => ({
   type: 'callout',
   attrs: { tone },
@@ -401,6 +408,25 @@ export const HAND_MADE: Record<string, DocNode> = {
     transclusion('01930000-0000-7000-8000-0000000c0002', 'Steps'),
     toggle([text('Hidden part')], transclusion('01930000-0000-7000-8000-0000000c0003', 'Risks')),
     paragraph(text('After it')),
+  ),
+  'synced blocks and action buttons': doc(
+    paragraph(text('Shared notes')),
+    syncedBlock('01930000-0000-7000-8000-0000000d0001'),
+    actionButton(
+      '+ 오늘 회의록 추가',
+      JSON.stringify([
+        { type: 'insert_blocks', placement: 'below', markdown: '## {{today}} 회의' },
+      ]),
+      'plus',
+    ),
+    toggle(
+      [text('Inside toggle')],
+      syncedBlock('01930000-0000-7000-8000-0000000d0002'),
+      actionButton(
+        'Open docs',
+        JSON.stringify([{ type: 'open_target', targetKind: 'url', href: 'https://example.com' }]),
+      ),
+    ),
   ),
 };
 

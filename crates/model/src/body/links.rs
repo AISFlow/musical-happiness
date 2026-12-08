@@ -28,6 +28,33 @@ pub(super) fn shown_view(node: &Value) -> Option<&str> {
 pub(super) enum Link {
     Reference,
     BoardView,
+    SyncedBlock,
+    ActionButton,
+}
+
+/// The kind of node that embeds a bi-directional synced block.
+const SYNCED_BLOCK: &str = "syncedBlock";
+
+/// The kind of node that embeds a 1-click declarative action button.
+const ACTION_BUTTON: &str = "actionButton";
+
+/// Whether a node is a synced block.
+pub(super) fn is_synced_block(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some(SYNCED_BLOCK)
+}
+
+/// Whether a node is an inline action button.
+pub(super) fn is_action_button(node: &Value) -> bool {
+    node.get("type").and_then(Value::as_str) == Some(ACTION_BUTTON)
+}
+
+/// The synced block identifier named by a `syncedBlock` node; `None` if empty or other.
+pub(super) fn synced_block_id(node: &Value) -> Option<&str> {
+    if !is_synced_block(node) {
+        return None;
+    }
+    let id = node.get("attrs")?.get("id")?.as_str()?;
+    (!id.is_empty()).then_some(id)
 }
 
 /// The kind of node that shows a card, a page or a unit whole, or the part of it below
@@ -76,9 +103,14 @@ pub(super) fn clear_mentions_in(node: &mut Value) {
 /// Puts in every reference and board view below and at `node` what `rename` gives for
 /// its kind and identifier, if it gives any.
 pub(super) fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> Option<String>) {
-    let named = match (reference_target(node), is_board_view(node)) {
-        (Some(id), _) => Some((Link::Reference, "id", id)),
-        (None, true) => {
+    let named = match (
+        reference_target(node),
+        is_board_view(node),
+        is_synced_block(node),
+        is_action_button(node),
+    ) {
+        (Some(id), _, _, _) => Some((Link::Reference, "id", id)),
+        (None, true, _, _) => {
             let id = node
                 .get("attrs")
                 .and_then(|attrs| attrs.get("viewId"))
@@ -86,7 +118,23 @@ pub(super) fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> 
                 .unwrap_or_default();
             Some((Link::BoardView, "viewId", id))
         }
-        (None, false) => None,
+        (None, false, true, _) => {
+            let id = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some((Link::SyncedBlock, "id", id))
+        }
+        (None, false, false, true) => {
+            let raw = node
+                .get("attrs")
+                .and_then(|attrs| attrs.get("actionsJson"))
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            Some((Link::ActionButton, "actionsJson", raw))
+        }
+        (None, false, false, false) => None,
     };
     if let Some((kind, attribute, id)) = named {
         if let Some(new_id) = rename(kind, id)

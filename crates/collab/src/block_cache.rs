@@ -22,7 +22,7 @@ use yrs::{
     XmlFragment as _, XmlFragmentRef, XmlOut,
 };
 
-pub(crate) use self::totals::{BlockSummary, DocTotals, check_totals};
+pub(crate) use self::totals::{BlockSummary, DocTotals, EmbedCounts, EmbedTotals, check_totals};
 use self::totals::{DOC_WRAPPER_BYTES, EMPTY_PARAGRAPH_BYTES, RunningTotals, document_json_bytes};
 use crate::FIELD;
 use crate::project::{json_size_of, project_element};
@@ -61,14 +61,9 @@ pub(crate) struct BlockEntry {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct BlockCache {
     blocks: BTreeMap<ID, BlockSummary>,
-    /// Sparse map of deduplicated document-order `fileId`s for blocks that contain at
-    /// least one `image` or `file` node. Empty for text-only documents (zero allocation).
+    /// Sparse map of deduplicated `fileId`s for blocks containing `image` or `file` nodes.
     file_ids: HashMap<ID, Box<[String]>>,
-    /// The `fileId`s of `file_ids` in document order, deduplicated, when two or more
-    /// blocks hold files: read from the root at the end of [`Self::build`] and of
-    /// [`Self::apply_delta`] when it is not there, and dropped when a block that holds
-    /// files is put in, taken out or changes what it holds. Nothing moves among the
-    /// root's children of a Y document, so an edit of other blocks keeps it.
+    /// Cached document-order `fileId`s when multiple blocks hold files; invalidated on file edits.
     file_order: Option<Box<[String]>>,
     totals: RunningTotals,
 }
@@ -209,8 +204,7 @@ impl BlockCache {
         check_totals(DocTotals {
             blocks: self.blocks.len(),
             nodes: self.totals.nodes,
-            board_views: self.totals.board_views,
-            transclusions: self.totals.transclusions,
+            embeds: self.totals.embeds,
             json_bytes: self.totals.json_bytes,
             is_empty_doc: self.is_empty_document(),
         })
@@ -381,7 +375,13 @@ impl BlockCache {
     /// How many board views the cached blocks have, matching [`Body::board_view_count`].
     #[must_use]
     pub(crate) fn board_views(&self) -> u64 {
-        self.totals.board_views
+        self.totals.embeds.board_views
+    }
+
+    /// Count of workspace-only embeds (`boardView`, `syncedBlock`, `actionButton`).
+    #[must_use]
+    pub(crate) fn workspace_embeds(&self) -> u64 {
+        self.totals.workspace_embeds()
     }
 
     /// How many nodes the cached blocks have, the document itself not counted.
@@ -463,8 +463,7 @@ pub(crate) fn project_and_validate_block<T: ReadTxn>(
                 json_bytes: u32::try_from(EMPTY_PARAGRAPH_BYTES).unwrap_or(u32::MAX),
                 is_empty_paragraph: true,
                 has_empty_row_text,
-                board_views: 0,
-                transclusions: 0,
+                embeds: EmbedCounts::default(),
             },
             file_ids: Box::new([]),
         }),
@@ -477,8 +476,7 @@ pub(crate) fn project_and_validate_block<T: ReadTxn>(
                     json_bytes: u32::try_from(block_bytes).unwrap_or(u32::MAX),
                     is_empty_paragraph: false,
                     has_empty_row_text,
-                    board_views: u32::try_from(body.board_view_count()).unwrap_or(u32::MAX),
-                    transclusions: u32::try_from(body.transclusion_count()).unwrap_or(u32::MAX),
+                    embeds: EmbedCounts::from_body(&body),
                 },
                 file_ids,
             })

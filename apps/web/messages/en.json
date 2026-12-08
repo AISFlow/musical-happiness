@@ -986,6 +986,8 @@
   "editor_slash_board_view": "Board view",
   "editor_slash_transclusion": "Embed a note",
   "editor_transclusion_unseen": "An embedded note you cannot see",
+  "editor_synced_block_unseen": "A synced block you cannot see",
+  "editor_action_button_unseen": "Action button unavailable",
   "editor_transclusion_label": "Embedded: {title}",
   "editor_transclusion_open": "Open original",
   "editor_transclusion_cycle": "Circular reference: this note is already shown around here",

@@ -10,7 +10,14 @@
  * holds the two together.
  */
 import {
+  ACTION_BUTTON_ACTIONS_JSON_MAX,
+  ACTION_BUTTON_ICONS,
+  ACTION_BUTTON_LABEL_MAX,
+  isActionButtonActions,
+} from './action-button-schema.ts';
+import {
   CALLOUT_TONES,
+  holdsNul,
   isAllowedHref,
   isBoolean,
   isIntegerBetween,
@@ -21,36 +28,42 @@ import {
   isUserId,
   isBlockId,
   isTransclusionHeading,
+  MAX_ACTION_BUTTONS,
+  MAX_SYNCED_BLOCKS,
   MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
   type AttributeRule,
+  type DocMark,
+  type DocNode,
 } from './schema-rules.ts';
 import { gridProblem, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS, type GridProblem } from './table-grid.ts';
 
 export {
   CALLOUT_TONES,
   DEFAULT_TONE,
+  emptyDoc,
   isAllowedHref,
   isBlockId,
   isCalloutTone,
+  isEmptyDoc,
   isFileId,
   isLanguage,
   isUserId,
+  MAX_ACTION_BUTTONS,
+  MAX_SYNCED_BLOCKS,
   MAX_TRANSCLUSIONS,
+  storedSize,
   type CalloutTone,
+  type DocMark,
+  type DocNode,
 } from './schema-rules.ts';
 
 /**
- * The version of this list. A stored body carries the version it was written
- * under. Version 2 added the two formula nodes, `inlineMath` and `blockMath`;
- * version 3 the `reference` to a card or a page; version 4 the `file` block;
- * version 5 the table and its rows and cells; version 6 the toggle (`details`,
- * its `detailsSummary` and `detailsContent`) and the `callout`; version 7 the
- * board view (`boardView`), a view of a board shown live in the body; version 8
- * the `transclusion`, a card, a page or a unit (or its part below one heading)
- * shown whole in the body.
+ * The version of this list. Version 2–8 added formulas, references, files, tables,
+ * toggles/callouts, board views, and transclusions; version 9 added `syncedBlock`
+ * (bi-directional synced content) and `actionButton` (1-click declarative button).
  */
-export const BODY_VERSION = 8;
+export const BODY_VERSION = 9;
 
 /** The largest body, as the bytes of its JSON in UTF-8 (`storedSize`). */
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
@@ -67,19 +80,6 @@ export const MAX_BOARD_VIEWS = 10;
  * the body, so its source is kept short enough to be drawn quickly.
  */
 export const MAX_LATEX = 4000;
-
-export interface DocMark {
-  type: string;
-  attrs?: Record<string, unknown>;
-}
-
-export interface DocNode {
-  type: string;
-  attrs?: Record<string, unknown>;
-  content?: DocNode[];
-  marks?: DocMark[];
-  text?: string;
-}
 
 interface AttributeSpec {
   rule: AttributeRule;
@@ -181,6 +181,16 @@ export const NODE_SPECS: Record<string, NodeSpec> = {
     children: [],
     minChildren: 0,
   },
+  syncedBlock: { attrs: { id: required(isBlockId) }, children: [], minChildren: 0 },
+  actionButton: {
+    attrs: {
+      label: required(isNonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+      icon: optional(isOneOf(ACTION_BUTTON_ICONS)),
+      actionsJson: required(isActionButtonActions),
+    },
+    children: [],
+    minChildren: 0,
+  },
   text: { attrs: {}, children: [], minChildren: 0 },
 };
 
@@ -235,33 +245,19 @@ function checkAttributes(
 const CELLS = new Set(['tableCell', 'tableHeader']);
 
 /**
- * Whether any text or member name of a value holds U+0000, which the
- * server's store cannot keep (PostgreSQL's `jsonb`) and so refuses.
- */
-function holdsNul(value: unknown): boolean {
-  if (typeof value === 'string') return value.includes('\u0000');
-  if (Array.isArray(value)) return value.some(holdsNul);
-  if (typeof value === 'object' && value !== null) {
-    return Object.entries(value).some(
-      ([name, inner]) => name.includes('\u0000') || holdsNul(inner),
-    );
-  }
-  return false;
-}
-
-/**
- * The attributes a node of a body that is only shown may have, where they are
- * not those it is written with. Whoever reads a shared board with its read
- * token alone gets every mention with an empty `userId` (an unknown user), a
- * reference or a transclusion of anything outside the board with an empty
- * `id` and no heading, and every board view with an empty `viewId`: each is
- * drawn as what cannot be seen, and never written back.
+ * Attributes allowed on a read-only shown body (e.g. emptied identifiers on a public link).
  */
 const SHOWN_ATTRS: Record<string, Record<string, AttributeSpec>> = {
   mention: { userId: required(isText(100)) },
   reference: { id: required(isText(100)) },
   boardView: { viewId: required(isText(100)) },
   transclusion: { id: required(isText(100)), heading: optional(isTransclusionHeading) },
+  syncedBlock: { id: required(isText(100)) },
+  actionButton: {
+    label: required(isNonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+    icon: optional(isOneOf(ACTION_BUTTON_ICONS)),
+    actionsJson: required(isText(ACTION_BUTTON_ACTIONS_JSON_MAX)),
+  },
 };
 
 export interface ValidateOptions {
@@ -345,8 +341,7 @@ function contentProblems(
 export function validateDoc(doc: unknown, options: ValidateOptions = {}): string[] {
   const problems: string[] = [];
   let count = 0;
-  let boardViews = 0;
-  let transclusions = 0;
+  const embeds = { boardView: 0, transclusion: 0, syncedBlock: 0, actionButton: 0 };
 
   function visit(
     node: unknown,
@@ -382,8 +377,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
     const before = problems.length;
     if (allowed && !allowed.includes(type))
       problems.push(`${at}: not allowed inside ${where || 'the root'}`);
-    if (type === 'boardView') boardViews += 1;
-    else if (type === 'transclusion') transclusions += 1;
+    if (type in embeds) embeds[type as keyof typeof embeds] += 1;
     for (const key of Object.keys(rest)) problems.push(`${at}: unknown member "${key}"`);
     const shownAttrs = options.shown ? SHOWN_ATTRS[type] : undefined;
     checkAttributes(at, attrs, shownAttrs ?? spec.attrs, problems);
@@ -422,29 +416,18 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
 
   visit(doc, '', 1, ['doc']);
   // Counted over the whole document once all else of it is allowed, as the server counts.
-  if (problems.length === 0 && boardViews > MAX_BOARD_VIEWS)
-    problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
-  if (problems.length === 0 && transclusions > MAX_TRANSCLUSIONS)
-    problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
-  if (problems.length === 0 && !options.shown && holdsNul(doc))
-    problems.push('a text or a name holds U+0000');
+  if (problems.length === 0) {
+    if (embeds.boardView > MAX_BOARD_VIEWS)
+      problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
+    if (embeds.transclusion > MAX_TRANSCLUSIONS)
+      problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
+    if (embeds.syncedBlock > MAX_SYNCED_BLOCKS)
+      problems.push(`more than ${MAX_SYNCED_BLOCKS} synced blocks`);
+    if (embeds.actionButton > MAX_ACTION_BUTTONS)
+      problems.push(`more than ${MAX_ACTION_BUTTONS} action buttons`);
+    if (!options.shown && holdsNul(doc)) problems.push('a text or a name holds U+0000');
+  }
   return problems;
-}
-
-/** The document an empty body stands for. */
-export function emptyDoc(): DocNode {
-  return { type: 'doc', content: [{ type: 'paragraph' }] };
-}
-
-/** Whether a document is the one an empty body is stored as: one paragraph with nothing in it. */
-export function isEmptyDoc(doc: DocNode): boolean {
-  const content: unknown = doc.content;
-  if (!Array.isArray(content) || content.length !== 1) return false;
-  const only: unknown = content[0];
-  if (typeof only !== 'object' || only === null) return false;
-  if ((only as DocNode).type !== 'paragraph') return false;
-  const inner: unknown = (only as DocNode).content;
-  return inner === undefined || (Array.isArray(inner) && inner.length === 0);
 }
 
 /**
@@ -482,11 +465,6 @@ export function toStoredDoc(node: DocNode): DocNode {
   }
   if (node.text !== undefined) stored.text = node.text;
   return stored;
-}
-
-/** The size of a document as it travels: the bytes of its JSON in UTF-8. */
-export function storedSize(doc: DocNode): number {
-  return new TextEncoder().encode(JSON.stringify(doc)).length;
 }
 
 /** The language a code block has to name for it to be drawn as a diagram. */

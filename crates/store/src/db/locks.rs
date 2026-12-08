@@ -298,6 +298,8 @@ pub(crate) enum LockRank {
     CourseItem,
     DeletedContainers,
     Block,
+    /// A bi-directional synced block (`synced_blocks`), locked before counting/upserting usages.
+    SyncedBlock,
     WorkspaceMembers,
     Users,
     /// A session, under its account.

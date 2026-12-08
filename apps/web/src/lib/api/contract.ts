@@ -8661,6 +8661,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/synced-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a bi-directional synced block
+         * @description Creates a workspace-scoped synced block owned by `sourceContainerId` (wiki, board, or
+         *     course — never a diary). Requires `Edit` permission on `sourceContainerId`. Bounded
+         *     to 200 synced blocks per workspace (409 `synced_block_limit`) and 512 KiB per body;
+         *     nested `syncedBlock` nodes are refused (400 `nested_synced_block`).
+         */
+        post: operations["createSyncedBlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a synced block and its caller-readable host locations
+         * @description Verifies `View` permission on `sourceContainerId` — callers without access receive a
+         *     uniform 404 with zero title or content leak. The returned `usages` array lists only
+         *     host containers readable by the caller.
+         */
+        get: operations["getSyncedBlock"];
+        /**
+         * Update a synced block's content with optimistic concurrency
+         * @description Verifies `Edit` permission on `sourceContainerId` and checks `expectedVersion`,
+         *     failing with 409 `version_conflict` on concurrent writes. Broadcasts a live
+         *     `syncedBlockChanged` WebSocket event to authorized workspace listeners so open tabs
+         *     refresh immediately.
+         */
+        put: operations["updateSyncedBlock"];
+        post?: never;
+        /**
+         * Delete a synced block
+         * @description Removes a synced block and all of its usage links. Requires `Edit` permission on
+         *     `sourceContainerId` and broadcasts a live deletion event to authorized listeners.
+         */
+        delete: operations["deleteSyncedBlock"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a host block embedding a synced block
+         * @description Records or refreshes a usage link between `syncedBlockId` and a wiki page, board card,
+         *     or course unit (never a diary). Requires `View` on the synced block's source container
+         *     and `Edit` on the host container.
+         */
+        post: operations["attachSyncedBlockUsage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/synced-blocks/{syncedBlockId}/usages/{blockId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a host block usage link when detaching a synced block
+         * @description Removes the usage record for `blockId` on `syncedBlockId`. Requires `Edit` on either
+         *     the host container or the synced block's source container.
+         */
+        delete: operations["detachSyncedBlockUsage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/teams": {
         parameters: {
             query?: never;
@@ -10587,6 +10687,13 @@ export interface components {
          * @enum {string}
          */
         AssignmentStrategy: "uniform" | "balanced";
+        /** @description Request payload to attach a synced block usage to a host block. */
+        AttachSyncedBlockUsageRequest: {
+            /** @description Host block (page, card, or unit) embedding this synced block. */
+            blockId: string;
+            /** @description Host container (wiki, board, or course — never diary) containing `blockId`. */
+            containerId: string;
+        };
         /**
          * @description A member's attendance status for a course study meeting.
          * @enum {string}
@@ -11235,7 +11342,7 @@ export interface components {
             /** @description The created, moved, or duplicated view block. */
             view: components["schemas"]["Block"];
         };
-        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
+        /** @description A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 9, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes. */
         Body: {
             [key: string]: unknown;
         };
@@ -12129,7 +12236,7 @@ export interface components {
          * @description Why the Markdown of a body does not hold one of its blocks as it is.
          * @enum {string}
          */
-        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading";
+        ComplexBlockReason: "merged_cell" | "cell_with_blocks" | "uneven_table" | "unwritten_formula" | "heading_with_break" | "markup_in_summary" | "board_view" | "transclusion_heading" | "synced_block" | "action_button";
         ConfirmEmailChange: {
             /** @description The secret from the confirmation link's fragment. */
             token: string;
@@ -12645,6 +12752,19 @@ export interface components {
             /** @description Starter kit preset to materialize atomically. */
             preset: components["schemas"]["StarterTemplatePreset"];
             visibility?: components["schemas"]["ContainerVisibility"] | null;
+        };
+        /** @description Request payload to create a new synced block owned by `sourceContainerId`. */
+        CreateSyncedBlockRequest: {
+            /** @description Optional initial host block inside `sourceContainerId` to record in `usages`. */
+            blockId?: string | null;
+            /** @description Initial rich-text document body (must not contain nested `syncedBlock` nodes). */
+            bodyJson: components["schemas"]["Body"];
+            /** @description Optional Markdown representation (`<= 120,000` chars). */
+            bodyMarkdown?: string;
+            /** @description Container that owns this synced block and governs its view/edit permissions. */
+            sourceContainerId: string;
+            /** @description Optional short label (`<= 120` chars). */
+            title?: string;
         };
         /** @description Request body for manually logging a completed time entry (`POST /users/me/time/entries`). */
         CreateTimeEntryRequest: {
@@ -17968,6 +18088,62 @@ export interface components {
              */
             suspendedAt: number | null;
         };
+        /** @description One readable host location embedding a synced block. */
+        SyncedBlockUsage: {
+            /** @description Host block (page, card, or unit) embedding the synced block. */
+            blockId: string;
+            /** @description Display title of the host block. */
+            blockTitle: string;
+            /** @description Type of the host block (`page`, `card`, or `unit`). */
+            blockType: components["schemas"]["BlockType"];
+            /** @description Container (wiki, board, or course) holding the host block. */
+            containerId: string;
+            /** @description Kind of host container (never `diary`). */
+            containerKind: components["schemas"]["ContainerKind"];
+            /** @description Display title of the host container. */
+            containerTitle: string;
+            /**
+             * Format: int64
+             * @description Last updated timestamp in milliseconds since Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description A bi-directional synced block returned to an authorized reader. */
+        SyncedBlockView: {
+            /** @description Canonical rich-text document body of the synced block. */
+            bodyJson: components["schemas"]["Body"];
+            /** @description Cached plain Markdown rendering of the synced block. */
+            bodyMarkdown: string;
+            /** @description Whether the caller holds `Edit` permission on `source_container_id`. */
+            canEdit: boolean;
+            /**
+             * Format: int64
+             * @description Creation timestamp in milliseconds since Unix epoch.
+             */
+            createdAt: number;
+            /** @description User who originally created the synced block (empty if account was erased). */
+            createdBy: string;
+            /** @description Synced block `UUIDv7` identifier. */
+            id: string;
+            /** @description Owning container whose permissions govern reading and editing this synced block. */
+            sourceContainerId: string;
+            /** @description Short label for the synced block (`<= 120` chars). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since Unix epoch.
+             */
+            updatedAt: number;
+            /** @description Host blocks embedding this synced block that the caller is permitted to read. */
+            usages: components["schemas"]["SyncedBlockUsage"][];
+            /**
+             * Format: int64
+             * @description Monotonically increasing optimistic-concurrency version (starts at 1).
+             */
+            version: number;
+            /** @description Owning workspace `UUIDv7` identifier. */
+            workspaceId: string;
+        };
         /**
          * @description The next card a completion made, to take back: it goes to the trash and the card it
          *     follows repeats again as `recurrence` says.
@@ -19847,6 +20023,20 @@ export interface components {
              * @description How many.
              */
             count: number;
+        };
+        /** @description Request payload to update a synced block's content with optimistic concurrency. */
+        UpdateSyncedBlockRequest: {
+            /** @description Replacement rich-text document body (must not contain nested `syncedBlock` nodes). */
+            bodyJson: components["schemas"]["Body"];
+            /** @description Optional replacement Markdown representation (`<= 120,000` chars). */
+            bodyMarkdown?: string;
+            /**
+             * Format: int64
+             * @description Version the caller last read; mismatch fails with `409 version_conflict`.
+             */
+            expectedVersion: number;
+            /** @description Optional replacement title (`<= 120` chars). Omit to keep the current title. */
+            title?: string | null;
         };
         /**
          * @description What an upload answers: the name the file is asked for by, and the name it is kept
@@ -34473,6 +34663,219 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Subscription"][];
                 };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Source container, initial body, and optional initial host block. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSyncedBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The created synced block. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced block content, edit capability, version, and readable usages. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Replacement body and expected optimistic concurrency version. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSyncedBlockRequest"];
+            };
+        };
+        responses: {
+            /** @description The updated synced block with incremented version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedBlockView"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteSyncedBlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced block deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    attachSyncedBlockUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+            };
+            cookie?: never;
+        };
+        /** @description Target host container and block embedding the synced block. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachSyncedBlockUsageRequest"];
+            };
+        };
+        responses: {
+            /** @description Usage link recorded. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    detachSyncedBlockUsage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of a workspace bi-directional synced block. */
+                syncedBlockId: string;
+                /** @description The identifier of the block. */
+                blockId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Usage link removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {

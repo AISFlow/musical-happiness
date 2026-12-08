@@ -40,6 +40,7 @@ struct Named {
     wiki: String,
     page: String,
     comment: String,
+    synced_block: String,
     /// A course for everybody in the workspace, which the member joined, a unit of it, and
     /// a comment of the founder's on the unit.
     course: String,
@@ -148,6 +149,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteCategory"
         | "deleteTimeEntry"
         | "deleteCalendarFeed"
+        | "deleteSyncedBlock"
         | "removeWorkspaceMember"
         | "removeMember" => 1,
         _ => 0,
@@ -263,6 +265,7 @@ impl Named {
             .replace("{webhookId}", "a-webhook-never-made")
             .replace("{eventId}", "an-event-never-made")
             .replace("{domainId}", "a-domain-never-made")
+            .replace("{syncedBlockId}", &self.synced_block)
     }
 
     fn body(&self, operation: &str) -> Value {
@@ -427,7 +430,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         .await
         .value();
     let card_comment = commented(&founder, &at, &board, &card).await;
-    let (wiki, page, comment) = wiki_with_a_page(&founder, &at, name).await;
+    let (wiki, page, comment, synced_block) = wiki_with_a_page(&founder, &at, name).await;
     let (course, unit, course_comment, meeting, exam) =
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
@@ -488,6 +491,7 @@ async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
         wiki,
         page,
         comment,
+        synced_block,
         course,
         unit,
         course_comment,
@@ -781,7 +785,11 @@ async fn invited_member(
 
 /// A wiki of the workspace at `at` for everybody in it, with a page and a comment on it:
 /// the identifiers of the three.
-async fn wiki_with_a_page(founder: &Client, at: &str, name: &str) -> (String, String, String) {
+async fn wiki_with_a_page(
+    founder: &Client,
+    at: &str,
+    name: &str,
+) -> (String, String, String, String) {
     let wiki = founder
         .post(
             &format!("{at}/wikis"),
@@ -820,7 +828,14 @@ async fn wiki_with_a_page(founder: &Client, at: &str, name: &str) -> (String, St
         )
         .await
         .value();
-    (wiki, page, text(&comment, "id"))
+    let synced = founder
+        .post(
+            &format!("{at}/synced-blocks"),
+            &json!({"sourceContainerId": wiki, "blockId": page, "title": name, "bodyJson": said}),
+        )
+        .await
+        .value();
+    (wiki, page, text(&comment, "id"), text(&synced, "id"))
 }
 
 /// The member of the workspace `workspace` asks as a plain member: no administrator of

@@ -2,6 +2,9 @@
 
 use serde::{Deserialize, Deserializer};
 
+/// A JSON object with free-form keys, as used for block fields and board properties.
+pub type JsonMap = serde_json::Map<String, serde_json::Value>;
+
 /// `skip_serializing_if` predicate for integer members left out of the JSON while zero.
 #[expect(
     clippy::trivially_copy_pass_by_ref,

@@ -36,7 +36,9 @@ import {
   type MathNodeName,
 } from './drawing.ts';
 import { fileUrl, type FileSource } from './files.ts';
+import { drawActionButtonPlace } from './action-button-read.ts';
 import { drawBoardViewPlace } from './board-view-read.ts';
+import { drawSyncedBlockPlace } from './synced-block-read.ts';
 import { drawTransclusionPlace } from './transclusion-read.ts';
 import { drawBlock } from './render-blocks.ts';
 import { drawTable } from './render-table.ts';
@@ -426,6 +428,10 @@ class BodyDrawing {
         return drawBoardViewPlace(this.#page, node.attrs?.viewId);
       case 'transclusion':
         return drawTransclusionPlace(this.#page, node.attrs?.id, node.attrs?.heading);
+      case 'syncedBlock':
+        return drawSyncedBlockPlace(this.#page, node.attrs?.id);
+      case 'actionButton':
+        return drawActionButtonPlace(this.#page, node.attrs);
       case 'details':
       case 'callout':
         return drawBlock(this.#page, node, childrenOf, (tag, part, line) =>
@@ -461,14 +467,8 @@ export function drawBlocks(blocks: DocNode[], options: RenderBodyOptions = {}): 
 }
 
 /**
- * The body as DOM nodes, or why it cannot be shown.
- *
- * `doc` is the stored document as it came from the server, already parsed
- * from JSON; `null` or `undefined` is an empty body, not a failure. A
- * document the validator refuses is not drawn, not even in part: the result
- * says so and the caller decides what to show in its place. A mention that
- * names nobody (as an anonymous reader gets them) is drawn, named by the
- * caller's `resolveUser` (the app's says "Unknown user").
+ * Draws a stored body as DOM nodes, or returns validation problems when invalid.
+ * `null`/`undefined` yields an empty fragment; mentions without a user ID draw as unknown.
  */
 export function renderBody(doc: unknown, options: RenderBodyOptions = {}): RenderedBody {
   const page = options.document ?? document;

@@ -14,17 +14,20 @@ use thiserror::Error;
 use crate::BlockError;
 use crate::allowlist;
 
+mod change;
 mod links;
 
+pub use change::BodyChange;
 use links::{
-    Link, clear_mentions_in, is_board_view, is_transclusion, mentioned_user, reference_target,
-    rename_links_in, shown_view,
+    Link, clear_mentions_in, is_action_button, is_board_view, is_synced_block, is_transclusion,
+    mentioned_user, reference_target, rename_links_in, shown_view, synced_block_id,
 };
 
 /// The version of the set of nodes and marks a stored body is written in: 4 added the
 /// file block, 5 the table, 6 the toggle (`details`) and the callout, 7 the board view
-/// (`boardView`), 8 the transclusion (`transclusion`).
-pub const BODY_VERSION: i64 = 8;
+/// (`boardView`), 8 the transclusion (`transclusion`), 9 synced blocks (`syncedBlock`)
+/// and action buttons (`actionButton`).
+pub const BODY_VERSION: i64 = 9;
 
 /// The largest body, as serialized JSON, in bytes.
 pub const BODY_MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -42,6 +45,12 @@ pub const BODY_MAX_BOARD_VIEWS: usize = 10;
 /// How many transclusions a body may show: each loads and follows another block's body
 /// for whoever reads the body.
 pub const BODY_MAX_TRANSCLUSIONS: usize = 20;
+
+/// How many bi-directional synced blocks a body may embed.
+pub const BODY_MAX_SYNCED_BLOCKS: usize = 20;
+
+/// How many inline action buttons a body may embed.
+pub const BODY_MAX_ACTION_BUTTONS: usize = 20;
 
 /// Why a body is refused.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -64,6 +73,12 @@ pub enum BodyError {
     /// The body shows more than [`BODY_MAX_TRANSCLUSIONS`] transclusions.
     #[error("the body shows more than {BODY_MAX_TRANSCLUSIONS} transclusions")]
     TooManyTransclusions,
+    /// The body embeds more than [`BODY_MAX_SYNCED_BLOCKS`] synced blocks.
+    #[error("the body embeds more than {BODY_MAX_SYNCED_BLOCKS} synced blocks")]
+    TooManySyncedBlocks,
+    /// The body embeds more than [`BODY_MAX_ACTION_BUTTONS`] action buttons.
+    #[error("the body embeds more than {BODY_MAX_ACTION_BUTTONS} action buttons")]
+    TooManyActionButtons,
     /// A table has more rows or columns than a table may
     /// ([`crate::TABLE_MAX_ROWS`], [`crate::TABLE_MAX_COLUMNS`]).
     #[error(
@@ -250,6 +265,39 @@ impl Body {
         count_matching(&self.document, &is_transclusion)
     }
 
+    /// How many synced blocks the body embeds, duplicates counted.
+    #[must_use]
+    pub fn synced_block_count(&self) -> usize {
+        count_matching(&self.document, &is_synced_block)
+    }
+
+    /// Whether the body embeds any `syncedBlock` node.
+    #[must_use]
+    pub fn has_synced_blocks(&self) -> bool {
+        any_node(&self.document, &is_synced_block)
+    }
+
+    /// Distinct synced block identifiers embedded by this body in document order.
+    #[must_use]
+    pub fn synced_block_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        let mut seen = HashSet::new();
+        visit(&self.document, &mut |node| {
+            if let Some(id) = synced_block_id(node)
+                && seen.insert(id)
+            {
+                ids.push(id);
+            }
+        });
+        ids
+    }
+
+    /// How many inline action buttons the body embeds.
+    #[must_use]
+    pub fn action_button_count(&self) -> usize {
+        count_matching(&self.document, &is_action_button)
+    }
+
     /// Whether the body has a board view, which only the body of a card, a page or a
     /// unit may have. Stops at the first.
     #[must_use]
@@ -333,20 +381,22 @@ impl Body {
         if any_node(&self.document, &is_transclusion) {
             return Err(BlockError::TransclusionInComment);
         }
+        if any_node(&self.document, &is_synced_block) {
+            return Err(BlockError::SyncedBlockInComment);
+        }
+        if any_node(&self.document, &is_action_button) {
+            return Err(BlockError::ActionButtonInComment);
+        }
         Ok(())
     }
 
-    /// Empties the `id` of every reference that names none of `shown`, and the `viewId`
-    /// of every board view: the body as it goes to whoever reads a board by its link,
-    /// who is told of the cards of that board and of nothing else of the workspace, not
-    /// even that something is there, and who loads no board through a body. Like a
-    /// mention without its user, that is a shape that is sent, never one that is stored
-    /// or received: the allowlist refuses a reference that names nothing, and a board
-    /// view that shows none.
+    /// Empties the `id` of every reference that names none of `shown`, the `viewId`
+    /// of every board view, the `id` of every synced block, and the `actionsJson` of
+    /// every action button: the body as it goes to whoever reads a board by its link.
     pub fn clear_references_but(&mut self, shown: &HashSet<String>) {
         rename_links_in(&mut self.document, &|kind, id| match kind {
             Link::Reference => (!shown.contains(id)).then(String::new),
-            Link::BoardView => Some(String::new()),
+            Link::BoardView | Link::SyncedBlock | Link::ActionButton => Some(String::new()),
         });
     }
 
@@ -354,7 +404,10 @@ impl Body {
     /// identifier it holds ([`Self::linked_ids`]), and leaves one it gives nothing for as
     /// it is: a copy of a body names, and shows, the copies of what was copied with it.
     pub fn rename_links(&mut self, rename: impl Fn(&str) -> Option<String>) {
-        rename_links_in(&mut self.document, &|_, id| rename(id));
+        rename_links_in(&mut self.document, &|kind, id| match kind {
+            Link::Reference | Link::BoardView => rename(id),
+            Link::SyncedBlock | Link::ActionButton => None,
+        });
     }
 
     /// The body with its images and file blocks pointed at other files: `rename` gives
@@ -465,85 +518,6 @@ fn in_thousands(number: usize) -> String {
 }
 
 impl utoipa::ToSchema for Body {}
-
-/// What a patch does to a body. Its JSON form is the member `body` of the patch: left
-/// out keeps the body, `null` (or an empty document) takes it away, and a document
-/// replaces it.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum BodyChange {
-    /// The body stays as it is.
-    #[default]
-    Keep,
-    /// The body is taken away.
-    Clear,
-    /// The body becomes this one.
-    Set(Body),
-}
-
-impl BodyChange {
-    /// Reads what a client sent as the member `body`: `null` and an empty document take
-    /// the body away.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`BodyError`] if the value is a document that may not be stored.
-    pub fn parse(value: Value) -> Result<Self, BodyError> {
-        Ok(Body::parse(value)?.map_or(Self::Clear, Self::Set))
-    }
-
-    /// The body the change sets, if it sets one.
-    #[must_use]
-    pub fn new_body(&self) -> Option<&Body> {
-        match self {
-            Self::Set(body) => Some(body),
-            Self::Keep | Self::Clear => None,
-        }
-    }
-
-    /// Whether the patch leaves the body as it is.
-    #[must_use]
-    pub fn is_keep(&self) -> bool {
-        matches!(self, Self::Keep)
-    }
-
-    /// The body after the change, for something that had none.
-    #[must_use]
-    pub fn into_body(self) -> Option<Body> {
-        match self {
-            Self::Keep | Self::Clear => None,
-            Self::Set(body) => Some(body),
-        }
-    }
-
-    /// Applies the change to a body.
-    pub fn apply_to(&self, body: &mut Option<Body>) {
-        match self {
-            Self::Keep => {}
-            Self::Clear => *body = None,
-            Self::Set(new) => *body = Some(new.clone()),
-        }
-    }
-}
-
-impl Serialize for BodyChange {
-    /// `null` for [`BodyChange::Clear`] and the document for [`BodyChange::Set`];
-    /// [`BodyChange::Keep`] is left out by the member's `skip_serializing_if`, and
-    /// written as `null` without it.
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Keep | Self::Clear => serializer.serialize_none(),
-            Self::Set(body) => body.serialize(serializer),
-        }
-    }
-}
-
-impl<'de> Deserialize<'de> for BodyChange {
-    /// Reads the member when it is there; a member that is left out is
-    /// [`BodyChange::Keep`] by its `default`.
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::parse(Value::deserialize(deserializer)?).map_err(serde::de::Error::custom)
-    }
-}
 
 /// Whether a document the allowlist accepted is no more than one empty paragraph, as
 /// the web app's `isEmptyDoc` judges it.

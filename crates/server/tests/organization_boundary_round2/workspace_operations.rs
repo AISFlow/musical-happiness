@@ -18,6 +18,8 @@ mod seals;
 mod service;
 #[path = "workspace_operations/shared.rs"]
 mod shared;
+#[path = "workspace_operations/synced_blocks.rs"]
+mod synced_blocks;
 #[path = "workspace_operations/trips.rs"]
 mod trips;
 
@@ -305,6 +307,30 @@ impl Case {
     }
 }
 
+async fn exercise_founder(
+    case: &mut Case,
+    server: &TestServer,
+    index: &FakeSearch,
+    fake: &super::fake_oidc::FakeProvider,
+    smtp: &super::fake_smtp::FakeSmtp,
+    sns: &super::fake_sns::FakeSns,
+    site_url: &str,
+) {
+    actions::exercise(case).await;
+    search_content(case, index).await;
+    ask_the_assistant(case).await;
+    keep_a_diary(case).await;
+    keep_webhooks(case).await;
+    trips::exercise(case).await;
+    fsrs::exercise(case).await;
+    reader::exercise(case, site_url).await;
+    seals::exercise(case, server).await;
+    synced_blocks::exercise(case).await;
+    service::exercise(case, server, fake, smtp).await;
+    mail_events::exercise(case, server, sns).await;
+    case.assert_complete();
+}
+
 #[tokio::test]
 async fn every_contract_operation_is_exercised_by_both_founders() {
     let fake = super::fake_oidc::FakeProvider::start().await;
@@ -320,33 +346,11 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         .await;
     fvoci_server::search::tend(&server.app).await;
     let mut first = Case::founder(&server, &smtp, "parity-first", Vec::new()).await;
-    actions::exercise(&mut first).await;
-    search_content(&mut first, &index).await;
-    ask_the_assistant(&mut first).await;
-    keep_a_diary(&mut first).await;
-    keep_webhooks(&mut first).await;
-    trips::exercise(&mut first).await;
-    fsrs::exercise(&mut first).await;
-    reader::exercise(&mut first, &site.url).await;
-    seals::exercise(&mut first, &server).await;
-    service::exercise(&mut first, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut first, &server, &sns).await;
-    first.assert_complete();
-    let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
-    actions::exercise(&mut second).await;
+    exercise_founder(&mut first, &server, &index, &fake, &smtp, &sns, &site.url).await;
     // The index now answers every search with the cards of both founders: what is the
     // first's is forbidden to the second, as everywhere here.
-    search_content(&mut second, &index).await;
-    ask_the_assistant(&mut second).await;
-    keep_a_diary(&mut second).await;
-    keep_webhooks(&mut second).await;
-    trips::exercise(&mut second).await;
-    fsrs::exercise(&mut second).await;
-    reader::exercise(&mut second, &site.url).await;
-    seals::exercise(&mut second, &server).await;
-    service::exercise(&mut second, &server, &fake, &smtp).await;
-    mail_events::exercise(&mut second, &server, &sns).await;
-    second.assert_complete();
+    let mut second = Case::founder(&server, &smtp, "parity-other", first.identifiers).await;
+    exercise_founder(&mut second, &server, &index, &fake, &smtp, &sns, &site.url).await;
     assert_eq!(
         first.seen.remove("setUserAdmin"),
         Some(200),

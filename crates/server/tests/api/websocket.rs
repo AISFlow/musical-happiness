@@ -1304,7 +1304,7 @@ async fn messages_match_the_websocket_contract() {
     contract_check
         .hear(&mut socket, "categoryContainersReordered")
         .await;
-    hear_the_account_changes(&th, &mut socket, &mut contract_check, &user1.id).await;
+    hear_the_account_changes(&th, &mut socket, &mut contract_check, &user1.id, &board.id).await;
     // The board deletion goes to the former members, with the board's identifiers only.
     ws.broadcast_container_delete(ROOT_WORKSPACE_ID, &board.id, of_the_invited(&members))
         .await;
@@ -1329,32 +1329,32 @@ async fn messages_match_the_websocket_contract() {
     th.teardown().await;
 }
 
-/// Hears the configuration, notification and person broadcasts on `socket`.
+/// Hears the configuration, notification, person, and synced-block broadcasts on `socket`.
 async fn hear_the_account_changes(
     th: &TestServer,
     socket: &mut Socket,
     contract_check: &mut ContractCheck<'_>,
     user_id: &str,
+    board_id: &str,
 ) {
+    use fvoci_server::realtime::SyncedBlockChange::Updated;
     let ws = th.app.ws();
     ws.broadcast_config_change(&th.app.client_config()).await;
     contract_check.hear(socket, "clientConfigChanged").await;
-    let org_id = th
-        .app
-        .store()
-        .tenant()
-        .org_id()
-        .expect("the test server's organization");
+    let org_id = th.app.store().tenant().org_id().expect("test org");
     ws.notifications_changed(user_id, &[&org_id]).await;
     contract_check.hear(socket, "notificationsChanged").await;
     ws.favorites_changed(ROOT_WORKSPACE_ID, user_id).await;
     contract_check.hear(socket, "favoritesChanged").await;
     ws.broadcast_person_change(ROOT_WORKSPACE_ID, user_id).await;
     contract_check.hear(socket, "userChanged").await;
+    let sb = new_id();
+    ws.broadcast_synced_block_change(ROOT_WORKSPACE_ID, board_id, &sb, 2, Updated)
+        .await;
+    contract_check.hear(socket, "syncedBlockChanged").await;
 }
 
-/// Hears what the server answers the connection itself: its presence on the board
-/// `board_id`, and a Ping.
+/// Hears the connection's own replies: presence on `board_id` and a Ping.
 async fn hear_the_answers(
     socket: &mut Socket,
     contract_check: &mut ContractCheck<'_>,

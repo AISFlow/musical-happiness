@@ -18,6 +18,8 @@ impl From<BlockError> for AppError {
             | BlockError::BodyFileNotOfContainer
             | BlockError::FileBlockInComment
             | BlockError::TransclusionInComment
+            | BlockError::SyncedBlockInComment
+            | BlockError::ActionButtonInComment
             | BlockError::BoardViewNotAllowed
             | BlockError::BodyTooLarge => Self::bad_request(error).with_field("body"),
             BlockError::NulInTitle | BlockError::AttachmentTitleNotAName => {

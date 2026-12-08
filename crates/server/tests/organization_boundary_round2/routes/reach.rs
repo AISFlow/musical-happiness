@@ -45,6 +45,12 @@ pub(super) const REFUSED_IN_REACH: [StatusCode; 4] = [
 /// is what the path names (a board, a card, an upload, a user), or the operation.
 pub(super) const REACHED_BY_ITEM: &[&str] = &[
     "getReferencesTo",
+    "createSyncedBlock",
+    "getSyncedBlock",
+    "updateSyncedBlock",
+    "deleteSyncedBlock",
+    "attachSyncedBlockUsage",
+    "detachSyncedBlockUsage",
     "putFavorite",
     "deleteFavorite",
     "createBoard",

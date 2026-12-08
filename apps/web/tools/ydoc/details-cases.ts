@@ -44,7 +44,20 @@ const embed = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): R
   attrs,
   children,
 });
+const synced = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): RawNode => ({
+  element: 'syncedBlock',
+  attrs,
+  children,
+});
+const actionBtn = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): RawNode => ({
+  element: 'actionButton',
+  attrs,
+  children,
+});
 const PAGE = '01930000-0000-7000-8000-00000000b001';
+const VALID_ACTIONS = JSON.stringify([
+  { type: 'insert_blocks', placement: 'below', markdown: '- [ ] Check' },
+]);
 /** The identifier of the `n`th view. */
 const viewNumber = (n: number): string =>
   `01930000-0000-7000-8000-${(0xc001 + n).toString(16).padStart(12, '0')}`;
@@ -91,6 +104,18 @@ export const DETAILS_REFUSED: RawCase[] = [
   { name: 'a board view without its view', root: [{ element: 'boardView' }, line('a')] },
   { name: 'a transclusion of what is no identifier', root: [line('a'), embed({ id: 'page-1' })] },
   { name: 'a transclusion of an empty heading', root: [embed({ id: PAGE, heading: '' })] },
+  { name: 'a synced block of what is no identifier', root: [line('a'), synced({ id: 'sb-1' })] },
+  {
+    name: 'an action button with unsafe url action',
+    root: [
+      actionBtn({
+        label: 'Run',
+        actionsJson: JSON.stringify([
+          { type: 'open_target', targetKind: 'url', href: 'javascript:alert(1)' },
+        ]),
+      }),
+    ],
+  },
 ];
 
 export const DETAILS_REPAIRS: RawCase[] = [
@@ -143,6 +168,17 @@ export const DETAILS_REPAIRS: RawCase[] = [
   {
     name: 'a transclusion holding a line: it goes',
     root: [line('a'), embed({ id: PAGE }, line('x'))],
+  },
+  {
+    name: 'a synced block in a quote: the quote goes, and the one in the toggle stays',
+    root: [quote(synced({ id: PAGE })), toggle('s', synced({ id: PAGE }))],
+  },
+  {
+    name: 'an action button holding a line: it goes, and the one in the toggle stays',
+    root: [
+      actionBtn({ label: 'Bad', actionsJson: VALID_ACTIONS }, line('x')),
+      toggle('s', actionBtn({ label: 'Ok', icon: 'plus', actionsJson: VALID_ACTIONS })),
+    ],
   },
   {
     name: 'a toggle whose second part is a paragraph, in a toggle: the inner one goes',

@@ -7,6 +7,7 @@
  * whatever is asked. A view of a board, which a board view shows, is resolved
  * as a card is told, and is nothing else here.
  */
+import { actionButtonHasWorkspaceRefs } from '../../editor/action-button-schema.ts';
 import type { DocNode } from '../../editor/schema.ts';
 import type { ViewType } from '../../logic/wire.ts';
 import { REFERENCES_AT_ONCE, type LinkedBlock, type References } from '../references.ts';
@@ -42,6 +43,12 @@ export function renameNamed(
   rename: (id: string) => string | undefined,
   externalTransclusion?: (id: string) => DocNode,
 ): DocNode {
+  if (externalTransclusion) {
+    if (node.type === 'syncedBlock') return { type: 'paragraph' };
+    if (node.type === 'actionButton' && actionButtonHasWorkspaceRefs(node.attrs?.actionsJson)) {
+      return { type: 'paragraph' };
+    }
+  }
   if (names(node)) {
     const oldId = node.attrs?.id as string;
     const nextId = rename(oldId);

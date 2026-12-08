@@ -44,4 +44,8 @@ pub enum ComplexBlockReason {
     /// `[`, a `]`, a `|`, a `\\` or a line break): it is written as the transclusion of
     /// the whole.
     TransclusionHeading,
+    /// A bi-directional synced block embedded in the body.
+    SyncedBlock,
+    /// A 1-click inline action button embedded in the body.
+    ActionButton,
 }

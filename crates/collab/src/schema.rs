@@ -68,7 +68,11 @@ const TONE: Attribute = Attribute {
 };
 
 /// Every kind of node the editor's schema has, with its attributes in the schema's order.
-pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
+pub(crate) const NODES: [(&str, &[Attribute]); 31] = [
+    (
+        "actionButton",
+        &[plain("label"), plain("icon"), plain("actionsJson")],
+    ),
     ("blockMath", &[plain("latex")]),
     ("blockquote", &[]),
     ("boardView", &[plain("viewId")]),
@@ -104,6 +108,7 @@ pub(crate) const NODES: [(&str, &[Attribute]); 29] = [
     ),
     ("paragraph", &[]),
     ("reference", &[plain("id")]),
+    ("syncedBlock", &[plain("id")]),
     ("table", &[]),
     ("tableCell", CELL),
     ("tableHeader", CELL),

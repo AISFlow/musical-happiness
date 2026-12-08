@@ -10,8 +10,16 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
+mod text;
+
+pub(crate) use text::plain_text;
+
+use crate::action_button::{
+    ACTION_BUTTON_ICONS, ACTION_BUTTON_LABEL_MAX, is_valid_action_button_actions,
+};
 use crate::body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS, BodyError,
+    BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES,
+    BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BodyError,
 };
 use crate::id::is_id;
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
@@ -58,7 +66,15 @@ const DOCUMENT_BLOCKS: [&str; BLOCKS.len() + DOCUMENT_ONLY.len()] = {
 };
 
 /// The nodes that stand only where [`DOCUMENT_BLOCKS`] do.
-const DOCUMENT_ONLY: [&str; 5] = ["table", "details", "callout", "boardView", "transclusion"];
+const DOCUMENT_ONLY: [&str; 7] = [
+    "table",
+    "details",
+    "callout",
+    "boardView",
+    "transclusion",
+    "syncedBlock",
+    "actionButton",
+];
 
 /// The two parts of a toggle, in their order: the line it shows, and what it hides.
 const DETAILS_PARTS: [&str; 2] = ["detailsSummary", "detailsContent"];
@@ -121,6 +137,8 @@ enum Rule {
     Id,
     /// One of these strings.
     OneOf(&'static [&'static str]),
+    /// A JSON array of 1..=5 declarative `/button` actions.
+    ActionButtonActions,
 }
 
 /// An attribute of a node or a mark.
@@ -205,6 +223,14 @@ const TRANSCLUSION: &[Attribute] = &[
     required("id", Rule::Id),
     optional("heading", Rule::NonEmptyText(TRANSCLUSION_HEADING_MAX)),
 ];
+/// A bi-directional synced block references a `synced_blocks` row by ID.
+const SYNCED_BLOCK: &[Attribute] = &[required("id", Rule::Id)];
+/// An inline 1-click `/button` block holding a label, optional icon, and 1..=5 actions.
+const ACTION_BUTTON: &[Attribute] = &[
+    required("label", Rule::NonEmptyText(ACTION_BUTTON_LABEL_MAX)),
+    optional("icon", Rule::OneOf(ACTION_BUTTON_ICONS)),
+    required("actionsJson", Rule::ActionButtonActions),
+];
 
 /// The kind of node of this name, if it is on the list.
 fn node_spec(name: &str) -> Option<NodeSpec> {
@@ -233,6 +259,8 @@ fn node_spec(name: &str) -> Option<NodeSpec> {
         "inlineMath" | "blockMath" => node(MATH, LEAF, 0),
         "boardView" => node(BOARD_VIEW, LEAF, 0),
         "transclusion" => node(TRANSCLUSION, LEAF, 0),
+        "syncedBlock" => node(SYNCED_BLOCK, LEAF, 0),
+        "actionButton" => node(ACTION_BUTTON, LEAF, 0),
         _ => return None,
     })
 }
@@ -340,6 +368,7 @@ impl Rule {
             Self::FileId => value.as_str().is_some_and(is_file_id),
             Self::Id => value.as_str().is_some_and(is_id),
             Self::OneOf(allowed) => value.as_str().is_some_and(|text| allowed.contains(&text)),
+            Self::ActionButtonActions => value.as_str().is_some_and(is_valid_action_button_actions),
         }
     }
 }
@@ -368,15 +397,23 @@ pub(crate) fn check(document: &Value) -> Result<(), BodyError> {
     if walk.transclusions > BODY_MAX_TRANSCLUSIONS {
         return Err(BodyError::TooManyTransclusions);
     }
+    if walk.synced_blocks > BODY_MAX_SYNCED_BLOCKS {
+        return Err(BodyError::TooManySyncedBlocks);
+    }
+    if walk.action_buttons > BODY_MAX_ACTION_BUTTONS {
+        return Err(BodyError::TooManyActionButtons);
+    }
     Ok(())
 }
 
-/// A walk over a document: how many nodes, board views and transclusions it has seen, and where it is.
+/// A walk over a document: counts of nodes and wide embeds, and current path.
 #[derive(Debug, Default)]
 struct Walk {
     nodes: usize,
     board_views: usize,
     transclusions: usize,
+    synced_blocks: usize,
+    action_buttons: usize,
     /// The index of each node on the way down from the document.
     path: Vec<usize>,
 }
@@ -413,6 +450,8 @@ impl Walk {
         match name {
             "boardView" => self.board_views += 1,
             "transclusion" => self.transclusions += 1,
+            "syncedBlock" => self.synced_blocks += 1,
+            "actionButton" => self.action_buttons += 1,
             _ => {}
         }
         check_children(name, spec, children).map_err(|problem| self.invalid(problem))?;
@@ -645,45 +684,6 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
         seen.push(name);
     }
     Ok(())
-}
-
-/// The words of a document without its structure, for searching: a line per paragraph,
-/// heading, code block, formula block and toggle summary; empty lines left out. Mentions,
-/// references, transclusions and file blocks give nothing.
-pub(crate) fn plain_text(document: &Value) -> String {
-    let mut lines = Vec::new();
-    collect_lines(document, &mut lines);
-    lines.retain(|line| !line.is_empty());
-    lines.join("\n")
-}
-
-/// The text a node gives to the line it is in, pushing the lines of the blocks below.
-fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
-    let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
-    match node["type"].as_str().unwrap_or("") {
-        "text" => node["text"].as_str().unwrap_or("").to_owned(),
-        "hardBreak" => "\n".to_owned(),
-        "inlineMath" => latex(),
-        "blockMath" => {
-            lines.push(latex());
-            String::new()
-        }
-        kind => {
-            let inner: String = node["content"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|child| collect_lines(child, lines))
-                .collect();
-            if matches!(
-                kind,
-                "paragraph" | "heading" | "codeBlock" | "detailsSummary"
-            ) {
-                lines.push(inner);
-            }
-            String::new()
-        }
-    }
 }
 
 #[cfg(test)]

@@ -125,6 +125,7 @@ mod snapshot;
 mod sql_writes;
 mod storage_quota;
 mod subscriptions;
+pub mod synced_blocks;
 mod teams;
 #[cfg(feature = "test-util")]
 pub mod testing;
@@ -147,7 +148,6 @@ mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
 mod workspaces;
-
 use std::sync::Arc;
 use std::time::Duration;
 

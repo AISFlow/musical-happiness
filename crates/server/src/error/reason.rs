@@ -374,6 +374,12 @@ reasons! {
     EduNotEligible => "edu_not_eligible", "Organization not eligible for EDU";
     /// The verified account or academic email address has reached the active EDU organization cap.
     EduLimitReached => "edu_limit_reached", "EDU organization limit reached";
+    /// Optimistic concurrency version conflict while updating a synced block.
+    VersionConflict => "version_conflict", "Synced block version conflict";
+    /// Workspace reached the maximum allowed number of synced blocks or usages.
+    SyncedBlockLimit => "synced_block_limit", "Synced block limit reached";
+    /// Synced block body attempted to embed another synced block recursively.
+    NestedSyncedBlock => "nested_synced_block", "Nested synced block refused";
 }
 
 impl Reason {

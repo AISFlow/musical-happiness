@@ -79,14 +79,66 @@ export const DEFAULT_TONE: CalloutTone = 'info';
 export const isCalloutTone = (value: unknown): value is CalloutTone =>
   isOneOf(CALLOUT_TONES)(value);
 
-/** The blocks as wide as the page that a body shows live: a board view and a transclusion. */
-export const WIDE_BLOCKS = ['boardView', 'transclusion'] as const;
+/** The blocks as wide as the page that a body shows live. */
+export const WIDE_BLOCKS = ['boardView', 'transclusion', 'syncedBlock', 'actionButton'] as const;
 
 /** The most transclusions a body shows: each loads and follows another block's body. */
 export const MAX_TRANSCLUSIONS = 20;
+
+/** The most synced blocks a body embeds. */
+export const MAX_SYNCED_BLOCKS = 20;
+
+/** The most declarative action buttons a body embeds. */
+export const MAX_ACTION_BUTTONS = 20;
 
 /** The longest heading a transclusion shows the part of its page below, as the server counts it. */
 export const MAX_TRANSCLUSION_HEADING = 300;
 
 /** The heading of a transclusion: the words of one heading of what it shows. */
 export const isTransclusionHeading: AttributeRule = isNonEmptyText(MAX_TRANSCLUSION_HEADING);
+
+export interface DocMark {
+  type: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface DocNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: DocNode[];
+  marks?: DocMark[];
+  text?: string;
+}
+
+/** Whether any text or member name holds U+0000 (rejected by PostgreSQL `jsonb`). */
+export function holdsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\u0000');
+  if (Array.isArray(value)) return value.some(holdsNul);
+  if (typeof value === 'object' && value !== null) {
+    return Object.entries(value).some(
+      ([name, inner]) => name.includes('\u0000') || holdsNul(inner),
+    );
+  }
+  return false;
+}
+
+/** The document an empty body stands for. */
+export function emptyDoc(): DocNode {
+  return { type: 'doc', content: [{ type: 'paragraph' }] };
+}
+
+/** Whether a document is the one an empty body is stored as: one empty paragraph. */
+export function isEmptyDoc(doc: DocNode): boolean {
+  const content: unknown = doc.content;
+  if (!Array.isArray(content) || content.length !== 1) return false;
+  const only: unknown = content[0];
+  if (typeof only !== 'object' || only === null) return false;
+  if ((only as DocNode).type !== 'paragraph') return false;
+  const inner: unknown = (only as DocNode).content;
+  return inner === undefined || (Array.isArray(inner) && inner.length === 0);
+}
+
+/** The size of a document as it travels: the bytes of its JSON in UTF-8. */
+export function storedSize(doc: DocNode): number {
+  return new TextEncoder().encode(JSON.stringify(doc)).length;
+}

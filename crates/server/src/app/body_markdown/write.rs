@@ -204,37 +204,37 @@ impl Writer<'_> {
             "table" => self.table(node, path),
             "details" => self.details(node, path),
             "transclusion" => self.transclusion(node, path),
+            "syncedBlock" | "actionButton" => {
+                let is_synced = kind(node) == "syncedBlock";
+                self.complex(
+                    path,
+                    if is_synced {
+                        ComplexBlockReason::SyncedBlock
+                    } else {
+                        ComplexBlockReason::ActionButton
+                    },
+                );
+                let val = attr_text(node, if is_synced { "id" } else { "label" });
+                names::synced_or_button_markdown(kind(node), val, |s| {
+                    escape(s, Line::Inside, Within::Paragraph)
+                })
+            }
             "boardView" => {
                 self.complex(path, ComplexBlockReason::BoardView);
-                let id = attr_text(node, "viewId");
-                let name = self
-                    .names
-                    .views
-                    .get(id)
-                    .map_or("Board view", String::as_str);
-                if self.names.export.is_some() {
-                    // Out of the app a view is named alone: no link of the app leads
-                    // anywhere there.
-                    return escape(name, Line::Whole, Within::Paragraph);
-                }
-                format!(
-                    "[{}]({VIEW_SCHEME}{id})",
-                    escape(name, Line::Inside, Within::Paragraph)
-                )
+                let esc = |s: &str, w| {
+                    escape(
+                        s,
+                        if w { Line::Whole } else { Line::Inside },
+                        Within::Paragraph,
+                    )
+                };
+                names::board_view_markdown(self.names, attr_text(node, "viewId"), VIEW_SCHEME, esc)
             }
             "callout" => {
-                let marker = match attr_text(node, "tone") {
-                    "tip" => "TIP",
-                    "warn" => "WARNING",
-                    "danger" => "CAUTION",
-                    _ => "NOTE",
-                };
                 let inner = self.blocks(children(node), path);
-                if inner.is_empty() {
-                    format!("> [!{marker}]")
-                } else {
-                    format!("> [!{marker}]\n{}", prefixed(&inner, "> ", "> "))
-                }
+                names::callout_markdown(attr_text(node, "tone"), &inner, |s| {
+                    prefixed(s, "> ", "> ")
+                })
             }
             _ => String::new(),
         }

@@ -2,8 +2,8 @@
 
 #[macro_use]
 mod words;
-
 mod account_deletion;
+pub mod action_button;
 mod ai;
 mod allowlist;
 mod api_token;
@@ -86,6 +86,7 @@ mod settings;
 mod spreadsheet_import;
 pub mod starter_template;
 mod subscription;
+pub mod synced_block;
 mod table_grid;
 mod team;
 mod text_cut;
@@ -105,7 +106,6 @@ mod webhook;
 pub mod wiki_seal;
 mod workspace;
 mod workspace_entry;
-
 pub use account_deletion::{
     ACCOUNT_DELETION_GRACE_DAYS, AccountDeletion, AccountDeletionAsked, DeleteAccountRequest,
     DeletionProof, Leaving, LeavingOrganization, OrganizationName,
@@ -173,8 +173,9 @@ pub use board_ops::{
 };
 pub use board_snapshot::{BoardSnapshot, SNAPSHOT_USERS_MAX};
 pub use body::{
-    BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS,
-    BODY_VERSION, Body, BodyChange, BodyError, BodySummary, TaskCount,
+    BODY_MAX_ACTION_BUTTONS, BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_DEPTH, BODY_MAX_NODES,
+    BODY_MAX_SYNCED_BLOCKS, BODY_MAX_TRANSCLUSIONS, BODY_VERSION, Body, BodyChange, BodyError,
+    BodySummary, TaskCount,
 };
 pub use body_markdown::{ComplexBlock, ComplexBlockReason};
 pub use body_version::{
@@ -394,6 +395,7 @@ pub use relation::{
     relation_links_to_value, relation_property_ids, tidy_copied_relations,
 };
 pub use search::{SearchHit, SearchKind, SnippetPart, UnknownSearchKind};
+pub use serde_util::JsonMap;
 pub use settings::{
     CLIENT_STATE_MAX_ENTRIES, CLIENT_STATE_MAX_NAME_LENGTH, CLIENT_STATE_MAX_VALUE_BYTES, CardOpen,
     ClientStateError, Density, HourCycle, Language, ParseSettingError, SettingName, SettingsError,
@@ -496,6 +498,3 @@ pub use webhook::{
 };
 pub use workspace::{GuestInvitationsChange, Workspace};
 pub use workspace_entry::WorkspaceEntry;
-
-/// A JSON object with free-form keys, as used for block fields and board properties.
-pub type JsonMap = serde_json::Map<String, serde_json::Value>;

@@ -38,6 +38,7 @@ impl Items<'_> {
             .replace("{highlightId}", UNKNOWN_ID)
             .replace("{attachmentId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{blockId}", &pick(&self.card.id, UNKNOWN_ID))
+            .replace("{syncedBlockId}", UNKNOWN_ID)
             .replace("{targetId}", &pick(&self.card.id, UNKNOWN_ID))
             .replace("{wikiId}", &pick(&self.page.container_id, UNKNOWN_ID))
             .replace("{pageId}", &pick(&self.page.id, UNKNOWN_ID))

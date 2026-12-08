@@ -16,6 +16,7 @@ use fvoci_model::{
 };
 use serde_json::Value;
 
+use crate::block_cache::EmbedCounts;
 use crate::project::json_size_of;
 use crate::schema::Place;
 
@@ -86,9 +87,8 @@ pub(super) struct NodeSummary {
     pub(super) json_bytes: usize,
     pub(super) is_empty_paragraph: bool,
     pub(super) file_ids: Vec<String>,
-    /// The board views and transclusions in the subtree, the element itself counted.
-    pub(super) board_views: usize,
-    pub(super) transclusions: usize,
+    /// Wide embeds in the subtree, the element itself counted.
+    pub(super) embeds: EmbedCounts,
 }
 
 /// One validated text run from `read::text_nodes`, ready to append into [`ContentAccum`].
@@ -119,9 +119,8 @@ pub(super) struct ContentAccum {
     trailing_text: TrailingText,
     /// Referenced `fileId`s from `image`/`file` nodes below this parent (document order).
     pub(super) file_ids: Vec<String>,
-    /// The board views and transclusions below this parent.
-    pub(super) board_views: usize,
-    pub(super) transclusions: usize,
+    /// Wide embeds below this parent.
+    pub(super) embeds: EmbedCounts,
 }
 
 impl ContentAccum {
@@ -137,8 +136,7 @@ impl ContentAccum {
         if !summary.file_ids.is_empty() {
             self.file_ids.extend(summary.file_ids);
         }
-        self.board_views = self.board_views.saturating_add(summary.board_views);
-        self.transclusions = self.transclusions.saturating_add(summary.transclusions);
+        self.embeds.add_assign(summary.embeds);
     }
 
     pub(super) fn push_text_runs(&mut self, runs: Vec<TextRun>) {
@@ -272,12 +270,8 @@ pub(super) fn judge_element(
         }
     }
 
-    let board_views = below
-        .board_views
-        .saturating_add(usize::from(spec.name == "boardView"));
-    let transclusions = below
-        .transclusions
-        .saturating_add(usize::from(spec.name == "transclusion"));
+    let mut embeds = below.embeds;
+    embeds.bump_kind(spec.name);
     let mut file_ids = below.dedup_file_ids();
     if let Some(id) = own_file_id {
         file_ids.insert(0, id);
@@ -289,8 +283,7 @@ pub(super) fn judge_element(
         json_bytes: node_json_bytes,
         is_empty_paragraph,
         file_ids,
-        board_views,
-        transclusions,
+        embeds,
     }))
 }
 

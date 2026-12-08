@@ -66,6 +66,12 @@ pub enum BlockError {
     /// the body of one, and named in a comment by a reference.
     #[error("a comment's body shows no card, page or unit whole")]
     TransclusionInComment,
+    /// A comment's body has a synced block.
+    #[error("a comment's body cannot embed a synced block")]
+    SyncedBlockInComment,
+    /// A comment's body has an inline action button.
+    #[error("a comment's body cannot embed an action button")]
+    ActionButtonInComment,
     /// The body of a comment or a diary entry has a board view: a board view goes in the
     /// body of a card, a page or a unit ([`BlockType::shows_board_views`]).
     #[error("only the body of a card, a page or a unit shows a board view")]

@@ -245,3 +245,4 @@ parameter!(ReaderUnreadOnly: Query "unread", bool, False, "`true` lists only the
 parameter!(ReaderCursor: Query "cursor", String, False, "`nextCursor` of the page before. Anything else is 400.");
 parameter!(ReaderLimit: Query "limit", u32, False, "The most items of the page, 1 to 100; 30 if left out.");
 parameter!(ReaderForce: Query "force", bool, False, "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).");
+parameter!(SyncedBlockId: Path "syncedBlockId", String, True, "The identifier of a workspace bi-directional synced block.");
