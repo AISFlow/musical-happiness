@@ -145,6 +145,17 @@ pub(super) fn parse(html: &str) -> Page {
     parse_within(html, READING_TIME)
 }
 
+/// When a reading that begins now ends: one [`READING_TIME`] on. The pages of a feed's
+/// entries are read until one such time together, not each for a time of its own.
+pub(super) fn reading_ends() -> Instant {
+    Instant::now() + READING_TIME
+}
+
+/// [`parse`], reading until `ends` at the latest: nothing once it has passed.
+pub(super) fn parse_until(html: &str, ends: Instant) -> Page {
+    parse_within(html, ends.saturating_duration_since(Instant::now()))
+}
+
 /// [`parse`], reading for at most `time`.
 pub(super) fn parse_within(html: &str, time: Duration) -> Page {
     let started = Instant::now();

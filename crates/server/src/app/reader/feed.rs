@@ -8,6 +8,8 @@
 //! address the reader may keep is passed over. Its text (`content:encoded`, `content`,
 //! `description`, `summary`) is HTML, written as Markdown as a page's article is.
 
+use std::time::Instant;
+
 use fvoci_model::reader::{
     BYLINE_MAX_CHARS, CONTENT_MAX_CHARS, EXCERPT_MAX_CHARS, FEED_ENTRIES_PER_REFRESH,
     FEED_TITLE_MAX_CHARS, NewReaderItem, TITLE_MAX_CHARS, plain_line,
@@ -76,6 +78,8 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
     // The field being read, how deep its element is, and its text so far.
     let mut field: Option<(Field, usize)> = None;
     let mut text = String::new();
+    // The entries' HTML is read within one reading time together.
+    let ends = dom::reading_ends();
     loop {
         let event = match reader.read_event() {
             Ok(event) => event,
@@ -111,7 +115,7 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
                 {
                     close(
                         (kind, std::mem::take(&mut text)),
-                        base,
+                        (base, ends),
                         &mut draft,
                         &mut feed,
                     );
@@ -119,7 +123,7 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
                 }
                 if matches!(name.as_str(), "item" | "entry")
                     && let Some(done) = draft.take()
-                    && let Some(entry) = entry(&done, base, &feed.title)
+                    && let Some(entry) = entry(&done, (base, ends), &feed.title)
                 {
                     feed.entries.push(entry);
                     if feed.entries.len() >= FEED_ENTRIES_PER_REFRESH {
@@ -224,10 +228,17 @@ fn open(
 }
 
 /// Keeps the text of a field.
-fn close((field, text): (Field, String), base: &Url, draft: &mut Option<Draft>, feed: &mut Feed) {
+fn close(
+    (field, text): (Field, String),
+    (base, ends): (&Url, Instant),
+    draft: &mut Option<Draft>,
+    feed: &mut Feed,
+) {
     let Some(draft) = draft else {
         match field {
-            Field::FeedTitle => feed.title = plain_line(&html_text(&text), FEED_TITLE_MAX_CHARS),
+            Field::FeedTitle => {
+                feed.title = plain_line(&html_text(&text, ends), FEED_TITLE_MAX_CHARS);
+            }
             Field::FeedLink if feed.site_url.is_empty() => {
                 feed.site_url = keepable(base, text.trim()).unwrap_or_default();
             }
@@ -253,8 +264,9 @@ fn close((field, text): (Field, String), base: &Url, draft: &mut Option<Draft>, 
     }
 }
 
-/// The entry of a draft, if it has an address the reader may keep.
-fn entry(draft: &Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
+/// The entry of a draft, if it has an address the reader may keep; its HTML read until
+/// `ends`.
+fn entry(draft: &Draft, (base, ends): (&Url, Instant), site: &str) -> Option<NewReaderItem> {
     let url = keepable(base, &draft.link).or_else(|| {
         let guid = draft.guid.trim();
         guid.starts_with("http")
@@ -267,16 +279,16 @@ fn entry(draft: &Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
     } else {
         &draft.html
     };
-    let page = dom::parse(html);
+    let page = dom::parse_until(html, ends);
     let body = page.elements("body").first().copied().unwrap_or(0);
     let markdown = render(&page, &[body], &at, CONTENT_MAX_CHARS);
     let summary = if draft.summary.trim().is_empty() {
         page.text(body)
     } else {
-        html_text(&draft.summary)
+        html_text(&draft.summary, ends)
     };
     let excerpt = plain_line(&summary, EXCERPT_MAX_CHARS);
-    let mut title = plain_line(&html_text(&draft.title), TITLE_MAX_CHARS);
+    let mut title = plain_line(&html_text(&draft.title, ends), TITLE_MAX_CHARS);
     if title.is_empty() {
         title = plain_line(if excerpt.is_empty() { &url } else { &excerpt }, 80);
     }
@@ -291,7 +303,7 @@ fn entry(draft: &Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
         url,
         title,
         site_name: plain_line(site, BYLINE_MAX_CHARS),
-        author: plain_line(&html_text(&draft.author), BYLINE_MAX_CHARS),
+        author: plain_line(&html_text(&draft.author, ends), BYLINE_MAX_CHARS),
         excerpt,
         reading_minutes: reading_minutes(&markdown),
         content_markdown: markdown,
@@ -300,13 +312,13 @@ fn entry(draft: &Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
     })
 }
 
-/// The text of what may be HTML: of a title written as HTML, its text; of plain text, the
-/// text.
-fn html_text(text: &str) -> String {
+/// The text of what may be HTML, read until `ends`: of a title written as HTML, its text;
+/// of plain text, the text.
+fn html_text(text: &str, ends: Instant) -> String {
     if !text.contains('<') && !text.contains('&') {
         return text.to_owned();
     }
-    let page = dom::parse(text);
+    let page = dom::parse_until(text, ends);
     let body = page.elements("body").first().copied().unwrap_or(0);
     page.text(body)
 }

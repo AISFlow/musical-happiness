@@ -3,6 +3,7 @@
 //! them, and no feed that declares a document type.
 
 use std::fmt::Write as _;
+use std::time::{Duration, Instant};
 
 use fvoci_model::reader::FEED_ENTRIES_PER_REFRESH;
 use reqwest::Url;
@@ -169,4 +170,33 @@ fn at_most_a_hundred_entries_are_read() {
     let feed = parse(&rss, &base()).expect("a feed");
     assert_eq!(feed.entries.len(), FEED_ENTRIES_PER_REFRESH);
     assert_eq!(feed.entries[0].title, "0", "in the order of the feed");
+}
+
+/// Each entry's text holds a tag of ever more attributes, which costs the parser the
+/// square of its size: read each for a time of its own, a hundred would take minutes.
+#[test]
+fn the_entries_of_a_feed_are_read_within_one_time_together() {
+    let tag = (0..10_000).fold(String::new(), |mut tag, i| {
+        write!(tag, " a{i}=1").expect("a String is written");
+        tag
+    });
+    let items = (0..100).fold(String::new(), |mut items, n| {
+        write!(
+            items,
+            "<item><title>{n}</title><link>https://heavy.example/{n}</link>\
+             <description>&lt;p{tag}&gt;words&lt;/p&gt;</description></item>"
+        )
+        .expect("a String is written");
+        items
+    });
+    let rss = format!("<rss><channel><title>Heavy</title>{items}</channel></rss>");
+    let started = Instant::now();
+    let feed = parse(&rss, &base()).expect("a feed");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(10), "read in {took:?}");
+    assert_eq!(
+        feed.entries.len(),
+        FEED_ENTRIES_PER_REFRESH,
+        "every entry is kept, read or not"
+    );
 }
