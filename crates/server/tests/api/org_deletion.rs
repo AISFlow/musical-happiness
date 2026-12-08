@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
     Container, ContainerVisibility, OrgKind, OrgWorkspace, UserWorkspace, WorkspaceRole,
 };
@@ -14,6 +15,7 @@ use fvoci_server::config::Configuration;
 use fvoci_store::{StoredProvider, Tenant};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::boards::new_board;
 use crate::common::{Client, PASSWORD, Setup, TestServer};
@@ -741,4 +743,116 @@ async fn a_passkey_minted_with_a_password_after_the_policy_is_on_waits_a_day() {
 
     ts.teardown().await;
     smtp.stop().await;
+}
+
+/// Regression for R2 P2-4: `DELETE /org/{orgId}/oidc` and `DELETE /org/{orgId}/geo-settings`
+/// enforce `require_org_passkey_step_up` when the organization requires passkeys.
+#[tokio::test]
+async fn deleting_oidc_or_geo_settings_requires_passkey_step_up_when_org_requires_passkeys() {
+    let fake = FakeProvider::start().await;
+    let ts = Setup::native()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(|config| {
+            open_with_plans(config);
+            with_key_and_private_addresses(config);
+        })
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, admin1, _admin1_key) = setup_passkey_required_org(&ts).await;
+
+    // Configure both OIDC (ssoRequired=false) and geo settings with the passkey-stepped admin.
+    admin1
+        .put(
+            &format!("/org/{org_id}/oidc"),
+            &json!({
+                "issuer": fake.issuer,
+                "clientId": crate::fake_oidc::CLIENT_ID,
+                "clientSecret": crate::fake_oidc::CLIENT_SECRET,
+                "autoJoin": true,
+                "enabled": true,
+            }),
+        )
+        .await
+        .check_ok();
+    admin1
+        .put(
+            &format!("/org/{org_id}/geo-settings"),
+            &json!({"enabled": true, "apiKey": "AIzaSy-test-org-key-123456"}),
+        )
+        .await
+        .check_ok();
+
+    // Password-only session (no passkey step-up) is refused on both DELETE endpoints.
+    let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
+    for refused in [
+        pw_only.delete(&format!("/org/{org_id}/oidc")).await,
+        pw_only.delete(&format!("/org/{org_id}/geo-settings")).await,
+    ] {
+        refused.check_forbidden();
+        assert_eq!(
+            refused.error_reason(),
+            "passkey_step_up_required",
+            "{}: {}",
+            refused.path,
+            refused.text()
+        );
+    }
+
+    // Passkey-stepped admin can delete both.
+    admin1
+        .delete(&format!("/org/{org_id}/oidc"))
+        .await
+        .check_no_content();
+    let reset: Value = admin1
+        .delete(&format!("/org/{org_id}/geo-settings"))
+        .await
+        .ok_json();
+    assert_eq!(reset["hasOrgApiKey"], json!(false), "{reset}");
+
+    ts.teardown().await;
+    fake.stop();
+}
+
+/// Regression for R2 P2-5: scheduling an organization for deletion immediately evicts
+/// authenticated WebSocket subscribers of its workspaces (`workspaceUnsubscribed`).
+#[tokio::test]
+async fn scheduling_org_deletion_unsubscribes_workspace_websocket_listeners() {
+    let ts = Setup::native()
+        .configure(open)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, workspace_id) = start_org(&ts.client).await;
+    let_in(&ts, &org_id, &workspace_id, &ts.client2).await;
+
+    let mut member_ws = ts.client2.connect_websocket().await;
+    let subscribe = json!({"type": "subscribeWorkspace", "workspaceId": workspace_id});
+    member_ws
+        .send(Message::Text(subscribe.to_string().into()))
+        .await
+        .expect("subscribe sent");
+    crate::common::carried_out(ts.app.ws(), &mut member_ws).await;
+
+    let admin = with_password_step_up(&ts, &ts.client).await;
+    ask(&admin, &org_id, DOOMED).await.check_ok();
+
+    let unsub = tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(frame) = member_ws.next().await {
+            if let Message::Text(text) = frame.expect("ws frame") {
+                let message: Value = serde_json::from_str(&text).expect("json");
+                if message["type"] == "workspaceUnsubscribed" {
+                    return message;
+                }
+            }
+        }
+        panic!("websocket closed before workspaceUnsubscribed");
+    })
+    .await
+    .expect("workspaceUnsubscribed arrives immediately");
+    assert_eq!(unsub["workspaceId"], json!(workspace_id), "{unsub}");
+
+    ts.teardown().await;
 }

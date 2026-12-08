@@ -876,43 +876,60 @@ async fn of_two_uses_at_once_one_is_taken() {
     test.teardown().await;
 }
 
+mod passkey_races;
+
+fn passkey_to_add<'a>(
+    user_id: &'a str,
+    session_id: &'a str,
+    credential_id: &'a [u8],
+    label: &'a str,
+    now: i64,
+) -> fvoci_store::PasskeyToAdd<'a> {
+    fvoci_store::PasskeyToAdd {
+        user_id,
+        session_id,
+        fresh_sign_in_millis: 5 * 60 * 1000,
+        credential_id,
+        public_key: &[1, 2, 3],
+        algorithm: -7,
+        sign_count: 0,
+        backup_eligible: false,
+        backed_up: false,
+        transports: &[],
+        label,
+        now,
+    }
+}
+
 /// Passkeys registered before an email change stay on revert, while passkeys registered
 /// after the change (even in the same millisecond) are deleted and reported in
 /// `removed_passkeys`.
 #[tokio::test]
 async fn passkeys_made_after_the_change_are_removed_on_revert_and_earlier_ones_stay() {
-    use fvoci_model::passkey::PasskeyMadeBy;
-    use fvoci_store::{PasskeyAdded, PasskeyToAdd};
-
-    fn passkey_to_add<'a>(
-        user_id: &'a str,
-        credential_id: &'a [u8],
-        label: &'a str,
-        now: i64,
-    ) -> PasskeyToAdd<'a> {
-        PasskeyToAdd {
-            user_id,
-            credential_id,
-            public_key: &[1, 2, 3],
-            algorithm: -7,
-            sign_count: 0,
-            backup_eligible: false,
-            backed_up: false,
-            transports: &[],
-            label,
-            made_by: PasskeyMadeBy::Password,
-            step_up_passkey_id: None,
-            now,
-        }
-    }
+    use fvoci_store::{PasskeyAdded, PasskeyUse};
 
     let test = common::setup().await;
     let store = &test.store;
     account(store, "first").await;
     let ada = account(store, "ada").await;
+    let sess = session(store, &ada.id, "digest-passkey-revert").await;
+    assert!(
+        store
+            .confirm_session_password(
+                ConfirmedPassword {
+                    session_id: &sess.id,
+                    user_id: &ada.id,
+                    seen_password_hash: HASH,
+                },
+                "digest-passkey-revert-pw",
+                T0,
+            )
+            .await
+            .expect("confirmed")
+    );
     let PasskeyAdded::Added(before) = store
         .add_passkey(
-            passkey_to_add(&ada.id, b"cred-before", "Owner Key", T0),
+            passkey_to_add(&ada.id, &sess.id, b"cred-before", "Owner Key", T0),
             None,
         )
         .await
@@ -921,9 +938,26 @@ async fn passkeys_made_after_the_change_are_removed_on_revert_and_earlier_ones_s
         panic!("expected before passkey to be added");
     };
     moved(store, &ada.id, "ada@new.example.test", "back", T0).await;
+    assert!(
+        store
+            .step_up_with_passkey(
+                &sess.id,
+                &ada.id,
+                PasskeyUse {
+                    passkey_id: &before.id,
+                    seen_count: 0,
+                    sign_count: 1,
+                    backed_up: false,
+                    now: T0,
+                },
+                "digest-passkey-revert-pk",
+            )
+            .await
+            .expect("stepped up")
+    );
     let PasskeyAdded::Added(after) = store
         .add_passkey(
-            passkey_to_add(&ada.id, b"cred-after", "Intruder Key", T0),
+            passkey_to_add(&ada.id, &sess.id, b"cred-after", "Intruder Key", T0),
             None,
         )
         .await

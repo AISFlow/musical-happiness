@@ -4,8 +4,8 @@
 
 use fvoci_model::passkey::{
     NewPasskey, PASSKEY_CEREMONY_MILLIS, PASSKEYS_PER_ACCOUNT_MAX, Passkey, PasskeyAlgorithm,
-    PasskeyAuthenticatorSelection, PasskeyCreationOptions, PasskeyDescriptor, PasskeyMadeBy,
-    PasskeyRelyingParty, PasskeyRename, PasskeyUser, StepUpMethod, passkey_label,
+    PasskeyAuthenticatorSelection, PasskeyCreationOptions, PasskeyDescriptor, PasskeyRelyingParty,
+    PasskeyRename, PasskeyUser, passkey_label,
 };
 use fvoci_model::{Session, User, new_id};
 use fvoci_store::{
@@ -15,7 +15,7 @@ use fvoci_store::{
 
 use super::App;
 use super::mail::{Mailer, PasskeyAddedMail};
-use super::oidc_pending::require_fresh_sign_in;
+use super::oidc_pending::{FRESH_SIGN_IN_MILLIS, require_fresh_sign_in};
 use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
 use crate::auth::webauthn::{self, ALGORITHMS, ClientData, RelyingParty};
@@ -128,11 +128,11 @@ impl App {
         if !taken.is_of(&session.user_id, &session.id) {
             return Err(refused(webauthn::Refused::Malformed("challenge")));
         }
-        // The proof is asked again as the account stands now: a passkey made meanwhile
-        // with another challenge of the same session asks for a passkey step-up.
+        // Fast-fail proof check before WebAuthn verification; the store re-verifies
+        // the session, existing passkeys, and authorizing passkey atomically under lock.
         let user = self.user(&session.user_id).await?;
         let existing = self.store().passkey_credentials_of_user(&user.id).await?;
-        let made_by = require_proof_to_make(session, &user, &existing)?;
+        require_proof_to_make(session, &user, &existing)?;
         let made = webauthn::verify_registration(&party, &new.credential).map_err(refused)?;
         let notice = if self.config().mail_enabled() {
             let id = new_id();
@@ -151,6 +151,8 @@ impl App {
             .add_passkey(
                 PasskeyToAdd {
                     user_id: &session.user_id,
+                    session_id: &session.id,
+                    fresh_sign_in_millis: FRESH_SIGN_IN_MILLIS,
                     credential_id: &made.credential_id,
                     public_key: &made.cose_key,
                     algorithm: made.algorithm,
@@ -159,9 +161,7 @@ impl App {
                     backed_up: made.backed_up,
                     transports: &transports_of(&new.credential.response.transports),
                     label: &label,
-                    made_by,
-                    step_up_passkey_id: session.step_up_passkey_id.as_deref(),
-                    now,
+                    now: now_millis(),
                 },
                 draft,
             )
@@ -177,6 +177,19 @@ impl App {
             PasskeyAdded::Limit => Err(too_many_passkeys()),
             PasskeyAdded::Taken => Err(refused(webauthn::Refused::Malformed("credential"))),
             PasskeyAdded::AccountGone => Err(AppError::not_found("account")),
+            PasskeyAdded::SessionEnded => Err(AppError::unauthorized("the session has ended")),
+            PasskeyAdded::StepUpRequired => Err(AppError::forbidden(
+                "show the account's password or a passkey again first",
+            )
+            .with_reason(Reason::StepUpRequired)),
+            PasskeyAdded::PasskeyStepUpRequired => Err(AppError::forbidden(
+                "step up with a passkey: the organization requires passkeys",
+            )
+            .with_reason(Reason::PasskeyStepUpRequired)),
+            PasskeyAdded::SignInAgain => Err(AppError::forbidden(
+                "sign in through the provider again to make a passkey",
+            )
+            .with_reason(Reason::SignInAgain)),
         }
     }
 
@@ -246,22 +259,18 @@ fn require_proof_to_make<T>(
     session: &Session,
     user: &User,
     existing: &[T],
-) -> Result<PasskeyMadeBy, AppError> {
+) -> Result<(), AppError> {
     let now = now_millis();
     if !existing.is_empty() {
         require_step_up(session, now, StepUpRule::PasskeyOnly)?;
-        return Ok(PasskeyMadeBy::Passkey);
+        return Ok(());
     }
     let has_password = !user.password_hash.is_empty() && user.password_locked_at.is_none();
     if has_password || session.step_up.is_some() {
-        let step_up = require_step_up(session, now, StepUpRule::Any)?;
-        Ok(match step_up.method {
-            StepUpMethod::Password => PasskeyMadeBy::Password,
-            StepUpMethod::Passkey => PasskeyMadeBy::Passkey,
-        })
+        require_step_up(session, now, StepUpRule::Any)?;
+        Ok(())
     } else {
-        require_fresh_sign_in(session, now, "make a passkey")?;
-        Ok(PasskeyMadeBy::Bootstrap)
+        require_fresh_sign_in(session, now, "make a passkey")
     }
 }
 
