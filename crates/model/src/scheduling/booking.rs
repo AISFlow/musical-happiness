@@ -130,12 +130,16 @@ impl BookingPageSettings {
                 "at most 2000 characters",
             );
         }
-        if [&self.title, &self.description]
-            .iter()
-            .any(|text| has_control(text, Lines::Many))
-        {
+        if has_control(&self.title, Lines::One) {
             refused.refuse(
                 "title",
+                RefusalReason::InvalidCharacters,
+                "no control characters or line breaks",
+            );
+        }
+        if has_control(&self.description, Lines::Many) {
+            refused.refuse(
+                "description",
                 RefusalReason::InvalidCharacters,
                 "no control characters",
             );

@@ -12,6 +12,7 @@ use fvoci_model::scheduling::booking::{
 };
 use fvoci_model::{RefusalReason, Refusals};
 
+use super::booking_claim::{host_manages_cards, take_host_turn};
 use super::rows::hold_board;
 use crate::Store;
 use crate::db::{Id, Param, Row, Scope, Time};
@@ -58,6 +59,11 @@ impl Store {
         page.settings.validate()?;
         self.transaction(async |scope| {
             hold_board(scope, &page.board_id).await?;
+            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
+                return Err(StoreError::not_found("booking page"));
+            }
+            let org_id = scope.org_id().ok_or(StoreError::NoOrganization)?;
+            take_host_turn(scope, &org_id, &page.host_id).await?;
             let mut sql = scope.sql("SELECT count(*) FROM booking_pages WHERE host_id = ");
             sql.bind(Id(&page.host_id));
             let held = count(scope, sql).await?;
@@ -111,8 +117,24 @@ impl Store {
         .await
     }
 
+    /// The single booking page `of` names, if it belongs to the host on a live board of
+    /// the workspace; `None` otherwise.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails, and [`StoreError::Corrupt`]
+    /// for a page this server cannot read.
+    pub async fn booking_page_of(
+        &self,
+        of: HostPage<'_>,
+    ) -> Result<Option<BookingPage>, StoreError> {
+        self.with_conn(async |scope| page_of_host(scope, of).await)
+            .await
+    }
+
     /// Changes the page `of` names as `patch` says, with its board held.
-    /// `None` for a page that is not theirs.
+    /// `None` for a page that is not theirs, or whose host may no longer manage cards on
+    /// its board.
     ///
     /// # Errors
     ///
@@ -128,6 +150,9 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
+            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
+                return Ok(None);
+            }
             patch.apply(&mut page.settings);
             page.settings.validate()?;
             page.updated_at = at;
@@ -145,7 +170,8 @@ impl Store {
     }
 
     /// Gives the page `of` names the token `token`: its address before opens
-    /// nothing from the commit on. `None` for a page that is not theirs.
+    /// nothing from the commit on. `None` for a page that is not theirs, or whose host
+    /// may no longer manage cards on its board.
     ///
     /// # Errors
     ///
@@ -160,6 +186,9 @@ impl Store {
             let Some(mut page) = held_page(scope, of).await? else {
                 return Ok(None);
             };
+            if !host_manages_cards(scope, &page.board_id, &page.host_id).await? {
+                return Ok(None);
+            }
             let mut sql = scope.sql("UPDATE booking_pages SET token = ");
             sql.bind(token)
                 .push_bind(", updated_at = ", Time(at))
@@ -327,11 +356,11 @@ async fn held_page(
     page_of_host(scope, of).await
 }
 
-/// Appends that the page is on a board of `workspace_id`.
+/// Appends that the page is on a live non-template board of `workspace_id`.
 fn push_in_workspace(sql: &mut crate::db::Sql, workspace_id: &str) {
     sql.push(" AND container_id IN (SELECT c.id FROM containers AS c WHERE c.workspace_id = ")
         .bind(Id(workspace_id))
-        .push(")");
+        .push(" AND c.kind = 'board' AND c.is_template = false)");
 }
 
 /// Binds the settings after a token: `, title, …, enabled`.

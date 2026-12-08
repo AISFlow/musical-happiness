@@ -103,6 +103,17 @@ pub fn card_deadline_mode(
     }
 }
 
+/// The end instant of a timed due span (`{"from": start_ms, "to": end_ms}`), in
+/// milliseconds since the Unix epoch; `None` for a single timestamp, a calendar date, or a
+/// date range.
+#[must_use]
+pub fn card_due_end_millis(values: &JsonMap, due_property_id: Option<&str>) -> Option<i64> {
+    let obj = values.get(due_property_id?)?.as_object()?;
+    crate::date_value::check_date_value(obj).ok()?;
+    obj.get("from")?.as_i64()?;
+    obj.get("to")?.as_i64()
+}
+
 /// The deadline of a card's `values` by its board's due property, whose days end as
 /// `mode` says: what [`extract_card_due_point`] gives, with a whole day due in UTC or
 /// `AoE` turned into the moment it ends, and the day into that moment's day in UTC. A
@@ -253,6 +264,22 @@ mod tests {
         let values = values.as_object().expect("an object");
         let point = deadline_point(values, Some("due"), DeadlineTzMode::Aoe).expect("due");
         assert_eq!(point.due_millis, Some(1_772_703_000_000));
+    }
+
+    #[test]
+    fn a_timed_span_is_due_at_its_start_and_keeps_its_end() {
+        let start = 1_772_703_000_000_i64;
+        let end = start + 20 * 60_000;
+        let values = json!({"due": {"from": start, "to": end}});
+        let values = values.as_object().expect("an object");
+        let point = deadline_point(values, Some("due"), DeadlineTzMode::Aoe).expect("due");
+        assert_eq!(point.due_millis, Some(start));
+        assert_eq!(super::card_due_end_millis(values, Some("due")), Some(end));
+        let single = json!({"due": {"from": start}});
+        assert_eq!(
+            super::card_due_end_millis(single.as_object().expect("an object"), Some("due")),
+            None
+        );
     }
 
     #[test]

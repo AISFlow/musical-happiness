@@ -93,7 +93,7 @@ impl Content {
         let (subject, intro, ending) = match language {
             Language::Korean => (
                 format!("예약이 확정되었습니다: {title}"),
-                format!("{title} 예약이 확정되었습니다. 시간: {local} (UTC {utc})."),
+                format!("{title} 예약이 확정되었습니다. 시간: {local} ({utc})."),
                 "시간을 바꾸거나 취소하려면 예약을 받은 분께 직접 연락해 주세요.",
             ),
             Language::English => (
@@ -110,5 +110,31 @@ impl Content {
             link,
             language,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Booked, Content, Language};
+
+    #[test]
+    fn korean_booking_confirmation_does_not_repeat_utc() {
+        let booked = Booked {
+            title: "오피스 아워",
+            local: "2026-03-05 14:00 – 14:20 (Asia/Seoul)".to_owned(),
+            utc: "2026-03-05 05:00 UTC".to_owned(),
+        };
+        let content =
+            Content::booking_confirmation("https://example.com/", Language::Korean, &booked);
+        assert!(
+            content.plain.contains("(2026-03-05 05:00 UTC)"),
+            "{}",
+            content.plain
+        );
+        assert!(
+            !content.plain.contains("UTC 2026-03-05 05:00 UTC"),
+            "{}",
+            content.plain
+        );
     }
 }

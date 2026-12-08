@@ -25,8 +25,12 @@ pub(crate) use consents::forget_gone_cards as forget_consents_of_gone_cards;
 pub(crate) use rows::find_form;
 
 pub use booking::HostPage;
-pub(crate) use booking_claim::public_page;
 pub use booking_claim::{BookingTaken, OpenBooking, SlotClaim};
+pub(crate) use booking_claim::{
+    forget_gone_cards as forget_booking_cards,
+    forget_host_in_organization as forget_booking_host_in_organization,
+    forget_host_in_workspace as forget_booking_host_in_workspace, public_page,
+};
 pub use intake::{FormCard, FormTaken};
 use rows::{FORM_COLUMNS, form_of_row, hold_board, insert_form, write_settings};
 

@@ -101,7 +101,7 @@ pub fn extract_card_due_point(
             due_key: format!("d:{day}"),
         });
     }
-    let millis = target.as_i64()?;
+    let millis = obj["from"].as_i64()?;
     let due_date = utc_date(millis)?;
     Some(CardDuePoint {
         due_date,
