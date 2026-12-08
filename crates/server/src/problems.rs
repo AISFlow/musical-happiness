@@ -261,7 +261,7 @@ fn describe_reason(reason: Reason) -> &'static str {
 /// geo proxy, a plan, a page's seals, the search of bodies, a wiki's tree or editing together.
 fn describe_the_rest(reason: Reason) -> &'static str {
     sign_in::describe_sign_in(reason)
-        .or_else(|| geo::describe_geo(reason))
+        .or_else(|| geo::describe_geo(reason).or_else(|| geo::describe_reader(reason)))
         .or_else(|| plans::describe_plans(reason))
         .or_else(|| describe_transfer(reason))
         .or_else(|| archive::describe_archive(reason))

@@ -15,6 +15,7 @@ pub(crate) const NO_LAYER: &[&str] = &[
     "form_urlencoded",
     "futures_util",
     "getrandom",
+    "html5ever",
     "idna",
     "jiff",
     "libc",
