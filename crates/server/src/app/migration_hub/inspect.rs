@@ -10,7 +10,7 @@ use std::path::Path;
 
 use fvoci_model::{
     BlockType, CleanFilename, OrgRole, SPREADSHEET_MAX_BYTES, SpreadsheetFormat, TABLE_MAX_COLUMNS,
-    TABLE_MAX_ROWS, WorkspaceMember, WorkspaceRole,
+    TABLE_MAX_ROWS, WorkspaceMember,
 };
 
 use super::authors::match_authors_to_workspace;
@@ -66,12 +66,7 @@ pub(super) async fn sniff_and_inspect(
     let largest_file = app.file_limits().await?.largest_file;
     let limits = BundleLimits::for_largest_file(largest_file);
     let ext = lowercase_extension(file_name);
-    let active_members: Vec<WorkspaceMember> = app
-        .workspace_members(workspace_id)
-        .await?
-        .into_iter()
-        .filter(|member| member.role != WorkspaceRole::Guest)
-        .collect();
+    let active_members: Vec<WorkspaceMember> = app.active_workspace_workers(workspace_id).await?;
 
     let raw = dispatch_inspection(
         app,

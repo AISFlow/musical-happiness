@@ -7,8 +7,10 @@ use std::collections::BTreeSet;
 
 use fvoci_model::{
     Block, Container, ContainerKinds, ContainerRole, ContainerVisibility, InstanceRole, OrgRole,
-    RefusalReason, Refusals, WorkspaceRole,
+    RefusalReason, Refusals, WorkspaceMember, WorkspaceRole,
 };
+
+use super::workspace_membership::SELECT_MEMBERS;
 
 use crate::audit::AuditActor;
 use crate::db::{Id, LockRank, RowLock, Scope, Sql, Time};
@@ -87,6 +89,29 @@ impl Store {
             sql.bind(Id(workspace_id))
                 .push_bind(" AND role <> ", WorkspaceRole::Guest.as_str())
                 .push(" ORDER BY user_id");
+            scope.all(sql).await
+        })
+        .await
+    }
+
+    /// Active, non-guest members of a workspace in use of the handle's organization
+    /// (`users.deleted_at IS NULL`), ordered by oldest membership first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::NoOrganization`] if the handle names none, and
+    /// [`StoreError::Database`] if the query fails.
+    pub async fn get_active_workspace_workers(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<WorkspaceMember>, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope.sql(SELECT_MEMBERS);
+            sql.bind(Id(workspace_id))
+                .push_bind(" AND t.org_id = ", scope.org()?)
+                .push(" AND t.deleted_at IS NULL AND u.deleted_at IS NULL")
+                .push_bind(" AND wm.role <> ", WorkspaceRole::Guest.as_str())
+                .push(" ORDER BY wm.created_at, wm.user_id");
             scope.all(sql).await
         })
         .await

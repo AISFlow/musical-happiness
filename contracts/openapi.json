@@ -5181,6 +5181,96 @@
         ],
         "type": "string"
       },
+      "DavToken": {
+        "description": "A WebDAV device token as listed in user settings (never carries the raw secret).",
+        "properties": {
+          "createdAt": {
+            "description": "Creation time in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "expiresAt": {
+            "description": "Optional expiration time in milliseconds since Unix epoch.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Token identifier.",
+            "type": "string"
+          },
+          "lastUsedAt": {
+            "description": "Last-used time in milliseconds since Unix epoch, if ever used.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "User-chosen label.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "Organization the token is bound to.",
+            "type": "string"
+          },
+          "orgName": {
+            "description": "Display name of the organization.",
+            "type": "string"
+          },
+          "scopes": {
+            "description": "Granted capability scopes (`dav`, `library_sync`).",
+            "items": {
+              "$ref": "#/components/schemas/DavTokenScope"
+            },
+            "type": "array"
+          },
+          "tokenPrefix": {
+            "description": "Non-secret prefix (`fvoci_dav_` + 6 chars) for identification.",
+            "type": "string"
+          },
+          "userId": {
+            "description": "Owning user.",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "Optional workspace root restriction; `None` reaches the member's personal root and\nall permitted workspaces in `org_id`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "workspaceName": {
+            "description": "Display name of the restricted workspace, when `workspace_id` is set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "createdAt",
+          "id",
+          "name",
+          "orgId",
+          "orgName",
+          "scopes",
+          "tokenPrefix",
+          "userId"
+        ],
+        "type": "object"
+      },
+      "DavTokenScope": {
+        "description": "Capabilities a `DavToken` grants.",
+        "enum": [
+          "dav",
+          "library_sync"
+        ],
+        "type": "string"
+      },
       "DeleteAccountRequest": {
         "description": "A request to delete the account of the session.",
         "properties": {
@@ -8132,6 +8222,24 @@
         ],
         "type": "object"
       },
+      "IssuedDavToken": {
+        "description": "Response body of `POST /api/v1/users/me/dav-tokens` (secret returned once).",
+        "properties": {
+          "davToken": {
+            "$ref": "#/components/schemas/DavToken",
+            "description": "Stored token metadata."
+          },
+          "token": {
+            "description": "Raw token secret to use as the HTTP Basic password (never stored or shown again).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "davToken",
+          "token"
+        ],
+        "type": "object"
+      },
       "IssuedWebhookEndpoint": {
         "description": "An endpoint with its signing secret: the one answer that shows the secret, to its\nregistration and to the rotation of its secret.",
         "properties": {
@@ -9624,6 +9732,50 @@
         "required": [
           "title",
           "startsAt"
+        ],
+        "type": "object"
+      },
+      "NewDavToken": {
+        "additionalProperties": false,
+        "description": "Request body for `POST /api/v1/users/me/dav-tokens`.",
+        "properties": {
+          "expiresInDays": {
+            "description": "Optional lifetime in days (1–365); omit for a non-expiring device token.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "User-chosen label (1–80 chars after trimming).",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "Target organization identifier (optional when `workspace_id` is given or when\nissuing for the caller's personal space).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopes": {
+            "description": "Requested scopes (defaults to `[Dav]` if omitted).",
+            "items": {
+              "$ref": "#/components/schemas/DavTokenScope"
+            },
+            "type": "array"
+          },
+          "workspaceId": {
+            "description": "Optional single-workspace restriction inside `org_id`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -14078,6 +14230,7 @@
           "mail_utilization",
           "active_orgs_forms",
           "active_orgs_mcp",
+          "active_orgs_webdav",
           "edu_conversions"
         ],
         "type": "string"
@@ -27811,6 +27964,117 @@
         "summary": "Record re-consent to active policies",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/users/me/dav-tokens": {
+      "get": {
+        "description": "Returns every live (unrevoked, unexpired) WebDAV device token owned by the session user\nacross their organizations, newest first. Never includes raw token secrets.",
+        "operationId": "getDavTokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DavToken"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Active WebDAV device tokens."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List active WebDAV device tokens",
+        "tags": [
+          "api-tokens"
+        ]
+      },
+      "post": {
+        "description": "Creates a per-device WebDAV / library-sync token (`fvoci_dav_…`) and returns the raw\nsecret once. The raw secret is used as the HTTP Basic password for `/dav/…` clients\n(macOS Finder, Windows `WebClient`, Zotero, rclone); only its SHA-256 digest is stored.\nOptional `workspaceId` restricts the token to a single workspace root; omitting both\n`orgId` and `workspaceId` binds the token to the caller's personal space. An account\nholds at most 25 live device tokens in an organization (fewer if its plan says so),\ncounted apart from its API tokens.",
+        "operationId": "createDavToken",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewDavToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedDavToken"
+                }
+              }
+            },
+            "description": "The issued device token, shown this once."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Issue a WebDAV device token",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/users/me/dav-tokens/{tokenId}": {
+      "delete": {
+        "description": "Immediately revokes the token so subsequent `/dav/…` and library-sync requests using it\nreceive 401. Returns 404 if the token does not belong to the caller or is already revoked.",
+        "operationId": "revokeDavToken",
+        "parameters": [
+          {
+            "description": "The identifier of the WebDAV device token.",
+            "in": "path",
+            "name": "tokenId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The WebDAV device token has been revoked."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Revoke a WebDAV device token",
+        "tags": [
+          "api-tokens"
         ]
       }
     },

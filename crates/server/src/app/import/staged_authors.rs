@@ -20,6 +20,12 @@ pub(crate) const MAX_DETECTED_AUTHORS: usize = 200;
 /// Maximum characters kept in an extracted external display name or email.
 pub(crate) const MAX_DISPLAY_CHARS: usize = 120;
 
+/// Maximum distinct external authors accepted from a single CSV cell.
+pub(crate) const MAX_AUTHORS_PER_CELL: usize = 16;
+
+/// Maximum distinct external authors retained per individual block.
+const MAX_AUTHORS_PER_BLOCK: usize = 16;
+
 /// Maximum characters of a Markdown entry's prefix inspected for YAML frontmatter.
 const FRONTMATTER_SCAN_CHARS: usize = 4096;
 
@@ -56,6 +62,9 @@ impl AuthorCollector {
         self.seen
             .entry(author.external_key.clone())
             .or_insert(author);
+        if self.seen.len() > MAX_DETECTED_AUTHORS {
+            self.seen.pop_last();
+        }
     }
 
     /// Associates one or more external authors with the exact generated `block_id`.
@@ -65,11 +74,12 @@ impl AuthorCollector {
         authors: impl IntoIterator<Item = StagedAuthor>,
     ) {
         for author in authors {
-            let pair = (author.external_key.clone(), author.display_name.clone());
-            self.by_block_id
-                .entry(block_id.to_owned())
-                .or_default()
-                .push(pair);
+            let entry = self.by_block_id.entry(block_id.to_owned()).or_default();
+            if entry.len() < MAX_AUTHORS_PER_BLOCK
+                && !entry.iter().any(|(k, _)| k == &author.external_key)
+            {
+                entry.push((author.external_key.clone(), author.display_name.clone()));
+            }
             self.record_author(author);
         }
     }
@@ -81,7 +91,14 @@ impl AuthorCollector {
         pairs: impl IntoIterator<Item = (String, String)>,
     ) {
         let entry = self.by_block_id.entry(block_id.to_owned()).or_default();
-        entry.extend(pairs);
+        for (key, name) in pairs {
+            if entry.len() >= MAX_AUTHORS_PER_BLOCK {
+                break;
+            }
+            if !entry.iter().any(|(k, _)| k == &key) {
+                entry.push((key, name));
+            }
+        }
     }
 
     /// Adds kept external linked attachments (e.g. from open Trello cards).
@@ -163,10 +180,19 @@ pub(crate) fn find_csv_author_column(headers: &[String]) -> Option<usize> {
 
 /// Parses a comma-separated Notion CSV author cell into deduplicated [`StagedAuthor`] items.
 pub(crate) fn parse_csv_author_cell(cell: &str) -> Vec<StagedAuthor> {
-    let mut out = Vec::new();
+    let mut out: Vec<StagedAuthor> = Vec::new();
     for part in cell.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if out.len() >= MAX_AUTHORS_PER_CELL {
+            break;
+        }
         if let Some((display, email)) = split_name_and_email(part) {
-            out.push(named_author(&display, email));
+            let author = named_author(&display, email);
+            if !out
+                .iter()
+                .any(|existing| existing.external_key == author.external_key)
+            {
+                out.push(author);
+            }
         }
     }
     out
@@ -256,42 +282,10 @@ mod tests {
                 { "id": "l-closed", "name": "Archived", "closed": true, "pos": 2.0 }
             ],
             "cards": [
-                {
-                    "id": "c-closed",
-                    "name": "Old Closed Card",
-                    "closed": true,
-                    "idList": "l-open",
-                    "pos": 0.5,
-                    "idMembers": ["m-alice"],
-                    "attachments": [{ "name": "Ignored", "url": "https://example.com/closed.pdf" }]
-                },
-                {
-                    "id": "c-in-closed-list",
-                    "name": "Closed List Card",
-                    "closed": false,
-                    "idList": "l-closed",
-                    "pos": 0.8,
-                    "idMembers": ["m-alice"],
-                    "attachments": [{ "name": "Ignored2", "url": "https://example.com/list.pdf" }]
-                },
-                {
-                    "id": "c-dup-1",
-                    "name": "Same Title",
-                    "closed": false,
-                    "idList": "l-open",
-                    "pos": 1.0,
-                    "idMembers": ["m-alice"],
-                    "attachments": [{ "name": "Kept", "url": "https://example.com/kept.pdf" }]
-                },
-                {
-                    "id": "c-dup-2",
-                    "name": "Same Title",
-                    "closed": false,
-                    "idList": "l-open",
-                    "pos": 2.0,
-                    "idMembers": ["m-bob"],
-                    "attachments": []
-                }
+                { "id": "c-closed", "name": "Old Closed Card", "closed": true, "idList": "l-open", "pos": 0.5, "idMembers": ["m-alice"], "attachments": [{ "name": "Ignored", "url": "https://example.com/closed.pdf" }] },
+                { "id": "c-in-closed-list", "name": "Closed List Card", "closed": false, "idList": "l-closed", "pos": 0.8, "idMembers": ["m-alice"], "attachments": [{ "name": "Ignored2", "url": "https://example.com/list.pdf" }] },
+                { "id": "c-dup-1", "name": "Same Title", "closed": false, "idList": "l-open", "pos": 1.0, "idMembers": ["m-alice"], "attachments": [{ "name": "Kept", "url": "https://example.com/kept.pdf" }] },
+                { "id": "c-dup-2", "name": "Same Title", "closed": false, "idList": "l-open", "pos": 2.0, "idMembers": ["m-bob"], "attachments": [] }
             ],
             "actions": [
                 {
@@ -456,5 +450,31 @@ mod tests {
         assert_eq!(cards.len(), 2);
         assert_eq!(staged.authors.by_block_id[&cards[0].id][0].1, "Carol");
         assert_eq!(staged.authors.by_block_id[&cards[1].id][0].1, "Dave");
+    }
+
+    #[test]
+    fn csv_author_cell_and_collector_are_deduplicated_and_bounded() {
+        use super::{
+            AuthorCollector, MAX_AUTHORS_PER_BLOCK, MAX_AUTHORS_PER_CELL, MAX_DETECTED_AUTHORS,
+            StagedAuthor, parse_csv_author_cell,
+        };
+        let repeated = "Alice, ".repeat(20_000);
+        assert_eq!(parse_csv_author_cell(&repeated).len(), 1);
+        let many = (0..64)
+            .map(|i| format!("User{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        assert_eq!(parse_csv_author_cell(&many).len(), MAX_AUTHORS_PER_CELL);
+        let mut collector = AuthorCollector::default();
+        for i in 0..(MAX_DETECTED_AUTHORS + 50) {
+            let a = StagedAuthor {
+                external_key: format!("k:{i:04}"),
+                display_name: format!("U{i}"),
+                email: None,
+            };
+            collector.record_block("blk-1", [a.clone(), a]);
+        }
+        assert_eq!(collector.seen.len(), MAX_DETECTED_AUTHORS);
+        assert_eq!(collector.by_block_id["blk-1"].len(), MAX_AUTHORS_PER_BLOCK);
     }
 }

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use fvoci_model::{Block, BlockType, Body, OrgRole, WorkspaceMember, WorkspaceRole, is_id};
+use fvoci_model::{Block, BlockType, Body, OrgRole, WorkspaceMember, is_id};
 use unicode_normalization::UnicodeNormalization as _;
 
 use super::registry::{
@@ -32,10 +32,9 @@ pub(super) async fn validate_author_map(
     if raw_map.is_empty() {
         return Ok(HashMap::new());
     }
-    let members = app.workspace_members(workspace_id).await?;
+    let members = app.active_workspace_workers(workspace_id).await?;
     let active_ids: HashSet<&str> = members
         .iter()
-        .filter(|member| member.role != WorkspaceRole::Guest)
         .map(|member| member.user_id.as_str())
         .collect();
 

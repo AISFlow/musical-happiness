@@ -681,6 +681,7 @@ async fn blue_team_regressions_throttling_toctou_extensions_atomicity_guests_and
 
     assert_csv_dup_and_atomic_doc(&ts).await;
     assert_toctou_refuses_bad_authors(&ts, &importer_id, &guest_id).await;
+    assert_pending_deletion_member_excluded(&ts, &alice_me.id).await;
     ts.teardown().await;
 }
 
@@ -798,4 +799,57 @@ async fn assert_toctou_refuses_bad_authors(
             "rejected transaction must leave zero containers persisted"
         );
     }
+}
+
+async fn assert_pending_deletion_member_excluded(ts: &crate::common::TestServer, pending_id: &str) {
+    // 8) Pending-deletion member (`users.deleted_at IS NOT NULL`) is excluded from inspect
+    // availableMembers/suggestedMemberId and rejected pre-claim with 400 without consuming upload.
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE users SET deleted_at = NOW() WHERE id = '{pending_id}'"
+        ))
+        .await
+        .expect("mark member pending deletion");
+    let zip = build_zip(&[(
+        "Team 0123456789abcdef0123456789abcdef/Doc 11111111222222223333333344444444.md",
+        b"---\nauthor: alice_bt\n---\n# Pending Deletion Check\n",
+    )]);
+    let upload_id = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "pending.zip", &zip).await;
+    let inspected = inspect_upload(&ts.client, &upload_id).await;
+    assert!(
+        !inspected["availableMembers"]
+            .as_array()
+            .expect("availableMembers")
+            .iter()
+            .any(|m| m["id"] == pending_id),
+        "pending-deletion user must not appear in availableMembers"
+    );
+    let authors = inspected["detectedAuthors"]
+        .as_array()
+        .expect("detectedAuthors");
+    assert_eq!(authors.len(), 1, "expected 1 detected author");
+    assert!(
+        authors[0]["suggestedMemberId"].is_null(),
+        "pending-deletion user must not be auto-suggested"
+    );
+    let key = authors[0]["externalKey"].as_str().expect("externalKey");
+    let rejected = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/commit"),
+            &json!({ "uploadId": upload_id, "authorMap": { key: pending_id } }),
+        )
+        .await;
+    assert_eq!(
+        rejected.status.as_u16(),
+        400,
+        "commit with pending-deletion authorMap target must return 400 pre-claim"
+    );
+    let re_inspected = inspect_upload(&ts.client, &upload_id).await;
+    assert_eq!(
+        re_inspected["detectedFormat"], "notion",
+        "pre-claim 400 must preserve the staged TUS upload for retry"
+    );
 }
