@@ -64,6 +64,11 @@ pub(super) enum Kind {
 }
 
 impl Page {
+    /// How many nodes the page holds.
+    pub(super) fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// The node at `index`.
     pub(super) fn item(&self, index: usize) -> &Item {
         &self.nodes[index]
@@ -108,20 +113,42 @@ impl Page {
 
     /// The text under `index`, its spaces as they are.
     pub(super) fn text(&self, index: usize) -> String {
+        self.text_bounded(index, usize::MAX)
+    }
+
+    /// Up to `limit` characters of the text under `index`, its spaces as they are.
+    pub(super) fn text_bounded(&self, index: usize, limit: usize) -> String {
         let mut text = String::new();
-        for at in self.descendants(index) {
-            if let Kind::Text(part) = &self.nodes[at].kind {
-                text.push_str(part);
+        let mut count = 0;
+        let mut stack = vec![index];
+        while let Some(at) = stack.pop() {
+            if count >= limit {
+                break;
+            }
+            match &self.nodes[at].kind {
+                Kind::Text(part) => {
+                    for c in part.chars() {
+                        if count >= limit {
+                            break;
+                        }
+                        text.push(c);
+                        count += 1;
+                    }
+                }
+                Kind::Document | Kind::Element { .. } => {
+                    stack.extend(self.nodes[at].children.iter().rev());
+                }
             }
         }
         text
     }
 
-    /// Takes the node at `index` out of the page, with what is under it.
-    pub(super) fn prune(&mut self, index: usize) {
-        let parent = self.nodes[index].parent;
-        if parent != index {
-            self.nodes[parent].children.retain(|&child| child != index);
+    /// Takes every node marked in `removed` out of the page, with what is under it.
+    pub(super) fn prune_all(&mut self, removed: &[bool]) {
+        for (index, item) in self.nodes.iter_mut().enumerate() {
+            if !removed[index] {
+                item.children.retain(|&child| !removed[child]);
+            }
         }
     }
 

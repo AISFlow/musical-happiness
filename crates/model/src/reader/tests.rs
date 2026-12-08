@@ -84,7 +84,12 @@ fn a_highlight_has_a_passage_and_offsets_in_order() {
     };
     assert!(refusals(" ", 0, 1));
     assert!(refusals("x", 5, 5));
-    assert!(refusals("x", 0, 100_001));
+    assert!(
+        !refusals("x", 109_900, 109_950),
+        "non-BMP UTF-16 offsets fit"
+    );
+    assert!(!refusals("x", 199_990, OFFSET_MAX_UTF16));
+    assert!(refusals("x", 0, OFFSET_MAX_UTF16 + 1));
     assert!(refusals(&"x".repeat(QUOTE_MAX_CHARS + 1), 0, 1));
     assert!(refusals("a\u{0}b", 0, 1));
     let note = PatchReaderHighlight {

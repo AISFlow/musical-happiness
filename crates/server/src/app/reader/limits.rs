@@ -1,6 +1,6 @@
 //! How often one user makes the reader fetch: [`PER_MINUTE`] fetches a minute, and up
-//! to [`BURST`] at once after a pause. Each user is counted apart; a clip, a
-//! subscription and a refresh asked for each count one, whatever they fetch.
+//! to [`BURST`] at once after a pause. Each user is counted apart; each outbound fetch
+//! counts one.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -31,12 +31,30 @@ pub(crate) struct Allowances {
 }
 
 impl Allowances {
-    /// Counts a fetch of `user_id` at `now`.
+    /// Counts one fetch of `user_id` at `now`.
     ///
     /// # Errors
     ///
     /// Returns how long the user is to wait if they asked too often.
     pub(super) fn take(&self, user_id: &str, now: Instant) -> Result<(), Duration> {
+        self.take_up_to(user_id, 1, now).map(|_| ())
+    }
+
+    /// Counts up to `wanted` fetches of `user_id` at `now`, returning how many (`1..=wanted`)
+    /// fit in the remaining allowance. Returns `Ok(0)` when `wanted == 0`.
+    ///
+    /// # Errors
+    ///
+    /// Returns how long the user is to wait if not even one fetch fits.
+    pub(super) fn take_up_to(
+        &self,
+        user_id: &str,
+        wanted: usize,
+        now: Instant,
+    ) -> Result<usize, Duration> {
+        if wanted == 0 {
+            return Ok(0);
+        }
         let full = BURST * COST;
         let mut users = self
             .users
@@ -53,11 +71,16 @@ impl Allowances {
         if left < COST {
             return Err(Duration::from_millis((COST - left).div_ceil(PER_MINUTE)));
         }
+        let available = usize::try_from(left / COST).unwrap_or(usize::MAX);
+        let taken = wanted.min(available);
+        let spent = u64::try_from(taken)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(COST);
         *allowance = Allowance {
-            left: left - COST,
+            left: left.saturating_sub(spent),
             at: now,
         };
-        Ok(())
+        Ok(taken)
     }
 }
 
@@ -91,5 +114,23 @@ mod tests {
             .expect("another user is counted apart");
         allowances.take("a", start + wait).expect("one came back");
         allowances.take("a", start + wait).expect_err("only one");
+    }
+
+    #[test]
+    fn take_up_to_charges_each_fetch_and_caps_at_remaining_allowance() {
+        let allowances = Allowances::default();
+        let start = Instant::now();
+        assert_eq!(allowances.take_up_to("batch", 0, start), Ok(0));
+        assert_eq!(allowances.take_up_to("batch", 5, start), Ok(5));
+        assert_eq!(allowances.take_up_to("batch", 4, start), Ok(4));
+        assert_eq!(
+            allowances.take_up_to("batch", 5, start),
+            Ok(1),
+            "only one token left of the 10 burst"
+        );
+        assert!(
+            allowances.take_up_to("batch", 5, start).is_err(),
+            "exhausted after 10 fetches"
+        );
     }
 }

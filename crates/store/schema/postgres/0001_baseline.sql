@@ -3877,7 +3877,8 @@ CREATE POLICY org_wall ON reader_items USING (
 
 -- A passage of a reader item that a member marked, with a note and a color: seen by the
 -- workspace, changed by its author alone, gone with the item and with its author's
--- account. Offsets are characters of the item's `content_markdown`. `fsrs_card_id` is
+-- account. Offsets are UTF-16 code units of the item's rendered text (up to 200,000,
+-- matching 2 * 100,000 scalar values). `fsrs_card_id` is
 -- the author's own FSRS card made from it (the card's source names it back), NULL once
 -- that card is gone; nobody else is told of it.
 CREATE TABLE reader_highlights (
@@ -3900,7 +3901,7 @@ CREATE TABLE reader_highlights (
     CONSTRAINT reader_highlights_color_check
         CHECK (color IN ('yellow', 'green', 'blue', 'pink')),
     CONSTRAINT reader_highlights_offsets_check
-        CHECK (start_offset >= 0 AND end_offset > start_offset AND end_offset <= 100000),
+        CHECK (start_offset >= 0 AND end_offset > start_offset AND end_offset <= 200000),
     CONSTRAINT reader_highlights_workspace_org_fkey
         FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
     CONSTRAINT reader_highlights_item_org_fkey

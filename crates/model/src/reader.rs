@@ -48,6 +48,9 @@ pub const BYLINE_MAX_CHARS: usize = 200;
 pub const EXCERPT_MAX_CHARS: usize = 1000;
 /// The most characters of an item's Markdown snapshot: a longer page is cut.
 pub const CONTENT_MAX_CHARS: usize = 100_000;
+/// The furthest highlight offset in UTF-16 code units: twice [`CONTENT_MAX_CHARS`] so
+/// non-BMP characters (each two UTF-16 code units in the DOM) near the end of an item fit.
+pub const OFFSET_MAX_UTF16: u32 = 200_000;
 /// The most characters of a feed's folder.
 pub const FOLDER_MAX_CHARS: usize = 60;
 /// The most characters of a highlighted passage.

@@ -165,7 +165,7 @@ pub struct CreateReaderHighlight {
     /// Where it begins in the text of the item as the reader shows it (the text of its
     /// rendered Markdown), in UTF-16 code units, as a browser's selection counts them.
     pub start_offset: u32,
-    /// Where it ends, past its last character; after `startOffset`, at most 100,000.
+    /// Where it ends, past its last character; after `startOffset`, at most 200,000.
     pub end_offset: u32,
 }
 
@@ -198,12 +198,11 @@ impl CreateReaderHighlight {
             refused.refuse("quoteText", RefusalReason::Required, "must not be blank");
         }
         let note = check_text(&self.note, "note", NOTE_MAX_CHARS, &mut refused);
-        let most = u32::try_from(super::CONTENT_MAX_CHARS).unwrap_or(u32::MAX);
-        if self.end_offset <= self.start_offset || self.end_offset > most {
+        if self.end_offset <= self.start_offset || self.end_offset > super::OFFSET_MAX_UTF16 {
             refused.refuse(
                 "endOffset",
                 RefusalReason::Invalid,
-                "endOffset must be after startOffset and at most 100000",
+                "endOffset must be after startOffset and at most 200000",
             );
         }
         refused.into_result().map(|()| NewHighlight {

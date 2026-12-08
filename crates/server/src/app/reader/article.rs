@@ -102,8 +102,11 @@ pub(super) fn article(mut page: Page, url: &Url) -> Article {
     }
     let host = url
         .host_str()
-        .unwrap_or_default()
-        .trim_start_matches("www.")
+        .map_or_default(|host| {
+            host.strip_prefix("www.")
+                .filter(|rest| !rest.is_empty())
+                .unwrap_or(host)
+        })
         .to_owned();
     let site_name = said(&["og:site_name", "application-name"]).unwrap_or_else(|| host.clone());
     let author = said(&["author", "article:author", "byl"])
@@ -145,12 +148,15 @@ pub(super) fn article(mut page: Page, url: &Url) -> Article {
             .unwrap_or_default();
     }
     let title = plain_line(&title, TITLE_MAX_CHARS);
+    let title = if !title.is_empty() {
+        title
+    } else if !host.is_empty() {
+        plain_line(&host, TITLE_MAX_CHARS)
+    } else {
+        plain_line(url.as_str(), TITLE_MAX_CHARS)
+    };
     Article {
-        title: if title.is_empty() {
-            plain_line(&host, TITLE_MAX_CHARS)
-        } else {
-            title
-        },
+        title,
         site_name: plain_line(&site_name, BYLINE_MAX_CHARS),
         author: plain_line(&author, BYLINE_MAX_CHARS),
         excerpt: plain_line(&excerpt, EXCERPT_MAX_CHARS),
@@ -251,22 +257,20 @@ fn names(page: &Page, index: usize) -> String {
 fn content(page: &mut Page) -> Vec<usize> {
     let body = page.elements("body").first().copied().unwrap_or(0);
     prune(page, body);
+    let stats = subtree_stats(page);
+    let live = page.descendants(body);
     let mut scores: HashMap<usize, f64> = HashMap::new();
-    for at in page.descendants(body) {
+    for &at in &live {
         if !SCORING.contains(&page.tag(at)) {
             continue;
         }
-        let text = page.text(at);
-        let length = text.trim().chars().count();
+        let stat = stats[at];
+        let length = stat.trimmed_len();
         if length < 25 {
             continue;
         }
-        let commas = text
-            .chars()
-            .filter(|c| matches!(c, ',' | '，' | '、'))
-            .count();
         let score = 1.0
-            + f64::from(u32::try_from(commas).unwrap_or(u32::MAX))
+            + f64::from(u32::try_from(stat.commas).unwrap_or(u32::MAX))
             + f64::from(u32::try_from(length / 100).unwrap_or(3).min(3));
         let parent = page.item(at).parent;
         let grandparent = page.item(parent).parent;
@@ -281,16 +285,16 @@ fn content(page: &mut Page) -> Vec<usize> {
     }
     let weighed: Vec<(usize, f64)> = scores
         .iter()
-        .map(|(&at, &score)| (at, score * (1.0 - link_density(page, at))))
+        .map(|(&at, &score)| (at, score * (1.0 - stats[at].link_density())))
         .collect();
     let Some(&(top, best)) = weighed
         .iter()
         .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
     else {
-        return fallback(page, body);
+        return fallback(page, body, &live);
     };
     if best < 5.0 {
-        return fallback(page, body);
+        return fallback(page, body, &live);
     }
     let weighed: HashMap<usize, f64> = weighed.into_iter().collect();
     let parent = page.item(top).parent;
@@ -313,46 +317,54 @@ fn content(page: &mut Page) -> Vec<usize> {
             if page.tag(sibling) != "p" {
                 return false;
             }
-            let length = page.text(sibling).trim().chars().count();
-            let density = link_density(page, sibling);
+            let stat = stats[sibling];
+            let length = stat.trimmed_len();
+            let density = stat.link_density();
             (length > 80 && density < 0.25)
-                || (length > 0 && density == 0.0 && page.text(sibling).trim_end().ends_with('.'))
+                || (length > 0 && density == 0.0 && stat.ends_with_period())
         })
         .collect()
 }
 
-/// The article where no paragraph scores: the page's `<article>`, `<main>` or body.
-fn fallback(page: &Page, body: usize) -> Vec<usize> {
-    let found = page
-        .elements("article")
-        .into_iter()
-        .chain(page.elements("main"))
-        .next();
+/// The article where no paragraph scores: the live `<article>`, `<main>` or body.
+fn fallback(page: &Page, body: usize, live: &[usize]) -> Vec<usize> {
+    let found = live
+        .iter()
+        .copied()
+        .find(|&at| page.tag(at) == "article")
+        .or_else(|| live.iter().copied().find(|&at| page.tag(at) == "main"));
     vec![found.unwrap_or(body)]
 }
 
 /// Takes out of the page what is under `root` and no part of an article.
 fn prune(page: &mut Page, root: usize) {
-    let mut out = Vec::new();
+    let mut removed = vec![false; page.len()];
     let mut stack = vec![root];
     while let Some(at) = stack.pop() {
-        let tag = page.tag(at);
         if matches!(page.item(at).kind, Kind::Text(_)) {
             continue;
         }
-        let names = names(page, at);
-        let unlikely = UNLIKELY.iter().any(|name| names.contains(name))
-            && !MAYBE.iter().any(|name| names.contains(name))
-            && !matches!(tag, "body" | "article" | "main" | "a");
-        if at != root && (NEVER.contains(&tag) || unlikely || is_hidden(page, at)) {
-            out.push(at);
+        let tag = page.tag(at);
+        if at != root
+            && (NEVER.contains(&tag)
+                || is_hidden(page, at)
+                || (!matches!(tag, "body" | "article" | "main" | "a") && is_unlikely(page, at)))
+        {
+            removed[at] = true;
             continue;
         }
         stack.extend(page.item(at).children.iter().copied());
     }
-    for at in out {
-        page.prune(at);
+    page.prune_all(&removed);
+}
+
+fn is_unlikely(page: &Page, index: usize) -> bool {
+    if page.attr(index, "class").is_none() && page.attr(index, "id").is_none() {
+        return false;
     }
+    let names = names(page, index);
+    UNLIKELY.iter().any(|name| names.contains(name))
+        && !MAYBE.iter().any(|name| names.contains(name))
 }
 
 /// The score an element starts with: by its name, and by its class and identifier.
@@ -378,22 +390,101 @@ fn base_score(page: &Page, index: usize) -> f64 {
     by_tag + positive - negative
 }
 
-/// The share of the text under `index` that is in links.
-fn link_density(page: &Page, index: usize) -> f64 {
-    let total = page
-        .text(index)
-        .chars()
-        .filter(|c| !c.is_whitespace())
-        .count();
-    if total == 0 {
-        return 0.0;
+/// Text statistics of one subtree, computed bottom-up in a single pass.
+#[derive(Debug, Default, Clone, Copy)]
+struct Stats {
+    total_chars: usize,
+    non_ws_chars: usize,
+    leading_ws: usize,
+    trailing_ws: usize,
+    commas: usize,
+    linked_non_ws: usize,
+    last_non_ws: Option<char>,
+}
+
+impl Stats {
+    fn of_text(text: &str) -> Self {
+        let mut stat = Self::default();
+        for c in text.chars() {
+            stat.total_chars += 1;
+            if c.is_whitespace() {
+                if stat.non_ws_chars == 0 {
+                    stat.leading_ws += 1;
+                }
+                stat.trailing_ws += 1;
+            } else {
+                stat.non_ws_chars += 1;
+                stat.trailing_ws = 0;
+                stat.last_non_ws = Some(c);
+                if matches!(c, ',' | '，' | '、') {
+                    stat.commas += 1;
+                }
+            }
+        }
+        stat
     }
-    let linked: usize = page
-        .descendants(index)
-        .into_iter()
-        .filter(|&at| page.tag(at) == "a")
-        .map(|at| page.text(at).chars().filter(|c| !c.is_whitespace()).count())
-        .sum();
-    let ratio = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
-    (ratio(linked) / ratio(total)).min(1.0)
+
+    fn push(&mut self, next: Self) {
+        if self.non_ws_chars == 0 {
+            self.leading_ws += next.leading_ws;
+            self.trailing_ws = if next.non_ws_chars == 0 {
+                self.total_chars + next.total_chars
+            } else {
+                next.trailing_ws
+            };
+        } else if next.non_ws_chars == 0 {
+            self.trailing_ws += next.total_chars;
+        } else {
+            self.trailing_ws = next.trailing_ws;
+        }
+        self.total_chars += next.total_chars;
+        self.non_ws_chars += next.non_ws_chars;
+        self.commas += next.commas;
+        self.linked_non_ws += next.linked_non_ws;
+        if next.last_non_ws.is_some() {
+            self.last_non_ws = next.last_non_ws;
+        }
+    }
+
+    fn trimmed_len(self) -> usize {
+        if self.non_ws_chars == 0 {
+            0
+        } else {
+            self.total_chars - self.leading_ws - self.trailing_ws
+        }
+    }
+
+    fn ends_with_period(self) -> bool {
+        self.last_non_ws == Some('.')
+    }
+
+    fn link_density(self) -> f64 {
+        if self.non_ws_chars == 0 {
+            return 0.0;
+        }
+        let ratio = |count: usize| f64::from(u32::try_from(count).unwrap_or(u32::MAX));
+        (ratio(self.linked_non_ws) / ratio(self.non_ws_chars)).min(1.0)
+    }
+}
+
+/// Computes [`Stats`] for every live node in `page` in a single bottom-up pass.
+fn subtree_stats(page: &Page) -> Vec<Stats> {
+    let mut stats = vec![Stats::default(); page.len()];
+    let order = page.descendants(0);
+    for &at in order.iter().rev() {
+        stats[at] = match &page.item(at).kind {
+            Kind::Text(text) => Stats::of_text(text),
+            Kind::Document | Kind::Element { .. } => {
+                let mut acc = Stats::default();
+                for &child in &page.item(at).children {
+                    acc.push(stats[child]);
+                }
+                if page.tag(at) == "a" {
+                    acc.linked_non_ws = acc.non_ws_chars;
+                }
+                acc
+            }
+        };
+    }
+    stats
 }

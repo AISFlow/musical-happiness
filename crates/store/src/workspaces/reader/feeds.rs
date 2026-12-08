@@ -1,6 +1,8 @@
 //! The feeds of a workspace's reader: subscribing, the list, the claim of a refresh
 //! and what a refresh brought.
 
+use std::collections::HashSet;
+
 use fvoci_model::reader::{
     FeedFetched, FeedRead, FeedState, MAX_FEEDS, MAX_ITEMS, NewReaderItem, ReaderCounts,
     ReaderFeed, ReaderFeedList, ReaderSourceKind, Subscribed,
@@ -142,8 +144,8 @@ impl Store {
                 .push_bind(", ", feed_url)
                 .push_bind(", ", fetched.site_url.as_str())
                 .push_bind(", ", folder)
-                .push_bind(", ", fetched.etag.as_str())
-                .push_bind(", ", fetched.last_modified.as_str())
+                .push_bind(", ", "")
+                .push_bind(", ", "")
                 .push_bind(", ", Time(now))
                 .push_bind(", ", Time(now))
                 .push_bind(", ", Time(now))
@@ -159,6 +161,8 @@ impl Store {
                 keep_entries(scope, (workspace_id, org), origin, entries, now).await?;
             if full {
                 set_error(scope, workspace_id, &feed_id, "item_limit").await?;
+            } else {
+                set_fetched(scope, (workspace_id, &feed_id), Some((fetched, true)), now).await?;
             }
             let feed = feed_state(scope, workspace_id, &feed_id).await?.feed;
             Ok(Subscribed {
@@ -342,7 +346,6 @@ impl Store {
                     0
                 }
                 FeedRead::Fetched(fetched, entries) => {
-                    set_fetched(scope, (workspace_id, feed_id), Some(fetched), now).await?;
                     let origin = Origin {
                         kind: ReaderSourceKind::Rss,
                         feed_id: Some(feed_id),
@@ -350,6 +353,9 @@ impl Store {
                     };
                     let (added, full) =
                         keep_entries(scope, (workspace_id, org), origin, entries, now).await?;
+                    // Do not advance validators when entries were skipped for item_limit.
+                    set_fetched(scope, (workspace_id, feed_id), Some((fetched, !full)), now)
+                        .await?;
                     if full {
                         set_error(scope, workspace_id, feed_id, "item_limit").await?;
                     }
@@ -398,9 +404,9 @@ async fn feed_at(
     scope.first::<ReaderFeed>(sql).await
 }
 
-/// Keeps `entries`, newest first, as items while the workspace has room: the oldest is
-/// stored first, so that the newest has the greatest identifier of the ones saved at
-/// once. Returns how many were kept, and whether the workspace had no room for more.
+/// Keeps the newest unseen `entries` while the workspace has room, storing the oldest of
+/// that slice first so the newest receives the greatest `UUIDv7` identifier. Returns how
+/// many were kept, and whether any new entries could not fit.
 async fn keep_entries(
     scope: &mut Scope<'_>,
     (workspace_id, org): (&str, Param),
@@ -408,20 +414,40 @@ async fn keep_entries(
     entries: &[NewReaderItem],
     now: i64,
 ) -> Result<(u32, bool), StoreError> {
+    if entries.is_empty() {
+        return Ok((0, false));
+    }
+    let mut seen = HashSet::with_capacity(entries.len());
+    let unique: Vec<&NewReaderItem> = entries
+        .iter()
+        .filter(|entry| seen.insert(entry.url.as_str()))
+        .collect();
+    let mut sql = scope.sql("SELECT url FROM reader_items WHERE workspace_id = ");
+    sql.bind(Id(workspace_id))
+        .push_bind(" AND org_id = ", org.clone())
+        .push(" AND url IN (")
+        .bind_list(unique.iter().map(|entry| entry.url.as_str()))
+        .push(")");
+    let existing: HashSet<String> = scope.all(sql).await?;
+    let fresh: Vec<&NewReaderItem> = unique
+        .into_iter()
+        .filter(|entry| !existing.contains(entry.url.as_str()))
+        .collect();
+    if fresh.is_empty() {
+        return Ok((0, false));
+    }
     let kept = count_items(scope, workspace_id, org.clone()).await?;
-    let mut room = MAX_ITEMS.saturating_sub(kept);
+    let room = usize::try_from(MAX_ITEMS.saturating_sub(kept)).unwrap_or(usize::MAX);
+    let full = fresh.len() > room;
+    let take = fresh.len().min(room);
     let mut added = 0_u32;
-    for entry in entries.iter().rev() {
-        if room == 0 {
-            return Ok((added, true));
-        }
+    for entry in fresh[..take].iter().rev() {
         let at = (workspace_id, org.clone());
         if insert_item(scope, at, origin, entry, now).await?.is_some() {
             added += 1;
-            room -= 1;
         }
     }
-    Ok((added, false))
+    Ok((added, full))
 }
 
 /// Notes that the last refresh of the feed failed for `code`.
@@ -446,16 +472,18 @@ async fn set_error(
 async fn set_fetched(
     scope: &mut Scope<'_>,
     (workspace_id, feed_id): (&str, &str),
-    fetched: Option<&FeedFetched>,
+    fetched: Option<(&FeedFetched, bool)>,
     now: i64,
 ) -> Result<(), StoreError> {
     let org = scope.org()?;
     let mut sql = scope.sql("UPDATE reader_feeds SET last_error = '', last_fetched_at = ");
     sql.changing_no_access().bind(Time(now));
-    if let Some(fetched) = fetched {
-        sql.push_bind(", etag = ", fetched.etag.as_str())
-            .push_bind(", last_modified = ", fetched.last_modified.as_str())
-            .push_bind(", site_url = ", fetched.site_url.as_str())
+    if let Some((fetched, keep_validators)) = fetched {
+        if keep_validators {
+            sql.push_bind(", etag = ", fetched.etag.as_str())
+                .push_bind(", last_modified = ", fetched.last_modified.as_str());
+        }
+        sql.push_bind(", site_url = ", fetched.site_url.as_str())
             .push_bind(
                 ", title = CASE WHEN title = '' THEN ",
                 fetched.title.as_str(),

@@ -12562,7 +12562,7 @@ export interface components {
             color?: components["schemas"]["HighlightColor"] | null;
             /**
              * Format: int32
-             * @description Where it ends, past its last character; after `startOffset`, at most 100,000.
+             * @description Where it ends, past its last character; after `startOffset`, at most 200,000.
              */
             endOffset: number;
             /** @description A note on it (at most 2,000 characters). */

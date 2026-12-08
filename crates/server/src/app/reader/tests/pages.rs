@@ -239,3 +239,126 @@ fn a_page_without_an_article_keeps_its_body_and_its_host_as_title() {
     assert_eq!(kept.markdown, "Short.");
     assert_eq!(kept.canonical_url, None);
 }
+
+#[test]
+fn deeply_nested_lists_and_quotes_around_a_large_code_block_stay_bounded() {
+    let open = "<ol start=99999999>".repeat(155);
+    let body = "x\n".repeat(2_500_000);
+    let close = "</ol>".repeat(155);
+    let html = format!("<html><body>{open}<pre>{body}</pre>{close}</body></html>");
+    let started = Instant::now();
+    let kept = read(&html);
+    assert!(kept.markdown.chars().count() <= fvoci_model::reader::CONTENT_MAX_CHARS);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_safe(&kept.markdown);
+
+    let quotes = format!(
+        "<html><body>{}<pre>{body}</pre>{}</body></html>",
+        "<blockquote>".repeat(155),
+        "</blockquote>".repeat(155)
+    );
+    let started = Instant::now();
+    let kept = read(&quotes);
+    assert!(kept.markdown.chars().count() <= fvoci_model::reader::CONTENT_MAX_CHARS);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_safe(&kept.markdown);
+}
+
+#[test]
+fn pruning_many_siblings_is_linear() {
+    let html = format!(
+        "<html><body>{}<p>real text</p></body></html>",
+        "<nav></nav>".repeat(60_000)
+    );
+    let started = Instant::now();
+    let kept = read(&html);
+    assert!(kept.markdown.contains("real text"), "{}", kept.markdown);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "linear prune took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn nested_blockquotes_and_tables_do_not_amplify_quadratically() {
+    let html = format!(
+        "<html><body>{}<p>{}</p>{}</body></html>",
+        "<blockquote>".repeat(155),
+        "word, ".repeat(200_000),
+        "</blockquote>".repeat(155),
+    );
+    let started = Instant::now();
+    let kept = read(&html);
+    assert!(kept.markdown.chars().count() <= fvoci_model::reader::CONTENT_MAX_CHARS);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "nested blockquotes took {:?}",
+        started.elapsed()
+    );
+
+    let tables = format!(
+        "<html><body>{}<p>nested table text</p>{}</body></html>",
+        "<table><tr><td>".repeat(155),
+        "</td></tr></table>".repeat(155),
+    );
+    let started = Instant::now();
+    let kept = read(&tables);
+    assert!(
+        kept.markdown.contains("nested table text"),
+        "{}",
+        kept.markdown
+    );
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
+fn fallback_ignores_pruned_or_hidden_article_and_main() {
+    let html = r#"<html><body>
+        <div style="display:none"><article>Hidden article</article></div>
+        <aside><main>Sidebar main</main></aside>
+        <p>Short real text.</p>
+    </body></html>"#;
+    let kept = read(html);
+    assert_eq!(kept.markdown, "Short real text.");
+}
+
+#[test]
+fn deeply_nested_templates_drop_iteratively() {
+    let html = format!(
+        "<html><body>{}{}</body></html>",
+        "<template>".repeat(4_000),
+        "</template>".repeat(4_000)
+    );
+    // Run on a smaller stack so recursive Drop over thousands of templates would overflow.
+    let handle = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(move || {
+            let page = dom::parse(&html);
+            drop(page);
+        })
+        .expect("spawn");
+    handle
+        .join()
+        .expect("iterative drop did not overflow stack");
+}
+
+#[test]
+fn host_www_only_and_trailing_backslashes_are_preserved() {
+    let url = Url::parse("http://www./").expect("a URL");
+    let kept = article(
+        dom::parse("<html><body><p>C:\\</p><p>line<br></p><p>D:\\<br></p></body></html>"),
+        &url,
+    );
+    assert_eq!(kept.title, "www.", "title must never be empty");
+    assert_eq!(kept.markdown, "C:\\\\\n\nline\n\nD:\\\\");
+    assert_safe(&kept.markdown);
+}

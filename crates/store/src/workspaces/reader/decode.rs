@@ -129,7 +129,7 @@ fn count(row: &Row, index: usize) -> Result<u64, StoreError> {
     u64::try_from(row.int(index)?).map_err(|error| corrupt("reader count", &error))
 }
 
-/// An offset of a highlight at `index`, which the schema holds to `0..=100000`.
+/// An offset of a highlight at `index`, which the schema holds to `0..=200000`.
 fn offset(row: &Row, index: usize) -> Result<u32, StoreError> {
     u32::try_from(row.int(index)?).map_err(|error| corrupt("reader_highlights offset", &error))
 }

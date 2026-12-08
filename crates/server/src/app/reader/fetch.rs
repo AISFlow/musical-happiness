@@ -167,17 +167,21 @@ impl ReaderClient {
         accept: &str,
         (etag, last_modified): (&str, &str),
     ) -> Result<Fetch, FetchError> {
+        let initial_origin = url.origin();
         for hop in 0..=MOST_REDIRECTS {
             let mut request = self
                 .http
                 .get(url.clone())
                 .header("accept", accept)
                 .header("accept-encoding", "identity");
-            if !etag.is_empty() {
-                request = request.header("if-none-match", etag);
-            }
-            if !last_modified.is_empty() {
-                request = request.header("if-modified-since", last_modified);
+            // Never leak conditional validators across origins after a redirect.
+            if url.origin() == initial_origin {
+                if !etag.is_empty() {
+                    request = request.header("if-none-match", etag);
+                }
+                if !last_modified.is_empty() {
+                    request = request.header("if-modified-since", last_modified);
+                }
             }
             let response = request.send().await.map_err(|error| {
                 if is_refused_address(&error) {
@@ -189,18 +193,10 @@ impl ReaderClient {
                 }
             })?;
             let status = response.status().as_u16();
-            let header = |name: &str| {
-                response
-                    .headers()
-                    .get(name)
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default()
-                    .to_owned()
-            };
             match status {
                 304 => return Ok(Fetch::NotModified),
                 301 | 302 | 303 | 307 | 308 => {
-                    let location = header("location");
+                    let location = ascii_header(&response, "location");
                     if hop == MOST_REDIRECTS || location.is_empty() {
                         return Err(FetchError::Redirects);
                     }
@@ -211,15 +207,13 @@ impl ReaderClient {
                 200..=299 => {}
                 _ => return Err(FetchError::Status(status)),
             }
-            let encoding = header("content-encoding");
-            if !encoding.is_empty() && !encoding.eq_ignore_ascii_case("identity") {
-                return Err(FetchError::Encoded);
-            }
-            let (content_type, etag, last_modified) = (
-                header("content-type"),
-                header("etag"),
-                header("last-modified"),
-            );
+            reject_encoded(&response)?;
+            let content_type = response
+                .headers()
+                .get("content-type")
+                .map_or_default(|value| String::from_utf8_lossy(value.as_bytes()).into_owned());
+            let etag = ascii_header(&response, "etag");
+            let last_modified = ascii_header(&response, "last-modified");
             let body = read_body(response).await?;
             return Ok(Fetch::Fetched(Fetched {
                 url,
@@ -231,6 +225,35 @@ impl ReaderClient {
         }
         Err(FetchError::Redirects)
     }
+}
+
+/// Returns the ASCII string value of `name`, or empty when absent or containing non-ASCII
+/// bytes that cannot be forwarded safely.
+fn ascii_header(response: &reqwest::Response, name: &str) -> String {
+    let Some(value) = response.headers().get(name) else {
+        return String::new();
+    };
+    match value.to_str() {
+        Ok(text) => text.to_owned(),
+        Err(_) => String::new(),
+    }
+}
+
+/// Refuses any `Content-Encoding` header that is non-UTF-8 or names any coding other than
+/// `identity`, across all header lines and comma-separated tokens.
+fn reject_encoded(response: &reqwest::Response) -> Result<(), FetchError> {
+    for value in response.headers().get_all("content-encoding") {
+        let Ok(text) = value.to_str() else {
+            return Err(FetchError::Encoded);
+        };
+        for coding in text.split(',') {
+            let coding = coding.trim();
+            if !coding.is_empty() && !coding.eq_ignore_ascii_case("identity") {
+                return Err(FetchError::Encoded);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The body of `response`, counted as it comes.

@@ -2,11 +2,11 @@
 //! its FSRS card made once, the bounds of a workspace and of an item, account erasure
 //! and the removal of a workspace.
 
-use fvoci_model::reader::{FeedRead, HighlightChange, HighlightColor};
+use fvoci_model::reader::{FeedFetched, FeedRead, HighlightChange, HighlightColor, ReaderView};
 use fvoci_store::StoreError;
 
 use crate::common;
-use crate::reader::{T0, card_of, clip, fetched, marked, page, seed_tenancy};
+use crate::reader::{T0, card_of, clip, fetched, filter, marked, page, seed_tenancy, titles};
 
 #[tokio::test]
 async fn a_highlight_is_its_authors_and_its_card_is_made_once() {
@@ -158,6 +158,100 @@ async fn the_bounds_of_a_workspace_hold() {
         .add_reader_highlight((ws, &item, &alice), &marked(0, 1), T0)
         .await;
     assert!(matches!(over, Err(StoreError::Refused(_))), "{over:?}");
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn keep_entries_keeps_newest_near_limit_and_preserves_etag_and_utf16_offsets() {
+    let test = common::setup().await;
+    let alice = common::user(&test, "alice").await;
+    common::works_in(&test, &test.workspace_id, &alice).await;
+    let (ws, org) = (test.workspace_id.as_str(), test.org_id.as_str());
+    let fill = format!(
+        "INSERT INTO reader_items (id, org_id, workspace_id, source_kind, url, title, created_at, updated_at) \
+         SELECT gen_random_uuid(), '{org}', '{ws}', 'clip', 'https://fill.example/' || g, 't', now(), now() \
+         FROM generate_series(1, 19998) AS g"
+    );
+    test.system()
+        .execute_unchecked(&fill)
+        .await
+        .expect("filled to room=2");
+    let feed = test
+        .subscribe_reader_feed(
+            (ws, &alice),
+            ("https://feed.example/main.xml", ""),
+            (&fetched("Main"), &[]),
+            T0,
+        )
+        .await
+        .expect("subscribed")
+        .feed;
+    let v2 = FeedFetched {
+        etag: "\"v2\"".to_owned(),
+        ..fetched("Main")
+    };
+    let entries: Vec<_> = (1..=5)
+        .rev()
+        .map(|n| {
+            page(
+                &format!("https://feed.example/entry/{n}"),
+                &format!("Entry {n}"),
+            )
+        })
+        .collect();
+    let (after, added) = test
+        .finish_reader_feed_refresh(
+            (ws, &feed.id),
+            &FeedRead::Fetched(v2.clone(), entries),
+            T0 + 1,
+        )
+        .await
+        .expect("refreshed near limit");
+    assert_eq!((added, after.last_error.as_str()), (2, "item_limit"));
+    let mut of_feed = filter(ReaderView::All);
+    of_feed.feed_id = Some(feed.id.clone());
+    assert_eq!(
+        titles(&test, &of_feed).await,
+        ["Entry 5", "Entry 4"],
+        "keeps the newest entries when near MAX_ITEMS"
+    );
+    let state = test.reader_feed(ws, &feed.id).await.expect("state");
+    assert_eq!(
+        state.etag, "\"v1\"",
+        "does not advance ETag when entries were skipped for item_limit"
+    );
+
+    // At MAX_ITEMS (room = 0), refreshing with only already-stored entries must NOT set item_limit.
+    let existing = vec![
+        page("https://feed.example/entry/5", "Entry 5"),
+        page("https://feed.example/entry/4", "Entry 4"),
+    ];
+    let (after, added) = test
+        .finish_reader_feed_refresh((ws, &feed.id), &FeedRead::Fetched(v2, existing), T0 + 2)
+        .await
+        .expect("refreshed with 0 new entries");
+    assert_eq!((added, after.last_error.as_str()), (0, ""));
+    let state = test.reader_feed(ws, &feed.id).await.expect("state");
+    assert_eq!(
+        state.etag, "\"v2\"",
+        "advances ETag once nothing is skipped"
+    );
+
+    // Non-BMP UTF-16 highlight offsets up to 200,000 fit in PG18.
+    let items = test
+        .reader_items(ws, &of_feed)
+        .await
+        .expect("listed")
+        .expect("in time");
+    let hl = test
+        .add_reader_highlight(
+            (ws, &items.items[0].id, &alice),
+            &marked(199_900, 200_000),
+            T0,
+        )
+        .await
+        .expect("UTF-16 offsets up to 200,000 accepted");
+    assert_eq!((hl.start_offset, hl.end_offset), (199_900, 200_000));
     test.teardown().await;
 }
 

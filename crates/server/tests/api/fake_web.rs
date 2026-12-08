@@ -103,6 +103,17 @@ async fn answer(
         "/feed.xml" => {
             ([(header::CONTENT_TYPE, "application/rss+xml")], feed(&url)).into_response()
         }
+        "/slow-feed.xml" => {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            ([(header::CONTENT_TYPE, "application/rss+xml")], feed(&url)).into_response()
+        }
+        path if path.starts_with("/feed-")
+            && std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("xml")) =>
+        {
+            ([(header::CONTENT_TYPE, "application/rss+xml")], feed(&url)).into_response()
+        }
         "/to-private" => redirect("http://10.0.0.1/secret"),
         "/to-metadata" => redirect("http://169.254.169.254/latest/meta-data/"),
         "/to-credentials" => {

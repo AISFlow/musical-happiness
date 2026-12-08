@@ -123,6 +123,49 @@ fn an_atom_feed_is_read_by_its_links() {
 }
 
 #[test]
+fn atom_author_source_and_xhtml_content_are_parsed_cleanly() {
+    let atom = r#"<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Real Feed</title>
+  <link rel="alternate" href="https://notes.example/"/>
+  <entry>
+    <source>
+      <title>Origin Feed</title>
+      <link rel="alternate" href="https://origin.example/wrong"/>
+      <author><name>Origin Author</name></author>
+    </source>
+    <title>Entry Title</title>
+    <link rel="alternate" href="https://notes.example/real"/>
+    <author>
+      <name>Jane Doe</name>
+      <email>jane@example.org</email>
+      <uri>https://jane.example</uri>
+    </author>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>One &lt;script&gt;.</p><p>Two <a href="https://ref.example/a">link</a>.</p></div></content>
+  </entry>
+</feed>"#;
+    let feed = parse(atom, &base()).expect("a feed");
+    assert_eq!(feed.entries.len(), 1);
+    let entry = &feed.entries[0];
+    assert_eq!(entry.title, "Entry Title");
+    assert_eq!(entry.url, "https://notes.example/real");
+    assert_eq!(entry.author, "Jane Doe");
+    assert_eq!(
+        entry.content_markdown,
+        "One \\<script\\>.\n\nTwo [link](https://ref.example/a)."
+    );
+    assert_safe(&entry.content_markdown);
+
+    let rss = r#"<?xml version="1.0"?>
+<rss version="2.0"><channel><image><title>Logo</title></image><title>Chan</title>
+<item><title>T</title><link>https://a.example/1</link><author>RSS Author</author></item>
+</channel></rss>"#;
+    let feed = parse(rss, &base()).expect("rss");
+    assert_eq!(feed.title, "Chan");
+    assert_eq!(feed.entries[0].author, "RSS Author");
+}
+
+#[test]
 fn an_rdf_feed_is_read_too() {
     let rdf = r#"<?xml version="1.0"?>
 <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">

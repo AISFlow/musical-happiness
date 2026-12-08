@@ -302,3 +302,64 @@ async fn the_items_are_listed_a_page_at_a_time_by_view_tag_and_words() {
         .check_not_found();
     ts.teardown().await;
 }
+
+#[tokio::test]
+async fn batch_refresh_skips_deleted_feed_and_charges_rate_limit_per_feed() {
+    let (ts, site) = with_a_site().await;
+    let at = format!("{TEST_WS}/reader/feeds");
+    let t0 = 1_790_000_000_000_i64;
+    let cooldown = fvoci_model::reader::REFRESH_COOLDOWN_MS;
+    ts.app.set_schedule_now_millis(Some(t0));
+
+    let f1: ReaderFeed = ts
+        .client
+        .post(&at, &json!({"url": site.at("/feed-1.xml")}))
+        .await
+        .created_json();
+    let f2: ReaderFeed = ts
+        .client
+        .post(&at, &json!({"url": site.at("/slow-feed.xml")}))
+        .await
+        .created_json();
+
+    // Advance past cooldown so both feeds are due, then delete f2 mid-refresh.
+    ts.app.set_schedule_now_millis(Some(t0 + cooldown + 1_000));
+    let refresh_url = format!("{TEST_WS}/reader/refresh");
+    let delete_url = format!("{at}/{}", f2.id);
+    let empty = json!({});
+    let (batch_res, del_res) = tokio::join!(ts.client2.post(&refresh_url, &empty), async {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        ts.client.delete(&delete_url).await
+    });
+    del_res.check_no_content();
+    batch_res.check_ok();
+    let batch: ReaderRefreshAll = batch_res.ok_json();
+    assert_eq!(batch.refreshed.len(), 1, "surviving feed refreshed");
+    assert_eq!(batch.refreshed[0].feed.id, f1.id);
+    assert_eq!(batch.remaining, 0);
+
+    // Subscribe 4 more feeds so 5 total are due (client2 has spent 2 tokens so far, 8 left).
+    for n in 2..=5 {
+        ts.client
+            .post(&at, &json!({"url": site.at(&format!("/feed-{n}.xml"))}))
+            .await
+            .check_created();
+    }
+    ts.app
+        .set_schedule_now_millis(Some(t0 + 2 * (cooldown + 1_000)));
+    let first: ReaderRefreshAll = ts.client2.post(&refresh_url, &json!({})).await.ok_json();
+    assert_eq!(first.refreshed.len(), 5, "5 feeds take 5 tokens (3 left)");
+
+    ts.app
+        .set_schedule_now_millis(Some(t0 + 3 * (cooldown + 1_000)));
+    let second: ReaderRefreshAll = ts.client2.post(&refresh_url, &json!({})).await.ok_json();
+    assert_eq!(
+        (second.refreshed.len(), second.remaining),
+        (3, 2),
+        "only 3 remaining burst tokens fit; 2 due feeds remain"
+    );
+
+    let limited = ts.client2.post(&refresh_url, &json!({})).await;
+    limited.check_status(StatusCode::TOO_MANY_REQUESTS);
+    ts.teardown().await;
+}

@@ -43,15 +43,40 @@ fn label_in_type(content_type: &str) -> Option<String> {
     })
 }
 
-/// The label the first bytes of a document give: what follows `charset=` (a `<meta>`)
-/// or `encoding=` (the XML declaration), in quotes or not.
+/// The label the first bytes of a document give: an XML declaration's `encoding=` first
+/// when the document starts with `<?xml`, otherwise the earliest `charset=` or `encoding=`.
 fn label_in_bytes(head: &[u8]) -> Option<String> {
     let head: Vec<u8> = head.iter().map(u8::to_ascii_lowercase).collect();
-    for key in [b"charset=".as_slice(), b"encoding=".as_slice()] {
-        let Some(at) = head.windows(key.len()).position(|window| window == key) else {
-            continue;
-        };
-        let rest = &head[at + key.len()..];
+    let trimmed = trim_ascii_start(&head);
+    if trimmed.starts_with(b"<?xml")
+        && let Some(end) = trimmed.windows(2).position(|window| window == b"?>")
+        && let Some((_, label)) = find_label(&trimmed[..end], b"encoding=")
+    {
+        return Some(label);
+    }
+    [b"charset=".as_slice(), b"encoding=".as_slice()]
+        .into_iter()
+        .filter_map(|key| find_label(&head, key))
+        .min_by_key(|(pos, _)| *pos)
+        .map(|(_, label)| label)
+}
+
+fn trim_ascii_start(bytes: &[u8]) -> &[u8] {
+    let start = bytes
+        .iter()
+        .position(|byte| !byte.is_ascii_whitespace())
+        .unwrap_or(bytes.len());
+    &bytes[start..]
+}
+
+fn find_label(haystack: &[u8], key: &[u8]) -> Option<(usize, String)> {
+    let mut offset = 0;
+    while let Some(rel) = haystack[offset..]
+        .windows(key.len())
+        .position(|window| window == key)
+    {
+        let at = offset + rel;
+        let rest = &haystack[at + key.len()..];
         let rest = rest
             .strip_prefix(b"\"")
             .or_else(|| rest.strip_prefix(b"'"))
@@ -64,8 +89,9 @@ fn label_in_bytes(head: &[u8]) -> Option<String> {
             .map(|&byte| char::from(byte))
             .collect();
         if !label.is_empty() {
-            return Some(label);
+            return Some((at, label));
         }
+        offset = at + key.len();
     }
     None
 }
@@ -93,6 +119,15 @@ mod tests {
         assert!(
             decode(&feed, "application/xml").ends_with("한글 기사"),
             "by the declaration"
+        );
+        let mut xml_with_later_charset =
+            b"<?xml version=\"1.0\" encoding=\"EUC-KR\"?><rss><item><link>https://x.example/?charset=utf-8</link><title>"
+                .to_vec();
+        xml_with_later_charset.extend_from_slice(&euc_kr);
+        xml_with_later_charset.extend_from_slice(b"</title></item></rss>");
+        assert!(
+            decode(&xml_with_later_charset, "application/xml").contains("한글 기사"),
+            "XML declaration encoding takes priority over a later charset= in the body"
         );
         let mut marked = vec![0xEF, 0xBB, 0xBF];
         marked.extend_from_slice("한글".as_bytes());

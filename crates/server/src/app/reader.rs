@@ -36,7 +36,7 @@ pub(crate) use self::fetch::ReaderClient;
 use self::fetch::{Fetch, FetchError, Fetched};
 use self::target::{TargetRefusal, first_target};
 use super::App;
-use crate::error::{AppError, Reason};
+use crate::error::{AppError, ErrorKind, Reason};
 
 /// What a clip asks for.
 const PAGE_ACCEPT: &str = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1";
@@ -64,6 +64,14 @@ impl App {
         self.reader_client()
             .allowances
             .take(user_id, tokio::time::Instant::now())
+            .map_err(AppError::rate_limited)
+    }
+
+    /// Counts up to `wanted` fetches of `user_id`, returning how many fit in their allowance.
+    fn allow_fetches(&self, user_id: &str, wanted: usize) -> Result<usize, AppError> {
+        self.reader_client()
+            .allowances
+            .take_up_to(user_id, wanted, tokio::time::Instant::now())
             .map_err(AppError::rate_limited)
     }
 
@@ -202,22 +210,33 @@ impl App {
         &self,
         (workspace_id, user_id): (&str, &str),
     ) -> Result<ReaderRefreshAll, AppError> {
-        self.allow_fetch(user_id)?;
         let now = self.schedule_now_millis();
         let (due, total) = self
             .store()
             .due_reader_feeds(workspace_id, (REFRESH_COOLDOWN_MS, now), FEEDS_A_REFRESH)
             .await?;
-        let asked = due
+        if due.is_empty() {
+            return Ok(ReaderRefreshAll {
+                refreshed: Vec::new(),
+                remaining: 0,
+            });
+        }
+        let allowed = self.allow_fetches(user_id, due.len())?;
+        let asked = due[..allowed]
             .iter()
             .map(|feed_id| self.refresh_one(workspace_id, feed_id, REFRESH_COOLDOWN_MS));
         let mut refreshed = Vec::new();
+        let mut gone = 0_u64;
         for refresh in futures_util::future::join_all(asked).await {
-            if let Some(refresh) = refresh? {
-                refreshed.push(refresh);
+            match refresh {
+                Ok(Some(refresh)) => refreshed.push(refresh),
+                Ok(None) => {}
+                // A feed unsubscribed concurrently during the batch must not abort the rest.
+                Err(error) if error.kind() == ErrorKind::NotFound => gone += 1,
+                Err(error) => return Err(error),
             }
         }
-        let taken = u64::try_from(refreshed.len()).unwrap_or(0);
+        let taken = u64::try_from(refreshed.len()).unwrap_or(0) + gone;
         Ok(ReaderRefreshAll {
             refreshed,
             remaining: total.saturating_sub(taken),

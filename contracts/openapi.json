@@ -5024,7 +5024,7 @@
             ]
           },
           "endOffset": {
-            "description": "Where it ends, past its last character; after `startOffset`, at most 100,000.",
+            "description": "Where it ends, past its last character; after `startOffset`, at most 200,000.",
             "format": "int32",
             "minimum": 0,
             "type": "integer"

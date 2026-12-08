@@ -45,6 +45,11 @@ fn answer(path: &str) -> Answer {
         "/endless" => Answer::Endless,
         "/late" => Answer::Late,
         "/gzip" => Answer::BodyWith("content-encoding: gzip", b"\x1f\x8b"),
+        "/multi-encoding" => Answer::BodyWith(
+            "content-encoding: identity\r\ncontent-encoding: gzip",
+            b"\x1f\x8b",
+        ),
+        "/comma-encoding" => Answer::BodyWith("content-encoding: identity, br", b"raw"),
         "/missing" => Answer::Status(404),
         "/same" => Answer::Status(304),
         _ => Answer::Status(500),
@@ -141,6 +146,10 @@ async fn the_body_and_the_time_are_bounded() {
         .await
         .expect_err("compressed");
     assert_eq!(refused, FetchError::Encoded);
+    for path in ["/multi-encoding", "/comma-encoding"] {
+        let refused = fetch(&client, at(&receiver, path)).await.expect_err(path);
+        assert_eq!(refused, FetchError::Encoded, "{path}");
+    }
     let refused = fetch(&client, at(&receiver, "/missing"))
         .await
         .expect_err("an error");
@@ -190,4 +199,42 @@ async fn localhost_is_not_public() {
         refused,
         FetchError::Target(TargetRefusal::Refused(Refusal::NotPublic))
     );
+}
+
+#[tokio::test]
+async fn cross_origin_redirect_strips_conditional_validators() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let target = Receiver::start(answer).await;
+    let origin = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let origin_port = origin.local_addr().expect("addr").port();
+    let target_url = format!("http://127.0.0.1:{}/page", target.port);
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = origin.accept().await {
+            let mut buf = [0_u8; 2048];
+            let _ = stream.read(&mut buf).await;
+            let resp = format!(
+                "HTTP/1.1 302 Found\r\nlocation: {target_url}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            );
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    let client = client(Addresses::Any);
+    let url = Url::parse(&format!("http://127.0.0.1:{origin_port}/redirect")).expect("url");
+    let Ok(Fetch::Fetched(_)) = client
+        .fetch(
+            url,
+            "application/rss+xml",
+            ("\"secret-etag\"", "Tue, 01 Dec 2026 00:00:00 GMT"),
+        )
+        .await
+    else {
+        panic!("expected redirect fetch to succeed");
+    };
+    let heard = target.heard();
+    assert_eq!(heard.len(), 1);
+    assert_eq!(heard[0].header("if-none-match"), None);
+    assert_eq!(heard[0].header("if-modified-since"), None);
 }

@@ -65,7 +65,7 @@ pub(super) enum Data {
     Element {
         name: QualName,
         attrs: RefCell<Vec<Attribute>>,
-        template: Option<Handle>,
+        template: RefCell<Option<Handle>>,
     },
     Text(RefCell<StrTendril>),
     /// A comment, a processing instruction: kept by nobody.
@@ -85,17 +85,20 @@ fn node(data: Data) -> Handle {
 impl Drop for Node {
     fn drop(&mut self) {
         let mut nodes = std::mem::take(self.children.get_mut());
-        if let Data::Element {
-            template: Some(template),
-            ..
-        } = &self.data
+        if let Data::Element { template, .. } = &mut self.data
+            && let Some(template) = template.get_mut().take()
         {
-            nodes.push(Rc::clone(template));
+            nodes.push(template);
         }
         while let Some(node) = nodes.pop() {
-            // Only what nobody else holds goes now: its children go after it, here.
+            // Only what nobody else holds goes now: its children and template go after it, here.
             if Rc::strong_count(&node) == 1 {
                 nodes.append(&mut node.children.borrow_mut());
+                if let Data::Element { template, .. } = &node.data
+                    && let Some(template) = template.borrow_mut().take()
+                {
+                    nodes.push(template);
+                }
             }
         }
     }
@@ -169,10 +172,8 @@ impl Sink {
         child.parent.set(Some(Rc::downgrade(parent)));
         let depth = parent.depth.get().saturating_add(1);
         child.depth.set(depth);
-        if let Data::Element {
-            template: Some(template),
-            ..
-        } = &child.data
+        if let Data::Element { template, .. } = &child.data
+            && let Some(template) = template.borrow().as_ref()
         {
             // What a template holds is as deep as the template.
             template.depth.set(depth);
@@ -231,7 +232,7 @@ impl TreeSink for Sink {
         node(Data::Element {
             name,
             attrs: RefCell::new(attrs),
-            template: flags.template.then(|| node(Data::Document)),
+            template: RefCell::new(flags.template.then(|| node(Data::Document))),
         })
     }
 
@@ -270,10 +271,10 @@ impl TreeSink for Sink {
 
     fn get_template_contents(&self, target: &Handle) -> Handle {
         match &target.data {
-            Data::Element {
-                template: Some(template),
-                ..
-            } => Rc::clone(template),
+            Data::Element { template, .. } => template
+                .borrow()
+                .as_ref()
+                .map_or_else(|| node(Data::Document), Rc::clone),
             _ => node(Data::Document),
         }
     }
