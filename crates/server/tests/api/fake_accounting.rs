@@ -189,7 +189,7 @@ async fn handle(
     let released = *state.released.lock().expect("unpoisoned");
     let export = *state.export.lock().expect("unpoisoned");
     match (method.as_str(), uri.path()) {
-        ("GET", "/v1/health") => json_answer(&health(released)),
+        ("GET", "/v1/health") => json_answer(&health(released.then_some(RELEASE_ID))),
         ("GET", "/v1/releases/current") if released => json_answer(&release()),
         ("GET", "/v1/releases/current") => {
             error(StatusCode::NOT_FOUND, "no_release", "no release is built")
@@ -205,11 +205,12 @@ async fn handle(
     }
 }
 
-fn health(released: bool) -> Value {
-    if released {
+/// The service's health: with `release`, the one it serves; without, none built yet.
+fn health(release: Option<&str>) -> Value {
+    if let Some(release) = release {
         json!({
             "status": "ok",
-            "latestReleaseId": RELEASE_ID,
+            "latestReleaseId": release,
             "snapshotCount": 2,
             "tableCount": 1,
             "licenseClasses": ["public_demo"],

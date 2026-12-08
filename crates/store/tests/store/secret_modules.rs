@@ -2,8 +2,9 @@
 //! on, by the system's handle alone; an organization's own handle cannot, whatever it
 //! asks, and a personal space or the system's organization never has one.
 
+use fvoci_model::accounting_data::OperatorSecretModulesRequest;
 use fvoci_model::{OperatorAuditChannel, OperatorAuditOutcome};
-use fvoci_store::{NewOperatorAudit, SecretModulesSwitch};
+use fvoci_store::NewOperatorAudit;
 use serde_json::json;
 
 use crate::common;
@@ -24,10 +25,23 @@ fn audit(actor: &str) -> NewOperatorAudit<'_> {
     }
 }
 
+/// The switch of the accounting data module to on.
+fn on() -> OperatorSecretModulesRequest {
+    OperatorSecretModulesRequest {
+        secret_accounting_enabled: true,
+        reason: "research pilot".to_owned(),
+    }
+}
+
 #[tokio::test]
 async fn only_the_operator_switches_a_secret_module_of_a_shared_organization() {
     let test = common::setup().await;
-    assert!(!test.secret_accounting_enabled().await.expect("off at first"));
+    assert!(
+        !test
+            .secret_accounting_enabled()
+            .await
+            .expect("off at first")
+    );
     for statement in [
         format!(
             "UPDATE organizations SET secret_accounting_enabled = true WHERE id = '{}'",
@@ -49,12 +63,10 @@ async fn only_the_operator_switches_a_secret_module_of_a_shared_organization() {
     let actor = common::user(&test, "operator").await;
     let system = test.system();
     let switched = system
-        .switch_secret_modules(&test.org_id, true, &audit(&actor))
+        .switch_secret_modules(&test.org_id, &on(), &audit(&actor))
         .await
         .expect("the operator switches it");
-    let SecretModulesSwitch::Switched(modules) = switched else {
-        panic!("a shared organization is switchable: {switched:?}");
-    };
+    let modules = switched.expect("a shared organization is switchable");
     assert!(modules.secret_accounting_enabled);
     assert!(test.secret_accounting_enabled().await.expect("on now"));
     // Off again by the organization's own handle is refused as well.
@@ -62,7 +74,10 @@ async fn only_the_operator_switches_a_secret_module_of_a_shared_organization() {
         .execute_unchecked("UPDATE organizations SET secret_accounting_enabled = false")
         .await
         .expect_err("nor off");
-    assert!(refused.to_string().contains("only the operator"), "{refused}");
+    assert!(
+        refused.to_string().contains("only the operator"),
+        "{refused}"
+    );
     let details = system
         .texts_unchecked(
             "SELECT CAST(detail AS TEXT) FROM operator_audit_log \
@@ -91,10 +106,10 @@ async fn a_personal_space_never_has_a_secret_module() {
     };
     let switched = test
         .system()
-        .switch_secret_modules(own, true, &audit(&user))
+        .switch_secret_modules(own, &on(), &audit(&user))
         .await
         .expect("asked");
-    assert!(matches!(switched, SecretModulesSwitch::NotSwitchable), "{switched:?}");
+    assert_eq!(switched, None, "no module in a space");
     let refused = test
         .system()
         .execute_unchecked(&format!(
@@ -103,7 +118,9 @@ async fn a_personal_space_never_has_a_secret_module() {
         .await
         .expect_err("the check refuses a personal space even to the system");
     assert!(
-        refused.to_string().contains("organizations_secret_modules_of_shared"),
+        refused
+            .to_string()
+            .contains("organizations_secret_modules_of_shared"),
         "{refused}"
     );
 }

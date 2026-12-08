@@ -554,7 +554,6 @@ async fn get_my_organizations_returns_shared_orgs_including_zero_workspace_orgs(
             id: org_id.clone(),
             name: "Acme Corp".to_owned(),
             role: OrgRole::Admin,
-            secret_accounting_enabled: false,
         }]
     );
 
@@ -588,7 +587,6 @@ async fn get_my_organizations_returns_shared_orgs_including_zero_workspace_orgs(
             id: org_id.clone(),
             name: "Acme Corp".to_owned(),
             role: OrgRole::Member,
-            secret_accounting_enabled: false,
         }],
         "zero-workspace org is still listed so the user can leave it"
     );

@@ -95,11 +95,6 @@ pub struct UserOrganization {
     pub name: String,
     /// What the user is in the organization.
     pub role: OrgRole,
-    /// Whether the server's operator turned the accounting data module on for the
-    /// organization. Said only when true: an organization it is off for is told nothing
-    /// of it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub secret_accounting_enabled: bool,
 }
 
 /// A workspace as one of its members finds it among theirs.

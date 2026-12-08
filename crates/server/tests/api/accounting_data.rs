@@ -1,28 +1,23 @@
 //! The accounting data module: off for every organization and tier until the server's
 //! operator turns it on (with step-up and a reason, audited), answered as no route while
-//! off, and a bridge to the operator's service that sends it the extraction and nothing
-//! of who asks, and stores an export with a board through the streaming blob sink.
+//! off and to a guest or anybody without a session, and a bridge to the operator's
+//! service that sends it the extraction and nothing of who asks (its exports:
+//! `accounting_export`).
 
-use fvoci_model::{
-    AccountingExport, Container, ListedFile, OperatorSecretModules, UserWorkspace, WorkspaceRole,
-};
+use fvoci_model::accounting_data::OperatorSecretModules;
+use fvoci_model::{UserWorkspace, WorkspaceRole};
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{
-    ApiResponse, Client, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TEST_WORKSPACE_ID, TestServer,
+    ApiResponse, Client, HIDDEN_WORKSPACE_ID, ROOT_WORKSPACE_ID, ROOT_WS, Setup, TestServer,
 };
-use crate::fake_accounting::{
-    BRIDGE_TOKEN, ExportBody, FakeAccounting, LICENSED_VIEW, RELEASE_ID, SMALL_CSV, SPEC_SHA256,
-};
+use crate::fake_accounting::{BRIDGE_TOKEN, FakeAccounting, LICENSED_VIEW, RELEASE_ID};
 use crate::oidc::org_of;
 use crate::plans::{grant, on, operator};
 
-/// One byte over what an export may be.
-const OVER: usize = 50 * 1024 * 1024 + 1;
-
 /// A synthetic specification of an extraction, as the service reads it.
-fn spec() -> Value {
+pub(crate) fn spec() -> Value {
     json!({
         "variables": ["v_alpha"],
         "curatedView": "panel_a",
@@ -36,7 +31,7 @@ fn spec() -> Value {
 }
 
 /// The routes of the module, with a body each takes.
-fn routes() -> [(&'static str, &'static str, Value); 5] {
+pub(crate) fn routes() -> [(&'static str, &'static str, Value); 5] {
     let extraction = json!({ "spec": spec() });
     [
         ("GET", "status", Value::Null),
@@ -104,16 +99,19 @@ async fn check_no_route(client: &Client, workspace: &str, case: &str) {
     }
 }
 
-async fn switch(op: &Client, org_id: &str, enabled: bool, reason: &str) -> ApiResponse {
-    op.put(
-        &format!("/operator/orgs/{org_id}/secret-modules"),
-        &json!({ "secretAccountingEnabled": enabled, "reason": reason }),
-    )
-    .await
+/// The operator's switch of the module to on, for `reason`.
+fn switched_on(reason: &str) -> Value {
+    json!({ "secretAccountingEnabled": true, "reason": reason })
+}
+
+/// The operator's switch of `org_id`'s secret modules to what `wanted` asks.
+pub(crate) async fn switch(op: &Client, org_id: &str, wanted: &Value) -> ApiResponse {
+    op.put(&format!("/operator/orgs/{org_id}/secret-modules"), wanted)
+        .await
 }
 
 /// The text of the user's workspaces and organizations, as the network carries them.
-async fn bootstrap_text(client: &Client) -> String {
+pub(crate) async fn bootstrap_text(client: &Client) -> String {
     let workspaces = client.get("/users/me/workspaces").await;
     let organizations = client.get("/users/me/organizations").await;
     format!(
@@ -156,7 +154,7 @@ async fn every_tier_and_the_own_space_are_told_nothing_of_the_module() {
     let own: Vec<UserWorkspace> = op.get("/users/me/workspaces").await.ok_json();
     let own = own.last().expect("the own space is listed last");
     check_no_route(&op, &own.id, "own space").await;
-    let personal = switch(&op, &own.org_id, true, "a personal space").await;
+    let personal = switch(&op, &own.org_id, &switched_on("a personal space")).await;
     assert_eq!(
         personal.status,
         StatusCode::NOT_FOUND,
@@ -174,37 +172,50 @@ async fn every_tier_and_the_own_space_are_told_nothing_of_the_module() {
 async fn the_operator_switches_the_module_with_step_up_and_a_recorded_reason() {
     let ts = Setup::native().start().await.init_basic().await;
     let org_id = org_of(&ts).await;
-    let refused = switch(&ts.client2, &org_id, true, "not an operator").await;
+    let refused = switch(&ts.client2, &org_id, &switched_on("not an operator")).await;
     assert_eq!(
         refused.status,
         StatusCode::FORBIDDEN,
         "a member is no operator"
     );
-    let unconfirmed = switch(&ts.client, &org_id, true, "no step-up").await;
+    let unconfirmed = switch(&ts.client, &org_id, &switched_on("no step-up")).await;
     assert_eq!(unconfirmed.status, StatusCode::FORBIDDEN, "step-up first");
     let op = operator(&ts, &ts.client).await;
-    let empty = switch(&op, &org_id, true, "  ").await;
+    let empty = switch(&op, &org_id, &switched_on("  ")).await;
     assert_eq!(
         empty.status,
         StatusCode::BAD_REQUEST,
         "a reason is required"
     );
-    let long = switch(&op, &org_id, true, &"r".repeat(501)).await;
+    let long = switch(&op, &org_id, &switched_on(&"r".repeat(501))).await;
     assert_eq!(
         long.status,
         StatusCode::BAD_REQUEST,
         "500 characters at most"
     );
-    let unknown = switch(&op, "00000000-0000-7000-8000-00000000ffff", true, "x").await;
+    let unknown = switch(
+        &op,
+        "00000000-0000-7000-8000-00000000ffff",
+        &switched_on("x"),
+    )
+    .await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
 
-    let on: OperatorSecretModules = switch(&op, &org_id, true, "research pilot").await.ok_json();
+    let on: OperatorSecretModules = switch(&op, &org_id, &switched_on("research pilot"))
+        .await
+        .ok_json();
     assert!(on.secret_accounting_enabled);
     let status = op.get(&format!("{ROOT_WS}/accounting-data/status")).await;
     assert_eq!(status.ok_json::<Value>(), json!({ "configured": false }));
     let text = bootstrap_text(&op).await;
     assert!(text.contains("\"secretAccountingEnabled\":true"), "{text}");
-    let off: OperatorSecretModules = switch(&op, &org_id, false, "pilot over").await.ok_json();
+    let off: OperatorSecretModules = switch(
+        &op,
+        &org_id,
+        &json!({ "secretAccountingEnabled": false, "reason": "pilot over" }),
+    )
+    .await
+    .ok_json();
     assert!(!off.secret_accounting_enabled);
     check_no_route(&op, ROOT_WORKSPACE_ID, "switched off").await;
 
@@ -231,9 +242,10 @@ async fn the_operator_switches_the_module_with_step_up_and_a_recorded_reason() {
     ts.teardown().await;
 }
 
-/// A server whose organization has the module on, with the service `bridge`, and user1
-/// as the operator who turned it on (by a stepped-up session).
-async fn enabled_with(bridge: &FakeAccounting) -> (TestServer, Client) {
+/// A server whose organization has the module on, with the service `bridge`; user1 as
+/// the operator who turned it on, by the stepped-up session that is user1's only one now
+/// (the step-up renews the cookie); and the organization.
+pub(crate) async fn enabled_with(bridge: &FakeAccounting) -> (TestServer, Client, String) {
     let settings = bridge.settings();
     let ts = Setup::native()
         .configure(move |config| config.accounting_data = settings)
@@ -243,21 +255,23 @@ async fn enabled_with(bridge: &FakeAccounting) -> (TestServer, Client) {
         .await;
     let org_id = org_of(&ts).await;
     let op = operator(&ts, &ts.client).await;
-    switch(&op, &org_id, true, "research pilot")
+    switch(&op, &org_id, &switched_on("research pilot"))
         .await
         .check_ok();
-    (ts, op)
+    (ts, op, org_id)
 }
 
 /// The body of the one request the service took at `path`, the last one.
-fn sent(bridge: &FakeAccounting, path: &str) -> Value {
+pub(crate) fn sent(bridge: &FakeAccounting, path: &str) -> Value {
     bridge
         .requests()
         .into_iter()
         .rev()
         .find(|request| request.path == path)
-        .map(|request| request.body)
-        .unwrap_or_else(|| panic!("nothing was sent to {path}"))
+        .map_or_else(
+            || panic!("nothing was sent to {path}"),
+            |request| request.body,
+        )
 }
 
 /// What the service is sent is the extraction and the token: no cookie, no identifier
@@ -266,7 +280,7 @@ fn sent(bridge: &FakeAccounting, path: &str) -> Value {
 #[tokio::test]
 async fn the_bridge_is_sent_the_extraction_and_nothing_of_who_asks() {
     let bridge = FakeAccounting::start().await;
-    let (ts, client) = enabled_with(&bridge).await;
+    let (ts, client, org_id) = enabled_with(&bridge).await;
     let status: Value = client
         .get(&format!("{ROOT_WS}/accounting-data/status"))
         .await
@@ -310,7 +324,6 @@ async fn the_bridge_is_sent_the_extraction_and_nothing_of_who_asks() {
     assert_eq!(sent(&bridge, "/v1/lineage/resolve"), raw_sent);
 
     let me = client.me().await;
-    let org_id = org_of(&ts).await;
     for request in bridge.requests() {
         let seen = format!("{request:?}");
         for private in [
@@ -338,9 +351,12 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
     licensed["extraction"]["spec"]["curatedView"] = json!(LICENSED_VIEW);
     let preview = format!("{ROOT_WS}/accounting-data/preview");
     let refused = client.post(&preview, &licensed).await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "licensed data");
     let text = String::from_utf8_lossy(&refused.body);
-    assert!(text.contains("accounting_request_refused") && text.contains("(licensed_data)"));
+    assert!(
+        text.contains("accounting_request_refused") && text.contains("(licensed_data)"),
+        "{text}"
+    );
     assert!(
         !text.contains("allowLicensed"),
         "nothing of the detail: {text}"
@@ -353,7 +369,11 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
         let failed = client
             .get(&format!("{ROOT_WS}/accounting-data/dictionary"))
             .await;
-        assert_eq!(failed.status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            failed.status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the service's {status}"
+        );
         let text = String::from_utf8_lossy(&failed.body);
         assert!(text.contains("accounting_bridge_unavailable"), "{text}");
         for leak in [
@@ -374,7 +394,11 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
             &json!({ "extraction": { "spec": spec() }, "limit": 5 }),
         )
         .await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "an unknown variable"
+    );
     let text = String::from_utf8_lossy(&refused.body);
     assert!(
         text.contains("(invalid_spec)") && !text.contains("stack trace"),
@@ -387,7 +411,8 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
     let both = json!({ "extraction": { "spec": spec(), "specToml": "[spec]" }, "limit": 5 });
     assert_eq!(
         client.post(&preview, &both).await.status,
-        StatusCode::BAD_REQUEST
+        StatusCode::BAD_REQUEST,
+        "a spec and its TOML at once"
     );
 
     let before = bridge.requests().len();
@@ -400,14 +425,14 @@ async fn check_refusals(bridge: &FakeAccounting, client: &Client) {
         StatusCode::SERVICE_UNAVAILABLE,
         "a refused token is ours"
     );
-    assert!(bridge.requests().len() > before);
+    assert!(bridge.requests().len() > before, "the service was asked");
 }
 
 /// The service with no release built is there, and says so.
 #[tokio::test]
 async fn a_service_without_a_release_is_told_as_one() {
     let bridge = FakeAccounting::start().await;
-    let (ts, client) = enabled_with(&bridge).await;
+    let (ts, client, _) = enabled_with(&bridge).await;
     bridge.without_release();
     let status: Value = client
         .get(&format!("{ROOT_WS}/accounting-data/status"))
@@ -419,117 +444,46 @@ async fn a_service_without_a_release_is_told_as_one() {
     ts.teardown().await;
 }
 
-/// A guest of a workspace of an organization that has the module is told nothing of it.
+/// A guest of a workspace of an organization that has the module is told nothing of it
+/// there: the second user, a member of the organization's first two workspaces, is a guest
+/// of its third, whose entry says nothing of the module and whose routes are no routes.
 #[tokio::test]
 async fn a_guest_is_told_nothing_of_the_module() {
     let bridge = FakeAccounting::start().await;
-    let (ts, _) = enabled_with(&bridge).await;
+    let (ts, client, _) = enabled_with(&bridge).await;
     let guest = ts.client2.me().await;
     ts.app
         .store()
-        .add_workspace_member(TEST_WORKSPACE_ID, &guest.id, WorkspaceRole::Guest)
+        .add_workspace_member(HIDDEN_WORKSPACE_ID, &guest.id, WorkspaceRole::Guest)
         .await
-        .expect("a guest of the test workspace");
-    check_no_route(&ts.client2, TEST_WORKSPACE_ID, "guest").await;
-    ts.teardown().await;
-}
-
-async fn board(client: &Client) -> Container {
-    client
-        .post(
-            &format!("{ROOT_WS}/boards"),
-            &json!({ "workspaceId": ROOT_WORKSPACE_ID, "title": "Data drive" }),
-        )
-        .await
-        .created_json()
-}
-
-async fn files_of(client: &Client, board_id: &str) -> Vec<ListedFile> {
-    client
-        .get(&format!("{ROOT_WS}/containers/{board_id}/files"))
-        .await
-        .ok_json()
-}
-
-async fn export(client: &Client, board_id: &str) -> ApiResponse {
-    let [_, _, _, (_, _, mut body), _] = routes();
-    body["containerId"] = json!(board_id);
-    client
-        .post(&format!("{ROOT_WS}/accounting-data/export-to-drive"), &body)
-        .await
-}
-
-/// An export is streamed into a file of the board and attached to a new card; one over
-/// 50 MiB, declared or streamed, is refused and leaves nothing behind.
-#[tokio::test]
-async fn an_export_streams_into_a_board_file_and_one_too_large_leaves_nothing() {
-    let bridge = FakeAccounting::start().await;
-    let (ts, client) = enabled_with(&bridge).await;
-    let drive = board(&client).await;
-    let stored: AccountingExport = export(&client, &drive.id).await.created_json();
-    assert_eq!(stored.name, "panel.csv");
-    assert_eq!(stored.size, u64::try_from(SMALL_CSV.len()).expect("small"));
-    assert_eq!(stored.spec_sha256, SPEC_SHA256);
-    assert_eq!(stored.release_id, RELEASE_ID);
-    assert_eq!(stored.rows, Some(2));
-    assert_eq!(
-        sent(&bridge, "/v1/extract/export"),
-        json!({ "spec": spec(), "format": "csv", "allowLicensed": false }),
-        "no name, board or person goes to the service"
+        .expect("a guest of the organization's other workspace");
+    check_no_route(&ts.client2, HIDDEN_WORKSPACE_ID, "guest").await;
+    let theirs: Vec<Value> = ts.client2.get("/users/me/workspaces").await.ok_json();
+    let entry = |id: &str| {
+        theirs
+            .iter()
+            .find(|one| one["id"] == id)
+            .unwrap_or_else(|| panic!("{id} is listed: {theirs:?}"))
+    };
+    assert!(
+        entry(HIDDEN_WORKSPACE_ID)
+            .get("secretAccountingEnabled")
+            .is_none(),
+        "the guest's workspace says nothing of it: {theirs:?}"
     );
-    let bytes = client
-        .get(&format!(
-            "{ROOT_WS}/containers/{}/files/{}",
-            drive.id, stored.file_id
-        ))
-        .await;
-    assert_eq!(String::from_utf8_lossy(&bytes.body), SMALL_CSV);
-    let attachments: Vec<Value> = client
-        .get(&format!(
-            "{ROOT_WS}/boards/{}/cards/{}/attachments",
-            drive.id, stored.card_id
-        ))
-        .await
-        .ok_json();
-    assert_eq!(attachments.len(), 1, "{attachments:?}");
-
-    let before = files_of(&client, &drive.id).await.len();
-    for body in [
-        ExportBody::Declared(OVER),
-        ExportBody::Streamed(OVER),
-        ExportBody::Refused,
-    ] {
-        bridge.export_with(body);
-        let refused = export(&client, &drive.id).await;
-        assert_eq!(refused.status, StatusCode::PAYLOAD_TOO_LARGE, "{body:?}");
-        assert_eq!(files_of(&client, &drive.id).await.len(), before, "{body:?}");
-    }
-    let usage = ts
-        .app
-        .store()
-        .upload_usage(&client.me().await.id, i64::MAX)
-        .await;
-    assert_eq!(usage.expect("usage").user_sessions, 0, "no upload is held");
-
-    let reader = ts.client2.me().await;
-    ts.app
-        .store()
-        .add_workspace_member(ROOT_WORKSPACE_ID, &reader.id, WorkspaceRole::Member)
-        .await
-        .expect("a member of the root workspace");
-    let private: Container = client
-        .post(
-            &format!("{ROOT_WS}/boards"),
-            &json!({ "workspaceId": ROOT_WORKSPACE_ID, "title": "Mine", "visibility": "private" }),
-        )
-        .await
-        .created_json();
-    bridge.export_with(ExportBody::Small);
-    let denied = export(&ts.client2, &private.id).await;
     assert_eq!(
-        denied.status,
-        StatusCode::NOT_FOUND,
-        "a private board of another"
+        entry(ROOT_WORKSPACE_ID)["secretAccountingEnabled"],
+        true,
+        "where they are a member it is on: {theirs:?}"
     );
+    // Nor is anybody without a session, whatever the workspace.
+    let anonymous = ts.anonymous();
+    check_no_route(&anonymous, ROOT_WORKSPACE_ID, "no session").await;
+    let text = bootstrap_text(&client).await;
+    assert!(
+        text.contains("\"secretAccountingEnabled\":true"),
+        "a member is: {text}"
+    );
+    assert!(bridge.requests().is_empty(), "nothing reached the service");
     ts.teardown().await;
 }

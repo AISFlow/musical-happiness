@@ -200,7 +200,10 @@ impl Membership {
             sso_required: closed && self.kind == OrgKind::Shared,
             password_required: closed && self.kind == OrgKind::Personal,
             trash_retention_days: self.trash_retention_days,
-            secret_accounting_enabled: self.secret_accounting_enabled,
+            // A guest of a workspace is told nothing of a module the organization has:
+            // its routes answer a guest as no route.
+            secret_accounting_enabled: self.secret_accounting_enabled
+                && self.role != WorkspaceRole::Guest,
         }
     }
 }

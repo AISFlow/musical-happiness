@@ -1,5 +1,7 @@
 //! Positive parity for every operation published in the HTTP contract.
 
+#[path = "workspace_operations/accounting.rs"]
+mod accounting;
 #[path = "workspace_operations/actions.rs"]
 mod actions;
 #[path = "workspace_operations/files.rs"]
@@ -311,7 +313,10 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
+    let bridge = super::fake_accounting::FakeAccounting::start().await;
+    let settings = bridge.settings();
     let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
+        .configure(move |config| config.accounting_data = settings)
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -324,6 +329,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     seals::exercise(&mut first, &server).await;
+    accounting::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
@@ -338,6 +344,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     seals::exercise(&mut second, &server).await;
+    accounting::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
@@ -361,6 +368,8 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         ("operatorEraseUser", 204),
         ("operatorGetOrgEntitlements", 200),
         ("operatorSetOrgEntitlements", 200),
+        ("operatorGetOrgSecretModules", 200),
+        ("operatorSetOrgSecretModules", 200),
         ("operatorProductStats", 200),
         ("operatorReleaseOrgSso", 204),
         ("operatorListAuditRegister", 200),

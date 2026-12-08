@@ -10,7 +10,6 @@ use std::path::Path;
 
 use anyhow::{Context as _, bail};
 use serde::Deserialize;
-use serde::de::IgnoredAny;
 use serde_json::{Map, Value};
 
 /// The prefix of the environment variables that override configuration keys.
@@ -56,6 +55,7 @@ pub mod wiki;
 pub use client_log::ClientLog;
 pub use edu::{EduAndBadge, FormBadgeUrl};
 use environment::{ENV_KEYS, EnvKind, env_name, env_value, is_unset, set_value};
+pub use keys::UnreadKeys;
 pub use legal::{LegalLinks, LegalUrl, NoticeProvision};
 pub use scrapes::{MetricsAddress, MetricsHost, MetricsToken};
 pub use secret_key::{ENV_ONLY, SECRET_KEY_ENV};
@@ -65,37 +65,6 @@ pub use trusted_proxies::TrustedProxies;
 pub use upload_limits::UploadSettings;
 
 use crate::auth::sealed::SecretKey;
-
-/// The keys of an object of the configuration file that no setting reads, by name.
-/// Their values are not kept: one may be a secret.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UnreadKeys(Vec<String>);
-
-impl<'de> Deserialize<'de> for UnreadKeys {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        deserializer.deserialize_map(UnreadKeysVisitor)
-    }
-}
-
-/// Reads the keys of a map in order, and passes over their values.
-struct UnreadKeysVisitor;
-
-impl<'de> serde::de::Visitor<'de> for UnreadKeysVisitor {
-    type Value = UnreadKeys;
-
-    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("the keys of an object")
-    }
-
-    fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<UnreadKeys, A::Error> {
-        let mut keys = Vec::new();
-        while let Some((key, IgnoredAny)) = map.next_entry::<String, IgnoredAny>()? {
-            keys.push(key);
-        }
-        keys.sort_unstable();
-        Ok(UnreadKeys(keys))
-    }
-}
 
 /// The settings of the S3 file backend, the object `file_storage_s3`.
 #[derive(Clone, Default, Deserialize)]

@@ -5,7 +5,7 @@
 use axum::body::Bytes;
 use axum::extract::{Extension, Path, State};
 use axum::http::HeaderMap;
-use fvoci_model::{OperatorSecretModules, OperatorSecretModulesRequest};
+use fvoci_model::accounting_data::{OperatorSecretModules, OperatorSecretModulesRequest};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 

@@ -7,23 +7,14 @@
 //! switch anywhere its administrators read: an organization a module is off for is told
 //! nothing of it.
 
-use fvoci_model::{OperatorSecretModules, OrgKind};
+use fvoci_model::OrgKind;
+use fvoci_model::accounting_data::{OperatorSecretModules, OperatorSecretModulesRequest};
 use serde_json::json;
 
 use crate::Store;
 use crate::db::{Id, LockRank, RowLock};
 use crate::error::StoreError;
 use crate::operator_compliance::{NewOperatorAudit, record_operator_audit_in_tx};
-
-/// What became of the operator's switching of an organization's secret modules.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SecretModulesSwitch {
-    /// The modules are as asked now (they may have been so before), and the switch is
-    /// recorded.
-    Switched(OperatorSecretModules),
-    /// No shared organization in use has the identifier: nothing was written.
-    NotSwitchable,
-}
 
 /// The condition of an organization a secret module can be on for: a shared one in use,
 /// not the system's.
@@ -84,11 +75,11 @@ impl Store {
             .await
     }
 
-    /// Turns the accounting data module of the shared organization `org_id` on or off,
-    /// and records `audit` with what the module was before and is after, in one
-    /// system transaction that holds the organization's row. Nothing is written for an
-    /// organization that cannot have it ([`SecretModulesSwitch::NotSwitchable`]): the
-    /// caller records that refusal.
+    /// Turns the accounting data module of the shared organization `org_id` on or off as
+    /// `wanted` says, and records `audit` with what the module was before and is after, in one
+    /// system transaction that holds the organization's row: the modules as they are now
+    /// (they may have been so before). `None`, and nothing written, for an organization
+    /// that cannot have them, as no shared one in use: the caller records that refusal.
     ///
     /// # Errors
     ///
@@ -100,9 +91,10 @@ impl Store {
     pub async fn switch_secret_modules(
         &self,
         org_id: &str,
-        enabled: bool,
+        wanted: &OperatorSecretModulesRequest,
         audit: &NewOperatorAudit<'_>,
-    ) -> Result<SecretModulesSwitch, StoreError> {
+    ) -> Result<Option<OperatorSecretModules>, StoreError> {
+        let enabled = wanted.secret_accounting_enabled;
         self.system()
             .transaction(async |scope| {
                 let mut sql = scope.sql(
@@ -112,7 +104,7 @@ impl Store {
                     .push_bind(SWITCHABLE, OrgKind::Shared.as_str())
                     .push_lock(scope.row_lock(LockRank::Organization, org_id, RowLock::Update));
                 let Some(row) = scope.fetch_optional(sql).await? else {
-                    return Ok(SecretModulesSwitch::NotSwitchable);
+                    return Ok(None);
                 };
                 let (id, name, before) = (row.id(0)?, row.text(1)?, row.bool(2)?);
                 if before != enabled {
@@ -126,7 +118,7 @@ impl Store {
                     "secretAccountingEnabled": { "before": before, "after": enabled },
                 });
                 record_operator_audit_in_tx(scope, &entry).await?;
-                Ok(SecretModulesSwitch::Switched(OperatorSecretModules {
+                Ok(Some(OperatorSecretModules {
                     org_id: id,
                     name,
                     secret_accounting_enabled: enabled,

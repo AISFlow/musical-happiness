@@ -293,6 +293,7 @@ pub(super) async fn exercise(
         .await;
     case.client.token = confirmed.session_cookie().expect("rotated session cookie");
     operator_compliance(case, server).await;
+    super::accounting::operator(case).await;
     super::mail_events::operator(case).await;
     edu_verification(case, server, smtp).await;
     let changed = case

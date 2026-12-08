@@ -11,9 +11,10 @@
 mod bridge;
 
 use bytes::Bytes;
-use fvoci_model::{
+use fvoci_model::CleanFilename;
+use fvoci_model::accounting_data::{
     ACCOUNTING_EXPORT_MAX_BYTES, AccountingExportFormat, AccountingExportRequest,
-    AccountingExtraction, AccountingLineageRequest, AccountingPreviewRequest, CleanFilename,
+    AccountingExtraction, AccountingLineageRequest, AccountingPreviewRequest,
 };
 use serde::Serialize;
 

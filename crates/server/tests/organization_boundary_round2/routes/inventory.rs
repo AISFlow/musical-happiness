@@ -976,3 +976,14 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/trips/{tripId}/export.geojson", "exportTripGeoJson"),
     ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
 ];
+
+/// The operations of [`WORKSPACE_ROUTES`] that refuse a caller without a session, or a
+/// session the workspace does not take, with 401: all but the secret accounting data
+/// module's, which answer whoever they are hidden from as a path of no route (404, as
+/// `organization_boundary_round2/accounting_data.rs` and the API tests check).
+pub(in super::super) fn refusing_routes()
+-> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
+    WORKSPACE_ROUTES
+        .iter()
+        .filter(|(_, suffix, _)| !suffix.starts_with("/accounting-data/"))
+}

@@ -7,6 +7,7 @@
 )]
 
 mod accounting_data;
+mod accounting_export;
 mod automations;
 mod automations_due;
 mod automations_told;

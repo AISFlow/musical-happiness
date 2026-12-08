@@ -4,11 +4,9 @@
 //! does, with a reason (1-500 characters) recorded in `operator_audit_log` in the
 //! transaction of the switch. A refused or failed switch is recorded too.
 
-use fvoci_model::{
-    OperatorAuditChannel, OperatorAuditOutcome, OperatorSecretModules,
-    OperatorSecretModulesRequest, is_id, operator_reason,
-};
-use fvoci_store::{NewOperatorAudit, SecretModulesSwitch};
+use fvoci_model::accounting_data::{OperatorSecretModules, OperatorSecretModulesRequest};
+use fvoci_model::{OperatorAuditChannel, OperatorAuditOutcome, is_id, operator_reason};
+use fvoci_store::NewOperatorAudit;
 use serde_json::{Value, json};
 
 use super::operator_compliance::audit_outcome;
@@ -82,13 +80,10 @@ impl App {
         );
         let switched = self
             .store()
-            .switch_secret_modules(org_id, request.secret_accounting_enabled, &audit)
+            .switch_secret_modules(org_id, request, &audit)
             .await
             .map_err(AppError::from)
-            .and_then(|outcome| match outcome {
-                SecretModulesSwitch::Switched(modules) => Ok(modules),
-                SecretModulesSwitch::NotSwitchable => Err(not_found()),
-            });
+            .and_then(|switched| switched.ok_or_else(not_found));
         match switched {
             Ok(modules) => {
                 tracing::info!(

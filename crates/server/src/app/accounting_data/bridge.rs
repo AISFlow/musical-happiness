@@ -25,7 +25,8 @@
 use std::time::Duration;
 
 use bytes::{Bytes, BytesMut};
-use fvoci_model::{JsonMap, is_accounting_token};
+use fvoci_model::JsonMap;
+use fvoci_model::accounting_data::is_accounting_token;
 use serde::Serialize;
 
 use crate::config::accounting_data::{AccountingDataService, AccountingDataToken};

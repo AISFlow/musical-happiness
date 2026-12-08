@@ -302,6 +302,331 @@
         ],
         "type": "object"
       },
+      "AccountingDataStatus": {
+        "description": "Whether the accounting data service is there, and what it serves\n(`getAccountingDataStatus`).",
+        "properties": {
+          "configured": {
+            "description": "Whether the server's operator configured the service\n(`FVOCI_ACCOUNTING_DATA_URL`). When false, nothing else is said.",
+            "type": "boolean"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountingDocument",
+                "description": "The service's answer about its health."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "release": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountingDocument",
+                "description": "The release the service serves now."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "type": "object"
+      },
+      "AccountingDocument": {
+        "additionalProperties": true,
+        "description": "What the service answered, as it answered it: an object the server passes on.",
+        "type": "object"
+      },
+      "AccountingExport": {
+        "description": "What an export stored (`exportAccountingExtraction`).",
+        "properties": {
+          "cardId": {
+            "description": "The card made on that board with the file attached.",
+            "type": "string"
+          },
+          "containerId": {
+            "description": "The board the file is stored with.",
+            "type": "string"
+          },
+          "fileId": {
+            "description": "The stored file's identifier.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/AccountingExportFormat",
+            "description": "The file's format."
+          },
+          "licenseClass": {
+            "description": "The licence class of the extracted data, as the service names it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file's name.",
+            "type": "string"
+          },
+          "releaseId": {
+            "description": "The release of the data the service extracted from.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "The rows the service said it extracted, if it said.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "size": {
+            "description": "The file's size in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "specSha256": {
+            "description": "The SHA-256 of the canonical specification of the extraction, in hex.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cardId",
+          "containerId",
+          "fileId",
+          "format",
+          "licenseClass",
+          "name",
+          "releaseId",
+          "size",
+          "specSha256"
+        ],
+        "type": "object"
+      },
+      "AccountingExportFormat": {
+        "description": "The format of an exported extraction.",
+        "enum": [
+          "csv",
+          "parquet"
+        ],
+        "type": "string"
+      },
+      "AccountingExportRequest": {
+        "additionalProperties": false,
+        "description": "An extraction to store as a file of a board of the workspace\n(`exportAccountingExtraction`).",
+        "properties": {
+          "allowLicensed": {
+            "description": "Whether data of a licensed class may be exported; false unless asked.",
+            "type": "boolean"
+          },
+          "containerId": {
+            "description": "The board the file is stored with, as a new card that has it attached.",
+            "type": "string"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/AccountingExtraction",
+            "description": "What to extract."
+          },
+          "fileName": {
+            "description": "The name of the file; the format's extension is added where it is missing.",
+            "type": "string"
+          },
+          "format": {
+            "$ref": "#/components/schemas/AccountingExportFormat",
+            "description": "The format of the file."
+          }
+        },
+        "required": [
+          "extraction",
+          "format",
+          "fileName",
+          "containerId"
+        ],
+        "type": "object"
+      },
+      "AccountingExtraction": {
+        "additionalProperties": false,
+        "description": "What an extraction takes: a specification (`spec`), or its TOML text written by hand\n(`specToml`), exactly one of the two.",
+        "properties": {
+          "spec": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AccountingSpec",
+                "description": "The specification."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "specToml": {
+            "description": "The specification as TOML text, at most 64 KiB.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AccountingLineageRequest": {
+        "additionalProperties": false,
+        "description": "Where a value came from (`resolveAccountingLineage`): an observation of a table, or\nraw bytes at a locator read by a resolver.",
+        "properties": {
+          "allowLicensed": {
+            "description": "Whether to show the bytes of licensed sources too; false unless asked.",
+            "type": "boolean"
+          },
+          "locator": {
+            "description": "Where in the raw document, with `rawId` and `resolver`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "obsId": {
+            "description": "The observation, with `table`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rawId": {
+            "description": "The raw document, with `locator`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolver": {
+            "description": "How the locator is read, with `rawId` and `locator`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "table": {
+            "description": "The table of the observation, with `obsId`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "AccountingPreviewRequest": {
+        "additionalProperties": false,
+        "description": "A preview of an extraction (`previewAccountingExtraction`).",
+        "properties": {
+          "allowLicensed": {
+            "description": "Whether data of a licensed class may be shown; false unless asked.",
+            "type": "boolean"
+          },
+          "extraction": {
+            "$ref": "#/components/schemas/AccountingExtraction",
+            "description": "What to extract."
+          },
+          "limit": {
+            "description": "The most rows to preview, 1 to 500.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "extraction",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "AccountingSpec": {
+        "additionalProperties": false,
+        "description": "The declarative specification of an extraction, as the accounting data service reads\nit (`spec`): its variables, and where given the release, curated view, period, entities\nand how observations are chosen. Every identifier is one the service gave out\n(`getAccountingDictionary`); the service refuses what it does not know.",
+        "properties": {
+          "basis": {
+            "description": "The basis of the statements.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "corpCodes": {
+            "description": "The entities to extract, up to 1,000; all where left out.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "curatedView": {
+            "description": "The curated view to extract through.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dictionaryVersion": {
+            "description": "The dictionary version the specification was written against.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "missingPolicy": {
+            "description": "What becomes of a row missing a value.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodFrom": {
+            "description": "The first period: a year (`YYYY`), a month (`YYYY-MM`) or a day (`YYYY-MM-DD`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "periodTo": {
+            "description": "The last period, written as `periodFrom` is and not before it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pointInTime": {
+            "description": "Whether values are taken as they were known at each period (`true`) or as last\ncorrected (`false`, the default).",
+            "type": "boolean"
+          },
+          "releaseId": {
+            "description": "The release to extract from; the current one where left out.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "selectionPolicy": {
+            "description": "How one observation is chosen among several.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "description": "The variables to extract, 1 to 64, each once.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "variables"
+        ],
+        "type": "object"
+      },
       "ActiveTimeEntry": {
         "description": "The caller's currently running timer, if any.",
         "properties": {
@@ -11113,6 +11438,48 @@
         ],
         "type": "object"
       },
+      "OperatorSecretModules": {
+        "description": "An organization's secret modules, as its operator reads and sets them.",
+        "properties": {
+          "name": {
+            "description": "The organization's name.",
+            "type": "string"
+          },
+          "orgId": {
+            "description": "The organization's identifier.",
+            "type": "string"
+          },
+          "secretAccountingEnabled": {
+            "description": "Whether the organization's members see the accounting data module.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "orgId",
+          "secretAccountingEnabled"
+        ],
+        "type": "object"
+      },
+      "OperatorSecretModulesRequest": {
+        "additionalProperties": false,
+        "description": "The operator's switch of an organization's secret modules\n(`operatorSetOrgSecretModules`).",
+        "properties": {
+          "reason": {
+            "description": "Why (1-500 characters), recorded in `operator_audit_log`.",
+            "type": "string"
+          },
+          "secretAccountingEnabled": {
+            "description": "Whether the organization's members see the accounting data module.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reason",
+          "secretAccountingEnabled"
+        ],
+        "type": "object"
+      },
       "OperatorSuspensionRequest": {
         "additionalProperties": false,
         "description": "Request to suspend or resume personal data processing for an account (PIPA Article 37).",
@@ -13679,6 +14046,16 @@
             "reason": "geo_unavailable",
             "title": "Geo proxy unavailable",
             "type": "/problems/geo-unavailable"
+          },
+          {
+            "reason": "accounting_bridge_unavailable",
+            "title": "Accounting data unavailable",
+            "type": "/problems/accounting-bridge-unavailable"
+          },
+          {
+            "reason": "accounting_request_refused",
+            "title": "Extraction refused",
+            "type": "/problems/accounting-request-refused"
           },
           {
             "reason": "edu_not_eligible",
@@ -19994,6 +20371,10 @@
             "$ref": "#/components/schemas/WorkspaceRole",
             "description": "What the user is in the workspace."
           },
+          "secretAccountingEnabled": {
+            "description": "Whether the server's operator turned the accounting data module on for the\nworkspace's organization. Said only when true: a workspace of an organization it is\noff for is told nothing of it.",
+            "type": "boolean"
+          },
           "ssoRequired": {
             "description": "Whether the workspace is closed to the session that asks: its organization\ntakes only sessions made through its provider, and this one was not. What is\nunder the workspace then answers 401 with the reason `sso_required`; signing in\nthrough the provider of `orgId` opens it.",
             "type": "boolean"
@@ -23190,6 +23571,100 @@
           }
         },
         "summary": "Release SSO enforcement for a shared organization",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/orgs/{orgId}/secret-modules": {
+      "get": {
+        "description": "Whether the server's operator turned the accounting data module on for the\norganization (`secretAccountingEnabled`). No plan tier turns it on, and its members\nare told nothing of it while it is off. Of a live shared organization alone: the\nsystem's and personal spaces are 404.",
+        "operationId": "operatorGetOrgSecretModules",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorSecretModules"
+                }
+              }
+            },
+            "description": "The organization's secret modules."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "An organization's secret modules",
+        "tags": [
+          "operator"
+        ]
+      },
+      "put": {
+        "description": "Turns the accounting data module of the organization on or off, with a `reason`\n(1-500 characters) recorded in `operator_audit_log` with what it was before, in the\ntransaction of the switch; a refused or failed switch is recorded too. From the next\nrequest on the organization's workspaces have the module, or answer its routes 404 as\nfor no route. Of a live shared organization alone (404 otherwise). Answers the modules\nas switched.",
+        "operationId": "operatorSetOrgSecretModules",
+        "parameters": [
+          {
+            "description": "The identifier of a live shared organization. Personal spaces are 404.",
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorSecretModulesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorSecretModules"
+                }
+              }
+            },
+            "description": "The organization's secret modules, as switched."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Switch an organization's secret modules",
         "tags": [
           "operator"
         ]
@@ -28691,6 +29166,251 @@
           "workspaces"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/accounting-data/dictionary": {
+      "get": {
+        "description": "The variables the accounting data service serves, with their units, sources, licence\nclasses and definitions, as the service answered them. 503\n(`accounting_bridge_unavailable`) if the service is not configured or fails. 404 as\n`getAccountingDataStatus`.",
+        "operationId": "getAccountingDictionary",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingDocument"
+                }
+              }
+            },
+            "description": "The dictionary."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "The variable dictionary",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/accounting-data/export-to-drive": {
+      "post": {
+        "description": "Streams the whole extraction from the service, as CSV or Parquet, into a new file of\nthe board `containerId` (constant memory, counted against the organization's\nstorage), and makes a card on the board, named by the file, that has it attached.\nFor the board's editors (403 otherwise; 404 for a board that is not there). The\nformat's extension is added to `fileName` where it is missing. 413 if the extraction\nis over 50 MiB or the file limit, 507 `storage_full`, and 400, 503 and 404 as\n`previewAccountingExtraction`.",
+        "operationId": "exportAccountingExtraction",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingExportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingExport"
+                }
+              }
+            },
+            "description": "The stored file."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Store an extraction with a board",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/accounting-data/lineage": {
+      "post": {
+        "description": "The lineage of an observation (`table`, `obsId`) or of raw bytes (`rawId`,\n`locator`, `resolver`): the raw document, the locator and the snippet of its bytes,\nas the service answered it. Licensed sources are shown only when\n`allowLicensed` asks. 400, 503 and 404 as `previewAccountingExtraction`.",
+        "operationId": "resolveAccountingLineage",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingLineageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingDocument"
+                }
+              }
+            },
+            "description": "The lineage."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Where a value came from",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/accounting-data/preview": {
+      "post": {
+        "description": "Up to `limit` (1-500) rows of the extraction, with its schema, licence class,\nprovenance columns and canonical TOML specification, as the service answered them.\nNothing but the extraction is sent to the service. 400 for a request that is not as\nit must be, and `accounting_request_refused` for one the service refused; 503 and 404\nas `getAccountingDictionary`.",
+        "operationId": "previewAccountingExtraction",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountingPreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingDocument"
+                }
+              }
+            },
+            "description": "The preview."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Preview an extraction",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/accounting-data/status": {
+      "get": {
+        "description": "Whether the server's operator configured the accounting data service, and if so its\nhealth and the release it serves, as the service answered them. 503\n(`accounting_bridge_unavailable`) if the configured service fails. 404, as for no\nroute, unless the workspace's organization has the module on and the session's user\nis a member of the workspace who is no guest.",
+        "operationId": "getAccountingDataStatus",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountingDataStatus"
+                }
+              }
+            },
+            "description": "The service's status."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Whether the accounting data service is there",
+        "tags": [
+          "workspaces"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/ai": {

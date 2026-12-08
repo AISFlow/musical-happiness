@@ -23,7 +23,7 @@ use super::common::{
 };
 use reach::{REACHED_BY_ITEM, REFUSED_IN_REACH, guest_fsrs_empty};
 
-pub(super) use inventory::WORKSPACE_ROUTES;
+pub(super) use inventory::{WORKSPACE_ROUTES, refusing_routes};
 
 #[test]
 fn the_workspace_route_inventory_covers_every_operation_in_the_contract() {

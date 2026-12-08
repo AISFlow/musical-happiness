@@ -13,11 +13,11 @@ use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
 use axum::response::{IntoResponse as _, Response};
 use bytes::Bytes;
-use fvoci_model::{
+use fvoci_model::accounting_data::{
     AccountingDataStatus, AccountingDocument, AccountingExport, AccountingExportRequest,
-    AccountingLineageRequest, AccountingPreviewRequest, CleanFilename, InvalidAccountingRequest,
-    NewCardAttachment, WorkspaceRole, is_id,
+    AccountingLineageRequest, AccountingPreviewRequest, InvalidAccountingRequest,
 };
+use fvoci_model::{CleanFilename, ContainerKind, NewCardAttachment, WorkspaceRole, is_id};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -164,6 +164,14 @@ async fn handle_export(AccountingWorkspace(ws): AccountingWorkspace, body: Bytes
     let user_id = ws.caller.user_id.clone();
     let on = ws.app.reach(&user_id, &request.container_id).await?;
     on.require(ContainerPermission::ManageCards, EXPORT_DENIED)?;
+    // Everything the card asks of its board, before the service is asked: a refusal
+    // after the file is stored would leave the file behind.
+    let is_a_board_here = on.container().is_some_and(|board| {
+        board.kind == ContainerKind::Board && board.workspace_id == ws.workspace_id
+    });
+    if !is_a_board_here {
+        return Err(AppError::not_found("board").with_field("containerId"));
+    }
     let stored = ws.app.accounting_export(&user_id, &request, &name).await?;
     let title = Bytes::from(json!({ "title": name.as_str() }).to_string());
     let notification = ChangeNotification::Send;
