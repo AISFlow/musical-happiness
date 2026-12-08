@@ -5,8 +5,8 @@
 -->
 <script lang="ts">
   import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
-  import ListIcon from '@lucide/svelte/icons/list';
-  import MapIcon from '@lucide/svelte/icons/map';
+  import LayoutListIcon from '@lucide/svelte/icons/layout-list';
+  import MapPinnedIcon from '@lucide/svelte/icons/map-pinned';
   import SearchIcon from '@lucide/svelte/icons/search';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
@@ -32,8 +32,8 @@
   const years = recentYears(new Date());
   const VIEWS = [
     { id: 'gallery', label: () => m.catalog_view_gallery(), icon: LayoutGridIcon },
-    { id: 'list', label: () => m.catalog_view_list(), icon: ListIcon },
-    { id: 'map', label: () => m.catalog_view_map(), icon: MapIcon },
+    { id: 'list', label: () => m.catalog_view_list(), icon: LayoutListIcon },
+    { id: 'map', label: () => m.catalog_view_map(), icon: MapPinnedIcon },
   ] as const;
 
   let words = $state(filters.q);
