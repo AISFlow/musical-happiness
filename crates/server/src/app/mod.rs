@@ -59,6 +59,7 @@ mod geo;
 mod housekeeping;
 mod import;
 mod invitations;
+mod knowledge;
 mod language;
 mod limits;
 mod list_page;
@@ -196,6 +197,9 @@ pub use import::{
     ParseImportFormatError, SpreadsheetUpload, require_spreadsheet_board,
 };
 pub use invitations::{Accepting, Admission, Inviting};
+pub use knowledge::{
+    EXPORT_CANVAS_DENIED, IMPORT_CANVAS_DENIED, LINK_MENTION_DENIED, PUT_PROPERTIES_DENIED,
+};
 pub use limits::OrgLimits;
 pub use list_page::{DEFAULT_PER_PAGE, ListPage, MAX_PER_PAGE};
 pub use loose_objects::{RemovedObjects, WRITING_GRACE_MILLIS};

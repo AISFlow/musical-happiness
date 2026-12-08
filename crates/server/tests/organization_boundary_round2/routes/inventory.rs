@@ -279,6 +279,44 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("DELETE", "/wikis/{wikiId}/pages/{pageId}", "deletePage"),
     (
         "GET",
+        "/wikis/{wikiId}/pages/{pageId}/properties",
+        "getPageProperties",
+    ),
+    (
+        "PUT",
+        "/wikis/{wikiId}/pages/{pageId}/properties",
+        "putPageProperties",
+    ),
+    (
+        "POST",
+        "/wikis/{wikiId}/pages/from-stub",
+        "createPageFromStub",
+    ),
+    (
+        "GET",
+        "/wikis/{wikiId}/export-obsidian.zip",
+        "exportObsidianVault",
+    ),
+    ("POST", "/wikis/import-obsidian", "importObsidianVault"),
+    ("POST", "/notes/query", "queryNotes"),
+    (
+        "GET",
+        "/blocks/{blockId}/unlinked-mentions",
+        "getUnlinkedMentions",
+    ),
+    (
+        "POST",
+        "/blocks/{blockId}/unlinked-mentions/link",
+        "linkUnlinkedMention",
+    ),
+    (
+        "GET",
+        "/boards/{boardId}/views/{viewId}/export-canvas",
+        "exportCanvas",
+    ),
+    ("POST", "/boards/{boardId}/import-canvas", "importCanvas"),
+    (
+        "GET",
         "/wikis/{wikiId}/pages/{pageId}/comments",
         "getPageComments",
     ),

@@ -20,6 +20,8 @@ use serde_json::Value;
 
 use super::{FILE_SCHEME, USER_SCHEME, VIEW_SCHEME};
 
+mod vault_links;
+
 /// What the Markdown of a body calls what the body names by identifier; one not here is
 /// called by its identifier.
 #[derive(Debug, Default)]
@@ -74,6 +76,9 @@ pub(crate) struct ExportPlaces {
     /// The titles of what a reference names that the reader reads and the export does
     /// not hold.
     pub(crate) titles: HashMap<String, String>,
+    /// Whether what the export holds is linked by title, as a vault of notes links
+    /// ([`vault_links`]).
+    pub(crate) wiki_links: bool,
 }
 
 impl Exported {
@@ -495,12 +500,7 @@ impl Writer<'_> {
             return format!("[[{id}]]");
         };
         if let Some((to, title)) = exported.places.blocks.get(id) {
-            let link = if within == Within::Summary {
-                exported.link_in_summary(to)
-            } else {
-                exported.link(to)
-            };
-            return format!("[{}]({link})", escape(title, Line::Inside, within));
+            return exported.block_link(to, title, within);
         }
         match exported.places.titles.get(id) {
             Some(title) => escape(title, Line::Inside, within),

@@ -52,6 +52,7 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod knowledge;
 mod limits;
 mod lists;
 mod mail_events;
@@ -230,6 +231,7 @@ fn routes() -> Routes {
         .merge(organizations::routes())
         .merge(overview::routes())
         .merge(references::routes())
+        .merge(knowledge::routes())
         .merge(graph::routes())
         .merge(search::routes())
         .merge(content_search::routes())

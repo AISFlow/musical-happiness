@@ -32,8 +32,10 @@ use super::summary::{
 };
 use crate::error::{AppError, Reason};
 use boards::build_board_container;
+pub(super) use bodies::convert_markdown_off_thread;
 use databases::{collect_csv_databases, plan_csv_databases};
-use wiki::{build_wiki_container, build_wiki_plan};
+use wiki::build_wiki_container;
+pub(super) use wiki::build_wiki_plan;
 
 /// File extensions treated as inline `image` blocks rather than `file` download blocks.
 const IMAGE_EXTENSIONS: [&str; 9] = [
@@ -49,15 +51,15 @@ struct CsvDatabaseSpec<'a> {
 
 /// A Markdown entry mapped to its logical path (after stripping an optional root wrapper).
 #[derive(Clone)]
-struct LogicalEntry<'a> {
-    logical_path: String,
-    entry: &'a BundleEntry,
+pub(super) struct LogicalEntry<'a> {
+    pub(super) logical_path: String,
+    pub(super) entry: &'a BundleEntry,
 }
 
 /// Shared owned lookup maps passed across `spawn_blocking` for off-runtime Markdown conversion.
-struct AssetLookup {
-    by_logical: HashMap<String, BundleEntry>,
-    md_to_block_id: HashMap<String, String>,
+pub(super) struct AssetLookup {
+    pub(super) by_logical: HashMap<String, BundleEntry>,
+    pub(super) md_to_block_id: HashMap<String, String>,
 }
 
 /// Pre-parsed Notion CSV databases along with claimed companion Markdown paths and item count.
@@ -163,7 +165,9 @@ fn too_many_notion_items(limit: u64) -> AppError {
 
 /// Strips a single redundant top-level directory wrapper if every entry in the bundle
 /// resides inside it (e.g. `Export/Home.md`, `Export/Tasks.csv`).
-fn strip_single_wrapper(entries: &[BundleEntry]) -> (Option<String>, Vec<LogicalEntry<'_>>) {
+pub(super) fn strip_single_wrapper(
+    entries: &[BundleEntry],
+) -> (Option<String>, Vec<LogicalEntry<'_>>) {
     let mut root: Option<&str> = None;
     let mut all_under_one = !entries.is_empty();
     for entry in entries {
@@ -204,16 +208,16 @@ fn strip_single_wrapper(entries: &[BundleEntry]) -> (Option<String>, Vec<Logical
     (None, mapped)
 }
 
-struct PlannedPage<'a> {
-    id: String,
-    parent_id: String,
-    title: String,
-    order: String,
-    source: Option<&'a LogicalEntry<'a>>,
+pub(super) struct PlannedPage<'a> {
+    pub(super) id: String,
+    pub(super) parent_id: String,
+    pub(super) title: String,
+    pub(super) order: String,
+    pub(super) source: Option<&'a LogicalEntry<'a>>,
 }
 
-struct WikiPlan<'a> {
-    pages: Vec<PlannedPage<'a>>,
+pub(super) struct WikiPlan<'a> {
+    pub(super) pages: Vec<PlannedPage<'a>>,
 }
 
 /// What the bodies of an export's pages are made with: the bundle and the assets in it,
@@ -260,14 +264,14 @@ fn normalize_match_key(text: &str) -> String {
         .join(" ")
 }
 
-fn strip_extension(path: &str) -> &str {
+pub(super) fn strip_extension(path: &str) -> &str {
     match path.rsplit_once('.') {
         Some((stem, ext)) if !ext.contains('/') => stem,
         _ => path,
     }
 }
 
-fn is_markdown_path(path: &str) -> bool {
+pub(super) fn is_markdown_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("md") || ext.eq_ignore_ascii_case("markdown"))
@@ -279,7 +283,7 @@ fn is_csv_path(path: &str) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("csv"))
 }
 
-fn is_image_path(path: &str) -> bool {
+pub(super) fn is_image_path(path: &str) -> bool {
     Path::new(path)
         .extension()
         .and_then(std::ffi::OsStr::to_str)
@@ -290,7 +294,7 @@ fn is_image_path(path: &str) -> bool {
         })
 }
 
-fn truncate_title(raw: &str, summary: &mut ImportSummary) -> String {
+pub(super) fn truncate_title(raw: &str, summary: &mut ImportSummary) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return "Untitled".to_owned();

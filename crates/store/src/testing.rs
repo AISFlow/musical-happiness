@@ -18,6 +18,7 @@
 
 mod automations;
 mod databases;
+mod notes;
 
 use sqlx::types::Uuid;
 

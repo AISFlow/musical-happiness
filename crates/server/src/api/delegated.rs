@@ -26,7 +26,7 @@ use crate::error::AppError;
 /// server (`postMcp`), which a token of either scope is sent to and whose tools each ask
 /// for their own; as a test of the sources holds it. The contract says it of each of
 /// them.
-pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
+pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
     ("addReaction", ApiTokenScope::Write),
     ("appendCardMarkdown", ApiTokenScope::Write),
     ("batchPatchCards", ApiTokenScope::Write),
@@ -35,11 +35,13 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
     ("createCardComment", ApiTokenScope::Write),
     ("createPage", ApiTokenScope::Write),
     ("createPageComment", ApiTokenScope::Write),
+    ("createPageFromStub", ApiTokenScope::Write),
     ("createUnit", ApiTokenScope::Write),
     ("createUnitComment", ApiTokenScope::Write),
     ("deleteCardComment", ApiTokenScope::Write),
     ("deletePageComment", ApiTokenScope::Write),
     ("deleteUnitComment", ApiTokenScope::Write),
+    ("exportCanvas", ApiTokenScope::Read),
     ("getBoardCardPreviews", ApiTokenScope::Read),
     ("getBoardView", ApiTokenScope::Read),
     ("getBoardViews", ApiTokenScope::Read),
@@ -67,6 +69,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
     ("getPageBodyVersions", ApiTokenScope::Read),
     ("getPageCommentVersions", ApiTokenScope::Read),
     ("getPageComments", ApiTokenScope::Read),
+    ("getPageProperties", ApiTokenScope::Read),
     ("getPageTree", ApiTokenScope::Read),
     ("getReferencesTo", ApiTokenScope::Read),
     ("getUnit", ApiTokenScope::Read),
@@ -75,6 +78,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
     ("getUnitCommentVersions", ApiTokenScope::Read),
     ("getUnitComments", ApiTokenScope::Read),
     ("getUnitTree", ApiTokenScope::Read),
+    ("getUnlinkedMentions", ApiTokenScope::Read),
     ("getWikis", ApiTokenScope::Read),
     ("getWorkspace", ApiTokenScope::Read),
     ("getWorkspaceBoards", ApiTokenScope::Read),
@@ -85,7 +89,9 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
     ("getWorkspaceUser", ApiTokenScope::Read),
     ("getWorkspaceUsers", ApiTokenScope::Read),
     ("getWorkspaceUsersById", ApiTokenScope::Read),
+    ("importCanvas", ApiTokenScope::Write),
     ("importPage", ApiTokenScope::Write),
+    ("linkUnlinkedMention", ApiTokenScope::Write),
     ("listCardFiles", ApiTokenScope::Read),
     ("listContainerFiles", ApiTokenScope::Read),
     ("listCourseExams", ApiTokenScope::Read),
@@ -98,7 +104,9 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 83] = [
     ("patchUnit", ApiTokenScope::Write),
     ("patchUnitComment", ApiTokenScope::Write),
     ("postMcp", ApiTokenScope::Read),
+    ("putPageProperties", ApiTokenScope::Write),
     ("putUnitProgress", ApiTokenScope::Write),
+    ("queryNotes", ApiTokenScope::Read),
     ("removeReaction", ApiTokenScope::Write),
     ("resolveReferences", ApiTokenScope::Read),
     ("searchReferences", ApiTokenScope::Read),

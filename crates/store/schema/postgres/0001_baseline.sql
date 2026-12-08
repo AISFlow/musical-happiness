@@ -996,6 +996,127 @@ CREATE POLICY org_wall ON body_links USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
+-- The front matter of a page as a question of the notes reads it, made from the page's
+-- field `frontmatter` with every write of the page and never written otherwise: its
+-- other names and tags as the page keeps them, and its properties by their names in
+-- lower case (`properties`), as a rule names one. A row goes with its page, also into
+-- the trash, and is made again when the page comes back; a page without front matter
+-- has none. `workspace_id` is its wiki's, which the key keeps so.
+CREATE TABLE page_properties (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    block_id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    aliases jsonb NOT NULL DEFAULT '[]',
+    tags jsonb NOT NULL DEFAULT '[]',
+    properties jsonb NOT NULL DEFAULT '{}',
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT page_properties_pkey PRIMARY KEY (org_id, block_id),
+    CONSTRAINT page_properties_aliases_check
+        CHECK (jsonb_typeof(aliases) = 'array' AND jsonb_array_length(aliases) <= 20),
+    CONSTRAINT page_properties_tags_check
+        CHECK (jsonb_typeof(tags) = 'array' AND jsonb_array_length(tags) <= 30),
+    CONSTRAINT page_properties_properties_check CHECK (jsonb_typeof(properties) = 'object'),
+    CONSTRAINT page_properties_block_org_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT page_properties_container_fkey
+        FOREIGN KEY (container_id, workspace_id, org_id)
+        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+);
+CREATE INDEX page_properties_container_idx ON page_properties (org_id, container_id);
+ALTER TABLE page_properties ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_properties FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_properties USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The tags of the pages, a row a tag, made with the page's `page_properties`: `tag` in
+-- lower case, its levels divided by `/`. A question of a tag and the tags below it
+-- reads the index by bounds the store binds (`tag = $1`, or from `$1/` up to `$10`,
+-- `0` following `/`), whose operators are leakproof, so the wall lets the plan use it;
+-- the wall's own condition names no organization, so the store binds `org_id` too.
+CREATE TABLE page_tags (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    tag text NOT NULL,
+    CONSTRAINT page_tags_pkey PRIMARY KEY (org_id, block_id, tag),
+    CONSTRAINT page_tags_tag_check CHECK (char_length(tag) BETWEEN 1 AND 100),
+    CONSTRAINT page_tags_page_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
+        ON DELETE CASCADE,
+    CONSTRAINT page_tags_container_fkey
+        FOREIGN KEY (container_id, workspace_id, org_id)
+        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+);
+CREATE INDEX page_tags_tag_idx ON page_tags (org_id, workspace_id, tag text_pattern_ops, block_id);
+CREATE INDEX page_tags_container_idx ON page_tags (org_id, container_id);
+ALTER TABLE page_tags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_tags FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_tags USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The other names of the pages, a row a name, made with the page's `page_properties`:
+-- what a link by title and a search for what a reference may name look a page up by,
+-- `alias_lower` being the name in lower case as the server folds it (every letter, not
+-- the ASCII ones alone as `lower()` does under the collation `C`).
+CREATE TABLE page_aliases (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    block_id uuid NOT NULL,
+    alias_lower text NOT NULL,
+    alias text NOT NULL,
+    CONSTRAINT page_aliases_pkey PRIMARY KEY (org_id, block_id, alias_lower),
+    CONSTRAINT page_aliases_alias_check CHECK (char_length(alias) BETWEEN 1 AND 120),
+    CONSTRAINT page_aliases_page_fkey
+        FOREIGN KEY (org_id, block_id) REFERENCES page_properties (org_id, block_id)
+        ON DELETE CASCADE,
+    CONSTRAINT page_aliases_container_fkey
+        FOREIGN KEY (container_id, workspace_id, org_id)
+        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+);
+CREATE INDEX page_aliases_alias_idx
+    ON page_aliases (org_id, workspace_id, alias_lower text_pattern_ops);
+CREATE INDEX page_aliases_container_idx ON page_aliases (org_id, container_id, alias_lower);
+ALTER TABLE page_aliases ENABLE ROW LEVEL SECURITY;
+ALTER TABLE page_aliases FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON page_aliases USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The links by title (`[[Title]]`) of a page's body that name no page of its wiki, by
+-- title or by another name: made from the body with every write of the page, and taken
+-- away when a page of the wiki comes to be called so (made, renamed, or given the name
+-- as another). `target_title_lower` is folded as `page_aliases.alias_lower` is. A row
+-- goes with the page whose body holds the link.
+CREATE TABLE unresolved_wiki_links (
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    container_id uuid NOT NULL,
+    source_block_id uuid NOT NULL,
+    target_title_lower text NOT NULL,
+    target_title text NOT NULL,
+    CONSTRAINT unresolved_wiki_links_pkey
+        PRIMARY KEY (org_id, source_block_id, target_title_lower),
+    CONSTRAINT unresolved_wiki_links_title_check
+        CHECK (char_length(target_title) BETWEEN 1 AND 200),
+    CONSTRAINT unresolved_wiki_links_source_org_fkey
+        FOREIGN KEY (org_id, source_block_id) REFERENCES blocks (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT unresolved_wiki_links_container_fkey
+        FOREIGN KEY (container_id, workspace_id, org_id)
+        REFERENCES containers (id, workspace_id, org_id) ON DELETE CASCADE
+);
+CREATE INDEX unresolved_wiki_links_container_title_idx
+    ON unresolved_wiki_links (org_id, container_id, target_title_lower);
+ALTER TABLE unresolved_wiki_links ENABLE ROW LEVEL SECURITY;
+ALTER TABLE unresolved_wiki_links FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON unresolved_wiki_links USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
 CREATE TABLE body_updates (
     block_id uuid NOT NULL,
     seq bigint NOT NULL,

@@ -8,6 +8,8 @@ mod files;
 mod fsrs;
 #[path = "workspace_operations/identity.rs"]
 mod identity;
+#[path = "workspace_operations/knowledge.rs"]
+mod knowledge;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
 #[path = "workspace_operations/service.rs"]
@@ -331,6 +333,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_a_diary(&mut first).await;
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
+    knowledge::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
@@ -344,21 +347,13 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_a_diary(&mut second).await;
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
+    knowledge::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
-    assert_eq!(
-        first.seen.remove("setUserAdmin"),
-        Some(200),
-        "first founder has instance authority"
-    );
-    assert_eq!(
-        second.seen.remove("setUserAdmin"),
-        Some(403),
-        "later founder has only organization authority"
-    );
     for (op, expected_ok) in [
+        ("setUserAdmin", 200),
         ("operatorOverview", 200),
         ("operatorUpdatePolicies", 200),
         ("operatorSearchUsers", 200),
@@ -382,7 +377,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         assert_eq!(
             first.seen.remove(op),
             Some(expected_ok),
-            "first founder has SaaS operator authority for {op}"
+            "first founder has instance and SaaS operator authority for {op}"
         );
         assert_eq!(
             second.seen.remove(op),

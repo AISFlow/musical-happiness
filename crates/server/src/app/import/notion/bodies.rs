@@ -15,7 +15,7 @@ use super::{AssetLookup, is_csv_path, is_image_path, is_markdown_path};
 use crate::app::files::stored_extension;
 use crate::error::AppError;
 
-pub(super) async fn convert_markdown_off_thread(
+pub(in crate::app::import) async fn convert_markdown_off_thread(
     md_text: String,
     base_dir: String,
     max_markdown_depth: usize,
