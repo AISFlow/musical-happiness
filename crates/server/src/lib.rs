@@ -228,8 +228,8 @@ impl Server {
         let routes = Router::new()
             .nest(api::PREFIX, api)
             .nest(api::geo_tiles::PREFIX, geo_tiles)
+            .nest(api::dav::PREFIX, api::dav::router())
             .route("/ws", get(handle_websocket))
-            // What the `type` of a problem points at.
             .merge(problems::routes())
             .method_not_allowed_fallback(method_not_allowed)
             .with_state(self.app.clone())

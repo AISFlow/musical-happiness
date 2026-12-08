@@ -55,6 +55,7 @@ async fn exercise(backend: &FileBackend, dir: &str) {
     let path = format!("{dir}/0b9f3c1e/7abc/s3cr3t");
     read_and_write(backend, &path, dir).await;
     copy_and_rename(backend, &path, dir).await;
+    empty_without_object(backend, dir).await;
     large_file(backend, dir).await;
     refused_paths(backend, &path).await;
 }
@@ -151,6 +152,21 @@ async fn copy_and_rename(backend: &FileBackend, path: &str, dir: &str) {
 }
 
 /// A large file survives the streaming write path.
+/// A file its record says is empty may have no object, as the organization's one empty
+/// blob is never written: it is read empty, and its copy is an empty file.
+async fn empty_without_object(backend: &FileBackend, dir: &str) {
+    let missing = format!("{dir}/0b9f3c1e/7abc/empty");
+    let stream = backend.read_sized(&missing, 0).await.expect("read empty");
+    let chunks: Vec<Bytes> = stream.try_collect().await.expect("no chunk fails");
+    assert!(chunks.concat().is_empty(), "nothing is read");
+    let copy = format!("{dir}/0b9f3c1e/7abc/empty-copy");
+    backend
+        .copy_sized(&missing, &copy, 0)
+        .await
+        .expect("copied empty");
+    assert_content(backend, &copy, None, b"").await;
+}
+
 async fn large_file(backend: &FileBackend, dir: &str) {
     let large: Vec<u8> = (0..3_000_000_u32)
         .map(|n| u8::try_from(n % 251).expect("a remainder below 251 fits a byte"))

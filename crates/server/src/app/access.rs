@@ -181,6 +181,9 @@ impl App {
         user_id: &str,
     ) -> Result<Upload, AppError> {
         let upload = self.get_tus_upload(upload_id, user_id).await?;
+        if upload.purpose == UploadPurpose::Dav {
+            return Err(AppError::not_found("upload"));
+        }
         if self.reach.workspace.is_none() {
             return Ok(upload);
         }
@@ -194,6 +197,7 @@ impl App {
                     .is_none_or(|deleted| self.reaches_container(&deleted.container)),
                 Err(error) => return Err(error.into()),
             },
+            UploadPurpose::Dav => false,
         };
         if reached {
             Ok(upload)

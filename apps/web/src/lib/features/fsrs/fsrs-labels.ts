@@ -31,5 +31,7 @@ export function sourceKindLabel(kind: FsrsSourceKind): string {
       return m.fsrs_source_kind_file();
     case 'paper':
       return m.fsrs_source_kind_paper();
+    case 'reader':
+      return m.fsrs_source_kind_reader();
   }
 }

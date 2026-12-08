@@ -20,6 +20,7 @@
   import { drawFileBlocks } from './file-view.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
   import { drawDiffBlocks } from './render-diff.ts';
+  import { mountTransclusions } from './transclusion-read.ts';
 
   interface Props {
     blocks: DiffNode[];
@@ -46,5 +47,6 @@
     return drawEmbeds(element);
   }}
   {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
+  {@attach (element: HTMLElement) => mountTransclusions(element, undefined, nodes)}
   {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
 ></div>

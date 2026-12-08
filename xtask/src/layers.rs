@@ -111,7 +111,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "reqwest::Version",
         ],
         // `pdf_text`: `main` runs the child of the PDF reader before anything else.
-        may_use: &["logic", "metrics", "model", "pdf_text"],
+        may_use: &["logic", "metrics", "model", "pdf_text", "webdav"],
         handles: &[],
         unlayered: None,
     },
@@ -142,7 +142,7 @@ pub(crate) const LAYERS: &[Layer] = &[
             "mail_builder",
             "pulldown_cmark",
         ],
-        may_use: &["metrics", "collab", "worker", "store", "model"],
+        may_use: &["metrics", "collab", "worker", "store", "model", "webdav"],
         handles: &[],
         unlayered: None,
     },

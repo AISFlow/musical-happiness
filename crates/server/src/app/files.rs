@@ -470,7 +470,7 @@ impl App {
         if !fvoci_model::is_storage_path(&record.path) {
             return Ok(None);
         }
-        match self.files().read(&record.path, None).await {
+        match self.files().read_sized(&record.path, record.size).await {
             Ok(stream) => Ok(Some(stream)),
             Err(StorageError::NotFound(_) | StorageError::InvalidPath(_)) => Ok(None),
             Err(error) => Err(error.into()),

@@ -67,6 +67,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "testWebhook",
     // A token the member never made.
     "revokeApiToken",
+    "revokeDavToken",
     "getCalendarFeedIcs",
     // An intake form's address the member was never given.
     "getPublicForm",
@@ -130,6 +131,9 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "listFsrsCards",
     "resolveFsrsCardSource",
     "exportAnkiTsv",
+    "listReaderFeeds",
+    "listReaderItems",
+    "getReaderItem",
     "getCourseSchedule",
     "getWorkspaceLearningToday",
     "getUnitComments",

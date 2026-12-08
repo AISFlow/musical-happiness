@@ -11,7 +11,8 @@
  * names no view; one where only a block of a quote, a callout or a line
  * stands fails the schema, and what holds it goes. (An eleventh board view
  * is past a limit of the body, which a repair does not mend: the update that
- * makes it is refused.)
+ * makes it is refused.) A transclusion stands where a board view does, and
+ * is mended alike.
  */
 import * as Y from 'yjs';
 
@@ -38,6 +39,12 @@ const view = (viewId: AttributeValue, ...children: RawNode[]): RawNode => ({
   attrs: { viewId },
   children,
 });
+const embed = (attrs: Record<string, AttributeValue>, ...children: RawNode[]): RawNode => ({
+  element: 'transclusion',
+  attrs,
+  children,
+});
+const PAGE = '01930000-0000-7000-8000-00000000b001';
 /** The identifier of the `n`th view. */
 const viewNumber = (n: number): string =>
   `01930000-0000-7000-8000-${(0xc001 + n).toString(16).padStart(12, '0')}`;
@@ -82,6 +89,8 @@ export const DETAILS_REFUSED: RawCase[] = [
   },
   { name: 'a board view of a view that is no identifier', root: [line('a'), view('table-1')] },
   { name: 'a board view without its view', root: [{ element: 'boardView' }, line('a')] },
+  { name: 'a transclusion of what is no identifier', root: [line('a'), embed({ id: 'page-1' })] },
+  { name: 'a transclusion of an empty heading', root: [embed({ id: PAGE, heading: '' })] },
 ];
 
 export const DETAILS_REPAIRS: RawCase[] = [
@@ -126,6 +135,14 @@ export const DETAILS_REPAIRS: RawCase[] = [
   {
     name: 'a board view holding a line: it goes, and the board view in the toggle stays',
     root: [view(viewNumber(0), line('x')), toggle('s', view(viewNumber(1)))],
+  },
+  {
+    name: 'a transclusion in a quote: the quote goes, and the one in the toggle stays',
+    root: [quote(embed({ id: PAGE })), toggle('s', embed({ id: PAGE, heading: 'Plan' }))],
+  },
+  {
+    name: 'a transclusion holding a line: it goes',
+    root: [line('a'), embed({ id: PAGE }, line('x'))],
   },
   {
     name: 'a toggle whose second part is a paragraph, in a toggle: the inner one goes',

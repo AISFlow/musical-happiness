@@ -34,6 +34,9 @@ mod fake_sns;
 #[path = "organization_boundary_round2/accounting_data.rs"]
 mod accounting_data;
 
+#[path = "api/fake_web.rs"]
+mod fake_web;
+
 #[path = "organization_boundary_round2/leaving.rs"]
 mod leaving;
 
@@ -69,6 +72,9 @@ mod oidc_domains;
 
 #[path = "organization_boundary_round2/wiki_transfers.rs"]
 mod wiki_transfers;
+
+#[path = "organization_boundary_round2/dav.rs"]
+mod dav;
 
 use fvoci_model::{Container, OrgRole, Workspace, WorkspaceRole, new_id};
 use reqwest::{Method, StatusCode};

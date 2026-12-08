@@ -2,6 +2,8 @@
 //! which sessions open what is the organization's, what keeps the organization from
 //! locking itself out, and that nothing of it is reached around the wall.
 
+mod open_to_any_session;
+
 use fvoci_model::{
     Container, ContainerVisibility, IssuedCalendarFeed, OidcProvider, UserWorkspace, new_id,
 };
@@ -10,14 +12,13 @@ use fvoci_store::Identity;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-mod open;
-
-use self::open::OPEN_TO_ANY_SESSION;
 use crate::common::{
     ApiResponse, Client, PASSWORD, ROOT_WORKSPACE_ID, Setup, TestServer, USER1_USERNAME,
 };
 use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
 use crate::oidc::{Browser, org_of, server_for, set_provider, with_key_and_private_addresses};
+
+use self::open_to_any_session::OPEN_TO_ANY_SESSION;
 
 /// The subject `user1` has at the fake providers of these tests.
 pub(crate) const ADMIN_SUBJECT: &str = "subject-of-user1";
@@ -604,6 +605,7 @@ impl Named {
             "reorderFavorites" => json!([self.card_id]),
             "importArchive" => json!({ "uploadId": self.upload_id }),
             "acceptInvitation" | "previewInvitation" => json!({ "token": self.invitation }),
+            "createDavToken" => json!({ "name": "device", "orgId": self.org_id }),
             "startTimeEntry" => json!({
                 "workspaceId": ROOT_WORKSPACE_ID,
                 "blockId": self.card_id,

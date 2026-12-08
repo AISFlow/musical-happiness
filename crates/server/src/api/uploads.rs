@@ -1,7 +1,7 @@
 //! TUS v1.0.0 resumable upload endpoints (`creation`, `creation-with-upload`,
 //! `checksum`, `expiration`, `termination`).
 
-mod headers;
+pub(crate) mod headers;
 
 use std::collections::HashMap;
 
@@ -397,6 +397,11 @@ async fn validate_create_request(
                 return Err(AppError::not_found("workspace"));
             }
             (String::new(), workspace_id.to_owned())
+        }
+        UploadPurpose::Dav => {
+            return Err(AppError::bad_request(
+                "WebDAV uploads must be created on a /dav/ collection",
+            ));
         }
     };
     Ok(TusCreateRequest {

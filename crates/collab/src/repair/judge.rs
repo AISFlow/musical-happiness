@@ -86,8 +86,9 @@ pub(super) struct NodeSummary {
     pub(super) json_bytes: usize,
     pub(super) is_empty_paragraph: bool,
     pub(super) file_ids: Vec<String>,
-    /// The board views in the subtree, the element itself counted.
+    /// The board views and transclusions in the subtree, the element itself counted.
     pub(super) board_views: usize,
+    pub(super) transclusions: usize,
 }
 
 /// One validated text run from `read::text_nodes`, ready to append into [`ContentAccum`].
@@ -118,8 +119,9 @@ pub(super) struct ContentAccum {
     trailing_text: TrailingText,
     /// Referenced `fileId`s from `image`/`file` nodes below this parent (document order).
     pub(super) file_ids: Vec<String>,
-    /// The board views below this parent.
+    /// The board views and transclusions below this parent.
     pub(super) board_views: usize,
+    pub(super) transclusions: usize,
 }
 
 impl ContentAccum {
@@ -136,6 +138,7 @@ impl ContentAccum {
             self.file_ids.extend(summary.file_ids);
         }
         self.board_views = self.board_views.saturating_add(summary.board_views);
+        self.transclusions = self.transclusions.saturating_add(summary.transclusions);
     }
 
     pub(super) fn push_text_runs(&mut self, runs: Vec<TextRun>) {
@@ -272,6 +275,9 @@ pub(super) fn judge_element(
     let board_views = below
         .board_views
         .saturating_add(usize::from(spec.name == "boardView"));
+    let transclusions = below
+        .transclusions
+        .saturating_add(usize::from(spec.name == "transclusion"));
     let mut file_ids = below.dedup_file_ids();
     if let Some(id) = own_file_id {
         file_ids.insert(0, id);
@@ -284,6 +290,7 @@ pub(super) fn judge_element(
         is_empty_paragraph,
         file_ids,
         board_views,
+        transclusions,
     }))
 }
 
@@ -552,31 +559,23 @@ mod tests {
         let run = |text: &str| json!({"type": "text", "text": text});
         let bad = json!({"type": "text", "text": "x", "marks": [{"type": "sparkle"}]});
         let huge = run(&"a".repeat(BODY_MAX_BYTES));
-        assert!(matches!(
-            judge_text_nodes(vec![run("a"), bad.clone()]),
-            Ok(None)
-        ));
-        assert!(matches!(judge_text_nodes(vec![run("a\u{0}")]), Ok(None)));
-        assert!(matches!(judge_text_nodes(vec![run("")]), Ok(None)));
-        assert!(matches!(
-            judge_text_nodes(vec![
-                json!({"type": "text", "text": "x", "marks": [{"type": "bold"}, {"type": "bold"}]})
-            ]),
-            Ok(None)
-        ));
-        assert!(matches!(
-            judge_text_nodes(vec![
-                json!({"type": "text", "text": "x", "marks": [{"type": "link", "attrs": {"href": "javascript:x"}}]})
-            ]),
-            Ok(None)
-        ));
+        for dropped in [
+            vec![run("a"), bad.clone()],
+            vec![run("a\u{0}")],
+            vec![run("")],
+            vec![
+                json!({"type": "text", "text": "x", "marks": [{"type": "bold"}, {"type": "bold"}]}),
+            ],
+            vec![
+                json!({"type": "text", "text": "x", "marks": [{"type": "link", "attrs": {"href": "javascript:x"}}]}),
+            ],
+            vec![bad.clone(), huge.clone()],
+        ] {
+            assert!(matches!(judge_text_nodes(dropped), Ok(None)));
+        }
         assert!(matches!(
             judge_text_nodes(vec![huge.clone()]),
             Err(BodyError::TooLarge)
-        ));
-        assert!(matches!(
-            judge_text_nodes(vec![bad.clone(), huge.clone()]),
-            Ok(None)
         ));
         assert!(matches!(
             judge_text_nodes(vec![huge, bad]),

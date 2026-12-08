@@ -47,6 +47,16 @@ impl StreamingBlobSink {
         attach: Option<CommitBlobFile<'_>>,
     ) -> Result<BlobRef, AppError> {
         let cap = self.limits.max_storage_bytes;
+        if size == 0 {
+            let blob = self
+                .app
+                .store()
+                .commit_empty_blob(res_id, cap, attach)
+                .await?;
+            self.reservation_id = None;
+            self.buffer.clear();
+            return Ok(blob);
+        }
         if let Some(existing) = self
             .app
             .store()
