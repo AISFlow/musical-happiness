@@ -39,6 +39,14 @@ export function workspaceRoute(segments: readonly string[], search: string): Rou
       ...(year ? { year } : {}),
     };
   }
+  if (section === 'journals' && boardId !== undefined && cardId === undefined) {
+    return {
+      kind: 'journal',
+      workspaceId,
+      journalId: boardId,
+      ...(viewId !== undefined ? { entryId: viewId } : {}),
+    };
+  }
   if (section === 'courses' && boardId !== undefined && cardId === undefined) {
     const params = new URLSearchParams(search);
     const rawTab = params.get('tab');

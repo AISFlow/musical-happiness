@@ -103,3 +103,16 @@ export interface ActiveTrip {
   readonly joinable: boolean;
   close(): void;
 }
+
+/**
+ * A journal on the page as the shell knows it (`JournalStore`, loaded lazily
+ * with `JournalPage` so the shell never imports journal state statically).
+ */
+export interface ActiveJournal {
+  readonly kind: 'journal';
+  readonly journalId: string;
+  readonly journal: Container | undefined;
+  readonly canDelete: boolean;
+  readonly joinable: boolean;
+  close(): void;
+}

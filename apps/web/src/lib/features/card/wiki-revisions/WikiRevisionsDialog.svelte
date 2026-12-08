@@ -1,8 +1,6 @@
 <!--
-  Strictly lazy-loaded wiki revision history dialog (`wikiRevisionsDialogChunk`):
-  combines kept revisions, 1-click non-destructive restore, unified
-  line-by-line Markdown diff (`WikiLineDiff`), rich preview (`VersionCompare`),
-  and immutable SHA-256 ELN sealing + PI counter-sign (`RevisionSealPanel`).
+  Strictly lazy-loaded revision history dialog (`wikiRevisionsDialogChunk`):
+  kept revisions, restore, Markdown line diff, rich preview, and SHA-256 ELN sealing.
 -->
 <script lang="ts">
   import { tick } from 'svelte';
@@ -40,9 +38,10 @@
     container: Pick<BoardStore, 'workspace' | 'canEdit'>;
     wikiId: string;
     pageId: string;
+    loadRevisions?: (() => Promise<WikiRevisions>) | undefined;
   }
 
-  let { open = $bindable(), reading, container, wikiId, pageId }: Props = $props();
+  let { open = $bindable(), reading, container, wikiId, pageId, loadRevisions }: Props = $props();
 
   const words = {
     noBody: m.page_version_no_body,
@@ -52,6 +51,7 @@
   };
   const references = $derived(bodyReferences(container));
   const workspace = $derived(container.workspace);
+  const revisionsLoader = $derived(loadRevisions ?? workspace.backend.wikiRevisions);
   const context = $derived({
     locale: workspace.locale,
     timeZone: workspace.regional.timeZone,
@@ -100,7 +100,7 @@
 
   const sealsLoad = $derived.by(() => {
     if (!open || sealsTick < 0) return undefined;
-    return new SealsLoader(wikiId, pageId, workspace.backend.wikiRevisions);
+    return new SealsLoader(wikiId, pageId, revisionsLoader);
   });
 
   $effect(() => {
@@ -195,8 +195,8 @@
   }
 
   function loadWikiRevisions(): Promise<WikiRevisions> {
-    const loader = workspace.backend.wikiRevisions;
-    if (!loader) return Promise.reject(new Error('wiki revisions API unavailable'));
+    const loader = revisionsLoader;
+    if (!loader) return Promise.reject(new Error('revisions API unavailable'));
     return loader();
   }
 </script>
@@ -417,7 +417,7 @@
               </div>
             </div>
 
-            {#if mode === 'diff' && workspace.backend.wikiRevisions}
+            {#if mode === 'diff' && revisionsLoader}
               <WikiLineDiff
                 {wikiId}
                 {pageId}
@@ -427,7 +427,7 @@
                 loadClient={loadWikiRevisions}
                 {whenKept}
               />
-            {:else if mode === 'seal' && workspace.backend.wikiRevisions}
+            {:else if mode === 'seal' && revisionsLoader}
               <RevisionSealPanel
                 {wikiId}
                 {pageId}

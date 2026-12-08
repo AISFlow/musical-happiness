@@ -51,6 +51,7 @@ import type { FsrsOfBackend } from './fsrs-types.ts';
 import type { GraphOfBackend } from './graph-types.ts';
 import type { VersionsOfFiles } from './file-versions.ts';
 import type { ImportOptions, ImportSummary } from './import-types.ts';
+import type { JournalsOfBackend } from './journal-types.ts';
 import type { MarkdownOfBackend } from './markdown-types.ts';
 import type { NotificationsOfBackend } from './notification-types.ts';
 import type { PresenceOfContainers } from './presence.ts';
@@ -80,6 +81,7 @@ export { isCardBlock, isViewBlock, type Change, type ChangeListener } from './ch
 export type * from './category-types.ts';
 export type * from './wiki-types.ts';
 export type * from './diary-types.ts';
+export type * from './journal-types.ts';
 export type * from './course-types.ts';
 export {
   isOwnSpace,
@@ -118,6 +120,7 @@ export interface Backend
     WikisOfBackend,
     SpreadsheetImportsOfBackend,
     DiariesOfBackend,
+    JournalsOfBackend,
     CoursesOfBackend,
     FsrsOfBackend,
     ContentSearchOfBackend,

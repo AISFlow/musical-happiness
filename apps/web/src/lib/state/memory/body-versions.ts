@@ -218,13 +218,13 @@ export class MemoryBodyVersions implements BodyVersions {
   readonly #userId: string;
   /** The wait every call of the backend starts with, and the failure a test asked for. */
   readonly #enter: () => Promise<void>;
-  readonly #of: 'card' | 'page' | 'unit' | 'entry';
+  readonly #of: 'card' | 'page' | 'unit' | 'entry' | 'journal_entry';
 
   constructor(
     world: World,
     userId: string,
     enter: () => Promise<void>,
-    of: 'card' | 'page' | 'unit' | 'entry' = 'card',
+    of: 'card' | 'page' | 'unit' | 'entry' | 'journal_entry' = 'card',
   ) {
     this.#world = world;
     this.#userId = userId;
@@ -232,10 +232,11 @@ export class MemoryBodyVersions implements BodyVersions {
     this.#of = of;
   }
 
-  get #kind(): 'board' | 'wiki' | 'course' | 'diary' {
+  get #kind(): 'board' | 'wiki' | 'course' | 'diary' | 'journal' {
     if (this.#of === 'page') return 'wiki';
     if (this.#of === 'unit') return 'course';
     if (this.#of === 'entry') return 'diary';
+    if (this.#of === 'journal_entry') return 'journal';
     return 'board';
   }
 

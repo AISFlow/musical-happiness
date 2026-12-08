@@ -60,6 +60,7 @@
   const KINDS = {
     wiki: { untitled: m.wiki_untitled, named: m.shell_wiki_kind },
     diary: { untitled: m.diary_untitled, named: m.shell_diary_kind },
+    journal: { untitled: m.journal_untitled, named: m.shell_journal_kind },
     course: { untitled: m.course_untitled, named: m.shell_course_kind },
     trip: { untitled: m.shell_trip_untitled, named: m.shell_trip_kind },
   };
@@ -125,6 +126,7 @@
               {@const kind =
                 item.kind === 'wiki' ||
                 item.kind === 'diary' ||
+                item.kind === 'journal' ||
                 item.kind === 'course' ||
                 item.kind === 'trip'
                   ? KINDS[item.kind]

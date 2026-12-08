@@ -150,7 +150,7 @@ const HIDE_LABEL: Record<Container['kind'], () => string> = {
   board: m['HideBoard.MenuOption'],
   wiki: m.shell_hide_wiki,
   diary: m.shell_hide_diary,
-  journal: m.shell_hide_wiki,
+  journal: m.shell_hide_journal,
   course: m.shell_hide_course,
   trip: m.shell_hide_trip,
 };
@@ -159,7 +159,7 @@ const DELETE_LABEL: Record<Container['kind'], () => string> = {
   board: m['Sidebar.delete-board'],
   wiki: m.shell_delete_wiki,
   diary: m.shell_delete_diary,
-  journal: m.shell_delete_wiki,
+  journal: m.shell_delete_journal,
   course: m.shell_delete_course,
   trip: m.shell_delete_trip,
 };
@@ -197,9 +197,11 @@ export function containerActions(
                 ? m.shell_duplicate_course()
                 : kind === 'trip'
                   ? m.shell_duplicate_trip()
-                  : wiki
-                    ? m.shell_duplicate_wiki()
-                    : m['Sidebar.duplicate-board'](),
+                  : kind === 'journal'
+                    ? m.shell_duplicate_journal()
+                    : wiki
+                      ? m.shell_duplicate_wiki()
+                      : m['Sidebar.duplicate-board'](),
             icon: CopyIcon,
             run: () => {
               menus.onDuplicateContainer(container.id);

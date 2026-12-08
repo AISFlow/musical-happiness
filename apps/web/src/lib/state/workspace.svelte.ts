@@ -51,14 +51,21 @@ import {
   runUndoAction,
   type WorkspaceChangeTarget,
 } from './workspace-sync.ts';
-import type { ActiveTrip, LoadStatus, Problem, ProblemAction } from './workspace-types.ts';
+import type {
+  ActiveJournal,
+  ActiveTrip,
+  LoadStatus,
+  Problem,
+  ProblemAction,
+} from './workspace-types.ts';
 import { openOrResumeBoard } from './workspace-visit.ts';
 
 /** The board store's class, once the first board fetched it (`Workspace.openBoard`). */
 let boardStore: typeof BoardStore | undefined;
 
-export type { ActiveTrip, LoadStatus, Problem, ProblemAction };
-export type ActiveContainer = BoardStore | WikiStore | CourseStore | DiaryStore | ActiveTrip;
+export type { ActiveJournal, ActiveTrip, LoadStatus, Problem, ProblemAction };
+export type ActiveContainer =
+  BoardStore | WikiStore | CourseStore | DiaryStore | ActiveTrip | ActiveJournal;
 export interface WorkspaceOptions {
   backend: Backend;
   locale: () => string;
@@ -174,7 +181,9 @@ export class Workspace {
   onClose(dispose: () => void): () => void {
     return this.#session.onClose(dispose);
   }
-  activateContainer(store: WikiStore | CourseStore | DiaryStore | ActiveTrip): () => void {
+  activateContainer(
+    store: WikiStore | CourseStore | DiaryStore | ActiveTrip | ActiveJournal,
+  ): () => void {
     this.closeBoard();
     this.activeContainer = store;
     return () => {

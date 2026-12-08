@@ -1,0 +1,396 @@
+<!--
+  Lazy chronological Journal page (`/w/{workspace}/journals/{journalId}/{entryId?}`):
+  supports multiple timestamped entries per day, tags, month jump, keyset pagination,
+  collaborative Yjs body editing (`CardBody`), `[[references]]` backlinks, optional
+  built-in AI assist (shared workspaces), favorites, sharing/public links, trash, and
+  SHA-256 ELN revision sealing via `wikiRevisionsDialogChunk`.
+-->
+<script lang="ts">
+  import HistoryIcon from '@lucide/svelte/icons/history';
+  import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import type { Editor as TiptapEditor } from '@tiptap/core';
+  import { untrack } from 'svelte';
+
+  import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
+  import IconButton from '$lib/components/icon-button/IconButton.svelte';
+  import LazyDialog from '$lib/components/lazy-dialog/LazyDialog.svelte';
+  import { holdSaveKey } from '$lib/editor/save-key.ts';
+  import AiAssist from '$lib/features/ai/AiAssist.svelte';
+  import { bodyReferences } from '$lib/features/card/body-references.ts';
+  import { keepVersion, VersionsReading } from '$lib/features/card/body-versions.svelte.ts';
+  import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
+  import CardBody from '$lib/features/card/CardBody.svelte';
+  import JournalScreen from '$lib/features/journal/JournalScreen.svelte';
+  import { shareDialogChunk, trashDialogChunk } from '$lib/features/shell/dialog-chunks.ts';
+  import WikiJoin from '$lib/features/wiki/WikiJoin.svelte';
+  import WikiSettingsDialog from '$lib/features/wiki/WikiSettingsDialog.svelte';
+  import { m } from '$lib/i18n/paraglide/messages.js';
+  import { nameWindow } from '$lib/layout/window-title.svelte.ts';
+  import { offersAssistant } from '$lib/state/assistant.ts';
+  import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
+  import { JournalStore } from '$lib/state/journal.svelte.ts';
+  import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
+  import type { Trash } from '$lib/state/trash.svelte.ts';
+  import type { ContainerLooks } from '$lib/state/tree-container.svelte.ts';
+  import { workspaceFavorites } from '$lib/state/workspace-favorites.svelte.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+  import { BodyStudios } from './body-studios.ts';
+  import BodyStudiosHost from './BodyStudiosHost.svelte';
+  import {
+    deleteJournal,
+    journalDeleteCopy,
+    journalDeleteEntryCopy,
+    journalEntryTrash,
+    journalEntryVersions,
+    journalTrashCopy,
+    offerJournalTools,
+  } from './journal-page-tools.ts';
+  import ManagedContainer from './ManagedContainer.svelte';
+  import NotFound from './NotFound.svelte';
+  import { referencePlaces } from './reference-places.ts';
+  import type { Router } from './router.svelte.ts';
+  import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
+
+  let { workspace, router }: { workspace: Workspace; router: Router } = $props();
+
+  $effect.pre(() => {
+    referenceTitles(workspace).places = referencePlaces(router);
+  });
+
+  const journalId = $derived(router.route.kind === 'journal' ? router.route.journalId : undefined);
+  const entryId = $derived(router.route.kind === 'journal' ? router.route.entryId : undefined);
+  const journal = $derived(journalId ? new JournalStore(workspace, journalId) : undefined);
+
+  let entryEditor: { entryId: string; editor: TiptapEditor } | undefined;
+  const studios = new BodyStudios();
+
+  async function insertInto(targetEntryId: string, markdown: string): Promise<boolean> {
+    const held = entryEditor;
+    if (held?.entryId !== targetEntryId) return false;
+    const { appendMarkdown } = await import('$lib/editor/append-markdown.ts');
+    return appendMarkdown(held.editor, markdown);
+  }
+
+  nameWindow(() => [
+    journal?.openEntry?.detail && (journal.openEntry.detail.title || m.journal_entry_untitled()),
+    journal?.journal && (journal.journal.title || m.journal_untitled()),
+  ]);
+
+  let notice = $state<string | undefined>(undefined);
+  let settingsOpen = $state(false);
+  let sharing = $state(false);
+  let deleteJournalOpen = $state(false);
+  let deleteEntryOpen = $state(false);
+  let deletingEntry = $state.raw<{ id: string; title: string } | undefined>(undefined);
+  let trash = $state.raw<Trash | undefined>(undefined);
+  let trashOpen = $state(false);
+
+  type EntryVersionsState = {
+    journalId: string | undefined;
+    entryId: string | undefined;
+    reading: VersionsReading | undefined;
+    open: boolean;
+  };
+  let versions = $derived<EntryVersionsState>({
+    journalId,
+    entryId,
+    reading: undefined,
+    open: false,
+  });
+
+  $effect(() => {
+    const store = journal;
+    if (!store) return;
+    let deactivate: (() => void) | undefined;
+    let unregisterTools: (() => void) | undefined;
+    untrack(() => {
+      deactivate = workspace.activateContainer(store);
+      unregisterTools = offerJournalTools(workspace, store, {
+        share: () => {
+          sharing = true;
+        },
+        trash: () => {
+          trash = journalEntryTrash(store);
+          trashOpen = true;
+          void trash.read();
+        },
+        settings: () => {
+          settingsOpen = true;
+        },
+        deleteJournal: () => {
+          deleteJournalOpen = true;
+        },
+      });
+      notice = undefined;
+      [trash, trashOpen, sharing] = [undefined, false, false];
+      void store.load(entryId);
+    });
+    return () => {
+      unregisterTools?.();
+      store.close();
+      deactivate?.();
+    };
+  });
+
+  // Auto-select latest entry when no entryId is in the address bar.
+  $effect(() => {
+    if (journal?.status !== 'ready' || journal.entriesStatus !== 'ready' || entryId) {
+      return;
+    }
+    const first = journal.entries[0];
+    if (first) router.openJournalEntry(first.id, { replace: true });
+  });
+
+  // Sync openEntry store with the route's entryId.
+  $effect(() => {
+    const store = journal;
+    const id = entryId;
+    if (!store) return;
+    const status = store.status;
+    untrack(() => {
+      if (id !== undefined) {
+        if (status === 'loading' || status === 'ready') store.showEntry(id);
+      } else if (status === 'ready') {
+        store.showEntry(undefined);
+      }
+    });
+  });
+
+  // Navigate to the next entry if the currently open entry is deleted.
+  $effect(() => {
+    const removed = journal?.openEntry?.removed;
+    if (!journal || !removed) return;
+    if (removed.by === 'others') {
+      notice = m.journal_entry_gone({ title: removed.title || m.journal_entry_untitled() });
+    }
+    router.openJournalEntry(journal.entries[0]?.id, { replace: true });
+  });
+
+  async function openVersions(store: JournalStore, entry: JournalEntryStore): Promise<void> {
+    try {
+      const api = await store.api();
+      versions = {
+        journalId: store.journalId,
+        entryId: entry.entryId,
+        reading: new VersionsReading(journalEntryVersions(entry, api)),
+        open: true,
+      };
+    } catch (error) {
+      workspace.report('load', error);
+    }
+  }
+
+  async function keepEntryVersion(store: JournalStore, entry: JournalEntryStore) {
+    try {
+      const api = await store.api();
+      return await keepVersion(journalEntryVersions(entry, api));
+    } catch (error) {
+      workspace.report('save', error);
+      return 'failed' as const;
+    }
+  }
+</script>
+
+<svelte:window
+  onkeydown={(event: KeyboardEvent) => {
+    if (journal?.openEntry) holdSaveKey(event);
+  }}
+  onpagehide={() => {
+    void journal?.settleBody();
+  }}
+/>
+
+{#if !journal || journal.status === 'idle' || journal.status === 'loading'}
+  <div class="grid h-full place-items-center p-6">
+    <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
+  </div>
+{:else if journal.missing}
+  {@const store = journal}
+  <ManagedContainer
+    {workspace}
+    {store}
+    kind="journal"
+    shown={() => workspace.activeContainer === store}
+    {router}
+    onJoined={() => {
+      void store.load(entryId);
+    }}
+  />
+{:else if journal.status === 'failed'}
+  <div class="grid h-full place-items-center p-6 text-center">
+    <p class="text-muted-foreground" role="alert">{m.app_problem_load()}</p>
+  </div>
+{:else}
+  {@const store = journal}
+  {@const days = workspace.trashRetentionDays}
+  {@const journalTitle = store.journal?.title || m.journal_untitled()}
+  <div class="flex h-full min-h-0 flex-col" data-testid="journal-page">
+    {#if store.joinable && !store.joinsOnWrite}
+      <WikiJoin
+        joining={store.joining}
+        role={store.journal?.minimumRole}
+        onJoin={() => void store.join()}
+      />
+    {/if}
+    <div data-print-document-title class="hidden">{journalTitle}</div>
+    <div class="min-h-0 flex-1">
+      <JournalScreen
+        journal={store}
+        entry={store.openEntry}
+        {notice}
+        onDismissNotice={() => {
+          notice = undefined;
+        }}
+        entryHref={(id: string) => router.href({ ...router.route, entryId: id })}
+        onOpenEntry={(id: string) => {
+          router.openJournalEntry(id);
+        }}
+      >
+        {#snippet missingEntry()}
+          <NotFound {router} />
+        {/snippet}
+        {#snippet body(entry: JournalEntryStore)}
+          <CardBody
+            container={store}
+            card={entry}
+            of="page"
+            testId="journal-entry-body"
+            references={bodyReferences(store, entry.entryId)}
+            boardViews={embeddedBoards(workspace).host}
+            keep={() => keepEntryVersion(store, entry)}
+            {...studios.slash}
+            onEditor={(editor: TiptapEditor) => {
+              entryEditor = { entryId: entry.entryId, editor };
+              studios.adopt(entry.entryId, editor);
+            }}
+          />
+          <CardBacklinks {workspace} blockId={entry.entryId} of="page" heading="h2" />
+        {/snippet}
+        {#snippet entryActions(entry: JournalEntryStore)}
+          {@const assistant = workspace.backend.assistant}
+          {@const workspaceId = store.container?.workspaceId}
+          {#if assistant && workspaceId && offersAssistant(workspace.info) && workspace.me?.id}
+            {#key entry.entryId}
+              <AiAssist
+                {assistant}
+                {workspaceId}
+                target={{
+                  kind: 'journal_entry',
+                  journalId: store.journalId,
+                  entryId: entry.entryId,
+                }}
+                canEdit={store.canEdit}
+                insert={(markdown: string) => insertInto(entry.entryId, markdown)}
+              />
+            {/key}
+          {/if}
+          <FavoriteToggle stars={workspaceFavorites(workspace)} targetId={entry.entryId} />
+          <IconButton
+            label={m.journal_entry_revisions()}
+            data-testid="journal-entry-revisions"
+            onclick={() => void openVersions(store, entry)}
+          >
+            <HistoryIcon class="size-4" aria-hidden="true" />
+          </IconButton>
+          {#if store.canEdit}
+            <IconButton
+              label={m.journal_entry_delete()}
+              data-testid="journal-entry-delete"
+              onclick={() => {
+                deletingEntry = {
+                  id: entry.entryId,
+                  title: entry.detail?.title || m.journal_entry_untitled(),
+                };
+                deleteEntryOpen = true;
+              }}
+            >
+              <Trash2Icon class="size-4" aria-hidden="true" />
+            </IconButton>
+          {/if}
+        {/snippet}
+      </JournalScreen>
+    </div>
+  </div>
+
+  {#if versions.reading && versions.journalId && versions.entryId}
+    {@const activeJournalId = versions.journalId}
+    {@const activeEntryId = versions.entryId}
+    {@const setVersionsOpen = (next: boolean) => {
+      versions = { ...versions, open: next };
+    }}
+    <LazyDialog chunk={wikiRevisionsDialogChunk} bind:open={() => versions.open, setVersionsOpen}>
+      {#snippet children(WikiRevisionsDialog)}
+        <WikiRevisionsDialog
+          bind:open={() => versions.open, setVersionsOpen}
+          reading={versions.reading}
+          container={store}
+          wikiId={activeJournalId}
+          pageId={activeEntryId}
+          loadRevisions={workspace.backend.journalRevisions}
+        />
+      {/snippet}
+    </LazyDialog>
+  {/if}
+
+  <LazyDialog chunk={shareDialogChunk} bind:open={sharing}>
+    {#snippet children(ShareDialog)}
+      <ShareDialog
+        bind:open={sharing}
+        {workspace}
+        shareable={store}
+        linkOf={(readToken: string) =>
+          new URL(router.href({ boardId: store.journalId, readToken }), location.href).href}
+      />
+    {/snippet}
+  </LazyDialog>
+
+  {#if store.canEdit}
+    <LazyDialog chunk={trashDialogChunk} bind:open={trashOpen}>
+      {#snippet children(TrashDialog)}
+        <TrashDialog
+          bind:open={trashOpen}
+          {trash}
+          {workspace}
+          title={m.journal_trash()}
+          description={journalTrashCopy(days)}
+          untitled={m.journal_entry_untitled()}
+          testId="journal-trash"
+        />
+      {/snippet}
+    </LazyDialog>
+  {/if}
+
+  {#if store.journal && store.canManage}
+    <WikiSettingsDialog
+      bind:open={settingsOpen}
+      wiki={store.journal}
+      dialogTitle={m.journal_settings_title()}
+      onSave={(looks: ContainerLooks) => void store.changeJournal(looks)}
+    />
+  {/if}
+
+  <ConfirmDialog
+    bind:open={deleteEntryOpen}
+    title={m.journal_entry_delete_title()}
+    description={deletingEntry ? journalDeleteEntryCopy(days, deletingEntry.title) : undefined}
+    confirmLabel={m.shared_delete()}
+    destructive
+    onConfirm={() => {
+      if (deletingEntry) void store.deleteEntry(deletingEntry.id);
+    }}
+  />
+
+  <ConfirmDialog
+    bind:open={deleteJournalOpen}
+    title={m.shell_delete_journal_title()}
+    description={journalDeleteCopy(days, journalTitle)}
+    confirmLabel={m['DeleteBoardDialog.confirm-delete']()}
+    destructive
+    onConfirm={() => void deleteJournal(workspace, router, store)}
+  />
+
+  <BodyStudiosHost {studios} />
+{/if}

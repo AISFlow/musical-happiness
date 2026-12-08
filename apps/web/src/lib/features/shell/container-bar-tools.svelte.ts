@@ -40,20 +40,20 @@ function printAction(onPrint: (() => void) | undefined, separated: boolean): Men
 }
 
 export interface ContainerBarShareTool {
-  readonly testId: 'share-wiki' | 'share-course';
+  readonly testId: 'share-wiki' | 'share-course' | 'share-journal';
   readonly label: string;
   readonly onOpen: () => void;
 }
 
 export interface ContainerBarTrashTool {
-  readonly testId: 'open-page-trash' | 'open-unit-trash';
-  readonly narrowId: 'page-trash' | 'unit-trash';
+  readonly testId: 'open-page-trash' | 'open-unit-trash' | 'open-journal-trash';
+  readonly narrowId: 'page-trash' | 'unit-trash' | 'journal-trash';
   readonly label: string;
   readonly onOpen: () => void;
 }
 
 export interface ContainerBarMenuTool {
-  readonly testId: 'wiki-menu' | 'course-menu' | 'diary-menu';
+  readonly testId: 'wiki-menu' | 'course-menu' | 'diary-menu' | 'journal-menu';
   readonly title: string;
   readonly label: string;
   readonly actions: readonly MenuAction[];
@@ -111,8 +111,7 @@ export function containerBarToolsOf(
   return toolsBySlot.get(slotKey(workspace, containerId))?.();
 }
 
-/** Builds container-bar tools for an open wiki. */
-export function wikiBarTools(options: {
+interface DocBarOptions {
   title: string;
   canEdit: boolean;
   canManage: boolean;
@@ -124,7 +123,23 @@ export function wikiBarTools(options: {
   onEdit: () => void;
   onDelete: () => void;
   onPrint?: (() => void) | undefined;
-}): ContainerBarTools {
+}
+
+interface DocBarSpec {
+  kind: 'wiki' | 'journal';
+  editId: string;
+  editLabel: string;
+  deleteId: string;
+  deleteLabel: string;
+  shareTestId: ContainerBarShareTool['testId'];
+  trashTestId: ContainerBarTrashTool['testId'];
+  trashNarrowId: ContainerBarTrashTool['narrowId'];
+  trashLabel: string;
+  menuTestId: ContainerBarMenuTool['testId'];
+  menuLabel: string;
+}
+
+function docBarTools(options: DocBarOptions, spec: DocBarSpec): ContainerBarTools {
   const {
     title,
     canEdit,
@@ -140,26 +155,19 @@ export function wikiBarTools(options: {
   } = options;
   const exporting =
     workspace && containerId && !joinable
-      ? exportActions(workspace, { id: containerId, kind: 'wiki' }, canManage)
+      ? exportActions(workspace, { id: containerId, kind: spec.kind }, canManage)
       : [];
   const actions: MenuAction[] = [
     ...(canManage
-      ? [
-          {
-            id: 'edit-wiki',
-            label: m.wiki_settings_title(),
-            icon: PencilIcon,
-            afterClose: onEdit,
-          },
-        ]
+      ? [{ id: spec.editId, label: spec.editLabel, icon: PencilIcon, afterClose: onEdit }]
       : []),
     ...exporting,
     printAction(onPrint, canManage && exporting.length === 0),
     ...(canManage
       ? [
           {
-            id: 'delete-wiki',
-            label: m.shell_delete_wiki(),
+            id: spec.deleteId,
+            label: spec.deleteLabel,
             icon: Trash2Icon,
             destructive: true,
             separated: true,
@@ -170,25 +178,37 @@ export function wikiBarTools(options: {
   ];
   return {
     share: {
-      testId: 'share-wiki',
+      testId: spec.shareTestId,
       label: canManage ? m.shell_share() : m.share_members_title(),
       onOpen: onShare,
     },
     trash: canEdit
       ? {
-          testId: 'open-page-trash',
-          narrowId: 'page-trash',
-          label: m.wiki_trash(),
+          testId: spec.trashTestId,
+          narrowId: spec.trashNarrowId,
+          label: spec.trashLabel,
           onOpen: onTrash,
         }
       : undefined,
-    menu: {
-      testId: 'wiki-menu',
-      title,
-      label: m.wiki_menu({ title }),
-      actions,
-    },
+    menu: { testId: spec.menuTestId, title, label: spec.menuLabel, actions },
   };
+}
+
+/** Builds container-bar tools for an open wiki. */
+export function wikiBarTools(options: DocBarOptions): ContainerBarTools {
+  return docBarTools(options, {
+    kind: 'wiki',
+    editId: 'edit-wiki',
+    editLabel: m.wiki_settings_title(),
+    deleteId: 'delete-wiki',
+    deleteLabel: m.shell_delete_wiki(),
+    shareTestId: 'share-wiki',
+    trashTestId: 'open-page-trash',
+    trashNarrowId: 'page-trash',
+    trashLabel: m.wiki_trash(),
+    menuTestId: 'wiki-menu',
+    menuLabel: m.wiki_menu({ title: options.title }),
+  });
 }
 
 interface CourseBarOptions {
@@ -300,6 +320,23 @@ export function courseBarTools(options: CourseBarOptions): ContainerBarTools {
       actions: courseMenuActions(options),
     },
   };
+}
+
+/** Builds container-bar tools for an open journal. */
+export function journalBarTools(options: DocBarOptions): ContainerBarTools {
+  return docBarTools(options, {
+    kind: 'journal',
+    editId: 'edit-journal',
+    editLabel: m.journal_settings_title(),
+    deleteId: 'delete-journal',
+    deleteLabel: m.shell_delete_journal(),
+    shareTestId: 'share-journal',
+    trashTestId: 'open-journal-trash',
+    trashNarrowId: 'journal-trash',
+    trashLabel: m.journal_trash(),
+    menuTestId: 'journal-menu',
+    menuLabel: m.journal_menu({ title: options.title }),
+  });
 }
 
 /** Builds container-bar tools for an open diary. */

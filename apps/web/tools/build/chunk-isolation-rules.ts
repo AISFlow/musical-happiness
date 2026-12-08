@@ -144,6 +144,14 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/app/JournalPage.svelte',
+  'src/app/SharedJournalPage.svelte',
+  'src/lib/api/journals.ts',
+  'src/lib/api/shared-journal.ts',
+  'src/lib/state/journal.svelte.ts',
+  'src/lib/state/journal-entry.svelte.ts',
+  'src/lib/state/journal-create.ts',
+  'src/lib/state/memory/journals.ts',
 ] as const;
 
 /**
@@ -193,4 +201,5 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  { directory: 'src/lib/features/journal/', opens: [] },
 ];

@@ -23,6 +23,7 @@ import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
+import type { Journals } from '../state/journal-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
@@ -163,6 +164,37 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #wikiRevisions: Promise<WikiRevisions> | undefined;
+  /** Journals CRUD & body versions, fetched on demand (`journals.ts`). */
+  readonly journals = (): Promise<Journals> =>
+    (this.#journals ??= import('./journals.ts').then(
+      ({ ServerJournals }) =>
+        new ServerJournals(
+          this.#http,
+          (path, params, options) => this.inWorkspace(path, params, options),
+          (made) => {
+            this.learnPlaces(made);
+          },
+        ),
+      (error: unknown) => {
+        this.#journals = undefined;
+        throw error;
+      },
+    ));
+  #journals: Promise<Journals> | undefined;
+  /** Journal entry revision diffing & ELN sealing, fetched on demand (`journals.ts`). */
+  readonly journalRevisions = (): Promise<WikiRevisions> =>
+    (this.#journalRevisions ??= import('./journals.ts').then(
+      ({ ServerJournalRevisions }) =>
+        new ServerJournalRevisions(
+          (path, params, options) => this.inWorkspace(path, params, options),
+          (path, params, signal) => this.inWorkspaceBytes(path, params, signal),
+        ),
+      (error: unknown) => {
+        this.#journalRevisions = undefined;
+        throw error;
+      },
+    ));
+  #journalRevisions: Promise<WikiRevisions> | undefined;
   /** 1-click atomic starter templates (`EDU`/`IRB`/`TEAM`), fetched on demand (`starter-templates.ts`). */
   readonly starterTemplates = (): Promise<StarterTemplates> =>
     (this.#starterTemplates ??= import('./starter-templates.ts').then(
@@ -382,6 +414,15 @@ export class ServerRequests extends AccountRequests implements TrashReads {
     });
     this.learnPlaces(trips);
     return trips.map(containerOf);
+  }
+
+  /** The journals of the workspace (`getJournals`), without loading `journals.ts`. */
+  async journalList(workspaceId: string): Promise<Container[]> {
+    const journals = await this.#http.request<Schemas['Container'][]>(underWorkspace('/journals'), {
+      workspaceId,
+    });
+    this.learnPlaces(journals);
+    return journals.map(containerOf);
   }
 
   async container(containerId: string): Promise<Container> {

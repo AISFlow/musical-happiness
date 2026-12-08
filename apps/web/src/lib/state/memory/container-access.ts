@@ -73,7 +73,7 @@ export function memoryPermissionsOf(
   });
 }
 
-/** An open board, wiki, course, or trip: read by whoever works in its workspace (`OpenToRead`). */
+/** An open board, wiki, journal, course, or trip: read by whoever works in its workspace (`OpenToRead`). */
 export function isOpenToRead(container: {
   visibility: string;
   kind?: string;
@@ -81,7 +81,13 @@ export function isOpenToRead(container: {
 }): boolean {
   if (container.visibility !== 'open' || container.isTemplate) return false;
   const kind = container.kind ?? 'board';
-  return kind === 'board' || kind === 'wiki' || kind === 'course' || kind === 'trip';
+  return (
+    kind === 'board' ||
+    kind === 'wiki' ||
+    kind === 'journal' ||
+    kind === 'course' ||
+    kind === 'trip'
+  );
 }
 
 /** Alias kept for existing callers: open wikis and courses are read without joining. */

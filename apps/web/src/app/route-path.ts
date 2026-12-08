@@ -58,6 +58,12 @@ export type Route =
       readonly year?: string;
     }
   | {
+      readonly kind: 'journal';
+      readonly workspaceId: string;
+      readonly journalId: string;
+      readonly entryId?: string;
+    }
+  | {
       readonly kind: 'course';
       readonly workspaceId: string;
       readonly courseId: string;
@@ -101,6 +107,8 @@ export interface RouteFields {
   readonly diaryId?: string | undefined;
   readonly monthDay?: string | undefined;
   readonly year?: string | undefined;
+  readonly journalId?: string | undefined;
+  readonly entryId?: string | undefined;
   readonly courseId?: string | undefined;
   readonly unitId?: string | undefined;
   readonly courseTab?: Exclude<CourseTab, 'units'> | undefined;
@@ -141,6 +149,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'board':
     case 'wiki':
     case 'diary':
+    case 'journal':
     case 'course':
     case 'trip':
     case 'learningToday':
@@ -163,6 +172,8 @@ export function shownContainerId(route: Route): string | undefined {
       return route.wikiId;
     case 'diary':
       return route.diaryId;
+    case 'journal':
+      return route.journalId;
     case 'course':
       return route.courseId;
     case 'trip':
@@ -294,6 +305,15 @@ export function settled(target: RouteTarget): Route {
       ...(year ? { year } : {}),
     };
   }
+  if (route.journalId) {
+    const entryId = route.entryId || undefined;
+    return {
+      kind: 'journal',
+      workspaceId,
+      journalId: route.journalId,
+      ...(entryId ? { entryId } : {}),
+    };
+  }
   if (route.courseId) {
     const courseTab =
       route.courseTab === 'meetings' || route.courseTab === 'exams' ? route.courseTab : undefined;
@@ -345,7 +365,7 @@ export function placeRoute(container: ContainerPlace): Route {
     case 'trip':
       return { kind: 'trip', workspaceId, tripId: id };
     case 'journal':
-      return { kind: 'workspace', workspaceId };
+      return { kind: 'journal', workspaceId, journalId: id };
     default:
       return assertNeverContainerKind(kind);
   }
@@ -430,6 +450,13 @@ export function routePath(target: RouteTarget, basePath: string): string {
         basePath,
       );
       return next.monthDay && next.year ? `${url}?year=${encodeURIComponent(next.year)}` : url;
+    }
+    case 'journal': {
+      const rest = encodeParts([next.journalId, next.entryId]);
+      return buildUrl(
+        `/w/${encodeURIComponent(next.workspaceId)}/journals/${rest.join('/')}`,
+        basePath,
+      );
     }
     case 'course': {
       const rest = encodeParts([next.courseId, next.unitId]);

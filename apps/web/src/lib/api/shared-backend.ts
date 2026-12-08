@@ -1,14 +1,6 @@
 /**
- * The backend of a reader by a public link: a board's views, cards, comments
- * and files, or a wiki's tree, pages and files, read by
- * `/api/v1/shared/{containerId}` with the link's read token alone. No session goes along (`credentials: 'omit'`): a
- * reader who is signed in reads as anyone else does, and nothing of their
- * account mixes in. Nothing is written: every change is refused here,
- * before a request is made. A visit connection counts this reader anonymously;
- * content is read again to see what is new, and no presence roster is received.
- *
- * The board is the only one of a place of its own (`SHARED_PLACE`), with
- * nobody in it: the server names no person to such a reader.
+ * Read-only public-link backend (`/api/v1/shared/{containerId}` with `credentials: 'omit'`).
+ * All writes are refused before a request is made; presence counts the visit anonymously.
  */
 import { SharedPresence } from './shared-presence.ts';
 import type { BoardView } from '../logic/wire.ts';
@@ -32,6 +24,7 @@ import { pagesTogether } from '../state/page-reads.ts';
 import { summaryOfBody } from '../state/body-summary.ts';
 import type { Courses } from '../state/course-types.ts';
 import type { LinkedBlock } from '../state/references.ts';
+import type { SharedJournalApi } from '../state/journal-types.ts';
 import type { SharedTripSnapshot } from '../state/trip-types.ts';
 import type { Wikis } from '../state/wiki-types.ts';
 import type { Container } from '../logic/wire.ts';
@@ -242,10 +235,13 @@ export class SharedBackend implements Backend {
     this.#settings = settings;
   }
 
-  /** The trip of the link, with its days and sums: its code is fetched the first time. */
   readonly sharedTrip = (signal?: AbortSignal): Promise<SharedTripSnapshot> =>
     import('./shared-trip.ts').then(({ sharedTripOf }) =>
       sharedTripOf(this.#http, this.#containerId, this.#readToken, signal),
+    );
+  readonly sharedJournal = (): Promise<SharedJournalApi> =>
+    import('./shared-journal.ts').then(({ sharedJournalOf }) =>
+      sharedJournalOf(this.#http, this.#containerId, this.#readToken),
     );
 
   /** Whether Hangul documents are opened (`allowHwpViewer`), for a reader by the link too. */
