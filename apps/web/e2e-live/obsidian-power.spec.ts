@@ -13,7 +13,6 @@
 import { expect, test, type Browser, type Page } from '@playwright/test';
 
 import {
-  joinWorkspace,
   makeBoard,
   person,
   register,
@@ -392,9 +391,12 @@ test('what the reader may not see, their own diary’s entry or a colleague’s 
       data: { date: '2026-12-01' },
     })
   ).json()) as Schemas['DiaryEntry'];
-  // A colleague's private wiki in the same workspace, which the owner is not on.
-  joinWorkspace(base, colleague, wiki.workspaceId);
+  // A colleague's private wiki in the same workspace (both are in it), which the owner is not on.
   const theirs = await signedIn(base, colleague);
+  const shared = (await (
+    await theirs.get('/api/v1/users/me/workspaces')
+  ).json()) as Schemas['UserWorkspace'][];
+  expect(shared.map((space) => space.id)).toContain(wiki.workspaceId);
   const at = `/api/v1/w/${wiki.workspaceId}`;
   const hidden = (await (
     await theirs.post(`${at}/wikis`, { data: { title: 'Their notes', visibility: 'private' } })
