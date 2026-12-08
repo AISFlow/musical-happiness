@@ -1,14 +1,18 @@
 <!--
   `/admin` tab for the operator-configured Signup Valve (`open | edu_and_invite | waitlist`),
-  PIPA waitlist management (list + erase), and zero-script native in-app Feedback inbox.
+  PIPA waitlist management (paginated list + confirmed erase), and zero-script native Feedback inbox.
 -->
 <script lang="ts">
+  import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { SignupValve } from '$lib/state/backend.ts';
   import type { OperatorAdminStore } from '$lib/state/operator-admin.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Label } from '$lib/ui/label/index.js';
+
+  import { operatorErrorMessage } from './operator-export.ts';
 
   interface Props {
     store: OperatorAdminStore;
@@ -28,7 +32,11 @@
   let valveSaved = $state(false);
   let valveError = $state('');
   let actionReason = $state('');
+  let actionError = $state('');
+  let confirmEraseId = $state<string | undefined>(undefined);
   let busyId = $state<string | undefined>(undefined);
+
+  const growthError = $derived(store.growth.error ? operatorErrorMessage(store.growth.error) : '');
 
   const when = $derived(
     new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }),
@@ -56,11 +64,11 @@
     valveSaved = false;
     valveError = '';
     try {
-      await store.updateSignupValve(selectedValve, valveReason.trim());
+      await store.growth.updateSignupValve(selectedValve, valveReason.trim());
       valveReason = '';
       valveSaved = true;
-    } catch {
-      valveError = m.operator_load_failed();
+    } catch (error) {
+      valveError = operatorErrorMessage(error);
     } finally {
       valveSaving = false;
     }
@@ -68,10 +76,18 @@
 
   async function eraseWaitlist(entryId: string): Promise<void> {
     if (busyId !== undefined) return;
-    const reason = actionReason.trim() || 'waitlist erasure';
+    const reason = actionReason.trim();
+    if (!reason) {
+      actionError = m.operator_reason_required();
+      return;
+    }
     busyId = entryId;
+    actionError = '';
     try {
-      await store.eraseWaitlistEntry(entryId, reason);
+      await store.growth.eraseWaitlistEntry(entryId, reason);
+      confirmEraseId = undefined;
+    } catch (error) {
+      actionError = operatorErrorMessage(error);
     } finally {
       busyId = undefined;
     }
@@ -79,10 +95,17 @@
 
   async function deleteFeedback(feedbackId: string): Promise<void> {
     if (busyId !== undefined) return;
-    const reason = actionReason.trim() || 'feedback triage';
+    const reason = actionReason.trim();
+    if (!reason) {
+      actionError = m.operator_reason_required();
+      return;
+    }
     busyId = feedbackId;
+    actionError = '';
     try {
-      await store.deleteFeedbackEntry(feedbackId, reason);
+      await store.growth.deleteFeedbackEntry(feedbackId, reason);
+    } catch (error) {
+      actionError = operatorErrorMessage(error);
     } finally {
       busyId = undefined;
     }
@@ -158,23 +181,67 @@
       id="{uid}-action-reason"
       bind:value={actionReason}
       placeholder={m.operator_valve_reason_placeholder()}
+      data-testid="operator-growth-action-reason"
       class="roomy:h-touch roomy:text-base"
     />
+    {#if actionError}
+      <p class="text-xs text-destructive" role="alert" data-testid="operator-growth-action-error">
+        {actionError}
+      </p>
+    {/if}
   </div>
 
+  {#if growthError}
+    <div
+      class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
+      role="alert"
+      data-testid="operator-growth-error"
+    >
+      <p class="text-destructive">{growthError}</p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        disabled={store.growth.loading}
+        data-testid="operator-growth-retry"
+        onclick={() => void store.growth.load()}
+      >
+        <RefreshCwIcon class="size-3.5" aria-hidden="true" />
+        <span>{m.operator_refresh()}</span>
+      </Button>
+    </div>
+  {/if}
+
   <section class="grid gap-3 rounded-lg border p-4" data-testid="operator-waitlist-section">
-    <h2 class="text-base font-semibold">
-      {m.operator_waitlist_title({ count: store.waitlistTotal })}
-    </h2>
-    {#if store.growthLoading && !store.growthLoaded}
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="text-base font-semibold">
+        {m.operator_waitlist_title({ count: store.growth.waitlistTotal })}
+      </h2>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        class="roomy:min-h-touch"
+        disabled={store.growth.loading}
+        data-testid="operator-growth-refresh"
+        onclick={() => void store.growth.load()}
+      >
+        <RefreshCwIcon class="size-3.5" aria-hidden="true" />
+        <span>{m.operator_refresh()}</span>
+      </Button>
+    </div>
+    {#if store.growth.loading && !store.growth.loaded}
       <p class="text-sm text-muted-foreground" role="status">{m.operator_loading()}</p>
-    {:else if store.waitlistEntries.length === 0}
+    {:else if growthError && !store.growth.loaded}
+      <p class="text-sm text-destructive">{growthError}</p>
+    {:else if store.growth.waitlistEntries.length === 0}
       <p class="text-sm text-muted-foreground" data-testid="operator-waitlist-empty">
         {m.operator_waitlist_empty()}
       </p>
     {:else}
       <ul class="grid gap-2" data-testid="operator-waitlist-list">
-        {#each store.waitlistEntries as entry (entry.id)}
+        {#each store.growth.waitlistEntries as entry (entry.id)}
           <li
             class="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
           >
@@ -187,34 +254,81 @@
                 {when.format(entry.createdAt)}
               </span>
             </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              class="roomy:min-h-touch"
-              disabled={busyId === entry.id}
-              data-testid="operator-waitlist-erase"
-              onclick={() => void eraseWaitlist(entry.id)}
-            >
-              {m.operator_waitlist_erase()}
-            </Button>
+            {#if confirmEraseId === entry.id}
+              <div class="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  class="roomy:min-h-touch"
+                  disabled={busyId === entry.id}
+                  data-testid="operator-waitlist-erase-confirm"
+                  onclick={() => void eraseWaitlist(entry.id)}
+                >
+                  {m.shell_trash_purge_confirm()}
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  class="roomy:min-h-touch"
+                  onclick={() => {
+                    confirmEraseId = undefined;
+                  }}
+                >
+                  {m.shared_cancel()}
+                </Button>
+              </div>
+            {:else}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                class="roomy:min-h-touch"
+                disabled={busyId === entry.id}
+                data-testid="operator-waitlist-erase"
+                onclick={() => {
+                  actionError = '';
+                  confirmEraseId = entry.id;
+                }}
+              >
+                {m.operator_waitlist_erase()}
+              </Button>
+            {/if}
           </li>
         {/each}
       </ul>
+      {#if store.growth.waitlistNextBefore !== undefined}
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={store.growth.waitlistLoadingMore || store.growth.loading}
+            data-testid="operator-waitlist-more"
+            onclick={() => void store.growth.loadMoreWaitlist()}
+          >
+            {m.operator_load_more()}
+          </Button>
+        </div>
+      {/if}
     {/if}
   </section>
 
   <section class="grid gap-3 rounded-lg border p-4" data-testid="operator-feedback-section">
     <h2 class="text-base font-semibold">{m.operator_feedback_title()}</h2>
-    {#if store.growthLoading && !store.growthLoaded}
+    {#if store.growth.loading && !store.growth.loaded}
       <p class="text-sm text-muted-foreground" role="status">{m.operator_loading()}</p>
-    {:else if store.feedbackEntries.length === 0}
+    {:else if growthError && !store.growth.loaded}
+      <p class="text-sm text-destructive">{growthError}</p>
+    {:else if store.growth.feedbackEntries.length === 0}
       <p class="text-sm text-muted-foreground" data-testid="operator-feedback-empty">
         {m.operator_feedback_empty()}
       </p>
     {:else}
       <ul class="grid gap-2" data-testid="operator-feedback-list">
-        {#each store.feedbackEntries as item (item.id)}
+        {#each store.growth.feedbackEntries as item (item.id)}
           <li
             class="flex flex-wrap items-start justify-between gap-2 rounded-md border p-3 text-sm"
           >
@@ -244,6 +358,21 @@
           </li>
         {/each}
       </ul>
+      {#if store.growth.feedbackNextBefore !== undefined}
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            class="roomy:min-h-touch"
+            disabled={store.growth.feedbackLoadingMore || store.growth.loading}
+            data-testid="operator-feedback-more"
+            onclick={() => void store.growth.loadMoreFeedback()}
+          >
+            {m.operator_load_more()}
+          </Button>
+        </div>
+      {/if}
     {/if}
   </section>
 </div>

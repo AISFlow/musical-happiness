@@ -4453,7 +4453,7 @@
   "waitlist_title": "대기자 명단 등록",
   "waitlist_email_label": "이메일 주소",
   "waitlist_note_label": "소속 또는 메모 (선택)",
-  "waitlist_privacy_label": "가입 안내를 위해 이메일 주소를 보관하는 데 동의합니다(요청 시 즉시 파기).",
+  "waitlist_privacy_label": "가입 안내를 위해 이메일 주소를 보관하는 데 동의합니다(180일 후 자동 파기, 요청 시 즉시 파기).",
   "waitlist_submit": "대기자 등록",
   "waitlist_done": "대기자 명단에 등록되었습니다.",
   "waitlist_failed": "대기자 등록에 실패했습니다. 다시 시도하세요.",

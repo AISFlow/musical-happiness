@@ -125,12 +125,16 @@
   async function emptyAll(of: Trash): Promise<void> {
     confirmEmpty = false;
     if (await of.empty()) {
-      davTrash?.clear();
+      if (davTrash?.clearsOnEmpty) davTrash.clear();
+      else if (davTrash && davTrash.status !== 'idle') void davTrash.read();
       emptiedNotice = true;
     }
   }
 
-  const hasAnyItems = $derived((trash?.items.length ?? 0) > 0 || (davTrash?.items.length ?? 0) > 0);
+  const hasAnyItems = $derived(
+    (trash?.items.length ?? 0) > 0 ||
+      (davTrash?.clearsOnEmpty === true && davTrash.items.length > 0),
+  );
 
   /** How long one deleted at `deletedAt` has left in the trash, as of when the list was drawn. */
   function leftOf(deletedAt: number): string {

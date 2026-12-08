@@ -131,8 +131,14 @@
       await confirmPassword(stepUpPassword);
       stepUpPassword = '';
       needStepUp = false;
-    } catch {
-      problem = m.account_invalid_credentials();
+    } catch (error) {
+      if (isBackendError(error) && error.reason === 'invalid_credentials') {
+        problem = m.account_invalid_credentials();
+      } else if (isBackendError(error) && error.status === 429) {
+        problem = m.account_rate_limited();
+      } else {
+        problem = m.account_privacy_export_failed();
+      }
       archiveWorking = false;
       return;
     }

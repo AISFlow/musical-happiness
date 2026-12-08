@@ -96,7 +96,10 @@
     if (!next) resetForm();
   }}
 >
-  <Dialog.Content data-testid="feedback-dialog" class="grid gap-4">
+  <Dialog.Content
+    data-testid="feedback-dialog"
+    class="grid max-h-[calc(100dvh-2rem-var(--safe-top)-var(--safe-bottom)-var(--keyboard))] gap-4 overflow-y-auto overscroll-contain"
+  >
     <Dialog.Header>
       <Dialog.Title>{m.feedback_title()}</Dialog.Title>
       <Dialog.Description>{m.feedback_description()}</Dialog.Description>
@@ -185,6 +188,7 @@
           variant="outline"
           class="roomy:min-h-touch"
           onclick={() => {
+            resetForm();
             open = false;
           }}
         >

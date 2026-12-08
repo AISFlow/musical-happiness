@@ -332,146 +332,154 @@
   />
 {:else}
   <main class="grid min-h-dvh place-items-center p-4">
-    <form
-      class="grid w-full max-w-sm gap-4"
-      onsubmit={(event) => void submit(event)}
-      data-testid={mode === 'signIn' ? 'sign-in-form' : 'register-form'}
-    >
-      <div class="text-center">
-        <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
-        <h1 class="mt-2 text-lg font-medium">
-          {mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()}
-        </h1>
-      </div>
+    <div class="grid w-full max-w-sm gap-4">
+      <form
+        class="grid gap-4"
+        onsubmit={(event) => void submit(event)}
+        data-testid={mode === 'signIn' ? 'sign-in-form' : 'register-form'}
+      >
+        <div class="text-center">
+          <p class="text-2xl font-semibold tracking-tight" translate="no">{m.app_name()}</p>
+          <h1 class="mt-2 text-lg font-medium">
+            {mode === 'signIn' ? m.account_sign_in_title() : m.account_register_title()}
+          </h1>
+        </div>
 
-      {#if mode === 'signIn' && onOidcStart}
-        {#await organization then found}
-          {#if found}
-            <Button
-              type="button"
-              onclick={() => void startOidc(found.id)}
-              disabled={working}
-              variant="outline"
-              class="roomy:min-h-touch"
-              data-testid="oidc-continue"
-            >
-              {found.name
-                ? m.account_oidc_continue({ name: found.name })
-                : m.account_oidc_continue_unnamed()}
-            </Button>
-            <p class="text-center text-sm text-muted-foreground">{m.account_oidc_or()}</p>
+        {#if mode === 'signIn' && onOidcStart}
+          {#await organization then found}
+            {#if found}
+              <Button
+                type="button"
+                onclick={() => void startOidc(found.id)}
+                disabled={working}
+                variant="outline"
+                class="roomy:min-h-touch"
+                data-testid="oidc-continue"
+              >
+                {found.name
+                  ? m.account_oidc_continue({ name: found.name })
+                  : m.account_oidc_continue_unnamed()}
+              </Button>
+              <p class="text-center text-sm text-muted-foreground">{m.account_oidc_or()}</p>
+            {/if}
+          {/await}
+        {/if}
+
+        {#if mode === 'signIn'}
+          <div class="grid gap-1.5">
+            <Label for="account-login">{m.account_login()}</Label>
+            <Input
+              id="account-login"
+              type="email"
+              name="email"
+              bind:value={login}
+              autocomplete="email"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck={false}
+              required
+              aria-invalid={fieldProblems.login ? 'true' : undefined}
+              aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
+              class="roomy:h-touch roomy:text-base"
+            />
+            {@render fieldProblem('login')}
+          </div>
+          <div class="grid gap-1.5">
+            <Label for="account-password">{m.account_password()}</Label>
+            <PasswordInput
+              id="account-password"
+              name="password"
+              bind:value={password}
+              autocomplete="current-password"
+              required
+              ariaInvalid={fieldProblems.password ? 'true' : undefined}
+              ariaDescribedby={fieldProblems.password ? 'account-password-problem' : undefined}
+            />
+            {@render fieldProblem('password')}
+          </div>
+        {:else}
+          {#await options then read}
+            <RegisterUse
+              bind:together
+              bind:name={organizationName}
+              required={read?.organizationRequired === true}
+              problem={fieldProblems.organizationName}
+            />
+          {/await}
+          <AccountFields
+            bind:this={accountFields}
+            bind:displayName
+            bind:email
+            bind:password
+            problems={fieldProblems}
+          />
+          {#await options then read}
+            {#if read?.emailVerification}
+              <p class="text-xs text-muted-foreground" data-testid="verify-hint">
+                {m.verify_register_hint()}
+              </p>
+            {/if}
+          {/await}
+          <TermsConsent {terms} />
+        {/if}
+
+        {#if problem}
+          <p class="text-sm text-destructive" role="alert">{problem}</p>
+        {:else if leavingDays !== undefined && mode === 'signIn'}
+          <p
+            class="text-sm text-muted-foreground"
+            role="status"
+            data-testid="account-leaving-asked"
+          >
+            {m.account_delete_asked({ days: leavingDays })}
+          </p>
+        {/if}
+        {#if unconfirmed !== undefined && onResend}
+          {@const named = unconfirmed}
+          <ResendLink onResend={() => onResend({ email: named })} />
+        {/if}
+
+        <SubmitButton {working} testId="account-submit">
+          {#if working}
+            {m.account_working()}
+          {:else}
+            {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
           {/if}
-        {/await}
-      {/if}
+        </SubmitButton>
 
-      {#if mode === 'signIn'}
-        <div class="grid gap-1.5">
-          <Label for="account-login">{m.account_login()}</Label>
-          <Input
-            id="account-login"
-            type="email"
-            name="email"
-            bind:value={login}
-            autocomplete="email"
-            autocapitalize="none"
-            autocorrect="off"
-            spellcheck={false}
-            required
-            aria-invalid={fieldProblems.login ? 'true' : undefined}
-            aria-describedby={fieldProblems.login ? 'account-login-problem' : undefined}
-            class="roomy:h-touch roomy:text-base"
-          />
-          {@render fieldProblem('login')}
-        </div>
-        <div class="grid gap-1.5">
-          <Label for="account-password">{m.account_password()}</Label>
-          <PasswordInput
-            id="account-password"
-            name="password"
-            bind:value={password}
-            autocomplete="current-password"
-            required
-            ariaInvalid={fieldProblems.password ? 'true' : undefined}
-            ariaDescribedby={fieldProblems.password ? 'account-password-problem' : undefined}
-          />
-          {@render fieldProblem('password')}
-        </div>
-      {:else}
+        {#if mode === 'signIn' && forgotHref}
+          {#await options then read}
+            {#if read?.mailEnabled}
+              <a
+                href={withRecoveryEmail(forgotHref, login)}
+                class="text-center text-sm underline underline-offset-4"
+                data-testid="forgot-password"
+              >
+                {m.reset_forgot()}
+              </a>
+            {/if}
+          {/await}
+        {/if}
+
+        <!-- Until the server has said whether it takes an account, neither is offered. -->
         {#await options then read}
-          <RegisterUse
-            bind:together
-            bind:name={organizationName}
-            required={read?.organizationRequired === true}
-            problem={fieldProblems.organizationName}
-          />
-        {/await}
-        <AccountFields
-          bind:this={accountFields}
-          bind:displayName
-          bind:email
-          bind:password
-          problems={fieldProblems}
-        />
-        {#await options then read}
-          {#if read?.emailVerification}
-            <p class="text-xs text-muted-foreground" data-testid="verify-hint">
-              {m.verify_register_hint()}
+          {#if mode === 'register' || read?.registrationOpen !== false}
+            <Button
+              variant="link"
+              class="roomy:min-h-touch"
+              disabled={working}
+              onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
+            >
+              {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
+            </Button>
+          {:else if read.signupValve !== 'waitlist'}
+            <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
+              {m.account_invitation_needed()}
             </p>
           {/if}
         {/await}
-        <TermsConsent {terms} />
-      {/if}
-
-      {#if problem}
-        <p class="text-sm text-destructive" role="alert">{problem}</p>
-      {:else if leavingDays !== undefined && mode === 'signIn'}
-        <p class="text-sm text-muted-foreground" role="status" data-testid="account-leaving-asked">
-          {m.account_delete_asked({ days: leavingDays })}
-        </p>
-      {/if}
-      {#if unconfirmed !== undefined && onResend}
-        {@const named = unconfirmed}
-        <ResendLink onResend={() => onResend({ email: named })} />
-      {/if}
-
-      <SubmitButton {working} testId="account-submit">
-        {#if working}
-          {m.account_working()}
-        {:else}
-          {mode === 'signIn' ? m.account_sign_in() : m.account_register()}
-        {/if}
-      </SubmitButton>
-
-      {#if mode === 'signIn' && forgotHref}
-        {#await options then read}
-          {#if read?.mailEnabled}
-            <a
-              href={withRecoveryEmail(forgotHref, login)}
-              class="text-center text-sm underline underline-offset-4"
-              data-testid="forgot-password"
-            >
-              {m.reset_forgot()}
-            </a>
-          {/if}
-        {/await}
-      {/if}
-
-      <!-- Until the server has said whether it takes an account, neither is offered. -->
+      </form>
       {#await options then read}
-        {#if mode === 'register' || read?.registrationOpen !== false}
-          <Button
-            variant="link"
-            class="roomy:min-h-touch"
-            disabled={working}
-            onclick={() => void turnTo(mode === 'signIn' ? 'register' : 'signIn')}
-          >
-            {mode === 'signIn' ? m.account_to_register() : m.account_to_sign_in()}
-          </Button>
-        {:else if read.signupValve !== 'waitlist'}
-          <p class="text-center text-sm text-muted-foreground" data-testid="invitation-needed">
-            {m.account_invitation_needed()}
-          </p>
-        {/if}
         {#if onJoinWaitlist && (read?.signupValve === 'waitlist' || read?.signupValve === 'edu_and_invite')}
           {#await import('./WaitlistPanel.svelte') then { default: WaitlistPanel }}
             <WaitlistPanel valve={read.signupValve} onJoin={onJoinWaitlist} />
@@ -479,6 +487,6 @@
         {/if}
       {/await}
       <LegalLinks links={terms.links} class="mt-2" />
-    </form>
+    </div>
   </main>
 {/if}

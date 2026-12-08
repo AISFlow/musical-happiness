@@ -79,8 +79,8 @@
           void store.plans.loadStats();
         }
       } else if (tab === 'growth') {
-        if (!store.growthLoaded && !store.growthLoading) {
-          void store.loadGrowth().catch(() => undefined);
+        if (!store.growth.loaded && !store.growth.loading) {
+          void store.growth.load();
         }
       }
     });

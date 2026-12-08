@@ -4453,7 +4453,7 @@
   "waitlist_title": "Join waitlist",
   "waitlist_email_label": "Email address",
   "waitlist_note_label": "Affiliation or note (optional)",
-  "waitlist_privacy_label": "I agree to store my email address to receive waitlist invitations (can be erased upon request).",
+  "waitlist_privacy_label": "I agree to store my email address to receive waitlist invitations (automatically deleted after 180 days or erased upon request).",
   "waitlist_submit": "Request access",
   "waitlist_done": "Your email has been recorded on the waitlist.",
   "waitlist_failed": "Could not record your waitlist request. Please try again.",

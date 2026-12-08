@@ -194,6 +194,8 @@ export class DavTrash {
   restoring = $state.raw<string[]>([]);
   purging = $state.raw<string[]>([]);
   restoreProblem = $state<'parent_in_trash' | 'name_conflict' | undefined>(undefined);
+  /** Items already restored or purged: an in-flight read started earlier must not resurrect them. */
+  readonly #gone: string[] = [];
   readonly #workspace: Workspace;
   readonly #scope: DavTrashScope;
   #length = TRASH_PAGE;
@@ -204,8 +206,18 @@ export class DavTrash {
     this.#scope = scope;
   }
 
+  get scope(): DavTrashScope {
+    return this.#scope;
+  }
+
+  /** Whether `emptyWorkspaceTrash` clears this view's WebDAV scope on the backend. */
+  get clearsOnEmpty(): boolean {
+    return this.#scope === 'workspace';
+  }
+
   async read(): Promise<void> {
     this.#length = TRASH_PAGE;
+    this.#gone.length = 0;
     this.items = [];
     this.restoreProblem = undefined;
     await this.#read();
@@ -213,6 +225,7 @@ export class DavTrash {
 
   async retry(): Promise<void> {
     if (this.status === 'loading') return;
+    this.#gone.length = 0;
     await this.#read();
   }
 
@@ -223,6 +236,7 @@ export class DavTrash {
   }
 
   clear(): void {
+    this.#gone.length = 0;
     this.items = [];
     this.hasMore = false;
     this.restoreProblem = undefined;
@@ -246,7 +260,12 @@ export class DavTrash {
         length,
       );
       if (reading !== this.#readings) return;
-      this.items = items;
+      this.items = items.filter(
+        (item) =>
+          !this.restoring.includes(item.id) &&
+          !this.purging.includes(item.id) &&
+          !this.#gone.includes(item.id),
+      );
       this.hasMore = items.length === length;
       this.status = 'ready';
       const deleters = items.map((item) => item.deletedBy).filter((id) => id !== '');
@@ -266,6 +285,7 @@ export class DavTrash {
     this.restoreProblem = undefined;
     try {
       await backend.restoreDeletedDavNode(info.id, id, this.#scope);
+      this.#gone.push(id);
       this.items = this.items.filter((item) => item.id !== id);
       return true;
     } catch (error) {
@@ -275,6 +295,7 @@ export class DavTrash {
         this.restoreProblem = 'name_conflict';
       } else {
         if (isBackendError(error) && error.status === 404) {
+          this.#gone.push(id);
           this.items = this.items.filter((item) => item.id !== id);
         }
         this.#workspace.report('save', error);
@@ -293,10 +314,12 @@ export class DavTrash {
     this.restoreProblem = undefined;
     try {
       await backend.purgeDeletedDavNode(info.id, id, this.#scope);
+      this.#gone.push(id);
       this.items = this.items.filter((item) => item.id !== id);
       return true;
     } catch (error) {
       if (isBackendError(error) && error.status === 404) {
+        this.#gone.push(id);
         this.items = this.items.filter((item) => item.id !== id);
       }
       this.#workspace.report('save', error);
@@ -336,9 +359,11 @@ export function containerTrash(workspace: Workspace): Trash {
   );
 }
 
-/** Soft-deleted WebDAV files and folders of the active workspace (or personal space). */
+/** Soft-deleted WebDAV files and folders of the active workspace (or personal drive for non-admins). */
 export function davTrash(workspace: Workspace): DavTrash {
-  return new DavTrash(workspace, isOwnSpace(workspace.info) ? 'personal' : 'workspace');
+  const scope: DavTrashScope =
+    isOwnSpace(workspace.info) || workspace.info?.role === 'admin' ? 'workspace' : 'personal';
+  return new DavTrash(workspace, scope);
 }
 
 /** The cards of a board in the trash. One that comes back is read again, and shows where it was. */
