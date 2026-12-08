@@ -126,15 +126,22 @@ pub struct RoutineLogWrite {
     pub note: String,
 }
 
+/// Whether a text of a request may be blank.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Blank {
+    Refused,
+    Allowed,
+}
+
 fn check_text(
     text: &str,
     member: &str,
     max: usize,
-    required: bool,
+    blank: Blank,
     refused: &mut Refusals,
 ) -> String {
     let trimmed = text.trim();
-    if required && trimmed.is_empty() {
+    if blank == Blank::Refused && trimmed.is_empty() {
         refused.refuse(
             member,
             RefusalReason::Required,
@@ -189,21 +196,21 @@ impl CreateRoutine {
             &self.title,
             "title",
             ROUTINE_TITLE_MAX_CHARS,
-            true,
+            Blank::Refused,
             &mut refused,
         );
         let icon = check_text(
             &self.icon,
             "icon",
             ROUTINE_ICON_MAX_CHARS,
-            false,
+            Blank::Allowed,
             &mut refused,
         );
         let unit = check_text(
             &self.unit,
             "unit",
             ROUTINE_UNIT_MAX_CHARS,
-            false,
+            Blank::Allowed,
             &mut refused,
         );
         let target_value = self.target_value.unwrap_or(1.0);
@@ -251,14 +258,21 @@ impl PatchRoutine {
         };
         if let Some(title) = &self.title {
             let max = ROUTINE_TITLE_MAX_CHARS;
-            change.title = Some(check_text(title, "title", max, true, &mut refused));
+            change.title = Some(check_text(
+                title,
+                "title",
+                max,
+                Blank::Refused,
+                &mut refused,
+            ));
         }
         if let Some(icon) = &self.icon {
             let max = ROUTINE_ICON_MAX_CHARS;
-            change.icon = Some(check_text(icon, "icon", max, false, &mut refused));
+            change.icon = Some(check_text(icon, "icon", max, Blank::Allowed, &mut refused));
         }
         if let Some(unit) = &self.unit {
-            let checked = check_text(unit, "unit", ROUTINE_UNIT_MAX_CHARS, false, &mut refused);
+            let unit_max = ROUTINE_UNIT_MAX_CHARS;
+            let checked = check_text(unit, "unit", unit_max, Blank::Allowed, &mut refused);
             if kind == RoutineKind::Check && !checked.is_empty() {
                 refused.refuse("unit", RefusalReason::Invalid, "a habit has no unit");
             }
@@ -298,7 +312,7 @@ impl PutRoutineLog {
         let value = self.value;
         if !(value.is_finite() && (0.0..=ROUTINE_VALUE_MAX).contains(&value)) {
             refused.refuse("value", RefusalReason::Invalid, "value is 0 to 1000000");
-        } else if kind == RoutineKind::Check && value != 0.0 && value != 1.0 {
+        } else if kind == RoutineKind::Check && (value > 1.0 || (value > 0.0 && value < 1.0)) {
             refused.refuse("value", RefusalReason::Invalid, "a habit's day is 0 or 1");
         }
         let note = self.note.trim();

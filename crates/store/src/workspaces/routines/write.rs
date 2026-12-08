@@ -47,7 +47,7 @@ impl Store {
                 RowLock::NoKeyUpdate,
             )
             .await?;
-            check_caps(scope, workspace_id, org.clone(), true).await?;
+            check_caps(scope, workspace_id, org.clone(), Cap::Made).await?;
             let id = new_id();
             let mut sql = scope.sql(
                 "INSERT INTO routines (id, org_id, workspace_id, created_by, title, icon, color, \
@@ -107,7 +107,7 @@ impl Store {
             .await?;
             let current = fetch_routine(scope, workspace_id, routine_id, org.clone()).await?;
             if change.archived == Some(false) && current.archived_at.is_some() {
-                check_caps(scope, workspace_id, org.clone(), false).await?;
+                check_caps(scope, workspace_id, org.clone(), Cap::BroughtBack).await?;
             }
             let mut sql = scope.sql("UPDATE routines SET updated_at = ");
             sql.changing_no_access().bind(Time(now_ms));
@@ -297,13 +297,21 @@ async fn hold_live_member(
     Ok(())
 }
 
+/// What one more routine not archived is: one made, counted against both caps, or one
+/// brought back from the archive, already counted in all.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cap {
+    Made,
+    BroughtBack,
+}
+
 /// Refuses one more routine in `workspace_id` past its caps: of those not archived, and
 /// (for a routine made, not one brought back) of all.
 async fn check_caps(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     org: Param,
-    making: bool,
+    one_more: Cap,
 ) -> Result<(), StoreError> {
     let mut sql = scope.sql(
         "SELECT COUNT(*) FILTER (WHERE archived_at IS NULL)::BIGINT, COUNT(*)::BIGINT \
@@ -324,7 +332,7 @@ async fn check_caps(
             RefusalReason::TooLong,
             format!("a workspace has at most {ROUTINES_MAX_ACTIVE} routines that are not archived"),
         );
-    } else if making && total >= ROUTINES_MAX_TOTAL {
+    } else if one_more == Cap::Made && total >= ROUTINES_MAX_TOTAL {
         refused.refuse(
             "routines",
             RefusalReason::TooLong,

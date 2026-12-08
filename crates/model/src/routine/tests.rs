@@ -111,11 +111,15 @@ fn values_are_finite_and_bounded() {
         };
         assert!(log.check_request(RoutineKind::Metric).is_err(), "{value}");
     }
-    let half = PutRoutineLog {
-        value: 0.5,
-        note: String::new(),
-    };
-    assert!(half.check_request(RoutineKind::Check).is_err());
+    // A habit's day is done or not: 0 (-0 as well) or 1, nothing between or past.
+    for (value, kept) in [(0.5, false), (2.0, false), (1.0, true), (-0.0, true)] {
+        let day = PutRoutineLog {
+            value,
+            note: String::new(),
+        };
+        let checked = day.check_request(RoutineKind::Check);
+        assert_eq!(checked.is_ok(), kept, "{value}");
+    }
     let zero = PutRoutineLog {
         value: 0.0,
         note: "gone".to_owned(),

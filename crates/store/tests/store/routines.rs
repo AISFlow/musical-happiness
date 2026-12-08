@@ -37,13 +37,15 @@ fn sleep() -> NewRoutine {
     }
 }
 
-fn window(today: &str, team: bool) -> RoutineWindow {
+/// The window of a read on `today`, with the team's days from `team_since` in a shared
+/// workspace.
+fn window(today: &str, team_since: Option<&str>) -> RoutineWindow {
     RoutineWindow {
         today: today.to_owned(),
         from: "2026-11-01".to_owned(),
         to: today.to_owned(),
         streak_since: "2025-01-06".to_owned(),
-        team_since: team.then(|| "2026-11-09".to_owned()),
+        team_since: team_since.map(str::to_owned),
         active_only: false,
         only: None,
     }
@@ -223,7 +225,7 @@ async fn a_day_is_one_members_and_counts_toward_their_week() {
     .expect("bob's day");
 
     let reads = test
-        .read_routines(&ws, &alice, &window("2026-12-08", false))
+        .read_routines(&ws, &alice, &window("2026-12-08", None))
         .await
         .expect("read");
     assert_eq!(reads.routines.len(), 1);
@@ -247,7 +249,7 @@ async fn a_day_is_one_members_and_counts_toward_their_week() {
         .expect("taken away");
     assert!(gone.is_none());
     let reads = test
-        .read_routines(&ws, &alice, &window("2026-12-08", false))
+        .read_routines(&ws, &alice, &window("2026-12-08", None))
         .await
         .expect("read");
     assert_eq!(reads.days.len(), 2);
@@ -282,7 +284,7 @@ async fn the_team_sees_values_of_members_never_notes_nor_guests() {
         .expect("gina is a guest now");
 
     let reads = test
-        .read_routines(&ws, &bob, &window("2026-12-08", true))
+        .read_routines(&ws, &bob, &window("2026-12-08", Some("2026-11-09")))
         .await
         .expect("read");
     let team = reads.team.first().expect("a team count");

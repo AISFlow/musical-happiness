@@ -5,9 +5,9 @@
 //! its days stay on the server, in a shared workspace as in a user's own space.
 
 use fvoci_model::routine::{
-    PatchRoutine, PutRoutineLog, ROUTINE_STREAK_WEEKS, ROUTINE_TEAM_DAYS, Routine, RoutineList,
-    RoutineParticipants, RoutineView, RoutineWindow, TodayRoutines, check_log_date, check_range,
-    monday_of, routine_participants, routine_views, today_routine,
+    PatchRoutine, PutRoutineLog, ROUTINE_STREAK_WEEKS, ROUTINE_TEAM_DAYS, Routine, RoutineEditing,
+    RoutineList, RoutineParticipants, RoutineView, RoutineWindow, TodayRoutines, check_log_date,
+    check_range, monday_of, routine_participants, routine_views, today_routine,
 };
 use fvoci_model::{OrgKind, WorkspaceRole, add_days};
 
@@ -33,13 +33,18 @@ pub(crate) struct RoutineReader<'a> {
 }
 
 impl RoutineReader<'_> {
-    /// Whether the reader may change any routine of the workspace, not only theirs.
-    fn may_edit_any(&self) -> bool {
-        self.kind == OrgKind::Personal || self.role == WorkspaceRole::Admin
+    /// Which routines of the workspace the reader may change: any, as an admin of it or
+    /// the owner of the space, and otherwise those they made.
+    fn editing(&self) -> RoutineEditing {
+        if self.kind == OrgKind::Personal || self.role == WorkspaceRole::Admin {
+            RoutineEditing::Any
+        } else {
+            RoutineEditing::Own
+        }
     }
 
     fn may_edit(&self, routine: &Routine) -> bool {
-        self.may_edit_any() || routine.created_by.as_deref() == Some(self.user_id)
+        self.editing().allows(routine, self.user_id)
     }
 }
 
@@ -112,7 +117,7 @@ impl App {
             .store()
             .read_routines(reader.workspace_id, reader.user_id, &window)
             .await?;
-        let routines = routine_views(reads, &window, reader.user_id, reader.may_edit_any());
+        let routines = routine_views(reads, &window, reader.user_id, reader.editing());
         Ok(RoutineList {
             shared: window.team_since.is_some(),
             today: window.today,
@@ -141,7 +146,7 @@ impl App {
             .store()
             .read_routines(reader.workspace_id, reader.user_id, &window)
             .await?;
-        let routines = routine_views(reads, &window, reader.user_id, reader.may_edit_any())
+        let routines = routine_views(reads, &window, reader.user_id, reader.editing())
             .into_iter()
             .map(today_routine)
             .collect();
@@ -165,7 +170,7 @@ impl App {
             .store()
             .read_routines(reader.workspace_id, reader.user_id, &window)
             .await?;
-        routine_views(reads, &window, reader.user_id, reader.may_edit_any())
+        routine_views(reads, &window, reader.user_id, reader.editing())
             .pop()
             .ok_or_else(|| AppError::not_found("routine"))
     }

@@ -81,13 +81,10 @@ pub struct RoutineView {
 }
 
 impl RoutineView {
-    /// The view of `routine` for a reader with `streak` and `logs`.
-    pub fn new(
-        routine: Routine,
-        can_edit: bool,
-        streak: WeeklyStreak,
-        logs: Vec<RoutineLog>,
-    ) -> Self {
+    /// The view of `routine` for a reader with `streak` and `logs`, who may not change it
+    /// (`can_edit`), has no day of it today and reads no team.
+    #[must_use]
+    pub fn new(routine: Routine, streak: WeeklyStreak, logs: Vec<RoutineLog>) -> Self {
         Self {
             id: routine.id,
             workspace_id: routine.workspace_id,
@@ -103,7 +100,7 @@ impl RoutineView {
             archived_at: routine.archived_at,
             created_at: routine.created_at,
             updated_at: routine.updated_at,
-            can_edit,
+            can_edit: false,
             logs,
             today_log: None,
             current_weekly_streak: streak.current,

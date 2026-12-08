@@ -6,16 +6,15 @@ use super::{
     RoutineDay, RoutineLog, RoutineParticipant, RoutineReads, RoutineTeam, RoutineTeamDay,
     RoutineView, RoutineWindow, TodayRoutine, WeeklyStreak, is_done, monday_of, weekly_streak,
 };
-use crate::routine::Routine;
+use crate::routine::{Routine, RoutineEditing};
 
-/// The views of the routines of `reads` for `user_id`, who may change any of them when
-/// `may_edit_any` (an admin of the workspace, or the owner of the space) and otherwise
-/// those they made.
+/// The views of the routines of `reads` for `user_id`, who may change those `editing`
+/// allows.
 pub fn routine_views(
     reads: RoutineReads,
     window: &RoutineWindow,
     user_id: &str,
-    may_edit_any: bool,
+    editing: RoutineEditing,
 ) -> Vec<RoutineView> {
     let mut days: HashMap<String, Vec<RoutineDay>> = HashMap::new();
     for day in reads.days {
@@ -51,7 +50,7 @@ pub fn routine_views(
                 weekly_streak(&window.today, routine.target_days_per_week, &done)
                     .unwrap_or_default()
             };
-            let can_edit = may_edit_any || routine.created_by.as_deref() == Some(user_id);
+            let can_edit = editing.allows(&routine, user_id);
             let team = window.team_since.is_some().then(|| {
                 team.get(&routine.id).copied().unwrap_or(RoutineTeam {
                     participants: 0,
@@ -59,7 +58,8 @@ pub fn routine_views(
                 })
             });
             let (logs, today_log) = split_days(own, window);
-            let mut view = RoutineView::new(routine, can_edit, streak, logs);
+            let mut view = RoutineView::new(routine, streak, logs);
+            view.can_edit = can_edit;
             view.today_log = today_log;
             view.team = team;
             view

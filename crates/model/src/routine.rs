@@ -105,6 +105,23 @@ words!(
     Slate => "slate",
 );
 
+/// Which routines of a workspace a reader may change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RoutineEditing {
+    /// Those they made: a member of a shared workspace who is no admin of it.
+    Own,
+    /// Every one: an admin of the workspace, or the owner of the space.
+    Any,
+}
+
+impl RoutineEditing {
+    /// Whether `user_id`, who may change routines so, may change `routine`.
+    #[must_use]
+    pub fn allows(self, routine: &Routine, user_id: &str) -> bool {
+        self == Self::Any || routine.created_by.as_deref() == Some(user_id)
+    }
+}
+
 /// A routine as the store keeps it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Routine {
