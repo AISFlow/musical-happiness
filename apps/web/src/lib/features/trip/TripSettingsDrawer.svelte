@@ -113,7 +113,7 @@
 </script>
 
 <TripDrawer bind:open title={m.trip_settings()} {returnFocus} testId="trip-settings-drawer">
-  <form id={`${uid}-form`} class="form" onsubmit={(event) => void save(event)}>
+  <form id={`${uid}-form`} class="form" novalidate onsubmit={(event) => void save(event)}>
     <div class="pair">
       <label class="field">
         <span>{m.trip_start_date()}</span><Input

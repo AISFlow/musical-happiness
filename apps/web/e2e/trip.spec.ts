@@ -265,6 +265,7 @@ test('a budget: what is not an amount is refused, and what is left of it is told
   await page.getByTestId('trip-settings').click();
   await drawer.getByTestId('trip-budget').fill('150000');
   await drawer.getByTestId('trip-settings-save').click();
+  await expect(drawer).toBeHidden();
   await expect(page.getByTestId('trip-budget-left')).toContainText('₩30,000 over');
   await page.getByTestId('trip-settings').click();
   await drawer.getByTestId('trip-start-date').fill('');
@@ -488,8 +489,9 @@ test.describe('the stage', () => {
       for (let line = 0; line < 60; line += 1) await page.keyboard.press('Enter');
       const map = page.getByTestId('trip-map-pane');
       const before = await map.boundingBox();
-      await page.getByTestId('trip-note').hover();
-      await page.mouse.wheel(0, 2000);
+      await page.getByTestId('trip-note').evaluate((el) => {
+        el.scrollTop = 2000;
+      });
       await expect.poll(async () => (await map.boundingBox())?.y).toBe(before?.y);
       expect(await overflowOf(page)).toBeLessThanOrEqual(0);
     });
