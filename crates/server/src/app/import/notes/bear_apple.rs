@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use fvoci_model::new_id;
-use serde_json::Value;
+use serde::{Deserialize, Deserializer};
 
 use super::super::bundle::{BundleEntry, SafeBundle, check_json_safety};
 use super::super::summary::{BundleLimits, ImportFormat, ImportWarningCode};
@@ -67,21 +67,19 @@ pub(super) async fn read_notes(
         let text = bundle
             .read_text_before(entry, limits.max_text_entry_bytes, deadline)
             .await?;
-        let info = if kind == Kind::Bundle {
+        let mut bear = BearInfo::default();
+        if kind == Kind::Bundle {
             let dir = entry.path.rsplit_once('/').map_or("", |(dir, _)| dir);
             let info_path = if dir.is_empty() {
                 "info.json".to_owned()
             } else {
                 format!("{dir}/info.json")
             };
-            match infos.get(info_path.as_str()) {
-                Some(info) => bundle_info(bundle, info, limits, deadline).await?,
-                None => Value::Null,
+            if let Some(info) = infos.get(info_path.as_str()) {
+                bear = bundle_info(bundle, info, limits, deadline, &mut exported).await?;
             }
-        } else {
-            Value::Null
-        };
-        add_note(&mut exported, entry, kind, &text, &info, &root, deadline);
+        }
+        add_note(&mut exported, entry, kind, &text, &bear, &root, deadline);
     }
     if exported.notes.is_empty() {
         return Err(AppError::bad_request(
@@ -120,13 +118,53 @@ fn note_kind(path: &str) -> Option<Kind> {
     }
 }
 
-/// The `info.json` of a `TextBundle` (Bear's dates and flags), or null if it is no JSON.
+/// What is read of a `TextBundle`'s `info.json`: Bear's part of it, if it has one.
+#[derive(Debug, Default, Deserialize)]
+struct BundleInfo {
+    #[serde(default, rename = "net.shinyfrog.bear")]
+    bear: BearInfo,
+}
+
+/// Bear's flags and dates of a note (RFC 3339).
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct BearInfo {
+    #[serde(deserialize_with = "flag")]
+    trashed: bool,
+    #[serde(deserialize_with = "flag")]
+    archived: bool,
+    #[serde(deserialize_with = "flag")]
+    pinned: bool,
+    creation_date: Option<String>,
+    modification_date: Option<String>,
+}
+
+/// A flag as Bear writes it: a boolean, or a number that is 0 or not.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FlagValue {
+    Bool(bool),
+    Number(i64),
+    Other(serde::de::IgnoredAny),
+}
+
+fn flag<'de, D: Deserializer<'de>>(input: D) -> Result<bool, D::Error> {
+    Ok(match FlagValue::deserialize(input)? {
+        FlagValue::Bool(set) => set,
+        FlagValue::Number(number) => number != 0,
+        FlagValue::Other(_) => false,
+    })
+}
+
+/// Bear's part of the `info.json` of a `TextBundle`. One that is not of the shape Bear
+/// writes is told in the summary, and its note is imported without its flags and dates.
 async fn bundle_info(
     bundle: &SafeBundle,
     entry: &BundleEntry,
     limits: &BundleLimits,
     deadline: Instant,
-) -> Result<Value, AppError> {
+    exported: &mut Exported,
+) -> Result<BearInfo, AppError> {
     let text = bundle
         .read_text_before(
             entry,
@@ -135,7 +173,20 @@ async fn bundle_info(
         )
         .await?;
     check_json_safety(text.as_bytes(), limits.max_json_nesting_depth)?;
-    Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    match serde_json::from_str::<BundleInfo>(&text) {
+        Ok(info) => Ok(info.bear),
+        Err(error) => {
+            let reason = format!(
+                "not an info.json Bear writes ({error}): its note is imported without its dates and flags"
+            );
+            exported.summary.push_warning(
+                ImportWarningCode::UnsupportedEntrySkipped,
+                &entry.path,
+                reason,
+            );
+            Ok(BearInfo::default())
+        }
+    }
 }
 
 fn add_note(
@@ -143,13 +194,12 @@ fn add_note(
     entry: &BundleEntry,
     kind: Kind,
     text: &str,
-    info: &Value,
+    bear: &BearInfo,
     root: &str,
     deadline: Instant,
 ) {
     let path = entry.path.as_str();
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let bear = info.get("net.shinyfrog.bear").unwrap_or(&Value::Null);
     let (title, markdown) = match kind {
         Kind::Html => {
             let time = deadline
@@ -172,7 +222,7 @@ fn add_note(
         }
     };
     let title = page_title(&title.unwrap_or_else(|| file_title(path, kind)));
-    if flag(bear, "trashed") {
+    if bear.trashed {
         let reason = "the note is in Bear's trash";
         exported
             .summary
@@ -184,7 +234,7 @@ fn add_note(
     } else {
         folders_of(dir, root)
     };
-    if flag(bear, "archived") {
+    if bear.archived {
         folders.insert(0, ARCHIVED.to_owned());
     }
     let tags = if kind == Kind::Html {
@@ -199,10 +249,10 @@ fn add_note(
         base_dir: dir.to_owned(),
         path: Some(path.to_owned()),
         folders,
-        created: date(bear, "creationDate"),
-        updated: date(bear, "modificationDate"),
+        created: bear.creation_date.as_deref().and_then(date),
+        updated: bear.modification_date.as_deref().and_then(date),
         tags,
-        icon: flag(bear, "pinned").then_some("📌"),
+        icon: bear.pinned.then_some("📌"),
         ..Note::default()
     });
 }
@@ -353,18 +403,8 @@ fn tidy_tag(tag: &str) -> String {
     tag.chars().take(MOST_TAG_CHARS).collect()
 }
 
-/// Whether Bear's `info.json` sets `key` (a number or a boolean).
-fn flag(bear: &Value, key: &str) -> bool {
-    match bear.get(key) {
-        Some(Value::Bool(set)) => *set,
-        Some(Value::Number(number)) => number.as_i64().is_some_and(|n| n != 0),
-        _ => false,
-    }
-}
-
-/// A date of Bear's `info.json` (RFC 3339), in milliseconds.
-fn date(bear: &Value, key: &str) -> Option<i64> {
-    let text = bear.get(key)?.as_str()?;
+/// A date of Bear's `info.json` (RFC 3339) in milliseconds; none if it is not one.
+fn date(text: &str) -> Option<i64> {
     let stamp: jiff::Timestamp = text.trim().parse().ok()?;
     Some(stamp.as_millisecond()).filter(|ms| *ms > 0)
 }
