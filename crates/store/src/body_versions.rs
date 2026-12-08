@@ -734,8 +734,7 @@ fn is_kept_already(block: &Block, newest: Option<&(i64, Vec<u8>)>) -> bool {
     }
 }
 
-/// Forgets the versions of a card up to `through`; whether there were any. The files
-/// only they showed are shown no more once the caller puts the card's files down again.
+/// Forgets unsealed versions up to `through`; sealed ELN revisions are never pruned.
 async fn forget_past(
     scope: &mut Scope<'_>,
     block_id: &str,
@@ -746,28 +745,29 @@ async fn forget_past(
     }
     let mut sql = scope.sql("DELETE FROM body_versions WHERE block_id = ");
     sql.bind(Id(block_id))
-        .push_bind(" AND version <= ", through);
+        .push_bind(" AND version <= ", through)
+        .push(" AND NOT EXISTS (SELECT 1 FROM wiki_revision_seals AS s WHERE s.org_id = body_versions.org_id AND s.block_id = body_versions.block_id AND s.version = body_versions.version)");
     if scope.execute(sql).await? == 0 {
         return Ok(false);
     }
     let mut sql = scope.sql("DELETE FROM body_version_editors WHERE block_id = ");
     sql.bind(Id(block_id))
         .push_bind(" AND version > ", PENDING)
-        .push_bind(" AND version <= ", through);
+        .push_bind(" AND version <= ", through)
+        .push(" AND NOT EXISTS (SELECT 1 FROM wiki_revision_seals AS s WHERE s.org_id = body_version_editors.org_id AND s.block_id = body_version_editors.block_id AND s.version = body_version_editors.version)");
     scope.execute(sql).await?;
     Ok(true)
 }
 
-/// Forgets the oldest versions of a card until the remaining versions' `body_bytes` sum
-/// to at most the store's byte budget, always keeping `newest` (even if it alone exceeds
-/// the budget). Returns whether any version was forgotten.
+/// Forgets oldest unsealed versions over byte budget, keeping `newest` and sealed revisions.
 async fn forget_over_budget(
     scope: &mut Scope<'_>,
     block_id: &str,
     newest: i64,
 ) -> Result<bool, StoreError> {
     let mut sql = scope.sql("SELECT version, body_bytes FROM body_versions WHERE block_id = ");
-    sql.bind(Id(block_id)).push(" ORDER BY version DESC");
+    sql.bind(Id(block_id))
+        .push(" AND NOT EXISTS (SELECT 1 FROM wiki_revision_seals AS s WHERE s.org_id = body_versions.org_id AND s.block_id = body_versions.block_id AND s.version = body_versions.version) ORDER BY version DESC");
     let versions: Vec<(i64, i64)> = scope
         .fetch_all(sql)
         .await?

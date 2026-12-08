@@ -46,11 +46,9 @@ pub struct CommitBlobFile<'a> {
 /// Result of atomically deduplicating or registering a freshly uploaded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BlobCommitOutcome {
-    /// No existing blob matched `(org_id, sha256)`; the new UUID blob was inserted with
-    /// `ref_count = 1`.
+    /// No existing blob matched `(org_id, sha256)`; inserted with `ref_count = 1`.
     Inserted(BlobRef),
-    /// An existing blob matched `(org_id, sha256)`; its `ref_count` was incremented and
-    /// `discard_path` (`blobs/{new_blob_id}`) was doomed for post-commit object deletion.
+    /// Matched `(org_id, sha256)`; incremented `ref_count` and doomed `discard_path`.
     Deduplicated {
         /// The canonical existing blob now referenced by the caller.
         existing: BlobRef,
@@ -271,14 +269,9 @@ pub(crate) async fn apply_locked_deltas_in_tx(
     Ok(Some(zeroed_paths))
 }
 
-/// Decrements `ref_count` for each `(blob_id, optional_org_id)` under deterministic
-/// `ORDER BY blob_id FOR UPDATE` locking.
-///
-/// Any blob whose `ref_count` reaches `0` is deleted from `blobs` and recorded in
-/// `loose_objects` (`doomed`) in the same transaction. Returns the `blobs/{blob_id}` paths
-/// that reached `0` so callers can delete them from storage right after commit; none
-/// while the scope holds the references ([`Scope::hold_blob_refs`]), which its holder
-/// lets go of later.
+/// Decrements `ref_count` for each `(blob_id, optional_org_id)` under sorted
+/// `FOR UPDATE` locking, deleting/dooming zeroed blobs (or deferring them while
+/// [`Scope::hold_blob_refs`] is active).
 pub(crate) async fn dec_refs_in_tx(
     scope: &mut Scope<'_>,
     refs: &[(String, Option<String>)],
@@ -301,14 +294,6 @@ pub(crate) async fn dec_refs_in_tx(
         .unwrap_or_default())
 }
 
-/// Lets go of the references the scope held ([`Scope::hold_blob_refs`]) in one sorted
-/// pass of their rows, as [`dec_refs_in_tx`] does: none are held from now on.
-pub(crate) async fn let_go_of_held_refs(scope: &mut Scope<'_>) -> Result<(), StoreError> {
-    let held = scope.take_held_blob_refs();
-    dec_refs_in_tx(scope, &held).await?;
-    Ok(())
-}
-
 /// Applies signed `ref_count` deltas (`+inc` / `-dec`) across multiple blobs in one
 /// sorted `ORDER BY blob_id FOR UPDATE` lock acquisition, preventing `(Blob, id)` rank
 /// inversions when a transaction both increments new blobs and decrements old/pruned ones.
@@ -329,20 +314,27 @@ pub(crate) async fn adjust_refs_in_tx(
 }
 
 /// Completes a staged file batch at the end of a transaction: takes one sorted
-/// `LockRank::Blob` pass, attaches `files.blob_id`, and settles `settlement` (or adjusts
-/// `org_storage.used_bytes` when no reservation was held).
+/// `LockRank::Blob` pass, attaches `files.blob_id`, and settles quota unless already done.
 pub(crate) async fn attach_staged_files_in_tx(
     scope: &mut Scope<'_>,
     staged: &[FileRecord],
     settlement: Option<storage_quota::SettleReservation<'_>>,
+    accounting: crate::loose_objects::BlobAccounting,
 ) -> Result<(), StoreError> {
+    let already_committed = accounting == crate::loose_objects::BlobAccounting::AlreadyCommitted;
     let blob_links: Vec<(&str, &str)> = staged
         .iter()
         .filter_map(|file| Some((file.id.as_str(), file.blob_id.as_deref()?)))
         .collect();
     if !blob_links.is_empty() {
         let blob_ids: Vec<&str> = blob_links.iter().map(|(_, blob_id)| *blob_id).collect();
-        if !inc_refs_in_tx(scope, &blob_ids).await? {
+        if already_committed {
+            let locked = lock_blobs_in_tx(scope, &blob_ids).await?;
+            let unique: BTreeSet<&str> = blob_ids.iter().copied().collect();
+            if locked.len() != unique.len() {
+                return Err(StoreError::not_found("blob"));
+            }
+        } else if !inc_refs_in_tx(scope, &blob_ids).await? {
             return Err(StoreError::not_found("blob"));
         }
         for chunk in blob_links.chunks(500) {
@@ -355,6 +347,9 @@ pub(crate) async fn attach_staged_files_in_tx(
             sql.push(") AS v (id, blob_id) WHERE f.id = v.id");
             scope.execute(sql).await?;
         }
+    }
+    if already_committed {
+        return Ok(());
     }
     let total_bytes = staged
         .iter()
@@ -394,12 +389,8 @@ async fn commit_attached_file_in_tx(
 }
 
 impl Store {
-    /// Checks for an existing blob matching `sha256` in the handle's organization,
-    /// increments its `ref_count` under `FOR UPDATE`, records any attached `files` row
-    /// (and marks its completed upload session), and settles `reservation_id` into
-    /// `used_bytes` in one atomic transaction (short-stream zero-`PutObject` dedup hit).
-    ///
-    /// Returns `Ok(None)` on a miss without touching the reservation or writing any file row.
+    /// Checks `(org_id, sha256)`, increments `ref_count` under `FOR UPDATE`, records any
+    /// attached `files` row, and settles `reservation_id` atomically (dedup hit).
     ///
     /// # Errors
     ///
@@ -427,10 +418,8 @@ impl Store {
         .await
     }
 
-    /// Atomically deduplicates or inserts `new_blob_id` (already written at
-    /// `blobs/{new_blob_id}`), clears any `writing` loose-object mark, records any
-    /// attached `files` row (and marks its completed upload session), and settles
-    /// `reservation_id` into `org_storage.used_bytes` in one transaction.
+    /// Atomically deduplicates or inserts `new_blob_id`, clears its `writing` mark,
+    /// records any attached `files` row, and settles `reservation_id`.
     ///
     /// # Errors
     ///
@@ -475,6 +464,33 @@ impl Store {
             let mut sql = scope.sql("SELECT ref_count FROM blobs WHERE blob_id = ");
             sql.bind(Id(blob_id));
             scope.first(sql).await
+        })
+        .await
+    }
+
+    /// Releases pre-committed staged blobs on import rollback, decrementing `ref_count`,
+    /// dooming zeroed blobs, and restoring `org_storage.used_bytes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] on transaction failure.
+    pub async fn release_staged_blobs(
+        &self,
+        blobs: &[(String, i64)],
+    ) -> Result<Vec<String>, StoreError> {
+        if blobs.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.transaction(async |scope| {
+            let refs: Vec<_> = blobs.iter().map(|(id, _)| (id.clone(), None)).collect();
+            let zeroed = dec_refs_in_tx(scope, &refs).await?;
+            let total_bytes = blobs
+                .iter()
+                .fold(0_i64, |acc, (_, s)| acc.saturating_add(*s));
+            if total_bytes > 0 {
+                storage_quota::adjust_used_bytes_in_tx(scope, None, -total_bytes).await?;
+            }
+            Ok(zeroed)
         })
         .await
     }

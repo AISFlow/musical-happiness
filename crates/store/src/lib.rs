@@ -142,6 +142,7 @@ mod webhook_deliveries;
 mod webhook_endpoints;
 mod webhook_outbox;
 mod welcome;
+pub mod wiki_seals;
 mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
@@ -247,13 +248,13 @@ pub use operator_compliance::{
 };
 pub use org_admin::{Joining, OrgRoleChange, WorkspaceTrashing};
 pub use org_ai::{AI_PROVIDER_ANTHROPIC, ApiKeyChange, OrgAiChange, OrgAiSettings};
-pub use org_deletion::{OrgDeletionAsked, OrgPurger};
+pub use org_deletion::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger};
 pub use org_geo::{GeoApiKeyChange, OrgGeoChange, OrgGeoSettings};
 pub use org_leaving::{Departure, DepartureRefused, MemberRemoval, RemovalRefused};
 pub use pages::Written;
 pub use passkeys::{
-    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyToAdd,
-    PasskeyUse, StoredPasskey, TakenChallenge,
+    ChallengeHolder, ChallengePurpose, NewChallenge, PasskeyAdded, PasskeyRemoved, PasskeyStanding,
+    PasskeyToAdd, PasskeyUse, StoredPasskey, TakenChallenge,
 };
 pub use password_reset::PASSWORD_RESET_LIFETIME_MILLIS;
 pub use person_names::ChangedName;
@@ -366,8 +367,7 @@ impl Tenant {
     /// The statement that starts a transaction on PostgreSQL and tells its policies
     /// whose rows it reaches. The settings last as long as the transaction (the third
     /// argument of `set_config`), so nothing of them stays on the connection when it
-    /// goes back to the pool; and both go to the server with the `BEGIN`, in one
-    /// message.
+    /// goes back to the pool; and both go to the server with the `BEGIN`, in one message.
     fn begin_on_postgres(self) -> sqlx::AssertSqlSafe<String> {
         self.postgres_begin("BEGIN")
     }

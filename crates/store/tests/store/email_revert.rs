@@ -136,6 +136,7 @@ async fn a_link_gives_the_address_before_back_once_and_ends_what_was_the_account
             before: "ada@new.example.test".to_owned(),
             restored: Some(ada.email.clone()),
             unlinked_identities: 0,
+            removed_passkeys: 0,
         })
     );
     let now = user(store, &ada.id).await;
@@ -872,5 +873,76 @@ async fn of_two_uses_at_once_one_is_taken() {
         1,
         "{one:?} {two:?}"
     );
+    test.teardown().await;
+}
+
+/// Passkeys registered before an email change stay on revert, while passkeys registered
+/// after the change (even in the same millisecond) are deleted and reported in
+/// `removed_passkeys`.
+#[tokio::test]
+async fn passkeys_made_after_the_change_are_removed_on_revert_and_earlier_ones_stay() {
+    use fvoci_model::passkey::PasskeyMadeBy;
+    use fvoci_store::{PasskeyAdded, PasskeyToAdd};
+
+    fn passkey_to_add<'a>(
+        user_id: &'a str,
+        credential_id: &'a [u8],
+        label: &'a str,
+        now: i64,
+    ) -> PasskeyToAdd<'a> {
+        PasskeyToAdd {
+            user_id,
+            credential_id,
+            public_key: &[1, 2, 3],
+            algorithm: -7,
+            sign_count: 0,
+            backup_eligible: false,
+            backed_up: false,
+            transports: &[],
+            label,
+            made_by: PasskeyMadeBy::Password,
+            step_up_passkey_id: None,
+            now,
+        }
+    }
+
+    let test = common::setup().await;
+    let store = &test.store;
+    account(store, "first").await;
+    let ada = account(store, "ada").await;
+    let PasskeyAdded::Added(before) = store
+        .add_passkey(
+            passkey_to_add(&ada.id, b"cred-before", "Owner Key", T0),
+            None,
+        )
+        .await
+        .expect("before")
+    else {
+        panic!("expected before passkey to be added");
+    };
+    moved(store, &ada.id, "ada@new.example.test", "back", T0).await;
+    let PasskeyAdded::Added(after) = store
+        .add_passkey(
+            passkey_to_add(&ada.id, b"cred-after", "Intruder Key", T0),
+            None,
+        )
+        .await
+        .expect("after")
+    else {
+        panic!("expected after passkey to be added");
+    };
+    assert_eq!(
+        store.passkeys_of_user(&ada.id).await.expect("listed").len(),
+        2
+    );
+    let reverted = revert(store, "back", T0 + 1).await.expect("reverted");
+    assert_eq!(
+        reverted.removed_passkeys, 1,
+        "only post-change passkey goes"
+    );
+    let kept = store.passkeys_of_user(&ada.id).await.expect("listed");
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].id, before.id, "pre-existing passkey stays");
+    assert_ne!(kept[0].id, after.id, "post-change passkey was removed");
     test.teardown().await;
 }

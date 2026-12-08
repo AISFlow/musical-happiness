@@ -14,10 +14,12 @@ pub(super) fn describe_passkeys(reason: Reason) -> Option<&'static str> {
              send the request again."
         }
         Reason::PasskeyStepUpRequired => {
-            "Status 403. The organization takes a passkey to step up what its \
-             administrators do (`requirePasskey` of its passkey policy): the session \
-             showed a password, or nothing, in the last 15 minutes. Step up with a passkey \
-             (`stepUpWithPasskey`) and send the request again."
+            "Status 403. Adding another passkey to an account that already has one, or \
+             acting on an organization that requires passkeys (`requirePasskey`), requires \
+             a passkey step-up (`stepUpWithPasskey`) in the last 15 minutes — and a \
+             passkey registered via a password step-up after the organization turned \
+             `requirePasskey` on waits 24 hours before satisfying that policy. Step up \
+             with an eligible passkey and send the request again."
         }
         Reason::PasskeyRefused => {
             "Status 400. The answer of a passkey's ceremony does not hold: its challenge \

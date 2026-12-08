@@ -10,8 +10,9 @@ use fvoci_model::org_deletion::{
     ORG_DELETION_GRACE_DAYS, OrgDeletion, OrgPasskeyPolicy, OrgPasskeyPolicyChange,
     ScheduleOrgDeletionRequest,
 };
+use fvoci_model::passkey::{PASSKEY_PASSWORD_COOLDOWN_MILLIS, PasskeyMadeBy};
 use fvoci_model::{Capability, Session, is_id};
-use fvoci_store::{OrgDeletionAsked, OrgPurger, SessionTaken, Tenant};
+use fvoci_store::{OrgDeletionAsked, OrgPasskeyRequirement, OrgPurger, SessionTaken, Tenant};
 use serde_json::json;
 
 use super::App;
@@ -19,6 +20,7 @@ use super::operator_compliance::{AuditTarget, OperatorContext, audit_outcome};
 use super::sso;
 use super::step_up::{StepUpRule, require_step_up};
 use crate::auth::now_millis;
+use crate::collab::AccessScope;
 use crate::error::{AppError, Reason};
 
 /// How long an organization asked to be deleted waits, in milliseconds.
@@ -32,18 +34,78 @@ const PURGED_PER_RUN: i64 = 20;
 const ORG_PURGED: &str = "org_purged";
 
 impl App {
+    /// Whether the handle's organization effectively requires passkeys (both the flag
+    /// and the plan entitlement are on), and when the requirement was enabled.
+    async fn org_passkey_requirement(&self) -> Result<OrgPasskeyRequirement, AppError> {
+        if !self.entitlements().await?.can_manage_enterprise_policies {
+            return Ok(OrgPasskeyRequirement::Off);
+        }
+        Ok(self.store().org_passkey_requirement().await?)
+    }
+
     /// The step-up the handle's organization asks of what its administrators do: a
     /// passkey's where it requires them and its plan lets it.
     async fn org_step_up_rule(&self) -> Result<StepUpRule, AppError> {
-        Ok(
-            if self.store().org_requires_passkey().await?
-                && self.entitlements().await?.can_manage_enterprise_policies
-            {
-                StepUpRule::PasskeyOnly
-            } else {
-                StepUpRule::Any
-            },
-        )
+        Ok(match self.org_passkey_requirement().await? {
+            OrgPasskeyRequirement::Required { .. } => StepUpRule::PasskeyOnly,
+            OrgPasskeyRequirement::Off => StepUpRule::Any,
+        })
+    }
+
+    /// Enforces the organization's step-up requirement: any step-up when passkeys are
+    /// not required, or a passkey step-up satisfying the password-minted cooldown when
+    /// the organization requires passkeys.
+    async fn require_org_step_up(&self, session: &Session, now: i64) -> Result<(), AppError> {
+        match self.org_passkey_requirement().await? {
+            OrgPasskeyRequirement::Off => {
+                require_step_up(session, now, StepUpRule::Any)?;
+                Ok(())
+            }
+            OrgPasskeyRequirement::Required { since } => {
+                self.require_mature_passkey_step_up(session, now, since)
+                    .await
+            }
+        }
+    }
+
+    /// Requires a recent passkey step-up whose passkey is eligible under an active
+    /// `require_passkey` policy: passkeys registered before the policy was enabled, via
+    /// `PasskeyOnly`, via passwordless bootstrap, or more than 24 hours ago pass; a
+    /// password-minted passkey created after `required_since` is refused for 24 hours.
+    async fn require_mature_passkey_step_up(
+        &self,
+        session: &Session,
+        now: i64,
+        required_since: Option<i64>,
+    ) -> Result<(), AppError> {
+        require_step_up(session, now, StepUpRule::PasskeyOnly)?;
+        let Some(passkey_id) = session.step_up_passkey_id.as_deref() else {
+            return Err(AppError::forbidden(
+                "step up with an active passkey: the organization requires passkeys",
+            )
+            .with_reason(Reason::PasskeyStepUpRequired));
+        };
+        let Some(standing) = self
+            .store()
+            .passkey_standing(&session.user_id, passkey_id)
+            .await?
+        else {
+            return Err(AppError::forbidden(
+                "step up with an active passkey: the organization requires passkeys",
+            )
+            .with_reason(Reason::PasskeyStepUpRequired));
+        };
+        let minted_after_policy = required_since.is_none_or(|since| standing.created_at > since);
+        let in_cooldown =
+            now.saturating_sub(standing.created_at) < PASSKEY_PASSWORD_COOLDOWN_MILLIS;
+        if standing.made_by == PasskeyMadeBy::Password && minted_after_policy && in_cooldown {
+            return Err(AppError::forbidden(
+                "a passkey registered with a password cannot satisfy this organization's \
+                 passkey policy for 24 hours",
+            )
+            .with_reason(Reason::PasskeyStepUpRequired));
+        }
+        Ok(())
     }
 
     /// Where the handle's organization stands as to its deletion.
@@ -104,7 +166,9 @@ impl App {
         request: &ScheduleOrgDeletionRequest,
     ) -> Result<OrgDeletion, AppError> {
         let now = now_millis();
-        require_step_up(session, now, self.org_step_up_rule().await?)?;
+        self.require_org_step_up(session, now).await?;
+        self.collab()
+            .narrowing_access(self, &AccessScope::organization());
         let asked = self
             .store()
             .ask_org_deletion(
@@ -116,6 +180,12 @@ impl App {
             .await?;
         match asked {
             OrgDeletionAsked::Scheduled(scheduled) => {
+                if let Err(error) = self.end_shared_readers(None).await {
+                    tracing::warn!(%error, "the readers of a scheduled organization's links were not ended");
+                }
+                self.collab()
+                    .recheck_access(self, AccessScope::organization())
+                    .await;
                 tracing::info!(
                     user_id = %session.user_id,
                     purge_after = scheduled.purge_after,
@@ -197,7 +267,7 @@ impl App {
         if !waits {
             return Err(not_found());
         }
-        require_step_up(session, now_millis(), org.org_step_up_rule().await?)?;
+        org.require_org_step_up(session, now_millis()).await?;
         if org
             .store()
             .cancel_org_deletion(&session.user_id, now_millis())
@@ -260,7 +330,15 @@ impl App {
             ));
         }
         let now = now_millis();
-        require_step_up(session, now, StepUpRule::PasskeyOnly)?;
+        match self.org_passkey_requirement().await? {
+            OrgPasskeyRequirement::Required { since } => {
+                self.require_mature_passkey_step_up(session, now, since)
+                    .await?;
+            }
+            OrgPasskeyRequirement::Off => {
+                require_step_up(session, now, StepUpRule::PasskeyOnly)?;
+            }
+        }
         if !self
             .store()
             .set_org_passkey_requirement(&session.user_id, *change, now)
@@ -271,9 +349,9 @@ impl App {
         self.org_passkey_policy().await
     }
 
-    /// Refuses a session that has not stepped up with a passkey where the handle's
-    /// organization requires passkeys: for the secrets of its provider and its AI
-    /// assistant.
+    /// Refuses a session that has not stepped up with an eligible passkey where the
+    /// handle's organization requires passkeys: for the secrets of its provider, its AI
+    /// assistant, and its map key.
     ///
     /// # Errors
     ///
@@ -282,8 +360,9 @@ impl App {
         &self,
         session: &Session,
     ) -> Result<(), AppError> {
-        if self.org_step_up_rule().await? == StepUpRule::PasskeyOnly {
-            require_step_up(session, now_millis(), StepUpRule::PasskeyOnly)?;
+        if let OrgPasskeyRequirement::Required { since } = self.org_passkey_requirement().await? {
+            self.require_mature_passkey_step_up(session, now_millis(), since)
+                .await?;
         }
         Ok(())
     }

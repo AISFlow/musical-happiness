@@ -12,6 +12,8 @@ mod identity;
 mod lifecycle;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
+#[path = "workspace_operations/seals.rs"]
+mod seals;
 #[path = "workspace_operations/service.rs"]
 mod service;
 #[path = "workspace_operations/shared.rs"]
@@ -217,6 +219,9 @@ impl Case {
                 json!("<archive>")
             } else if response.body.starts_with(b"\x89PNG") {
                 json!("<png>")
+            } else if response.body.starts_with(b"<!DOCTYPE html>") {
+                // A seal's receipt: its digests and times are each organization's own.
+                json!("<html>")
             } else if response.body.starts_with(b"BEGIN:VCALENDAR\r\n") {
                 json!({
                     "calendar": true,
@@ -333,21 +338,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let anthropic = FakeAnthropic::start().await;
     let geo = FakeGeo::start().await;
     let sns = super::fake_sns::FakeSns::start().await;
-    let server = Setup::local_mode()
-        .trusting_oidc_provider(&fake.certificate_der)
-        .smtp(smtp.settings())
-        .search(index.settings())
-        .ai(anthropic.settings())
-        .geo(geo.settings())
-        .mail_events(mail_events::settings(&sns))
-        .configure(open)
-        .configure(identity::configure)
-        // An endpoint at a loopback address, to which nothing is posted: the tests
-        // work off the deliveries by hand. The identity cases' key seals its secret.
-        .configure(|config| config.webhooks.webhook_allow_private_addresses = true)
-        .configure(|config| config.mail.email_verification = true)
-        .on_an_empty_database()
-        .with_templates()
+    let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -360,6 +351,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
     lifecycle::exercise(&mut first, &server).await;
+    seals::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
     mail_events::exercise(&mut first, &server, &sns).await;
     first.assert_complete();
@@ -374,6 +366,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
     lifecycle::exercise(&mut second, &server).await;
+    seals::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
@@ -412,6 +405,32 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     server.teardown().await;
     smtp.stop().await;
     anthropic.stop();
+}
+
+/// The server both founders sign up on, with the fakes of the services it calls.
+fn parity_setup(
+    fake: &super::fake_oidc::FakeProvider,
+    smtp: &super::fake_smtp::FakeSmtp,
+    index: &FakeSearch,
+    anthropic: &FakeAnthropic,
+    geo: &FakeGeo,
+    sns: &super::fake_sns::FakeSns,
+) -> Setup {
+    Setup::local_mode()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .smtp(smtp.settings())
+        .search(index.settings())
+        .ai(anthropic.settings())
+        .geo(geo.settings())
+        .mail_events(mail_events::settings(sns))
+        .configure(open)
+        .configure(identity::configure)
+        // An endpoint at a loopback address, to which nothing is posted: the tests
+        // work off the deliveries by hand. The identity cases' key seals its secret.
+        .configure(|config| config.webhooks.webhook_allow_private_addresses = true)
+        .configure(|config| config.mail.email_verification = true)
+        .on_an_empty_database()
+        .with_templates()
 }
 
 /// The founder searches what cards say, on a search server that answers every search
@@ -603,6 +622,11 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
                         | "redirectUri"
                         | "httpsUrl"
                         | "webcalUrl"
+                        | "contentSha256"
+                        | "expectedSha256"
+                        | "computedSha256"
+                        | "sha256"
+                        | "sealedAtRfc3339"
                 ) =>
         {
             json!("<generated>")

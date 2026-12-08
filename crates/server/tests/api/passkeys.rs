@@ -3,12 +3,17 @@
 //! or relying party, an unverified person, a challenge used twice or of another
 //! ceremony or session, a counter that goes back, an unknown passkey, the last way in.
 
+use std::time::Duration;
+
 use fvoci_model::IssuedApiToken;
 use fvoci_server::auth::webauthn::soft::SoftAuthenticator;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::common::{ApiResponse, Client, PASSWORD, Setup, TEST_WORKSPACE_ID, TestServer};
+use crate::fake_oidc::{CLIENT_ID, CLIENT_SECRET, FakeProvider, Person};
+use crate::fake_smtp::FakeSmtp;
+use crate::oidc::{Browser, org_of, set_provider, with_key_and_private_addresses};
 
 /// The relying party of a test server, whose `server_url` is the default.
 pub(crate) const RP: &str = "localhost";
@@ -108,19 +113,9 @@ async fn a_passkey_made_after_a_step_up_signs_in_naming_nothing() {
     let made = make_passkey(&user1, &mut authenticator, "  Laptop  ").await;
     assert_eq!(made["label"], json!("Laptop"));
     assert!(made.get("lastUsedAt").is_none(), "{made}");
-    let again: Value = user1
-        .post_empty("/users/me/passkeys/options")
-        .await
-        .ok_json();
-    assert_eq!(
-        again["excludeCredentials"][0]["id"],
-        json!(authenticator.id())
-    );
-    assert_eq!(again["rp"]["id"], json!(RP));
-    assert_eq!(
-        again["authenticatorSelection"]["userVerification"],
-        json!("required")
-    );
+    let refused_second = user1.post_empty("/users/me/passkeys/options").await;
+    refused_second.check_forbidden();
+    assert_eq!(refused_second.error_reason(), "passkey_step_up_required");
 
     let options: Value = ts
         .anonymous()
@@ -136,6 +131,19 @@ async fn a_passkey_made_after_a_step_up_signs_in_naming_nothing() {
     signed_in.check_no_content();
     let session = ts.client_with_token(&signed_in.session_cookie().expect("a session cookie"));
     assert_eq!(session.me().await.id, user1.me().await.id);
+    let again: Value = session
+        .post_empty("/users/me/passkeys/options")
+        .await
+        .ok_json();
+    assert_eq!(
+        again["excludeCredentials"][0]["id"],
+        json!(authenticator.id())
+    );
+    assert_eq!(again["rp"]["id"], json!(RP));
+    assert_eq!(
+        again["authenticatorSelection"]["userVerification"],
+        json!("required")
+    );
     let stepped: Value = session.get("/users/me/step-up").await.ok_json();
     assert_eq!(stepped["method"], json!("passkey"), "{stepped}");
     assert_eq!(
@@ -327,6 +335,9 @@ async fn a_passkey_goes_with_its_sessions_and_never_the_last_way_in() {
     let mut first = SoftAuthenticator::new(RP, ORIGIN);
     let mut second = SoftAuthenticator::new(RP, ORIGIN);
     let one = make_passkey(&user2, &mut first, "One").await;
+    let stepped = step_up(&user2, &mut first).await;
+    stepped.check_no_content();
+    let user2 = ts.client_with_token(&stepped.session_cookie().expect("stepped cookie"));
     let two = make_passkey(&user2, &mut second, "Two").await;
     let path_of = |passkey: &Value| format!("/users/me/passkeys/{}", text(&passkey["id"]));
 
@@ -411,4 +422,137 @@ async fn passkeys_are_not_there_where_browsers_make_none() {
     refused.check_status(StatusCode::CONFLICT);
     assert_eq!(refused.error_reason(), "passkeys_unavailable");
     ts.teardown().await;
+}
+
+/// Probe B: a passwordless OIDC account cannot delete its last passkey when the only
+/// remaining OIDC identity's provider is disabled or deleted (`409 last_sign_in`), and
+/// can delete it once an enabled provider of that issuer can sign it in again.
+#[tokio::test]
+async fn the_last_passkey_stays_when_the_only_oidc_provider_is_off_or_gone() {
+    let fake = FakeProvider::start().await;
+    let ts = Setup::native()
+        .trusting_oidc_provider(&fake.certificate_der)
+        .configure(with_key_and_private_addresses)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let org_id = org_of(&ts).await;
+    set_provider(&ts, &org_id, &fake).await;
+
+    // A brand-new passwordless OIDC account registers one passkey on its fresh sign-in.
+    fake.sign_in_as(Person::new("subject-nopass", "nopass@example.test"));
+    let browser = Browser::new(&ts, &fake);
+    let oidc_client = ts.client_with_token(browser.sign_in(&org_id).await.token());
+    let mut authenticator = SoftAuthenticator::new(RP, ORIGIN);
+    let made = make_passkey(&oidc_client, &mut authenticator, "Only Key").await;
+    let path = format!("/users/me/passkeys/{}", text(&made["id"]));
+    let stepped = step_up(&oidc_client, &mut authenticator).await;
+    stepped.check_no_content();
+    let stepped_client = ts.client_with_token(&stepped.session_cookie().expect("cookie"));
+
+    // Admin disables the OIDC provider: removing the last passkey must be refused.
+    ts.client
+        .put(
+            &format!("/org/{org_id}/oidc"),
+            &json!({
+                "issuer": fake.issuer,
+                "clientId": CLIENT_ID,
+                "clientSecret": CLIENT_SECRET,
+                "autoJoin": true,
+                "enabled": false,
+            }),
+        )
+        .await
+        .check_ok();
+    let disabled = stepped_client.delete(&path).await;
+    disabled.check_status(StatusCode::CONFLICT);
+    assert_eq!(
+        disabled.error_reason(),
+        "last_sign_in",
+        "{}",
+        disabled.text()
+    );
+
+    // Admin deletes the OIDC provider (ending OIDC-origin sessions); signing back in with
+    // the passkey and attempting to remove it is still refused with 409 last_sign_in.
+    ts.client
+        .delete(&format!("/org/{org_id}/oidc"))
+        .await
+        .check_no_content();
+    let passkey_login = sign_in(&ts, &mut authenticator).await;
+    passkey_login.check_no_content();
+    let passkey_client =
+        ts.client_with_token(&passkey_login.session_cookie().expect("passkey cookie"));
+    let deleted = passkey_client.delete(&path).await;
+    deleted.check_status(StatusCode::CONFLICT);
+    assert_eq!(deleted.error_reason(), "last_sign_in", "{}", deleted.text());
+
+    // Re-enabling a provider of the same issuer restores another way in.
+    set_provider(&ts, &org_id, &fake).await;
+    passkey_client.delete(&path).await.check_no_content();
+
+    ts.teardown().await;
+    fake.stop();
+}
+
+/// Probe C(a): an account that already has a passkey cannot register another via a
+/// password step-up (`403 passkey_step_up_required`), and every newly registered passkey
+/// queues and delivers a `passkey_added` security notice email.
+#[tokio::test]
+async fn adding_a_second_passkey_requires_passkey_step_up_and_mails_a_notice() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::native()
+        .smtp(smtp.settings())
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let user1 = with_password_step_up(&ts, &ts.client).await;
+    let mut first = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&user1, &mut first, "Primary Key").await;
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "passkey notice mail drained"
+    );
+    let messages = smtp.messages().await;
+    assert_eq!(messages.len(), 1, "one security notice sent: {messages:?}");
+    assert_eq!(messages[0].recipient, "user1@sample.com");
+    assert!(
+        messages[0].decoded.contains("Primary Key"),
+        "notice names the passkey label: {}",
+        messages[0].decoded
+    );
+
+    // Password step-up alone is refused for registering a second passkey.
+    let pw_only = with_password_step_up(&ts, &ts.login("user1", PASSWORD).await).await;
+    let refused = pw_only.post_empty("/users/me/passkeys/options").await;
+    refused.check_forbidden();
+    assert_eq!(
+        refused.error_reason(),
+        "passkey_step_up_required",
+        "{}",
+        refused.text()
+    );
+
+    // Stepping up with the existing passkey allows registering a second passkey.
+    let stepped = step_up(&pw_only, &mut first).await;
+    stepped.check_no_content();
+    let keyed = ts.client_with_token(&stepped.session_cookie().expect("cookie"));
+    let mut second = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&keyed, &mut second, "Backup Key").await;
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "second passkey notice mail drained"
+    );
+    let messages = smtp.messages().await;
+    assert_eq!(messages.len(), 2, "second notice sent: {messages:?}");
+    assert!(
+        messages[1].decoded.contains("Backup Key"),
+        "second notice names Backup Key: {}",
+        messages[1].decoded
+    );
+
+    ts.teardown().await;
+    smtp.stop().await;
 }

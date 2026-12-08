@@ -24,6 +24,7 @@
 
   import NewKindCards from './NewKindCards.svelte';
   import NewVisibility from './NewVisibility.svelte';
+  import StarterTemplatesSection from './StarterTemplatesSection.svelte';
   import TemplateRows, { type LocalTemplate } from './TemplateRows.svelte';
 
   interface Props {
@@ -204,6 +205,15 @@
           </button>
         {/if}
       </div>
+      <StarterTemplatesSection
+        {workspace}
+        {alone}
+        {visibility}
+        onCreated={(primary: Container) => {
+          open = false;
+          onEditTemplate(primary);
+        }}
+      />
       {#if templates === undefined}
         <p class="text-muted-foreground" role="status">{m.app_loading()}</p>
       {:else}

@@ -74,6 +74,46 @@ impl StepUp {
 /// How long a step-up stands, in milliseconds: 15 minutes.
 pub const STEP_UP_WINDOW_MILLIS: i64 = 15 * 60 * 1000;
 
+/// How long a passkey registered via a password step-up waits before it satisfies an
+/// organization's `require_passkey` policy that was already enabled: 24 hours.
+pub const PASSKEY_PASSWORD_COOLDOWN_MILLIS: i64 = 24 * 60 * 60 * 1000;
+
+/// How an account proved itself when it registered a passkey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PasskeyMadeBy {
+    /// Registered after a password step-up (or chained from one still in cooldown).
+    Password,
+    /// Registered after a passkey step-up (`PasskeyOnly`).
+    Passkey,
+    /// Registered on a passwordless account after a fresh provider sign-in.
+    Bootstrap,
+}
+
+impl PasskeyMadeBy {
+    /// The database spelling.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Password => "password",
+            Self::Passkey => "passkey",
+            Self::Bootstrap => "bootstrap",
+        }
+    }
+}
+
+impl FromStr for PasskeyMadeBy {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "password" => Ok(Self::Password),
+            "passkey" => Ok(Self::Passkey),
+            "bootstrap" => Ok(Self::Bootstrap),
+            other => Err(format!("{other:?} is no passkey enrollment method")),
+        }
+    }
+}
+
 /// What the session can step up with, and its last step-up (`getStepUp`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -340,5 +380,13 @@ mod tests {
             assert_eq!(method.as_str().parse::<StepUpMethod>(), Ok(method));
         }
         assert!("totp".parse::<StepUpMethod>().is_err());
+        for made_by in [
+            PasskeyMadeBy::Password,
+            PasskeyMadeBy::Passkey,
+            PasskeyMadeBy::Bootstrap,
+        ] {
+            assert_eq!(made_by.as_str().parse::<PasskeyMadeBy>(), Ok(made_by));
+        }
+        assert!("magic".parse::<PasskeyMadeBy>().is_err());
     }
 }

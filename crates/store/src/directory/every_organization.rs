@@ -222,3 +222,65 @@ pub(crate) async fn space_of(
     sql.bind(Id(user_id));
     scope.first(sql).await
 }
+
+/// Runs `read` with `fvoci.system = 'on'` inside any transaction (global or
+/// organization-scoped) and restores the previous wall state afterward.
+async fn across_organizations<T>(
+    scope: &mut Scope<'_>,
+    read: impl AsyncFnOnce(&mut Scope<'_>) -> Result<T, StoreError>,
+) -> Result<T, StoreError> {
+    let wall = open_wall(scope).await?;
+    let result = read(scope).await;
+    let closed = close_wall(scope, wall).await;
+    match (result, closed) {
+        (Ok(value), Ok(())) => Ok(value),
+        (Err(error), _) | (Ok(_), Err(error)) => Err(error),
+    }
+}
+
+/// Whether `user_id` has an OIDC identity backed by an enabled provider in an
+/// organization that is currently in use, checked across every organization.
+pub(crate) async fn has_active_oidc_identity(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+) -> Result<bool, StoreError> {
+    across_organizations(scope, async |scope| {
+        let mut sql = scope.sql(
+            "SELECT 1 FROM user_identities AS i \
+             JOIN oidc_providers AS p ON p.issuer = i.issuer AND p.enabled \
+             JOIN organizations AS o ON o.id = p.org_id AND o.deleted_at IS NULL \
+             WHERE i.user_id = ",
+        );
+        sql.bind(Id(user_id));
+        scope.exists(sql).await
+    })
+    .await
+}
+
+/// Whether `user_id` administers any active or scheduled-for-deletion organization whose
+/// `require_passkey` policy was already on before `passkey_created_at`: a password-minted
+/// passkey created after that time must not launder itself into an immediate passkey.
+pub(crate) async fn passkey_in_org_cooldown(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    passkey_created_at: i64,
+) -> Result<bool, StoreError> {
+    across_organizations(scope, async |scope| {
+        let mut sql = scope.sql(
+            "SELECT 1 FROM organization_members AS om \
+             JOIN organizations AS o ON o.id = om.org_id \
+             WHERE om.user_id = ",
+        );
+        sql.bind(Id(user_id))
+            .push(
+                " AND om.role = 'admin' \
+                  AND (o.deleted_at IS NULL OR o.purge_after IS NOT NULL) \
+                  AND o.require_passkey \
+                  AND (o.require_passkey_at IS NULL OR o.require_passkey_at < ",
+            )
+            .bind(crate::db::Time(passkey_created_at))
+            .push(")");
+        scope.exists(sql).await
+    })
+    .await
+}

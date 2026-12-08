@@ -4,6 +4,8 @@
 //! but a register's digest. And the passkey an organization may require of its
 //! administrators.
 
+use std::time::Duration;
+
 use fvoci_model::{
     Container, ContainerVisibility, OrgKind, OrgWorkspace, UserWorkspace, WorkspaceRole,
 };
@@ -16,6 +18,7 @@ use serde_json::{Value, json};
 use crate::boards::new_board;
 use crate::common::{Client, PASSWORD, Setup, TestServer};
 use crate::fake_oidc::{FakeProvider, Person};
+use crate::fake_smtp::FakeSmtp;
 use crate::files::upload_in;
 use crate::oidc::{Browser, Outcome, set_provider, with_key_and_private_addresses};
 use crate::passkeys::{ORIGIN, RP, make_passkey, step_up, with_password_step_up};
@@ -588,4 +591,154 @@ async fn an_organization_that_requires_passkeys_asks_its_administrators_for_one(
     assert_eq!(refused.error_reason(), "passkey_step_up_required");
     keyed.delete(&cancel).await.check_no_content();
     ts.teardown().await;
+}
+
+/// Steps `client` up with `authenticator` and returns a client using its rotated cookie.
+async fn with_passkey_step_up(
+    ts: &TestServer,
+    client: &Client,
+    authenticator: &mut SoftAuthenticator,
+) -> Client {
+    let stepped = step_up(client, authenticator).await;
+    stepped.check_no_content();
+    ts.client_with_token(&stepped.session_cookie().expect("rotated cookie"))
+}
+
+/// Grants `user2` organization-admin membership and turns `require_passkey` on via Admin 1.
+async fn setup_passkey_required_org(ts: &TestServer) -> (String, Client, SoftAuthenticator) {
+    let (org_id, workspace_id) = start_org(&ts.client).await;
+    let_in(ts, &org_id, &workspace_id, &ts.client2).await;
+    let admin2_id = ts.client2.me().await.id;
+    ts.app
+        .scoped(Tenant::org(&org_id).expect("an organization"))
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE organization_members SET role = 'admin' \
+             WHERE org_id = '{org_id}' AND user_id = '{admin2_id}'"
+        ))
+        .await
+        .expect("user2 administers the organization");
+    let admin1_pw = with_password_step_up(ts, &ts.client).await;
+    let mut admin1_key1 = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&admin1_pw, &mut admin1_key1, "Admin1 Key1").await;
+    grant(
+        &admin1_pw,
+        &org_id,
+        &json!({"tier": "enterprise", "reason": "passkey policy"}),
+    )
+    .await
+    .check_ok();
+    let admin1 = with_passkey_step_up(ts, &admin1_pw, &mut admin1_key1).await;
+    admin1
+        .put(
+            &format!("/org/{org_id}/passkey-policy"),
+            &json!({"required": true}),
+        )
+        .await
+        .check_ok();
+    (org_id, admin1, admin1_key1)
+}
+
+/// Probe C(b): an admin with 0 passkeys in an organization that already requires passkeys
+/// cannot bypass `require_passkey` by minting a passkey via password step-up and
+/// immediately stepping up with it (`403 passkey_step_up_required` for 24h, even if
+/// chained to a second passkey); passkeys registered before the policy or via
+/// `PasskeyOnly` work immediately, and the password-minted passkey works after 24h.
+#[tokio::test]
+async fn a_passkey_minted_with_a_password_after_the_policy_is_on_waits_a_day() {
+    let smtp = FakeSmtp::start_on(0).await;
+    let ts = Setup::native()
+        .smtp(smtp.settings())
+        .configure(open_with_plans)
+        .start()
+        .await
+        .init_basic()
+        .await;
+    let (org_id, admin1, _admin1_key1) = setup_passkey_required_org(&ts).await;
+    let policy_path = format!("/org/{org_id}/passkey-policy");
+
+    // Admin 2 has 0 passkeys: mints first passkey via password step-up after policy is on.
+    let admin2_pw = with_password_step_up(&ts, &ts.client2).await;
+    let mut admin2_key1 = SoftAuthenticator::new(RP, ORIGIN);
+    let minted = make_passkey(&admin2_pw, &mut admin2_key1, "Minted Key").await;
+    let minted_id = minted["id"].as_str().expect("passkey id");
+    assert!(
+        ts.app.finish_background(Duration::from_secs(10)).await,
+        "passkey notice drained"
+    );
+    let alerts: Vec<_> = smtp
+        .messages()
+        .await
+        .into_iter()
+        .filter(|msg| msg.recipient == "user2@sample.com")
+        .collect();
+    assert_eq!(
+        alerts.len(),
+        1,
+        "admin2 receives security notice: {alerts:?}"
+    );
+    assert!(alerts[0].decoded.contains("Minted Key"));
+
+    // Immediate passkey step-up with the password-minted passkey is refused for 24h.
+    let admin2 = with_passkey_step_up(&ts, &admin2_pw, &mut admin2_key1).await;
+    let ai_path = format!("/org/{org_id}/ai");
+    let ai_off = json!({"enabled": false, "model": "", "clearApiKey": false});
+    for refused in [
+        admin2.put(&policy_path, &json!({"required": false})).await,
+        ask(&admin2, &org_id, DOOMED).await,
+        admin2.put(&ai_path, &ai_off).await,
+    ] {
+        refused.check_forbidden();
+        assert_eq!(
+            refused.error_reason(),
+            "passkey_step_up_required",
+            "{}",
+            refused.path
+        );
+    }
+
+    // Chaining a second passkey from the cooldown passkey does not bypass the 24h wait.
+    let mut admin2_key2 = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&admin2, &mut admin2_key2, "Laundered Key").await;
+    let admin2_chained = with_passkey_step_up(&ts, &admin2, &mut admin2_key2).await;
+    let refused_chained = admin2_chained
+        .put(&policy_path, &json!({"required": false}))
+        .await;
+    refused_chained.check_forbidden();
+    assert_eq!(refused_chained.error_reason(), "passkey_step_up_required");
+
+    // Admin 1's second passkey registered via PasskeyOnly works immediately.
+    let mut admin1_key2 = SoftAuthenticator::new(RP, ORIGIN);
+    make_passkey(&admin1, &mut admin1_key2, "Admin1 Key2").await;
+    let admin1_k2 = with_passkey_step_up(&ts, &admin1, &mut admin1_key2).await;
+    admin1_k2.put(&ai_path, &ai_off).await.check_ok();
+
+    // Once 24 hours pass (even with created_at still after require_passkey_at), Admin 2's
+    // password-minted passkey satisfies the policy.
+    ts.app
+        .store()
+        .system()
+        .execute_unchecked(&format!(
+            "UPDATE organizations SET require_passkey_at = now() - interval '26 hours' \
+             WHERE id = '{org_id}'"
+        ))
+        .await
+        .expect("backdated org policy start");
+    ts.app
+        .store()
+        .execute_unchecked(&format!(
+            "UPDATE user_passkeys SET created_at = now() - interval '25 hours' \
+             WHERE id = '{minted_id}'"
+        ))
+        .await
+        .expect("backdated passkey past 24h cooldown");
+    let admin2_mature = with_passkey_step_up(&ts, &admin2_chained, &mut admin2_key1).await;
+    let turned_off: Value = admin2_mature
+        .put(&policy_path, &json!({"required": false}))
+        .await
+        .ok_json();
+    assert_eq!(turned_off, json!({"required": false, "canRequire": true}));
+
+    ts.teardown().await;
+    smtp.stop().await;
 }

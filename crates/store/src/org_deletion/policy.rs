@@ -8,10 +8,50 @@ use fvoci_model::org_deletion::OrgPasskeyPolicyChange;
 
 use super::record;
 use crate::Store;
+use crate::db::OptTime;
 use crate::error::StoreError;
 use crate::org_admin;
 
+/// Whether an organization requires passkeys of its administrators, and when the policy
+/// was enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrgPasskeyRequirement {
+    /// Passkeys are not required.
+    Off,
+    /// Passkeys are required; `since` is when the requirement was enabled (or `None` if
+    /// recorded without a timestamp).
+    Required {
+        /// Milliseconds since Unix epoch when `require_passkey` was enabled.
+        since: Option<i64>,
+    },
+}
+
 impl Store {
+    /// Whether the handle's organization requires passkeys, and when it was enabled;
+    /// [`OrgPasskeyRequirement::Off`] for one there is not.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn org_passkey_requirement(&self) -> Result<OrgPasskeyRequirement, StoreError> {
+        self.with_conn(async |scope| {
+            let mut sql = scope
+                .sql("SELECT require_passkey, require_passkey_at FROM organizations WHERE id = ");
+            sql.bind(scope.org()?);
+            let Some(row) = scope.fetch_optional(sql).await? else {
+                return Ok(OrgPasskeyRequirement::Off);
+            };
+            if row.bool(0)? {
+                Ok(OrgPasskeyRequirement::Required {
+                    since: row.opt_time(1)?,
+                })
+            } else {
+                Ok(OrgPasskeyRequirement::Off)
+            }
+        })
+        .await
+    }
+
     /// Whether the handle's organization requires passkeys; `false` for one there is
     /// not.
     ///
@@ -19,17 +59,10 @@ impl Store {
     ///
     /// Returns [`StoreError::Database`] if the query fails.
     pub async fn org_requires_passkey(&self) -> Result<bool, StoreError> {
-        self.with_conn(async |scope| {
-            let mut sql = scope.sql("SELECT require_passkey FROM organizations WHERE id = ");
-            sql.bind(scope.org()?);
-            Ok(scope
-                .fetch_optional(sql)
-                .await?
-                .map(|row| row.bool(0))
-                .transpose()?
-                .unwrap_or(false))
-        })
-        .await
+        Ok(matches!(
+            self.org_passkey_requirement().await?,
+            OrgPasskeyRequirement::Required { .. }
+        ))
     }
 
     /// Makes the handle's organization require passkeys, or not, for `actor_id`, its
@@ -46,6 +79,7 @@ impl Store {
         now: i64,
     ) -> Result<bool, StoreError> {
         let required = change.required;
+        let required_at = required.then_some(now);
         self.transaction(async |scope| {
             let (_, _held) = match org_admin::held_by_admin(scope, actor_id).await {
                 Ok(held) => held,
@@ -54,6 +88,7 @@ impl Store {
             };
             let mut sql = scope.sql("UPDATE organizations SET require_passkey = ");
             sql.bind(required)
+                .push_bind(", require_passkey_at = ", OptTime(required_at))
                 .push(" WHERE deleted_at IS NULL AND require_passkey <> ")
                 .bind(required)
                 .push_bind(" AND id = ", scope.org()?);

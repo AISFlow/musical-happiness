@@ -42,8 +42,8 @@ pub(crate) use session_taken::{HAS_PASSWORD, memberships_of, taken};
 pub use session_taken::{Making, SessionTaken};
 
 pub(crate) use every_organization::{
-    OpenedWall, close_wall, is_the_instances_organization, of_people, open_wall,
-    organizations_made_by,
+    OpenedWall, close_wall, has_active_oidc_identity, is_the_instances_organization, of_people,
+    open_wall, organizations_made_by, passkey_in_org_cooldown,
 };
 
 /// The organization that holds what the server ships with and is nobody's: the

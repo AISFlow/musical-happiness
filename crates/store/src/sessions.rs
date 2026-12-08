@@ -106,6 +106,7 @@ impl Store {
             sql.bind(Time(now))
                 .push_bind(", stepped_up_at = ", Time(now))
                 .push_bind(", step_up_method = ", StepUpMethod::Password.as_str())
+                .push(", step_up_passkey_id = NULL")
                 .push_bind(", token_hash = ", token_digest)
                 .push_bind(" WHERE id = ", Id(confirmed.session_id))
                 .push_bind(" AND user_id = ", Id(confirmed.user_id));
@@ -132,7 +133,7 @@ impl Store {
                 SessionRow,
                 "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
                  login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
-                 stepped_up_at, step_up_method, \
+                 stepped_up_at, step_up_method, step_up_passkey_id, \
                  password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
                  WHERE users.id = sessions.user_id) AS processing_suspended_at \
                  FROM sessions WHERE token_hash = $1 AND expires_at > $2 AND last_used_at > $3 \
@@ -299,6 +300,7 @@ struct SessionRow {
     password_confirmed_at: Option<PgTime>,
     stepped_up_at: Option<PgTime>,
     step_up_method: Option<String>,
+    step_up_passkey_id: Option<Uuid>,
     processing_suspended_at: Option<PgTime>,
 }
 
@@ -332,6 +334,7 @@ impl From<SessionRow> for Session {
                         method: method.parse().ok()?,
                     })
                 }),
+            step_up_passkey_id: row.step_up_passkey_id.map(|id| id.to_string()),
             processing_suspended_at: row.processing_suspended_at.map(|PgTime(millis)| millis),
         }
     }
@@ -531,7 +534,7 @@ pub(crate) async fn session_by_digest(
         SessionRow,
         "SELECT id, user_id, created_at, last_used_at, expires_at, user_agent, \
          login_provider_id, login_org_id, login_issuer, login_subject, login_revision, \
-         stepped_up_at, step_up_method, \
+         stepped_up_at, step_up_method, step_up_passkey_id, \
          password_confirmed_at, (SELECT users.processing_suspended_at FROM users \
          WHERE users.id = sessions.user_id) AS processing_suspended_at \
          FROM sessions WHERE token_hash = $1",

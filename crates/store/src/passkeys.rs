@@ -12,16 +12,21 @@
 //! UPDATE`): two removals at once cannot each find the other's passkey still there.
 
 mod challenges;
+mod standing;
 
-use fvoci_model::EndedSessionScope;
-use fvoci_model::passkey::{PASSKEYS_PER_ACCOUNT_MAX, Passkey, StepUpMethod};
+use fvoci_model::passkey::{PASSKEYS_PER_ACCOUNT_MAX, Passkey, PasskeyMadeBy, StepUpMethod};
+use fvoci_model::{EndedSessionScope, MailKind};
 
 pub(crate) use challenges::delete_ended_challenges;
 pub use challenges::{ChallengeHolder, ChallengePurpose, NewChallenge, TakenChallenge};
+pub use standing::PasskeyStanding;
+pub(crate) use standing::{latest_created_at, remove_made_after};
 
 use crate::Store;
 use crate::db::{Id, LockRank, Param, Row, RowLock, Scope, Time, to_json_text};
+use crate::directory;
 use crate::error::StoreError;
+use crate::mail_outbox::{self, MailDraft};
 use crate::sessions::{self, SessionsEnded};
 
 /// The columns of a passkey read for [`Passkey`].
@@ -64,6 +69,10 @@ pub struct PasskeyToAdd<'a> {
     pub transports: &'a [String],
     /// Its name.
     pub label: &'a str,
+    /// How the account proved itself when registering this passkey.
+    pub made_by: PasskeyMadeBy,
+    /// The passkey that stepped up the session, if `made_by` is [`PasskeyMadeBy::Passkey`].
+    pub step_up_passkey_id: Option<&'a str>,
     /// When it was made.
     pub now: i64,
 }
@@ -178,25 +187,39 @@ impl Store {
     }
 
     /// Stores a passkey a registration made, if the account is in use and has fewer
-    /// than [`PASSKEYS_PER_ACCOUNT_MAX`].
+    /// than [`PASSKEYS_PER_ACCOUNT_MAX`], queueing `notice` in the same transaction when
+    /// the account has an email address.
     ///
     /// # Errors
     ///
     /// Returns [`StoreError::Database`] if a statement fails.
-    pub async fn add_passkey(&self, new: PasskeyToAdd<'_>) -> Result<PasskeyAdded, StoreError> {
+    pub async fn add_passkey(
+        &self,
+        new: PasskeyToAdd<'_>,
+        notice: Option<MailDraft<'_>>,
+    ) -> Result<PasskeyAdded, StoreError> {
         self.transaction(async |scope| {
-            if !hold_account(scope, new.user_id, RowLock::Update).await? {
+            let Some(email) = hold_account_email(scope, new.user_id, RowLock::Update).await? else {
                 return Ok(PasskeyAdded::AccountGone);
-            }
+            };
             if passkeys_of(scope, new.user_id).await?.len() >= PASSKEYS_PER_ACCOUNT_MAX {
                 return Ok(PasskeyAdded::Limit);
             }
+            let created = crate::email_revert::after_latest(scope, new.user_id, new.now).await?;
+            let made_by = standing::effective_made_by(
+                scope,
+                new.user_id,
+                new.made_by,
+                new.step_up_passkey_id,
+                created,
+            )
+            .await?;
             let id = fvoci_model::new_id();
             let transports = to_json_text(&new.transports)?;
             let mut sql = scope.sql(
                 "INSERT INTO user_passkeys (id, user_id, credential_id, public_key, algorithm, \
-                 sign_count, transports, label, backup_eligible, backup_state, created_at) \
-                 VALUES (",
+                 sign_count, transports, label, backup_eligible, backup_state, made_by_step_up, \
+                 created_at) VALUES (",
             );
             sql.bind(Id(&id))
                 .push_bind(", ", Id(new.user_id))
@@ -208,15 +231,20 @@ impl Store {
                 .push_bind(", ", new.label)
                 .push_bind(", ", Param::Bool(new.backup_eligible))
                 .push_bind(", ", Param::Bool(new.backed_up))
-                .push_bind(", ", Time(new.now))
+                .push_bind(", ", made_by.as_str())
+                .push_bind(", ", Time(created))
                 .push(") ON CONFLICT (credential_id) DO NOTHING");
             if scope.execute(sql).await? == 0 {
                 return Ok(PasskeyAdded::Taken);
             }
+            if let Some(notice) = notice.filter(|_| !email.is_empty()) {
+                let mail = notice.to(MailKind::PasskeyAdded, &email, new.user_id, created);
+                mail_outbox::insert_mail(scope, &mail).await?;
+            }
             Ok(PasskeyAdded::Added(Passkey {
                 id,
                 label: new.label.to_owned(),
-                created_at: new.now,
+                created_at: created,
                 last_used_at: None,
                 backup_eligible: new.backup_eligible,
                 backed_up: new.backed_up,
@@ -276,6 +304,7 @@ impl Store {
                 .push(" RETURNING id")
                 .of_account(user_id);
             let ended: Vec<String> = scope.all(sql).await?;
+            standing::clear_step_up_of_passkey(scope, user_id, passkey_id).await?;
             let mut sql = scope.sql("DELETE FROM user_passkeys WHERE id = ");
             sql.bind(Id(passkey_id))
                 .push_bind(" AND user_id = ", Id(user_id));
@@ -351,24 +380,35 @@ impl Store {
 }
 
 /// Holds the row of an account that can be signed in to (in use, suspended, or waiting
-/// to be deleted) with `lock`; says whether there is one.
-async fn hold_account(
+/// to be deleted) with `lock`; returns its email address if there is one.
+async fn hold_account_email(
     scope: &mut Scope<'_>,
     user_id: &str,
     lock: RowLock,
-) -> Result<bool, StoreError> {
+) -> Result<Option<String>, StoreError> {
     let mut sql = scope.sql([
-        "SELECT id FROM users WHERE (deleted_at IS NULL OR (",
+        "SELECT email FROM users WHERE (deleted_at IS NULL OR (",
         crate::users::WAITS,
         ")) AND id = ",
     ]);
     sql.bind(Id(user_id));
     sql.push_lock(scope.row_lock(LockRank::Users, user_id, lock));
-    Ok(scope.fetch_optional(sql).await?.is_some())
+    scope.first(sql).await
+}
+
+/// Holds the row of an account that can be signed in to with `lock`; says whether one
+/// exists.
+async fn hold_account(
+    scope: &mut Scope<'_>,
+    user_id: &str,
+    lock: RowLock,
+) -> Result<bool, StoreError> {
+    Ok(hold_account_email(scope, user_id, lock).await?.is_some())
 }
 
 /// Whether the account signs in by another way than its passkeys: a password that is
-/// not locked, or a provider's identity.
+/// not locked, or an OIDC identity whose provider is currently enabled in an active
+/// organization.
 async fn has_other_way_in(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, StoreError> {
     let mut sql = scope.sql(
         "SELECT 1 FROM users WHERE password_hash <> '' AND password_locked_at IS NULL \
@@ -378,9 +418,7 @@ async fn has_other_way_in(scope: &mut Scope<'_>, user_id: &str) -> Result<bool, 
     if scope.exists(sql).await? {
         return Ok(true);
     }
-    let mut sql = scope.sql("SELECT 1 FROM user_identities WHERE user_id = ");
-    sql.bind(Id(user_id));
-    scope.exists(sql).await
+    directory::has_active_oidc_identity(scope, user_id).await
 }
 
 /// Moves the passkey's counter on, if it is the account's and its counter is still the
@@ -410,7 +448,8 @@ async fn mark_stepped_up(
 ) -> Result<bool, StoreError> {
     let mut sql = scope.sql("UPDATE sessions SET stepped_up_at = ");
     sql.bind(Time(used.now))
-        .push_bind(", step_up_method = ", StepUpMethod::Passkey.as_str());
+        .push_bind(", step_up_method = ", StepUpMethod::Passkey.as_str())
+        .push_bind(", step_up_passkey_id = ", Id(used.passkey_id));
     if let Some(token_digest) = rotated_to {
         sql.push_bind(", token_hash = ", token_digest);
     }
