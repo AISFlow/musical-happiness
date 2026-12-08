@@ -407,6 +407,58 @@ describe('a trip in memory', () => {
     expect(tries).toBe(2);
     store.close();
   });
+
+  it('optimistically clears startDate, endDate, and budgetHomeMinor and inserts added notes before reload', async () => {
+    const { backend, shared } = makeEnv();
+    const real = await backend.trips();
+    const trip = await createTrip(backend, shared, {
+      title: 'Clearing & Add',
+      visibility: 'open',
+      startDate: '2031-06-01',
+      endDate: '2031-06-03',
+    });
+    await real.putSettings(shared, trip.id, { budgetHomeMinor: 250_000 });
+    let allowReload: (() => void) | undefined;
+    let reads = 0;
+    const delayed: Trips = {
+      ...real,
+      snapshot: (...args: Parameters<Trips['snapshot']>) => {
+        reads += 1;
+        if (reads === 1) return real.snapshot(...args);
+        return new Promise<TripSnapshot>((resolve) => {
+          allowReload = () => {
+            void real.snapshot(...args).then(resolve);
+          };
+        });
+      },
+      putSettings: (...args: Parameters<Trips['putSettings']>) => real.putSettings(...args),
+      addNote: (...args: Parameters<Trips['addNote']>) => real.addNote(...args),
+    };
+    const store = await openStore(stubBackend(delayed), shared, trip.id);
+    expect(store.snapshot?.settings.budgetHomeMinor).toBe(250_000);
+
+    // Clearing startDate, endDate, and budgetHomeMinor reflects immediately before reload completes.
+    const clearing = store.putSettings({
+      startDate: null,
+      endDate: null,
+      budgetHomeMinor: null,
+    });
+    expect(store.snapshot?.settings.startDate).toBeNull();
+    expect(store.snapshot?.settings.endDate).toBeNull();
+    expect(store.snapshot?.settings.budgetHomeMinor).toBeNull();
+    await clearing;
+
+    // Adding a day inserts it into snapshot.notes immediately upon resolution, before slow reload finishes.
+    const lastDay = store.snapshot?.notes.filter((n) => n.sectionKind === 'day').at(-1);
+    const made = await store.addNote({
+      title: 'Day 4',
+      sectionKind: 'day',
+      dayDate: '2031-06-04',
+      after: lastDay?.id,
+    });
+    expect(store.snapshot?.notes.some((n) => n.id === made.id)).toBe(true);
+    allowReload?.();
+  });
 });
 
 describe('a trip copied and exported in memory', () => {

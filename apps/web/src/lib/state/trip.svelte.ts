@@ -304,8 +304,25 @@ export class TripStore implements ActiveTrip {
   }
 
   /** Adds a note where `draft.after` says (last when it says nothing). */
-  addNote(draft: NewTripNote): Promise<TripNote> {
-    return this.#write((api) => api.addNote(this.workspaceId, this.tripId, draft));
+  async addNote(draft: NewTripNote): Promise<TripNote> {
+    const made = await this.#write((api) => api.addNote(this.workspaceId, this.tripId, draft));
+    if (
+      !this.#closed &&
+      this.snapshot &&
+      !this.snapshot.notes.some((note) => note.id === made.id)
+    ) {
+      this.snapshot = {
+        ...this.snapshot,
+        notes: insertNote(this.snapshot.notes, made, draft.after),
+      };
+      if (this.#confirmed && !this.#confirmed.notes.some((note) => note.id === made.id)) {
+        this.#confirmed = {
+          ...this.#confirmed,
+          notes: insertNote(this.#confirmed.notes, made, draft.after),
+        };
+      }
+    }
+    return made;
   }
 
   /** Changes a note's title, section or day, shown at once; or moves it (`after`). */
@@ -375,12 +392,35 @@ export class TripStore implements ActiveTrip {
   }
 }
 
-/** The settings once `update` is saved: what it names, a `null` date cleared and other `null`s kept. */
+/** Inserts `made` into `notes` right after `after` (or first if `""`, else last). */
+function insertNote(
+  notes: readonly TripNote[],
+  made: TripNote,
+  after: string | null | undefined,
+): TripNote[] {
+  if (after === '') return [made, ...notes];
+  if (after) {
+    const at = notes.findIndex((note) => note.id === after);
+    if (at >= 0) return [...notes.slice(0, at + 1), made, ...notes.slice(at + 1)];
+  }
+  return [...notes, made];
+}
+
+/** The settings once `update` is saved: clearable fields (`startDate`, `endDate`, `budgetHomeMinor`) clear on `null`/`""`. */
 function settingsAfter(settings: TripSettings, update: TripSettingsUpdate): TripSettings {
   const next: Record<string, unknown> = { ...settings };
   for (const [key, value] of Object.entries(update)) {
-    if (value === undefined || (value === null && key !== 'startDate' && key !== 'endDate'))
+    if (value === undefined) continue;
+    if (value === null) {
+      if (key === 'startDate' || key === 'endDate' || key === 'budgetHomeMinor') {
+        next[key] = null;
+      }
       continue;
+    }
+    if ((key === 'startDate' || key === 'endDate') && value === '') {
+      next[key] = null;
+      continue;
+    }
     next[key] = value;
   }
   return next as unknown as TripSettings;

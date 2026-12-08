@@ -7,6 +7,7 @@
  * The records are passed through as the contract has them; the assignments
  * typed both ways below keep `logic/trip-wire.ts` from drifting from it.
  */
+import { clampStaticMapSize } from '../logic/trip-map.ts';
 import type { DownloadedFile } from '../state/backend-model.ts';
 import type {
   TripDraft,
@@ -279,10 +280,11 @@ export class ServerTrips implements Trips {
     ask: { day?: string | undefined; width: number; height: number },
     signal?: AbortSignal,
   ): Promise<Blob> {
+    const { width, height } = clampStaticMapSize(ask.width, ask.height);
     return this.#http.bytes(
       underWorkspace('/trips/{tripId}/geo/static-map'),
       { workspaceId, tripId },
-      { day: ask.day, width: Math.round(ask.width), height: Math.round(ask.height) },
+      { day: ask.day, width, height },
       signal,
     );
   }

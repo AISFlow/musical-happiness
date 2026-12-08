@@ -17,7 +17,14 @@
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { Room } from '$lib/layout/room.svelte.ts';
-  import { fitView, panBy, toScreen, zoomAt, type MapView } from '$lib/logic/trip-map.ts';
+  import {
+    clampStaticMapSize,
+    fitView,
+    panBy,
+    toScreen,
+    zoomAt,
+    type MapView,
+  } from '$lib/logic/trip-map.ts';
   import { decodePolyline, geodesicPoints } from '$lib/logic/trip-polyline.ts';
   import type { MapBasemapConfig } from '$lib/state/backend.ts';
   import type { GeoPoint } from '$lib/state/trip-types.ts';
@@ -37,7 +44,7 @@
     /** Changes when the days shown change: the map fits them again. */
     fitKey: string;
     /** A picture of the map from the organization's map service; none where the trip keeps to itself. */
-    picture?: ((width: number, height: number) => Promise<Blob>) | undefined;
+    picture?: ((width: number, height: number, signal: AbortSignal) => Promise<Blob>) | undefined;
     /** Self-hosted same-origin PMTiles vector basemap config, when configured on the server. */
     basemap?: MapBasemapConfig | undefined;
   }
@@ -94,6 +101,7 @@
   /** Pictures asked; an answer to an older ask than the last is dropped. */
   let pictureTurn = 0;
   let asking: string | undefined;
+  let pendingController: AbortController | undefined;
   /**
    * The object URL of the picture held, made and revoked here and not by an effect: one that
    * follows the state would not have run yet if the map is folded away, or the picture
@@ -108,6 +116,8 @@
   // object URL is made after the release below, which nothing would revoke.
   onDestroy(() => {
     pictureTurn += 1;
+    pendingController?.abort();
+    pendingController = undefined;
     release();
   });
 
@@ -169,13 +179,21 @@
     moved = zoomAt(view, factor, box.width / 2, box.height / 2, box.width, box.height);
   };
 
-  async function askPicture(ask: (width: number, height: number) => Promise<Blob>, key: string) {
+  async function askPicture(
+    ask: (width: number, height: number, signal: AbortSignal) => Promise<Blob>,
+    key: string,
+    width: number,
+    height: number,
+  ) {
     pictureTurn += 1;
     const mine = pictureTurn;
+    pendingController?.abort();
+    const controller = new AbortController();
+    pendingController = controller;
     asking = key;
     pictureFailed = false;
     try {
-      const blob = await ask(Math.round(box.width), Math.round(box.height));
+      const blob = await ask(width, height, controller.signal);
       // Kept only for the days still shown: a slow answer for others does not replace theirs.
       if (mine === pictureTurn && allowed && key === fitKey) {
         release();
@@ -183,19 +201,31 @@
         shot = { key, url: held };
       }
     } catch {
-      if (mine !== pictureTurn) return;
+      if (mine !== pictureTurn || controller.signal.aborted) return;
       pictureFailed = true;
       showPicture = false;
     } finally {
-      if (mine === pictureTurn) asking = undefined;
+      if (mine === pictureTurn) {
+        asking = undefined;
+        pendingController = undefined;
+      }
     }
   }
-  // Shown, the picture of the days shown is asked for: again when other days are shown.
+  // Shown, the picture of the days shown is asked for once the map has layout dimensions.
   $effect(() => {
     const ask = picture;
     const key = fitKey;
-    if (!showPicture || !ask || pictureUrl || asking === key) return;
-    void untrack(() => askPicture(ask, key));
+    const width = Math.round(box.width);
+    const height = Math.round(box.height);
+    if (!showPicture || !ask) {
+      pendingController?.abort();
+      pendingController = undefined;
+      asking = undefined;
+      return;
+    }
+    if (width <= 0 || height <= 0 || pictureUrl || asking === key) return;
+    const size = clampStaticMapSize(width, height);
+    void untrack(() => askPicture(ask, key, size.width, size.height));
   });
   // The picture withdrawn (and with it the one come): the URL held is of no use.
   $effect(() => {

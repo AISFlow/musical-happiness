@@ -33,9 +33,16 @@
 
   const canEdit = $derived(edit?.canEdit ?? false);
 
-  function rename(title: string): void {
-    const next = title.trim();
-    if (!edit || !next || next === note.title) return;
+  function rename(input: HTMLInputElement): void {
+    const next = input.value.trim();
+    if (!edit || !next) {
+      input.value = note.title;
+      return;
+    }
+    if (next === note.title) {
+      input.value = note.title;
+      return;
+    }
     void edit.patchNote(note.id, { title: next }).catch(() => undefined);
   }
 
@@ -54,7 +61,7 @@
         data-testid="trip-note-title"
         value={note.title}
         onchange={(event) => {
-          rename(event.currentTarget.value);
+          rename(event.currentTarget);
         }}
         onkeydown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur();
@@ -161,8 +168,13 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-md);
     color: var(--muted-foreground);
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
     font-variant-numeric: tabular-nums;
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    .note-date {
+      font-size: var(--text-sm);
+    }
   }
   .note-route {
     display: flex;

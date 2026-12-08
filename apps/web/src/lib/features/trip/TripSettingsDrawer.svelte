@@ -68,8 +68,8 @@
   /** The settings as written here. */
   function written(): TripSettingsUpdate {
     return {
-      startDate: startDate || null,
-      endDate: endDate || null,
+      startDate: startDate.trim() || null,
+      endDate: endDate.trim() || null,
       homeCurrency: homeCurrency.trim().toUpperCase(),
       defaultTripCurrency: tripCurrency.trim().toUpperCase(),
       budgetHomeMinor: budgetMinor() ?? null,

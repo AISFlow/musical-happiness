@@ -77,6 +77,12 @@
 
   const note = $derived(trip.notes.find((one) => one.id === noteId));
 
+  /** Guard against async callbacks firing after unmount. */
+  let mounted = true;
+  $effect(() => () => {
+    mounted = false;
+  });
+
   /**
    * The open note's places as its room's document has them now: once the
    * server's document has arrived, and while it reads as a body; until then,
@@ -86,20 +92,22 @@
   $effect(() => {
     const doc = open?.room?.doc;
     const id = open?.noteId;
-    if (!doc || !id) {
-      live = undefined;
-      return;
-    }
+    live = undefined;
+    if (!doc || !id) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const read = (): void => {
       clearTimeout(timer);
       timer = setTimeout(() => {
-        void import('$lib/editor/room-body.ts').then(({ bodyOfDoc }) => {
-          if (!alive) return;
-          const body = bodyOfDoc(doc);
-          live = body === undefined ? undefined : { noteId: id, places: notePlaces(body) };
-        });
+        void import('$lib/editor/room-body.ts')
+          .then(({ bodyOfDoc }) => {
+            if (!alive) return;
+            const body = bodyOfDoc(doc);
+            live = body === undefined ? undefined : { noteId: id, places: notePlaces(body) };
+          })
+          .catch(() => {
+            if (alive) live = undefined;
+          });
       }, 300);
     };
     read();
@@ -146,10 +154,15 @@
   /** The map service's picture of the days shown, where the trip may use it. */
   const picture = $derived(
     edit && trip.geoStatus?.externalGeoAllowed
-      ? async (width: number, height: number) => {
+      ? async (width: number, height: number, signal: AbortSignal) => {
           const store = edit;
           const api = await store.api();
-          return api.staticMap(store.workspaceId, store.tripId, { day: shownDay, width, height });
+          return api.staticMap(
+            store.workspaceId,
+            store.tripId,
+            { day: shownDay, width, height },
+            signal,
+          );
         }
       : undefined,
   );
@@ -174,9 +187,10 @@
         onSelect={onNote}
         onAddDay={edit?.canEdit
           ? (draft: { title: string; dayDate?: string; after?: string }) => {
-              void edit.addNote({ ...draft, sectionKind: 'day' }).then(
+              const store = edit;
+              void store.addNote({ ...draft, sectionKind: 'day' }).then(
                 (made) => {
-                  onNote(made.id);
+                  if (mounted && !store.closed) onNote(made.id);
                 },
                 () => undefined,
               );

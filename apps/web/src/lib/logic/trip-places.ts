@@ -239,10 +239,27 @@ function restOfLine(line: string, timeEnd: number, found: readonly Found[]): str
 
 const cut = (label: string): string => Array.from(label).slice(0, PLACE_LABEL_MAX_CHARS).join('');
 
+/**
+ * Merges consecutive segments sharing the same link `href` (or both unlinked) so inline
+ * marks like bold/italic never split a single map link, URL, or coordinate pair.
+ */
+function coalesce(segments: readonly Segment[]): Segment[] {
+  const merged: Segment[] = [];
+  for (const segment of segments) {
+    const last = merged[merged.length - 1];
+    if (last && last.href === segment.href) {
+      last.text += segment.text;
+    } else {
+      merged.push({ ...segment });
+    }
+  }
+  return merged;
+}
+
 function placesOfLine(segments: readonly Segment[]): Omit<NotePlace, 'ordinal' | 'line'>[] {
   let plain = '';
   const found: Found[] = [];
-  for (const segment of segments) {
+  for (const segment of coalesce(segments)) {
     const at = plain.length;
     const parsedLink = segment.href ? parseLocationText(segment.href) : undefined;
     if (segment.href && parsedLink) {

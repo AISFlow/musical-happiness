@@ -116,10 +116,11 @@
   );
 
   function replace(file: File): void {
-    if (!store) return;
-    void store.replaceXlsx(file).then(
+    const current = store;
+    if (!current) return;
+    void current.replaceXlsx(file).then(
       (done) => {
-        importNote = done;
+        if (!current.closed) importNote = done;
       },
       () => undefined,
     );
@@ -135,7 +136,7 @@
   );
 
   function goTo(next: TripTabName, note: string | undefined): void {
-    if (!workspaceId || !tripId) return;
+    if (!workspaceId || !tripId || store?.closed) return;
     const tripTab: TripTab | undefined = next === 'notes' ? undefined : next;
     router.go({ workspaceId, tripId, tripTab, tripNote: note }, { replace: true });
   }

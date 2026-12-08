@@ -153,6 +153,9 @@ test('a day is added after the last, renamed, dated, and deleted once confirmed'
     .slice(0, 10);
   await expect(page.getByTestId('trip-note-day')).toHaveValue(after);
   const title = page.getByTestId('trip-note-title');
+  await title.fill('   ');
+  await title.press('Enter');
+  await expect(title).toHaveValue('Day 4');
   await title.fill('Rest day');
   await title.press('Enter');
   await expect(noteItem(page, 'Rest day')).toBeVisible();
@@ -263,6 +266,13 @@ test('a budget: what is not an amount is refused, and what is left of it is told
   await drawer.getByTestId('trip-budget').fill('150000');
   await drawer.getByTestId('trip-settings-save').click();
   await expect(page.getByTestId('trip-budget-left')).toContainText('₩30,000 over');
+  await page.getByTestId('trip-settings').click();
+  await drawer.getByTestId('trip-start-date').fill('');
+  await drawer.getByTestId('trip-end-date').fill('');
+  await drawer.getByTestId('trip-budget').fill('');
+  await drawer.getByTestId('trip-settings-save').click();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByTestId('trip-budget-left')).toHaveCount(0);
 });
 
 test('settings: a save keeps what another changed meanwhile, and rates follow the home currency', async ({

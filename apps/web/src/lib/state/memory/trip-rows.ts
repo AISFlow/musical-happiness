@@ -87,6 +87,13 @@ function check(row: Record<string, unknown>): void {
     if (typeof value === 'string' && !DATE.test(value))
       fail(400, `${key} must be YYYY-MM-DD`, { field: key });
   }
+  if (
+    typeof row.startDate === 'string' &&
+    typeof row.endDate === 'string' &&
+    row.endDate < row.startDate
+  ) {
+    fail(400, 'endDate must be on or after startDate', { field: 'endDate' });
+  }
   for (const key of ['title', 'name']) {
     if (key in row && typeof row[key] === 'string' && row[key].trim() === '') {
       fail(400, `${key} is required`, { field: key });
@@ -99,7 +106,7 @@ export function patched<T extends object>(row: T, patch: object): T {
   const next: Record<string, unknown> = { ...(row as Record<string, unknown>) };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    if (value === null) {
+    if (value === null || (value === '' && (key === 'startDate' || key === 'endDate'))) {
       if (CLEARABLE.has(key)) next[key] = null;
       continue;
     }
