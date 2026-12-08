@@ -32,8 +32,7 @@
   import type { CommentVersion } from '$lib/state/backend.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
-  import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
-  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
+  import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import { whileHere } from '$lib/state/here.ts';
   import { Button } from '$lib/ui/button/index.js';
 
@@ -90,8 +89,7 @@
   }: Props = $props();
 
   const references = $derived(bodyReferences(board, card.cardId));
-  const boardViews = $derived(embeddedBoards(board.workspace).host);
-  const transclusions = $derived(embeddedTransclusions(board.workspace).hostFor(card.cardId));
+  const bodyHosts = $derived(embeddedBodyHosts(board.workspace, board.boardId, card.cardId));
 
   // The body's room is asked for with the card's reading (`CardStore.load`): the
   // editor that shows its document is asked for with them, not once the card is read.
@@ -308,8 +306,7 @@
           container={board}
           {card}
           {references}
-          {boardViews}
-          {transclusions}
+          {...bodyHosts}
           {academic}
           {filing}
           keep={() => keepVersion(cardVersions(board, card))}

@@ -79,6 +79,7 @@ import type { World } from './world.ts';
 import type { Trips } from '../trip-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../wiki-revisions-types.ts';
 import type { FsrsApi } from '../fsrs-types.ts';
+import type { SyncedBlocks } from '../synced-block-types.ts';
 
 export { LIMITS, memberOf };
 
@@ -116,6 +117,13 @@ export class MemoryBackend extends MemoryBoardBackend implements Backend {
   readonly fsrs = (): Promise<FsrsApi> =>
     (this.#fsrs ??= import('./fsrs.ts').then(
       ({ MemoryFsrs }) => new MemoryFsrs(this.world, this.userId, () => this.gate('fsrs')),
+    ));
+  #syncedBlocks: Promise<SyncedBlocks> | undefined;
+  /** Built on demand (`synced-blocks.ts`), with bi-directional synced blocks. */
+  readonly syncedBlocks = (): Promise<SyncedBlocks> =>
+    (this.#syncedBlocks ??= import('./synced-blocks.ts').then(
+      ({ MemorySyncedBlocks }) =>
+        new MemorySyncedBlocks(this.world, this.userId, () => this.gate('syncedBlocks')),
     ));
   /** Built on demand (`graph.ts`): the screen of a graph is seldom opened. */
   readonly graph: WorkspaceGraphs = {

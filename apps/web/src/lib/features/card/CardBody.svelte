@@ -42,8 +42,10 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isSaveKey } from '$lib/keys.ts';
   import { searchedNames } from '$lib/logic/person-names.ts';
+  import type { ActionButtonHost } from '$lib/editor/action-button-read.ts';
   import type { BodyReferences } from '$lib/editor/body-editor.ts';
   import type { BoardViewHost } from '$lib/editor/board-view-read.ts';
+  import type { SyncedBlockHost } from '$lib/editor/synced-block-read.ts';
   import type { TransclusionHost } from '$lib/editor/transclusion-read.ts';
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import type { CardStore } from '$lib/state/card.svelte.ts';
@@ -105,6 +107,10 @@
     boardViews?: BoardViewHost | undefined;
     /** What draws and offers its transclusions: a card's, a page's or a unit's body; never an entry's. */
     transclusions?: TransclusionHost | undefined;
+    /** What draws and creates its synced blocks: a card's, a page's or a unit's body; never an entry's. */
+    syncedBlocks?: SyncedBlockHost | undefined;
+    /** What draws and runs its action buttons: a card's, a page's or a unit's body; never an entry's. */
+    actionButtons?: ActionButtonHost | undefined;
     /** Keeps a version of the body now (`keepVersion`); without it, the keys keep none. */
     keep?: (() => Promise<KeepOutcome>) | undefined;
     /** Opens the academic studio for the body's editor; without it, `/` does not offer it. */
@@ -122,6 +128,8 @@
     references,
     boardViews,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     keep,
     academic,
     filing,
@@ -389,6 +397,8 @@
             {references}
             boardViews={of === 'entry' ? undefined : boardViews}
             transclusions={of === 'entry' ? undefined : transclusions}
+            syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+            actionButtons={of === 'entry' ? undefined : actionButtons}
             {academic}
             {filing}
             label={words.label()}
@@ -415,6 +425,8 @@
         {references}
         boardViews={of === 'entry' ? undefined : boardViews}
         transclusions={of === 'entry' ? undefined : transclusions}
+        syncedBlocks={of === 'entry' ? undefined : syncedBlocks}
+        actionButtons={of === 'entry' ? undefined : actionButtons}
         class="text-base"
       >
         {#snippet empty()}

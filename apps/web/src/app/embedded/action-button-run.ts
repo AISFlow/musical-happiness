@@ -1,0 +1,156 @@
+/**
+ * Sequential executor for declarative `/button` (`/버튼`) action steps
+ * (`action-button-schema.ts`).
+ *
+ * Runs strictly from the closed allowlist (`insert_blocks`, `create_card`,
+ * `open_target`) using the caller's own session & permissions and deterministic
+ * template token substitution (`{{today}}`, `{{now}}`, `{{caller}}`) with zero
+ * arbitrary code evaluation.
+ */
+import type {
+  ActionButtonConfig,
+  ActionButtonNodeContext,
+} from '$lib/editor/action-button-read.ts';
+import type {
+  ActionButtonAction,
+  CreateCardAction,
+  InsertBlocksAction,
+  OpenTargetAction,
+} from '$lib/editor/action-button-schema.ts';
+import {
+  renderActionTemplate,
+  type ActionTemplateContext,
+} from '$lib/editor/action-button-template.ts';
+import { isAllowedHref, validateDoc } from '$lib/editor/schema.ts';
+import { m } from '$lib/i18n/paraglide/messages.js';
+import type { PropertyValue } from '$lib/logic/wire.ts';
+import { isBackendError } from '$lib/state/backend.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
+
+import type { Router } from '../router.svelte.ts';
+
+export type ActionRunOutcome =
+  { readonly ok: true } | { readonly ok: false; readonly message: string };
+
+function callerName(workspace: Workspace): string {
+  const me = workspace.me;
+  if (!me) return '';
+  return me.displayName || me.username || '';
+}
+
+function errorMessageOf(error: unknown): string {
+  if (isBackendError(error)) {
+    const detail = error.message.trim();
+    if (detail) return detail;
+  }
+  if (error instanceof Error && error.message.trim().length > 0) {
+    return error.message.trim();
+  }
+  return m.action_button_failed();
+}
+
+async function runInsertBlocks(
+  action: InsertBlocksAction,
+  templateCtx: ActionTemplateContext,
+  nodeContext: ActionButtonNodeContext,
+): Promise<void> {
+  if (!nodeContext.editable || !nodeContext.insertBlocks) {
+    throw new Error(m.action_button_readonly_insert());
+  }
+  const rendered = renderActionTemplate(action.markdown, templateCtx);
+  const { markdownToBlocks } = await import('$lib/editor/markdown.ts');
+  const { content } = markdownToBlocks(rendered);
+  const validNodes = content.filter(
+    (node) => validateDoc({ type: 'doc', content: [node] }).length === 0,
+  );
+  if (validNodes.length === 0) {
+    throw new Error(m.action_button_failed());
+  }
+  const inserted = nodeContext.insertBlocks(action.placement, validNodes);
+  if (!inserted) {
+    throw new Error(m.action_button_readonly_insert());
+  }
+}
+
+async function runCreateCard(
+  action: CreateCardAction,
+  templateCtx: ActionTemplateContext,
+  workspace: Workspace,
+): Promise<void> {
+  const title = renderActionTemplate(action.title, templateCtx).trim();
+  const properties: Record<string, PropertyValue> | undefined = action.properties
+    ? Object.fromEntries(
+        Object.entries(action.properties).map(([key, value]): [string, PropertyValue] => [
+          key,
+          typeof value === 'string'
+            ? renderActionTemplate(value, templateCtx)
+            : typeof value === 'boolean'
+              ? value
+                ? 'true'
+                : ''
+              : String(value),
+        ]),
+      )
+    : undefined;
+  await workspace.backend.createCard(action.boardId, {
+    title: title || action.title,
+    ...(properties ? { properties } : {}),
+  });
+}
+
+function runOpenTarget(action: OpenTargetAction, workspace: Workspace, router: Router): void {
+  const workspaceId = workspace.info?.id;
+  if (action.targetKind === 'board' && action.containerId && workspaceId) {
+    router.go({ workspaceId, boardId: action.containerId });
+    return;
+  }
+  if (action.targetKind === 'page' && action.containerId && action.pageId && workspaceId) {
+    router.go({ workspaceId, wikiId: action.containerId, pageId: action.pageId });
+    return;
+  }
+  if (action.targetKind === 'url' && action.href && isAllowedHref(action.href)) {
+    window.open(action.href, '_blank', 'noopener,noreferrer');
+  }
+}
+
+async function runStep(
+  action: ActionButtonAction,
+  templateCtx: ActionTemplateContext,
+  workspace: Workspace,
+  router: Router,
+  nodeContext: ActionButtonNodeContext,
+): Promise<void> {
+  switch (action.type) {
+    case 'insert_blocks':
+      await runInsertBlocks(action, templateCtx, nodeContext);
+      return;
+    case 'create_card':
+      await runCreateCard(action, templateCtx, workspace);
+      return;
+    case 'open_target':
+      runOpenTarget(action, workspace, router);
+      return;
+  }
+}
+
+/** Runs all ordered steps of `config`, returning a localized status or error message. */
+export async function executeActionButton(
+  config: ActionButtonConfig,
+  workspace: Workspace,
+  router: Router,
+  nodeContext: ActionButtonNodeContext,
+): Promise<ActionRunOutcome> {
+  const templateCtx: ActionTemplateContext = {
+    now: new Date(),
+    timeZone: workspace.regional.timeZone,
+    caller: callerName(workspace),
+  };
+  try {
+    for (const step of config.actions) {
+      await runStep(step, templateCtx, workspace, router, nodeContext);
+    }
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: errorMessageOf(error) };
+  }
+}

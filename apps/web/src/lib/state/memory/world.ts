@@ -29,6 +29,7 @@ import type { CardActivityLine } from '../activity-types.ts';
 import { reads } from './container-access.ts';
 import type { KeptOfCard } from './body-versions.ts';
 import type { StoredNotification } from './notifications.ts';
+import type { StoredSyncedBlock } from './synced-blocks.ts';
 import type { MemoryTripData } from './trip-rows.ts';
 import type { Reaction } from '../reaction-types.ts';
 import type { ContainerPlace } from './trash.ts';
@@ -234,6 +235,8 @@ export class World {
   readonly examScores = new Map<string, Map<string, MyExamScore>>();
   /** Personal time entries, by user (`time.ts`). */
   readonly timeEntries = new Map<string, TimeEntry[]>();
+  /** Workspace bi-directional synced blocks, by synced block ID (`synced-blocks.ts`). */
+  readonly syncedBlocks = new Map<string, StoredSyncedBlock>();
 
   /**
    * The name of the channel the rooms of the bodies share with the worlds of
@@ -355,6 +358,17 @@ export class World {
   tellUsers(userIds: readonly string[], change: Change): void {
     this.#tell(
       (watcher) => watcher.containerId === undefined && userIds.includes(watcher.userId),
+      change,
+    );
+  }
+
+  /** Tells every self-watcher who currently reads `sourceContainerId` about a synced block update. */
+  tellSyncedBlock(sourceContainerId: string, change: Change): void {
+    this.#tell(
+      (watcher) =>
+        watcher.containerId === undefined &&
+        watcher.userId !== '' &&
+        reads(this, watcher.userId, sourceContainerId),
       change,
     );
   }

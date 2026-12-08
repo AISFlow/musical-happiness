@@ -17,8 +17,7 @@
   import { keepVersion, pageVersions } from '$lib/features/card/body-versions.svelte.ts';
   import CardBody from '$lib/features/card/CardBody.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
-  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
+  import { embeddedBodyHosts } from '$lib/state/embedded-body-hosts.ts';
   import { PageStore } from '$lib/state/page.svelte.ts';
   import type { WikiStore } from '$lib/state/wiki.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -77,8 +76,7 @@
           of="page"
           testId="split-page-body"
           references={bodyReferences(wiki, pageId)}
-          boardViews={embeddedBoards(workspace).host}
-          transclusions={embeddedTransclusions(workspace).hostFor(pageId)}
+          {...embeddedBodyHosts(workspace, wiki.wikiId, pageId)}
           keep={() => keepVersion(pageVersions(shown))}
         />
       {/key}

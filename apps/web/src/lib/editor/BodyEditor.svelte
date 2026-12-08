@@ -34,7 +34,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
 
-  import { slashEntries } from './block-menu.ts';
+  import { actionButtonEntry, slashEntries, syncedBlockEntry } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
   import EditorTools from './EditorTools.svelte';
@@ -69,6 +69,8 @@
     references,
     boardViews,
     transclusions,
+    syncedBlocks,
+    actionButtons,
     onChange,
     onFocus,
     onBlur,
@@ -228,12 +230,18 @@
         render: suggestionList({ kind: 'transclusion', label: m.editor_suggest_transclusions }),
       }
     : { allowed: false };
-  /** What the slash menu offers to put in a body as wide as the page: a board view, a transclusion. */
+  const syncedHost = untrack(() => syncedBlocks);
+  const buttonHost = untrack(() => actionButtons);
+  const syncedBlock = syncedHost ? { ...syncedHost, allowed: true } : { allowed: false };
+  const actionButton = buttonHost ? { ...buttonHost, allowed: true } : { allowed: false };
+  /** What the slash menu offers to put in a body as wide as the page. */
   const wideEntries =
-    viewEntries || shownHost
+    viewEntries || shownHost || syncedHost || buttonHost
       ? (current: Editor) => [
           ...(viewEntries?.(current) ?? []),
           ...(shownHost ? transclusionEntry(current) : []),
+          ...(syncedHost ? syncedBlockEntry(current, syncedHost) : []),
+          ...(buttonHost ? actionButtonEntry(current) : []),
         ]
       : undefined;
   /** The studios, where the body's page offers them; read when the editor is made. */
@@ -292,6 +300,8 @@
           reference,
           boardView,
           transclusion,
+          syncedBlock,
+          actionButton,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

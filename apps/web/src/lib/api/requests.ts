@@ -30,6 +30,7 @@ import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
+import type { SyncedBlocks } from '../state/synced-block-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
 import { AccountRequests } from './account-requests.ts';
@@ -208,6 +209,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #reader: Promise<ReaderApi> | undefined;
+  /** Bi-directional synced blocks, fetched as their own chunk on first use (`synced-blocks.ts`). */
+  readonly syncedBlocks = (): Promise<SyncedBlocks> =>
+    (this.#syncedBlocks ??= import('./synced-blocks.ts').then(
+      ({ ServerSyncedBlocks }) => new ServerSyncedBlocks(this.#http),
+      (error: unknown) => {
+        this.#syncedBlocks = undefined;
+        throw error;
+      },
+    ));
+  #syncedBlocks: Promise<SyncedBlocks> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**
