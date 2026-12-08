@@ -22,7 +22,8 @@
  * to press, select and drag; what is drawn inside is its own.
  */
 import { mergeAttributes, Node } from '@tiptap/core';
-import { NodeSelection, type Transaction } from '@tiptap/pm/state';
+import type { Node as ProseMirrorNode, Slice } from '@tiptap/pm/model';
+import { NodeSelection, Plugin, type EditorState, type Transaction } from '@tiptap/pm/state';
 
 import { boardViewPlace } from './board-view-place.ts';
 import type { SuggestionRenderer } from './extensions.ts';
@@ -35,13 +36,51 @@ import {
   type TranscludedTarget,
   type TransclusionHost,
 } from './transclusion-read.ts';
-import { isBlockId } from './schema-rules.ts';
+import { isBlockId, MAX_TRANSCLUSIONS } from './schema-rules.ts';
+import { fromShared } from './shared-place.ts';
 import { DOCUMENT_ONLY } from './table.ts';
 import { transclusionSuggestion } from './transclusion-suggest.ts';
 
 import './transclusion.css';
 
 export const TRANSCLUSION = 'transclusion';
+
+/** How many transclusions `doc` holds, wherever they stand (document or toggles). */
+export function transclusionCount(doc: ProseMirrorNode): number {
+  let count = 0;
+  doc.descendants((node) => {
+    if (node.type.name === TRANSCLUSION) count += 1;
+    return !node.isTextblock;
+  });
+  return count;
+}
+
+/** Whether a step of `tr` brings a transclusion in. */
+function bringsTransclusion(tr: Transaction): boolean {
+  return tr.steps.some((step) => {
+    const { slice } = step as { slice?: Slice };
+    let found = false;
+    slice?.content.descendants((node) => {
+      if (node.type.name === TRANSCLUSION) found = true;
+      return !found && !node.isTextblock;
+    });
+    return found;
+  });
+}
+
+/**
+ * No change of the reader's takes a body past `MAX_TRANSCLUSIONS` (one past it
+ * already is the server's to refuse); another's, or the shared undo, is the
+ * shared document's.
+ */
+const withinTransclusions = (): Plugin =>
+  new Plugin({
+    filterTransaction(tr: Transaction, state: EditorState) {
+      if (!tr.docChanged || fromShared(tr) || !bringsTransclusion(tr)) return true;
+      const count = transclusionCount(tr.doc);
+      return count <= MAX_TRANSCLUSIONS || count <= transclusionCount(state.doc);
+    },
+  });
 
 export interface TransclusionOptions extends Partial<TransclusionHost> {
   /** Draws the list of what `![[` offers (`choices`, transclusion-suggest.ts). */
@@ -73,7 +112,7 @@ function putTransclusion(tr: Transaction, target: TranscludedTarget, dispatch: b
   const type = tr.doc.type.schema.nodes[TRANSCLUSION];
   const place = boardViewPlace(tr.selection);
   const attrs = targetOf(target.id, target.heading);
-  if (!type || !place || !attrs) return false;
+  if (!type || !place || !attrs || transclusionCount(tr.doc) >= MAX_TRANSCLUSIONS) return false;
   if (dispatch) {
     tr.replaceWith(place.from, place.to, type.create(attrs));
     tr.setSelection(NodeSelection.create(tr.doc, place.from)).scrollIntoView();
@@ -166,8 +205,8 @@ export const Transclusion = Node.create<TransclusionOptions>({
   addProseMirrorPlugins() {
     const { allowed, choices, render } = this.options;
     return allowed === false || !choices
-      ? []
-      : [transclusionSuggestion(this.editor, choices, render)];
+      ? [withinTransclusions()]
+      : [withinTransclusions(), transclusionSuggestion(this.editor, choices, render)];
   },
 
   addCommands() {

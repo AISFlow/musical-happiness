@@ -698,4 +698,47 @@ fn a_transclusion_of_a_heading_markdown_cannot_hold_is_named() {
         named,
         [("/content/0", ComplexBlockReason::TransclusionHeading)]
     );
+
+    // `[P2-5]` Whitespace-only or edge-padded transclusion headings cannot round-trip
+    // losslessly through `![[id#heading]]` (which trims), so they are flagged as complex.
+    for heading in ["   ", " Plan ", "\tPlan"] {
+        let body = doc(&json!([
+            {"type": "transclusion", "attrs": {"id": CARD, "heading": heading}},
+        ]));
+        let written = body_to_markdown(body.document(), &Names::default());
+        assert_eq!(written.markdown, format!("![[{CARD}]]"), "{heading:?}");
+        assert_eq!(
+            written.complex,
+            [fvoci_model::ComplexBlock {
+                path: "/content/0".to_owned(),
+                reason: ComplexBlockReason::TransclusionHeading,
+            }],
+            "{heading:?}"
+        );
+    }
+}
+
+/// `[P2-4]` `![[id]]` inside a non-kept `<details>` (under a blockquote or list item)
+/// degrades to an inline `reference` so `Body::parse` accepts the document.
+#[test]
+fn a_transclusion_inside_non_kept_details_degrades_to_reference() {
+    let md = format!(
+        "> <details>\n> <summary>More</summary>\n>\n> ![[{CARD}]]\n>\n> </details>\n\n\
+         - <details>\n  <summary>Item</summary>\n\n  ![[{CARD}#Plan]]\n\n  </details>"
+    );
+    let nodes = markdown_nodes(&md, "markdown").expect("the Markdown reads");
+    let body = Body::parse(json!({"type": "doc", "content": nodes}))
+        .expect("Body::parse accepts degraded references")
+        .expect("non-empty body");
+    let reference = json!({"type": "reference", "attrs": {"id": CARD}});
+    assert_eq!(body.document()["content"][0]["type"], "blockquote");
+    assert_eq!(
+        body.document()["content"][0]["content"][1]["content"][0],
+        reference
+    );
+    assert_eq!(body.document()["content"][1]["type"], "bulletList");
+    assert_eq!(
+        body.document()["content"][1]["content"][0]["content"][1]["content"][0],
+        reference
+    );
 }

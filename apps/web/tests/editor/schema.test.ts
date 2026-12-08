@@ -11,6 +11,7 @@ import {
   MAX_DEPTH,
   MAX_LATEX,
   MAX_NODES,
+  MAX_TRANSCLUSIONS,
   NODE_SPECS,
   storedSize,
   toStoredDoc,
@@ -189,6 +190,28 @@ describe('validating a document', () => {
     // Each paragraph is two nodes with its text.
     const many = doc(...Array.from({ length: MAX_NODES / 2 }, () => paragraph(text('x'))));
     expect(validateDoc(many).join('\n')).toContain(`more than ${MAX_NODES} nodes`);
+  });
+
+  it('refuses a document with more transclusions than the limit', () => {
+    const embed = (at: number): DocNode => ({
+      type: 'transclusion',
+      attrs: { id: `01930000-0000-7000-8000-00000000${at.toString(16).padStart(4, '0')}` },
+    });
+    const twenty = Array.from({ length: MAX_TRANSCLUSIONS }, (_, i) => embed(i + 1));
+    expect(validateDoc(doc(...twenty))).toEqual([]);
+    const twentyOne = [
+      ...twenty,
+      {
+        type: 'details',
+        content: [
+          { type: 'detailsSummary' },
+          { type: 'detailsContent', content: [embed(MAX_TRANSCLUSIONS + 1)] },
+        ],
+      },
+    ];
+    expect(validateDoc(doc(...twentyOne))).toEqual([
+      `more than ${MAX_TRANSCLUSIONS} transclusions`,
+    ]);
   });
 });
 

@@ -2,9 +2,12 @@
 
 mod support;
 
-use fvoci_collab::testing::{repair, to_body, with_update};
-use fvoci_collab::{from_body_by, new_doc, state_of};
-use fvoci_model::{BODY_MAX_BYTES, Body};
+use fvoci_collab::testing::{copy_of, repair, to_body, with_update};
+use fvoci_collab::{
+    BodyDoc, BodyTakeError, FIELD, TakeError, from_body, from_body_by, new_doc, state_counts,
+    state_of, take_update,
+};
+use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_TRANSCLUSIONS, Body, BodyError};
 use serde_json::{Value, json};
 use support::{ROOMY, body_of, body_vectors, json_of, stored_form};
 
@@ -322,4 +325,70 @@ fn every_allowed_unicode_scalar_survives_a_marked_round_trip() {
         chunk += 1;
     }
     assert_eq!(chunk, 68, "all non-NUL Unicode scalars were exercised");
+}
+
+/// A body shows at most `BODY_MAX_TRANSCLUSIONS` transclusions, in the document or in a
+/// toggle: the twentieth is taken and the twenty-first is refused, not repaired, both
+/// whole and in place.
+#[test]
+fn a_twenty_first_transclusion_is_refused() {
+    use yrs::{ReadTxn as _, Transact as _, Xml as _, XmlElementPrelim, XmlFragment as _, XmlOut};
+
+    let embed = |n: usize| json!({"type": "transclusion", "attrs": {"id": format!("01930000-0000-7000-8000-{:012x}", 0xd001 + n)}});
+    let add_embed = |doc: &fvoci_collab::yrs::Doc, n: usize, in_toggle: bool| -> Vec<u8> {
+        let id = format!("01930000-0000-7000-8000-{:012x}", 0xd001 + n);
+        let editor = copy_of(doc).expect("copy");
+        let before = editor.transact().state_vector();
+        {
+            let root = editor.get_or_insert_xml_fragment(FIELD);
+            let mut txn = editor.transact_mut();
+            let node = if in_toggle {
+                let Some(XmlOut::Element(toggle)) = root.get(&txn, 0) else {
+                    panic!("toggle first");
+                };
+                let Some(XmlOut::Element(content)) = toggle.get(&txn, 1) else {
+                    panic!("detailsContent");
+                };
+                content.push_back(&mut txn, XmlElementPrelim::empty("transclusion"))
+            } else {
+                root.push_back(&mut txn, XmlElementPrelim::empty("transclusion"))
+            };
+            node.insert_attribute(&mut txn, "id", id);
+        }
+        editor.transact().encode_diff_v1(&before)
+    };
+
+    let mut blocks = vec![json!({"type": "details", "content": [
+        {"type": "detailsSummary", "content": [{"type": "text", "text": "embeds"}]},
+        {"type": "detailsContent", "content": [embed(0)]},
+    ]})];
+    blocks.extend((1..BODY_MAX_TRANSCLUSIONS - 1).map(embed));
+    let body = body_of(&json!({"type": "doc", "content": blocks}));
+    assert_eq!(body.transclusion_count(), BODY_MAX_TRANSCLUSIONS - 1);
+    let doc = from_body(&body);
+    for in_toggle in [false, true] {
+        let twentieth = add_embed(&doc, BODY_MAX_TRANSCLUSIONS - 1, in_toggle);
+        let taken = take_update(&doc, &twentieth, &ROOMY).expect("twentieth is taken");
+        let taken_body = taken.repair.body.clone().expect("a body");
+        assert_eq!(taken_body.transclusion_count(), BODY_MAX_TRANSCLUSIONS);
+        let twenty_first = add_embed(&taken.doc, BODY_MAX_TRANSCLUSIONS, in_toggle);
+        assert_eq!(
+            take_update(&taken.doc, &twenty_first, &ROOMY).map(|_| ()),
+            Err(TakeError::Body(BodyError::TooManyTransclusions)),
+            "in_toggle={in_toggle}"
+        );
+        let state = state_of(&taken.doc);
+        let changes = state_counts(&state).expect("counts").changes;
+        let opened = BodyDoc::from_state(&state, &ROOMY).expect("opened").doc;
+        let Err(BodyTakeError::Untouched { error: refused, .. } | BodyTakeError::Dirty(refused)) =
+            opened.take_in_place(None, changes, &twenty_first, &ROOMY)
+        else {
+            panic!("twenty-first transclusion was taken in place (in_toggle={in_toggle})");
+        };
+        assert_eq!(
+            refused,
+            TakeError::Body(BodyError::TooManyTransclusions),
+            "in_toggle={in_toggle}"
+        );
+    }
 }

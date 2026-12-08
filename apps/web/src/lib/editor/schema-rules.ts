@@ -82,6 +82,9 @@ export const isCalloutTone = (value: unknown): value is CalloutTone =>
 /** The blocks as wide as the page that a body shows live: a board view and a transclusion. */
 export const WIDE_BLOCKS = ['boardView', 'transclusion'] as const;
 
+/** The most transclusions a body shows: each loads and follows another block's body. */
+export const MAX_TRANSCLUSIONS = 20;
+
 /** The longest heading a transclusion shows the part of its page below, as the server counts it. */
 export const MAX_TRANSCLUSION_HEADING = 300;
 

@@ -57,6 +57,27 @@ pub struct GraphLinks {
     pub more: bool,
 }
 
+/// What [`Store::graph_cards_relating_to`] asks of one board: its identifier, the
+/// relation properties it defines, and the cards on it to look for as relation targets.
+#[derive(Debug, Clone, Copy)]
+pub struct RelationTargets<'a> {
+    /// The board's identifier.
+    pub board_id: &'a str,
+    /// The board's relation property identifiers.
+    pub property_ids: &'a [&'a str],
+    /// The target cards on the board to match incoming relations against.
+    pub target_ids: &'a [&'a str],
+}
+
+/// Cards whose relation fields name one of the asked targets, and whether there were more.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GraphCards {
+    /// Each card as `(card_id, board_id, fields)`, ordered by board then card identifier.
+    pub cards: Vec<(String, String, JsonMap)>,
+    /// Whether there were more matching cards than were asked for.
+    pub more: bool,
+}
+
 /// The kinds of container a graph shows, as the literal a statement holds them to.
 const SHOWN_KINDS: &str = "('board', 'wiki', 'course')";
 
@@ -197,6 +218,46 @@ impl Store {
         .await
     }
 
+    /// The links between the blocks on `container_ids` whose both ends are already among
+    /// the chosen nodes: the source is one of `block_ids` (or a comment on one), and the
+    /// target is either one of `block_ids` or a view of one of `container_nodes`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if the query fails.
+    pub async fn graph_links_among(
+        &self,
+        container_ids: &[&str],
+        block_ids: &[&str],
+        container_nodes: &[&str],
+        at_most: usize,
+    ) -> Result<GraphLinks, StoreError> {
+        if container_ids.is_empty() || block_ids.is_empty() || at_most == 0 {
+            return Ok(GraphLinks::default());
+        }
+        self.with_conn(async |scope| {
+            let mut sql = links_between(scope, container_ids);
+            sql.push(" AND (l.source_id IN (")
+                .bind_list(block_ids.iter().map(|id| Id(id)))
+                .push(") OR (s.type = 'comment' AND s.parent_id IN (")
+                .bind_list(block_ids.iter().map(|id| Id(id)))
+                .push(")))");
+            if container_nodes.is_empty() {
+                sql.push(" AND l.target_id IN (")
+                    .bind_list(block_ids.iter().map(|id| Id(id)))
+                    .push(")");
+            } else {
+                sql.push(" AND (l.target_id IN (")
+                    .bind_list(block_ids.iter().map(|id| Id(id)))
+                    .push(") OR (t.type = 'view' AND t.container_id IN (")
+                    .bind_list(container_nodes.iter().map(|id| Id(id)))
+                    .push(")))");
+            }
+            read_links(scope, sql, at_most).await
+        })
+        .await
+    }
+
     /// The blocks among `ids` that are on `container_ids`, of `types` (of which the
     /// cards, pages and units count), and that a graph shows: no card that is a template
     /// of its board's cards. In no order; an identifier of anything else has none.
@@ -309,13 +370,76 @@ impl Store {
         })
         .await
     }
+
+    /// Non-template cards on each board of `lookups` whose relation property values name
+    /// one of that board's `target_ids`, at most `at_most` cards across all boards.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StoreError::Database`] if a query fails.
+    pub async fn graph_cards_relating_to(
+        &self,
+        lookups: &[RelationTargets<'_>],
+        at_most: usize,
+    ) -> Result<GraphCards, StoreError> {
+        if lookups.is_empty() || at_most == 0 {
+            return Ok(GraphCards::default());
+        }
+        self.with_conn(async |scope| {
+            let mut cards = Vec::new();
+            let mut more = false;
+            for lookup in lookups {
+                if lookup.property_ids.is_empty() || lookup.target_ids.is_empty() {
+                    continue;
+                }
+                let ask = i64::try_from(at_most.saturating_sub(cards.len()).saturating_add(1))
+                    .unwrap_or(i64::MAX);
+                let mut sql = scope.sql(
+                    "SELECT b.id, b.fields FROM blocks b WHERE b.type = 'card' AND b.container_id = ",
+                );
+                sql.bind(Id(lookup.board_id))
+                    .push(" AND ")
+                    .push(&json_not_template(scope, "b.fields"))
+                    .push(
+                        " AND EXISTS (SELECT 1 FROM jsonb_each(CASE \
+                         WHEN jsonb_typeof(b.fields->'properties') = 'object' \
+                         THEN b.fields->'properties' ELSE '{}'::jsonb END) AS prop(prop_id, prop_val) \
+                         CROSS JOIN LATERAL jsonb_array_elements(CASE \
+                         WHEN jsonb_typeof(prop.prop_val) = 'array' \
+                         THEN prop.prop_val ELSE '[]'::jsonb END) AS item \
+                         WHERE prop.prop_id IN (",
+                    )
+                    .bind_list(lookup.property_ids.iter().copied())
+                    .push(") AND jsonb_typeof(item) = 'object' AND item->>'card' IN (")
+                    .bind_list(lookup.target_ids.iter().copied())
+                    .push(")) ORDER BY b.id")
+                    .push_bind(" LIMIT ", ask);
+                for row in &scope.fetch_all(sql).await? {
+                    if cards.len() >= at_most {
+                        more = true;
+                        break;
+                    }
+                    cards.push((
+                        row.id(0)?,
+                        lookup.board_id.to_owned(),
+                        row.json_map(1, "fields")?,
+                    ));
+                }
+                if more {
+                    break;
+                }
+            }
+            Ok(GraphCards { cards, more })
+        })
+        .await
+    }
 }
 
 /// The statement of the links between the blocks on `container_ids`, as
 /// [`Store::graph_links`] reads them, to which a caller adds what else it holds them to.
 fn links_between(scope: &Scope<'_>, container_ids: &[&str]) -> Sql {
     let mut sql = scope.sql(
-        "SELECT CASE WHEN s.type = 'comment' THEN s.parent_id ELSE s.id END, t.id, \
+        "SELECT DISTINCT CASE WHEN s.type = 'comment' THEN s.parent_id ELSE s.id END, t.id, \
          t.type, t.container_id FROM blocks s \
          JOIN body_links l ON l.source_id = s.id",
     );

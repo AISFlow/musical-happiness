@@ -9,7 +9,7 @@ use reqwest::StatusCode;
 use serde_json::{Value, json};
 
 use crate::blocks::trash_card;
-use crate::common::{ApiResponse, Client, Setup, TEST_WS, UNKNOWN_ID};
+use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS, UNKNOWN_ID};
 use crate::diaries::{a_diary, text_of, written};
 use crate::references::{HIDDEN, made};
 use crate::references_to::{card_names, card_of, comment_naming, page_names};
@@ -272,5 +272,113 @@ async fn a_local_graph_is_asked_for_rightly_and_cut_at_its_most_nodes() {
     let reached = around(reader, &spokes[0], "&depth=2").await.value();
     assert_eq!(node_ids(&reached).len(), GRAPH_LOCAL_MAX_NODES, "{reached}");
     assert_eq!(reached["truncated"], true);
+    th.teardown().await;
+}
+
+/// `[P2-1]` Out-of-depth `(depth+1)` links from a frontier hub never cause false
+/// `truncated = true` or drop legitimate intra-frontier edges during the post-loop pass.
+#[tokio::test]
+async fn out_of_depth_links_on_frontier_do_not_truncate_or_drop_intra_frontier_edges() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (owner, reader) = (&th.client, &th.client2);
+    let open = made(owner, TEST_WS, "open", "open").await;
+    let a = card_of(owner, TEST_WS, &open.board, "focus A").await;
+    let b = card_of(owner, TEST_WS, &open.board, "hub B").await;
+    // Create 500 out-of-depth cards BEFORE C so their UUIDv7 identifiers sort before C.
+    let mut extras = Vec::with_capacity(500);
+    for n in 0..500 {
+        extras.push(card_of(owner, TEST_WS, &open.board, &format!("extra {n}")).await);
+    }
+    let c = card_of(owner, TEST_WS, &open.board, "neighbor C").await;
+    card_names(owner, TEST_WS, &a, &[&b, &c]).await;
+    let mut b_targets: Vec<&str> = extras.iter().map(String::as_str).collect();
+    b_targets.push(&c);
+    card_names(owner, TEST_WS, &b, &b_targets).await;
+
+    let value = around(reader, &a, "&depth=1&limit=120").await.value();
+    assert_eq!(node_ids(&value), sorted(&[&a, &b, &c]), "{value}");
+    assert_eq!(
+        edges(&value),
+        pairs(&[(&a, &b), (&a, &c), (&b, &c)]),
+        "intra-frontier edge B -> C must survive 500 out-of-depth links: {value}"
+    );
+    assert_eq!(value["truncated"], false, "{value}");
+    th.teardown().await;
+}
+
+/// `[P2-2]` Repeated comment mentions from one card to the focus collapse into weight 1
+/// and do not skew neighbor ranking when `limit` cuts the graph.
+#[tokio::test]
+async fn repeated_comment_mentions_count_as_one_edge_in_local_graph_ranking() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (owner, reader) = (&th.client, &th.client2);
+    let open = made(owner, TEST_WS, "open", "open").await;
+    let focus = card_of(owner, TEST_WS, &open.board, "focus").await;
+    let noisy = card_of(owner, TEST_WS, &open.board, "noisy").await;
+    let bridge = card_of(owner, TEST_WS, &open.board, "bridge").await;
+    // `noisy` links to `focus` in its body and in 8 comments (still only 1 distinct edge).
+    card_names(owner, TEST_WS, &noisy, &[&focus]).await;
+    for _ in 0..8 {
+        comment_naming(owner, &open.board, &noisy, &[&focus]).await;
+    }
+    // `bridge` has 2 distinct directed edges with `focus` (`focus -> bridge` and `bridge -> focus`).
+    card_names(owner, TEST_WS, &focus, &[&bridge]).await;
+    card_names(owner, TEST_WS, &bridge, &[&focus]).await;
+
+    let cut = around(reader, &focus, "&depth=1&limit=2").await.value();
+    assert_eq!(
+        node_ids(&cut),
+        sorted(&[&focus, &bridge]),
+        "bridge (2 distinct edges) must outrank noisy (1 edge across 8 comments): {cut}"
+    );
+    assert_eq!(cut["truncated"], true);
+    th.teardown().await;
+}
+
+/// `[P2-3]` Local graph discovers incoming `CardRelation` edges pointing into `focus`
+/// symmetrically with outgoing relations, even with no body wikilink between them.
+#[tokio::test]
+async fn local_graph_discovers_incoming_card_relations_without_wikilinks() {
+    let th = Setup::native().start().await.init_basic().await;
+    let (owner, reader) = (&th.client, &th.client2);
+    let board: Value = owner
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID, "visibility": "open", "title": "Deps",
+                "cardProperties": [
+                    {"id": "rel", "name": "Blocks", "type": "relation", "options": []},
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    let board_id = board["id"].as_str().expect("board id");
+    let card_a = card_of(owner, TEST_WS, board_id, "Card A").await;
+    let card_b = card_of(owner, TEST_WS, board_id, "Card B").await;
+    owner
+        .patch(
+            &format!("{TEST_WS}/cards/{card_b}"),
+            &json!({"updatedProperties": {"rel": [{"card": card_a, "kind": "fs"}]}}),
+        )
+        .await
+        .check_ok();
+
+    let around_a = around(reader, &card_a, "&depth=1").await.value();
+    assert_eq!(
+        node_ids(&around_a),
+        sorted(&[&card_a, &card_b]),
+        "focusId=A must discover incoming Card B: {around_a}"
+    );
+    let rel_edge = around_a["edges"]
+        .as_array()
+        .expect("edges")
+        .iter()
+        .find(|e| e["kind"] == "card_relation")
+        .unwrap_or_else(|| panic!("expected card_relation edge in {around_a}"));
+    assert_eq!(rel_edge["sourceId"], card_b.as_str());
+    assert_eq!(rel_edge["targetId"], card_a.as_str());
+    assert_eq!(rel_edge["relationKind"], "fs");
+    assert_eq!(around_a["truncated"], false);
     th.teardown().await;
 }

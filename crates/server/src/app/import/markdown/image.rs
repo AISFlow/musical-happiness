@@ -122,7 +122,7 @@ impl Converter<'_> {
         for frame in self.frames.iter().rev() {
             match frame {
                 Frame::Paragraph(_) | Frame::Link { .. } => {}
-                Frame::Root(_) | Frame::Details { .. } => return true,
+                Frame::Root(_) | Frame::Details { kept: true, .. } => return true,
                 _ => return false,
             }
         }

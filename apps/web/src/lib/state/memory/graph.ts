@@ -155,12 +155,18 @@ function linksAmong(
       : undefined;
   };
   const links: Link[] = [];
+  const seenLinks = new Set<string>();
   for (const block of world.blocks.values()) {
     const source = block.type === 'comment' ? block.parentId : block.id;
     if (!candidates.has(source)) continue;
     for (const named of linkedIn(block.body)) {
       const target = endOf(named);
-      if (target !== undefined && target !== source) links.push({ source, target });
+      if (target === undefined || target === source) continue;
+      const key = `${source}\0${target}`;
+      if (!seenLinks.has(key)) {
+        seenLinks.add(key);
+        links.push({ source, target });
+      }
     }
   }
   return links;

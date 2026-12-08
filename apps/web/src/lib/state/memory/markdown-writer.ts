@@ -98,8 +98,11 @@ function block(node: DocNode): string {
     case 'horizontalRule':
       return '---';
     case 'transclusion': {
+      const id = attr(node, 'id');
       const heading = attr(node, 'heading');
-      return `![[${attr(node, 'id')}${heading === '' ? '' : `#${heading}`}]]`;
+      const showHeading =
+        heading !== '' && heading.trim() === heading && !/[[\]|\\\r\n]/.test(heading);
+      return showHeading ? `![[${id}#${heading}]]` : `![[${id}]]`;
     }
     default:
       return node.content?.some((child) => child.type === 'text')
