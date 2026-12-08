@@ -1,16 +1,21 @@
 /**
  * Saving a board, a wiki, a course or a diary from the sidebar, apart from
  * the list, which is long: as an archive (`.fvoci`), which an import makes
- * again whole, or as Markdown files (`.zip`), for another tool. A trip has
- * neither: its plan is not blocks, and it is saved by its own exports.
+ * again whole, or as Markdown files (`.zip`), for another tool; a wiki also
+ * as an Obsidian vault (`.zip`), its pages notes with their front matter and
+ * their links by title. A trip has none: its plan is not blocks, and it is
+ * saved by its own exports.
  */
 import DownloadIcon from '@lucide/svelte/icons/download';
 import FileTextIcon from '@lucide/svelte/icons/file-text';
+import GemIcon from '@lucide/svelte/icons/gem';
+import UploadIcon from '@lucide/svelte/icons/upload';
 
 import type { MenuAction } from '$lib/components/menu/actions.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import { saveBlob } from '$lib/save.ts';
 import type { Container } from '$lib/logic/wire.ts';
+import { isGuest } from '$lib/state/people.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 import { exportContainerMarkdown } from '$lib/state/workspace-sync.ts';
 
@@ -25,6 +30,34 @@ async function exportMarkdown(workspace: Workspace, containerId: string): Promis
   const { transfers, backend, containers } = workspace;
   const zip = await exportContainerMarkdown(transfers, backend, containers, containerId);
   if (zip) saveBlob(zip.bytes, zip.name);
+}
+
+/** Saves the wiki as an Obsidian vault, once it has all arrived. */
+async function exportVault(workspace: Workspace, wikiId: string): Promise<void> {
+  const { transfers, backend, containers } = workspace;
+  const vault = backend.knowledge?.exportVault;
+  if (!vault) return;
+  const title = containers.find((one) => one.id === wikiId)?.title ?? '';
+  const zip = await transfers.run('export', `vault ${wikiId}`, title, (options) =>
+    vault(wikiId, options),
+  );
+  if (zip) saveBlob(zip.bytes, zip.name);
+}
+
+/** Asks for a vault's ZIP, and brings it in as a wiki of its own. */
+function importVault(workspace: Workspace): void {
+  const field = document.createElement('input');
+  field.type = 'file';
+  field.accept = '.zip,application/zip';
+  field.addEventListener(
+    'change',
+    () => {
+      const file = field.files?.[0];
+      if (file) void workspace.importArchive(file, 'obsidian');
+    },
+    { once: true },
+  );
+  field.click();
 }
 
 /**
@@ -53,7 +86,32 @@ export function exportActions(
     separated,
     run: () => void exportContainer(workspace, containerId),
   };
-  if (!workspace.backend.markdown) return [archive];
+  const wiki = kind === 'wiki' && workspace.backend.knowledge !== undefined;
+  const vault: MenuAction[] = [
+    ...(wiki && workspace.backend.knowledge.exportVault
+      ? [
+          {
+            id: 'export-vault',
+            label: m.shell_export_vault(),
+            icon: GemIcon,
+            run: () => void exportVault(workspace, containerId),
+          },
+        ]
+      : []),
+    ...(wiki && !isGuest(workspace)
+      ? [
+          {
+            id: 'import-vault',
+            label: m.shell_import_vault(),
+            icon: UploadIcon,
+            run: () => {
+              importVault(workspace);
+            },
+          },
+        ]
+      : []),
+  ];
+  if (!workspace.backend.markdown) return [archive, ...vault];
   return [
     archive,
     {
@@ -62,5 +120,6 @@ export function exportActions(
       icon: FileTextIcon,
       run: () => void exportMarkdown(workspace, containerId),
     },
+    ...vault,
   ];
 }

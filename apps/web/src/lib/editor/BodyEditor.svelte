@@ -36,6 +36,7 @@
 
   import { slashEntries } from './block-menu.ts';
   import { boardViewEntry, type BoardViewOptions } from './board-view.ts';
+  import { noteQueryEntry } from './note-query.ts';
   import { BodyTidy, fromTidy } from './body-tidy.ts';
   import EditorTools from './EditorTools.svelte';
   import { BODY_FIELD, type BodyEditorProps, type BodyReferences } from './body-editor.ts';
@@ -54,7 +55,7 @@
   import type { ReferenceOptions } from './reference.ts';
   import { emptyDoc, isEmptyDoc, toStoredDoc, validateDoc, type DocNode } from './schema.ts';
   import { choiceList, suggestionList } from './suggestion-list.ts';
-  import { SlashMenu } from './slash-menu.ts';
+  import { SlashMenu, type SlashEntry } from './slash-menu.ts';
   import { BodyUpload, fromUpload } from './uploads.ts';
   import { SaveKey } from './save-key.ts';
 
@@ -66,6 +67,7 @@
     resolveUser,
     references,
     boardViews,
+    notes,
     onChange,
     onFocus,
     onBlur,
@@ -179,6 +181,7 @@
     seen: (id) => references?.seen(id) ?? Promise.resolve(false),
     render: suggestionList({ kind: 'reference', label: m.editor_suggest_references }),
     renderNumbered: suggestionList({ kind: 'card-number', label: m.editor_suggest_board_cards }),
+    stubs: { maker: () => references?.stub, hint: m.editor_stub_hint() },
   };
 
   /**
@@ -216,6 +219,11 @@
       }
     : { allowed: false };
   const viewEntries = viewHost ? boardViewEntry(viewHost.choose) : undefined;
+  /** The board view's entry, and a question of the notes' where the body asks them (note-query.ts). */
+  const placedEntries = (current: Editor): SlashEntry[] => [
+    ...(viewEntries?.(current) ?? []),
+    ...(notes ? [noteQueryEntry()] : []),
+  ];
   /** The studios, where the body's page offers them; read when the editor is made. */
   const studio = untrack(() => academic);
   const filingStudio = untrack(() => filing);
@@ -223,7 +231,7 @@
   /** The slash menu: the kinds of block, tables, board views, and a file where files can be added (block-menu.ts). */
   const slashMenu = SlashMenu.configure({
     entries: (current) =>
-      slashEntries(current, uploadFile !== undefined, viewEntries, studio, filingStudio),
+      slashEntries(current, uploadFile !== undefined, placedEntries, studio, filingStudio),
     render: suggestionList({ kind: 'slash', label: m.editor_slash_label }),
   });
 
@@ -271,6 +279,7 @@
           mention,
           reference,
           boardView,
+          notes: () => notes,
           emoji: {
             search: async (query) => {
               const found = searchEmoji(await loadEmoji(getLocale()), query);

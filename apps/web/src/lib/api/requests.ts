@@ -42,6 +42,7 @@ import { downloadWithProgress } from './download.ts';
 import { ServerEmailChange } from './email-change.ts';
 import { ServerFavorites } from './favorites.ts';
 import { ServerGraph } from './graph.ts';
+import { ServerKnowledge } from './knowledge.ts';
 import { ServerFileVersions } from './file-versions.ts';
 import type { ApiPath, Http, RequestOptions } from './http.ts';
 import { ServerMarkdowns } from './markdowns.ts';
@@ -109,6 +110,8 @@ export class ServerRequests extends AccountRequests implements TrashReads {
   readonly graph: ServerGraph;
   /** Bodies in Markdown, and containers as ZIPs of Markdown files. */
   readonly markdown: ServerMarkdowns;
+  /** What pages say of themselves and of each other: front matter, links by title, mentions, questions, canvases. */
+  readonly knowledge: ServerKnowledge;
   /** The emoji the reader answers comments, cards, pages and units with. */
   readonly reactions: ServerReactions;
   /** Personal time tracking entries and active timer of the signed-in reader. */
@@ -242,6 +245,17 @@ export class ServerRequests extends AccountRequests implements TrashReads {
           underWorkspace('/containers/{containerId}/markdown/export'),
           this.workspaceOf({ containerId }),
           'markdown.zip',
+          options,
+        ),
+    );
+    this.knowledge = new ServerKnowledge(
+      (path, params, options, workspaceId) => this.inWorkspace(path, params, options, workspaceId),
+      (path, params, fallbackName, options) =>
+        downloadWithProgress(
+          http,
+          underWorkspace(path),
+          this.workspaceOf(params),
+          fallbackName,
           options,
         ),
     );

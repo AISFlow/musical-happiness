@@ -37,6 +37,7 @@
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
+  import { mountNoteQueries, type NoteQueryHost } from './note-query.ts';
   import { renderBody } from './render.ts';
 
   interface Props {
@@ -50,6 +51,8 @@
     references?: ReferenceDrawing;
     /** What draws the views of the board views of a card's, a page's or a unit's body. */
     boardViews?: BoardViewHost | undefined;
+    /** What the questions of the notes of the body ask; without it they are their text. */
+    notes?: NoteQueryHost | undefined;
     /** Shown in place of a body that cannot be shown; gets what is wrong with it. */
     invalid?: Snippet<[problems: string[]]>;
     /** Shown in place of an empty body. */
@@ -65,6 +68,7 @@
     taskLabel,
     references,
     boardViews,
+    notes,
     invalid,
     empty,
     zoomImages = true,
@@ -108,6 +112,7 @@
     }}
     {@attach (element: HTMLElement) => attachReferences(element, references, nodes)}
     {@attach (element: HTMLElement) => mountBoardViews(element, boardViews?.mount, nodes)}
+    {@attach (element: HTMLElement) => mountNoteQueries(element, notes, nodes)}
     {@attach (element: HTMLElement) => drawCodeBlocksLater(element, CODE_COPY_TEXTS, nodes)}
     {@attach (element: HTMLElement) => zoomImagesIn(element, zoomImages, nodes)}
   ></div>

@@ -39,6 +39,7 @@
   import { wikiRevisionsDialogChunk } from './wiki-revisions-chunk.ts';
   import { bodyReferences } from '$lib/features/card/body-references.ts';
   import CardBacklinks from '$lib/features/card/CardBacklinks.svelte';
+  import PagePropertiesBar from '$lib/features/card/knowledge/PagePropertiesBar.svelte';
   import CardBody from '$lib/features/card/CardBody.svelte';
   import CardComments from '$lib/features/card/CardComments.svelte';
   import CommentReactions from '$lib/features/card/CommentReactions.svelte';
@@ -317,6 +318,15 @@
           <NotFound {router} />
         {/snippet}
         {#snippet body(page: PageStore, outlined: Attachment<HTMLElement>)}
+          <!-- Its front matter: tags, other names and properties, read for the page it is drawn for. -->
+          {#key page.pageId}
+            <PagePropertiesBar
+              {workspace}
+              wikiId={wiki.wikiId}
+              pageId={page.pageId}
+              canEdit={wiki.canEdit}
+            />
+          {/key}
           <!-- The page's body is edited together as a card's is, in the page's own room; its headings are the outline. -->
           <div {@attach outlined}>
             <CardBody

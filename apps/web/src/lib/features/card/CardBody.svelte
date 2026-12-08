@@ -375,6 +375,7 @@
           {resolveUser}
           {references}
           boardViews={of === 'entry' ? undefined : boardViews}
+          notes={of === 'entry' ? undefined : references?.notes}
           {academic}
           {filing}
           label={words.label()}
@@ -399,6 +400,7 @@
         {resolveUser}
         {references}
         boardViews={of === 'entry' ? undefined : boardViews}
+        notes={of === 'entry' ? undefined : references?.notes}
         class="text-base"
       >
         {#snippet empty()}

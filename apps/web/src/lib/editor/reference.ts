@@ -26,6 +26,7 @@ import { drawReference, openClickedReference, type ReferenceDrawing } from './re
 import { COPIED_CARD_LINK } from '$lib/logic/card-numbers.ts';
 
 import { isBlockId } from './schema.ts';
+import { STUB_VALUE_PREFIX, stubLinks, type StubLinkOptions } from './stub-links.ts';
 import { keepTouchFromText } from './touch-press.ts';
 
 export interface ReferenceOptions {
@@ -42,6 +43,8 @@ export interface ReferenceOptions {
   render?: SuggestionRenderer;
   /** The list of what `#` offers. */
   renderNumbered?: SuggestionRenderer;
+  /** The links by title that wait for their page: drawn, and made a page when pressed. */
+  stubs?: StubLinkOptions;
 }
 
 /** The longest title that is looked for after `[[`. */
@@ -180,11 +183,20 @@ export const Reference = Node.create<ReferenceOptions>({
         findSuggestionMatch,
         items: ({ query }) => items(query),
         command: ({ editor: current, range, props }) => {
+          // A title no page has yet is put as a link by title, which waits for its page.
+          const waiting = props.value.startsWith(STUB_VALUE_PREFIX)
+            ? props.value.slice(STUB_VALUE_PREFIX.length)
+            : undefined;
           const reference = { type: name, attrs: { id: props.value } };
           current
             .chain()
             .focus()
-            .insertContentAt(range, [reference, { type: 'text', text: ' ' }])
+            .insertContentAt(
+              range,
+              waiting === undefined
+                ? [reference, { type: 'text', text: ' ' }]
+                : [{ type: 'text', text: `[[${waiting}]] ` }],
+            )
             .run();
         },
         ...(render ? { render } : {}),
@@ -193,6 +205,7 @@ export const Reference = Node.create<ReferenceOptions>({
       offering('[[', referenceMatch, (query) => options.search(query), options.render),
       offering('#', cardNumberMatch, (query) => options.numbered(query), options.renderNumbered),
       pastedAddresses(name, options),
+      ...(options.stubs ? [stubLinks(options.stubs)] : []),
     ];
   },
 });
