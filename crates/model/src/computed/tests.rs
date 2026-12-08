@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use jiff::tz::TimeZone;
 use serde_json::json;
 
+use super::board::leading_number;
 use super::{
-    BoardCards, ComputedCard, ComputedPlan, RollupAggregate, RollupSettings, RollupSource,
+    BoardCards, COMPUTED_TEXT_BYTES, ComputedCard, ComputedPlan, RollupAggregate, RollupSettings,
+    RollupSource,
 };
-use crate::JsonMap;
 use crate::board_ops::DoneWhen;
 use crate::card_property::{
     CardPropertyDefinition, CardPropertyError, PropertyOption, PropertyType,
@@ -16,6 +17,7 @@ use crate::formula::{
     Clock, ComputedValue, DatePoint, FormulaErrorKind, FormulaFault, FormulaType, FormulaValue,
 };
 use crate::scheduling::deadline::DeadlineTzMode;
+use crate::{Container, ContainerPatch, JsonMap};
 
 /// 2026-03-05 12:00 UTC.
 const NOW: i64 = 1_772_712_000_000;
@@ -81,6 +83,10 @@ impl Board {
     }
 
     fn computed(&self) -> HashMap<String, HashMap<String, FormulaValue>> {
+        self.computed_within(COMPUTED_TEXT_BYTES)
+    }
+
+    fn computed_within(&self, text_bytes: usize) -> HashMap<String, HashMap<String, FormulaValue>> {
         let plan = ComputedPlan::of(&self.definitions).expect("a plan");
         let cards: Vec<ComputedCard<'_>> = self
             .cards
@@ -106,7 +112,7 @@ impl Board {
         self.cards
             .iter()
             .map(|(id, _, _)| id.clone())
-            .zip(plan.values(&board))
+            .zip(plan.values_within(&board, text_bytes))
             .collect()
     }
 
@@ -522,4 +528,82 @@ fn a_definition_with_a_member_of_another_kind_is_refused() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_number_property_is_the_number_its_text_begins_with_as_the_web_app_reads_it() {
+    for (text, number) in [
+        ("12 kg", 12.0),
+        ("12", 12.0),
+        (" -1.5e3 m", -1500.0),
+        ("1.", 1.0),
+        (".5", 0.5),
+        ("+3e", 3.0),
+        ("4E+2x", 400.0),
+    ] {
+        assert_eq!(leading_number(text), Some(number), "{text}");
+    }
+    for text in ["", "kg", "-", ".", "e5", "-.e1"] {
+        assert_eq!(leading_number(text), None, "{text}");
+    }
+    let board = Board::new(vec![
+        property("w", "Weight", PropertyType::Number),
+        formula("d", "Double", "prop(\"Weight\") * 2"),
+    ])
+    .card("kg", "", json!({"w": "12 kg"}))
+    .card("plain", "", json!({"w": "12"}));
+    assert_eq!(board.value("kg", "d"), FormulaValue::Number(24.0));
+    assert_eq!(board.value("plain", "d"), FormulaValue::Number(24.0));
+}
+
+#[test]
+fn the_texts_of_a_board_keep_to_a_budget_together_past_which_a_text_is_too_long() {
+    let board = Board::new(vec![
+        property("t", "T", PropertyType::Text),
+        formula("f", "F", "prop(\"T\")"),
+    ])
+    .card("a", "", json!({"t": "0123456789"}))
+    .card("b", "", json!({"t": "0123456789"}))
+    .card("c", "", json!({"t": "0123"}));
+    let computed = board.computed_within(15);
+    assert_eq!(
+        computed["a"]["f"],
+        FormulaValue::Text("0123456789".to_owned())
+    );
+    assert_eq!(
+        computed["b"]["f"],
+        FormulaValue::Fault(FormulaFault::TextTooLong)
+    );
+    assert_eq!(computed["c"]["f"], FormulaValue::Text("0123".to_owned()));
+}
+
+#[test]
+fn a_patch_that_renames_properties_renames_the_references_of_all_at_once() {
+    for (names, expected) in [
+        (["B", "C"], "prop(\"B\") - prop(\"C\")"),
+        (["B", "A"], "prop(\"B\") - prop(\"A\")"),
+    ] {
+        let mut board = Container {
+            card_properties: vec![
+                property("a", "A", PropertyType::Number),
+                property("b", "B", PropertyType::Number),
+                formula("f", "F", "prop(\"A\") - prop(\"B\")"),
+            ],
+            ..Container::default()
+        };
+        ContainerPatch {
+            updated_card_properties: vec![
+                property("a", names[0], PropertyType::Number),
+                property("b", names[1], PropertyType::Number),
+            ],
+            ..ContainerPatch::default()
+        }
+        .apply(&mut board);
+        let renamed = board
+            .card_properties
+            .iter()
+            .find(|definition| definition.id == "f")
+            .and_then(|definition| definition.formula.as_deref());
+        assert_eq!(renamed, Some(expected), "{names:?}");
+    }
 }

@@ -11,7 +11,13 @@ use super::{ComputedPlan, RollupSource, Step};
 use crate::JsonMap;
 use crate::board_ops::{DoneWhen, is_card_done};
 use crate::card_property::{CardPropertyDefinition, CardPropertyError, PropertyType};
-use crate::formula::{Clock, ComputedValue, DatePoint, FormulaValue};
+use crate::formula::{Clock, ComputedValue, DatePoint, FormulaFault, FormulaValue};
+
+/// How many bytes of text a board's computed values hold together, at most: a text that
+/// does not fit in what is left is [`FormulaFault::TextTooLong`], as one past
+/// [`crate::formula::FORMULA_MAX_TEXT_CHARS`] is, so that ten thousand cards of a hundred
+/// formulas of long texts do not fill the server's memory.
+pub const COMPUTED_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// A card as its computed values are made of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,9 +131,21 @@ impl BoardSource {
 
 impl ComputedPlan {
     /// The computed values of the board's cards, every property of the plan for every
-    /// card of `board`, as [`FormulaValue`]s by card and by property.
+    /// card of `board`, as [`FormulaValue`]s by card and by property; their texts within
+    /// [`COMPUTED_TEXT_BYTES`] together.
     #[must_use]
     pub fn values(&self, board: &BoardCards<'_>) -> Vec<HashMap<String, FormulaValue>> {
+        self.values_within(board, COMPUTED_TEXT_BYTES)
+    }
+
+    /// [`Self::values`], with texts of at most `text_bytes` bytes together, in the
+    /// order they are computed.
+    pub(super) fn values_within(
+        &self,
+        board: &BoardCards<'_>,
+        text_bytes: usize,
+    ) -> Vec<HashMap<String, FormulaValue>> {
+        let mut left = text_bytes;
         let mut computed: Vec<HashMap<String, FormulaValue>> =
             vec![HashMap::new(); board.cards.len()];
         if self.steps.is_empty() {
@@ -209,7 +227,7 @@ impl ComputedPlan {
                         }
                     }
                 };
-                computed[at].insert(step.id().to_owned(), value);
+                computed[at].insert(step.id().to_owned(), within(value, &mut left));
             }
         }
         computed
@@ -232,8 +250,22 @@ impl ComputedPlan {
     }
 }
 
-/// What a formula reads of a card's stored value of a property: a number of a number
-/// property's text (as `Number()` reads it, finite), a checkbox's state, a date value's
+/// `value`, or [`FormulaFault::TextTooLong`] for a text longer than the `left` bytes of
+/// the board's budget of texts, which a text that fits takes its bytes from.
+fn within(value: FormulaValue, left: &mut usize) -> FormulaValue {
+    let size = match &value {
+        FormulaValue::Text(text) => text.len(),
+        _ => 0,
+    };
+    if size > *left {
+        return FormulaValue::Fault(FormulaFault::TextTooLong);
+    }
+    *left -= size;
+    value
+}
+
+/// What a formula reads of a card's stored value of a property: the number a number
+/// property's text begins with ([`leading_number`], finite), a checkbox's state, a date value's
 /// first point (a whole day of a property whose deadlines end in UTC or Anywhere on
 /// Earth as the moment it ends), the card's times, an option's label, the labels of options joined
 /// by `, `, and texts as they are.
@@ -242,9 +274,7 @@ fn stored_value(definition: &CardPropertyDefinition, card: &ComputedCard<'_>) ->
     match definition.property_type {
         PropertyType::Number => value
             .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-            .and_then(|text| text.parse::<f64>().ok())
+            .and_then(leading_number)
             .filter(|number| number.is_finite())
             .map_or(FormulaValue::Empty, FormulaValue::number),
         PropertyType::Checkbox => {
@@ -298,6 +328,43 @@ fn stored_value(definition: &CardPropertyDefinition, card: &ComputedCard<'_>) ->
         | PropertyType::Formula
         | PropertyType::Rollup => FormulaValue::Empty,
     }
+}
+
+/// The number a number property's text begins with, as the web app reads it
+/// (`Number.parseFloat`) and as the store keeps it (a text that begins with a digit,
+/// after a sign): `12 kg` is 12, `-1.5e3 m` is −1500, `1.` is 1. `None` for a text that
+/// begins with no number.
+pub(super) fn leading_number(text: &str) -> Option<f64> {
+    let text = text.trim_start();
+    let bytes = text.as_bytes();
+    let digits_from = |from: usize| {
+        bytes[from.min(bytes.len())..]
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count()
+    };
+    let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
+    let whole = digits_from(end);
+    end += whole;
+    let mut mantissa = whole;
+    if bytes.get(end) == Some(&b'.') {
+        let fraction = digits_from(end + 1);
+        mantissa += fraction;
+        if mantissa > 0 {
+            end += 1 + fraction;
+        }
+    }
+    if mantissa == 0 {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(bytes.get(end + 1), Some(b'+' | b'-')));
+        let exponent = digits_from(end + 1 + sign);
+        if exponent > 0 {
+            end += 1 + sign + exponent;
+        }
+    }
+    text[..end].parse().ok()
 }
 
 /// The first point of a date value: its day, or its moment.

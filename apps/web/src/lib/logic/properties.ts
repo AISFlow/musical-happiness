@@ -212,13 +212,23 @@ const dayOfMoment = (
 const UNKNOWN_BEHAVIOR = behavior({});
 
 /**
+ * A formula or a rollup: computed by the server for each card, never stored on the card
+ * or edited. Its column's footer counts nothing: what a card stores of it is nothing, which
+ * a count would take for empty.
+ */
+const COMPUTED_BEHAVIOR = behavior({
+  isReadOnly: true,
+  calculationOptions: ['none'],
+});
+
+/**
  * The behaviour of every kind of property. `file` has none of its own and behaves as
  * unknown, but in a CSV file, which names its files.
  */
 export const PROPERTY_BEHAVIORS: Record<PropertyType, PropertyBehavior> = {
-  // Computed by the server, never stored on a card: nothing of the card's own to show.
-  formula: UNKNOWN_BEHAVIOR,
-  rollup: UNKNOWN_BEHAVIOR,
+  // Computed by the server for each card, never stored on it.
+  formula: COMPUTED_BEHAVIOR,
+  rollup: COMPUTED_BEHAVIOR,
   text: textLike,
   url: textLike,
   email: textLike,

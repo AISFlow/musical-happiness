@@ -180,6 +180,50 @@ async fn a_formula_is_tried_on_the_board_before_it_is_saved() {
     ts.teardown().await;
 }
 
+/// The first formula of a board is tried on the board as it is: its properties and
+/// cards are read though nothing on it computes yet. A number property's text counts by
+/// the number it begins with, as the web app reads it.
+#[tokio::test]
+async fn the_first_formula_of_a_board_is_tried_on_its_properties_and_cards() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let made: Container = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/boards"),
+            &json!({
+                "workspaceId": TEST_WORKSPACE_ID,
+                "visibility": "private",
+                "title": "Weights",
+                "cardProperties": [
+                    {"id": "est", "name": "Estimate", "type": "number", "options": []},
+                ],
+            }),
+        )
+        .await
+        .created_json();
+    let heavy = card(
+        &ts,
+        &made.id,
+        &json!({"title": "A", "properties": {"est": "12 kg"}}),
+    )
+    .await;
+    let path = format!("{TEST_WS}/boards/{}/formula-preview", made.id);
+    for (formula, value) in [("prop(\"Estimate\") * 2", 24.0), ("1 + 1", 2.0)] {
+        let tried: Value = ts
+            .client
+            .post(&path, &json!({"formula": formula}))
+            .await
+            .ok_json();
+        assert!(tried.get("error").is_none(), "{formula}: {tried}");
+        assert_eq!(
+            tried["values"][&heavy.id],
+            json!({"type": "number", "value": value}),
+            "{formula}"
+        );
+    }
+    ts.teardown().await;
+}
+
 #[tokio::test]
 async fn whoever_may_not_read_the_board_is_told_nothing_it_computes() {
     let ts = Setup::native().start().await.init_basic().await;

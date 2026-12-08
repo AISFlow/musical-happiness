@@ -11,7 +11,7 @@ use crate::board_ops::DoneWhen;
 use crate::card_property::{
     CardPropertyDefinition, CardPropertyError, PropertyType, validate_card_property_shapes,
 };
-use crate::formula::rename_reference;
+use crate::formula::rename_references;
 
 /// A partial update of a `Container`. Absent members leave the board unchanged.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, utoipa::ToSchema)]
@@ -144,11 +144,12 @@ impl ContainerPatch {
                 by_id.insert(property.id.clone(), property.clone());
             }
         }
-        // A formula names properties by their names: a renamed one is named anew.
-        for (from, to) in &renamed {
+        // A formula names properties by their names: a renamed one is named anew, every
+        // rename at once, against the names from before the patch.
+        if !renamed.is_empty() {
             for property in by_id.values_mut() {
                 if let Some(text) = &property.formula
-                    && let Some(renamed) = rename_reference(text, from, to)
+                    && let Some(renamed) = rename_references(text, &renamed)
                 {
                     property.formula = Some(renamed);
                 }

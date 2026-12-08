@@ -21,6 +21,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use fvoci_model::computed::CardSource;
 use fvoci_model::{
     Block, BlockType, Card, Container, ContainerKind, ENTRY_DATE_FIELD, ENTRY_MOOD_FIELD,
     ENTRY_PLACE_FIELD, ENTRY_WEATHER_FIELD, FileRecord, PAGE_ICON_FIELD, PropertyType,
@@ -216,7 +217,7 @@ impl App {
                 .map(|record| (record.stored_name.clone(), record.name.nfc().collect()))
                 .collect(),
             cards: places.titles.clone(),
-            computed: self.computed_cells(reader, &container.id).await?,
+            computed: self.computed_cells(reader, container, &cards).await?,
         };
         for (id, (_, title)) in &places.blocks {
             names.cards.insert(id.clone(), title.clone());
@@ -226,15 +227,30 @@ impl App {
 }
 
 impl App {
-    /// The cells of the computed values of the board's cards, as `getBoardComputed`
-    /// answers them to `reader` (with no device: in the time zone of their settings).
+    /// The cells of the computed values of the exported `cards`, as `getBoardComputed`
+    /// answers them to `reader` (with no device: in the time zone of their settings), of
+    /// those very cards, so that a row's computed cells agree with its other cells.
     async fn computed_cells(
         &self,
         reader: MarkdownReader<'_>,
-        board_id: &str,
+        board: &Container,
+        cards: &[Card],
     ) -> Result<HashMap<String, HashMap<String, String>>, AppError> {
+        let mut sources: Vec<CardSource> = cards
+            .iter()
+            .map(|card| CardSource {
+                id: card.id.clone(),
+                parent_id: card.parent_id.clone(),
+                properties: card.properties.clone(),
+                created_at: card.created_at,
+                updated_at: card.updated_at,
+            })
+            .collect();
+        // Oldest first, as the board's own reading orders them: the budget of texts is
+        // spent on the same cells.
+        sources.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         let computed = self
-            .board_computed(reader.user_id, board_id, &super::Device::default())
+            .computed_of_cards(reader.user_id, board, sources, &super::Device::default())
             .await?;
         Ok(computed
             .cards
