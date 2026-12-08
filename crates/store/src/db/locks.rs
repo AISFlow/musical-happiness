@@ -327,9 +327,17 @@ pub(crate) enum LockRank {
     Catalog,
     /// An entry of a catalog (`catalog_entries`), held before the blob of its cover.
     CatalogEntry,
-    /// TUS upload session (`uploads`), held before blob catalog or storage counter updates.
+    /// TUS upload session (`uploads`), held before WebDAV nodes, blob catalog, or storage counters.
     Upload,
-    /// Content-addressed blob (`blobs`), held under `FOR UPDATE` in `blob_id` order.
+    /// The root of a WebDAV tree (`dav_nodes` with no parent), held by every change of
+    /// the tree before it reads the tree, the roots of two trees in the order of their
+    /// identifiers (`dav::tree`).
+    DavTree,
+    /// WebDAV tree node (`dav_nodes`), locked in sorted `id` order before `DavLock` and `Blob`.
+    DavNode,
+    /// WebDAV write lock (`dav_locks`), locked after its `dav_nodes` anchor and before `Blob`.
+    DavLock,
+    /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
     Blob,
     /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).
     OrgStorage,

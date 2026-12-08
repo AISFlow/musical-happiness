@@ -75,25 +75,26 @@ pub(crate) async fn remove_containers(
     let gone_files: Vec<&str> = files.iter().map(|file| file.id.as_str()).collect();
     let forgotten = crate::file_versions::forget(scope, &gone_files).await?;
     blob_refs.extend(forgotten.blob_refs);
-    // The covers of the catalog entries of a workspace that goes are given back in the
-    // same pass as its files: no blob is taken twice, nor out of order.
-    let covers = match which {
-        Trashed::OfWorkspace(workspace_id) => {
-            crate::catalogs::release_workspace_covers(scope, workspace_id).await?
-        }
-        Trashed::Due(_) => Vec::new(),
-    };
-    blob_refs.extend(
-        covers
-            .iter()
-            .map(|(blob, org, _)| (blob.clone(), org.clone())),
-    );
-    crate::blobs::dec_refs_in_tx(scope, &blob_refs).await?;
+    let mut deltas: Vec<_> = blob_refs
+        .into_iter()
+        .map(|(id, org)| (id, org, -1))
+        .collect();
     let mut freed_by_org: std::collections::BTreeMap<Option<String>, i64> =
         std::collections::BTreeMap::new();
-    for (_, org_id, bytes) in covers {
-        *freed_by_org.entry(org_id).or_default() += bytes;
+    // A workspace that goes takes its catalog covers and WebDAV drive along in the same
+    // pass as its boards' files, releasing blobs and bytes together.
+    if let Trashed::OfWorkspace(workspace_id) = which {
+        let covers = crate::catalogs::release_workspace_covers(scope, workspace_id).await?;
+        for (blob, org_id, bytes) in covers {
+            deltas.push((blob, org_id.clone(), -1));
+            *freed_by_org.entry(org_id).or_default() += bytes;
+        }
+        let (of_drive, bytes) =
+            crate::dav::tree::take_workspace_tree_in_tx(scope, workspace_id).await?;
+        deltas.extend(of_drive);
+        *freed_by_org.entry(None).or_default() += bytes;
     }
+    crate::blobs::adjust_refs_in_tx(scope, &deltas).await?;
     for (file, org_id) in files.iter().zip(file_orgs) {
         let bytes = forgotten
             .bytes_by_file

@@ -3,7 +3,7 @@
 
 use fvoci_model::catalog::{
     CATALOG_MAX_ENTRIES, CatalogEntry, CatalogEntryChange, CatalogEntryCursor, CatalogEntryDraft,
-    CatalogEntryFilter, CatalogEntryPage, LocationChange,
+    CatalogEntryFilter, CatalogEntryPage, LocationChange, PlaceNameChange,
 };
 use fvoci_model::{RefusalReason, Refusals, is_id, new_id};
 
@@ -124,7 +124,6 @@ fn push_change(sql: &mut Sql, change: &CatalogEntryChange) -> Result<(), StoreEr
         ("one_liner", &change.one_liner),
         ("notes", &change.notes),
         ("experienced_on", &change.experienced_on),
-        ("place_name", &change.place_name),
         ("region", &change.region),
         ("formatted_address", &change.formatted_address),
         ("maps_url", &change.maps_url),
@@ -132,6 +131,19 @@ fn push_change(sql: &mut Sql, change: &CatalogEntryChange) -> Result<(), StoreEr
     for (column, value) in texts {
         if let Some(value) = value {
             sql.push([", ", column, " = "]).bind(value.as_str());
+        }
+    }
+    match &change.place_name {
+        PlaceNameChange::Keep => {}
+        PlaceNameChange::Set(name) => {
+            sql.push_bind(", place_name = ", name.as_str());
+        }
+        PlaceNameChange::FillIfEmpty(label) => {
+            sql.push_bind(
+                ", place_name = CASE WHEN place_name = '' THEN ",
+                label.as_str(),
+            )
+            .push(" ELSE place_name END");
         }
     }
     if let Some(rating) = change.rating_half {

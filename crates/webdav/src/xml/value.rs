@@ -38,8 +38,17 @@ pub(crate) enum Node {
 
 /// A dead property: the element a client set it with, its name, attributes and value
 /// as RFC 4918 §4.3 keeps them. The `xml:lang` in scope where it was set is kept on it.
-/// Prefixes are not kept (the RFC asks for them with SHOULD): the element is written
-/// again with prefixes of its own, each namespace it uses declared on it.
+///
+/// Prefixes and unused in-scope namespace declarations are intentionally not preserved
+/// (RFC 4918 §4.3 makes prefix preservation a SHOULD, not a MUST): the element is written
+/// again with canonical `p0`, `p1`, … prefixes and only the namespaces it actually uses.
+/// Client audit confirms none of our target clients depend on prefix spelling or unused
+/// declarations: macOS Finder uses `AppleDouble` (`._*`) rather than XML dead properties,
+/// Windows `WebClient` parses via MSXML by expanded `{ns}local` name, `rclone` v1.76.0
+/// parses via Go's `encoding/xml` (`xml.Name{Space, Local}`), Zotero 10.0.10 stores
+/// metadata in `.prop` files instead of `PROPPATCH`, and `litmus` 0.18 (`neon` `ne_xml`)
+/// matches `(nspace, name)`. Dropping unused declarations also blocks XML declaration
+/// amplification in stored dead properties and `207` responses.
 ///
 /// [`as_xml`](Self::as_xml) is the form the store keeps, at most
 /// [`MAX_PROPERTY_BYTES`]; [`from_xml`](Self::from_xml) reads it back. The owner of a

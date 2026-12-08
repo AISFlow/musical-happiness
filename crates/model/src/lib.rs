@@ -1,5 +1,4 @@
-//! Wire types shared by the fvoci server and web client (camelCase / `snake_case` JSON,
-//! no I/O). Functions take timestamps in ms since Unix epoch; only [`new_id`] reads a clock.
+//! Wire types of the fvoci server and web client: no I/O, times in ms, [`new_id`] the clock.
 
 #[macro_use]
 mod words;
@@ -40,6 +39,7 @@ mod course_meeting;
 mod course_schedule;
 mod csv_cell;
 mod date_value;
+pub mod dav;
 mod deleted_item;
 mod diary;
 mod digest;

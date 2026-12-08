@@ -573,10 +573,16 @@ const NO_KEY_TRIGGERS: &[(&str, &str)] = &[
         "course_meetings",
         "course_meetings_course_of_its_organization",
     ),
+    // No key says a library item's file stays in the item's space: a node that leaves
+    // it, or is renamed to Finder metadata, lets go of the items that name it.
+    ("dav_nodes", "dav_nodes_release_library_items"),
     ("exam_scores", "exam_scores_course_of_its_organization"),
     // No key says who may be in a space: its owner alone, and no link leads
     // into one.
     ("invitations", "invitations_of_a_space"),
+    // No key says the file of a library item is a resource of its owner's space, or no
+    // Finder metadata: the node is checked when the item is written.
+    ("library_items", "library_items_dav_node_of_its_space"),
     // No key says a message's outcome is written once.
     ("mail_outbox", "mail_outbox_outcome_is_kept"),
     // No key: statutory 2-year immutability + one-time inspection of operator audit rows.
@@ -682,6 +688,12 @@ async fn every_key_without_the_organization_is_one_of_the_few_that_need_none() {
             ("category_containers", "(id)"),
             ("container_members", "(container_id, user_id)"),
             ("containers", "(id)"),
+            // An identifier the server makes; a device token is revoked by it and its
+            // owner before its organization is known.
+            ("dav_tokens", "(id)"),
+            // The digest of a secret the server makes; a device is signed in by it
+            // before its organization is known.
+            ("dav_tokens", "(token_hash)"),
             // Digest of the confirmation token, looked up before the organization is known.
             (
                 "edu_verification_requests",

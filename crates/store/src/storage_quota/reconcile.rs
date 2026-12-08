@@ -27,7 +27,11 @@ pub(super) async fn reconcile_one_org(
         )
         .bind(Id(org_id))
         .push(
-            "), 0) + COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
+            "), 0) + COALESCE((SELECT SUM(dn.size) FROM dav_nodes AS dn WHERE dn.org_id = ",
+        )
+        .bind(Id(org_id))
+        .push(
+            " AND dn.kind = 'resource'), 0) + COALESCE((SELECT SUM(COALESCE((tf->>'size')::bigint, 0)) \
               FROM deleted_containers AS d, jsonb_array_elements(d.files) AS tf \
               WHERE d.org_id = ",
         )
