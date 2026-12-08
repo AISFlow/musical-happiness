@@ -284,4 +284,116 @@ describe('Reader UI component regressions', () => {
       expect(store.notice).not.toContain('First paragraph');
     });
   });
+
+  it('keeps highlight trigger alive across touch selection collapse and resets popoverOpen on doc press', async () => {
+    const api = stubApi();
+    const store = new ReaderStore('ws', () => Promise.resolve(api));
+    const detail: ReaderItemDetail = {
+      item: makeItem('art-touch'),
+      contentMarkdown: 'Select these words in the article.',
+      highlights: [],
+    };
+    render(ReaderArticle, { props: { store, detail, onBack: vi.fn() } });
+
+    const selectPassage = (): Selection | null => {
+      const textNode = screen.getByTestId('reader-body').querySelector('p')?.firstChild;
+      if (!textNode) throw new Error('missing text node');
+      const range = document.createRange();
+      range.setStart(textNode, 0);
+      range.setEnd(textNode, 12);
+      range.getBoundingClientRect = () => ({
+        top: 10,
+        bottom: 30,
+        left: 10,
+        right: 110,
+        width: 100,
+        height: 20,
+        x: 10,
+        y: 10,
+        toJSON: () => ({}),
+      });
+      const sel = document.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      document.dispatchEvent(new Event('selectionchange'));
+      flushSync();
+      return sel;
+    };
+
+    const sel = selectPassage();
+    const openBtn = screen.getByTestId('reader-highlight-open');
+    await fireEvent.pointerDown(openBtn, { pointerType: 'touch' });
+    sel?.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    flushSync();
+    expect(screen.getByTestId('reader-highlight-open')).toBeInTheDocument();
+
+    await fireEvent.pointerUp(window, { pointerType: 'touch' });
+    await fireEvent.click(openBtn);
+    expect(await screen.findByTestId('reader-highlight-panel')).toBeInTheDocument();
+
+    // Pressing in .doc dismisses passage AND resets popoverOpen so next selection stays closed.
+    await fireEvent.pointerDown(screen.getByTestId('reader-body'), { pointerType: 'touch' });
+    flushSync();
+    expect(screen.queryByTestId('reader-highlight-open')).toBeNull();
+
+    selectPassage();
+    expect(screen.getByTestId('reader-highlight-open')).toBeInTheDocument();
+    expect(screen.queryByTestId('reader-highlight-panel')).toBeNull();
+
+    // Keyboard focus on the trigger holds it through WebKit selection collapse until focus leaves.
+    const nextBtn = screen.getByTestId('reader-highlight-open');
+    nextBtn.focus();
+    sel?.removeAllRanges();
+    document.dispatchEvent(new Event('selectionchange'));
+    flushSync();
+    expect(screen.getByTestId('reader-highlight-open')).toBeInTheDocument();
+
+    nextBtn.blur();
+    await fireEvent.focusOut(nextBtn);
+    await Promise.resolve();
+    flushSync();
+    expect(screen.queryByTestId('reader-highlight-open')).toBeNull();
+  });
+
+  it('does not call onBack when user switches to another article while delete is in flight', async () => {
+    let finishDelete!: () => void;
+    const deleteItem = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finishDelete = resolve;
+        }),
+    );
+    const api = stubApi({ deleteItem });
+    const store = new ReaderStore('ws', () => Promise.resolve(api));
+    const onBack = vi.fn();
+    const detail: ReaderItemDetail = {
+      item: makeItem('art-del'),
+      contentMarkdown: 'Article to delete.',
+      highlights: [],
+    };
+    const other: ReaderItemDetail = {
+      item: makeItem('art-next'),
+      contentMarkdown: 'Newly opened article.',
+      highlights: [],
+    };
+    store.items = [detail.item, other.item];
+    store.open = detail;
+
+    render(ReaderArticle, { props: { store, detail, onBack } });
+    await fireEvent.click(screen.getByTestId('reader-delete'));
+    const dialog = await screen.findByTestId('confirm-dialog');
+    const confirmBtn = dialog.querySelectorAll('button')[1];
+    if (!confirmBtn) throw new Error('missing confirm button');
+    await fireEvent.click(confirmBtn);
+
+    // User switches to another article before DELETE settles.
+    store.open = other;
+    finishDelete();
+    await waitFor(() => {
+      expect(deleteItem).toHaveBeenCalledWith('ws', 'art-del');
+    });
+    expect(store.open.item.id).toBe('art-next');
+    expect(onBack).not.toHaveBeenCalled();
+  });
 });

@@ -1,14 +1,4 @@
-<!--
-  The article open in the reader: its title and where it is from, the saved copy
-  it is read from (with a link to the original), its tools (star, archive, unread,
-  and the type: serif or sans, larger or not, kept on this device), then the
-  text, drawn from its Markdown (reader-markdown.ts) with its highlights marked.
-
-  Choosing a passage of the text offers "하이라이트" beside it, which opens the
-  colour and the note (ReaderHighlightPopover). The highlights are listed beside
-  the text where the pane is wide enough, under it otherwise (ReaderHighlights).
-  An address that ends in `#hl-{id}` (the way back from a card) scrolls to it.
--->
+<!-- Open reader article: title, tools, Markdown body with highlights, and `#hl-{id}` scroll. -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import ArchiveIcon from '@lucide/svelte/icons/archive';
@@ -39,35 +29,28 @@
   let { store, detail, onBack }: Props = $props();
 
   const item = $derived(detail.item);
-  const marksKey = $derived(
-    detail.highlights.map((h) => `${h.id}:${h.color}:${h.startOffset}:${h.endOffset}`).join('|'),
+  const renderKey = $derived(
+    `${detail.item.id}\0${detail.contentMarkdown}\0${detail.highlights.map((h) => `${h.id}:${h.color}:${h.startOffset}:${h.endOffset}`).join('|')}`,
   );
-  const renderKey = $derived(`${detail.item.id}\0${detail.contentMarkdown}\0${marksKey}`);
   let typography = $state(readTypography());
   let body = $state<HTMLElement | null>(null);
   let wrap = $state<HTMLElement | null>(null);
-
-  /** The passage chosen, kept while its popover is open even as the selection goes. */
+  let markBox: HTMLElement | null = null;
   let passage = $state.raw<{ start: number; end: number; text: string } | undefined>();
   let popoverOpen = $state(false);
+  let pressingMark = false;
   let confirmingDelete = $state(false);
   let at = $state.raw<{ top: number; left: number }>({ top: 0, left: 0 });
-
-  /** Last rendered content+marks key so metadata-only updates never wipe DOM or selections. */
   let drawnKey: string | undefined;
-  /** The last `#hl-` fragment scrolled to, allowing same-item jumps to other highlights. */
   let followedHash: string | undefined;
 
-  const published = $derived(
-    item.publishedAt === null
-      ? ''
-      : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(item.publishedAt),
-  );
   const meta = $derived(
     [
       item.siteName,
       item.author,
-      published,
+      item.publishedAt === null
+        ? ''
+        : new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium' }).format(item.publishedAt),
       m.reader_minutes({ minutes: Math.max(item.readingMinutes, 1) }),
     ]
       .filter(Boolean)
@@ -98,11 +81,27 @@
     followHash();
   }
 
+  function clearPassage(): void {
+    passage = undefined;
+    popoverOpen = false;
+    pressingMark = false;
+  }
+
+  function endMarkPress(): void {
+    if (!pressingMark) return;
+    setTimeout(() => {
+      pressingMark = false;
+      chose();
+    }, 0);
+  }
+
   function chose(): void {
     if (!body || !wrap) return;
     const chosen = selectionIn(body, document.getSelection());
     if (!chosen) {
-      if (!popoverOpen) passage = undefined;
+      if (!popoverOpen && !pressingMark && !markBox?.contains(document.activeElement)) {
+        clearPassage();
+      }
       return;
     }
     const range = document.getSelection()?.getRangeAt(0);
@@ -117,39 +116,58 @@
     }
   }
 
-  /** Keeps the passage chosen as a highlight; undefined on success or problem text on failure. */
   async function keep(note: string, color: HighlightColor): Promise<string | undefined> {
     const chosen = passage;
     if (!chosen) return m.reader_problem_invalid();
     const made = await store.highlight(chosen, note, color);
     if (!made) return store.notice || m.reader_problem_offline();
-    passage = undefined;
+    clearPassage();
     document.getSelection()?.removeAllRanges();
     return undefined;
   }
 
   async function removeItem(): Promise<void> {
-    if (await store.remove(item)) onBack();
+    if ((await store.remove(item)) && !store.open && !store.opening) onBack();
   }
 
-  /** A press in the text begins another choice: the passage kept is let go. */
   function anew(node: HTMLElement): () => void {
-    const onpointerdown = (): void => {
-      passage = undefined;
-    };
-    node.addEventListener('pointerdown', onpointerdown);
+    node.addEventListener('pointerdown', clearPassage);
     return () => {
-      node.removeEventListener('pointerdown', onpointerdown);
+      node.removeEventListener('pointerdown', clearPassage);
     };
   }
 
-  function toggle(key: 'serif' | 'large'): void {
-    typography = { ...typography, [key]: !typography[key] };
-    writeTypography(typography);
+  function markArea(node: HTMLElement): () => void {
+    markBox = node;
+    const stop = new AbortController();
+    const setPress = (on: boolean) => (): void => {
+      pressingMark = on;
+    };
+    const onOut = (): void => {
+      queueMicrotask(chose);
+    };
+    node.addEventListener('pointerdown', setPress(true), { signal: stop.signal });
+    node.addEventListener('click', setPress(false), { signal: stop.signal });
+    node.addEventListener('focusout', onOut, { signal: stop.signal });
+    return () => {
+      if (markBox === node) markBox = null;
+      stop.abort();
+    };
+  }
+
+  function toggle(key: 'serif' | 'large'): () => void {
+    return () => {
+      typography = { ...typography, [key]: !typography[key] };
+      writeTypography(typography);
+    };
   }
 </script>
 
-<svelte:window onhashchange={followHash} />
+<svelte:window
+  onhashchange={followHash}
+  onpointerup={endMarkPress}
+  onpointercancel={endMarkPress}
+/>
 <svelte:document onselectionchange={chose} />
 
 <article
@@ -193,9 +211,7 @@
           label={m.reader_font_serif()}
           aria-pressed={typography.serif}
           data-testid="reader-serif"
-          onclick={() => {
-            toggle('serif');
-          }}
+          onclick={toggle('serif')}
         >
           <span class="glyph serif-glyph" aria-hidden="true">가</span>
         </IconButton>
@@ -203,9 +219,7 @@
           label={m.reader_text_larger()}
           aria-pressed={typography.large}
           data-testid="reader-larger"
-          onclick={() => {
-            toggle('large');
-          }}
+          onclick={toggle('large')}
         >
           <span class="glyph" aria-hidden="true">A+</span>
         </IconButton>
@@ -213,9 +227,7 @@
           label={m.reader_item_delete()}
           disabled={store.busy}
           data-testid="reader-delete"
-          onclick={() => {
-            confirmingDelete = true;
-          }}
+          onclick={() => (confirmingDelete = true)}
         >
           <Trash2Icon />
         </IconButton>
@@ -250,12 +262,8 @@
         {@attach anew}
       ></div>
       {#if passage}
-        <div class="mark-at" style:top="{at.top}px" style:left="{at.left}px">
-          <ReaderHighlightPopover
-            bind:open={popoverOpen}
-            onSave={keep}
-            onDismiss={() => (passage = undefined)}
-          />
+        <div class="mark-at" style:top="{at.top}px" style:left="{at.left}px" {@attach markArea}>
+          <ReaderHighlightPopover bind:open={popoverOpen} onSave={keep} onDismiss={clearPassage} />
         </div>
       {/if}
     </div>
@@ -269,9 +277,7 @@
   description={m.reader_item_delete_description({ title: item.title })}
   confirmLabel={m.reader_item_delete()}
   destructive
-  onConfirm={() => {
-    void removeItem();
-  }}
+  onConfirm={() => void removeItem()}
 />
 
 <style>
