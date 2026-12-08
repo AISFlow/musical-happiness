@@ -137,13 +137,22 @@ pub(crate) fn is_tags_value(value: &Value) -> bool {
     if items.len() > JOURNAL_ENTRY_MAX_TAGS {
         return false;
     }
-    items.iter().all(|item| {
-        item.as_str().is_some_and(|text| {
-            !text.is_empty()
-                && text.chars().count() <= JOURNAL_ENTRY_TAG_MAX_CHARS
-                && !text.chars().any(char::is_control)
-        })
-    })
+    let mut seen = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return false;
+        };
+        if text.is_empty()
+            || text.chars().count() > JOURNAL_ENTRY_TAG_MAX_CHARS
+            || text.chars().any(char::is_control)
+            || normalize_tag(text) != text
+            || seen.contains(&text)
+        {
+            return false;
+        }
+        seen.push(text);
+    }
+    true
 }
 
 /// Extracts `recordedAt` from a journal entry block (falling back to `created_at`).
