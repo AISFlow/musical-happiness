@@ -47,6 +47,7 @@ export function settingsOf(page: BookingPageSettings): BookingPageSettings {
 }
 
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
+const END_CLOCK = /^(?:([01]\d|2[0-3]):[0-5]\d|24:00)$/;
 
 /** Whether each window is a day of the week and ends after it starts, and there are not too many. */
 export function windowsHold(windows: readonly BookingWindow[]): boolean {
@@ -54,7 +55,7 @@ export function windowsHold(windows: readonly BookingWindow[]): boolean {
     windows.length <= BOOKING_LIMITS.windows &&
     windows.every(
       ({ weekday, start, end }) =>
-        weekday >= 1 && weekday <= 7 && CLOCK.test(start) && CLOCK.test(end) && start < end,
+        weekday >= 1 && weekday <= 7 && CLOCK.test(start) && END_CLOCK.test(end) && start < end,
     )
   );
 }

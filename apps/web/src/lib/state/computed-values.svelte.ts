@@ -13,6 +13,7 @@
 import { forgetComputed, keepComputed } from '../logic/computed.svelte.ts';
 
 import type { Change } from './changes.ts';
+import { timeTracker } from './time.svelte.ts';
 import type { Workspace } from './workspace.svelte.ts';
 
 /** How long after a change the values are read again: one reading for a burst of changes. */
@@ -35,6 +36,7 @@ export class ComputedValues {
   #reading = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #stopWatching: (() => void) | undefined;
+  #stopTime: (() => void) | undefined;
 
   constructor(workspace: Workspace, boardId: string) {
     this.#workspace = workspace;
@@ -71,6 +73,8 @@ export class ComputedValues {
     this.#timer = undefined;
     this.#stopWatching?.();
     this.#stopWatching = undefined;
+    this.#stopTime?.();
+    this.#stopTime = undefined;
     forgetComputed(this.#known);
   }
 
@@ -82,6 +86,9 @@ export class ComputedValues {
   #start(): void {
     this.#stopWatching = this.#workspace.backend.watchContainer(this.#boardId, (change) => {
       if (REREAD_ON.has(change.kind)) this.reread();
+    });
+    this.#stopTime = timeTracker(this.#workspace)?.onChange(() => {
+      this.reread();
     });
     void this.#read();
   }

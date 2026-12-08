@@ -263,15 +263,15 @@
   {/if}
 {/snippet}
 
-{#snippet boardForms({ workspace: shown, board }: BoardShareSection)}
-  {#if shown.backend.boardForms}
+{#snippet boardForms({ workspace: shown, board, forms, bookings }: BoardShareSection)}
+  {#if forms && shown.backend.boardForms}
     <LazyView chunk={boardFormsChunk} quiet>
       {#snippet children(BoardFormsSection)}
         <BoardFormsSection workspace={shown} {board} {formUrl} />
       {/snippet}
     </LazyView>
   {/if}
-  {#if shown.backend.bookings}
+  {#if bookings && shown.backend.bookings}
     <LazyView chunk={bookingPagesChunk} quiet>
       {#snippet children(BookingPagesSection)}
         <BookingPagesSection workspace={shown} {board} {bookUrl} />

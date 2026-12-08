@@ -36,6 +36,7 @@
   import { untrack } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
+  import LazySurface from '$lib/components/lazy-dialog/LazySurface.svelte';
   import { isComposing } from '$lib/keys.ts';
   import PickerSurface from '$lib/components/picker-surface/PickerSurface.svelte';
   import type { Presentation } from '$lib/components/picker-surface/presentation.ts';
@@ -234,17 +235,18 @@
         </Button>
         <p class="min-w-0 flex-1 truncate font-medium">{settingsLabel}</p>
       </div>
-      {#if settingsChunk.value}
-        {@const Settings = settingsChunk.value}
-        <Settings
-          {board}
-          {template}
-          onDone={() => {
-            editingSettings = false;
-            open = false;
-          }}
-        />
-      {/if}
+      <LazySurface chunk={settingsChunk}>
+        {#snippet children(Settings)}
+          <Settings
+            {board}
+            {template}
+            onDone={() => {
+              editingSettings = false;
+              open = false;
+            }}
+          />
+        {/snippet}
+      </LazySurface>
     </div>
   {:else}
     <div class="flex flex-col gap-1 p-1" data-testid="property-menu">

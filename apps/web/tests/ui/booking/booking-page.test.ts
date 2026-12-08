@@ -8,10 +8,21 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/sv
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { settingsOf, slotsByDay, windowsHold } from '$lib/features/booking/booking-slots.ts';
+import BookedSlots from '$lib/features/booking/BookedSlots.svelte';
 import BookingApp from '$lib/features/booking/BookingApp.svelte';
+import BookingPageEditor from '$lib/features/booking/BookingPageEditor.svelte';
+import BookingPagesSection from '$lib/features/booking/BookingPagesSection.svelte';
 import { BackendError } from '$lib/state/backend.ts';
-import type { PublicBookingPage, PublicBookings } from '$lib/state/booking-types.ts';
+import type {
+  BookedSlot,
+  BookingPage,
+  Bookings,
+  PublicBookingPage,
+  PublicBookings,
+} from '$lib/state/booking-types.ts';
+import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+import { createTestBoard } from '../../logic/support/factory.ts';
 import { parseRoute, routePath } from '../../../src/app/route-path.ts';
 
 const HOUR = 3_600_000;
@@ -102,8 +113,11 @@ describe('the slots of a booking page', () => {
     expect(settings.windows[0]).not.toBe(page.windows[0]);
   });
 
-  it('come of weekly hours that end after they start', () => {
+  it('come of weekly hours that end after they start, including midnight 24:00', () => {
     expect(windowsHold([{ weekday: 1, start: '09:00', end: '10:00' }])).toBe(true);
+    expect(windowsHold([{ weekday: 1, start: '23:00', end: '24:00' }])).toBe(true);
+    expect(windowsHold([{ weekday: 1, start: '24:00', end: '24:00' }])).toBe(false);
+    expect(windowsHold([{ weekday: 1, start: '09:00', end: '24:01' }])).toBe(false);
     expect(windowsHold([{ weekday: 1, start: '10:00', end: '10:00' }])).toBe(false);
     expect(windowsHold([{ weekday: 8, start: '09:00', end: '10:00' }])).toBe(false);
     expect(windowsHold([{ weekday: 1, start: '9:00', end: '10:00' }])).toBe(false);
@@ -163,5 +177,192 @@ describe('the page of a booking page', () => {
     };
     render(BookingApp, { bookings: Promise.resolve(bookings), token: 'gone' });
     expect(await screen.findByTestId('booking-missing')).toBeTruthy();
+  });
+
+  it('aborts an in-flight read when unmounted', async () => {
+    let seenSignal: AbortSignal | undefined;
+    const bookings: PublicBookings = {
+      read: (_token, signal) => {
+        seenSignal = signal;
+        return new Promise(() => undefined);
+      },
+      claim: vi.fn(),
+    };
+    const { unmount } = render(BookingApp, {
+      bookings: Promise.resolve(bookings),
+      token: 'pending',
+    });
+    await waitFor(() => {
+      expect(seenSignal).toBeDefined();
+    });
+    expect(seenSignal?.aborted).toBe(false);
+    unmount();
+    expect(seenSignal?.aborted).toBe(true);
+  });
+});
+
+describe('host booking management lifecycle and concurrency', () => {
+  it('guards double-clicking New booking page against duplicate creates and reloads on board change', async () => {
+    let resolveCreate: ((page: BookingPage) => void) | undefined;
+    const boardA = { ...createTestBoard(), id: 'b-a' };
+    const boardB = { ...createTestBoard(), id: 'b-b' };
+    const pageB: BookingPage = {
+      id: 'p-b',
+      boardId: 'b-b',
+      hostId: 'u1',
+      token: 'tok-b',
+      createdAt: 1,
+      updatedAt: 1,
+      title: 'Board B hours',
+      description: '',
+      timeZone: 'UTC',
+      windows: [{ weekday: 1, start: '09:00', end: '10:00' }],
+      slotMinutes: 30,
+      daysAhead: 14,
+      enabled: true,
+    };
+    const list = vi.fn(() => Promise.resolve([pageB]));
+    const create = vi.fn(
+      () =>
+        new Promise<BookingPage>((resolve) => {
+          resolveCreate = resolve;
+        }),
+    );
+    const bookings: Bookings = {
+      list,
+      create,
+      update: vi.fn(),
+      rotate: vi.fn(),
+      remove: vi.fn(),
+      slots: vi.fn(() => Promise.resolve([])),
+      cancel: vi.fn(),
+    };
+    const workspace = {
+      info: { id: 'ws1' },
+      locale: 'en-US',
+      regional: { timeZone: 'UTC', hourCycle: 'h23' },
+      backend: { bookings: () => Promise.resolve(bookings) },
+    } as unknown as Workspace;
+
+    const { rerender } = render(BookingPagesSection, {
+      workspace,
+      board: boardA,
+      bookUrl: (token: string) => `/book/${token}`,
+    });
+    const newButton = await screen.findByTestId('booking-pages-new');
+    await fireEvent.click(newButton);
+    await fireEvent.click(newButton);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(newButton).toBeDisabled();
+
+    resolveCreate?.({ ...pageB, id: 'p-a', boardId: 'b-a', title: 'Board A hours' });
+    await waitFor(() => {
+      expect(newButton).not.toBeDisabled();
+    });
+
+    await rerender({ workspace, board: boardB, bookUrl: (token: string) => `/book/${token}` });
+    await waitFor(() => {
+      expect(screen.getByText('Board B hours')).toBeInTheDocument();
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('tracks concurrent slot cancellations independently so finishing one keeps the other disabled', async () => {
+    const slotA: BookedSlot = {
+      id: 's1',
+      pageId: 'p1',
+      cardId: 'c1',
+      slotStart: FIRST,
+      slotEnd: FIRST + HOUR / 2,
+      guestName: 'Ada',
+      guestEmail: 'ada@example.com',
+      note: '',
+      status: 'booked',
+      createdAt: 1,
+    };
+    const slotB: BookedSlot = {
+      ...slotA,
+      id: 's2',
+      slotStart: FIRST + HOUR,
+      slotEnd: FIRST + HOUR + HOUR / 2,
+      guestName: 'Grace',
+      guestEmail: 'grace@example.com',
+    };
+    const resolvers = new Map<string, (slot: BookedSlot) => void>();
+    const calls = () =>
+      Promise.resolve({
+        slots: () => Promise.resolve([slotA, slotB]),
+        cancel: (_ws: string, _pageId: string, slotId: string) =>
+          new Promise<BookedSlot>((resolve) => {
+            resolvers.set(slotId, resolve);
+          }),
+      } as unknown as Bookings);
+
+    render(BookedSlots, {
+      props: {
+        calls,
+        workspaceId: 'ws1',
+        pageId: 'p1',
+        context: { locale: 'en-US', timeZone: 'UTC', hourCycle: 'h23' },
+      },
+    });
+    const buttons = await screen.findAllByTestId('booked-slot-cancel');
+    expect(buttons).toHaveLength(2);
+    const [firstBtn, secondBtn] = buttons;
+    if (!firstBtn || !secondBtn) throw new Error('missing cancel buttons');
+    await fireEvent.click(firstBtn);
+    await fireEvent.click(secondBtn);
+    expect(firstBtn).toBeDisabled();
+    expect(secondBtn).toBeDisabled();
+
+    resolvers.get('s1')?.({ ...slotA, status: 'cancelled' });
+    await waitFor(() => {
+      expect(screen.getAllByTestId('booked-slot-cancel')).toHaveLength(1);
+    });
+    expect(screen.getByTestId('booked-slot-cancel')).toBeDisabled();
+
+    resolvers.get('s2')?.({ ...slotB, status: 'cancelled' });
+    await waitFor(() => {
+      expect(screen.queryAllByTestId('booked-slot-cancel')).toHaveLength(0);
+    });
+  });
+
+  it('removes windows by stable key, allows non-5-minute slotMinutes, and strips internal keys on save', async () => {
+    const onSave = vi.fn(() => Promise.resolve());
+    render(BookingPageEditor, {
+      settings: {
+        title: 'Hours',
+        description: '',
+        timeZone: 'UTC',
+        windows: [
+          { weekday: 1, start: '09:00', end: '10:00' },
+          { weekday: 3, start: '14:00', end: '16:00' },
+        ],
+        slotMinutes: 12,
+        daysAhead: 14,
+        enabled: true,
+      },
+      locale: 'en-US',
+      onSave,
+      onCancel: vi.fn(),
+    });
+    expect(screen.getByTestId('booking-editor-minutes')).toHaveAttribute('step', '1');
+    const removeButtons = screen.getAllByRole('button', { name: 'Remove these hours' });
+    const firstRemove = removeButtons[0];
+    if (!firstRemove) throw new Error('missing remove button');
+    await fireEvent.click(firstRemove);
+    await fireEvent.submit(screen.getByTestId('booking-editor'));
+    await waitFor(() => {
+      expect(onSave).toHaveBeenCalledOnce();
+    });
+    expect(onSave).toHaveBeenCalledWith({
+      title: 'Hours',
+      description: '',
+      timeZone: 'UTC',
+      windows: [{ weekday: 3, start: '14:00', end: '16:00' }],
+      slotMinutes: 12,
+      daysAhead: 14,
+      enabled: true,
+    });
   });
 });

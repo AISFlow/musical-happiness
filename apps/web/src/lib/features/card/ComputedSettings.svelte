@@ -91,6 +91,8 @@
   let preview = $state.raw<FormulaPreview | undefined>(undefined);
   let checking = $state(false);
   let failed = $state(false);
+  let saving = $state(false);
+  let saveError = $state('');
   let asked = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -122,6 +124,11 @@
     clearTimeout(timer);
     // An answer to the text before this one, still on its way, is not this text's.
     asked += 1;
+    saveError = '';
+    if (text.trim() === '') {
+      [preview, checking, failed] = [undefined, false, false];
+      return;
+    }
     checking = true;
     timer = setTimeout(() => void check(text), PREVIEW_AFTER_MS);
   }
@@ -148,11 +155,30 @@
       ? m.formula_comes_to_sample({ type, value: displayComputed(sample, context) })
       : m.formula_comes_to({ type });
   });
-  const savable = $derived(!checking && !failed && preview !== undefined && !preview.error);
+  const clearing = $derived(draft.trim() === '' && Boolean(template.formula?.trim()));
+  const savable = $derived(
+    !saving && !checking && !failed && (clearing || (preview !== undefined && !preview.error)),
+  );
+
+  async function saveSettings(
+    settings: Pick<PropertyTemplate, 'formula' | 'rollup' | 'deadlineTzMode'>,
+  ): Promise<void> {
+    if (saving) return;
+    saving = true;
+    saveError = '';
+    try {
+      if (await setPropertySettings(board, template.id, settings)) onDone();
+      else saveError = m.app_problem_save();
+    } catch {
+      saveError = m.app_problem_save();
+    } finally {
+      saving = false;
+    }
+  }
 
   async function saveFormula(): Promise<void> {
-    await setPropertySettings(board, template.id, { formula: draft });
-    onDone();
+    if (!savable) return;
+    await saveSettings({ formula: draft.trim() === '' ? undefined : draft });
   }
 
   // The rollup as it is being chosen.
@@ -162,27 +188,45 @@
   const needsProperty = $derived(
     !['count', 'completedPercent', 'loggedHours'].includes(rollup.aggregate),
   );
-  const readable = $derived(
-    (board.board?.cardProperties ?? []).filter(
+  function readableFor(aggregate: Aggregate): PropertyTemplate[] {
+    const allowsDate = aggregate === 'min' || aggregate === 'max';
+    return (board.board?.cardProperties ?? []).filter(
       (other) =>
         other.id !== template.id &&
         (other.type === 'number' ||
           other.type === 'formula' ||
           other.type === 'rollup' ||
-          (other.type === 'date' && (rollup.aggregate === 'min' || rollup.aggregate === 'max'))),
-    ),
+          (allowsDate &&
+            (other.type === 'date' ||
+              other.type === 'createdTime' ||
+              other.type === 'updatedTime'))),
+    );
+  }
+  const readable = $derived(readableFor(rollup.aggregate));
+  const validProperty = $derived(
+    !needsProperty || readable.some((other) => other.id === rollup.propertyId),
   );
 
   function chooseSource(source: RollupSettings['source']): void {
+    saveError = '';
     rollup = { source, aggregate: AGGREGATES[source][0]?.value ?? 'count' };
   }
 
+  function chooseAggregate(aggregate: Aggregate): void {
+    saveError = '';
+    const allowed = readableFor(aggregate);
+    const keep =
+      rollup.propertyId !== undefined && allowed.some((other) => other.id === rollup.propertyId);
+    const { propertyId: _dropped, ...rest } = rollup;
+    rollup = keep ? { ...rest, aggregate, propertyId: rollup.propertyId } : { ...rest, aggregate };
+  }
+
   async function saveRollup(): Promise<void> {
+    if (!validProperty) return;
     const { propertyId, ...rest } = rollup;
-    await setPropertySettings(board, template.id, {
+    await saveSettings({
       rollup: needsProperty && propertyId ? { ...rest, propertyId } : rest,
     });
-    onDone();
   }
 </script>
 
@@ -237,7 +281,7 @@
         value={rollup.aggregate}
         data-testid="rollup-aggregate"
         onchange={(event) => {
-          rollup = { ...rollup, aggregate: event.currentTarget.value as Aggregate };
+          chooseAggregate(event.currentTarget.value as Aggregate);
         }}
       >
         {#each AGGREGATES[rollup.source] as aggregate (aggregate.value)}
@@ -253,6 +297,7 @@
           value={rollup.propertyId ?? ''}
           data-testid="rollup-property"
           onchange={(event) => {
+            saveError = '';
             rollup = { ...rollup, propertyId: event.currentTarget.value };
           }}
         >
@@ -265,7 +310,7 @@
     {/if}
     <Button
       size="sm"
-      disabled={needsProperty && !rollup.propertyId}
+      disabled={saving || !validProperty}
       data-testid="rollup-save"
       onclick={saveRollup}
     >
@@ -280,10 +325,10 @@
             name="deadline-mode"
             value={mode.value}
             checked={(template.deadlineTzMode ?? 'local') === mode.value}
+            disabled={saving}
             data-testid="deadline-mode-{mode.value}"
             onchange={() => {
-              void setPropertySettings(board, template.id, { deadlineTzMode: mode.value });
-              onDone();
+              void saveSettings({ deadlineTzMode: mode.value });
             }}
           />
           <span class="min-w-0 flex-1 truncate">{mode.label()}</span>
@@ -291,4 +336,7 @@
       {/each}
     </div>
   {/if}
+  <p class="text-sm text-destructive empty:hidden" role="alert" data-testid="computed-save-error">
+    {saveError}
+  </p>
 </div>

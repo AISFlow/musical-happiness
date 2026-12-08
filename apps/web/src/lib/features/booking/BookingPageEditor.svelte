@@ -39,8 +39,20 @@
   const SELECT =
     'min-h-touch w-full min-w-0 rounded-lg border border-input-border bg-transparent px-2.5 text-base fine:md:text-sm';
 
+  interface WindowRow extends BookingWindow {
+    key: number;
+  }
+
+  let nextWindowKey = 0;
+  const withKey = (window: BookingWindow): WindowRow => ({ ...window, key: ++nextWindowKey });
+
   // The draft starts from what the page holds and is the editor's own from then on.
-  let draft = $state<BookingPageSettings>(untrack(() => settingsOf(settings)));
+  let draft = $state(
+    untrack(() => {
+      const base = settingsOf(settings);
+      return { ...base, windows: base.windows.map(withKey) };
+    }),
+  );
   let saving = $state(false);
 
   const zones = $derived(zoneChoices(draft.timeZone));
@@ -54,9 +66,14 @@
   function addWindow(): void {
     const last = draft.windows.at(-1);
     const next: BookingWindow = last
-      ? { ...last, weekday: (last.weekday % 7) + 1 }
+      ? { weekday: (last.weekday % 7) + 1, start: last.start, end: last.end }
       : { weekday: 1, start: '14:00', end: '16:00' };
-    draft.windows.push(next);
+    draft.windows.push(withKey(next));
+  }
+
+  function removeWindow(key: number): void {
+    const at = draft.windows.findIndex((row) => row.key === key);
+    if (at !== -1) draft.windows.splice(at, 1);
   }
 
   async function save(event: SubmitEvent): Promise<void> {
@@ -64,7 +81,7 @@
     if (saving || !holds) return;
     saving = true;
     try {
-      await onSave($state.snapshot(draft));
+      await onSave(settingsOf($state.snapshot(draft)));
     } finally {
       saving = false;
     }
@@ -109,7 +126,7 @@
         bind:value={draft.slotMinutes}
         min={BOOKING_LIMITS.slotMinutes.min}
         max={BOOKING_LIMITS.slotMinutes.max}
-        step="5"
+        step="1"
         required
         class="min-h-touch text-base fine:md:text-sm"
         data-testid="booking-editor-minutes"
@@ -131,7 +148,7 @@
   </div>
   <fieldset class="grid gap-2">
     <legend class="text-sm font-medium">{m.booking_windows()}</legend>
-    {#each draft.windows as window, at (at)}
+    {#each draft.windows as window (window.key)}
       <div class="flex flex-wrap items-end gap-2" data-testid="booking-window">
         <label class="grid min-w-0 flex-1 gap-1 text-xs text-muted-foreground">
           {m.booking_window_weekday()}
@@ -152,7 +169,7 @@
         <IconButton
           label={m.booking_window_remove()}
           onclick={() => {
-            draft.windows.splice(at, 1);
+            removeWindow(window.key);
           }}
         >
           <XIcon aria-hidden="true" />

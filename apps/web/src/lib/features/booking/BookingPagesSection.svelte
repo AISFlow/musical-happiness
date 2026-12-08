@@ -14,6 +14,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { untrack } from 'svelte';
 
   import ConfirmDialog from '$lib/components/confirm/ConfirmDialog.svelte';
   import CopyButton from '$lib/components/copy-button/CopyButton.svelte';
@@ -49,6 +50,7 @@
   let told = $state('');
   let editing = $state<string>();
   let showingSlots = $state<string>();
+  let creating = $state(false);
   let deleting = $state.raw<BookingPage>();
   let askOpen = $state(false);
   closeOnBack(
@@ -74,20 +76,48 @@
     return make();
   }
 
-  async function load(): Promise<void> {
+  let loadGen = 0;
+
+  async function load(wsId: string, boardId: string): Promise<void> {
+    const gen = ++loadGen;
+    if (!wsId) {
+      pages = [];
+      hosted = false;
+      return;
+    }
     try {
-      const listed = await (await calls()).list(workspaceId);
-      pages = listed.filter((page) => page.boardId === board.id);
+      const listed = await (await calls()).list(wsId);
+      if (gen !== loadGen) return;
+      pages = listed.filter((page) => page.boardId === boardId);
       hosted = true;
+      failure = '';
     } catch (error) {
+      if (gen !== loadGen) return;
       // A space with no pages to host answers as if there were none of it.
       if (!(isBackendError(error) && error.status === 404)) {
         hosted = true;
         failure = m.booking_load_failed();
+      } else {
+        pages = [];
+        hosted = false;
       }
     }
   }
-  void load();
+
+  $effect(() => {
+    const wsId = workspaceId;
+    const boardId = board.id;
+    untrack(() => {
+      editing = undefined;
+      showingSlots = undefined;
+      failure = '';
+      told = '';
+      void load(wsId, boardId);
+    });
+    return () => {
+      loadGen += 1;
+    };
+  });
 
   function inTurn<T>(pageId: string, change: () => Promise<T>): Promise<T> {
     const after = sending.get(pageId) ?? Promise.resolve();
@@ -116,12 +146,19 @@
     }
   }
 
-  const create = () =>
-    act(async (calls) => {
-      const made = await calls.create(workspaceId, board.id, newPageSettings(context.timeZone));
-      replace(made);
-      editing = made.id;
-    });
+  async function create(): Promise<void> {
+    if (creating) return;
+    creating = true;
+    try {
+      await act(async (api) => {
+        const made = await api.create(workspaceId, board.id, newPageSettings(context.timeZone));
+        replace(made);
+        editing = made.id;
+      });
+    } finally {
+      creating = false;
+    }
+  }
 
   const toggle = (page: BookingPage, enabled: boolean) =>
     act(async (calls) => {
@@ -166,6 +203,7 @@
         variant="outline"
         size="sm"
         class="roomy:min-h-touch"
+        disabled={creating}
         data-testid="booking-pages-new"
         onclick={() => void create()}
       >

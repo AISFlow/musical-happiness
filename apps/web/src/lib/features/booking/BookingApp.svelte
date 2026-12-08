@@ -12,6 +12,8 @@
   phone.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { getLocale } from '$lib/i18n/paraglide/runtime.js';
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
@@ -67,17 +69,17 @@
 
   let reading: AbortController | undefined;
 
-  async function read(): Promise<void> {
+  async function read(currentToken = token, currentBookings = bookings): Promise<void> {
     reading?.abort();
     const mine = new AbortController();
     reading = mine;
     failed = undefined;
     try {
-      const read = await (await bookings).read(token, mine.signal);
+      const loaded = await (await currentBookings).read(currentToken, mine.signal);
       if (reading !== mine) return;
-      page = read;
+      page = loaded;
       // A slot chosen that is no longer offered is chosen no more.
-      if (chosen && !read.slots.some((slot) => slot.start === chosen?.start)) chosen = undefined;
+      if (chosen && !loaded.slots.some((slot) => slot.start === chosen?.start)) chosen = undefined;
     } catch (error) {
       if (reading !== mine) return;
       const missing = isBackendError(error) && error.status === 404;
@@ -85,7 +87,22 @@
       failed = missing ? 'missing' : 'failed';
     }
   }
-  void read();
+
+  $effect(() => {
+    const currentToken = token;
+    const currentBookings = bookings;
+    untrack(() => {
+      page = undefined;
+      chosen = undefined;
+      booked = undefined;
+      problem = '';
+      void read(currentToken, currentBookings);
+    });
+    return () => {
+      reading?.abort();
+      reading = undefined;
+    };
+  });
 
   async function book(event: SubmitEvent): Promise<void> {
     event.preventDefault();

@@ -47,7 +47,7 @@
 
   import ContainerTeams from './ContainerTeams.svelte';
   import GuestInvite from './GuestInvite.svelte';
-  import { boardShareSection, sectionBoard } from './board-share-section.ts';
+  import { boardShareAccess, boardShareSection } from './board-share-section.ts';
   import { invitesPeople, peopleOpener } from './people-opener.svelte.ts';
   import { ROLE_ORDER, roleOfMember } from './share-logic.ts';
   import { shareWords } from './share-words.ts';
@@ -68,6 +68,8 @@
     membersOnly?: boolean;
     /** The members are shown, not changed: for a reader who is no admin of the board. */
     readOnly?: boolean;
+    /** Whether the reader edits cards on this container (e.g., board editors hosting office hours). */
+    canEdit?: boolean;
     /** The section the dialog begins at, if not the top. */
     at?: 'members';
     /** Optional aggregate progress rate label for a course member (courses only). */
@@ -81,6 +83,7 @@
     linkOf,
     membersOnly = false,
     readOnly = false,
+    canEdit = false,
     at,
     memberProgress,
   }: Props = $props();
@@ -90,8 +93,13 @@
   const linkOnly = $derived(isOwnSpace(workspace.info) && !membersOnly && !readOnly);
   const words = $derived(shareWords(shareable.container?.kind));
   const formsSection = boardShareSection();
-  const formsBoard = $derived(
-    sectionBoard(shareable.container, !membersOnly && !readOnly && !linkOnly),
+  const boardSection = $derived(
+    boardShareAccess(shareable.container, {
+      canManageForms: !membersOnly && !readOnly && !linkOnly,
+      canEdit,
+      ownSpace: isOwnSpace(workspace.info),
+      guest: isGuest(workspace),
+    }),
   );
 
   const uid = $props.id();
@@ -206,15 +214,11 @@
   // Outside the dialog's root, the question has an entry of its own over the dialog's.
   closeOnBack(
     () => removeAsked,
-    () => {
-      removeAsked = false;
-    },
+    () => (removeAsked = false),
   );
   $effect.pre(() => {
     if (!open) return;
-    return () => {
-      removeAsked = false;
-    };
+    return () => (removeAsked = false);
   });
 
   /** The shell's opener of the people dialog: nobody found may be invited to the workspace. */
@@ -473,8 +477,8 @@
           {openVersion}
         />
       {/if}
-      {#if formsSection && formsBoard}
-        {@render formsSection({ workspace, board: formsBoard })}
+      {#if formsSection && boardSection}
+        {@render formsSection({ workspace, ...boardSection })}
       {/if}
     </div>
   </Dialog.Content>

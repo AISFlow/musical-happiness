@@ -11,6 +11,8 @@ import {
 import type { Change } from '$lib/state/changes.ts';
 import type { Computed } from '$lib/state/computed-types.ts';
 import { COMPUTED_REREAD_MS, ComputedValues } from '$lib/state/computed-values.svelte.ts';
+import { timeTracker } from '$lib/state/time.svelte.ts';
+import type { TimeEntry, TimeTracking } from '$lib/state/time-types.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
 /** A workspace whose backend answers `values` with what the test hands it, one reading at a time. */
@@ -166,6 +168,83 @@ describe('the computed values of a board', () => {
     expect(computedNumber('kept', 'n')).toBe(2);
     release();
   });
+
+  it('rereads when time entries change on the workspace time tracker', async () => {
+    const entry: TimeEntry = {
+      id: 'te1',
+      workspaceId: 'ws',
+      containerId: 'b6',
+      blockId: 'c6',
+      targetKind: 'card',
+      targetTitle: 'Card 6',
+      kind: 'work',
+      note: '',
+      startedAt: 1000,
+      endedAt: 4600_000,
+      createdAt: 1000,
+      updatedAt: 4600_000,
+    };
+    const time: TimeTracking = {
+      getActiveTimeEntry: vi.fn(() => Promise.resolve(null)),
+      startTimeEntry: vi.fn(() => Promise.resolve({ entry: { ...entry, endedAt: null } })),
+      stopTimeEntry: vi.fn(() => Promise.resolve(entry)),
+      listTimeEntries: vi.fn(() =>
+        Promise.resolve({
+          entries: [],
+          summary: { totalMs: 0, byKind: { lecture: 0, study: 0, work: 0, other: 0 }, count: 0 },
+        }),
+      ),
+      createTimeEntry: vi.fn(() => Promise.resolve(entry)),
+      patchTimeEntry: vi.fn(() => Promise.resolve(entry)),
+      deleteTimeEntry: vi.fn(() => Promise.resolve()),
+    };
+    const { workspace, values, answers } = fakeWorkspace();
+    (workspace.backend as unknown as { time: TimeTracking }).time = time;
+    const tracker = timeTracker(workspace);
+    if (!tracker) throw new Error('expected time tracker');
+
+    const board = new ComputedValues(workspace, 'b6');
+    const release = board.retain();
+    await flush();
+    expect(values).toHaveBeenCalledTimes(1);
+    answers[0]?.({ c6: { logged: { type: 'number', value: 0 } } });
+    await flush();
+
+    await tracker.stopTimer();
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(2);
+    answers[1]?.({ c6: { logged: { type: 'number', value: 1 } } });
+    await flush();
+    expect(computedNumber('c6', 'logged')).toBe(1);
+
+    await tracker.createEntry({
+      kind: 'work',
+      startedAt: 1000,
+      endedAt: 4600_000,
+      blockId: 'c6',
+      containerId: 'b6',
+    });
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(3);
+
+    await tracker.patchEntry('te1', { note: 'updated' });
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(4);
+
+    await tracker.deleteEntry('te1');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(5);
+
+    release();
+    await tracker.deleteEntry('te1');
+    await vi.advanceTimersByTimeAsync(COMPUTED_REREAD_MS);
+    await flush();
+    expect(values).toHaveBeenCalledTimes(5);
+  });
 });
 
 describe('a computed value as text', () => {
@@ -182,8 +261,16 @@ describe('a computed value as text', () => {
     expect(displayComputed(undefined, context)).toBe('');
   });
 
-  it('goes into a CSV file as the server writes it: a number as it is, a fault blank', () => {
-    expect(exportComputed({ type: 'number', value: 1234.5 }, context)).toBe(1234.5);
-    expect(exportComputed({ type: 'error', value: 'notFinite' }, context)).toBe('');
+  it('goes into a CSV file as the server writes it: numbers, ISO dates, booleans, and blank faults', () => {
+    expect(exportComputed({ type: 'number', value: 1234.5 })).toBe(1234.5);
+    expect(exportComputed({ type: 'text', value: 'late' })).toBe('late');
+    expect(exportComputed({ type: 'bool', value: true })).toBe('true');
+    expect(exportComputed({ type: 'bool', value: false })).toBe('false');
+    expect(exportComputed({ type: 'date', value: { from: '2026-12-31' } })).toBe('2026-12-31');
+    expect(
+      exportComputed({ type: 'date', value: { from: Date.UTC(2026, 11, 31, 9, 30, 0, 500) } }),
+    ).toBe('2026-12-31T09:30:00Z');
+    expect(exportComputed({ type: 'error', value: 'notFinite' })).toBe('');
+    expect(exportComputed(undefined)).toBe('');
   });
 });

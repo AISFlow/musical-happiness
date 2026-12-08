@@ -12,7 +12,12 @@
 import { SvelteMap } from 'svelte/reactivity';
 
 import type { CalendarDate } from './dates.ts';
-import { displayCalendarDate, displayDateTime, type DisplayContext } from './format.ts';
+import {
+  displayCalendarDate,
+  displayDateTime,
+  formatUtcTimestamp,
+  type DisplayContext,
+} from './format.ts';
 
 /** Why a well-formed formula has no value for a card. */
 export type FormulaFault = 'divisionByZero' | 'notFinite' | 'textTooLong';
@@ -102,12 +107,25 @@ export function displayComputed(value: ComputedValue | undefined, context: Displ
   }
 }
 
-/** A computed value as one cell of a CSV file: a number as it is, an error blank, as the server writes it. */
-export function exportComputed(
-  value: ComputedValue | undefined,
-  context: DisplayContext,
-): string | number {
-  if (value?.type === 'number') return value.value;
-  if (value?.type === 'error') return '';
-  return displayComputed(value, context);
+/**
+ * A computed value as one cell of a CSV file: a number as it is, a truth value as
+ * `true`/`false`, a day as `YYYY-MM-DD`, a moment in UTC (`YYYY-MM-DDTHH:MM:SSZ`),
+ * and an error or empty value blank, as the server writes `board.csv`.
+ */
+export function exportComputed(value: ComputedValue | undefined): string | number {
+  switch (value?.type) {
+    case undefined:
+    case 'error':
+      return '';
+    case 'number':
+      return value.value;
+    case 'text':
+      return value.value;
+    case 'bool':
+      return value.value ? 'true' : 'false';
+    case 'date': {
+      const from = value.value.from;
+      return typeof from === 'number' ? formatUtcTimestamp(from) : from;
+    }
+  }
 }

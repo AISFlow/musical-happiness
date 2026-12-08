@@ -9,23 +9,46 @@ import { createContext, type Snippet } from 'svelte';
 import type { Container } from '$lib/logic/wire.ts';
 import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
-/** What the part is drawn for: the board an admin shares, in its workspace. */
+/** What the part is drawn for: a board in its workspace, and which sections the reader may manage. */
 export interface BoardShareSection {
   readonly workspace: Workspace;
   readonly board: Container;
+  readonly forms: boolean;
+  readonly bookings: boolean;
 }
 
 const [getSection, setSection, hasSection] = createContext<Snippet<[BoardShareSection]>>();
 
 /**
  * The board whose part is drawn: a board that is no template, for a reader who
- * `manages` its sharing (its admin, outside the own space).
+ * `manages` it (its admin for intake forms, or a non-guest editor for office hours).
  */
 export function sectionBoard(
   container: Container | undefined,
   manages: boolean,
 ): Container | undefined {
   return manages && container?.kind === 'board' && !container.isTemplate ? container : undefined;
+}
+
+/**
+ * Which board share sections a reader sees in `ShareDialog`: intake forms for board
+ * admins outside the own space, and office-hours booking pages for non-guest board
+ * admins or editors outside the own space.
+ */
+export function boardShareAccess(
+  container: Container | undefined,
+  options: {
+    canManageForms: boolean;
+    canEdit: boolean;
+    ownSpace: boolean;
+    guest: boolean;
+  },
+): { board: Container; forms: boolean; bookings: boolean } | undefined {
+  const forms = options.canManageForms && !options.ownSpace;
+  const bookings =
+    (options.canManageForms || options.canEdit) && !options.ownSpace && !options.guest;
+  const board = sectionBoard(container, forms || bookings);
+  return board ? { board, forms, bookings } : undefined;
 }
 
 /** Gives the share dialogs inside the caller `section` to draw for a board. */

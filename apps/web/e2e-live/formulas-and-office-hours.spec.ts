@@ -118,7 +118,11 @@ test('a formula and a rollup show what the server computes, and the editor tries
 });
 
 /** A guest on a phone in Seoul, signed in as nobody, on the page of `path`. */
-async function guest(browser: Browser, base: string, path: string): Promise<Page> {
+async function guest(
+  browser: Browser,
+  base: string,
+  path: string,
+): Promise<{ page: Page; errors: string[] }> {
   const context = await browser.newContext({
     locale: 'en-US',
     baseURL: base,
@@ -127,10 +131,11 @@ async function guest(browser: Browser, base: string, path: string): Promise<Page
     timezoneId: 'Asia/Seoul',
   });
   const page = await context.newPage();
+  const errors = watchErrors(page);
   await page.goto(path);
   await expect(page.getByRole('heading', { name: 'Thesis office hours' })).toBeVisible();
   await expect(page.getByText('Times are shown in your time zone, Asia/Seoul.')).toBeVisible();
-  return page;
+  return { page, errors };
 }
 
 /** Chooses the slot that starts at `start` and fills in who books it. */
@@ -178,10 +183,8 @@ test('a slot of office hours is booked once: the second guest is told it was tak
   await expect(share).toHaveCount(0);
 
   // Two guests choose the same slot; the first to ask books it.
-  const errors: string[] = [];
-  const first = await guest(browser, base, path);
-  const second = await guest(browser, base, path);
-  for (const page of [first, second]) errors.push(...watchErrors(page));
+  const { page: first, errors: firstErrors } = await guest(browser, base, path);
+  const { page: second, errors: secondErrors } = await guest(browser, base, path);
   const start = (await first.getByTestId('booking-slot').first().getAttribute('data-start')) ?? '';
   expect(Number(start)).toBeGreaterThan(Date.now());
   await choose(first, start, 'Ada');
@@ -231,6 +234,6 @@ test('a slot of office hours is booked once: the second guest is told it was tak
   await expect(first.getByTestId('booking-missing')).toBeVisible();
 
   await api.dispose();
-  expect(errors).toEqual([]);
+  expect([...firstErrors, ...secondErrors]).toEqual([]);
   expect(hostErrors).toEqual([]);
 });

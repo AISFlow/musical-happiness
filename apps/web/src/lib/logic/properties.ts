@@ -223,8 +223,7 @@ const COMPUTED_BEHAVIOR = behavior({
   calculationOptions: ['none'],
   displayValue: (_value, card, template, context) =>
     displayComputed(computedOf(card.id, template.id), context),
-  exportValue: (_value, card, template, context) =>
-    exportComputed(computedOf(card.id, template.id), context),
+  exportValue: (_value, card, template) => exportComputed(computedOf(card.id, template.id)),
 });
 
 /**
