@@ -954,4 +954,10 @@ pub(in super::super) const WORKSPACE_ROUTES: &[(&str, &str, &str)] = &[
     ("GET", "/trips/{tripId}/export.gpx", "exportTripGpx"),
     ("GET", "/trips/{tripId}/export.geojson", "exportTripGeoJson"),
     ("GET", "/trips/{tripId}/export.ics", "exportTripIcs"),
+    ("GET", "/library/sync/cards", "searchLibrarySyncCards"),
+    (
+        "GET",
+        "/library/annotations",
+        "listWorkspaceLibraryAnnotations",
+    ),
 ];

@@ -605,6 +605,82 @@
         ],
         "type": "object"
       },
+      "AnnotationColor": {
+        "description": "Validated lowercase 6-digit hex annotation color (`#rrggbb`).",
+        "pattern": "^#[0-9a-fA-F]{6}$",
+        "type": "string"
+      },
+      "AnnotationPoint": {
+        "description": "Two finite PDF page coordinates `[x, y]` inside an ink stroke path.",
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "AnnotationPosition": {
+        "description": "Validated PDF annotation anchor position (Zotero `annotationPosition` schema).",
+        "properties": {
+          "pageIndex": {
+            "description": "0-based PDF page index.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "paths": {
+            "description": "Optional ink stroke paths.",
+            "items": {
+              "items": {
+                "$ref": "#/components/schemas/AnnotationPoint"
+              },
+              "type": "array"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "rects": {
+            "description": "Bounding rectangles on the page (`[x1, y1, x2, y2]`).",
+            "items": {
+              "$ref": "#/components/schemas/AnnotationRect"
+            },
+            "type": "array"
+          },
+          "rotation": {
+            "description": "Optional page rotation in degrees (`0`, `90`, `180`, `270`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "pageIndex"
+        ],
+        "type": "object"
+      },
+      "AnnotationRect": {
+        "description": "Four finite PDF page coordinates `[x1, y1, x2, y2]`.",
+        "items": {
+          "format": "double",
+          "type": "number"
+        },
+        "type": "array"
+      },
+      "AnnotationType": {
+        "description": "Kind of PDF annotation stored in `library_annotations`.",
+        "enum": [
+          "highlight",
+          "note",
+          "image",
+          "ink",
+          "underline"
+        ],
+        "type": "string"
+      },
       "ApiToken": {
         "description": "A personal API token as its owner sees it: never the token itself, which is shown\nonce, when it is made.",
         "properties": {
@@ -8198,6 +8274,368 @@
         ],
         "type": "object"
       },
+      "LibraryAnnotation": {
+        "description": "Stored PDF highlight or annotation returned by library annotation routes.",
+        "properties": {
+          "annotationKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Annotation's own Zotero item key."
+          },
+          "annotationType": {
+            "$ref": "#/components/schemas/AnnotationType",
+            "description": "Kind of annotation."
+          },
+          "attachmentKey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoteroItemKey",
+                "description": "Optional PDF attachment key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationColor",
+                "description": "Normalized `#rrggbb` color."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "description": "Comment text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "description": "Creation timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "itemKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Parent bibliographic item key."
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Synced Zotero item version."
+          },
+          "libraryId": {
+            "$ref": "#/components/schemas/ZoteroLibraryId",
+            "description": "Zotero library identifier."
+          },
+          "ownerId": {
+            "description": "Owning user UUID.",
+            "type": "string"
+          },
+          "pageLabel": {
+            "description": "Human-visible page label.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnnotationPosition",
+            "description": "Typed PDF anchor position."
+          },
+          "sortIndex": {
+            "description": "Zotero reading-order sort index.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Highlighted quote text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "Last update timestamp (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "annotationKey",
+          "annotationType",
+          "createdAt",
+          "itemKey",
+          "itemVersion",
+          "libraryId",
+          "ownerId",
+          "position",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "LibraryAuthor": {
+        "additionalProperties": false,
+        "description": "A typed bibliographic author entry stored inside `library_items.authors`.",
+        "properties": {
+          "family": {
+            "description": "Family / last name (or single-field name when `given` is absent).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "given": {
+            "description": "Given / first name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "literal": {
+            "description": "Literal institutional / corporate author name.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "LibraryCollection": {
+        "description": "A Zotero collection membership entry attached to a synced bibliographic item.",
+        "properties": {
+          "key": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "8-character Zotero collection key."
+          },
+          "name": {
+            "description": "Human-readable collection name.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "name"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncBatch": {
+        "additionalProperties": false,
+        "description": "Request body of `POST /api/v1/library/sync` (bounded to 100 items and 500 annotations).",
+        "properties": {
+          "annotations": {
+            "description": "Up to 500 PDF annotations to upsert.",
+            "items": {
+              "$ref": "#/components/schemas/SyncAnnotationInput"
+            },
+            "type": "array"
+          },
+          "cursorVersion": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoteroVersion",
+                "description": "Optional client cursor version to advance monotonically."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deletedAnnotationKeys": {
+            "description": "Up to 500 annotation keys deleted in Zotero.",
+            "items": {
+              "$ref": "#/components/schemas/ZoteroItemKey"
+            },
+            "type": "array"
+          },
+          "deletedItemKeys": {
+            "description": "Up to 100 bibliographic item keys deleted in Zotero.",
+            "items": {
+              "$ref": "#/components/schemas/ZoteroItemKey"
+            },
+            "type": "array"
+          },
+          "items": {
+            "description": "Up to 100 bibliographic items to upsert.",
+            "items": {
+              "$ref": "#/components/schemas/SyncLibraryItemInput"
+            },
+            "type": "array"
+          },
+          "libraryId": {
+            "$ref": "#/components/schemas/ZoteroLibraryId",
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`)."
+          }
+        },
+        "required": [
+          "libraryId"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncCardHit": {
+        "description": "Minimal card-picker item returned by `GET /api/v1/w/{workspaceId}/library/sync/cards`.",
+        "properties": {
+          "boardId": {
+            "description": "Owning board UUID.",
+            "type": "string"
+          },
+          "boardTitle": {
+            "description": "Owning board display title.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Card UUID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Card title.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "boardId",
+          "boardTitle",
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncCardsResponse": {
+        "description": "Response of `GET /api/v1/w/{workspaceId}/library/sync/cards`.",
+        "properties": {
+          "cards": {
+            "description": "Matching readable, non-archived, non-trashed cards (at most 25).",
+            "items": {
+              "$ref": "#/components/schemas/LibrarySyncCardHit"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "cards"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncCursor": {
+        "description": "Response of `GET /api/v1/library/sync/cursor`.",
+        "properties": {
+          "cursorVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Highest synced Zotero version recorded for this library."
+          },
+          "libraryId": {
+            "$ref": "#/components/schemas/ZoteroLibraryId",
+            "description": "Zotero library identifier."
+          },
+          "updatedAt": {
+            "description": "Timestamp of the last cursor update (ms since Unix epoch), if any.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cursorVersion",
+          "libraryId"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncResult": {
+        "description": "Response of `POST /api/v1/library/sync`.",
+        "properties": {
+          "cursorVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Monotonic cursor version after applying this batch."
+          },
+          "deletedAnnotations": {
+            "description": "Number of annotations deleted.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "deletedItems": {
+            "description": "Number of items deleted.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "libraryId": {
+            "$ref": "#/components/schemas/ZoteroLibraryId",
+            "description": "Zotero library identifier."
+          },
+          "linkedDavNodes": {
+            "description": "Number of upserted items resolved to an existing WebDAV `<KEY>.zip` node.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upsertedAnnotations": {
+            "description": "Number of annotations inserted or updated.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "upsertedItems": {
+            "description": "Number of items inserted or updated.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "cursorVersion",
+          "deletedAnnotations",
+          "deletedItems",
+          "libraryId",
+          "linkedDavNodes",
+          "upsertedAnnotations",
+          "upsertedItems"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncWorkspace": {
+        "description": "Workspace reachable by the authenticated library-sync device token.",
+        "properties": {
+          "id": {
+            "description": "Workspace UUID.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Display title (empty for personal space).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ],
+        "type": "object"
+      },
+      "LibrarySyncWorkspacesResponse": {
+        "description": "Response of `GET /api/v1/library/sync/workspaces`.",
+        "properties": {
+          "workspaces": {
+            "description": "Non-guest workspaces in the token's organization reachable by this device token.",
+            "items": {
+              "$ref": "#/components/schemas/LibrarySyncWorkspace"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "workspaces"
+        ],
+        "type": "object"
+      },
+      "LibraryTag": {
+        "description": "A validated tag attached to a synced bibliographic item.",
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
       "LinkedBlock": {
         "description": "A card, a page or a unit as a reference shows it: what it is called, and where it is.",
         "properties": {
@@ -15701,6 +16139,301 @@
         ],
         "type": "object"
       },
+      "SyncAnnotationInput": {
+        "additionalProperties": false,
+        "description": "One PDF highlight or annotation carried inside a `LibrarySyncBatch`.",
+        "properties": {
+          "annotationKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Annotation's own Zotero item key."
+          },
+          "annotationType": {
+            "$ref": "#/components/schemas/AnnotationType",
+            "description": "Kind of PDF annotation."
+          },
+          "attachmentKey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoteroItemKey",
+                "description": "Optional PDF attachment's Zotero key."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationColor",
+                "description": "Hex color (`#rrggbb`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "comment": {
+            "description": "Member comment attached to the annotation.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Parent bibliographic item's Zotero key."
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Zotero item version of the annotation."
+          },
+          "pageLabel": {
+            "description": "Human-visible PDF page label (e.g. `\"12\"`, `\"iv\"`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "position": {
+            "$ref": "#/components/schemas/AnnotationPosition",
+            "description": "Typed PDF anchor position."
+          },
+          "sortIndex": {
+            "description": "Zotero reading-order sort index (e.g. `\"00001|000123|00456\"`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Highlighted quote text.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "annotationKey",
+          "itemKey",
+          "annotationType",
+          "position",
+          "itemVersion"
+        ],
+        "type": "object"
+      },
+      "SyncLibraryItemInput": {
+        "additionalProperties": false,
+        "description": "One bibliographic item carried inside a `LibrarySyncBatch`.",
+        "properties": {
+          "attachmentKey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoteroItemKey",
+                "description": "Optional primary PDF attachment's Zotero key (names `<KEY>.zip` in WebDAV)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authors": {
+            "description": "Typed author list.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAuthor"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "citekey": {
+            "description": "Citation key.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "collections": {
+            "description": "Collections containing this item.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryCollection"
+            },
+            "type": "array"
+          },
+          "doi": {
+            "description": "Digital Object Identifier.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Parent Zotero item key (`^[A-Z0-9]{8}$`)."
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Zotero local/synced item version."
+          },
+          "tags": {
+            "description": "Tags on this item.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryTag"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Publication title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "venue": {
+            "description": "Journal, conference, or publisher venue.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "description": "Publication year (`0..=9999`).",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "itemKey",
+          "itemVersion"
+        ],
+        "type": "object"
+      },
+      "SyncedLibraryItem": {
+        "description": "Stored bibliographic item paired with its Zotero sync state.",
+        "properties": {
+          "attachmentKey": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZoteroItemKey",
+                "description": "Primary PDF attachment key (`<KEY>.zip`), if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "authors": {
+            "description": "Typed author list.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryAuthor"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "citekey": {
+            "description": "Citekey.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "collections": {
+            "description": "Zotero collections containing this item.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryCollection"
+            },
+            "type": "array"
+          },
+          "davNodeId": {
+            "description": "Linked `dav_nodes.id`, if the attachment resource exists in the item's space.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "doi": {
+            "description": "DOI.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "itemKey": {
+            "$ref": "#/components/schemas/ZoteroItemKey",
+            "description": "Parent Zotero item key."
+          },
+          "itemVersion": {
+            "$ref": "#/components/schemas/ZoteroVersion",
+            "description": "Synced Zotero item version."
+          },
+          "libraryId": {
+            "$ref": "#/components/schemas/ZoteroLibraryId",
+            "description": "Zotero library identifier."
+          },
+          "tags": {
+            "description": "Zotero tags on this item.",
+            "items": {
+              "$ref": "#/components/schemas/LibraryTag"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Publication title.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "description": "Last update time (ms since Unix epoch).",
+            "format": "int64",
+            "type": "integer"
+          },
+          "venue": {
+            "description": "Venue.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "description": "Visibility (`\"owner\"` or `\"workspace\"`).",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "Shared workspace UUID when `visibility == \"workspace\"`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "year": {
+            "description": "Publication year.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "collections",
+          "itemKey",
+          "itemVersion",
+          "libraryId",
+          "tags",
+          "updatedAt",
+          "visibility"
+        ],
+        "type": "object"
+      },
       "TakeBackNext": {
         "additionalProperties": false,
         "description": "The next card a completion made, to take back: it goes to the trash and the card it\nfollows repeats again as `recurrence` says.",
@@ -21254,6 +21987,21 @@
           "workspace"
         ],
         "type": "object"
+      },
+      "ZoteroItemKey": {
+        "description": "A validated 8-character uppercase ASCII alphanumeric Zotero item key (`^[A-Z0-9]{8}$`).",
+        "pattern": "^[A-Z0-9]{8}$",
+        "type": "string"
+      },
+      "ZoteroLibraryId": {
+        "pattern": "^(users|groups)/[1-9][0-9]{0,18}$",
+        "type": "string"
+      },
+      "ZoteroVersion": {
+        "description": "Monotonic non-negative Zotero object or library version (`0..=i64::MAX`).",
+        "format": "int64",
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "securitySchemes": {
@@ -22347,6 +23095,224 @@
         "summary": "Look at an invitation",
         "tags": [
           "workspaces"
+        ]
+      }
+    },
+    "/api/v1/library/sync": {
+      "post": {
+        "description": "Upserts up to 100 bibliographic items and up to 500 PDF highlights/annotations\nidempotently, advances the server cursor monotonically, and resolves matching `<KEY>.zip`\nWebDAV nodes when already uploaded.",
+        "operationId": "syncLibraryBatch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibrarySyncBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySyncResult"
+                }
+              }
+            },
+            "description": "Batch sync summary."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Sync a bounded batch of Zotero bibliographic metadata and PDF annotations",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/library/sync/annotations": {
+      "get": {
+        "description": "Returns owner-private PDF highlights and annotations owned by the device token holder in\n`libraryId`, optionally filtered to one parent `itemKey`. Ordered by `itemKey`,\n`sortIndex` (nulls last), then `annotationKey`.",
+        "operationId": "listMyLibraryAnnotations",
+        "parameters": [
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "in": "query",
+            "name": "libraryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`).",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryAnnotation"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Owner PDF annotations."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the caller's synced PDF annotations",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/library/sync/cursor": {
+      "get": {
+        "description": "Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely\nwith a revocable WebDAV device token carrying the `library_sync` scope.",
+        "operationId": "getLibrarySyncCursor",
+        "parameters": [
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "in": "query",
+            "name": "libraryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySyncCursor"
+                }
+              }
+            },
+            "description": "Current sync cursor."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Get incremental Zotero library sync cursor",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/library/sync/items": {
+      "get": {
+        "description": "Returns bibliographic items and companion sync metadata (attachment keys, collections,\ntags, item versions) owned by the token holder in `libraryId`. Ordered by `updatedAt`\ndescending, then `itemKey`.",
+        "operationId": "listSyncedLibraryItems",
+        "parameters": [
+          {
+            "description": "Zotero library identifier (`users/<id>` or `groups/<id>`).",
+            "in": "query",
+            "name": "libraryId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SyncedLibraryItem"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Synced library items."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the caller's synced Zotero bibliographic items",
+        "tags": [
+          "api-tokens"
+        ]
+      }
+    },
+    "/api/v1/library/sync/workspaces": {
+      "get": {
+        "description": "Returns the non-guest workspaces inside the token's organization that the token owner may\ntarget (filtered to the pinned workspace if the token is workspace-restricted).",
+        "operationId": "listLibrarySyncWorkspaces",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySyncWorkspacesResponse"
+                }
+              }
+            },
+            "description": "Accessible workspaces."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List workspaces reachable by a library-sync device token",
+        "tags": [
+          "api-tokens"
         ]
       }
     },
@@ -41667,6 +42633,132 @@
           "courses"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/annotations": {
+      "get": {
+        "description": "Annotations are owner-private by default and follow their parent library item's\nvisibility: members see their own private items' annotations and items explicitly shared\nwith `workspaceId`; workspace guests are refused. Ordered by `itemKey`, `sortIndex`\n(nulls last), then `annotationKey`.",
+        "operationId": "listWorkspaceLibraryAnnotations",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`).",
+            "in": "query",
+            "name": "libraryId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`).",
+            "in": "query",
+            "name": "itemKey",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LibraryAnnotation"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Visible PDF annotations."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List PDF annotations visible in a workspace",
+        "tags": [
+          "workspaces"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/library/sync/cards": {
+      "get": {
+        "description": "Authenticated exclusively by a `library_sync` device token. Enforces token workspace\npinning, non-guest workspace membership, and per-board card read permissions, returning at\nmost 25 minimal `{ id, title, boardId, boardTitle }` entries.",
+        "operationId": "searchLibrarySyncCards",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many hits to answer with at most, from 1 to 50; 20 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibrarySyncCardsResponse"
+                }
+              }
+            },
+            "description": "Matching readable cards."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Search readable workspace cards for the Zotero citation picker",
+        "tags": [
+          "api-tokens"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/members": {

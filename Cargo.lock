@@ -4929,6 +4929,7 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
+ "flate2",
  "percent-encoding",
  "proc-macro2",
  "quote",
@@ -4936,6 +4937,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "syn 3.0.10",
+ "zip",
 ]
 
 [[package]]

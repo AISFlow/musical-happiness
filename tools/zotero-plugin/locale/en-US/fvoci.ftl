@@ -1,0 +1,16 @@
+fvoci-prefs-heading = fvoci Connection
+fvoci-prefs-intro = Paste your fvoci server URL and a device token with WebDAV and Library sync scopes. Zotero file sync is configured automatically and the token is kept in Zotero's Login Manager.
+fvoci-prefs-server-url-label = Server URL
+fvoci-prefs-token-label = Device token
+fvoci-prefs-token-hint = Stored securely in Zotero's Login Manager (never written to plain preferences).
+fvoci-prefs-workspace-label = Target workspace
+fvoci-prefs-workspace-personal = Personal Space (default)
+fvoci-prefs-connect = Connect & Configure WebDAV
+fvoci-prefs-sync-now = Sync Now
+fvoci-prefs-disconnect = Disconnect
+fvoci-menu-sync-now =
+    .label = Sync Library to fvoci
+fvoci-menu-collection-share =
+    .label = Toggle fvoci Workspace Sharing
+fvoci-menu-cite-item =
+    .label = Cite in fvoci Card…

@@ -273,6 +273,7 @@ pub(crate) async fn forget_member_in_tx(
         "DELETE FROM dav_tokens WHERE user_id = ",
         "DELETE FROM dav_locks WHERE owner_user_id = ",
         "DELETE FROM library_items WHERE owner_id = ",
+        "DELETE FROM library_sync_cursors WHERE owner_id = ",
     ] {
         let mut sql = scope.sql(delete);
         sql.bind(Id(user_id))

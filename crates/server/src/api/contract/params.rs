@@ -231,3 +231,6 @@ parameter!(FsrsLimit: Query "limit", u32, False, "Maximum number of FSRS flashca
 parameter!(SealsBefore: Query "before", i64, False, "Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest.");
 parameter!(SealsLimit: Query "limit", u32, False, "The most seals listed (1-100, default 100). A page shorter than this is the last.");
 parameter!(FsrsExportBom: Query "bom", bool, False, "`true` (default) prefixes the Anki `.tsv` export with a UTF-8 BOM for Excel and Anki compatibility; `false` omits the BOM.");
+parameter!(LibraryIdParam: Query "libraryId", String, True, "Zotero library identifier (`users/<id>` or `groups/<id>`).");
+parameter!(OptionalLibraryIdParam: Query "libraryId", String, False, "Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`).");
+parameter!(LibraryItemKeyParam: Query "itemKey", String, False, "Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`).");

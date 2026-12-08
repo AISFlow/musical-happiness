@@ -8,6 +8,7 @@
 pub mod acquire;
 pub mod copy_move;
 pub(crate) mod guard;
+pub mod library_sync;
 pub mod locks;
 pub mod nodes;
 pub mod props;

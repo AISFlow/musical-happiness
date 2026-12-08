@@ -193,4 +193,6 @@ export const LAZY_FEATURES: readonly {
   // into pre-auth boot, WorkspaceShellHost, Kanban, BoardPage, WikiPage, or FileViewer.
   { directory: 'node_modules/katex/', opens: [] },
   { directory: 'src/lib/features/fsrs/', opens: [] },
+  // Zotero bootstrap plugin download and setup guide: loaded lazily inside AccountSettings.
+  { directory: 'src/lib/features/zotero-plugin/', opens: [] },
 ];

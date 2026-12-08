@@ -7,17 +7,27 @@ use serde_json::json;
 use crate::answer;
 use crate::common::ApiResponse;
 
-/// Whether a workspace guest's empty FSRS list or TSV export matches expectations.
-pub(super) fn guest_fsrs_empty(
+/// Special-case checks for workspace routes with non-404 parity:
+/// - `searchLibrarySyncCards` authenticates solely with a `library_sync` device token and
+///   refuses every browser session identically with `401 Unauthorized`.
+/// - `listFsrsCards` and `exportAnkiTsv` return empty payloads for a workspace guest.
+pub(super) fn special_route_check(
     operation: &str,
+    asker: super::Asker,
     hidden: &ApiResponse,
-    absent_status: StatusCode,
+    absent: &ApiResponse,
 ) -> Option<bool> {
+    if operation == "searchLibrarySyncCards" {
+        return Some(answer(hidden) == answer(absent) && hidden.status == StatusCode::UNAUTHORIZED);
+    }
+    if asker != super::Asker::Guest {
+        return None;
+    }
     if operation == "listFsrsCards" {
         return Some(
             hidden.status == StatusCode::OK
                 && answer(hidden).1["cards"] == json!([])
-                && absent_status == StatusCode::NOT_FOUND,
+                && absent.status == StatusCode::NOT_FOUND,
         );
     }
     if operation == "exportAnkiTsv" {
@@ -25,7 +35,7 @@ pub(super) fn guest_fsrs_empty(
         return Some(
             hidden.status == StatusCode::OK
                 && hidden.body == expected.as_bytes()
-                && absent_status == StatusCode::NOT_FOUND,
+                && absent.status == StatusCode::NOT_FOUND,
         );
     }
     None

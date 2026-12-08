@@ -1,0 +1,16 @@
+fvoci-prefs-heading = fvoci 연결
+fvoci-prefs-intro = fvoci 서버 주소와 WebDAV 및 라이브러리 동기화 권한이 있는 기기 토큰을 붙여 넣으세요. Zotero WebDAV 파일 동기화가 자동으로 설정되며 토큰은 Zotero 로그인 관리자에 저장됩니다.
+fvoci-prefs-server-url-label = 서버 주소
+fvoci-prefs-token-label = 기기 토큰
+fvoci-prefs-token-hint = Zotero 로그인 관리자에 안전하게 저장되며 일반 환경설정에는 기록되지 않습니다.
+fvoci-prefs-workspace-label = 대상 워크스페이스
+fvoci-prefs-workspace-personal = 개인 공간(기본)
+fvoci-prefs-connect = 연결 및 WebDAV 설정
+fvoci-prefs-sync-now = 지금 동기화
+fvoci-prefs-disconnect = 연결 해제
+fvoci-menu-sync-now =
+    .label = fvoci로 라이브러리 동기화
+fvoci-menu-collection-share =
+    .label = fvoci 워크스페이스 공유 전환
+fvoci-menu-cite-item =
+    .label = fvoci 카드에 인용…

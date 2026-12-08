@@ -278,15 +278,8 @@ pub struct ContractError(String);
 /// operation without a name or a summary, a path parameter nothing describes, a schema
 /// the table of schemas in this module does not list.
 pub fn document() -> Result<String, ContractError> {
-    let routes = super::routes();
-    let api = OpenApiRouter::<App>::new()
-        .merge(routes.json)
-        .merge(routes.unauthenticated)
-        .merge(routes.uploads)
-        .merge(routes.shared)
-        .merge(routes.mail_events);
     let (_, openapi) = OpenApiRouter::<App>::new()
-        .nest(super::PREFIX, api)
+        .nest(super::PREFIX, super::contract_routes())
         .split_for_parts();
 
     let mut document = serde_json::to_value(&openapi)

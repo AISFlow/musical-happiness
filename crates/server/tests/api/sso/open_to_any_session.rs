@@ -132,6 +132,15 @@ pub(super) const OPEN_TO_ANY_SESSION: &[&str] = &[
     // tool enters its workspace
     // (`api_tokens::an_organization_that_takes_no_password_gives_its_workspaces_to_tokens_while_it_lets`).
     "postMcp",
+    // Zotero library sync endpoints take a `library_sync` device token and no session: a
+    // browser session is answered 401 before anything is read, and issuing a device token
+    // for an SSO-walled organization stays inside the sweep via `createDavToken`.
+    "getLibrarySyncCursor",
+    "listLibrarySyncWorkspaces",
+    "listMyLibraryAnnotations",
+    "listSyncedLibraryItems",
+    "searchLibrarySyncCards",
+    "syncLibraryBatch",
     // What a link leads into is shown to whoever holds it, signed in or not.
     "previewInvitation",
     // Marking as read what the account was told, as listing it (`getNotifications`):

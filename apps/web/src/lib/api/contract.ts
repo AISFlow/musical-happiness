@@ -601,6 +601,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/library/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync a bounded batch of Zotero bibliographic metadata and PDF annotations
+         * @description Upserts up to 100 bibliographic items and up to 500 PDF highlights/annotations
+         *     idempotently, advances the server cursor monotonically, and resolves matching `<KEY>.zip`
+         *     WebDAV nodes when already uploaded.
+         */
+        post: operations["syncLibraryBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/sync/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's synced PDF annotations
+         * @description Returns owner-private PDF highlights and annotations owned by the device token holder in
+         *     `libraryId`, optionally filtered to one parent `itemKey`. Ordered by `itemKey`,
+         *     `sortIndex` (nulls last), then `annotationKey`.
+         */
+        get: operations["listMyLibraryAnnotations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/sync/cursor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get incremental Zotero library sync cursor
+         * @description Returns the monotonic Zotero version cursor stored for `libraryId`. Authenticated solely
+         *     with a revocable WebDAV device token carrying the `library_sync` scope.
+         */
+        get: operations["getLibrarySyncCursor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/sync/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's synced Zotero bibliographic items
+         * @description Returns bibliographic items and companion sync metadata (attachment keys, collections,
+         *     tags, item versions) owned by the token holder in `libraryId`. Ordered by `updatedAt`
+         *     descending, then `itemKey`.
+         */
+        get: operations["listSyncedLibraryItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/library/sync/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List workspaces reachable by a library-sync device token
+         * @description Returns the non-guest workspaces inside the token's organization that the token owner may
+         *     target (filtered to the pinned workspace if the token is workspace-restricted).
+         */
+        get: operations["listLibrarySyncWorkspaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/login": {
         parameters: {
             query?: never;
@@ -8024,6 +8132,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/library/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List PDF annotations visible in a workspace
+         * @description Annotations are owner-private by default and follow their parent library item's
+         *     visibility: members see their own private items' annotations and items explicitly shared
+         *     with `workspaceId`; workspace guests are refused. Ordered by `itemKey`, `sortIndex`
+         *     (nulls last), then `annotationKey`.
+         */
+        get: operations["listWorkspaceLibraryAnnotations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/library/sync/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search readable workspace cards for the Zotero citation picker
+         * @description Authenticated exclusively by a `library_sync` device token. Enforces token workspace
+         *     pinning, non-guest workspace membership, and per-board card read permissions, returning at
+         *     most 25 minimal `{ id, title, boardId, boardTitle }` entries.
+         */
+        get: operations["searchLibrarySyncCards"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/members": {
         parameters: {
             query?: never;
@@ -10268,6 +10421,34 @@ export interface components {
             /** @description Non-fatal row warnings (at most 50). */
             warnings: string[];
         };
+        /** @description Validated lowercase 6-digit hex annotation color (`#rrggbb`). */
+        AnnotationColor: string;
+        /** @description Two finite PDF page coordinates `[x, y]` inside an ink stroke path. */
+        AnnotationPoint: number[];
+        /** @description Validated PDF annotation anchor position (Zotero `annotationPosition` schema). */
+        AnnotationPosition: {
+            /**
+             * Format: int32
+             * @description 0-based PDF page index.
+             */
+            pageIndex: number;
+            /** @description Optional ink stroke paths. */
+            paths?: components["schemas"]["AnnotationPoint"][][] | null;
+            /** @description Bounding rectangles on the page (`[x1, y1, x2, y2]`). */
+            rects?: components["schemas"]["AnnotationRect"][];
+            /**
+             * Format: int32
+             * @description Optional page rotation in degrees (`0`, `90`, `180`, `270`).
+             */
+            rotation?: number | null;
+        };
+        /** @description Four finite PDF page coordinates `[x1, y1, x2, y2]`. */
+        AnnotationRect: number[];
+        /**
+         * @description Kind of PDF annotation stored in `library_annotations`.
+         * @enum {string}
+         */
+        AnnotationType: "highlight" | "note" | "image" | "ink" | "underline";
         /**
          * @description A personal API token as its owner sees it: never the token itself, which is shown
          *     once, when it is made.
@@ -13921,6 +14102,132 @@ export interface components {
              */
             wikis?: number;
         };
+        /** @description Stored PDF highlight or annotation returned by library annotation routes. */
+        LibraryAnnotation: {
+            /** @description Annotation's own Zotero item key. */
+            annotationKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Kind of annotation. */
+            annotationType: components["schemas"]["AnnotationType"];
+            attachmentKey?: components["schemas"]["ZoteroItemKey"] | null;
+            color?: components["schemas"]["AnnotationColor"] | null;
+            /** @description Comment text. */
+            comment?: string | null;
+            /**
+             * Format: int64
+             * @description Creation timestamp (ms since Unix epoch).
+             */
+            createdAt: number;
+            /** @description Parent bibliographic item key. */
+            itemKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Synced Zotero item version. */
+            itemVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Zotero library identifier. */
+            libraryId: components["schemas"]["ZoteroLibraryId"];
+            /** @description Owning user UUID. */
+            ownerId: string;
+            /** @description Human-visible page label. */
+            pageLabel?: string | null;
+            /** @description Typed PDF anchor position. */
+            position: components["schemas"]["AnnotationPosition"];
+            /** @description Zotero reading-order sort index. */
+            sortIndex?: string | null;
+            /** @description Highlighted quote text. */
+            text?: string | null;
+            /**
+             * Format: int64
+             * @description Last update timestamp (ms since Unix epoch).
+             */
+            updatedAt: number;
+        };
+        /** @description A typed bibliographic author entry stored inside `library_items.authors`. */
+        LibraryAuthor: {
+            /** @description Family / last name (or single-field name when `given` is absent). */
+            family?: string | null;
+            /** @description Given / first name. */
+            given?: string | null;
+            /** @description Literal institutional / corporate author name. */
+            literal?: string | null;
+        };
+        /** @description A Zotero collection membership entry attached to a synced bibliographic item. */
+        LibraryCollection: {
+            /** @description 8-character Zotero collection key. */
+            key: components["schemas"]["ZoteroItemKey"];
+            /** @description Human-readable collection name. */
+            name: string;
+        };
+        /** @description Request body of `POST /api/v1/library/sync` (bounded to 100 items and 500 annotations). */
+        LibrarySyncBatch: {
+            /** @description Up to 500 PDF annotations to upsert. */
+            annotations?: components["schemas"]["SyncAnnotationInput"][];
+            cursorVersion?: components["schemas"]["ZoteroVersion"] | null;
+            /** @description Up to 500 annotation keys deleted in Zotero. */
+            deletedAnnotationKeys?: components["schemas"]["ZoteroItemKey"][];
+            /** @description Up to 100 bibliographic item keys deleted in Zotero. */
+            deletedItemKeys?: components["schemas"]["ZoteroItemKey"][];
+            /** @description Up to 100 bibliographic items to upsert. */
+            items?: components["schemas"]["SyncLibraryItemInput"][];
+            /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+            libraryId: components["schemas"]["ZoteroLibraryId"];
+        };
+        /** @description Minimal card-picker item returned by `GET /api/v1/w/{workspaceId}/library/sync/cards`. */
+        LibrarySyncCardHit: {
+            /** @description Owning board UUID. */
+            boardId: string;
+            /** @description Owning board display title. */
+            boardTitle: string;
+            /** @description Card UUID. */
+            id: string;
+            /** @description Card title. */
+            title: string;
+        };
+        /** @description Response of `GET /api/v1/w/{workspaceId}/library/sync/cards`. */
+        LibrarySyncCardsResponse: {
+            /** @description Matching readable, non-archived, non-trashed cards (at most 25). */
+            cards: components["schemas"]["LibrarySyncCardHit"][];
+        };
+        /** @description Response of `GET /api/v1/library/sync/cursor`. */
+        LibrarySyncCursor: {
+            /** @description Highest synced Zotero version recorded for this library. */
+            cursorVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Zotero library identifier. */
+            libraryId: components["schemas"]["ZoteroLibraryId"];
+            /**
+             * Format: int64
+             * @description Timestamp of the last cursor update (ms since Unix epoch), if any.
+             */
+            updatedAt?: number | null;
+        };
+        /** @description Response of `POST /api/v1/library/sync`. */
+        LibrarySyncResult: {
+            /** @description Monotonic cursor version after applying this batch. */
+            cursorVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Number of annotations deleted. */
+            deletedAnnotations: number;
+            /** @description Number of items deleted. */
+            deletedItems: number;
+            /** @description Zotero library identifier. */
+            libraryId: components["schemas"]["ZoteroLibraryId"];
+            /** @description Number of upserted items resolved to an existing WebDAV `<KEY>.zip` node. */
+            linkedDavNodes: number;
+            /** @description Number of annotations inserted or updated. */
+            upsertedAnnotations: number;
+            /** @description Number of items inserted or updated. */
+            upsertedItems: number;
+        };
+        /** @description Workspace reachable by the authenticated library-sync device token. */
+        LibrarySyncWorkspace: {
+            /** @description Workspace UUID. */
+            id: string;
+            /** @description Display title (empty for personal space). */
+            title: string;
+        };
+        /** @description Response of `GET /api/v1/library/sync/workspaces`. */
+        LibrarySyncWorkspacesResponse: {
+            /** @description Non-guest workspaces in the token's organization reachable by this device token. */
+            workspaces: components["schemas"]["LibrarySyncWorkspace"][];
+        };
+        /** @description A validated tag attached to a synced bibliographic item. */
+        LibraryTag: string;
         /** @description A card, a page or a unit as a reference shows it: what it is called, and where it is. */
         LinkedBlock: {
             /** @description The identifier of the board, wiki or course it belongs to. */
@@ -17392,6 +17699,96 @@ export interface components {
              */
             suspendedAt: number | null;
         };
+        /** @description One PDF highlight or annotation carried inside a `LibrarySyncBatch`. */
+        SyncAnnotationInput: {
+            /** @description Annotation's own Zotero item key. */
+            annotationKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Kind of PDF annotation. */
+            annotationType: components["schemas"]["AnnotationType"];
+            attachmentKey?: components["schemas"]["ZoteroItemKey"] | null;
+            color?: components["schemas"]["AnnotationColor"] | null;
+            /** @description Member comment attached to the annotation. */
+            comment?: string | null;
+            /** @description Parent bibliographic item's Zotero key. */
+            itemKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Zotero item version of the annotation. */
+            itemVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Human-visible PDF page label (e.g. `"12"`, `"iv"`). */
+            pageLabel?: string | null;
+            /** @description Typed PDF anchor position. */
+            position: components["schemas"]["AnnotationPosition"];
+            /** @description Zotero reading-order sort index (e.g. `"00001|000123|00456"`). */
+            sortIndex?: string | null;
+            /** @description Highlighted quote text. */
+            text?: string | null;
+        };
+        /** @description One bibliographic item carried inside a `LibrarySyncBatch`. */
+        SyncLibraryItemInput: {
+            attachmentKey?: components["schemas"]["ZoteroItemKey"] | null;
+            /** @description Typed author list. */
+            authors?: components["schemas"]["LibraryAuthor"][] | null;
+            /** @description Citation key. */
+            citekey?: string | null;
+            /** @description Collections containing this item. */
+            collections?: components["schemas"]["LibraryCollection"][];
+            /** @description Digital Object Identifier. */
+            doi?: string | null;
+            /** @description Parent Zotero item key (`^[A-Z0-9]{8}$`). */
+            itemKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Zotero local/synced item version. */
+            itemVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Tags on this item. */
+            tags?: components["schemas"]["LibraryTag"][];
+            /** @description Publication title. */
+            title?: string | null;
+            /** @description Journal, conference, or publisher venue. */
+            venue?: string | null;
+            /**
+             * Format: int32
+             * @description Publication year (`0..=9999`).
+             */
+            year?: number | null;
+        };
+        /** @description Stored bibliographic item paired with its Zotero sync state. */
+        SyncedLibraryItem: {
+            attachmentKey?: components["schemas"]["ZoteroItemKey"] | null;
+            /** @description Typed author list. */
+            authors?: components["schemas"]["LibraryAuthor"][] | null;
+            /** @description Citekey. */
+            citekey?: string | null;
+            /** @description Zotero collections containing this item. */
+            collections: components["schemas"]["LibraryCollection"][];
+            /** @description Linked `dav_nodes.id`, if the attachment resource exists in the item's space. */
+            davNodeId?: string | null;
+            /** @description DOI. */
+            doi?: string | null;
+            /** @description Parent Zotero item key. */
+            itemKey: components["schemas"]["ZoteroItemKey"];
+            /** @description Synced Zotero item version. */
+            itemVersion: components["schemas"]["ZoteroVersion"];
+            /** @description Zotero library identifier. */
+            libraryId: components["schemas"]["ZoteroLibraryId"];
+            /** @description Zotero tags on this item. */
+            tags: components["schemas"]["LibraryTag"][];
+            /** @description Publication title. */
+            title?: string | null;
+            /**
+             * Format: int64
+             * @description Last update time (ms since Unix epoch).
+             */
+            updatedAt: number;
+            /** @description Venue. */
+            venue?: string | null;
+            /** @description Visibility (`"owner"` or `"workspace"`). */
+            visibility: string;
+            /** @description Shared workspace UUID when `visibility == "workspace"`. */
+            workspaceId?: string | null;
+            /**
+             * Format: int32
+             * @description Publication year.
+             */
+            year?: number | null;
+        };
         /**
          * @description The next card a completion made, to take back: it goes to the trash and the card it
          *     follows repeats again as `recurrence` says.
@@ -19928,6 +20325,14 @@ export interface components {
             /** @description Metadata of the queried workspace. */
             workspace: components["schemas"]["TodayWorkspaceMeta"];
         };
+        /** @description A validated 8-character uppercase ASCII alphanumeric Zotero item key (`^[A-Z0-9]{8}$`). */
+        ZoteroItemKey: string;
+        ZoteroLibraryId: string;
+        /**
+         * Format: int64
+         * @description Monotonic non-negative Zotero object or library version (`0..=i64::MAX`).
+         */
+        ZoteroVersion: number;
     };
     responses: never;
     parameters: never;
@@ -20615,6 +21020,166 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    syncLibraryBatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibrarySyncBatch"];
+            };
+        };
+        responses: {
+            /** @description Batch sync summary. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySyncResult"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listMyLibraryAnnotations: {
+        parameters: {
+            query: {
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+                libraryId: string;
+                /** @description Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`). */
+                itemKey?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Owner PDF annotations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryAnnotation"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getLibrarySyncCursor: {
+        parameters: {
+            query: {
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+                libraryId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current sync cursor. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySyncCursor"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listSyncedLibraryItems: {
+        parameters: {
+            query: {
+                /** @description Zotero library identifier (`users/<id>` or `groups/<id>`). */
+                libraryId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Synced library items. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncedLibraryItem"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listLibrarySyncWorkspaces: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accessible workspaces. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySyncWorkspacesResponse"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
@@ -32847,6 +33412,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceLearningToday"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWorkspaceLibraryAnnotations: {
+        parameters: {
+            query?: {
+                /** @description Optional Zotero library identifier filter (`users/<id>` or `groups/<id>`). */
+                libraryId?: string;
+                /** @description Optional 8-character uppercase Zotero parent item key filter (`^[A-Z0-9]{8}$`). */
+                itemKey?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Visible PDF annotations. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryAnnotation"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    searchLibrarySyncCards: {
+        parameters: {
+            query?: {
+                /** @description The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found. */
+                q?: string;
+                /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Matching readable cards. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibrarySyncCardsResponse"];
                 };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */

@@ -136,6 +136,8 @@ mod imports;
 mod invitation_mail;
 mod invitation_mail_children;
 mod invitations;
+mod library_sync;
+mod library_sync_access;
 mod limits;
 mod login_limits;
 mod loose_objects;

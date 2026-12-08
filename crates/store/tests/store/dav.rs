@@ -7,7 +7,12 @@ use fvoci_model::dav::library_item::{
 use fvoci_model::dav::{
     DAV_MAX_PROPS_BYTES_PER_NODE, DavNodeKind, DavTokenScope, DavTokenScopes, DavWriteGuard,
 };
+use fvoci_model::library_sync::{
+    AnnotationColor, AnnotationPosition, AnnotationType, LibraryCollection, LibraryTag,
+    SyncAnnotationInput, ZoteroVersion,
+};
 use fvoci_model::{BlobKey, Sha256Digest, Workspace, new_id};
+use fvoci_store::dav::library_sync::UpsertLibraryItemSync;
 use fvoci_store::dav::props::DavLivePropPatch;
 use fvoci_store::dav::{
     CommitDavShortHit, CommitDavUploaded, CopyDavParams, CopyMoveOutcome, DavLockOutcome,
@@ -113,11 +118,22 @@ pub(crate) async fn seed_for_tenancy(
     );
 
     common::works_in(store, workspace_id, user_id).await;
+    seed_library_for_tenancy(store, workspace_id, user_id, username, put.node.id).await;
+}
+
+async fn seed_library_for_tenancy(
+    store: &Store,
+    workspace_id: &str,
+    user_id: &str,
+    username: &str,
+    dav_node_id: String,
+) {
+    let item_key = ZoteroItemKey::parse("ABCD2345").expect("key");
     store
         .upsert_library_item(&UpsertLibraryItem {
             owner_id: user_id.to_owned(),
             library_id: ZoteroLibraryId::User(1),
-            item_key: ZoteroItemKey::parse("ABCD2345").expect("key"),
+            item_key: item_key.clone(),
             visibility: LibraryVisibility::Workspace(workspace_id.to_owned()),
             title: Some(format!("Paper by {username}")),
             authors: Some(vec![LibraryAuthor {
@@ -129,10 +145,59 @@ pub(crate) async fn seed_for_tenancy(
             doi: Some("10.1000/test".to_owned()),
             venue: Some("ICML".to_owned()),
             citekey: Some("kim2026".to_owned()),
-            dav_node_id: Some(put.node.id),
+            dav_node_id: Some(dav_node_id),
         })
         .await
         .expect("library item stored");
+    let att_key = ZoteroItemKey::parse("WXYZ6789").expect("att key");
+    let ann_key = ZoteroItemKey::parse("ANNT2345").expect("ann key");
+    let v1 = ZoteroVersion::try_from(1_i64).expect("v1");
+    store
+        .advance_library_sync_cursor(user_id, ZoteroLibraryId::User(1), v1)
+        .await
+        .expect("cursor stored");
+    let collections = [LibraryCollection {
+        key: ZoteroItemKey::parse("COLL2345").expect("col key"),
+        name: "Reading".to_owned(),
+    }];
+    let tags = [LibraryTag::parse("ml").expect("tag")];
+    store
+        .upsert_library_item_sync(&UpsertLibraryItemSync {
+            owner_id: user_id,
+            library_id: ZoteroLibraryId::User(1),
+            item_key: &item_key,
+            item_version: v1,
+            attachment_key: Some(&att_key),
+            collections: &collections,
+            tags: &tags,
+        })
+        .await
+        .expect("item sync stored");
+    store
+        .upsert_library_annotations(
+            user_id,
+            ZoteroLibraryId::User(1),
+            &[SyncAnnotationInput {
+                item_key,
+                annotation_key: ann_key,
+                attachment_key: Some(att_key),
+                annotation_type: AnnotationType::Highlight,
+                text: Some("Important theorem".to_owned()),
+                comment: None,
+                color: Some(AnnotationColor::parse("#ffd400").expect("color")),
+                page_label: Some("3".to_owned()),
+                sort_index: Some("00002|000100|00001".to_owned()),
+                position: AnnotationPosition {
+                    page_index: 2,
+                    rects: Vec::new(),
+                    paths: None,
+                    rotation: None,
+                },
+                item_version: v1,
+            }],
+        )
+        .await
+        .expect("annotation stored");
 }
 
 async fn seed_uploaded_pdf(
@@ -840,6 +905,9 @@ async fn a_member_who_leaves_takes_their_drive_and_device_tokens_along() {
         ("dav_tokens", "user_id"),
         ("dav_locks", "owner_user_id"),
         ("library_items", "owner_id"),
+        ("library_sync_cursors", "owner_id"),
+        ("library_item_sync", "owner_id"),
+        ("library_annotations", "owner_id"),
     ] {
         let left = test
             .texts_unchecked(&format!(

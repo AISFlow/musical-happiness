@@ -1,0 +1,16 @@
+{
+  "manifest_version": 2,
+  "name": "fvoci",
+  "version": "0.1.0",
+  "description": "Sync Zotero library metadata, PDF highlights, and WebDAV files with fvoci",
+  "author": "fvoci",
+  "homepage_url": "https://fvoci.dev",
+  "applications": {
+    "zotero": {
+      "id": "fvoci@fvoci.dev",
+      "update_url": "https://fvoci.dev/downloads/zotero/updates.json",
+      "strict_min_version": "10.0",
+      "strict_max_version": "11.*"
+    }
+  }
+}

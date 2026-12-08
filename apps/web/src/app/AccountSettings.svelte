@@ -10,6 +10,14 @@
   (`Workspace.firstChoice`), and the app forgets it administered it
   (`onLeft`).
 -->
+<script lang="ts" module>
+  import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
+
+  const zoteroPluginChunk = new LazyChunk(
+    () => import('$lib/features/zotero-plugin/ZoteroPluginSection.svelte'),
+  );
+</script>
+
 <script lang="ts">
   import { onMount } from 'svelte';
 
@@ -37,6 +45,7 @@
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
   import EmailChangeHost from './EmailChangeHost.svelte';
+  import LazyView from './LazyView.svelte';
   import type { Router } from './router.svelte.ts';
   import { signInOrganizations } from './sign-in-organizations.ts';
 
@@ -169,6 +178,11 @@
     hasOwnSpace={workspace.workspaces.some(isOwnSpace)}
     origin={location.origin}
   />
+  <LazyView chunk={zoteroPluginChunk} quiet>
+    {#snippet children(ZoteroPluginSection)}
+      <ZoteroPluginSection origin={location.origin} basePath={router.basePath} />
+    {/snippet}
+  </LazyView>
   <CalendarFeedSection
     read={() => signedIn(() => currentAccount.calendarFeed.status())}
     issue={() => signedIn(() => currentAccount.calendarFeed.issue())}

@@ -61,6 +61,7 @@ mod housekeeping;
 mod import;
 mod invitations;
 mod language;
+pub(crate) mod library_sync;
 mod limits;
 mod list_page;
 mod loose_objects;

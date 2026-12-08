@@ -1,0 +1,35 @@
+<vbox id="fvoci-preferences" xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+      xmlns:html="http://www.w3.org/1999/xhtml">
+  <html:link rel="localization" href="fvoci.ftl"/>
+
+  <groupbox>
+    <label><html:h2 data-l10n-id="fvoci-prefs-heading"/></label>
+    <description data-l10n-id="fvoci-prefs-intro"/>
+
+    <html:div class="fvoci-field">
+      <html:label for="fvoci-server-url" data-l10n-id="fvoci-prefs-server-url-label"/>
+      <html:input id="fvoci-server-url" type="url" placeholder="https://fvoci.example.com"/>
+    </html:div>
+
+    <html:div class="fvoci-field">
+      <html:label for="fvoci-device-token" data-l10n-id="fvoci-prefs-token-label"/>
+      <html:input id="fvoci-device-token" type="password" autocomplete="off" placeholder="fvoci_dav_..."/>
+      <html:p class="fvoci-hint" data-l10n-id="fvoci-prefs-token-hint"/>
+    </html:div>
+
+    <html:div class="fvoci-field">
+      <html:label for="fvoci-workspace-id" data-l10n-id="fvoci-prefs-workspace-label"/>
+      <html:select id="fvoci-workspace-id">
+        <html:option value="" data-l10n-id="fvoci-prefs-workspace-personal"/>
+      </html:select>
+    </html:div>
+
+    <html:div class="fvoci-actions">
+      <html:button id="fvoci-connect-btn" type="button" class="fvoci-primary" data-l10n-id="fvoci-prefs-connect"/>
+      <html:button id="fvoci-sync-btn" type="button" data-l10n-id="fvoci-prefs-sync-now"/>
+      <html:button id="fvoci-disconnect-btn" type="button" data-l10n-id="fvoci-prefs-disconnect"/>
+    </html:div>
+
+    <html:p id="fvoci-status" class="fvoci-status" role="status" aria-live="polite"/>
+  </groupbox>
+</vbox>

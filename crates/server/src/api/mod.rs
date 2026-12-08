@@ -54,6 +54,7 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod library_sync;
 mod limits;
 mod lists;
 mod mail_events;
@@ -82,6 +83,7 @@ mod query;
 mod reactions;
 mod recovery;
 mod references;
+mod routes;
 mod search;
 mod session;
 mod shared;
@@ -107,6 +109,7 @@ mod wiki_seals;
 mod wikis;
 mod workspace;
 mod workspace_members;
+pub(crate) mod zotero_downloads;
 
 use axum::Json;
 use axum::Router;
@@ -116,7 +119,6 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use utoipa_axum::router::OpenApiRouter;
 
 pub(crate) use access::{
     BlockAction, refusal, require_admin, require_container_permission, require_container_visible,
@@ -154,129 +156,9 @@ pub const PREFIX: &str = "/api/v1";
 /// `maxItems` of `UserIds` says the same).
 pub const MAX_USER_IDS: usize = 200;
 
-/// The routes under [`PREFIX`], with what the contract says of them, apart by the limit
-/// on the bodies of their requests.
-struct Routes {
-    /// The routes that take JSON from a session.
-    json: OpenApiRouter<App>,
-    /// The routes anyone can send a body to: they come before there is a session.
-    unauthenticated: OpenApiRouter<App>,
-    /// The routes that take files.
-    uploads: OpenApiRouter<App>,
-    /// The routes of a shared board, read with its read token: they look at no session.
-    shared: OpenApiRouter<App>,
-    /// The routes the mail providers' events come to: signed, with no session.
-    mail_events: OpenApiRouter<App>,
-}
-
-/// Every route under [`PREFIX`]. The router and the contract are both made from this.
-fn routes() -> Routes {
-    let json = OpenApiRouter::new()
-        .merge(account_deletion::routes())
-        .merge(operator::routes())
-        .merge(operator_mail::routes())
-        .merge(plans::routes())
-        .merge(api_tokens::routes())
-        .merge(dav_tokens::routes())
-        .merge(calendar_feed::routes())
-        .merge(archive::routes())
-        .merge(auth::routes())
-        .merge(containers::routes())
-        .merge(wikis::routes())
-        .merge(page_comments::routes())
-        .merge(page_versions::routes())
-        .merge(wiki_seals::routes())
-        .merge(diaries::routes())
-        .merge(diary_versions::routes())
-        .merge(courses::routes())
-        .merge(course_events::routes())
-        .merge(course_schedules::routes())
-        .merge(unit_comments::routes())
-        .merge(unit_progress::routes())
-        .merge(unit_reviews::routes())
-        .merge(fsrs::routes())
-        .merge(unit_versions::routes())
-        .merge(board_ops::routes())
-        .merge(views::routes())
-        .merge(board_snapshot::routes())
-        .merge(attachments::routes())
-        .merge(card_activity::routes())
-        .merge(card_comments::routes())
-        .merge(card_markdown::routes())
-        .merge(lists::routes())
-        .merge(mcp::routes())
-        .merge(cards::routes())
-        .merge(today::routes())
-        .merge(trash::routes())
-        .merge(categories::routes())
-        .merge(favorites::routes())
-        .merge(config::routes())
-        .merge(files::routes())
-        .merge(file_versions::routes())
-        .merge(file_leases::routes())
-        .merge(invitations::routes())
-        .merge(invitation_mail::routes())
-        .merge(members::routes())
-        .merge(notifications::routes())
-        .merge(workspace_members::routes())
-        .merge(teams::routes())
-        .merge(container_teams::routes())
-        .merge(onboarding::routes())
-        .merge(org::routes())
-        .merge(org_admin::routes())
-        .merge(org_ai::routes())
-        .merge(org_geo::routes())
-        .merge(org_oidc_domains::routes())
-        .merge(org_webhooks::routes())
-        .merge(ai::routes())
-        .merge(trips::routes())
-        .merge(trip_tabs::routes())
-        .merge(trip_geo::routes())
-        .merge(organizations::routes())
-        .merge(overview::routes())
-        .merge(references::routes())
-        .merge(graph::routes())
-        .merge(search::routes())
-        .merge(content_search::routes())
-        .merge(public_links::routes())
-        .merge(board_forms::routes())
-        .merge(automations::routes())
-        .merge(reactions::routes())
-        .merge(subscriptions::routes())
-        .merge(templates::routes())
-        .merge(time_entries::routes())
-        .merge(users::routes())
-        .merge(workspace::routes());
-    let uploads = OpenApiRouter::new()
-        .merge(files::upload_routes())
-        .merge(uploads::routes())
-        .merge(wikis::upload_routes())
-        .merge(board_spreadsheet::upload_routes())
-        .merge(trips::upload_routes());
-    // What asks whether the server is there needs no session either.
-    let unauthenticated = unauthenticated_routes();
-    Routes {
-        json,
-        unauthenticated,
-        uploads,
-        shared: shared::routes()
-            .merge(calendar_feed::feed_routes())
-            .merge(board_forms::public_routes()),
-        mail_events: mail_events::routes(),
-    }
-}
-
-fn unauthenticated_routes() -> OpenApiRouter<App> {
-    OpenApiRouter::new()
-        .merge(auth::unauthenticated_routes())
-        .merge(password_reset::routes())
-        .merge(email_verification::routes())
-        .merge(email_change::routes())
-        .merge(edu::unauthenticated_routes())
-        .merge(invitations::unauthenticated_routes())
-        .merge(oidc::unauthenticated_routes())
-        .merge(system::routes())
-}
+pub(super) use routes::contract_routes;
+pub(crate) use routes::non_api_routes;
+use routes::routes;
 
 /// The routes under `/api/v1`.
 ///
@@ -313,6 +195,11 @@ pub fn router(app: &App) -> Router<App> {
         mail_events::BODY_LIMIT,
         limit_request_body,
     ));
+    // Zotero library-sync endpoints authenticate exclusively via `library_sync` device tokens.
+    let library_sync = Router::from(routes.library_sync).layer(middleware::from_fn_with_state(
+        library_sync::BODY_LIMIT,
+        limit_request_body,
+    ));
 
     Router::new()
         .merge(json)
@@ -324,6 +211,7 @@ pub fn router(app: &App) -> Router<App> {
         ))
         .merge(shared)
         .merge(mail_events)
+        .merge(library_sync)
         // The limits above are the ones that count, and they answer in the API's own
         // shape; the framework's limit of 2 MB on what an extractor reads would cut in
         // below them with an answer of its own.

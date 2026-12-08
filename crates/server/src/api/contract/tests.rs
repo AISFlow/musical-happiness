@@ -718,9 +718,17 @@ const ORDERS: &[(&str, &str)] = &[
         "listMyCourseReviews",
         "Ordered by `scheduledDate` ascending",
     ),
+    (
+        "listMyLibraryAnnotations",
+        "Ordered by `itemKey`, `sortIndex` (nulls last), then `annotationKey`",
+    ),
     ("listMyUnitNotes", "Ordered by `createdAt` descending"),
     ("listOrgVerifiedDomains", "Listed oldest first"),
     ("listPageRevisionSeals", "newest revision first"),
+    (
+        "listSyncedLibraryItems",
+        "Ordered by `updatedAt` descending, then `itemKey`",
+    ),
     (
         "listTripBookings",
         "ordered by `startAt` ascending, then `sortOrder`, then `id`",
@@ -760,6 +768,10 @@ const ORDERS: &[(&str, &str)] = &[
     ("listWebhookDeliveries", "the newest first"),
     ("listWebhooks", "The oldest first"),
     ("listWorkspaceContainers", "Oldest first"),
+    (
+        "listWorkspaceLibraryAnnotations",
+        "Ordered by `itemKey`, `sortIndex` (nulls last), then `annotationKey`",
+    ),
     ("reorderCardProperties", "in their new order"),
     ("reorderCategories", "in their new order"),
     ("reorderCategoryContainers", "in their new order"),
