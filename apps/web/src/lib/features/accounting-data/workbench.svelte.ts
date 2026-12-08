@@ -61,8 +61,9 @@ const aborted = (error: unknown): boolean =>
 export class AccountingWorkbench {
   readonly #api: AccountingData;
   readonly #workspaceId: string;
-  /** Given up when the page goes, with the preview and the trace asked last. */
+  /** Given up when the page goes, with the load, preview and trace asked last. */
   readonly #page = new AbortController();
+  #load: AbortController | undefined;
   #preview: AbortController | undefined;
   #lineage: AbortController | undefined;
 
@@ -97,19 +98,29 @@ export class AccountingWorkbench {
 
   /** Reads the service's status and dictionary, in place of what was read before. */
   async load(): Promise<void> {
-    const signal = this.#page.signal;
+    if (this.#page.signal.aborted) return;
+    this.#load?.abort();
+    const asked = new AbortController();
+    this.#load = asked;
+    const { signal } = asked;
+    const stale = (): boolean => signal.aborted;
     this.loading = true;
     this.loadProblem = undefined;
     try {
       const status = statusOf(await this.#api.status(this.#workspaceId, signal));
+      if (stale()) return;
       this.status = status;
       if (status.configured && status.release) {
-        this.dictionary = dictionaryOf(await this.#api.dictionary(this.#workspaceId, signal));
+        const dictionary = dictionaryOf(await this.#api.dictionary(this.#workspaceId, signal));
+        if (stale()) return;
+        this.dictionary = dictionary;
+      } else {
+        this.dictionary = undefined;
       }
     } catch (error) {
-      if (!signal.aborted && !aborted(error)) this.loadProblem = problemOf(error);
+      if (!stale() && !aborted(error)) this.loadProblem = problemOf(error);
     } finally {
-      if (!signal.aborted) this.loading = false;
+      if (this.#load === asked) this.loading = false;
     }
   }
 
@@ -162,6 +173,10 @@ export class AccountingWorkbench {
       const request = { extraction, limit, allowLicensed: this.allowLicensed };
       const preview = previewOf(await this.#api.preview(this.#workspaceId, request, signal));
       if (signal.aborted) return undefined;
+      this.#lineage?.abort();
+      this.#lineage = undefined;
+      this.tracing = false;
+      this.lineageProblem = undefined;
       [this.preview, this.traced, this.lineage] = [preview, undefined, undefined];
       return preview;
     } catch (error) {
@@ -238,6 +253,7 @@ export class AccountingWorkbench {
   /** Gives up every read of the page: it is gone. */
   destroy(): void {
     this.#page.abort();
+    this.#load?.abort();
     this.#preview?.abort();
     this.#lineage?.abort();
   }

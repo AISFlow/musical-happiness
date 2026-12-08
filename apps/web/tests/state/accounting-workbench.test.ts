@@ -204,6 +204,49 @@ describe('the accounting data workbench', () => {
     await first;
     expect(bench.lineage?.rawId).toBe('raw-2');
     expect(bench.traced).toEqual({ column: 'alpha_obs_id', obsId: 'obs-2' });
+
+    // A newer preview aborts an in-flight trace from the earlier preview.
+    const staleTrace = bench.trace(column, 'obs-3');
+    const nextPreview = bench.runPreview();
+    data.previews[1]?.pending.resolve(previewDocument('p2'));
+    await nextPreview;
+    expect(data.traces[2]?.pending.signal?.aborted).toBe(true);
+    expect(bench.tracing).toBe(false);
+    data.traces[2]?.pending.resolve({ rawId: 'raw-stale', snippet: 'stale' });
+    await staleTrace;
+    expect(bench.lineage).toBeUndefined();
+    expect(bench.traced).toBeUndefined();
+  });
+
+  it('supersedes an in-flight load when load() is called again', async () => {
+    const data = new FakeData();
+    let resolveFirst!: (value: AccountingDocument) => void;
+    let firstSignal: AbortSignal | undefined;
+    let calls = 0;
+    data.status = (_ws, signal) => {
+      calls += 1;
+      if (calls === 1) {
+        firstSignal = signal;
+        return new Promise((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      data.statusSignal = signal;
+      return Promise.resolve({
+        configured: true,
+        health: { status: 'ok' },
+        release: { releaseId: 'rel-2', licenseClass: 'public_demo', tables: [] },
+      });
+    };
+    const bench = new AccountingWorkbench(data, WS);
+    const first = bench.load();
+    const second = bench.load();
+    expect(firstSignal?.aborted).toBe(true);
+    await second;
+    resolveFirst(RELEASED);
+    await first;
+    expect(bench.status?.release?.releaseId).toBe('rel-2');
+    expect(bench.loading).toBe(false);
   });
 
   it('stores an extraction on a board, and gives every read up when it goes', async () => {

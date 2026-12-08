@@ -35,6 +35,8 @@
 
   $effect(() => {
     const asked = workspaceId;
+    unloaded = false;
+    bench = undefined;
     let gone = false;
     let made: AccountingWorkbench | undefined;
     load().then(
