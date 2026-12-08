@@ -421,6 +421,20 @@ fn exports_past_the_limits_or_of_other_shapes_are_refused() {
 }
 
 #[test]
+fn the_new_formats_round_trip_their_names() {
+    for (wire, format) in [
+        ("confluence", ImportFormat::Confluence),
+        ("jira", ImportFormat::Jira),
+        ("linear", ImportFormat::Linear),
+        ("github", ImportFormat::Github),
+        ("asana", ImportFormat::Asana),
+    ] {
+        assert_eq!(wire.parse::<ImportFormat>().ok(), Some(format), "{wire}");
+        assert_eq!(format.to_string(), wire, "{wire}");
+    }
+}
+
+#[test]
 fn markup_and_days_read_as_written() {
     assert_eq!(
         jira_to_markdown(
