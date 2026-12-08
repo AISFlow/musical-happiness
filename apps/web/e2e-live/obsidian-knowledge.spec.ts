@@ -159,9 +159,24 @@ for (const size of SIZES) {
       await expect(query.locator(`[data-note="${vault.road}"]`)).toContainText('doing');
       expect(await fits(page)).toBe(true);
 
-      // A link by title typed in the open page, made a page while it is open.
+      // Its fields, for the one who writes the page, write the block anew.
+      const tag = query.getByTestId('note-query-tag');
+      await tag.fill('project/road');
+      await tag.press('Tab');
+      await expect
+        .poll(async () => texts(await vault.bodyOf(vault.index)), { timeout: 15_000 })
+        .toContain('"tagPrefix": "project/road"');
+
+      // Another name of a page is offered as such, and no link that waits for a page.
       await body.locator('[contenteditable] p').first().click();
       await page.keyboard.press('End');
+      await page.keyboard.type(' [[Roads');
+      const offered = page.locator('[data-suggestions="reference"]').getByRole('option');
+      await expect(offered.filter({ hasText: 'Roads → Road plan' })).toHaveCount(1);
+      await expect(offered.filter({ hasText: 'before its page exists' })).toHaveCount(0);
+      for (const _ of ' [[Roads') await page.keyboard.press('Backspace');
+
+      // A link by title typed in the open page, made a page while it is open.
       await page.keyboard.type(' see [[Fresh idea');
       const waiting = page
         .locator('[data-suggestions="reference"]')
@@ -239,22 +254,15 @@ test('a wiki saved as a vault and brought in again, and the words in Korean', as
   expect(saved.suggestedFilename()).toMatch(/\.zip$/);
   const zip = await saved.path();
 
+  const inWorkspace = `/api/v1/w/${vault.board.workspaceId}`;
+  const wikiCount = async (): Promise<number> =>
+    ((await (await api.get(`${inWorkspace}/wikis`)).json()) as Schemas['Container'][]).length;
+  const before = await wikiCount();
   await page.getByTestId('wiki-menu').click();
   const choosing = page.waitForEvent('filechooser');
   await page.locator('[data-action="import-vault"]').click();
   await (await choosing).setFiles(zip);
-  const inWorkspace = `/api/v1/w/${vault.board.workspaceId}`;
-  await expect
-    .poll(
-      async () => {
-        const wikis = (await (
-          await api.get(`${inWorkspace}/wikis`)
-        ).json()) as Schemas['Container'][];
-        return wikis.length;
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(2);
+  await expect.poll(wikiCount, { timeout: 30_000 }).toBe(before + 1);
   expect(errors).toEqual([]);
 
   // The same account in Korean, 390 pixels wide.

@@ -49,14 +49,21 @@ function importVault(workspace: Workspace): void {
   const field = document.createElement('input');
   field.type = 'file';
   field.accept = '.zip,application/zip';
+  field.hidden = true;
+  // In the page while it is open, as WebKit wants of a field it opens a chooser for.
+  document.body.append(field);
   field.addEventListener(
     'change',
     () => {
       const file = field.files?.[0];
+      field.remove();
       if (file) void workspace.importArchive(file, 'obsidian');
     },
     { once: true },
   );
+  field.addEventListener('cancel', () => {
+    field.remove();
+  });
   field.click();
 }
 

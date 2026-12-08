@@ -144,6 +144,26 @@ describe('questions of the notes', () => {
     expect(validateDoc(stored)).toEqual([]);
   });
 
+  it('shows its text and its fields once an editor that was read is written', async () => {
+    const { asked: questioned } = questions();
+    const host = noteQueryHost(questioned);
+    const target = create(doc(asked), { notes: () => host });
+    target.setEditable(false);
+    const pre = (): HTMLElement | null =>
+      target.view.dom.querySelector<HTMLElement>('[data-note-query-block] pre');
+    await vi.waitFor(() => {
+      expect(pre()?.hidden).toBe(true);
+    });
+    target.setEditable(true);
+    await vi.waitFor(
+      () => {
+        expect(pre()?.hidden).toBe(false);
+        expect(target.view.dom.querySelector('[data-testid="note-query-tag"]')).not.toBeNull();
+      },
+      { timeout: 3000 },
+    );
+  });
+
   it('is its text alone where nothing can ask, and other code is code', () => {
     const target = create(doc(asked, code('json', '{}')));
     expect(target.view.dom.querySelector('[data-testid="note-query"]')).toBeNull();
