@@ -101,8 +101,8 @@ impl BlockType {
         if !self.has_body() {
             return Err(BlockError::BodyNotAllowed);
         }
-        if self == Self::Comment && body.has_file_blocks() {
-            return Err(BlockError::FileBlockInComment);
+        if self == Self::Comment {
+            body.check_comment()?;
         }
         if !self.shows_board_views() && body.has_board_views() {
             return Err(BlockError::BoardViewNotAllowed);

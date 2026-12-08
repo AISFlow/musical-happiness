@@ -1,6 +1,6 @@
 {
   "description": "Bodies as Y documents, written by apps/web/tools/ydoc/vectors.ts from the editor's own binding (@tiptap/y-tiptap); the server's conversion (crates/collab) and the web app's tests read it. Do not edit by hand. field is the name of the XML fragment at the root of the Y document. An update is a whole Y document as a version 1 update in base64, and json is what an editor reads from it in the form that is stored (null for no body). documents: every accepted case of body-vectors.json with a body (not those with a build), by its name. bodies: more bodies, each with the body. In both, json is the body as it comes back: without an empty content or attrs, with the marks of a text in the order of the schema, neighbouring texts with the same marks as one, and an attribute the editor fills in (the start of an ordered list). readings: shared content no editor writes, which every editor that did not write it keeps as it is, and how it is read. refused: shared content the editors keep the same way though what they read (json) is no body: the editor's schema checks no value, the server's rules do. repairs: shared content that does not fit the schema; json is what is left when an editor has deleted what fails. shortened: shared content from which an editor deletes a cell that fails, which leaves its row a cell short, so that json is no body; the server puts an empty cell in its place. session: start is the document a server opens, updates are what the binding of one editor sends after it, in order, as it makes one edit after another, and json is what an editor reads at the end. schema: the marks in the order the editor stores them, and the attributes of each mark and node with the value given to one that is left out (null: left out).",
-  "bodyVersion": 7,
+  "bodyVersion": 8,
   "field": "default",
   "schema": {
     "marks": [
@@ -86,7 +86,11 @@
         "checked": false
       },
       "taskList": {},
-      "text": {}
+      "text": {},
+      "transclusion": {
+        "id": null,
+        "heading": null
+      }
     }
   },
   "documents": [
@@ -3832,6 +3836,138 @@
           }
         ]
       }
+    },
+    {
+      "name": "a transclusion of a page",
+      "update": "AQgBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQZiZWZvcmWHAQADDHRyYW5zY2x1c2lvbigAAQgCaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDGHAQgDCXBhcmFncmFwaAcAAQoGBAABCwVhZnRlcgA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "before"
+              }
+            ]
+          },
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001"
+            }
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "after"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion of the part below a heading",
+      "update": "AQMBAAcBB2RlZmF1bHQDDHRyYW5zY2x1c2lvbigAAQACaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEoAAEAB2hlYWRpbmcBdxLshKTqs4QgIzIg4oCUIFBsYW4A",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001",
+              "heading": "설계 #2 — Plan"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion of the part below a heading of 300 letters",
+      "update": "AQMBAAcBB2RlZmF1bHQDDHRyYW5zY2x1c2lvbigAAQACaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEoAAEAB2hlYWRpbmcBd4QH6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCA6rCAAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001",
+              "heading": "가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가가"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion in a toggle",
+      "update": "AQcBAAcBB2RlZmF1bHQDB2RldGFpbHMHAAEAAw5kZXRhaWxzU3VtbWFyeQcAAQEGBAABAgRQbGFuhwEBAw5kZXRhaWxzQ29udGVudAcAAQcDDHRyYW5zY2x1c2lvbigAAQgCaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "details",
+            "content": [
+              {
+                "type": "detailsSummary",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Plan"
+                  }
+                ]
+              },
+              {
+                "type": "detailsContent",
+                "content": [
+                  {
+                    "type": "transclusion",
+                    "attrs": {
+                      "id": "01930000-0000-7000-8000-00000000b001"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "two transclusions of one page and a reference to it",
+      "update": "AQgBAAcBB2RlZmF1bHQDDHRyYW5zY2x1c2lvbigAAQACaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDGHAQADDHRyYW5zY2x1c2lvbigAAQICaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEoAAECB2hlYWRpbmcBdwRQbGFuhwECAwlwYXJhZ3JhcGgHAAEFAwlyZWZlcmVuY2UoAAEGAmlkAXckMDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBiMDAxAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001"
+            }
+          },
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001",
+              "heading": "Plan"
+            }
+          },
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "reference",
+                "attrs": {
+                  "id": "01930000-0000-7000-8000-00000000b001"
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "bodies": [
@@ -6890,6 +7026,46 @@
       }
     },
     {
+      "name": "a transclusion of what is no identifier",
+      "update": "AQUBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwx0cmFuc2NsdXNpb24oAAEDAmlkAXcGcGFnZS0xAA==",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
+              }
+            ]
+          },
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "page-1"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion of an empty heading",
+      "update": "AQMBAAcBB2RlZmF1bHQDDHRyYW5zY2x1c2lvbigAAQACaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEoAAEAB2hlYWRpbmcBdwAA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "transclusion",
+            "attrs": {
+              "id": "01930000-0000-7000-8000-00000000b001",
+              "heading": ""
+            }
+          }
+        ]
+      }
+    },
+    {
       "name": "in a toggle, one adds a column while the other adds a row",
       "update": "AwkDAIcBFwMIdGFibGVSb3cHAAMAAwl0YWJsZUNlbGwHAAMBAwlwYXJhZ3JhcGgHAAMCBgQAAwMBZYcDAQMJdGFibGVDZWxsBwADBQMJcGFyYWdyYXBoBwADBgYEAAMHAWYIAgCHARMDCXRhYmxlQ2VsbAcAAgADCXBhcmFncmFwaAcAAgEGBAACAgVuZXcgMIcBHAMJdGFibGVDZWxsBwACCAMJcGFyYWdyYXBoBwACCQYEAAIKBW5ldyAxGwEABwEHZGVmYXVsdAMJcGFyYWdyYXBoBwABAAYEAAEBBmJlZm9yZYcBAAMHZGV0YWlscwcAAQgDDmRldGFpbHNTdW1tYXJ5BwABCQYEAAEKAXOHAQkDDmRldGFpbHNDb250ZW50BwABDAMFdGFibGUHAAENAwh0YWJsZVJvdwcAAQ4DCXRhYmxlQ2VsbAcAAQ8DCXBhcmFncmFwaAcAARAGBAABEQFhhwEPAwl0YWJsZUNlbGwHAAETAwlwYXJhZ3JhcGgHAAEUBgQAARUBYocBDgMIdGFibGVSb3cHAAEXAwl0YWJsZUNlbGwHAAEYAwlwYXJhZ3JhcGgHAAEZBgQAARoBY4cBGAMJdGFibGVDZWxsBwABHAMJcGFyYWdyYXBoBwABHQYEAAEeAWQA",
       "json": {
@@ -7985,6 +8161,59 @@
                     }
                   }
                 ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion in a quote: the quote goes, and the one in the toggle stays",
+      "update": "AQsBAAcBB2RlZmF1bHQDCmJsb2NrcXVvdGUHAAEAAwx0cmFuc2NsdXNpb24oAAEBAmlkAXckMDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBiMDAxhwEAAwdkZXRhaWxzBwABAwMOZGV0YWlsc1N1bW1hcnkHAAEEBgQAAQUBc4cBBAMOZGV0YWlsc0NvbnRlbnQHAAEHAwx0cmFuc2NsdXNpb24oAAEIAmlkAXckMDE5MzAwMDAtMDAwMC03MDAwLTgwMDAtMDAwMDAwMDBiMDAxKAABCAdoZWFkaW5nAXcEUGxhbgA=",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "details",
+            "content": [
+              {
+                "type": "detailsSummary",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "s"
+                  }
+                ]
+              },
+              {
+                "type": "detailsContent",
+                "content": [
+                  {
+                    "type": "transclusion",
+                    "attrs": {
+                      "id": "01930000-0000-7000-8000-00000000b001",
+                      "heading": "Plan"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a transclusion holding a line: it goes",
+      "update": "AQgBAAcBB2RlZmF1bHQDCXBhcmFncmFwaAcAAQAGBAABAQFhhwEAAwx0cmFuc2NsdXNpb24HAAEDAwlwYXJhZ3JhcGgHAAEEBgQAAQUBeCgAAQMCaWQBdyQwMTkzMDAwMC0wMDAwLTcwMDAtODAwMC0wMDAwMDAwMGIwMDEA",
+      "json": {
+        "type": "doc",
+        "content": [
+          {
+            "type": "paragraph",
+            "content": [
+              {
+                "type": "text",
+                "text": "a"
               }
             ]
           }

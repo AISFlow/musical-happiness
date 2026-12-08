@@ -240,7 +240,7 @@ pub use uploads::{
 };
 pub(crate) use uploads::{PART_IDLE_TIMEOUT, TusPatchAt};
 pub use users::sanitize;
-pub use workspace_graph::GraphAsked;
+pub use workspace_graph::{GraphAsked, GraphFocus};
 pub use workspaces::Entered;
 
 use std::sync::Arc;
