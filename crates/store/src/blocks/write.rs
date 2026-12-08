@@ -360,6 +360,9 @@ impl crate::Store {
         files: &[fvoci_model::FileRecord],
         user_id: &str,
     ) -> Result<Vec<fvoci_model::ContainerMember>, StoreError> {
+        for file in files {
+            crate::files::check_new_path(&file.path)?;
+        }
         let came_with: Vec<(String, i64, i64)> = made
             .blocks
             .iter()
