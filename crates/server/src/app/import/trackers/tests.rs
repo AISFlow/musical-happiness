@@ -435,6 +435,29 @@ fn the_new_formats_round_trip_their_names() {
 }
 
 #[test]
+fn text_nested_deeper_than_a_body_takes_is_kept_as_plain_text() {
+    let body = format!("{}deep words", "> ".repeat(80));
+    let issues = json!([{"number": 7, "title": "Deep", "body": body, "state": "OPEN",
+        "comments": [{"author": {"login": "octo"}, "body": body}]}]);
+    let archive = convert(ImportFormat::Github, &issues.to_string());
+    let deep = card(&archive, "Deep");
+    assert!(
+        body_text(deep).contains("deep words"),
+        "{}",
+        body_text(deep)
+    );
+    let comments = comments_of(&archive, deep);
+    assert!(body_text(comments[0]).contains("deep words"));
+    let degraded = archive
+        .summary
+        .warnings
+        .iter()
+        .filter(|warning| warning.code == ImportWarningCode::MarkdownDegraded)
+        .count();
+    assert_eq!(degraded, 2, "{:?}", archive.summary.warnings);
+}
+
+#[test]
 fn markup_and_days_read_as_written() {
     assert_eq!(
         jira_to_markdown(

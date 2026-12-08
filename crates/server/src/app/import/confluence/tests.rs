@@ -385,3 +385,35 @@ fn pages_deeper_than_a_wiki_takes_are_put_higher_and_loops_are_broken() {
         1
     );
 }
+
+#[test]
+fn a_cdata_section_ends_where_confluence_ends_it() {
+    let storage =
+        "<ac:plain-text-body><![CDATA[if m[i[0]] > 1 { x }]] ></ac:plain-text-body><p>after</p>";
+    assert_eq!(
+        prepare_storage(storage),
+        "<ac:plain-text-body>if m[i[0]] &gt; 1 { x }</ac:plain-text-body><p>after</p>"
+    );
+    assert_eq!(
+        prepare_storage("<b><![CDATA[a]]> b]] ></b>"),
+        "<b>a b]] ></b>"
+    );
+}
+
+#[tokio::test]
+async fn a_markdown_page_nested_too_deep_is_kept_as_plain_text() {
+    let deep = format!("{}deep words", "> ".repeat(80));
+    let archive = convert(&[("ENG/Deep.md", deep.as_bytes())])
+        .await
+        .expect("converted");
+    assert!(body_json(&archive, "Deep").contains("deep words"));
+    assert!(
+        archive
+            .summary
+            .warnings
+            .iter()
+            .any(|warning| warning.code == ImportWarningCode::MarkdownDegraded),
+        "{:?}",
+        archive.summary.warnings
+    );
+}
