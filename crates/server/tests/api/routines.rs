@@ -67,7 +67,7 @@ async fn archiving_leaves_today(client: &Client, run_id: &str, today: &str) {
         )
         .await
         .ok_json();
-    assert!(archived.archived_at.is_some());
+    assert!(archived.archived_at.is_some(), "the routine is archived");
     client
         .put(
             &format!("{TEST_WS}/routines/{run_id}/logs/{today}"),
@@ -82,7 +82,7 @@ async fn archiving_leaves_today(client: &Client, run_id: &str, today: &str) {
     assert_eq!(strip.routines.len(), 1, "archived routines leave Today");
     let list: RoutineList = client.get(&format!("{TEST_WS}/routines")).await.ok_json();
     assert_eq!(list.routines.len(), 2, "the list keeps the archived, last");
-    assert_eq!(list.routines[1].id, run_id);
+    assert_eq!(list.routines[1].id, run_id, "the archived routine is last");
 }
 
 #[tokio::test]
