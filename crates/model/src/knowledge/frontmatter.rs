@@ -206,16 +206,7 @@ impl PageFrontmatter {
         let mut names = HashSet::new();
         for (index, alias) in self.aliases.iter().enumerate() {
             let at = || format!("/aliases/{index}");
-            if alias.trim() != alias || alias.is_empty() || alias.chars().count() > ALIAS_MAX_CHARS
-            {
-                return Err(refuse(at(), "a name of 1 to 120 characters"));
-            }
-            if alias
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '[' | ']' | '|'))
-            {
-                return Err(refuse(at(), "a name without `[`, `]`, `|` or a line break"));
-            }
+            check_alias(alias).map_err(|message| refuse(at(), message))?;
             if !names.insert(name_key(alias)) {
                 return Err(refuse(at(), "a name not given twice"));
             }
@@ -226,46 +217,23 @@ impl PageFrontmatter {
         let mut tags = HashSet::new();
         for (index, tag) in self.tags.iter().enumerate() {
             let at = || format!("/tags/{index}");
-            if !is_tag(tag) {
-                return Err(refuse(
-                    at(),
-                    "a tag of levels divided by `/`, without spaces or `#`",
-                ));
-            }
+            check_tag(tag).map_err(|message| refuse(at(), message))?;
             if !tags.insert(tag_key(tag)) {
                 return Err(refuse(at(), "a tag not given twice"));
             }
         }
-        self.check_properties()
-    }
-
-    fn check_properties(&self) -> Result<(), NoteRefusal> {
         if self.properties.len() > PROPERTIES_MAX {
             return Err(refuse("/properties".into(), "at most 40 properties"));
         }
         let mut keys = HashSet::new();
         for (index, property) in self.properties.iter().enumerate() {
-            let key = property.key.as_str();
-            if key.trim() != key
-                || key.is_empty()
-                || key.chars().count() > PROPERTY_KEY_MAX_CHARS
-                || key
-                    .chars()
-                    .any(|c| c.is_control() || matches!(c, ':' | '#'))
-            {
-                return Err(refuse(
-                    format!("/properties/{index}/key"),
-                    "a name of 1 to 60 characters, without `:`, `#` or a line break",
-                ));
-            }
-            if RESERVED_KEYS.contains(&name_key(key).as_str()) || !keys.insert(name_key(key)) {
+            check_property(property)
+                .map_err(|(part, msg)| refuse(format!("/properties/{index}/{part}"), msg))?;
+            if !keys.insert(name_key(&property.key)) {
                 return Err(refuse(
                     format!("/properties/{index}/key"),
                     "a name no other property has, and none front matter keeps for itself",
                 ));
-            }
-            if let Err(message) = check_value(property.kind, &property.value) {
-                return Err(refuse(format!("/properties/{index}/value"), message));
             }
         }
         Ok(())
@@ -292,33 +260,89 @@ impl PageFrontmatter {
     }
 }
 
+/// Checks one alias, tag, or property without checking duplicates.
+///
+/// # Errors
+///
+/// Returns why the alias is refused.
+pub fn check_alias(alias: &str) -> Result<(), &'static str> {
+    if alias.trim() != alias || alias.is_empty() || alias.chars().count() > ALIAS_MAX_CHARS {
+        return Err("a name of 1 to 120 characters");
+    }
+    let bad = |c: char| c.is_control() || matches!(c, '[' | ']' | '|');
+    if alias.chars().any(bad) {
+        return Err("a name without `[`, `]`, `|` or a line break");
+    }
+    Ok(())
+}
+
+/// Checks one tag (without checking duplicates).
+///
+/// # Errors
+///
+/// Returns why the tag is refused.
+pub fn check_tag(tag: &str) -> Result<(), &'static str> {
+    let bad = |c: char| c.is_whitespace() || c.is_control() || matches!(c, '#' | ',');
+    let ok = !tag.is_empty()
+        && tag.chars().count() <= TAG_MAX_CHARS
+        && tag_key(tag).chars().count() <= TAG_MAX_CHARS
+        && tag.split('/').all(|l| !l.is_empty() && !l.chars().any(bad));
+    ok.then_some(())
+        .ok_or("a tag of levels divided by `/`, without spaces or `#`")
+}
+
+/// Checks one property (without checking duplicate keys), naming `"key"` or `"value"`.
+///
+/// # Errors
+///
+/// Returns the refused part (`"key"` or `"value"`) and why it is refused.
+pub fn check_property(property: &PageProperty) -> Result<(), (&'static str, &'static str)> {
+    let key = property.key.as_str();
+    let bad = |c: char| c.is_control() || matches!(c, ':' | '#');
+    if key.trim() != key
+        || key.is_empty()
+        || key.chars().count() > PROPERTY_KEY_MAX_CHARS
+        || key.chars().any(bad)
+    {
+        return Err((
+            "key",
+            "a name of 1 to 60 characters, without `:`, `#` or a line break",
+        ));
+    }
+    if RESERVED_KEYS.contains(&name_key(key).as_str()) {
+        return Err((
+            "key",
+            "a name no other property has, and none front matter keeps for itself",
+        ));
+    }
+    check_value(property.kind, &property.value).map_err(|message| ("value", message))
+}
+
 /// Whether `value` is the value of a property of the kind.
 fn check_value(kind: PropertyKind, value: &PropertyScalar) -> Result<(), &'static str> {
-    let text_of = |value: &PropertyScalar| match value {
-        PropertyScalar::Text(text) if !text.contains('\0') => Some(text.clone()),
+    let text = match value {
+        PropertyScalar::Text(text) if !text.contains('\0') => Some(text.as_str()),
         _ => None,
     };
-    match kind {
-        PropertyKind::Number => match value {
-            PropertyScalar::Number(number) if number.is_finite() => Ok(()),
-            _ => Err("a finite number"),
-        },
-        PropertyKind::Checkbox => match value {
-            PropertyScalar::Bool(_) => Ok(()),
-            _ => Err("true or false"),
-        },
-        PropertyKind::Date => match text_of(value) {
-            Some(day) if day.parse::<DiaryDate>().is_ok() => Ok(()),
-            _ => Err("a day, as `2026-12-08`"),
-        },
-        PropertyKind::Text | PropertyKind::Select => match text_of(value) {
-            Some(text) if text.chars().count() <= PROPERTY_TEXT_MAX_CHARS => Ok(()),
-            _ => Err("a text of at most 500 characters"),
-        },
-        PropertyKind::Url => match text_of(value) {
-            Some(address) if is_address(&address) => Ok(()),
-            _ => Err("an http, https or mailto address of at most 500 characters"),
-        },
+    match (kind, value, text) {
+        (PropertyKind::Number, PropertyScalar::Number(n), _) if n.is_finite() => Ok(()),
+        (PropertyKind::Number, _, _) => Err("a finite number"),
+        (PropertyKind::Checkbox, PropertyScalar::Bool(_), _) => Ok(()),
+        (PropertyKind::Checkbox, _, _) => Err("true or false"),
+        (PropertyKind::Date, _, Some(day)) if day.parse::<DiaryDate>().is_ok() => Ok(()),
+        (PropertyKind::Date, _, _) => Err("a day, as `2026-12-08`"),
+        (PropertyKind::Text | PropertyKind::Select, _, Some(t))
+            if t.chars().count() <= PROPERTY_TEXT_MAX_CHARS =>
+        {
+            Ok(())
+        }
+        (PropertyKind::Text | PropertyKind::Select, _, _) => {
+            Err("a text of at most 500 characters")
+        }
+        (PropertyKind::Url, _, Some(address)) if is_address(address) => Ok(()),
+        (PropertyKind::Url, _, _) => {
+            Err("an http, https or mailto address of at most 500 characters")
+        }
     }
 }
 
@@ -344,19 +368,6 @@ fn normalized_tag(tag: &str) -> String {
         .filter(|level| !level.is_empty())
         .collect::<Vec<_>>()
         .join("/")
-}
-
-/// Whether `tag` is one as it is kept: levels of no space, `#`, `,` or control
-/// character, divided by `/`, at most [`TAG_MAX_CHARS`] in all.
-fn is_tag(tag: &str) -> bool {
-    !tag.is_empty()
-        && tag.chars().count() <= TAG_MAX_CHARS
-        && tag.split('/').all(|level| {
-            !level.is_empty()
-                && !level
-                    .chars()
-                    .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '#' | ','))
-        })
 }
 
 /// How a tag is compared and looked up: its letters in lower case, whatever the language.
@@ -452,6 +463,7 @@ mod tests {
             (json!({"tags": ["two words"]}), "/tags/0"),
             (json!({"tags": ["a//b"]}), "/tags/0"),
             (json!({"tags": ["Plan", "plan"]}), "/tags/1"),
+            (json!({"tags": ["İ".repeat(60)]}), "/tags/0"),
             (
                 json!({"properties": [{"key": "Tags", "type": "text", "value": ""}]}),
                 "/properties/0/key",

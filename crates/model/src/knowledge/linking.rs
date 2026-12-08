@@ -40,7 +40,7 @@ pub fn wiki_link_titles(body: &Body) -> Vec<String> {
 }
 
 /// The body with a reference to `target_id` in the place of each link by `title` (whatever
-/// the case of its letters) that one text holds whole; `None` where it has none.
+/// the case of its letters) outside code and links; `None` where it has none.
 #[must_use]
 pub fn link_titled(body: &Body, title: &str, target_id: &str) -> Option<Body> {
     let wanted = name_key(title.trim());
@@ -76,6 +76,30 @@ pub fn link_mention(body: &Body, term: &str, target_id: &str) -> Option<Body> {
         done = found.is_some();
         found.into_iter().collect()
     })
+}
+
+/// The first mention of `term` in the body that [`link_mention`] can replace (outside
+/// code blocks, inline code, links, formulas and `[[…]]`), returning the contiguous run
+/// holding it and the byte span of the mention within that run.
+#[must_use]
+pub fn find_body_mention(body: &Body, term: &str) -> Option<(String, (usize, usize))> {
+    let term = term.trim();
+    if term.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    each_textblock(body.document(), &mut |content| {
+        if found.is_some() {
+            return;
+        }
+        for run in runs(content) {
+            if let Some(span) = find_mention(&run, term) {
+                found = Some((run, span));
+                return;
+            }
+        }
+    });
+    found
 }
 
 /// Where `term` first stands in `text` outside a link by title, by bytes.
@@ -236,30 +260,83 @@ fn rewrite_node(
         return;
     }
     let mut written = Vec::with_capacity(children.len());
+    let mut run: Vec<Value> = Vec::new();
     for child in children.drain(..) {
-        let spans = match child.get("text").and_then(Value::as_str) {
-            Some(text) if is_text(&child) && !is_held(&child) => find(text),
-            _ => Vec::new(),
-        };
-        if spans.is_empty() {
+        if is_text(&child) && !is_held(&child) {
+            run.push(child);
+        } else {
+            flush_run(&mut run, target_id, find, changed, &mut written);
             written.push(child);
+        }
+    }
+    flush_run(&mut run, target_id, find, changed, &mut written);
+    *children = written;
+}
+
+/// Rewrites one contiguous run of non-held text nodes, preserving each node's marks on
+/// every slice that stays outside a replaced span.
+fn flush_run(
+    run: &mut Vec<Value>,
+    target_id: &str,
+    find: &mut impl FnMut(&str) -> Vec<(usize, usize)>,
+    changed: &mut bool,
+    written: &mut Vec<Value>,
+) {
+    if run.is_empty() {
+        return;
+    }
+    let mut combined = String::new();
+    let mut ranges = Vec::with_capacity(run.len());
+    for node in run.iter() {
+        let start = combined.len();
+        if let Some(text) = node.get("text").and_then(Value::as_str) {
+            combined.push_str(text);
+        }
+        ranges.push((start, combined.len()));
+    }
+    let spans = find(&combined);
+    if spans.is_empty() {
+        written.append(run);
+        return;
+    }
+    *changed = true;
+    let mut cursor = 0;
+    for (start, end) in spans {
+        if start < cursor || end < start || end > combined.len() {
             continue;
         }
-        *changed = true;
-        let text = child
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-        let marks = child.get("marks").cloned();
-        let mut at = 0;
-        for (start, end) in spans {
-            push_text(&mut written, &text[at..start], marks.as_ref());
-            written.push(json!({"type": "reference", "attrs": {"id": target_id}}));
-            at = end;
-        }
-        push_text(&mut written, &text[at..], marks.as_ref());
+        emit_run_slice(written, run, &ranges, cursor, start);
+        written.push(json!({"type": "reference", "attrs": {"id": target_id}}));
+        cursor = end;
     }
-    *children = written;
+    emit_run_slice(written, run, &ranges, cursor, combined.len());
+    run.clear();
+}
+
+/// Emits every text slice of `run` overlapping `[from, to)`, keeping each node's marks.
+fn emit_run_slice(
+    into: &mut Vec<Value>,
+    run: &[Value],
+    ranges: &[(usize, usize)],
+    from: usize,
+    to: usize,
+) {
+    if from >= to {
+        return;
+    }
+    for (node, &(node_start, node_end)) in run.iter().zip(ranges) {
+        let start = from.max(node_start);
+        let end = to.min(node_end);
+        if start < end
+            && let Some(text) = node.get("text").and_then(Value::as_str)
+        {
+            push_text(
+                into,
+                &text[start - node_start..end - node_start],
+                node.get("marks"),
+            );
+        }
+    }
 }
 
 fn push_text(into: &mut Vec<Value>, text: &str, marks: Option<&Value>) {
@@ -329,5 +406,48 @@ mod tests {
         assert_eq!(content[2]["text"], ", Plan");
         assert_eq!(find_mention("회계는 끝", "회계"), Some((0, 6)));
         assert!(link_mention(&read, "absent", TARGET).is_none());
+    }
+
+    #[test]
+    fn formatted_multi_run_stubs_and_mentions_rewrite_and_skip_code() {
+        let stub = body(&json!([{"type": "paragraph", "content": [
+            {"type": "text", "text": "See [["},
+            {"type": "text", "text": "Road", "marks": [{"type": "bold"}]},
+            {"type": "text", "text": "map]] now"},
+        ]}]));
+        assert_eq!(wiki_link_titles(&stub), ["Roadmap"]);
+        let linked = link_titled(&stub, "Roadmap", TARGET).expect("linked across runs");
+        let content = &linked.document()["content"][0]["content"];
+        assert_eq!(content.as_array().map(Vec::len), Some(3), "{content}");
+        assert_eq!(content[0]["text"], "See ");
+        assert_eq!(content[1]["attrs"]["id"], TARGET);
+        assert_eq!(content[2]["text"], " now");
+
+        let mention = body(&json!([{"type": "paragraph", "content": [
+            {"type": "text", "text": "The Road", "marks": [{"type": "bold"}]},
+            {"type": "text", "text": "map!", "marks": [{"type": "italic"}]},
+        ]}]));
+        assert_eq!(
+            find_body_mention(&mention, "Roadmap"),
+            Some(("The Roadmap!".to_owned(), (4, 11)))
+        );
+        let linked = link_mention(&mention, "Roadmap", TARGET).expect("mention across runs");
+        let content = &linked.document()["content"][0]["content"];
+        assert_eq!(content[0]["text"], "The ");
+        assert_eq!(content[0]["marks"], json!([{"type": "bold"}]));
+        assert_eq!(content[1]["attrs"]["id"], TARGET);
+        assert_eq!(content[2]["text"], "!");
+        assert_eq!(content[2]["marks"], json!([{"type": "italic"}]));
+
+        let held = body(&json!([
+            {"type": "codeBlock", "content": [{"type": "text", "text": "Ledger"}]},
+            {"type": "paragraph", "content": [
+                {"type": "text", "text": "Ledger", "marks": [{"type": "code"}]},
+                {"type": "text", "text": " "},
+                {"type": "text", "text": "Ledger", "marks": [{"type": "link", "attrs": {"href": "https://example.com"}}]},
+                {"type": "inlineMath", "attrs": {"latex": "Ledger"}},
+            ]},
+        ]));
+        assert_eq!(find_body_mention(&held, "Ledger"), None);
     }
 }

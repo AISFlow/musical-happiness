@@ -8,7 +8,9 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use super::NoteRefusal;
-use super::frontmatter::{PROPERTY_KEY_MAX_CHARS, PageProperty, PropertyScalar, TAG_MAX_CHARS};
+use super::frontmatter::{
+    PROPERTY_KEY_MAX_CHARS, PROPERTY_TEXT_MAX_CHARS, PageProperty, PropertyScalar, TAG_MAX_CHARS,
+};
 use crate::id::is_id;
 use crate::linked::LinkedKind;
 use crate::page::Page;
@@ -184,7 +186,7 @@ impl NoteQuery {
             .trim_start_matches('#')
             .trim_end_matches('/')
             .to_owned();
-        if self.tag_prefix.chars().count() > TAG_MAX_CHARS {
+        if self.tag_prefix.contains('\0') || self.tag_prefix.chars().count() > TAG_MAX_CHARS {
             return Err(refuse("/tagPrefix", "a tag of at most 100 characters"));
         }
         if self.container_ids.len() > NOTE_QUERY_CONTAINERS_MAX {
@@ -201,20 +203,31 @@ impl NoteQuery {
         }
         for (index, filter) in self.property_filters.iter_mut().enumerate() {
             filter.key = filter.key.trim().to_owned();
-            if filter.key.is_empty() || filter.key.chars().count() > PROPERTY_KEY_MAX_CHARS {
+            if filter.key.is_empty()
+                || filter.key.contains('\0')
+                || filter.key.chars().count() > PROPERTY_KEY_MAX_CHARS
+            {
                 return Err(refuse(
                     &format!("/propertyFilters/{index}/key"),
                     "a name of 1 to 60 characters",
                 ));
             }
-            let fits = match (filter.op, &filter.value) {
-                (FilterOp::Exists, _) | (FilterOp::Eq | FilterOp::Neq, Some(_)) => true,
-                (FilterOp::Contains, Some(PropertyScalar::Text(text))) => !text.is_empty(),
-                (FilterOp::Gte | FilterOp::Lte, Some(value)) => {
-                    !matches!(value, PropertyScalar::Bool(_))
+            let value_ok = match &filter.value {
+                None | Some(PropertyScalar::Bool(_)) => true,
+                Some(PropertyScalar::Number(number)) => number.is_finite(),
+                Some(PropertyScalar::Text(text)) => {
+                    !text.contains('\0') && text.chars().count() <= PROPERTY_TEXT_MAX_CHARS
                 }
-                _ => false,
             };
+            let fits = value_ok
+                && match (filter.op, &filter.value) {
+                    (FilterOp::Exists, _) | (FilterOp::Eq | FilterOp::Neq, Some(_)) => true,
+                    (FilterOp::Contains, Some(PropertyScalar::Text(text))) => !text.is_empty(),
+                    (FilterOp::Gte | FilterOp::Lte, Some(value)) => {
+                        !matches!(value, PropertyScalar::Bool(_))
+                    }
+                    _ => false,
+                };
             if !fits {
                 return Err(refuse(
                     &format!("/propertyFilters/{index}/value"),
@@ -223,7 +236,7 @@ impl NoteQuery {
             }
         }
         if let NoteSort::Property(key) = &self.sort_by
-            && key.chars().count() > PROPERTY_KEY_MAX_CHARS
+            && (key.contains('\0') || key.chars().count() > PROPERTY_KEY_MAX_CHARS)
         {
             return Err(refuse(
                 "/sortBy",
@@ -372,5 +385,29 @@ mod tests {
             ..NoteQuery::default()
         };
         assert_eq!(many.checked().expect_err("refused").pointer, "/limit");
+
+        for (query, pointer) in [
+            (json!({"tagPrefix": "work\u{0000}"}), "/tagPrefix"),
+            (json!({"sortBy": "property:a\u{0000}b"}), "/sortBy"),
+            (
+                json!({"propertyFilters": [{"key": "a\u{0000}b", "op": "exists"}]}),
+                "/propertyFilters/0/key",
+            ),
+            (
+                json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "a\u{0000}b"}]}),
+                "/propertyFilters/0/value",
+            ),
+            (
+                json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "x".repeat(501)}]}),
+                "/propertyFilters/0/value",
+            ),
+        ] {
+            let asked: NoteQuery = serde_json::from_value(query.clone()).expect("form");
+            assert_eq!(
+                asked.checked().expect_err("refused").pointer,
+                pointer,
+                "{query}"
+            );
+        }
     }
 }

@@ -137,23 +137,68 @@ struct Within<'a> {
     row: Row,
 }
 
+/// Whether the byte at `index` is preceded by an odd number of backslashes.
+fn escaped_at(text: &str, index: usize) -> bool {
+    text[..index]
+        .bytes()
+        .rev()
+        .take_while(|byte| *byte == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
 /// One line outside code blocks: each span of code is left as it is.
 fn rewrite_line(line: &str, at: Within<'_>, out: &mut String) {
-    let mut rest = line;
-    while let Some(tick) = rest.find('`') {
-        rewrite_text(&rest[..tick], at, out);
-        let run = rest[tick..].chars().take_while(|c| *c == '`').count();
-        let after = &rest[tick + run..];
-        let ticks = &rest[tick..tick + run];
-        if let Some(close) = after.find(ticks) {
-            out.push_str(&rest[tick..tick + run + close + run]);
-            rest = &after[close + run..];
+    if !line.contains('`') {
+        rewrite_text(line, at, out);
+        return;
+    }
+    // Index every raw run of backticks once so unmatched decreasing runs stay O(N log N).
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut by_len: HashMap<usize, Vec<usize>> = HashMap::new();
+    let bytes = line.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'`' {
+            let start = index;
+            while index < bytes.len() && bytes[index] == b'`' {
+                index += 1;
+            }
+            let len = index - start;
+            runs.push((start, len));
+            by_len.entry(len).or_default().push(start);
         } else {
-            out.push_str(ticks);
-            rest = after;
+            index += 1;
         }
     }
-    rewrite_text(rest, at, out);
+    let mut cursor = 0;
+    for (start, len) in runs {
+        if start < cursor {
+            continue;
+        }
+        // A backslash escapes only the single opening backtick right after it.
+        let (open_start, open_len) = if escaped_at(line, start) {
+            if len == 1 {
+                continue;
+            }
+            (start + 1, len - 1)
+        } else {
+            (start, len)
+        };
+        let min_close = open_start + open_len;
+        let close = by_len.get(&open_len).and_then(|positions| {
+            let pos = positions.partition_point(|&p| p < min_close);
+            positions.get(pos).copied()
+        });
+        if let Some(close_start) = close {
+            rewrite_text(&line[cursor..open_start], at, out);
+            let span_end = close_start + open_len;
+            out.push_str(&line[open_start..span_end]);
+            cursor = span_end;
+        }
+    }
+    rewrite_text(&line[cursor..], at, out);
 }
 
 /// Text with links by title in it.
@@ -198,14 +243,20 @@ fn link_of(inner: &str, linked: Linked, at: Within<'_>) -> String {
     let path = target.split(['#', '^']).next().unwrap_or_default();
     let shown = if shown.trim().is_empty() { path } else { shown };
     let shown = shown.replace(['[', ']', '\n'], " ");
+    let shown = shown.trim();
+    let shown = if row == Row::Table {
+        shown.replace('|', "\\|")
+    } else {
+        shown.to_owned()
+    };
     if embed && let Some(file) = index.file_of(path) {
-        return format!("![{}]({})", shown.trim(), destination(base_dir, file));
+        return format!("![{shown}]({})", destination(base_dir, file));
     }
     if let Some(note) = index.note_of(path) {
-        return format!("[{}]({})", shown.trim(), destination(base_dir, note));
+        return format!("[{shown}]({})", destination(base_dir, note));
     }
     if !embed && let Some(file) = index.file_of(path) {
-        return format!("[{}]({})", shown.trim(), destination(base_dir, file));
+        return format!("[{shown}]({})", destination(base_dir, file));
     }
     // Nothing of the vault: the text it is, each mark of it escaped, a `|` of a table's
     // as a table has it.
@@ -300,5 +351,18 @@ mod tests {
             "\\[\\[New\\_note\\|shown\\]\\] `[[Plan]]`\n```\n[[Plan]]\n```\n| \\[\\[Gone\\|x\\]\\] |\n"
         );
         assert_eq!(destination("a/b", "a/100%#.md"), "<../100%25%23.md>");
+    }
+
+    #[test]
+    fn escaped_backticks_and_table_pipes_stay_valid() {
+        let index = index();
+        assert_eq!(
+            rewrite("\\`foo [[Plan]] \\` and \\\\`[[Plan]]`\n", "", &index),
+            "\\`foo [Plan](<Plan.md>) \\` and \\\\`[[Plan]]`\n"
+        );
+        assert_eq!(
+            rewrite("| [[Plan\\|A \\| B]] |\n", "", &index),
+            "| [A \\| B](<Plan.md>) |\n"
+        );
     }
 }

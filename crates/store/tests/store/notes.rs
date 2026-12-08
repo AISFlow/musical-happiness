@@ -185,7 +185,11 @@ async fn a_link_by_title_waits_until_a_page_is_called_so() {
         .page_for_stub(&wiki.id, &new, PageLimits::default(), &user)
         .await
         .expect("found");
-    assert!(matches!(again, StubOutcome::Found(page) if page.id == written.first.id));
+    assert!(matches!(
+        again,
+        StubOutcome::Found { ref page, ref sources }
+            if page.id == written.first.id && sources == &[source.as_str()]
+    ));
     test.teardown().await;
 }
 
@@ -334,5 +338,39 @@ async fn a_mention_is_a_text_with_the_name_and_no_reference_to_the_note() {
         .collect();
     assert_eq!(ids, [mentions.as_str()]);
     assert!(found[0].text.contains("LEDGER"));
+    assert!(found[0].block.body.is_some());
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn pages_by_alias_deduplicates_in_sql_and_honors_limit() {
+    let test = common::setup().await;
+    let user = common::user(&test, "pam").await;
+    let workspace = common::workspace_of(&test, &[&user]).await;
+    let wiki = stored(&test, &workspace, &user, ContainerKind::Wiki).await;
+    for index in 0..5 {
+        let page = titled(&test, &wiki, &format!("Older {index}")).await;
+        front_matter(
+            &test,
+            &page,
+            json!({"aliases": [format!("a_other_{index}")]}),
+            &user,
+        )
+        .await;
+    }
+    let many = titled(&test, &wiki, "Many").await;
+    let aliases: Vec<String> = (1..=20).map(|n| format!("a_{n:02}")).collect();
+    front_matter(&test, &many, json!({"aliases": aliases}), &user).await;
+
+    let five = test
+        .pages_by_alias(&workspace, &[wiki.id.as_str()], &["a".to_owned()], 5)
+        .await
+        .expect("five");
+    assert_eq!(five.len(), 5, "{five:?}");
+    let three = test
+        .pages_by_alias(&workspace, &[wiki.id.as_str()], &["a".to_owned()], 3)
+        .await
+        .expect("three");
+    assert_eq!(three.len(), 3, "{three:?}");
     test.teardown().await;
 }

@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fvoci_model::knowledge::{frontmatter_of, name_key, wiki_link_titles};
-use fvoci_model::{Block, BlockType};
+use fvoci_model::{Block, BlockType, Body};
 
 use super::front_matter::{push_org, wiki_workspace};
 use crate::Store;
@@ -200,11 +200,19 @@ async fn put_down(
     Ok(())
 }
 
+/// The most candidate pages scanned when linking stubs to an already-existing page.
+const FOUND_STUB_SCAN_MAX: i64 = 500;
+
 /// A page made, or found, for a link by title that waits for it ([`Store::page_for_stub`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum StubOutcome {
     /// The page of the wiki already called so, as it is stored.
-    Found(Block),
+    Found {
+        /// The existing page.
+        page: Block,
+        /// The pages of the wiki whose bodies still hold a link by the stub's title.
+        sources: Vec<String>,
+    },
     /// The page made now.
     Made {
         /// The page as it is stored, with the siblings numbered anew for it.
@@ -212,6 +220,44 @@ pub enum StubOutcome {
         /// The pages of the wiki whose links by its title waited for it.
         sources: Vec<String>,
     },
+}
+
+/// Pages of `wiki_id` (other than `target_id`) whose bodies currently hold a link by
+/// title matching folded `key`.
+async fn sources_linking_stub(
+    scope: &mut Scope<'_>,
+    wiki_id: &str,
+    target_id: &str,
+    key: &str,
+) -> Result<Vec<String>, StoreError> {
+    let mut sql = scope.sql("SELECT id, body FROM blocks WHERE container_id = ");
+    sql.bind(Id(wiki_id))
+        .push_bind(" AND type = 'page' AND id <> ", Id(target_id))
+        .push(
+            " AND body_text IS NOT NULL \
+             AND strpos(body_text, '[[') > 0 AND strpos(body_text, ']]') > 0",
+        );
+    if !folds_beyond_ascii(key) {
+        sql.push_bind(" AND strpos(lower(body_text COLLATE \"C\"), ", key)
+            .push(") > 0");
+    }
+    sql.push(" ORDER BY id")
+        .push_bind(" LIMIT ", FOUND_STUB_SCAN_MAX);
+    let mut sources = Vec::new();
+    for row in scope.fetch_all(sql).await? {
+        let id = row.id(0)?;
+        let body = match row.json(1, "body")? {
+            serde_json::Value::Null => continue,
+            document => Body::from_stored(document),
+        };
+        if wiki_link_titles(&body)
+            .iter()
+            .any(|title| name_key(title) == key)
+        {
+            sources.push(id);
+        }
+    }
+    Ok(sources)
 }
 
 impl Store {
@@ -241,7 +287,8 @@ impl Store {
                 let page = crate::blocks::find_block(scope, page_id)
                     .await?
                     .ok_or_else(|| StoreError::not_found(format_args!("page ID={page_id}")))?;
-                return Ok(StubOutcome::Found(page));
+                let sources = sources_linking_stub(scope, wiki_id, page_id, &key).await?;
+                return Ok(StubOutcome::Found { page, sources });
             }
             let mut sql = scope
                 .sql("SELECT source_block_id FROM unresolved_wiki_links WHERE container_id = ");

@@ -96,6 +96,17 @@ async fn a_question_finds_the_notes_of_a_tag_by_their_properties_in_order() {
             "/propertyFilters/0/value",
         ),
         (json!({"sortBy": "colour"}), ""),
+        (json!({"tagPrefix": "work\u{0000}"}), "/tagPrefix"),
+        (json!({"sortBy": "property:a\u{0000}b"}), "/sortBy"),
+        (
+            json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "a\u{0000}b"}]}),
+            "/propertyFilters/0/value",
+        ),
+        (
+            json!({"propertyFilters": [{"key": "state", "op": "contains", "value": "x".repeat(501)}]}),
+            "/propertyFilters/0/value",
+        ),
+        (json!(["not-an-object"]), ""),
     ] {
         let refused = client
             .post(&format!("{TEST_WS}/notes/query"), &question)
@@ -168,6 +179,8 @@ async fn a_page_is_found_by_another_of_its_names_and_its_front_matter_is_checked
             json!({"properties": [{"key": "Aliases", "type": "text", "value": "a"}]}),
             "/properties/0/key",
         ),
+        (json!({"tags": ["İ".repeat(60)]}), "/tags/0"),
+        (json!(["not-an-object"]), ""),
     ] {
         let refused = client.put(&properties, &sent).await;
         assert_eq!(

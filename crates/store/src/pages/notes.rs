@@ -11,7 +11,7 @@
 use fvoci_model::knowledge::{
     FilterOp, NoteQuery, NoteSort, NoteSortDir, PropertyFilter, PropertyScalar, name_key, tag_key,
 };
-use fvoci_model::{Block, BlockType};
+use fvoci_model::{Block, BlockType, Body};
 
 use super::front_matter::push_org;
 use crate::Store;
@@ -25,10 +25,10 @@ const MENTION_SCAN_MAX: i64 = 5000;
 /// The most texts a search for mentions brings back to be read closer.
 const MENTION_CANDIDATES_MAX: i64 = 200;
 
-/// A text that may mention a note: its block, without body, and the words of its body.
+/// A text that may mention a note: its block (with body) and the words of its body.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MentionCandidate {
-    /// The card, page or unit, with its identifier, type, title and board.
+    /// The card, page or unit, with its identifier, type, title, board and body.
     pub block: Block,
     /// The words of its body, a line a paragraph.
     pub text: String,
@@ -102,8 +102,8 @@ impl Store {
         }
         self.with_conn(async |scope| {
             let mut sql = scope.sql(
-                "SELECT b.id, b.type, b.title, b.container_id, b.body_text FROM \
-                 (SELECT id, org_id, type, title, container_id, body_text, updated_at \
+                "SELECT b.id, b.type, b.title, b.container_id, b.body_text, b.body FROM \
+                 (SELECT id, org_id, type, title, container_id, body_text, body, updated_at \
                   FROM blocks WHERE container_id IN (",
             );
             sql.bind_list(container_ids.iter().map(|id| Id(id)))
@@ -131,12 +131,17 @@ impl Store {
             .push_bind(" LIMIT ", MENTION_CANDIDATES_MAX);
             let mut found = Vec::new();
             for row in scope.fetch_all(sql).await? {
+                let body = match row.json(5, "body")? {
+                    serde_json::Value::Null => None,
+                    document => Some(Body::from_stored(document)),
+                };
                 found.push(MentionCandidate {
                     block: Block {
                         id: row.id(0)?,
                         block_type: crate::blocks::block_type_column(&row, 1, "type")?,
                         title: row.text(2)?,
                         container_id: row.id(3)?,
+                        body,
                         ..Block::default()
                     },
                     text: row.text(4)?,
@@ -164,11 +169,15 @@ impl Store {
         if wiki_ids.is_empty() || words.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
+        let max = limit;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         self.with_conn(async |scope| {
             let sql = alias_search_sql(scope, workspace_id, wiki_ids, words, limit);
             let mut found: Vec<(Block, String)> = Vec::new();
             for row in scope.fetch_all(sql).await? {
+                if found.len() >= max {
+                    break;
+                }
                 let id = row.id(1)?;
                 if found.iter().any(|(block, _)| block.id == id) {
                     continue;
@@ -202,7 +211,8 @@ pub(crate) fn alias_search_sql(
     limit: i64,
 ) -> Sql {
     let mut sql = scope.sql(
-        "SELECT a.alias, b.id, b.container_id, b.title, b.fields, b.updated_at \
+        "SELECT DISTINCT ON (b.updated_at, b.id) \
+         a.alias, b.id, b.container_id, b.title, b.fields, b.updated_at \
          FROM page_aliases AS a JOIN blocks AS b ON b.id = a.block_id AND b.org_id = a.org_id \
          WHERE a.workspace_id = ",
     );
@@ -216,7 +226,7 @@ pub(crate) fn alias_search_sql(
             .push(") > 0");
     }
     sql.push(" ORDER BY b.updated_at DESC, b.id, a.alias_lower")
-        .push_bind(" LIMIT ", limit.saturating_mul(4));
+        .push_bind(" LIMIT ", limit);
     sql
 }
 

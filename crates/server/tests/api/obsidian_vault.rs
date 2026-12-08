@@ -4,13 +4,16 @@
 //! (`createPageFromStub`), which the pages that waited for it then name.
 
 use std::collections::BTreeMap;
-use std::io::{Cursor, Read as _};
+use std::fmt::Write as _;
+use std::io::{Cursor, Read as _, Write as _};
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
 
+use crate::api_tokens::agent_writing;
 use crate::common::{ApiResponse, Client, Setup, TEST_WORKSPACE_ID, TEST_WS};
 use crate::export::tus_patch;
+use crate::rooms::Peer;
 
 /// A wiki of the workspace called `title`, made by `client`: its identifier.
 pub(crate) async fn wiki_of(client: &Client, ws: &str, title: &str) -> String {
@@ -293,5 +296,109 @@ async fn a_link_by_title_gets_its_page_and_the_pages_that_waited_name_it() {
         .get(&format!("{TEST_WS}/wikis/{wiki}/export-obsidian.zip"))
         .await;
     assert!(!unread.status.is_success());
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn stub_flushes_open_collab_links_existing_and_respects_agent_editors() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let client = &th.client;
+    let wiki = wiki_of(client, TEST_WS, "LiveWiki").await;
+    let index = page_of(client, TEST_WS, &wiki, "Index").await;
+    let pages = format!("{TEST_WS}/wikis/{wiki}/pages");
+    let from_stub = format!("{TEST_WS}/wikis/{wiki}/pages/from-stub");
+
+    // Positional JSON arrays are refused.
+    assert_eq!(
+        client.post(&from_stub, &json!(["Bad", ""])).await.status,
+        StatusCode::BAD_REQUEST
+    );
+
+    // Unflushed collab edit typing [[Fresh idea]] is flushed and linked immediately.
+    let mut peer = Peer::connect(client, 1).await;
+    peer.join(TEST_WORKSPACE_ID, &index).await;
+    peer.write_acked("See [[Fresh idea]] and [[AgentTarget]]")
+        .await;
+
+    // An agent creating AgentTarget must not clobber the active editor's room.
+    let agent = agent_writing(&th, client).await;
+    let agent_made = agent
+        .post(&from_stub, &json!({"title": "AgentTarget"}))
+        .await;
+    agent_made.check_created();
+    assert_eq!(
+        agent_made.value()["linkedSources"],
+        0,
+        "{}",
+        agent_made.text()
+    );
+
+    // Human creating Fresh idea flushes and links immediately.
+    let fresh = client
+        .post(&from_stub, &json!({"title": "Fresh idea"}))
+        .await;
+    fresh.check_created();
+    assert_eq!(fresh.value()["linkedSources"], 1, "{}", fresh.text());
+
+    // Calling from-stub again for already-existing AgentTarget as human links the waiting stub.
+    let existing = client
+        .post(&from_stub, &json!({"title": "AgentTarget"}))
+        .await;
+    existing.check_ok();
+    assert_eq!(existing.value()["created"], false);
+    assert_eq!(existing.value()["linkedSources"], 1, "{}", existing.text());
+    let body = client
+        .get(&format!("{pages}/{index}"))
+        .await
+        .value()
+        .to_string();
+    assert!(!body.contains("[[Fresh idea]]"), "{body}");
+    assert!(!body.contains("[[AgentTarget]]"), "{body}");
+    th.teardown().await;
+}
+
+#[tokio::test]
+async fn obsidian_import_handles_dotfiles_capitalized_keys_and_hostile_frontmatter() {
+    let th = Setup::local_mode().start().await.init_basic().await;
+    let mut buf = Cursor::new(Vec::new());
+    {
+        let mut zip = zip::ZipWriter::new(&mut buf);
+        let opts = zip::write::SimpleFileOptions::default();
+        zip.start_file("Vault/.obsidian/app.json", opts)
+            .expect("start dotfile");
+        zip.write_all(b"{}").expect("write dotfile");
+        zip.start_file("Vault/Note.md", opts).expect("start note");
+        let mut hostile =
+            String::from("---\nTitle: \"Capital Title\"\nAliases: [CapAlias]\nTags: [cap/tag]\n");
+        for index in 0..50_000 {
+            let _ = writeln!(hostile, "k{index:05}: 1");
+        }
+        hostile.push_str("---\nBody text\n");
+        zip.write_all(hostile.as_bytes()).expect("write note");
+        zip.finish().expect("finish zip");
+    }
+    let imported = import_vault(&th.client, &buf.into_inner()).await;
+    imported.check_ok();
+    let summary = imported.value();
+    assert!(
+        summary["skipped"]
+            .as_array()
+            .expect("skipped")
+            .iter()
+            .any(|item| item["item"] == ".obsidian/app.json"),
+        "{summary}"
+    );
+    let copy = summary["containerIds"][0].as_str().expect("wiki");
+    let pages = pages_by_title(&th.client, copy).await;
+    let note_id = pages.get("Capital Title").expect("capitalized title");
+    let props = th
+        .client
+        .get(&format!(
+            "{TEST_WS}/wikis/{copy}/pages/{note_id}/properties"
+        ))
+        .await
+        .value();
+    assert_eq!(props["aliases"], json!(["CapAlias"]));
+    assert_eq!(props["tags"], json!(["cap/tag"]));
     th.teardown().await;
 }

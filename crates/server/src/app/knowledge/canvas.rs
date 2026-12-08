@@ -56,6 +56,7 @@ impl App {
     ) -> Result<(String, JsonCanvas), AppError> {
         let board = board_of(on, ContainerPermission::View, EXPORT_CANVAS_DENIED)?.clone();
         let view = self.canvas_view(on, view_id).await?;
+        self.write_container_bodies(&board.id).await?;
         let mut cards: Vec<Block> = self
             .blocks_for_container(&board.id)
             .await?

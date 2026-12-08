@@ -18,11 +18,12 @@ pub use canvas::{
 pub use frontmatter::{
     ALIAS_MAX_CHARS, ALIASES_MAX, PAGE_FRONTMATTER_FIELD, PROPERTIES_MAX, PROPERTY_KEY_MAX_CHARS,
     PROPERTY_TEXT_MAX_CHARS, PageFrontmatter, PageProperty, PropertyKind, PropertyScalar,
-    TAG_MAX_CHARS, TAGS_MAX, frontmatter_of, is_address, is_frontmatter_value, name_key, tag_key,
+    TAG_MAX_CHARS, TAGS_MAX, check_alias, check_property, check_tag, frontmatter_of, is_address,
+    is_frontmatter_value, name_key, tag_key,
 };
 pub use linking::{
-    WIKI_LINK_TITLE_MAX_CHARS, WIKI_LINKS_MAX, find_mention, link_mention, link_titled,
-    wiki_link_titles,
+    WIKI_LINK_TITLE_MAX_CHARS, WIKI_LINKS_MAX, find_body_mention, find_mention, link_mention,
+    link_titled, wiki_link_titles,
 };
 pub use note_query::{
     FilterOp, NOTE_QUERY_FILTERS_MAX, NOTE_QUERY_LIMIT_MAX, NoteQuery, NoteQueryRow, NoteSort,
