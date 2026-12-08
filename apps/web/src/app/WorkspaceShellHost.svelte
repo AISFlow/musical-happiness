@@ -213,6 +213,10 @@
     const workspaceId = workspace.info?.id;
     if (workspaceId) router.go({ kind: 'graph', workspaceId });
   };
+  const openCatalog = (): void => {
+    const workspaceId = workspace.info?.id;
+    if (workspaceId) router.go({ kind: 'catalog', workspaceId });
+  };
   const openOperatorAdmin = (): void => {
     router.go({ operatorAdmin: true });
   };
@@ -306,6 +310,9 @@
   }}
   graph={workspace.backend.graph
     ? { active: router.route.kind === 'graph', onOpen: openGraph }
+    : undefined}
+  catalog={workspace.backend.catalogs
+    ? { active: router.route.kind === 'catalog', onOpen: openCatalog }
     : undefined}
   containerHref={(container: ContainerPlace) => router.href(placeRoute(container))}
   favoritePlaces={workspace.backend.favorites

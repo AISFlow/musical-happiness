@@ -253,6 +253,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The taste and place catalogs' strings, loaded lazily with their page and map.
+              name: 'i18n-catalog',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]catalog_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

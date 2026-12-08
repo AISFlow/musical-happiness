@@ -22,6 +22,7 @@ import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
 import type { FileVersions } from '../state/file-versions.ts';
+import type { CatalogsApi } from '../state/catalog-types.ts';
 import type { FsrsApi } from '../state/fsrs-types.ts';
 import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
@@ -186,6 +187,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #fsrs: Promise<FsrsApi> | undefined;
+  /** The taste and place catalogs, fetched as their own chunk on first use (`catalogs.ts`). */
+  readonly catalogs = (): Promise<CatalogsApi> =>
+    (this.#catalogs ??= import('./catalogs.ts').then(
+      ({ ServerCatalogs }) => new ServerCatalogs(this.#http),
+      (error: unknown) => {
+        this.#catalogs = undefined;
+        throw error;
+      },
+    ));
+  #catalogs: Promise<CatalogsApi> | undefined;
   /** The workspace the reader is in (`enter`): the paths of its boards are under it. */
   #workspaceId: string | undefined;
   /**

@@ -62,6 +62,7 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    catalog?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -100,6 +101,7 @@
     onOpenTime,
     todayHub,
     graph,
+    catalog,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -218,6 +220,7 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
+  const catalogEntry = $derived(drawerEntry(catalog));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -390,6 +393,7 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      catalog={catalogEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
