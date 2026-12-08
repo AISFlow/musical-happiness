@@ -285,7 +285,8 @@ test('a wiki saved as a vault and brought in again, and the words in Korean', as
   await expect(korean.getByTestId('page-properties')).toContainText('별칭');
   const mentions = korean.getByTestId('unlinked-mentions');
   await mentions.getByRole('button', { name: /연결되지 않은 언급/ }).click();
-  await expect(mentions.getByRole('button', { name: '링크로 연결' })).toBeVisible();
+  // The log names the plan, and so does its copy that came in with the vault.
+  await expect(mentions.getByRole('button', { name: '링크로 연결' }).first()).toBeVisible();
   await korean.goto(vault.pathOf(vault.index));
   const body = korean.getByTestId('page-body');
   await expect(body).toHaveAttribute('data-editor', 'ready');
