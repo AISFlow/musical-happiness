@@ -293,6 +293,8 @@ const server = spawn(binary, ['--config', path.join(data, 'config.json')], {
           FVOCI_OIDC_ALLOW_PRIVATE_ADDRESSES: 'true',
           // The receivers of the webhooks' tests listen on loopback ports.
           FVOCI_WEBHOOK_ALLOW_PRIVATE_ADDRESSES: 'true',
+          // The pages and feeds of the reader's tests are served on a loopback port.
+          FVOCI_READER_ALLOW_PRIVATE_ADDRESSES: 'true',
           // Add the fake providers to the system roots on every supported TLS backend.
           FVOCI_OIDC_EXTRA_CA_FILE: certificates,
         }

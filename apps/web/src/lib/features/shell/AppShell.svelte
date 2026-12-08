@@ -62,8 +62,8 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
-    /** Optional lazy sidebar navigation snippet rendered only for enabled modules. */
     secretNav?: Snippet<[() => void]> | undefined;
+    reader?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -89,7 +89,7 @@
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'reader') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -103,6 +103,7 @@
     todayHub,
     graph,
     secretNav,
+    reader,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -221,9 +222,8 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
-  const closeDrawer = (): void => {
-    sidebar.drawerOpen = false;
-  };
+  const closeDrawer = (): void => void (sidebar.drawerOpen = false);
+  const readerEntry = $derived(drawerEntry(reader));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -398,6 +398,7 @@
       graph={graphEntry}
       {secretNav}
       onSecretNavOpened={closeDrawer}
+      reader={readerEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,
