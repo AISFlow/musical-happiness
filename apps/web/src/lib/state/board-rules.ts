@@ -26,3 +26,13 @@ export function setBoardDoneRule(board: BoardStore, rule: DoneRule | undefined):
     return next;
   }, 'changeBoard');
 }
+
+/** Sets or clears the board's unique card ID prefix (`LAB`, `DEV`). */
+export function setBoardCardIdPrefix(board: BoardStore, prefix: string | undefined): void {
+  void board.changeBoard((current) => {
+    const next = { ...current };
+    if (prefix) next.cardIdPrefix = prefix;
+    else next.cardIdPrefix = null;
+    return next;
+  }, 'changeBoard');
+}

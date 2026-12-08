@@ -64,6 +64,10 @@ export interface PropertyTemplate {
   name: string;
   type: PropertyType;
   options: PropertyOption[];
+  /** Target board ID for a cross-board or two-way relation property. */
+  pairedBoardId?: string;
+  /** Reciprocal relation property ID on `pairedBoardId` for a two-way relation. */
+  pairedPropertyId?: string;
 }
 
 export type DoneRule =
@@ -90,6 +94,8 @@ export interface Container {
   cardProperties: PropertyTemplate[];
   dueDatePropertyId?: string | null;
   doneWhen?: DoneRule | null;
+  /** Optional uppercase project card ID prefix (e.g. `LAB`, `DEV`) for `PREFIX-123` keys. */
+  cardIdPrefix?: string | null;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number;
@@ -108,6 +114,9 @@ export interface ContainerPatch {
   deletedCardProperties?: string[];
   dueDatePropertyId?: string | null;
   doneWhen?: DoneRule | null;
+  cardIdPrefix?: string | null;
+  /** Reciprocal property names keyed by source property ID when enabling two-way relations. */
+  pairedPropertyNames?: Record<string, string>;
 }
 
 export function createBoard(source?: Container, statusName = 'Status'): Container {
@@ -118,6 +127,8 @@ export function createBoard(source?: Container, statusName = 'Status'): Containe
         name: template.name,
         type: template.type,
         options: (template.options as PropertyOption[] | undefined)?.map((o) => ({ ...o })) ?? [],
+        ...(template.pairedBoardId ? { pairedBoardId: template.pairedBoardId } : {}),
+        ...(template.pairedPropertyId ? { pairedPropertyId: template.pairedPropertyId } : {}),
       }))
     : [{ id: createId('block'), name: statusName, type: 'select', options: [] }];
 
@@ -142,6 +153,7 @@ export function createBoard(source?: Container, statusName = 'Status'): Containe
       ? {}
       : { dueDatePropertyId: source.dueDatePropertyId }),
     ...(source?.doneWhen === undefined ? {} : { doneWhen: source.doneWhen }),
+    ...(source?.cardIdPrefix === undefined ? {} : { cardIdPrefix: source.cardIdPrefix }),
     createdAt: source?.createdAt || now,
     updatedAt: source?.updatedAt || now,
     ...(source?.deletedAt === undefined ? {} : { deletedAt: source.deletedAt }),

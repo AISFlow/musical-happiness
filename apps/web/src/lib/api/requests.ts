@@ -28,6 +28,7 @@ import type { People } from '../state/people-types.ts';
 import type { References } from '../state/references.ts';
 import type { Trips } from '../state/trip-types.ts';
 import type { BoardAutomations } from '../state/board-automation-types.ts';
+import type { BoardCardTemplates } from '../state/board-card-template-types.ts';
 import type { BoardForms } from '../state/board-form-types.ts';
 import type { StarterTemplates, WikiRevisions } from '../state/wiki-revisions-types.ts';
 
@@ -140,6 +141,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardForms: Promise<BoardForms> | undefined;
+  /** Database card templates of boards, fetched on demand (`board-card-templates.ts`). */
+  readonly boardCardTemplates = (): Promise<BoardCardTemplates> =>
+    (this.#boardCardTemplates ??= import('./board-card-templates.ts').then(
+      ({ ServerBoardCardTemplates }) => new ServerBoardCardTemplates(this.#http),
+      (error: unknown) => {
+        this.#boardCardTemplates = undefined;
+        throw error;
+      },
+    ));
+  #boardCardTemplates: Promise<BoardCardTemplates> | undefined;
   /** The automations of boards, fetched as their own chunk the first time (`board-automations.ts`). */
   readonly boardAutomations = (): Promise<BoardAutomations> =>
     (this.#boardAutomations ??= import('./board-automations.ts').then(

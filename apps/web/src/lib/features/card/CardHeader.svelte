@@ -26,6 +26,7 @@
 
   import { copyCardLink } from '$lib/components/card-number/card-link.ts';
   import CardNumber from '$lib/components/card-number/CardNumber.svelte';
+  import { formatCardKey } from '$lib/logic/card-numbers.ts';
   import FavoriteToggle from '$lib/components/favorite-toggle/FavoriteToggle.svelte';
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
@@ -93,6 +94,11 @@
   const cardTitle = $derived(card.summary?.title || m['KanbanCard.untitled']());
   const there = $derived(card.summary !== undefined && !card.missing);
   const number = $derived(card.summary?.fields.isTemplate ? undefined : card.summary?.number);
+  const cardKey = $derived(
+    card.summary?.fields.isTemplate
+      ? undefined
+      : (formatCardKey(board.board?.cardIdPrefix, number) ?? card.summary?.cardKey),
+  );
 
   const SAVE_TEXT: Record<SaveState, () => string> = {
     idle: () => '',
@@ -105,7 +111,7 @@
     try {
       // A card is an address of its own: that is the link to it.
       const address = new URL(cardHref(card.cardId), location.href).href;
-      await copyCardLink(address, { title: card.summary?.title ?? '', number });
+      await copyCardLink(address, { title: card.summary?.title ?? '', number, cardKey });
     } catch {
       // No clipboard here (a page that is not served securely): nothing was copied, so nothing is said.
       return;
@@ -217,7 +223,7 @@
     {/if}
     {#if number !== undefined}
       <ChevronRightIcon class="size-4 shrink-0" aria-hidden="true" />
-      <CardNumber {number} />
+      <CardNumber {number} {cardKey} copyable />
     {/if}
   </p>
   {#if extraActions}

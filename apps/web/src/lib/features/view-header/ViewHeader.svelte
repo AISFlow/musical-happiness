@@ -1,29 +1,9 @@
 <!--
-  The header of a view: which view is shown, and what is done to it (which
-  properties its cards show, grouping, filter, sort, search, a new card).
-
-  The views are always behind one button at its start, which names the view shown and opens
-  the list of them all, and of what is done to a view (add, rename, copy, delete:
-  ViewSwitcher.svelte). It looks at the width of the pane it is in, not of the window
-  (`pane.row`). With room for all of it, it is one row: that button, the tools as icons, "New".
-  In a narrower pane it folds into one row of a different make: that button, search and filter
-  as icons, the rest behind "…", and "New" as a round button at the bottom of the board. A tool
-  is an icon in both rows: its name is a tooltip and what a screen reader hears, and what it
-  has on (properties shown, conditions, sorts) a count.
-
-  The two are one component, and every tool is one element in both. A tool that has no button
-  of its own (in the folded row all but search and filter; "dependencies" in neither) keeps its
-  element, unseen, on "…": what it opened stays open while the pane changes its width, and
-  stays next to the button it was opened from. Whether a tool opens as a popover or as a sheet
-  is not decided here (lib/layout/presentation.ts); heavy tool panels (`PropertiesPanel`,
-  `FilterEditor`, `SortEditor`) and CSV/ICS exports load on demand.
-
-  A reader who may not edit the board can switch views, search, and open its insights (an
-  icon in the row, a line of "…" folded); the other tools change the view for everyone and are
-  not shown. "…" also saves the view as a CSV or iCalendar file (view-csv.ts, view-ics.ts)
-  after the tools, not on a public link, and opens the board's automations for its admins. The
-  view shown is said to a screen reader as it changes (a quiet status with its name): chosen
-  from the list, added, copied, or reached by back.
+  The header of a view: view switcher, search, filter, sort, grouping,
+  properties, more menu, and `+ 새 카드` (with card templates split-button).
+  Adapts between single-row desktop and folded mobile layouts (`pane.row`);
+  heavy tool panels (`PropertiesPanel`, `FilterEditor`, `SortEditor`) and
+  CSV/ICS exports load on demand.
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -56,6 +36,7 @@
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import CardTemplateMenu from './CardTemplateMenu.svelte';
   import ChoiceTool from './ChoiceTool.svelte';
   import { conditionCount } from './filter-edit.ts';
   import QuickFilters from './QuickFilters.svelte';
@@ -96,10 +77,11 @@
     onImportSpreadsheet?: (() => void) | undefined;
     /** Opens the journal R&R studio; without it, "…" offers none. */
     onOpenRnrStudio?: (() => void) | undefined;
-    /** Opens the board's insights, for every reader; without it, there are none. */
     onOpenInsights?: (() => void) | undefined;
-    /** Opens the board's automations, for its admins; without it, "…" offers none. */
     onOpenAutomations?: (() => void) | undefined;
+    onInstantiateTemplate?: ((templateId: string) => void) | undefined;
+    onOpenCardTemplates?: (() => void) | undefined;
+    templatesVersion?: number | undefined;
   }
 
   let {
@@ -115,6 +97,9 @@
     onOpenRnrStudio,
     onOpenInsights,
     onOpenAutomations,
+    onInstantiateTemplate,
+    onOpenCardTemplates,
+    templatesVersion = 0,
   }: Props = $props();
 
   const pickers = new PickerPresentation();
@@ -272,6 +257,7 @@
       onImportSpreadsheet,
       onOpenRnrStudio,
       onOpenInsights: row ? undefined : onOpenInsights,
+      onOpenCardTemplates,
       onOpenAutomations,
     }),
   );
@@ -461,10 +447,20 @@
       </ActionMenu>
     {/if}
     {#if canEdit && row}
-      <Button class="ml-1 shrink-0 roomy:h-touch" data-testid="new-card" onclick={onAddCard}>
-        <PlusIcon data-icon="inline-start" />
-        {m['ViewHeader.new']()}
-      </Button>
+      {#if onInstantiateTemplate && onOpenCardTemplates}
+        <CardTemplateMenu
+          {board}
+          {onAddCard}
+          {onInstantiateTemplate}
+          onManageTemplates={onOpenCardTemplates}
+          version={templatesVersion}
+        />
+      {:else}
+        <Button class="ml-1 shrink-0 roomy:h-touch" data-testid="new-card" onclick={onAddCard}>
+          <PlusIcon data-icon="inline-start" />
+          {m['ViewHeader.new']()}
+        </Button>
+      {/if}
     {/if}
   </div>
 </div>

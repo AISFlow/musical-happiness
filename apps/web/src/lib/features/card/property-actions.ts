@@ -93,6 +93,57 @@ export async function renameProperty(
   );
 }
 
+export interface RelationPairingInput {
+  /** Target board ID, or `undefined` to return to same-board relation. */
+  pairedBoardId: string | undefined;
+  /** Whether to maintain a synchronized reciprocal property on `pairedBoardId`. */
+  twoWay: boolean;
+  /** Display name for the reciprocal property created/updated on `pairedBoardId`. */
+  reciprocalName: string;
+}
+
+/**
+ * Configures target board and optional two-way reciprocal pairing for a relation
+ * property on `board`. Sends directly to `patchContainer` so server-side dual-board
+ * Edit permission checks (403/404) are enforced before updating board state.
+ */
+export async function configureRelationPairing(
+  board: BoardStore,
+  propertyId: string,
+  input: RelationPairingInput,
+): Promise<boolean> {
+  const current = templateOf(board, propertyId);
+  if (current?.type !== 'relation' || !board.board) return false;
+  const targetBoardId = input.pairedBoardId?.trim() || undefined;
+  const twoWay = Boolean(targetBoardId && input.twoWay);
+  const existingSameTarget = current.pairedBoardId === targetBoardId;
+  const pairedPropertyId = twoWay
+    ? existingSameTarget && current.pairedPropertyId
+      ? current.pairedPropertyId
+      : crypto.randomUUID()
+    : undefined;
+  const { pairedBoardId: _oldBoard, pairedPropertyId: _oldProp, ...base } = current;
+  const updatedTemplate: PropertyTemplate = {
+    ...base,
+    ...(targetBoardId ? { pairedBoardId: targetBoardId } : {}),
+    ...(pairedPropertyId ? { pairedPropertyId } : {}),
+  };
+  const reciprocalName = input.reciprocalName.trim();
+  try {
+    const updated = await board.workspace.backend.patchContainer(board.boardId, {
+      updatedCardProperties: [updatedTemplate],
+      ...(twoWay && reciprocalName
+        ? { pairedPropertyNames: { [propertyId]: reciprocalName } }
+        : {}),
+    });
+    board.board = updated;
+    return true;
+  } catch (error) {
+    board.workspace.report('save', error);
+    return false;
+  }
+}
+
 /**
  * Whether the server takes `value` written under a property of the kind
  * `type`: a date value under a date, any other value under any other kind.

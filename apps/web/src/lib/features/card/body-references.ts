@@ -4,7 +4,7 @@
  * workspace holds (`referenceTitles`), the places the app leads to, and what
  * `[[` and `#` offer.
  */
-import { cardNumberText } from '$lib/logic/card-numbers.ts';
+import { cardKeyOrNumber } from '$lib/logic/card-numbers.ts';
 import type { BodyReferences } from '$lib/editor/body-editor.ts';
 import { m } from '$lib/i18n/paraglide/messages.js';
 import type { BoardStore } from '$lib/state/board.svelte.ts';
@@ -20,7 +20,8 @@ export type BodiesPlace = BoardStore | { workspace: Workspace };
  * its icon and title, and where it is when that is elsewhere.
  */
 export function offered(place: BodiesPlace, linked: LinkedBlock): string {
-  const number = linked.number === undefined ? '' : `${cardNumberText(linked.number)} `;
+  const badge = cardKeyOrNumber(linked);
+  const number = badge === undefined ? '' : `${badge} `;
   const name = `${number}${linked.icon === '' ? '' : `${linked.icon} `}${linked.title || m.editor_reference_untitled()}`;
   if (linked.kind === 'page') return `${name} · ${m.editor_reference_page()}`;
   if (linked.kind === 'unit') return `${name} · ${m.editor_reference_unit()}`;

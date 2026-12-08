@@ -40,6 +40,7 @@
   import { changePropertyType, deleteProperty, renameProperty } from './property-actions.ts';
   import { planTypeChange, type TypeChangePlan } from './property-change.ts';
   import { propertyTypeName } from './property-names.ts';
+  import RelationPairingConfig from './RelationPairingConfig.svelte';
 
   interface Props {
     board: BoardStore;
@@ -232,6 +233,15 @@
         <span class="shrink-0 text-muted-foreground">{propertyTypeName(template.type)}</span>
         <ChevronRightIcon class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       </button>
+      {#if template.type === 'relation' && board.canManageProperties && !board.board?.isTemplate}
+        <RelationPairingConfig
+          {board}
+          {template}
+          onApplied={() => {
+            open = false;
+          }}
+        />
+      {/if}
       <button
         type="button"
         data-action="move-up"

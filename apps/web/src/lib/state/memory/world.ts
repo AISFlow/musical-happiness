@@ -41,6 +41,7 @@ import type {
   UnitReview,
 } from '../course-types.ts';
 import type { TimeEntry } from '../time-types.ts';
+import type { BoardCardTemplate } from '../board-card-template-types.ts';
 
 /** Stored exam metadata in `World` (individual scores live in `World.examScores`). */
 export interface StoredCourseExam {
@@ -234,6 +235,8 @@ export class World {
   readonly examScores = new Map<string, Map<string, MyExamScore>>();
   /** Personal time entries, by user (`time.ts`). */
   readonly timeEntries = new Map<string, TimeEntry[]>();
+  /** Database card templates by template ID (`board-card-templates.ts`). */
+  readonly boardCardTemplates = new Map<string, BoardCardTemplate>();
 
   /**
    * The name of the channel the rooms of the bodies share with the worlds of

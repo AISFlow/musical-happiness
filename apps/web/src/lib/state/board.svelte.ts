@@ -2,6 +2,7 @@
  * One open board: its definition, views, cards and members, kept up to date
  * while it is open, and every change a screen can make to them.
  */
+import { formatCardKey } from '../logic/card-numbers.ts';
 import {
   buildHierarchyIndex,
   statusPropertyOf,
@@ -100,7 +101,19 @@ export class BoardStore {
   openCard = $state.raw<CardStore | undefined>(undefined);
 
   readonly orderedViews = $derived.by(() => orderViews(this.views, this.workspace.locale));
-  readonly realCards = $derived(this.cards.filter((card) => !card.fields.isTemplate));
+  readonly realCards = $derived.by(() => {
+    const prefix = this.board?.cardIdPrefix ?? undefined;
+    return this.cards
+      .filter((card) => !card.fields.isTemplate)
+      .map((card) => {
+        const key = formatCardKey(prefix, card.number);
+        if (key === card.cardKey) return card;
+        if (key) return { ...card, cardKey: key };
+        if (card.cardKey === undefined) return card;
+        const { cardKey: _drop, ...rest } = card;
+        return rest;
+      });
+  });
   readonly cardsById: ReadonlyMap<string, CardSummary> = $derived(
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew from the cards, never mutated
     new Map(this.realCards.map((card) => [card.id, card])),

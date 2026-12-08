@@ -30,6 +30,8 @@ export interface SearchHit {
   title: string;
   /** A card's number on its board; none for a page. */
   number?: number;
+  /** Project unique card key (`LAB-42`) when the card's board configures `cardIdPrefix`. */
+  cardKey?: string;
   /**
    * A piece of its body around what matched, its stretches one after the
    * other; empty for a body that changed a moment ago, or has nothing to show.

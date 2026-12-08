@@ -10,6 +10,7 @@ import CalendarPlusIcon from '@lucide/svelte/icons/calendar-plus';
 import ChartPieIcon from '@lucide/svelte/icons/chart-pie';
 import FileInputIcon from '@lucide/svelte/icons/file-input';
 import FileSpreadsheetIcon from '@lucide/svelte/icons/file-spreadsheet';
+import FileTextIcon from '@lucide/svelte/icons/file-text';
 import GraduationCapIcon from '@lucide/svelte/icons/graduation-cap';
 import ZapIcon from '@lucide/svelte/icons/zap';
 
@@ -133,6 +134,23 @@ export function insightsActions(separated: boolean, open: (() => void) | undefin
   return [{ id: 'insights', label: m.insights_open(), icon: ChartPieIcon, separated, run: open }];
 }
 
+/** The line that opens the board's card templates, for editors; none where `open` is not given. */
+export function cardTemplatesActions(
+  separated: boolean,
+  open: (() => void) | undefined,
+): MenuAction[] {
+  if (!open) return [];
+  return [
+    {
+      id: 'card-templates',
+      label: m.card_template_title(),
+      icon: FileTextIcon,
+      separated,
+      run: open,
+    },
+  ];
+}
+
 /** The line that opens the board's automations, for its admins; none where `open` is not given. */
 export function automationsActions(
   separated: boolean,
@@ -150,14 +168,15 @@ export interface ViewMenuOptions {
   onOpenRnrStudio: (() => void) | undefined;
   /** Opens the insights from "…"; undefined where the row has a button for them. */
   onOpenInsights: (() => void) | undefined;
+  /** Opens the board's card templates manager; given to editors on non-template boards. */
+  onOpenCardTemplates?: (() => void) | undefined;
   /** Opens the board's automations; given only to its admins. */
   onOpenAutomations?: (() => void) | undefined;
 }
 
 /**
  * The lines of "…": the tools it holds (`tools`, an editor's), the imports,
- * the file of the view, then the board's insights and its automations, each
- * kind parted from the one before it.
+ * the file of the view, then the board's insights, card templates, and automations.
  */
 export function viewMenuActions(
   board: BoardStore,
@@ -180,9 +199,13 @@ export function viewMenuActions(
   const exports = viewExportActions(board, view, options.exportCards, options.cardHref, separated);
   const before = [...tools, ...importing, ...exports];
   const insights = insightsActions(before.length > 0, options.onOpenInsights);
-  const automations = automationsActions(
+  const cardTemplates = cardTemplatesActions(
     before.length > 0 && insights.length === 0,
+    options.onOpenCardTemplates,
+  );
+  const automations = automationsActions(
+    before.length > 0 && insights.length === 0 && cardTemplates.length === 0,
     options.onOpenAutomations,
   );
-  return [...before, ...insights, ...automations];
+  return [...before, ...insights, ...cardTemplates, ...automations];
 }
