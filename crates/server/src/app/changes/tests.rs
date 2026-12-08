@@ -37,7 +37,8 @@ fn blocks_are_broadcast_by_changes_alone() {
 
 /// The client of the webhooks is made once, by the server, and only through the one
 /// guard of outbound requests (`egress::guarded_client_with`): nothing builds a client
-/// to an endpoint's address that skips it.
+/// to an endpoint's address that skips it. The reader's fetcher, the other client to
+/// addresses people name, is built through it too.
 #[test]
 fn the_webhook_client_is_built_through_the_guard_alone() {
     assert_eq!(
@@ -46,6 +47,10 @@ fn the_webhook_client_is_built_through_the_guard_alone() {
     );
     assert_eq!(
         files_calling("guarded_client_with"),
-        BTreeSet::from(["egress.rs".to_owned(), "webhook.rs".to_owned(),]),
+        BTreeSet::from([
+            "app/reader/fetch.rs".to_owned(),
+            "egress.rs".to_owned(),
+            "webhook.rs".to_owned(),
+        ]),
     );
 }

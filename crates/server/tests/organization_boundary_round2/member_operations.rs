@@ -2,8 +2,12 @@
 //! workspace or of the organization) of the first organization and of one made later by
 //! signing up: each is answered with the same status in both.
 
+#[path = "member_operations/catalog.rs"]
+mod catalog;
 #[path = "member_operations/lists.rs"]
 mod lists;
+#[path = "member_operations/reader.rs"]
+mod reader;
 
 use std::collections::BTreeMap;
 
@@ -72,6 +76,7 @@ struct Named {
     notification: String,
     /// A running time entry the member started on the card.
     time_entry: String,
+    reader: reader::ReaderFixtures,
 }
 
 /// The identifier of a comment that `founder` writes on `card` of `board`.
@@ -134,6 +139,9 @@ fn operations() -> Vec<(String, String, String)> {
         | "deleteUnitNote"
         | "deleteFsrsCard"
         | "deleteCatalogEntryCover"
+        | "deleteReaderFeed"
+        | "deleteReaderItem"
+        | "deleteReaderHighlight"
         | "deleteCourseSchedule"
         | "deleteTripTraveler"
         | "deleteTripStop"
@@ -196,6 +204,9 @@ impl Named {
             .replace("{cardId}", &self.card)
             .replace("{fsrsCardId}", &self.fsrs_card)
             .replace("{catalogId}", &self.catalog)
+            .replace("{readerFeedId}", &self.reader.feed)
+            .replace("{readerItemId}", self.reader.item_of(&template))
+            .replace("{highlightId}", &self.reader.highlight)
             .replace("{attachmentId}", &self.attachment)
             .replace("{blockId}", &self.card)
             .replace("{targetId}", &self.card)
@@ -302,7 +313,7 @@ impl Named {
                 "destination": { "lat": 36.2, "lng": -112.2 },
                 "transitMode": "drive"
             }),
-            _ => json!({}),
+            _ => self.reader.body(operation),
         }
     }
 
@@ -405,7 +416,7 @@ async fn view_form_and_rule(
 
 /// Signs up `name` with an organization of that name, and makes, as its founder, what the sweep
 /// names; then lets a plain member in by a link for members.
-async fn organization(server: &TestServer, name: &str) -> Named {
+async fn organization(server: &TestServer, name: &str, site: &str) -> Named {
     let founder = sign_up(server, name).await;
     let workspaces = founder.get("/users/me/workspaces").await.value();
     let workspace = text(&workspaces[0], "id");
@@ -457,7 +468,8 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
-    let (catalog, catalog_entry) = member_catalog(&member, &at).await;
+    let (catalog, catalog_entry) = catalog::member_catalog(&member, &at).await;
+    let reader = reader::ReaderFixtures::kept_by(&member, &at, site, name).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -502,40 +514,8 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         team,
         notification,
         time_entry,
+        reader,
     }
-}
-
-/// The leading bytes of a PNG, which is what the server knows a cover photo by.
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x06\0\0\0";
-
-/// A catalog the member makes, and an entry of it with a cover photo: the member's own,
-/// which the member may also take away.
-async fn member_catalog(member: &Client, at: &str) -> (String, String) {
-    let catalog = member
-        .post(
-            &format!("{at}/catalogs"),
-            &json!({"title": "Coffee", "category": "cafe_drink"}),
-        )
-        .await
-        .value();
-    let catalog = text(&catalog, "id");
-    let entry = member
-        .post(
-            &format!("{at}/catalogs/{catalog}/entries"),
-            &json!({"title": "Onion"}),
-        )
-        .await
-        .value();
-    let entry = text(&entry, "id");
-    let cover = member
-        .request(
-            Method::PUT,
-            &format!("{at}/catalogs/{catalog}/entries/{entry}/cover"),
-        )
-        .header("content-type", "image/png")
-        .body(PNG.to_vec());
-    Client::send(cover).await.check_ok();
-    (catalog, entry)
 }
 
 async fn member_card_activity(
@@ -938,15 +918,17 @@ async fn log_in(server: &TestServer, name: &str) -> Client {
 #[tokio::test]
 async fn every_contract_operation_answers_a_plain_member_alike_in_both_organizations() {
     let geo = super::fake_geo::FakeGeo::start().await;
+    let site = super::fake_web::FakeWeb::start().await;
     let server = Setup::local_mode()
         .geo(geo.settings())
         .configure(open)
+        .configure(|config| config.webhooks.reader_allow_private_addresses = true)
         .on_an_empty_database()
         .with_templates()
         .start()
         .await;
-    let first = organization(&server, "member-first").await;
-    let second = organization(&server, "member-other").await;
+    let first = organization(&server, "member-first", &site.url).await;
+    let second = organization(&server, "member-other", &site.url).await;
     assert_ne!(first.org, second.org, "two organizations");
     let of_first = first.sweep().await;
     let of_second = second.sweep().await;

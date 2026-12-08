@@ -3910,7 +3910,8 @@ CREATE POLICY org_wall ON library_items USING (
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 
 -- Personal per-user FSRS spaced-repetition flashcards (Q/A and `{{cloze}}`) with optional
--- typed source anchors (`wiki`, `card`, `unit`, `file`, and forward-compatible `paper`).
+-- typed source anchors (`wiki`, `card`, `unit`, `file`, forward-compatible `paper`, and
+-- `reader`: a reader item, its highlight named by `source_section_anchor` `hl-<id>`).
 -- Strictly per-user (`user_id`), org-walled (`org_wall`), never broadcast or shared.
 CREATE TABLE fsrs_cards (
     id uuid NOT NULL,
@@ -3947,7 +3948,8 @@ CREATE TABLE fsrs_cards (
     CONSTRAINT fsrs_cards_cloze_index_check CHECK (cloze_index BETWEEN 1 AND 50),
     CONSTRAINT fsrs_cards_tags_check CHECK (jsonb_typeof(tags) = 'array'),
     CONSTRAINT fsrs_cards_source_kind_check
-        CHECK (source_kind IS NULL OR source_kind IN ('wiki', 'card', 'unit', 'file', 'paper')),
+        CHECK (source_kind IS NULL
+            OR source_kind IN ('wiki', 'card', 'unit', 'file', 'paper', 'reader')),
     CONSTRAINT fsrs_cards_source_shape_check CHECK (
         (source_kind IS NULL
             AND source_container_id IS NULL
@@ -3960,6 +3962,10 @@ CREATE TABLE fsrs_cards (
             AND source_target_id IS NOT NULL
             AND char_length(source_target_id) BETWEEN 1 AND 255)
         OR (source_kind = 'paper'
+            AND source_target_id IS NOT NULL
+            AND char_length(source_target_id) BETWEEN 1 AND 255)
+        OR (source_kind = 'reader'
+            AND source_container_id IS NULL
             AND source_target_id IS NOT NULL
             AND char_length(source_target_id) BETWEEN 1 AND 255)
     ),
@@ -4034,6 +4040,173 @@ CREATE INDEX fsrs_review_logs_user_idx
 ALTER TABLE fsrs_review_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fsrs_review_logs FORCE ROW LEVEL SECURITY;
 CREATE POLICY org_wall ON fsrs_review_logs USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- The reader of a workspace: the feeds its members subscribe to (RSS 2.0 and Atom 1.0),
+-- read by the server through the guard of the addresses people name, at most 200 for a
+-- workspace (`fvoci_model::reader::MAX_FEEDS`). `etag` and `last_modified` are the
+-- validators of the feed's last answer, sent back to ask whether it changed;
+-- `last_error` is the code of the last refresh that failed, empty after one that did
+-- not; `refresh_claimed_at` is when a refresh last began, which a refresh within the
+-- cooldown does not take (compare-and-set, no transaction over the fetch).
+CREATE TABLE reader_feeds (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    created_by uuid,
+    title text NOT NULL DEFAULT '',
+    feed_url text NOT NULL,
+    site_url text NOT NULL DEFAULT '',
+    folder text NOT NULL DEFAULT '',
+    etag text NOT NULL DEFAULT '',
+    last_modified text NOT NULL DEFAULT '',
+    last_fetched_at timestamptz,
+    last_error text NOT NULL DEFAULT '',
+    refresh_claimed_at timestamptz,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT reader_feeds_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT reader_feeds_url_key UNIQUE (org_id, workspace_id, feed_url),
+    CONSTRAINT reader_feeds_title_check CHECK (char_length(title) <= 300),
+    CONSTRAINT reader_feeds_feed_url_check
+        CHECK (char_length(feed_url) BETWEEN 1 AND 2048 AND feed_url ~ '^https?://'),
+    CONSTRAINT reader_feeds_site_url_check CHECK (
+        site_url = '' OR (char_length(site_url) <= 2048 AND site_url ~ '^https?://')),
+    CONSTRAINT reader_feeds_folder_check CHECK (char_length(folder) <= 60),
+    CONSTRAINT reader_feeds_validators_check
+        CHECK (char_length(etag) <= 256 AND char_length(last_modified) <= 64),
+    CONSTRAINT reader_feeds_last_error_check CHECK (char_length(last_error) <= 64),
+    CONSTRAINT reader_feeds_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT reader_feeds_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX reader_feeds_created_by_idx ON reader_feeds (created_by);
+ALTER TABLE reader_feeds ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reader_feeds FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON reader_feeds USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- What the reader of a workspace keeps: a page clipped from its address (`clip`) or an
+-- entry of a feed (`rss`), once per address in a workspace, at most 20,000 for a
+-- workspace (`fvoci_model::reader::MAX_ITEMS`). `content_markdown` is the page as the
+-- server read it then, Markdown with no HTML, kept when the address no longer answers;
+-- an entry keeps its feed's text of it. An entry stays when its feed goes (`feed_id`
+-- NULL). The marks (`is_read`, `is_starred`, `is_archived`) and the tags are the
+-- workspace's: a shared workspace triages its reading room together.
+CREATE TABLE reader_items (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    feed_id uuid,
+    saved_by uuid,
+    source_kind text NOT NULL,
+    url text NOT NULL,
+    canonical_url text NOT NULL DEFAULT '',
+    title text NOT NULL,
+    site_name text NOT NULL DEFAULT '',
+    author text NOT NULL DEFAULT '',
+    excerpt text NOT NULL DEFAULT '',
+    content_markdown text NOT NULL DEFAULT '',
+    reading_minutes integer NOT NULL DEFAULT 0,
+    published_at timestamptz,
+    is_read boolean NOT NULL DEFAULT false,
+    is_starred boolean NOT NULL DEFAULT false,
+    is_archived boolean NOT NULL DEFAULT false,
+    tags_json jsonb NOT NULL DEFAULT '[]',
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT reader_items_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT reader_items_url_key UNIQUE (org_id, workspace_id, url),
+    CONSTRAINT reader_items_source_kind_check CHECK (source_kind IN ('clip', 'rss')),
+    CONSTRAINT reader_items_clip_has_no_feed_check
+        CHECK (source_kind = 'rss' OR feed_id IS NULL),
+    CONSTRAINT reader_items_url_check
+        CHECK (char_length(url) BETWEEN 1 AND 2048 AND url ~ '^https?://'),
+    CONSTRAINT reader_items_canonical_url_check CHECK (
+        canonical_url = ''
+        OR (char_length(canonical_url) <= 2048 AND canonical_url ~ '^https?://')),
+    CONSTRAINT reader_items_text_check CHECK (
+        char_length(title) BETWEEN 1 AND 500
+        AND char_length(site_name) <= 200
+        AND char_length(author) <= 200
+        AND char_length(excerpt) <= 1000),
+    CONSTRAINT reader_items_content_check CHECK (char_length(content_markdown) <= 100000),
+    CONSTRAINT reader_items_reading_minutes_check CHECK (reading_minutes BETWEEN 0 AND 10000),
+    CONSTRAINT reader_items_tags_check
+        CHECK (jsonb_typeof(tags_json) = 'array' AND jsonb_array_length(tags_json) <= 10),
+    CONSTRAINT reader_items_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT reader_items_feed_org_fkey
+        FOREIGN KEY (org_id, feed_id) REFERENCES reader_feeds (org_id, id)
+        ON DELETE SET NULL (feed_id),
+    CONSTRAINT reader_items_saved_by_fkey
+        FOREIGN KEY (saved_by) REFERENCES users (id) ON DELETE SET NULL
+);
+CREATE INDEX reader_items_list_idx
+    ON reader_items (org_id, workspace_id, is_archived, created_at DESC, id DESC);
+CREATE INDEX reader_items_starred_idx
+    ON reader_items (org_id, workspace_id, created_at DESC, id DESC)
+    WHERE is_starred;
+CREATE INDEX reader_items_feed_idx
+    ON reader_items (org_id, feed_id, created_at DESC, id DESC)
+    WHERE feed_id IS NOT NULL;
+CREATE INDEX reader_items_saved_by_idx ON reader_items (saved_by);
+ALTER TABLE reader_items ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reader_items FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON reader_items USING (
+    org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
+    OR (SELECT current_setting('fvoci.system', true)) = 'on');
+
+-- A passage of a reader item that a member marked, with a note and a color: seen by the
+-- workspace, changed by its author alone, gone with the item and with its author's
+-- account. Offsets are UTF-16 code units of the item's rendered text (up to 200,000,
+-- matching 2 * 100,000 scalar values). `fsrs_card_id` is
+-- the author's own FSRS card made from it (the card's source names it back), NULL once
+-- that card is gone; nobody else is told of it.
+CREATE TABLE reader_highlights (
+    id uuid NOT NULL,
+    org_id uuid NOT NULL DEFAULT (NULLIF(current_setting('fvoci.org', true), ''))::uuid,
+    workspace_id uuid NOT NULL,
+    item_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    quote_text text NOT NULL,
+    note text NOT NULL DEFAULT '',
+    color text NOT NULL DEFAULT 'yellow',
+    start_offset integer NOT NULL,
+    end_offset integer NOT NULL,
+    fsrs_card_id uuid,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL,
+    CONSTRAINT reader_highlights_pkey PRIMARY KEY (org_id, id),
+    CONSTRAINT reader_highlights_quote_check CHECK (char_length(quote_text) BETWEEN 1 AND 4000),
+    CONSTRAINT reader_highlights_note_check CHECK (char_length(note) <= 2000),
+    CONSTRAINT reader_highlights_color_check
+        CHECK (color IN ('yellow', 'green', 'blue', 'pink')),
+    CONSTRAINT reader_highlights_offsets_check
+        CHECK (start_offset >= 0 AND end_offset > start_offset AND end_offset <= 200000),
+    CONSTRAINT reader_highlights_workspace_org_fkey
+        FOREIGN KEY (org_id, workspace_id) REFERENCES workspaces (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT reader_highlights_item_org_fkey
+        FOREIGN KEY (org_id, item_id) REFERENCES reader_items (org_id, id) ON DELETE CASCADE,
+    CONSTRAINT reader_highlights_created_by_fkey
+        FOREIGN KEY (created_by) REFERENCES users (id) ON DELETE CASCADE,
+    CONSTRAINT reader_highlights_fsrs_card_org_fkey
+        FOREIGN KEY (org_id, fsrs_card_id) REFERENCES fsrs_cards (org_id, id)
+        ON DELETE SET NULL (fsrs_card_id)
+);
+CREATE INDEX reader_highlights_item_idx
+    ON reader_highlights (org_id, item_id, start_offset, id);
+CREATE INDEX reader_highlights_workspace_idx ON reader_highlights (org_id, workspace_id);
+CREATE INDEX reader_highlights_created_by_idx ON reader_highlights (created_by);
+CREATE INDEX reader_highlights_fsrs_card_idx
+    ON reader_highlights (org_id, fsrs_card_id)
+    WHERE fsrs_card_id IS NOT NULL;
+ALTER TABLE reader_highlights ENABLE ROW LEVEL SECURITY;
+ALTER TABLE reader_highlights FORCE ROW LEVEL SECURITY;
+CREATE POLICY org_wall ON reader_highlights USING (
     org_id = (SELECT (NULLIF(current_setting('fvoci.org', true), ''))::uuid)
     OR (SELECT current_setting('fvoci.system', true)) = 'on');
 

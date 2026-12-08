@@ -2417,7 +2417,7 @@
       },
       "Body": {
         "additionalProperties": true,
-        "description": "A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 7, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes.",
+        "description": "A document of the editor: a node of type `doc` whose `content` is its blocks. Which nodes, marks and attributes it may have, and how they nest, is the allowlist of version 8, which the server and the web app share. At most 8 MiB as JSON, 60 levels deep and 100,000 nodes.",
         "type": "object"
       },
       "BodyVersion": {
@@ -3992,6 +3992,27 @@
         },
         "type": "object"
       },
+      "ClipReaderUrl": {
+        "additionalProperties": false,
+        "description": "Asks to clip the page at an address.",
+        "properties": {
+          "tags": {
+            "description": "Tags of the item (at most 10, each at most 40 characters without spaces).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "url": {
+            "description": "The address of the page: `https` (or `http` where the server allows private\naddresses), at most 2048 characters, without credentials.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
       "CollectionNotice": {
         "description": "What PIPA Article 20 asks to be told of an account: where its data came from, and\nhow to have the processing stopped. What each source's data is processed for is not\nsent: each source's `kind` has one purpose, which `CollectionSource` names.",
         "properties": {
@@ -4347,7 +4368,8 @@
           "unwritten_formula",
           "heading_with_break",
           "markup_in_summary",
-          "board_view"
+          "board_view",
+          "transclusion_heading"
         ],
         "type": "string"
       },
@@ -5453,6 +5475,102 @@
         "required": [
           "cardKind",
           "front"
+        ],
+        "type": "object"
+      },
+      "CreateHighlightCard": {
+        "additionalProperties": false,
+        "description": "Makes the caller's FSRS card of a highlight of theirs.",
+        "properties": {
+          "back": {
+            "description": "The back, instead of the one made of the highlight.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cardKind": {
+            "$ref": "#/components/schemas/FsrsCardKind",
+            "description": "`qa` asks the note (or the item's title) and answers the passage; `cloze` hides\nthe passage under the item's title."
+          },
+          "deckContainerId": {
+            "description": "The deck (a course, wiki or board) to file the card under.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "front": {
+            "description": "The front, instead of the one made of the highlight.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cardKind"
+        ],
+        "type": "object"
+      },
+      "CreateReaderFeed": {
+        "additionalProperties": false,
+        "description": "Asks to subscribe to a feed.",
+        "properties": {
+          "folder": {
+            "description": "The folder to list it under (at most 60 characters); empty for none.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address of the feed (RSS 2.0 or Atom 1.0).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "CreateReaderHighlight": {
+        "additionalProperties": false,
+        "description": "Marks a passage of an item.",
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HighlightColor",
+                "description": "Its color; yellow where none is given."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "endOffset": {
+            "description": "Where it ends, past its last character; after `startOffset`, at most 200,000.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "note": {
+            "description": "A note on it (at most 2,000 characters).",
+            "type": "string"
+          },
+          "quoteText": {
+            "description": "The passage (1 to 4,000 characters).",
+            "type": "string"
+          },
+          "startOffset": {
+            "description": "Where it begins in the text of the item as the reader shows it (the text of its\nrendered Markdown), in UTF-16 code units, as a browser's selection counts them.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "quoteText",
+          "startOffset",
+          "endOffset"
         ],
         "type": "object"
       },
@@ -7651,7 +7769,7 @@
           },
           "kind": {
             "$ref": "#/components/schemas/FsrsSourceKind",
-            "description": "Kind of origin (`wiki`, `card`, `unit`, `file`, or `paper`)."
+            "description": "Kind of origin (`wiki`, `card`, `unit`, `file`, `paper`, or `reader`)."
           },
           "pageNumber": {
             "description": "Optional 1-based PDF/document page number.",
@@ -7786,7 +7904,8 @@
           "card",
           "unit",
           "file",
-          "paper"
+          "paper",
+          "reader"
         ],
         "type": "string"
       },
@@ -7963,6 +8082,16 @@
           "seconds"
         ],
         "type": "object"
+      },
+      "HighlightColor": {
+        "description": "The color of a highlight.",
+        "enum": [
+          "yellow",
+          "green",
+          "blue",
+          "pink"
+        ],
+        "type": "string"
       },
       "HourCycle": {
         "description": "How the hours of a day are written. The names are those of the browsers' `Intl`.",
@@ -13109,6 +13238,90 @@
         },
         "type": "object"
       },
+      "PatchReaderFeed": {
+        "additionalProperties": false,
+        "description": "Renames a feed or moves it to another folder.",
+        "properties": {
+          "folder": {
+            "description": "Its new folder; empty for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "description": "Its new title (1 to 300 characters).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchReaderHighlight": {
+        "additionalProperties": false,
+        "description": "Changes the note or the color of a highlight.",
+        "properties": {
+          "color": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HighlightColor",
+                "description": "Its new color."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "description": "Its new note; empty for none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "PatchReaderItem": {
+        "additionalProperties": false,
+        "description": "Marks an item, or tags it.",
+        "properties": {
+          "isArchived": {
+            "description": "Whether it is archived.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "isRead": {
+            "description": "Whether it was read.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "isStarred": {
+            "description": "Whether it is starred.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "tags": {
+            "description": "Its tags, all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "PatchUnitNote": {
         "additionalProperties": false,
         "description": "Request body for updating a personal note on a course unit.\n\nOmitted fields leave the stored value unchanged; `null` is refused.",
@@ -13919,6 +14132,16 @@
             "reason": "webhook_url_refused",
             "title": "Webhook address refused",
             "type": "/problems/webhook-url-refused"
+          },
+          {
+            "reason": "reader_url_refused",
+            "title": "Reader address refused",
+            "type": "/problems/reader-url-refused"
+          },
+          {
+            "reason": "reader_fetch_failed",
+            "title": "Page or feed could not be read",
+            "type": "/problems/reader-fetch-failed"
           },
           {
             "reason": "webhook_redeliveries_pending",
@@ -14879,6 +15102,506 @@
           "userIds"
         ],
         "type": "object"
+      },
+      "ReaderCounts": {
+        "description": "What the reader of a workspace counts.",
+        "properties": {
+          "archived": {
+            "description": "Items archived.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inbox": {
+            "description": "Items not archived.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inboxUnread": {
+            "description": "Items not archived and not read.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "starred": {
+            "description": "Items starred.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "total": {
+            "description": "Every item.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "archived",
+          "inbox",
+          "inboxUnread",
+          "starred",
+          "total"
+        ],
+        "type": "object"
+      },
+      "ReaderFeed": {
+        "description": "A feed a workspace subscribes to.",
+        "properties": {
+          "createdAt": {
+            "description": "When it was subscribed to.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who subscribed to it; `null` once their account is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "feedUrl": {
+            "description": "The address of the feed.",
+            "type": "string"
+          },
+          "folder": {
+            "description": "The folder it is listed under; empty for none.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "lastError": {
+            "description": "The code of the last refresh that failed (`refused`, `unreachable`, `timeout`,\n`http_<status>`, `too_large`, `not_a_feed`, `item_limit`); empty after one that\ndid not.",
+            "type": "string"
+          },
+          "lastFetchedAt": {
+            "description": "When it was last read with success.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "siteUrl": {
+            "description": "The address of the site the feed is of; empty if it names none.",
+            "type": "string"
+          },
+          "title": {
+            "description": "Its title, as the feed names itself or as renamed.",
+            "type": "string"
+          },
+          "unreadCount": {
+            "description": "Its items not read yet.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "When it last changed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "workspaceId": {
+            "description": "Its workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "createdBy",
+          "feedUrl",
+          "folder",
+          "id",
+          "lastError",
+          "lastFetchedAt",
+          "siteUrl",
+          "title",
+          "unreadCount",
+          "updatedAt",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "ReaderFeedList": {
+        "description": "The feeds of a workspace and what its reader counts.",
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/ReaderCounts",
+            "description": "The counts of the items."
+          },
+          "feedLimit": {
+            "description": "The most feeds the workspace subscribes to.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feeds": {
+            "description": "The feeds, by folder and title.",
+            "items": {
+              "$ref": "#/components/schemas/ReaderFeed"
+            },
+            "type": "array"
+          },
+          "itemLimit": {
+            "description": "The most items the workspace keeps.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "counts",
+          "feedLimit",
+          "feeds",
+          "itemLimit"
+        ],
+        "type": "object"
+      },
+      "ReaderHighlight": {
+        "description": "A highlight of an item.",
+        "properties": {
+          "color": {
+            "$ref": "#/components/schemas/HighlightColor",
+            "description": "Its color."
+          },
+          "createdAt": {
+            "description": "When it was made.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "createdBy": {
+            "description": "Who marked it.",
+            "type": "string"
+          },
+          "endOffset": {
+            "description": "Where it ends, past its last character.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "fsrsCardId": {
+            "description": "The caller's FSRS card made from it; `null` for none, and always for a\nhighlight of somebody else.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "itemId": {
+            "description": "Its item.",
+            "type": "string"
+          },
+          "mine": {
+            "description": "Whether the caller marked it: only its author changes it or makes a card of it.",
+            "type": "boolean"
+          },
+          "note": {
+            "description": "The note on it; empty for none.",
+            "type": "string"
+          },
+          "quoteText": {
+            "description": "The passage.",
+            "type": "string"
+          },
+          "startOffset": {
+            "description": "Where the passage begins in the text of the item as the reader shows it, in UTF-16\ncode units (`CreateReaderHighlight`).",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "updatedAt": {
+            "description": "When it last changed.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "color",
+          "createdAt",
+          "createdBy",
+          "endOffset",
+          "fsrsCardId",
+          "id",
+          "itemId",
+          "mine",
+          "note",
+          "quoteText",
+          "startOffset",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "ReaderHighlightCard": {
+        "description": "A highlight and the caller's FSRS card made from it.",
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/FsrsCardView",
+            "description": "The card."
+          },
+          "created": {
+            "description": "Whether the card was made now, rather than made before.",
+            "type": "boolean"
+          },
+          "highlight": {
+            "$ref": "#/components/schemas/ReaderHighlight",
+            "description": "The highlight, naming the card."
+          }
+        },
+        "required": [
+          "card",
+          "created",
+          "highlight"
+        ],
+        "type": "object"
+      },
+      "ReaderItem": {
+        "description": "An item of the reader, without its snapshot.",
+        "properties": {
+          "author": {
+            "description": "Its author; empty if unknown.",
+            "type": "string"
+          },
+          "canonicalUrl": {
+            "description": "The address the page names as its own; empty if none.",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When it was saved.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "excerpt": {
+            "description": "Its first words, plain text.",
+            "type": "string"
+          },
+          "feedId": {
+            "description": "The feed it is an entry of, while the workspace subscribes to it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "highlightCount": {
+            "description": "How many highlights it has.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "description": "Its identifier.",
+            "type": "string"
+          },
+          "isArchived": {
+            "description": "Whether it is archived.",
+            "type": "boolean"
+          },
+          "isRead": {
+            "description": "Whether it was read.",
+            "type": "boolean"
+          },
+          "isStarred": {
+            "description": "Whether it is starred.",
+            "type": "boolean"
+          },
+          "publishedAt": {
+            "description": "When it was published, if it says.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "readingMinutes": {
+            "description": "About how many minutes it takes to read.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "savedBy": {
+            "description": "Who saved it (a feed's entry: who subscribed); `null` once their account is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "siteName": {
+            "description": "The name of its site; empty if unknown.",
+            "type": "string"
+          },
+          "sourceKind": {
+            "$ref": "#/components/schemas/ReaderSourceKind",
+            "description": "Where it came from."
+          },
+          "tags": {
+            "description": "Its tags.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Its title.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "description": "When it last changed.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "url": {
+            "description": "Its address, as asked for (a feed's entry: as the feed links it).",
+            "type": "string"
+          },
+          "workspaceId": {
+            "description": "Its workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "author",
+          "canonicalUrl",
+          "createdAt",
+          "excerpt",
+          "feedId",
+          "highlightCount",
+          "id",
+          "isArchived",
+          "isRead",
+          "isStarred",
+          "publishedAt",
+          "readingMinutes",
+          "savedBy",
+          "siteName",
+          "sourceKind",
+          "tags",
+          "title",
+          "updatedAt",
+          "url",
+          "workspaceId"
+        ],
+        "type": "object"
+      },
+      "ReaderItemDetail": {
+        "description": "An item with its snapshot and its highlights.",
+        "properties": {
+          "contentMarkdown": {
+            "description": "The page as it was read, Markdown without HTML: links and images are `http(s)`.",
+            "type": "string"
+          },
+          "highlights": {
+            "description": "Its highlights, in the order of the text.",
+            "items": {
+              "$ref": "#/components/schemas/ReaderHighlight"
+            },
+            "type": "array"
+          },
+          "item": {
+            "$ref": "#/components/schemas/ReaderItem",
+            "description": "The item."
+          }
+        },
+        "required": [
+          "contentMarkdown",
+          "highlights",
+          "item"
+        ],
+        "type": "object"
+      },
+      "ReaderItemPage": {
+        "description": "A page of a list of items, the newest saved first.",
+        "properties": {
+          "items": {
+            "description": "The items.",
+            "items": {
+              "$ref": "#/components/schemas/ReaderItem"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "description": "What to ask for the next page with (`cursor`); `null` after the last.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "ReaderRefresh": {
+        "description": "What a refresh of a feed did.",
+        "properties": {
+          "added": {
+            "description": "How many entries were kept as new items.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "feed": {
+            "$ref": "#/components/schemas/ReaderFeed",
+            "description": "The feed after it."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/ReaderRefreshOutcome",
+            "description": "How it ended."
+          }
+        },
+        "required": [
+          "added",
+          "feed",
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "ReaderRefreshAll": {
+        "description": "What a refresh of the feeds that were due did.",
+        "properties": {
+          "refreshed": {
+            "description": "The refreshes, one for each feed that was due and taken.",
+            "items": {
+              "$ref": "#/components/schemas/ReaderRefresh"
+            },
+            "type": "array"
+          },
+          "remaining": {
+            "description": "How many feeds are due still: asked again, the next of them are taken.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "refreshed",
+          "remaining"
+        ],
+        "type": "object"
+      },
+      "ReaderRefreshOutcome": {
+        "description": "How a refresh of a feed ended.",
+        "enum": [
+          "refreshed",
+          "not_modified",
+          "cooling_down",
+          "failed"
+        ],
+        "type": "string"
+      },
+      "ReaderSourceKind": {
+        "description": "Where an item came from.",
+        "enum": [
+          "clip",
+          "rss"
+        ],
+        "type": "string"
       },
       "Readiness": {
         "description": "The checks of the readiness: what the server depends on to serve.",
@@ -42573,7 +43296,7 @@
     },
     "/api/v1/w/{workspaceId}/graph": {
       "get": {
-        "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA personal API token is taken, of either scope (`read` or `write`).",
+        "description": "The boards, wikis and courses of this workspace the user reads (as `getCard`,\n`getPage` and `getUnit` ask), the cards, pages and units on them, and the edges\nbetween those: what the body of one, or of a comment on it, names (`body_link`, to a\ncard, a page or a unit by a reference, or to a board by a board view of one of its\nviews), and what a card relation of a card names (`card_relation`, with its\n`relationKind`). A diary and its entries are never in it, nor a template, a card that\nis a template of its board's cards, or anything in the trash; an edge is told only\nbetween two nodes of the answer. The workspace of the user's own space has no graph\n(404, as a workspace the user is no member of).\n\nAt most `limit` nodes: the cards, pages and units the most linked first, then those\nchanged last, each with its container, then the other containers. `truncated` says\nwhether there was more to show than that, of what the user reads: a graph of one\ncontainer (`containerId`) or of fewer kinds (`kinds`) shows more of it.\n\nA local graph (`focusId`) is the card, page or unit it is around and what is one link\naway from it, or two (`depth`): what a body names or is named by, and what a card\nrelation names, of the same nodes and edges and under the same rules; a board a body\nshows a view of is a node the graph goes no further from. At most 120 nodes (and no\nmore than `limit`), the most linked first at each step; `truncated` says whether a\nstep had more.\n\nA personal API token is taken, of either scope (`read` or `write`).",
         "operationId": "getWorkspaceGraph",
         "parameters": [
           {
@@ -42601,6 +43324,25 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Makes the graph local: this card, page or unit, and what is one or two links away from it (`depth`), at most 120 nodes. 404 unless it is one on a board, wiki or course of the workspace the user reads, of the kinds asked for: one in a diary, in the trash, of another workspace, one the user does not read and an identifier of nothing are answered alike. Not with `containerId` (400).",
+            "in": "query",
+            "name": "focusId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "How many links away from `focusId` a local graph reaches: 1 or 2; left out, 1. Any other value, or a depth without `focusId`, is refused (400).",
+            "in": "query",
+            "name": "depth",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
             }
           },
           {
@@ -42917,7 +43659,7 @@
             }
           },
           {
-            "description": "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, or `paper`.",
+            "description": "Optional source anchor kind filter: `wiki`, `card`, `unit`, `file`, `paper`, or `reader`.",
             "in": "query",
             "name": "sourceKind",
             "required": false,
@@ -43729,6 +44471,910 @@
           "workspaces"
         ],
         "x-fvoci-api-token": "read"
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/clips": {
+      "post": {
+        "description": "Fetches the page at `url` and keeps its article as Markdown, to read offline: its\ntext, its links and images at `http(s)` addresses, and nothing of its markup,\nscripts or styles. A plain `http` address is fetched as `https`. The address and each\nredirect (at most 3) must be public, `https`, and without credentials (400\n`reader_url_refused`); the fetch takes at most 10 seconds and 5 MiB, and what cannot\nbe read is 422 `reader_fetch_failed`. A page the workspace kept already is answered\nas it is (200), without fetching it again. A user fetches at most 30 times a minute\n(429).",
+        "operationId": "clipReaderUrl",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClipReaderUrl"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderItemDetail"
+                }
+              }
+            },
+            "description": "The page the workspace kept already."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderItemDetail"
+                }
+              }
+            },
+            "description": "The page, kept."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Clip a page",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/feeds": {
+      "get": {
+        "description": "The workspace's feeds by folder and title, each with its unread entries, and the\ncounts of its items by view.",
+        "operationId": "listReaderFeeds",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderFeedList"
+                }
+              }
+            },
+            "description": "The feeds."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the feeds",
+        "tags": [
+          "reader"
+        ]
+      },
+      "post": {
+        "description": "Reads the RSS 2.0, Atom 1.0 or RSS 1.0 feed at `url`, fetched as a page is\n(`clipReaderUrl`), and keeps its newest 100 entries as items, each address once. A\nfeed the workspace subscribes to already is answered as it is (200). At most 200\nfeeds a workspace (400).",
+        "operationId": "createReaderFeed",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReaderFeed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderFeed"
+                }
+              }
+            },
+            "description": "The feed the workspace subscribes to already."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderFeed"
+                }
+              }
+            },
+            "description": "The feed, subscribed to."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Subscribe to a feed",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}": {
+      "delete": {
+        "description": "For whom subscribed and the workspace's administrators (403 for anybody else). The\nentries it brought stay, as items of no feed.",
+        "operationId": "deleteReaderFeed",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a feed the workspace subscribes to.",
+            "in": "path",
+            "name": "readerFeedId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The subscription ended."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Unsubscribe from a feed",
+        "tags": [
+          "reader"
+        ]
+      },
+      "patch": {
+        "operationId": "patchReaderFeed",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a feed the workspace subscribes to.",
+            "in": "path",
+            "name": "readerFeedId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchReaderFeed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderFeed"
+                }
+              }
+            },
+            "description": "The feed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Rename a feed or move it to a folder",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/feeds/{readerFeedId}/refresh": {
+      "post": {
+        "description": "Reads the feed again and keeps its new entries, at most 100. A feed read in the last\n15 minutes is not read again (`cooling_down`) unless `force` is `true`, which is\nrefused (429) within a minute of the feed's last reading.",
+        "operationId": "refreshReaderFeed",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a feed the workspace subscribes to.",
+            "in": "path",
+            "name": "readerFeedId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` reads the feed before its 15 minutes have passed: at most once a minute (429 sooner).",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderRefresh"
+                }
+              }
+            },
+            "description": "How the refresh ended, and the feed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Refresh a feed",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/items": {
+      "get": {
+        "description": "The workspace's clipped pages and feed entries, newest first, a page at a time: ask\nfor the next with `cursor`, the `nextCursor` of the page before, which is absent on\nthe last. `q` searches their title, excerpt and text; a search that takes too long\nis 422.",
+        "operationId": "listReaderItems",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Which items: `inbox` (not archived; also when left out), `starred`, `archive` or `all`. Anything else is 400.",
+            "in": "query",
+            "name": "view",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the entries of this feed of the workspace.",
+            "in": "query",
+            "name": "feedId",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the items with this tag.",
+            "in": "query",
+            "name": "tag",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the items whose title, excerpt or text holds every word of this, in any letter case: at most 8 words and 200 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`true` lists only the items not read.",
+            "in": "query",
+            "name": "unread",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "`nextCursor` of the page before. Anything else is 400.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The most items of the page, 1 to 100; 30 if left out.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderItemPage"
+                }
+              }
+            },
+            "description": "A page of items."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "List the items",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}": {
+      "delete": {
+        "description": "For whom saved it and the workspace's administrators (403 for anybody else). Its\nhighlights go with it; the cards made of them stay their authors'.",
+        "operationId": "deleteReaderItem",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The item is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete an item",
+        "tags": [
+          "reader"
+        ]
+      },
+      "get": {
+        "description": "The item with its snapshot in Markdown and its highlights, the caller's and others'.",
+        "operationId": "getReaderItem",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderItemDetail"
+                }
+              }
+            },
+            "description": "The item."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Read an item",
+        "tags": [
+          "reader"
+        ]
+      },
+      "patch": {
+        "description": "Read, starred, archived, and its tags (at most 10, each at most 40 characters), for\nevery member of the workspace.",
+        "operationId": "patchReaderItem",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchReaderItem"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderItem"
+                }
+              }
+            },
+            "description": "The item."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Mark or tag an item",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights": {
+      "post": {
+        "description": "Marks the passage between `startOffset` and `endOffset` of the item's text as the\nreader shows it, counted in UTF-16 code units, with a note if any. At most 500\nhighlights an item.",
+        "operationId": "createReaderHighlight",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReaderHighlight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderHighlight"
+                }
+              }
+            },
+            "description": "The highlight."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Highlight a passage",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}": {
+      "delete": {
+        "description": "For its author alone (403 for anybody else). A card made of it stays.",
+        "operationId": "deleteReaderHighlight",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a highlight of the item of the path.",
+            "in": "path",
+            "name": "highlightId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "The highlight is deleted."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Delete a highlight",
+        "tags": [
+          "reader"
+        ]
+      },
+      "patch": {
+        "description": "For its author alone (403 for anybody else).",
+        "operationId": "patchReaderHighlight",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a highlight of the item of the path.",
+            "in": "path",
+            "name": "highlightId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchReaderHighlight"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderHighlight"
+                }
+              }
+            },
+            "description": "The highlight."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Change a highlight's note or color",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/items/{readerItemId}/highlights/{highlightId}/fsrs-card": {
+      "post": {
+        "description": "For the highlight's author (403 for anybody else), once: asked again, the card made\nalready is answered (200). `qa` asks the note, or the item's title, and answers the\npassage; `cloze` hides the passage, the title on the back; `front` and `back` replace\nthem. The card's source is the highlight, and leads back to\n`/w/{workspaceId}/reader?item={readerItemId}#hl-{highlightId}`. Takes FSRS in the\nplan (403 `plan_limit`), and a deck the caller reads (404).",
+        "operationId": "createReaderHighlightCard",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of an item of the workspace's reader.",
+            "in": "path",
+            "name": "readerItemId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The identifier of a highlight of the item of the path.",
+            "in": "path",
+            "name": "highlightId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHighlightCard"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderHighlightCard"
+                }
+              }
+            },
+            "description": "The card made already."
+          },
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderHighlightCard"
+                }
+              }
+            },
+            "description": "The card, made."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Make an FSRS card of a highlight",
+        "tags": [
+          "reader"
+        ]
+      }
+    },
+    "/api/v1/w/{workspaceId}/reader/refresh": {
+      "post": {
+        "description": "Reads again at most 5 of the workspace's feeds whose 15 minutes have passed, those\nread longest ago first, and says how many more are due.",
+        "operationId": "refreshReaderFeeds",
+        "parameters": [
+          {
+            "description": "The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no reader: nothing of it is sent out to fetch.",
+            "in": "path",
+            "name": "workspaceId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReaderRefreshAll"
+                }
+              }
+            },
+            "description": "The feeds refreshed."
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage."
+          }
+        },
+        "summary": "Refresh the feeds that are due",
+        "tags": [
+          "reader"
+        ]
       }
     },
     "/api/v1/w/{workspaceId}/references/resolve": {
@@ -50165,6 +51811,10 @@
     {
       "description": "Dedicated 4-tab Trip containers (`kind: \"trip\"`): itinerary stops & Plan B wishlist, bookings, multi-currency expenses & settlement, preparation/packing/contacts, server-proxied Google Maps Platform endpoints, offline GPX/GeoJSON/ICS exports, and `.xlsx` workbook import.",
       "name": "trips"
+    },
+    {
+      "description": "The reader of a workspace: the pages its members clip, kept as Markdown to read offline, the RSS and Atom feeds they subscribe to, and the passages they mark, each of which makes its author an FSRS card. The server fetches what is named from public `https` addresses alone, each redirect checked again. A user's own space has no reader, and a guest none either.",
+      "name": "reader"
     },
     {
       "description": "Who is on a board, and with which role.",
