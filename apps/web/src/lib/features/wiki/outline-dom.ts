@@ -11,6 +11,7 @@ import { MATH_CLASS, MATH_SOURCE_ATTRIBUTE } from '$lib/editor/drawing.ts';
 
 const HEADING = 'h1, h2, h3';
 const BODY_HEADINGS = '.doc-body h1, .doc-body h2, .doc-body h3';
+const TRANSCLUSION = '[data-transclusion]';
 
 export interface OutlineEntry {
   /** The same for as long as the heading is drawn by the same element. */
@@ -53,10 +54,11 @@ function keyOf(element: Element): number {
   return key;
 }
 
-/** The headings of the bodies under `root`, in their order; those without words are left out. */
+/** The headings of the bodies under `root`, in their order; those without words or inside transclusions are left out. */
 export function outlineOf(root: ParentNode): OutlineEntry[] {
   const entries: OutlineEntry[] = [];
   for (const element of root.querySelectorAll<HTMLElement>(BODY_HEADINGS)) {
+    if (element.closest(TRANSCLUSION)) continue;
     const text = headingText(element);
     if (text === '') continue;
     const level = Number(element.tagName.slice(1)) as 1 | 2 | 3;
@@ -84,15 +86,19 @@ export function sameOutline(a: readonly OutlineEntry[], b: readonly OutlineEntry
  * told apart from them at the cost of a few steps up from where it happened.
  */
 export function touchesHeadings(records: readonly MutationRecord[]): boolean {
-  const isOrHasHeading = (node: Node): boolean =>
-    node instanceof Element && (node.matches(HEADING) || node.querySelector(HEADING) !== null);
+  const isOrHasOwnHeading = (node: Node): boolean => {
+    if (!(node instanceof Element) || node.closest(TRANSCLUSION)) return false;
+    if (node.matches(HEADING)) return true;
+    return [...node.querySelectorAll(HEADING)].some((h) => !h.closest(TRANSCLUSION));
+  };
   return records.some((record) => {
     const at = record.target instanceof Element ? record.target : record.target.parentElement;
+    if (at?.closest(TRANSCLUSION)) return false;
     if (at?.closest(HEADING)) return true;
     return (
       record.type === 'childList' &&
-      (Array.from(record.addedNodes).some(isOrHasHeading) ||
-        Array.from(record.removedNodes).some(isOrHasHeading))
+      (Array.from(record.addedNodes).some(isOrHasOwnHeading) ||
+        Array.from(record.removedNodes).some(isOrHasOwnHeading))
     );
   });
 }

@@ -7,10 +7,12 @@
 import type { DocNode } from '../../editor/schema.ts';
 import type { Container } from '../../logic/wire.ts';
 
+import { settingsOf } from './account.ts';
 import { parseIsoDateDays } from './archive.ts';
 import { flushContainers } from './bodies.ts';
 import { numberBlock } from './card-numbers.ts';
 import { fileAsNew } from './categories.ts';
+import { roleOn } from './comments.ts';
 import { renameCopied } from './references.ts';
 import { copy, memberOf, namesFile } from './shapes.ts';
 import { oldestFirst, type StoredBlock, type World } from './world.ts';
@@ -50,19 +52,50 @@ const TEMPLATE_MARKS = new Set([
   'templateSchedule',
 ]);
 
+function isKorean(language: string): boolean {
+  const asked = typeof navigator === 'undefined' ? [] : navigator.languages;
+  return (writtenIn(language) ?? asked.map(writtenIn).find(Boolean)) === 'ko';
+}
+
 export function copyTitle(
   source: { title: string; isTemplate: boolean; kind?: Container['kind'] },
   asTemplate: boolean,
   language: string,
 ): string {
   if (source.isTemplate !== asTemplate && !asTemplate) return source.title;
-  const asked = typeof navigator === 'undefined' ? [] : navigator.languages;
-  const korean = (writtenIn(language) ?? asked.map(writtenIn).find(Boolean)) === 'ko';
+  const korean = isKorean(language);
   if (source.isTemplate !== asTemplate) {
     if (source.kind === 'course') return korean ? '새 학습 템플릿' : 'New course template';
     return korean ? '새 보드 템플릿' : 'New board template';
   }
   return `${source.title} ${korean ? '사본' : 'copy'}`;
+}
+
+/**
+ * Replaces an uncopied transclusion during a cross-workspace copy with a title paragraph
+ * matching server `cross_workspace_copy/sanitize.rs`: readable member targets use their
+ * title, and unreadable/diary/missing targets fall back to the locale's untitled label.
+ */
+function crossWorkspaceTransclusion(
+  world: World,
+  userId: string,
+  sourceWorkspaceId: string,
+): (id: string) => DocNode {
+  const untitled = isKorean(settingsOf(world, userId).language) ? '제목 없음' : 'Untitled';
+  return (id) => {
+    const target = world.blocks.get(id);
+    const container = target ? world.containers.get(target.containerId) : undefined;
+    const readable =
+      target !== undefined &&
+      (target.type === 'card' || target.type === 'page' || target.type === 'unit') &&
+      container !== undefined &&
+      container.kind !== 'diary' &&
+      container.workspaceId === sourceWorkspaceId &&
+      roleOn(world.members.get(target.containerId) ?? [], userId) !== '';
+    const rawTitle = readable ? target.title.replaceAll('\0', '') : '';
+    const label = rawTitle.trim() === '' ? untitled : rawTitle;
+    return { type: 'paragraph', content: [{ type: 'text', text: label }] };
+  };
 }
 
 /** The body with the files its images and file blocks name renamed, where `rename` has another name. */
@@ -202,9 +235,13 @@ export function insertCopy(world: World, userId: string, copied: Copied): Contai
       world.courseSchedules.set(board.id, { ...rawSchedule, updatedAt: now });
     }
   }
+  const externalTransclusion =
+    !source.isBuiltin && source.workspaceId !== '' && source.workspaceId !== workspaceId
+      ? crossWorkspaceTransclusion(world, userId, source.workspaceId)
+      : undefined;
   for (const block of blocks) {
     const made = copy(block);
-    renameCopied(source, made, ids, cardIds);
+    renameCopied(source, made, ids, cardIds, externalTransclusion);
     if (
       dayShift !== 0 &&
       board.kind === 'course' &&
