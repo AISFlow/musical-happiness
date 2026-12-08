@@ -89,7 +89,8 @@
       | 'sayLost'
       | 'dismissLost'
       | 'uploadFile'
-    >;
+    > &
+      Partial<Pick<CardStore, 'beforeBodyCloses'>>;
     /** Whose body it is, for the words it says: a card's, a wiki's page's, a diary's entry's, or a course's unit's. */
     of?: 'card' | 'page' | 'entry' | 'unit';
     /** Shown in place of the body as it was read, until the room's editor is there. */
@@ -355,7 +356,12 @@
     </div>
   {/if}
   {#if Editor && doc && !holding}
-    <MarkdownSourceEditor editor={currentEditor} {references} enabled={writable && of !== 'entry'}>
+    <MarkdownSourceEditor
+      editor={currentEditor}
+      {references}
+      enabled={writable && of !== 'entry'}
+      leaving={(flush: () => void) => card.beforeBodyCloses?.(flush)}
+    >
       <!-- Made anew for another document, and when one it could not draw fits again. -->
       {#key made}
         {#key doc}

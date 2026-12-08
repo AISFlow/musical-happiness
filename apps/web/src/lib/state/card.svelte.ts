@@ -232,6 +232,11 @@ export class CardStore {
     this.#collab.open(this.#backend, this.board.workspace.info?.id, this.#boardId, this.cardId);
   }
 
+  /** Runs `flush` just before the body's room is left (`CollaborativeBodyState.beforeClose`). */
+  beforeBodyCloses(flush: () => void): () => void {
+    return this.#collab.beforeClose(flush);
+  }
+
   closeBody(): void {
     this.#collab.close();
   }

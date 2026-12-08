@@ -38,6 +38,8 @@ export class CollaborativeBodyState {
   #bodyDoc: BodyDoc | undefined;
   #savingShown: ReturnType<typeof setTimeout> | undefined;
   #rejoinedAt = -Infinity;
+  /** What puts its own text in the document before the room is left (`beforeClose`). */
+  #beforeClose: (() => void)[] = [];
 
   constructor(hooks: CollaborativeBodyHooks) {
     this.#hooks = hooks;
@@ -126,7 +128,21 @@ export class CollaborativeBodyState {
     return opened;
   }
 
+  /**
+   * Runs `flush` just before the room is left, while what it puts in the
+   * document still goes to the server with the rest (`BodyDoc.close`): a
+   * draft of the body kept outside the editor, as the Markdown source is.
+   * Gives what stops it.
+   */
+  beforeClose(flush: () => void): () => void {
+    this.#beforeClose = [...this.#beforeClose, flush];
+    return () => {
+      this.#beforeClose = this.#beforeClose.filter((each) => each !== flush);
+    };
+  }
+
   close(): void {
+    for (const flush of this.#beforeClose) flush();
     this.detach()?.close();
   }
 

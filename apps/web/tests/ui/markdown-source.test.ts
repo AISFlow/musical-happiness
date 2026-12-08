@@ -189,4 +189,42 @@ describe('the switch between rich text and Markdown', () => {
     expect(json).toContain('"type":"table"');
     expect(json).toContain(`"id":"${PLAN}","heading":"Steps"`);
   });
+
+  it('puts the text in when the room is about to be left, and only while in the text', async () => {
+    const editor = create(BODY);
+    let flush: (() => void) | undefined;
+    render(MarkdownSourceEditor, {
+      props: {
+        editor,
+        enabled: true,
+        leaving: (given: () => void) => {
+          flush = given;
+          return () => {
+            flush = undefined;
+          };
+        },
+        children: createRawSnippet(() => ({ render: () => '<div data-testid="rich">rich</div>' })),
+      },
+    });
+    expect(flush).toBeUndefined();
+    await fireEvent.keyDown(screen.getByTestId('rich'), {
+      key: 'M',
+      code: 'KeyM',
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    await tick();
+    const area = screen.getByTestId<HTMLTextAreaElement>('markdown-source');
+    await fireEvent.input(area, {
+      target: { value: area.value.replace('Mind it', 'Mind it now') },
+    });
+    flush?.();
+    expect(JSON.stringify(editor.getJSON())).toContain('Mind it now');
+    // Still in the text, nothing waiting: a second leave puts nothing in twice.
+    flush?.();
+    expect(JSON.stringify(editor.getJSON()).split('Mind it now')).toHaveLength(2);
+    await fireEvent.keyDown(area, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true });
+    await tick();
+    expect(flush).toBeUndefined();
+  });
 });

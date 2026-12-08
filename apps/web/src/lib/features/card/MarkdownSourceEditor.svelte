@@ -10,8 +10,9 @@
 
   In the text, Tab indents and Shift+Tab takes the indent away; after Escape
   the next Tab moves the focus on, as it does anywhere. Text not yet put in
-  the body is not lost: leaving the page puts it in, and closing the window
-  asks first. Markdown the body cannot hold says so, and stays to be fixed.
+  the body is not lost: leaving the page or the card puts it in, before its
+  room is left, and closing the window asks first. Markdown the body cannot
+  hold says so, and stays to be fixed.
 -->
 <script lang="ts">
   import type { Editor as TiptapEditor } from '@tiptap/core';
@@ -29,10 +30,12 @@
     references?: ReferenceDrawing | undefined;
     /** The body may be written in: the switch is offered. */
     enabled: boolean;
+    /** Runs `flush` just before the body's room is left, while what it puts in still reaches the server. */
+    leaving?: ((flush: () => void) => (() => void) | undefined) | undefined;
     children: Snippet;
   }
 
-  let { editor, references, enabled, children }: Props = $props();
+  let { editor, references, enabled, leaving, children }: Props = $props();
 
   const INDENT = '  ';
   const uid = $props.id();
@@ -192,8 +195,17 @@
     });
   });
 
-  // Leaving the body with text not yet in it puts it in, where it can: a pre-effect is
-  // torn down before the editor it holds (`children`), which is made after it.
+  // Leaving the page or the card with text not yet in the body puts it in first: the
+  // store leaves the room before this goes away (another page shown, the card closed).
+  $effect(() => {
+    if (mode !== 'source' || !leaving) return;
+    return leaving(() => {
+      if (dirty) commit();
+    });
+  });
+
+  // Where this goes and the room stays, the same: a pre-effect is torn down before the
+  // editor it holds (`children`), which is made after it.
   $effect.pre(() => () => {
     if (dirty) commit();
   });
