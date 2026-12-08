@@ -464,6 +464,14 @@ issuer가 바뀌면(바로 바꾸든, 대기 설정을 적용하든) 옛 공급�
 | `webhook_disable_after_failures` | `FVOCI_WEBHOOK_DISABLE_AFTER_FAILURES` | 정수 | `50` | 한 엔드포인트에 연달아 실패한 시도가 이만큼이면 서버가 끈다. 1 이상 |
 | `webhook_retention_days` | `FVOCI_WEBHOOK_RETENTION_DAYS` | 정수 | `14` | 끝난 배달(보냈거나 실패한 것)을 끝난 때부터, 꺼진 엔드포인트의 아직 못 보낸 배달을 적힌 때부터 배달 기록에 남기는 날 수. 1–365. 지나면 정리 작업이 지운다 |
 
+## 키: 리더
+
+워크스페이스의 리더(`/api/v1/w/{workspaceId}/reader/…`)는 구성원이 준 웹 페이지와 RSS·Atom 피드를 서버가 가져온다(개인 공간에는 리더가 없다). 웹훅과 같은 보호를 거친다: 준 주소와 넘겨주기(3번까지)마다 `https`, 사용자 이름·암호 없음, 공인 주소만을 보고, 이름이 푸는 주소도 확인한 것에만 연결한다. 평문 `http` 주소는 `https`로 가져온다. 한 번 가져오기는 넘겨주기와 본문을 합쳐 10초, 본문은 5 MiB까지이고, 쿠키·자격 증명·리퍼러를 보내지 않는다. 사용자마다 1분에 30번(한 번에 10번까지) 가져온다.
+
+| 키 | 환경 변수 | 타입 | 기본값 | 뜻과 범위 |
+|---|---|---|---|---|
+| `reader_allow_private_addresses` | `FVOCI_READER_ALLOW_PRIVATE_ADDRESSES` | 참·거짓 | `false` | 참이면 공인 주소가 아닌 곳(루프백, 사설망, 링크 로컬)과 평문 `http`의 페이지·피드도 가져온다. 같은 망 안의 것을 읽는 직접 설치를 위한 것이다 |
+
 ## 키: 벡터 지도 베이스맵 (PMTiles)
 
 여행 경로 지도(`TripRouteMap`)와 보드 지도 보기·카드 위치 지도는 외부 타일·글꼴·스타일 서버(OpenStreetMap, Mapbox, Google, Protomaps 등)에 브라우저가 직접 연결하지 않도록 **동일 출처(same-origin)** 자체 호스팅 벡터 베이스맵(`planet.pmtiles` + PBF 글꼴 글리프 + 라이트/다크 스프라이트)을 사용한다. 베이스맵 저장소는 조직의 파일 저장소(`file_storage_path`·`file_storage_s3`)와 물리적·논리적으로 완전히 분리되어 있으며 조직 저장 용량(`org_usage`·`max_storage_bytes`)이나 파일 정리(`loose_objects`·GC) 대상에 들지 않는다.
