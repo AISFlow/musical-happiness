@@ -872,7 +872,8 @@ pub(crate) async fn leave_organization<'c>(
             .push(UNLIKE_ANY);
         scope.execute(sql).await?;
     }
-    Ok(())
+    // Last, past every other rank: their WebDAV tokens, locks, library and personal drive.
+    crate::dav::tree::forget_member_in_tx(scope, user_id).await
 }
 
 /// No link was made like the one of the statement.
@@ -917,6 +918,8 @@ async fn remove_organization<'c>(
     let mut sql = scope.sql("DELETE FROM sessions WHERE login_org_id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;
+    // The objects of the personal drives' blobs, which go with the rows below.
+    crate::dav::tree::doom_blobs_of_organization_in_tx(scope).await?;
     let mut sql = scope.sql("DELETE FROM organizations WHERE id = ");
     sql.bind(scope.org()?);
     scope.execute(sql).await?;

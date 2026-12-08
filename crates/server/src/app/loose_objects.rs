@@ -138,15 +138,15 @@ impl MarkedPlace {
         }
     }
 
-    /// Copies `source_path` to this marked storage key within [`WRITE_TIMEOUT`]. On
-    /// timeout or storage failure, dooms the mark as unsettled.
+    /// Copies `from`, of `size` bytes, to this marked storage key within
+    /// [`WRITE_TIMEOUT`]. On timeout or storage failure, dooms the mark as unsettled.
     pub(crate) async fn copy_from(
         self,
-        source_path: &str,
+        from: &str,
         size: u64,
     ) -> Result<WrittenPlace, StorageError> {
         let Self { app, path } = self;
-        let copied = tokio::time::timeout(WRITE_TIMEOUT, app.files().copy(source_path, &path))
+        let copied = tokio::time::timeout(WRITE_TIMEOUT, app.files().copy_sized(from, &path, size))
             .await
             .unwrap_or_else(|_| Err(StorageError::Io(std::io::ErrorKind::TimedOut.into())));
         match copied {
