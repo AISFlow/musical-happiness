@@ -21,6 +21,70 @@ async fn make(client: &Client, at: &str, body: serde_json::Value) -> RoutineView
         .created_json()
 }
 
+/// Refuses a day out of the last 14, a day that is no day, a habit's value other than
+/// 0 or 1, a value out of range, and a routine that is not there; takes the oldest day.
+async fn refuses_days_and_values(client: &Client, at_run: &str, at_sleep: &str, today: &str) {
+    let tomorrow = add_days(today, 1).expect("a day");
+    let too_old = add_days(today, -14).expect("a day");
+    let oldest = add_days(today, -13).expect("a day");
+    for date in [tomorrow.as_str(), too_old.as_str(), "2026-02-30", "today"] {
+        client
+            .put(&format!("{at_run}/{date}"), &json!({"value": 1}))
+            .await
+            .check_bad_request();
+    }
+    client
+        .put(&format!("{at_run}/{oldest}"), &json!({"value": 1}))
+        .await
+        .check_ok();
+    client
+        .put(&format!("{at_run}/{today}"), &json!({"value": 2}))
+        .await
+        .check_bad_request();
+    client
+        .put(at_sleep, &json!({"value": -1}))
+        .await
+        .check_bad_request();
+    client
+        .put(at_sleep, &json!({"value": 1e7}))
+        .await
+        .check_bad_request();
+    client
+        .put(
+            &format!("{TEST_WS}/routines/{UNKNOWN_ID}/logs/{today}"),
+            &json!({"value": 1}),
+        )
+        .await
+        .check_not_found();
+}
+
+/// An archived routine takes no day and leaves Today; the list keeps it, last.
+async fn archiving_leaves_today(client: &Client, run_id: &str, today: &str) {
+    let archived: RoutineView = client
+        .patch(
+            &format!("{TEST_WS}/routines/{run_id}"),
+            &json!({"archived": true}),
+        )
+        .await
+        .ok_json();
+    assert!(archived.archived_at.is_some());
+    client
+        .put(
+            &format!("{TEST_WS}/routines/{run_id}/logs/{today}"),
+            &json!({"value": 1}),
+        )
+        .await
+        .check_not_found();
+    let strip: TodayRoutines = client
+        .get(&format!("{TEST_WS}/today/routines"))
+        .await
+        .ok_json();
+    assert_eq!(strip.routines.len(), 1, "archived routines leave Today");
+    let list: RoutineList = client.get(&format!("{TEST_WS}/routines")).await.ok_json();
+    assert_eq!(list.routines.len(), 2, "the list keeps the archived, last");
+    assert_eq!(list.routines[1].id, run_id);
+}
+
 #[tokio::test]
 async fn a_day_is_checked_in_one_tap_and_counts_toward_the_week() {
     let th = Setup::native().start().await.init_basic().await;
@@ -80,38 +144,7 @@ async fn a_day_is_checked_in_one_tap_and_counts_toward_the_week() {
         (1, 1)
     );
 
-    let tomorrow = add_days(&today, 1).expect("a day");
-    let too_old = add_days(&today, -14).expect("a day");
-    let oldest = add_days(&today, -13).expect("a day");
-    for date in [tomorrow.as_str(), too_old.as_str(), "2026-02-30", "today"] {
-        th.client
-            .put(&format!("{at_run}/{date}"), &json!({"value": 1}))
-            .await
-            .check_bad_request();
-    }
-    th.client
-        .put(&format!("{at_run}/{oldest}"), &json!({"value": 1}))
-        .await
-        .check_ok();
-    th.client
-        .put(&format!("{at_run}/{today}"), &json!({"value": 2}))
-        .await
-        .check_bad_request();
-    th.client
-        .put(&at_sleep, &json!({"value": -1}))
-        .await
-        .check_bad_request();
-    th.client
-        .put(&at_sleep, &json!({"value": 1e7}))
-        .await
-        .check_bad_request();
-    th.client
-        .put(
-            &format!("{TEST_WS}/routines/{UNKNOWN_ID}/logs/{today}"),
-            &json!({"value": 1}),
-        )
-        .await
-        .check_not_found();
+    refuses_days_and_values(&th.client, &at_run, &at_sleep, &today).await;
 
     let unchecked: RoutineView = th
         .client
@@ -139,32 +172,7 @@ async fn a_day_is_checked_in_one_tap_and_counts_toward_the_week() {
         .collect();
     assert_eq!(titles, ["운동", "수면 시간"]);
 
-    let archived: RoutineView = th
-        .client
-        .patch(
-            &format!("{TEST_WS}/routines/{}", run.id),
-            &json!({"archived": true}),
-        )
-        .await
-        .ok_json();
-    assert!(archived.archived_at.is_some());
-    th.client
-        .put(&format!("{at_run}/{today}"), &json!({"value": 1}))
-        .await
-        .check_not_found();
-    let strip: TodayRoutines = th
-        .client
-        .get(&format!("{TEST_WS}/today/routines"))
-        .await
-        .ok_json();
-    assert_eq!(strip.routines.len(), 1, "archived routines leave Today");
-    let list: RoutineList = th
-        .client
-        .get(&format!("{TEST_WS}/routines"))
-        .await
-        .ok_json();
-    assert_eq!(list.routines.len(), 2, "the list keeps the archived, last");
-    assert_eq!(list.routines[1].id, run.id);
+    archiving_leaves_today(&th.client, &run.id, &today).await;
     th.teardown().await;
 }
 

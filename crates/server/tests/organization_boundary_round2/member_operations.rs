@@ -462,14 +462,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
             .check_ok();
     }
     let (review, note, fsrs_card) = member_review_and_note(&member, &at, &course, &unit).await;
-    let routine = json!({"title": "R", "kind": "check"});
-    let routine = text(
-        &member
-            .post(&format!("{at}/routines"), &routine)
-            .await
-            .value(),
-        "id",
-    );
+    let routine = routine_of(&member, &at).await;
     let notification = told_of_a_mention(server, &founder, &member, &at, &board).await;
     let card_id = text(&card, "id");
     let (upload, time_entry) =
@@ -514,6 +507,13 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         notification,
         time_entry,
     }
+}
+
+/// A habit `member` makes in the workspace at `at`: its identifier.
+async fn routine_of(member: &Client, at: &str) -> String {
+    let routine = json!({"title": "R", "kind": "check"});
+    let made = member.post(&format!("{at}/routines"), &routine).await;
+    text(&made.value(), "id")
 }
 
 async fn member_card_activity(
