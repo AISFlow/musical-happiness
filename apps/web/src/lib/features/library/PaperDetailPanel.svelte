@@ -10,6 +10,7 @@
   import Link2Icon from '@lucide/svelte/icons/link-2';
   import LockIcon from '@lucide/svelte/icons/lock';
   import QuoteIcon from '@lucide/svelte/icons/quote';
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isOwnSpace, type CardSummary } from '$lib/state/backend.ts';
@@ -51,6 +52,27 @@
   let citeQuote = $state('');
   let citeStatus = $state('');
   let cardsSeq = 0;
+
+  const selectedKey = $derived(
+    store.selected
+      ? store.selected.kind === 'item'
+        ? `${store.selected.ownerId}:${store.selected.libraryId}:${store.selected.itemKey}`
+        : store.selected.davNodeId
+      : '',
+  );
+  let lastSelectedKey = '';
+
+  $effect(() => {
+    if (selectedKey === lastSelectedKey) return;
+    lastSelectedKey = selectedKey;
+    untrack(() => {
+      citingOpen = false;
+      citeStatus = '';
+      citePage = null;
+      citeQuote = '';
+      ++cardsSeq;
+    });
+  });
 
   async function pickBoard(nextBoardId: string): Promise<void> {
     boardId = nextBoardId;
@@ -319,6 +341,10 @@
 
       {#if store.pagesStatus === 'loading'}
         <p class="text-xs text-muted-foreground" role="status">{m.library_pages_loading()}</p>
+      {:else if store.pagesStatus === 'failed'}
+        <p class="text-xs text-destructive" role="alert" data-testid="library-pages-error">
+          {store.pagesError || m.library_action_failed()}
+        </p>
       {:else if store.pages && store.pages.pages.length > 0}
         <div class="flex flex-col gap-2" data-testid="library-pages-section">
           <div class="flex flex-wrap items-center justify-between gap-2">

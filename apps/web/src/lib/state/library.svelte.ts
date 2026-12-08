@@ -55,6 +55,7 @@ export class LibraryStore {
   pages = $state.raw<PaperPagesResponse | undefined>(undefined);
   pageFrom = $state(1);
   pagesStatus = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  pagesError = $state('');
 
   busy = $state(false);
   actionError = $state('');
@@ -80,6 +81,10 @@ export class LibraryStore {
     this.#searchAbort?.abort();
     this.#detailAbort?.abort();
     this.#pagesAbort?.abort();
+  }
+
+  #isDisposed(): boolean {
+    return this.#disposed;
   }
 
   async loadList(scope: PaperScope = this.scope): Promise<void> {
@@ -176,10 +181,15 @@ export class LibraryStore {
     this.#detailAbort?.abort();
     const stop = new AbortController();
     this.#detailAbort = stop;
+    this.#pagesAbort?.abort();
+    this.#pagesAbort = undefined;
+    ++this.#pagesSeq;
     this.detailStatus = 'loading';
     this.detail = undefined;
     this.fileBacklinks = [];
     this.pages = undefined;
+    this.pagesStatus = 'idle';
+    this.pagesError = '';
     try {
       const api = await this.#loadApi();
       if (ref.kind === 'item') {
@@ -223,6 +233,7 @@ export class LibraryStore {
     const stop = new AbortController();
     this.#pagesAbort = stop;
     this.pagesStatus = 'loading';
+    this.pagesError = '';
     try {
       const api = await this.#loadApi();
       const query =
@@ -239,28 +250,32 @@ export class LibraryStore {
       if (this.#disposed || seq !== this.#pagesSeq) return;
       this.pages = res;
       this.pagesStatus = 'ready';
-    } catch {
+    } catch (error: unknown) {
       if (this.#disposed || seq !== this.#pagesSeq || stop.signal.aborted) return;
       this.pagesStatus = 'failed';
+      this.pagesError = describeError(error);
     }
   }
 
   async setVisibility(item: LibraryItemView, visibility: PaperVisibilityKind): Promise<boolean> {
+    if (this.#isDisposed()) return false;
     this.busy = true;
     this.actionError = '';
     try {
       const api = await this.#loadApi();
+      if (this.#isDisposed()) return false;
       await api.batchUpdateVisibility(this.workspaceId, {
         items: [{ libraryId: item.libraryId, itemKey: item.itemKey }],
         visibility,
       });
+      if (this.#isDisposed()) return false;
       await this.refreshCurrent();
-      return true;
+      return !this.#isDisposed();
     } catch (error: unknown) {
-      this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = describeError(error);
       return false;
     } finally {
-      this.busy = false;
+      if (!this.#isDisposed()) this.busy = false;
     }
   }
 
@@ -268,19 +283,23 @@ export class LibraryStore {
     identifier: string,
     visibility: PaperVisibilityKind = 'owner',
   ): Promise<IngestIdentifierResponse | undefined> {
+    if (this.#isDisposed()) return undefined;
     this.busy = true;
     this.actionError = '';
     try {
       const api = await this.#loadApi();
+      if (this.#isDisposed()) return undefined;
       const res = await api.ingestIdentifier(this.workspaceId, { identifier, visibility });
+      if (this.#isDisposed()) return undefined;
       await this.loadList(this.scope);
+      if (this.#isDisposed()) return undefined;
       await this.selectItem(res.item);
-      return res;
+      return this.#isDisposed() ? undefined : res;
     } catch (error: unknown) {
-      this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = describeError(error);
       return undefined;
     } finally {
-      this.busy = false;
+      if (!this.#isDisposed()) this.busy = false;
     }
   }
 
@@ -288,18 +307,21 @@ export class LibraryStore {
     content: string,
     format?: BibliographyFormat,
   ): Promise<ImportBibliographyResponse | undefined> {
+    if (this.#isDisposed()) return undefined;
     this.busy = true;
     this.actionError = '';
     try {
       const api = await this.#loadApi();
+      if (this.#isDisposed()) return undefined;
       const res = await api.importBibliography(this.workspaceId, content, format);
+      if (this.#isDisposed()) return undefined;
       await this.loadList(this.scope);
-      return res;
+      return this.#isDisposed() ? undefined : res;
     } catch (error: unknown) {
-      this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = describeError(error);
       return undefined;
     } finally {
-      this.busy = false;
+      if (!this.#isDisposed()) this.busy = false;
     }
   }
 
@@ -307,47 +329,63 @@ export class LibraryStore {
     cardId: string,
     request: CreateCitationRequest,
   ): Promise<PaperCitationView | undefined> {
+    if (this.#isDisposed()) return undefined;
     this.busy = true;
     this.actionError = '';
     try {
       const api = await this.#loadApi();
+      if (this.#isDisposed()) return undefined;
       const created = await api.createCardCitation(this.workspaceId, cardId, request);
+      if (this.#isDisposed()) return undefined;
       await this.refreshCurrent();
-      return created;
+      return this.#isDisposed() ? undefined : created;
     } catch (error: unknown) {
-      this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = describeError(error);
       return undefined;
     } finally {
-      this.busy = false;
+      if (!this.#isDisposed()) this.busy = false;
     }
   }
 
   async downloadSelectedFile(): Promise<void> {
+    if (this.#isDisposed()) return;
     const davNodeId =
       this.selected?.kind === 'file' ? this.selected.davNodeId : this.detail?.item.davNodeId;
     if (!davNodeId) return;
     this.actionError = '';
     try {
       const api = await this.#loadApi();
+      if (this.#isDisposed()) return;
       const file = await api.downloadFile(this.workspaceId, davNodeId);
-      const url = URL.createObjectURL(file.bytes);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = file.name;
-      link.click();
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-      }, 10_000);
+      if (this.#isDisposed()) return;
+      triggerBlobDownload(file.bytes, file.name);
     } catch (error: unknown) {
-      this.actionError = describeError(error);
+      if (!this.#isDisposed()) this.actionError = describeError(error);
     }
   }
 
   async refreshCurrent(): Promise<void> {
+    if (this.#isDisposed()) return;
     await this.loadList(this.scope);
+    if (this.#isDisposed()) return;
     if (this.query.trim() !== '') await this.runSearch(this.query);
+    if (this.#isDisposed()) return;
     if (this.selected) await this.openSelection(this.selected, this.pageFrom);
   }
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 10_000);
 }
 
 export function describeError(error: unknown): string {

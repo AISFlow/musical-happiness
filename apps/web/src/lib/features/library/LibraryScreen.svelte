@@ -13,6 +13,7 @@
   import SearchIcon from '@lucide/svelte/icons/search';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { isOwnSpace } from '$lib/state/backend.ts';
   import type {
     IngestStatus,
     LibraryApi,
@@ -25,7 +26,7 @@
 
   import BibliographyImportDialog from './BibliographyImportDialog.svelte';
   import PaperDetailPanel from './PaperDetailPanel.svelte';
-  import { formatAuthors, sliceHighlightedSnippet } from './snippet.ts';
+  import { formatAuthors, searchHitKey, sliceHighlightedSnippet } from './snippet.ts';
 
   interface Props {
     workspace: Workspace;
@@ -61,13 +62,17 @@
     void store.runSearch(searchInput);
   }
 
+  const canIngestIdentifier = $derived(!isOwnSpace(workspace.info));
+
   async function submitIdentifier(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (!canIngestIdentifier) return;
     const id = identifierInput.trim();
     if (!id) return;
+    const active = store;
     ingestNotice = '';
-    const res = await store.ingestIdentifier(id);
-    if (res) {
+    const res = await active.ingestIdentifier(id);
+    if (res && active === store) {
       identifierInput = '';
       mobileDetailOpen = true;
       ingestNotice = res.pdfQueued ? m.library_ingest_queued() : m.library_ingest_metadata_only();
@@ -139,27 +144,29 @@
         </Button>
       </form>
 
-      <form class="flex min-w-0 flex-1 gap-2" onsubmit={submitIdentifier}>
-        <input
-          type="text"
-          bind:value={identifierInput}
-          placeholder={m.library_ingest_placeholder()}
-          aria-label={m.library_ingest_placeholder()}
-          data-testid="library-ingest-input"
-          class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-        />
-        <Button
-          type="submit"
-          variant="secondary"
-          size="sm"
-          disabled={store.busy}
-          class="roomy:min-h-touch"
-          data-testid="library-ingest-submit"
-        >
-          <PlusIcon class="size-4" />
-          <span>{m.library_ingest_button()}</span>
-        </Button>
-      </form>
+      {#if canIngestIdentifier}
+        <form class="flex min-w-0 flex-1 gap-2" onsubmit={submitIdentifier}>
+          <input
+            type="text"
+            bind:value={identifierInput}
+            placeholder={m.library_ingest_placeholder()}
+            aria-label={m.library_ingest_placeholder()}
+            data-testid="library-ingest-input"
+            class="min-h-9 min-w-0 flex-1 rounded-md border border-input-border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            size="sm"
+            disabled={store.busy}
+            class="roomy:min-h-touch"
+            data-testid="library-ingest-submit"
+          >
+            <PlusIcon class="size-4" />
+            <span>{m.library_ingest_button()}</span>
+          </Button>
+        </form>
+      {/if}
     </div>
 
     <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={m.library_title()}>
@@ -214,7 +221,7 @@
           <p class="p-2 text-sm text-muted-foreground">{m.library_search_empty()}</p>
         {:else}
           <ul class="flex flex-col gap-2" data-testid="library-search-hits">
-            {#each store.hits as hit, idx (`${hit.itemKey ?? ''}-${hit.davNodeId ?? ''}-${String(hit.pageNumber ?? idx)}`)}
+            {#each store.hits as hit, idx (searchHitKey(hit, idx))}
               <li>
                 <button
                   type="button"

@@ -68,6 +68,47 @@ function buildTwoPagePdf(page1: string, page2: string): Buffer {
   return Buffer.from(out, 'utf8');
 }
 
+function buildStoredZip(entryName: string, payload: Buffer): Buffer {
+  const name = Buffer.from(entryName, 'utf8');
+  let crc = 0xffffffff;
+  for (const byte of payload) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+    }
+  }
+  crc = (crc ^ 0xffffffff) >>> 0;
+  const local = Buffer.alloc(30 + name.length);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0x0800, 6);
+  local.writeUInt32LE(crc, 14);
+  local.writeUInt32LE(payload.length, 18);
+  local.writeUInt32LE(payload.length, 22);
+  local.writeUInt16LE(name.length, 26);
+  name.copy(local, 30);
+
+  const central = Buffer.alloc(46 + name.length);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(0x0800, 8);
+  central.writeUInt32LE(crc, 16);
+  central.writeUInt32LE(payload.length, 20);
+  central.writeUInt32LE(payload.length, 24);
+  central.writeUInt16LE(name.length, 28);
+  name.copy(central, 46);
+
+  const cdOffset = local.length + payload.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(central.length, 12);
+  eocd.writeUInt32LE(cdOffset, 16);
+  return Buffer.concat([local, payload, central, eocd]);
+}
+
 test('lazy library view, DAV PDF search, visibility toggle, card citations, backlinks, and 390px layout', async ({
   page,
   browser,
@@ -146,23 +187,51 @@ test('lazy library view, DAV PDF search, visibility toggle, card citations, back
     });
     expect([201, 204]).toContain(putResp.status());
 
+    // Also upload a Zotero ZIP so an indexed `library_items` row exists (P1-3 regression check).
+    const zoteroPdf = buildTwoPagePdf(
+      'Zotero Indexed Item Page One Content',
+      'Zotero Indexed Item Page Two Benchmark',
+    );
+    const zipPut = await aliceApi.fetch('/dav/personal/E2ET2345.zip', {
+      method: 'PUT',
+      headers: {
+        Authorization: `Basic ${Buffer.from(`davuser:${davTok.token}`).toString('base64')}`,
+        'Content-Type': 'application/zip',
+      },
+      data: buildStoredZip('zotero-paper.pdf', zoteroPdf),
+    });
+    expect([201, 204]).toContain(zipPut.status());
+
     await expect
       .poll(
         async () => {
-          const search = await getJson<Schemas['PaperSearchResponse']>(
-            aliceApi,
-            `${wsApi}/library/search?q=Quantum+Retrieval`,
-          );
-          return search.hits.length;
+          const [search, items] = await Promise.all([
+            getJson<Schemas['PaperSearchResponse']>(
+              aliceApi,
+              `${wsApi}/library/search?q=Quantum+Retrieval`,
+            ),
+            getJson<Schemas['LibraryItemListResponse']>(aliceApi, `${wsApi}/library/items`),
+          ]);
+          const zItem = items.items.find((it) => it.itemKey === 'E2ET2345');
+          return search.hits.length > 0 && zItem?.ingestStatus === 'done' && zItem.pageCount === 2;
         },
-        { timeout: 20_000, intervals: [500, 1000] },
+        { timeout: 25_000, intervals: [500, 1000] },
       )
-      .toBeGreaterThan(0);
+      .toBe(true);
 
     // 3. Open Library via sidebar, search page 2 hit, verify <mark> highlight & page reader.
     await page.getByTestId('open-library').click();
     await expect(page.getByTestId('library-screen')).toBeVisible();
     expect(libraryChunkRequests.length).toBeGreaterThan(0);
+
+    // P1-3: clicking an indexed library_items row loads its pages cleanly (no 400).
+    const indexedRow = page.getByTestId('library-item-row').first();
+    await expect(indexedRow).toBeVisible();
+    await indexedRow.click();
+    await expect(page.getByTestId('library-page-block').first()).toBeVisible();
+    await expect(page.getByTestId('library-pages-section')).toContainText(
+      'Zotero Indexed Item Page One Content',
+    );
 
     await page.getByTestId('library-search-input').fill('Quantum Retrieval');
     await page.getByTestId('library-search-go').click();

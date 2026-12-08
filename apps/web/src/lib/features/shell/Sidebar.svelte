@@ -143,7 +143,7 @@
   /** Today and the graph, each where the reader has it: side by side in a drawer with both. */
   const hubShown = $derived(Boolean(todayHub && workspace.me?.id));
   const graphShown = $derived(Boolean(graph && !ownSpace && workspace.me?.id));
-  const libraryShown = $derived(Boolean(library && workspace.me?.id));
+  const libraryShown = $derived(Boolean(library && workspace.me?.id && !isGuest(workspace)));
 
   const firstDiaryOffered = $derived(
     ownSpace &&

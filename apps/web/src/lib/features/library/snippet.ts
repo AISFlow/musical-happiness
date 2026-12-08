@@ -3,7 +3,7 @@
  * Splits `snippet` by Unicode scalar value (code-point) offsets so Svelte templates
  * render highlighted `<mark>` spans with plain text nodes (never `{@html}`).
  */
-import type { LibraryAuthor, SnippetHighlight } from '$lib/state/library-types.ts';
+import type { LibraryAuthor, PaperSearchHit, SnippetHighlight } from '$lib/state/library-types.ts';
 
 export interface SnippetPart {
   readonly id: number;
@@ -51,4 +51,14 @@ export function formatAuthors(authors: readonly LibraryAuthor[] | null | undefin
     })
     .filter((name) => name !== '')
     .join('; ');
+}
+
+/**
+ * Produces a guaranteed-unique keyed `{#each}` identifier for `PaperSearchHit` rows,
+ * separating page hits (`p<N>`) from metadata hits (`meta`) even for the same paper.
+ */
+export function searchHitKey(hit: PaperSearchHit, index: number): string {
+  const pageTag =
+    hit.pageNumber === null || hit.pageNumber === undefined ? 'meta' : `p${String(hit.pageNumber)}`;
+  return `${hit.ownerId ?? ''}:${hit.libraryId ?? ''}:${hit.itemKey ?? ''}:${hit.davNodeId ?? ''}:${pageTag}:${String(index)}`;
 }

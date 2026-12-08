@@ -6,10 +6,12 @@
 <script lang="ts">
   import DownloadIcon from '@lucide/svelte/icons/download';
   import Trash2Icon from '@lucide/svelte/icons/trash-2';
+  import { untrack } from 'svelte';
 
   import { m } from '$lib/i18n/paraglide/messages.js';
   import type { LibraryItemView, PaperCitationView } from '$lib/state/library-types.ts';
-  import { describeError } from '$lib/state/library.svelte.ts';
+  import { describeError, triggerBlobDownload } from '$lib/state/library.svelte.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -37,26 +39,43 @@
   let quoteInput = $state('');
   let seq = 0;
 
+  const canPickLibraryItems = $derived(canEdit && !isGuest(workspace));
+
   $effect(() => {
     const loader = workspace.backend.library;
-    if (!open || !loader) return;
+    const activeWorkspaceId = workspaceId;
+    const activeCardId = cardId;
+    const allowPicker = canPickLibraryItems;
+    const isOpen = open;
     const turn = ++seq;
+    untrack(() => {
+      selectedKey = '';
+      pageInput = null;
+      quoteInput = '';
+      errorText = '';
+      saving = false;
+      citations = [];
+      libraryItems = [];
+    });
+    if (!isOpen || !loader) {
+      loading = false;
+      return;
+    }
     const stop = new AbortController();
     loading = true;
-    errorText = '';
     void (async () => {
       try {
         const api = await loader();
         const [cites, list] = await Promise.all([
-          api.listCardCitations(workspaceId, cardId, stop.signal),
-          canEdit
-            ? api.listItems(workspaceId, { scope: 'all', limit: 100 }, stop.signal)
+          api.listCardCitations(activeWorkspaceId, activeCardId, stop.signal),
+          allowPicker
+            ? api.listItems(activeWorkspaceId, { scope: 'all', limit: 100 }, stop.signal)
             : Promise.resolve({ items: [], total: 0 }),
         ]);
         if (turn !== seq) return;
         citations = cites;
         libraryItems = list.items;
-        if (!selectedKey && list.items[0]) {
+        if (list.items[0]) {
           selectedKey = `${list.items[0].ownerId}|${list.items[0].libraryId}|${list.items[0].itemKey}`;
         }
       } catch (error: unknown) {
@@ -66,6 +85,7 @@
       }
     })();
     return () => {
+      ++seq;
       stop.abort();
     };
   });
@@ -78,59 +98,66 @@
     if (!ownerId || !libraryId || !itemKey) return;
     const parsed = Number.parseInt(String(pageInput ?? '').trim(), 10);
     const page = Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+    const turn = seq;
+    const activeWorkspaceId = workspaceId;
+    const activeCardId = cardId;
     saving = true;
     errorText = '';
     try {
       const api = await loader();
-      const created = await api.createCardCitation(workspaceId, cardId, {
+      if (turn !== seq) return;
+      const created = await api.createCardCitation(activeWorkspaceId, activeCardId, {
         ownerId,
         libraryId,
         itemKey,
         page,
         quote: quoteInput.trim() || null,
       });
-      citations = [created, ...citations];
+      if (turn !== seq) return;
+      citations = [...citations, created];
       pageInput = null;
       quoteInput = '';
     } catch (error: unknown) {
-      errorText = describeError(error);
+      if (turn === seq) errorText = describeError(error);
     } finally {
-      saving = false;
+      if (turn === seq) saving = false;
     }
   }
 
   async function removeCitation(citationId: string): Promise<void> {
     const loader = workspace.backend.library;
     if (!loader) return;
+    const turn = seq;
+    const activeWorkspaceId = workspaceId;
+    const activeCardId = cardId;
     saving = true;
     errorText = '';
     try {
       const api = await loader();
-      await api.deleteCardCitation(workspaceId, cardId, citationId);
+      if (turn !== seq) return;
+      await api.deleteCardCitation(activeWorkspaceId, activeCardId, citationId);
+      if (turn !== seq) return;
       citations = citations.filter((c) => c.id !== citationId);
     } catch (error: unknown) {
-      errorText = describeError(error);
+      if (turn === seq) errorText = describeError(error);
     } finally {
-      saving = false;
+      if (turn === seq) saving = false;
     }
   }
 
   async function downloadCitedFile(davNodeId: string): Promise<void> {
     const loader = workspace.backend.library;
     if (!loader) return;
+    const turn = seq;
+    const activeWorkspaceId = workspaceId;
     try {
       const api = await loader();
-      const file = await api.downloadFile(workspaceId, davNodeId);
-      const url = URL.createObjectURL(file.bytes);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = file.name;
-      link.click();
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-      }, 10_000);
+      if (turn !== seq) return;
+      const file = await api.downloadFile(activeWorkspaceId, davNodeId);
+      if (turn !== seq) return;
+      triggerBlobDownload(file.bytes, file.name);
     } catch (error: unknown) {
-      errorText = describeError(error);
+      if (turn === seq) errorText = describeError(error);
     }
   }
 </script>
@@ -209,7 +236,7 @@
         </ul>
       {/if}
 
-      {#if canEdit && libraryItems.length > 0}
+      {#if canPickLibraryItems && libraryItems.length > 0}
         <form
           class="flex flex-col gap-2 border-t pt-3"
           data-testid="card-citation-add-form"
