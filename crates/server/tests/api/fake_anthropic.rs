@@ -68,6 +68,7 @@ pub(crate) struct Recorded {
 struct State {
     recorded: Mutex<Vec<Recorded>>,
     mode: Mutex<Mode>,
+    answer: Mutex<Option<String>>,
     rejected_keys: Mutex<Vec<String>>,
     /// How many silent answers ([`Mode::Stall`]) were let go: their connection closed.
     stalls_ended: AtomicUsize,
@@ -133,6 +134,11 @@ impl FakeAnthropic {
 
     pub(crate) fn set_mode(&self, mode: Mode) {
         *self.state.mode.lock().expect("the fake's lock") = mode;
+    }
+
+    /// Overrides the streamed answer text for subsequent `Mode::Answer` calls.
+    pub(crate) fn set_answer(&self, text: impl Into<String>) {
+        *self.state.answer.lock().expect("the fake's lock") = Some(text.into());
     }
 
     /// Refuses `key` from now on, as the API refuses a key it does not know.
@@ -205,10 +211,11 @@ async fn answer(
         return error(404, "not_found_error");
     }
     let mode = *state.mode.lock().expect("the fake's lock");
+    let custom = state.answer.lock().expect("the fake's lock").clone();
     match mode {
         Mode::Status(status) => error(status, "api_error"),
         Mode::Stall => stalled(&state),
-        Mode::Answer | Mode::Refuse | Mode::BreakOff | Mode::Cut => stream(mode),
+        Mode::Answer | Mode::Refuse | Mode::BreakOff | Mode::Cut => stream(mode, custom.as_deref()),
     }
 }
 
@@ -281,16 +288,22 @@ fn beginning() -> Vec<Bytes> {
 }
 
 /// The events of an answer, each a chunk of its own.
-fn stream(mode: Mode) -> Response {
+fn stream(mode: Mode, custom: Option<&str>) -> Response {
     let mut events = beginning();
-    events.push(delta(DELTAS[0]));
+    let (first, second) = match custom {
+        Some(text) => (text, ""),
+        None => (DELTAS[0], DELTAS[1]),
+    };
+    events.push(delta(first));
     if mode == Mode::BreakOff {
         events.push(event(
             "error",
             &json!({"type": "error", "error": {"type": "overloaded_error", "message": "busy"}}),
         ));
     } else {
-        events.push(delta(DELTAS[1]));
+        if !second.is_empty() {
+            events.push(delta(second));
+        }
         let stop_reason = match mode {
             Mode::Refuse => "refusal",
             Mode::Cut => "max_tokens",

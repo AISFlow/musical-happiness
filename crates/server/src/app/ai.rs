@@ -1,28 +1,26 @@
-//! The AI assistant of an organization: its settings as its administrators read and
-//! change them, the try of a key, and what a member asks of it about a card, a page,
-//! or a course unit.
+//! The AI assistant of an organization: org settings, key checks, block assist,
+//! workspace-wide cited Q&A (`ask`), and board property autofill (`autofill`).
 //!
-//! What a member asks about is found as reading it finds it, behind the wall the
-//! handle was entered by: a request enters through the wall of the shared containers
-//! (`InShared`), so a diary, and an entry of one, is not there, and nothing of it is
-//! sent. The organization's key is sealed for the organization with the server's key,
-//! like a provider's client secret, and opens only for it; a request uses it before the
-//! operator's. Nothing reaches the provider before the checks of the request, of the
-//! block, of the settings and of the limits have passed, in that order.
+//! Requests enter through shared/board walls (`InShared` / `InWorkspace`), excluding
+//! diaries and personal spaces. Org keys are sealed with the server's key and take
+//! precedence over the operator key.
 
-use std::time::Duration;
+mod ask;
+mod assisting;
+mod autofill;
+mod terms;
+
+pub use assisting::{Assisting, Suggesting};
 
 use fvoci_model::{
     AI_MAX_ATTACHMENTS_BYTES, AiAction, AiAssistRequest, AiAssistResult, AiKeySource, AiStatus,
-    AiTestOutcome, AiUsage, Block, BlockType, OrgAiSettingsChange, OrgAiSettingsView,
-    OrgAiTestRequest, OrgAiTestResult, OrgKind, RefusalReason, Refusals, ai_key_hint,
+    AiTestOutcome, Block, BlockType, OrgAiSettingsChange, OrgAiSettingsView, OrgAiTestRequest,
+    OrgAiTestResult, OrgKind, RefusalReason, Refusals, ai_key_hint,
 };
 use fvoci_store::{ApiKeyChange, OrgAiChange, OrgAiSettings};
 
 use super::App;
-use crate::ai::{
-    Answering, Ask, Attachment, CUT_SHORT, Failure, Finished, Piece, check_context_length,
-};
+use crate::ai::{Ask, Attachment, Failure, Prompt, check_context_length};
 use crate::config::ai::ApiKey;
 use crate::error::{AppError, OrMissing as _, Reason};
 use crate::permissions::ContainerPermission;
@@ -144,8 +142,7 @@ impl App {
         }
     }
 
-    /// The settings of the AI assistant of the organization `org_id`, which the handle
-    /// reaches, for its administrators.
+    /// Settings of the organization's AI assistant for its administrators.
     ///
     /// # Errors
     ///
@@ -155,14 +152,11 @@ impl App {
         Ok(self.view_of(org_id, &stored))
     }
 
-    /// Stores the settings of the AI assistant of the organization `org_id`, as
-    /// `actor_id`, its administrator, sets them: a new key sealed for the organization.
+    /// Stores the organization's AI settings as administrator `actor_id`.
     ///
     /// # Errors
     ///
-    /// Returns 400 for members that are refused, 409 (`secret_key_required`) for a key
-    /// without the server's key to seal it with, 404 if the actor administers the
-    /// organization no more, and the store's error.
+    /// Returns 400 for refused members, 409 (`secret_key_required`), 404 if missing, or store errors.
     pub async fn put_org_ai_settings(
         &self,
         org_id: &str,
@@ -201,15 +195,11 @@ impl App {
         Ok(self.view_of(org_id, &stored))
     }
 
-    /// Tries a key with the provider for an administrator of the organization `org_id`:
-    /// the one given, or the one a request would use now. It counts as a request of the
-    /// administrator and of the organization.
+    /// Tries a key with the provider for an administrator of `org_id`.
     ///
     /// # Errors
     ///
-    /// Returns 400 for members that are refused, 429 (`ai_rate_limited`) past the
-    /// limits, 503 (`ai_key_unreadable`) for a stored key that does not open, and the
-    /// store's error.
+    /// Returns 400 for refused members, 429 (`ai_rate_limited`), 503 (`ai_key_unreadable`), or store errors.
     pub async fn test_org_ai(
         &self,
         org_id: &str,
@@ -263,15 +253,12 @@ impl App {
             })
     }
 
-    /// The key and the model a request of the handle's organization, of `kind`, uses.
-    ///
-    /// # Errors
-    ///
-    /// Returns 403 (`ai_disabled`) for an organization that has the assistant off, a
-    /// user's own space among them, 503 (`ai_not_configured`) for one without a key to
-    /// use, 503 (`ai_key_unreadable`) for one whose key does not open, and the store's
-    /// error.
-    async fn ai_key_and_model(&self, kind: OrgKind) -> Result<(ApiKey, String), AppError> {
+    /// Resolves key, model, and provider for the handle's organization (`kind`).
+    /// Returns 403 (`ai_disabled`) for disabled or personal orgs, 503 for missing/unreadable keys.
+    async fn ai_key_model_and_provider(
+        &self,
+        kind: OrgKind,
+    ) -> Result<(ApiKey, String, String), AppError> {
         if kind == OrgKind::Personal {
             return Err(ai_disabled());
         }
@@ -280,13 +267,43 @@ impl App {
             return Err(ai_disabled());
         }
         match self.effective_key(&self.handle_org_id()?, &stored) {
-            Effective::Org(key) | Effective::Operator(key) => Ok((key, self.model_of(&stored))),
+            Effective::Org(key) | Effective::Operator(key) => {
+                Ok((key, self.model_of(&stored), stored.provider))
+            }
             Effective::None => Err(ai_not_configured()),
             Effective::Unreadable => Err(ai_key_unreadable()),
         }
     }
 
-    /// Whether a member of the handle's organization, of `kind`, may use the assistant.
+    async fn ai_key_and_model(&self, kind: OrgKind) -> Result<(ApiKey, String), AppError> {
+        let (key, model, _) = self.ai_key_model_and_provider(kind).await?;
+        Ok((key, model))
+    }
+
+    /// Runs one non-streaming prompt completion against Anthropic and collects the whole text.
+    async fn complete_prompt(
+        &self,
+        key: &ApiKey,
+        model: &str,
+        prompt: &Prompt,
+    ) -> Result<AiAssistResult, AppError> {
+        let answering = self
+            .inner
+            .assistant
+            .anthropic()
+            .ask(key, model, prompt)
+            .await
+            .map_err(|failure| ai_failure(&failure))?;
+        Assisting::new(
+            answering,
+            model.to_owned(),
+            self.inner.assistant.service().keep_alive,
+        )
+        .whole()
+        .await
+    }
+
+    /// Whether a member of the handle's organization (`kind`) may use the assistant.
     ///
     /// # Errors
     ///
@@ -331,17 +348,12 @@ impl App {
         Ok(block)
     }
 
-    /// Asks the assistant what `request` asks about a card, page, or course unit `user_id`
-    /// reads, in the handle's organization, of `kind`: the answer begins to stream.
+    /// Streams an assistant suggestion for a readable card, page, or course unit.
     ///
     /// # Errors
     ///
-    /// Returns 400 for a request that is refused (including `quiz` on a block that is not
-    /// a course unit, or `improve` on a body past the context limit), 404 for a block that
-    /// is not there for the user, 403 for one they may not read, the errors of the settings
-    /// ([`App::ai_status`] says which make it unavailable), 429 (`ai_rate_limited`)
-    /// past the limits, and 503 (`ai_unavailable`) or 409 (`ai_refused`) for a request
-    /// the provider did not take.
+    /// Returns 400 for invalid requests, 404/403 for access/settings refusals, 429
+    /// (`ai_rate_limited`), 409 (`ai_refused`), or 503 (`ai_unavailable`).
     pub async fn ai_assist(
         &self,
         user_id: &str,
@@ -414,95 +426,10 @@ impl App {
             attachment_count = attachments.len(),
             "AiAssist"
         );
-        Ok(Assisting {
+        Ok(Assisting::new(
             answering,
             model,
-            result: String::new(),
-            keep_alive: self.inner.assistant.service().keep_alive,
-        })
-    }
-}
-
-/// A piece of what the assistant suggests, as it comes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Suggesting {
-    /// Text that follows what came before.
-    Text(String),
-    /// The provider is still there, while the model thinks or between pieces: a stream
-    /// passes it on, so that a proxy in front does not take the quiet for an end.
-    Ping,
-    /// The suggestion, whole.
-    Done(AiAssistResult),
-}
-
-/// An answer of the assistant that streams: read with [`Assisting::next`], or whole
-/// with [`Assisting::whole`].
-#[derive(Debug)]
-pub struct Assisting {
-    answering: Answering,
-    /// The model asked, until the answer names the one that answered.
-    model: String,
-    result: String,
-    keep_alive: Duration,
-}
-
-impl Assisting {
-    /// How long a stream of the answer may send its reader nothing before it sends a
-    /// comment, so that a proxy in front does not end it.
-    #[must_use]
-    pub fn keep_alive(&self) -> Duration {
-        self.keep_alive
-    }
-
-    /// The next piece of the suggestion; `None` after [`Suggesting::Done`].
-    ///
-    /// Cancel-safe: a future of it dropped before its piece is ready loses nothing, as
-    /// the stream is read a whole chunk at a time.
-    ///
-    /// # Errors
-    ///
-    /// Returns 503 (`ai_unavailable`) for an answer that broke off, and 409
-    /// (`ai_refused`) for one the model declined: what came before is not to be used.
-    pub async fn next(&mut self) -> Result<Option<Suggesting>, AppError> {
-        match self.answering.next().await {
-            Ok(Some(Piece::Text(text))) => {
-                self.result.push_str(&text);
-                Ok(Some(Suggesting::Text(text)))
-            }
-            Ok(Some(Piece::Ping)) => Ok(Some(Suggesting::Ping)),
-            Ok(Some(Piece::Done(finished))) => Ok(Some(Suggesting::Done(self.result_of(finished)))),
-            Ok(None) => Ok(None),
-            Err(failure) => Err(ai_failure(&failure)),
-        }
-    }
-
-    /// The suggestion, read whole.
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`Assisting::next`].
-    pub async fn whole(mut self) -> Result<AiAssistResult, AppError> {
-        while let Some(piece) = self.next().await? {
-            if let Suggesting::Done(result) = piece {
-                return Ok(result);
-            }
-        }
-        Err(ai_failure(&Failure::Broken(CUT_SHORT.to_owned())))
-    }
-
-    fn result_of(&self, finished: Finished) -> AiAssistResult {
-        let usage = match (finished.input_tokens, finished.output_tokens) {
-            (None, None) => None,
-            (input, output) => Some(AiUsage {
-                input_tokens: input.unwrap_or_default(),
-                output_tokens: output.unwrap_or_default(),
-            }),
-        };
-        AiAssistResult {
-            result: self.result.trim().to_owned(),
-            model: finished.model.unwrap_or_else(|| self.model.clone()),
-            usage,
-            truncated: finished.truncated,
-        }
+            self.inner.assistant.service().keep_alive,
+        ))
     }
 }

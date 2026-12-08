@@ -9,6 +9,7 @@
   import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
   import type { Snippet } from 'svelte';
   import SearchIcon from '@lucide/svelte/icons/search';
+  import SparklesIcon from '@lucide/svelte/icons/sparkles';
   import XIcon from '@lucide/svelte/icons/x';
 
   import { arrowChoice } from '$lib/components/arrow-choice.ts';
@@ -45,6 +46,8 @@
     places?: readonly SearchPlace[];
     placesPending?: boolean;
     placeIcon?: Snippet<[SearchPlace]> | undefined;
+    onAskAi?: ((query: string) => void) | undefined;
+    aiKeys?: string | undefined;
   }
 
   let {
@@ -59,6 +62,8 @@
     places = [],
     placesPending = false,
     placeIcon,
+    onAskAi,
+    aiKeys = '',
   }: Props = $props();
 
   const uid = $props.id();
@@ -393,5 +398,30 @@
         <p class="px-2 py-3 text-muted-foreground" aria-hidden="true">{m.search_none()}</p>
       {/if}
     </div>
+
+    {#if onAskAi}
+      <div class="border-t pt-2">
+        <button
+          type="button"
+          data-testid="search-ask-ai"
+          class="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none roomy:min-h-touch"
+          onclick={() => {
+            onAskAi(session.query.trim());
+          }}
+        >
+          <span class="flex min-w-0 items-center gap-2">
+            <SparklesIcon class="size-4 shrink-0 text-primary" aria-hidden="true" />
+            <span class="truncate">
+              {session.query.trim()
+                ? m.ai_qa_palette_action_query({ query: session.query.trim() })
+                : m.ai_qa_palette_action()}
+            </span>
+          </span>
+          {#if aiKeys}
+            <kbd class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-xs">{aiKeys}</kbd>
+          {/if}
+        </button>
+      </div>
+    {/if}
   </Dialog.Content>
 </Dialog.Root>

@@ -20,6 +20,15 @@ export const FAKE_ANTHROPIC_KEY = 'sk-ant-live-fake-operator-key-0123456789';
 /** The pieces of every non-quiz answer, in order. */
 export const FAKE_ANSWER = ['- [ ] 배포 ', '준비'] as const;
 
+/** The pieces of a workspace Q&A cited answer. */
+export const FAKE_QA_ANSWER = [
+  '스테이징 배포는 **5월 14일**에 진행됩니다 [1].',
+  '\n\n관련 세부 점검 항목은 근거 문서를 확인하세요 [1].',
+] as const;
+
+/** The pieces of a board text property autofill answer. */
+export const FAKE_AUTOFILL_TEXT_ANSWER = ['AI 요약: ', '배포 준비 완료'] as const;
+
 /** The pieces of every self-check quiz answer, in order. */
 export const FAKE_QUIZ_ANSWER = [
   '<details>\n<summary>Q1. 핵심 소유권 규칙은 무엇인가요?</summary>\n\n',
@@ -139,6 +148,17 @@ async function stream(
   response.end();
 }
 
+function pickFakePieces(system: string): readonly string[] {
+  if (system.includes('self-check quiz')) return FAKE_QUIZ_ANSWER;
+  if (system.includes('numbered source excerpts')) return FAKE_QA_ANSWER;
+  if (system.includes('Allowed options:')) {
+    const match = /Allowed options:\n- ([^\n]+)/.exec(system);
+    if (match?.[1]) return [match[1].trim()];
+  }
+  if (system.includes('You fill a single database property')) return FAKE_AUTOFILL_TEXT_ANSWER;
+  return FAKE_ANSWER;
+}
+
 /** Starts the fake; its address (`http://127.0.0.1:<port>`), and how to stop it. */
 export async function startFakeAnthropic(): Promise<{ url: string; close: () => void }> {
   const kept: Kept[] = [];
@@ -175,10 +195,8 @@ export async function startFakeAnthropic(): Promise<{ url: string; close: () => 
         answerJson(response, 200, { type: 'model', id: path.slice('/v1/models/'.length) });
       } else if (request.method === 'POST' && path === '/v1/messages') {
         const asked = body as { model?: unknown; system?: unknown } | null;
-        const pieces =
-          typeof asked?.system === 'string' && asked.system.includes('self-check quiz')
-            ? FAKE_QUIZ_ANSWER
-            : FAKE_ANSWER;
+        const sys = typeof asked?.system === 'string' ? asked.system : '';
+        const pieces = pickFakePieces(sys);
         const gate = armedGate;
         armedGate = undefined;
         activeGate = gate;

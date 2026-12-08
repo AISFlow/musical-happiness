@@ -9,17 +9,21 @@
 use std::convert::Infallible;
 
 use axum::body::{Body, Bytes};
+use axum::extract::Path;
 use axum::http::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse as _, Response};
+use fvoci_model::ai::{
+    BoardAiAutofillRequest, BoardAiAutofillResult, WorkspaceAiAskRequest, WorkspaceAiAskResult,
+};
 use fvoci_model::{AiAssistRequest, AiAssistResult, AiStatus};
 use serde_json::json;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::contract::params::MemberWorkspaceId;
+use super::contract::params::{BoardId, MemberWorkspaceId};
 use super::contract::tag;
-use super::workspace::InShared;
+use super::workspace::{InShared, InWorkspace};
 use super::{ApiResult, decode_object, json_response};
 use crate::app::{App, Assisting, Suggesting};
 use crate::error::AppError;
@@ -36,6 +40,8 @@ pub(super) fn routes() -> OpenApiRouter<App> {
     OpenApiRouter::new()
         .routes(routes!(handle_get_ai_status))
         .routes(routes!(handle_ai_assist))
+        .routes(routes!(handle_ai_ask_workspace))
+        .routes(routes!(handle_ai_autofill_board))
 }
 
 /// Whether the AI assistant is available
@@ -119,6 +125,70 @@ async fn handle_ai_assist(InShared(ws): InShared, headers: HeaderMap, body: Byte
         return Ok(event_stream(assisting));
     }
     Ok(json_response(&assisting.whole().await?))
+}
+
+/// Ask the AI assistant across readable workspace documents
+///
+/// Retrieves up to 8 highest-relevance snippets (each <= 1,500 chars, <= 12,000 chars total)
+/// in SQL from readable non-diary, non-template boards, wikis, and courses in the workspace,
+/// and returns a grounded Markdown answer with clickable `[1]..[N]` citations. Diaries and
+/// private containers the caller cannot read are excluded in SQL and rejected (404) if named
+/// in `scopeContainerIds`. Returns `"관련 문서를 찾지 못했습니다"` without calling the external
+/// provider when zero readable snippets match.
+#[utoipa::path(
+    post,
+    path = "/w/{workspaceId}/ai/ask",
+    operation_id = "aiAskWorkspace",
+    tag = tag::AI,
+    params(MemberWorkspaceId),
+    request_body = WorkspaceAiAskRequest,
+    responses((
+        status = 200,
+        description = "Grounded Markdown answer with numbered source citations.",
+        body = WorkspaceAiAskResult,
+    )),
+)]
+async fn handle_ai_ask_workspace(InShared(ws): InShared, body: Bytes) -> ApiResult {
+    let ws = ws.require_no_guest()?;
+    let request: WorkspaceAiAskRequest = decode_object(&body)?;
+    let result = ws
+        .app
+        .ai_ask_workspace(&ws.caller.user_id, &ws.workspace_id, ws.kind, &request)
+        .await?;
+    Ok(json_response(&result))
+}
+
+/// Autofill a writable text or multi-select board property with AI
+///
+/// Generates bounded values for one writable `text` or `multiSelect` property across 1..=20
+/// cards on `boardId` using each card's body and recent comments, then commits updated values
+/// atomically. Requires board edit permission (`ManageCards`), rejects guests, diaries,
+/// templates, and non-board containers (404), and reuses the organization's AI key and limits.
+#[utoipa::path(
+    post,
+    path = "/w/{workspaceId}/boards/{boardId}/ai-autofill",
+    operation_id = "aiAutofillBoard",
+    tag = tag::AI,
+    params(MemberWorkspaceId, BoardId),
+    request_body = BoardAiAutofillRequest,
+    responses((
+        status = 200,
+        description = "Per-card autofill statuses and atomically written property values.",
+        body = BoardAiAutofillResult,
+    )),
+)]
+async fn handle_ai_autofill_board(
+    ws: InWorkspace,
+    Path((_workspace_id, board_id)): Path<(String, String)>,
+    body: Bytes,
+) -> ApiResult {
+    let ws = ws.require_no_guest()?;
+    let request: BoardAiAutofillRequest = decode_object(&body)?;
+    let result = ws
+        .app
+        .ai_autofill_board(&ws.caller.user_id, ws.kind, &board_id, &request)
+        .await?;
+    Ok(json_response(&result))
 }
 
 /// Whether the request asks for server-sent events.

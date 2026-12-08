@@ -1,11 +1,16 @@
 //! The schema member-presence table for the OpenAPI contract document.
 
+mod ai;
 mod learning;
 mod words;
 
 /// Every schema table combined for [`super::document`].
 pub(super) fn listed_schemas() -> impl Iterator<Item = &'static (&'static str, Members)> {
-    SCHEMAS.iter().chain(words::WORDS).chain(learning::LEARNING)
+    SCHEMAS
+        .iter()
+        .chain(words::WORDS)
+        .chain(learning::LEARNING)
+        .chain(ai::AI)
 }
 
 /// Which members of a schema are always there.
@@ -266,9 +271,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("OrgAiTestResult", Members::All),
     ("AiKeySource", Members::AsWritten),
     ("AiTestOutcome", Members::AsWritten),
-    ("AiStatus", Members::All),
-    ("AiAssistResult", Members::All),
-    ("AiUsage", Members::All),
     // Trip module & Google Maps proxy responses and requests.
     ("GeoKeySource", Members::AsWritten),
     ("OrgGeoSettingsView", Members::All),
@@ -635,11 +637,6 @@ pub(super) const SCHEMAS: &[(&str, Members)] = &[
     ("NewWebhookEndpoint", Members::Only(&["url", "events"])),
     ("WebhookEndpointPatch", Members::Only(&[])),
     ("OrgAiTestRequest", Members::Only(&[])),
-    (
-        "AiAssistRequest",
-        Members::Only(&["containerId", "blockId", "action"]),
-    ),
-    ("AiAction", Members::AsWritten),
     ("DeleteAccountRequest", Members::Only(&["username"])),
     ("RegisterRequest", Members::Only(&["email", "password"])),
     ("ConfirmPasswordRequest", Members::All),

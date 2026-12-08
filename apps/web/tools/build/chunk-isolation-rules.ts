@@ -144,6 +144,12 @@ export const LAZY_SPLIT_MODULES = [
   'src/lib/api/fsrs.ts',
   'src/lib/state/fsrs.svelte.ts',
   'src/lib/state/memory/fsrs.ts',
+  'src/lib/features/ai/WorkspaceAiDialog.svelte',
+  'src/lib/features/ai/WorkspaceAiAnswerView.svelte',
+  'src/lib/features/ai/WorkspaceAiSources.svelte',
+  'src/lib/features/ai/workspace-qa-session.svelte.ts',
+  'src/lib/features/ai/citation-markdown.ts',
+  'src/lib/features/ai/BoardAiAutofillDialog.svelte',
 ] as const;
 
 /**

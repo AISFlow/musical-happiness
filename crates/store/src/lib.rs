@@ -100,7 +100,7 @@ mod open;
 mod operator_compliance;
 mod operator_records;
 mod org_admin;
-mod org_ai;
+pub mod org_ai;
 mod org_geo;
 mod org_leaving;
 mod page_copies;

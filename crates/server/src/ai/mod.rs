@@ -3,13 +3,19 @@
 //! Who may ask what, and about which block, is the application's (`app::ai`).
 
 mod anthropic;
+mod autofill_prompt;
 mod events;
 mod limits;
 mod prompt;
+mod workspace_prompt;
 
 pub(crate) use anthropic::{Answering, Anthropic, CUT_SHORT, Failure, Finished, Piece};
+pub(crate) use autofill_prompt::{
+    AutofillAsk, AutofillTarget, parse_multi_select_value, parse_text_value,
+};
 pub(crate) use limits::HourlyLimits;
-pub(crate) use prompt::{Ask, Attachment, check_context_length};
+pub(crate) use prompt::{Ask, Attachment, Prompt, check_context_length};
+pub(crate) use workspace_prompt::{WorkspaceAsk, WorkspaceSource};
 
 use crate::config::ai::AiService;
 

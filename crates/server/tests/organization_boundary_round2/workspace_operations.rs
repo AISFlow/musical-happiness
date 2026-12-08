@@ -468,7 +468,11 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createBoard",
             &[],
-            json!({"title": title, "visibility": "private"}),
+            json!({
+                "title": title,
+                "visibility": "private",
+                "cardProperties": [{"id": "prop-summary", "name": "Summary", "type": "text"}],
+            }),
         )
         .await
         .value();
@@ -477,7 +481,7 @@ async fn ask_the_assistant(case: &mut Case) {
         .run(
             "createCard",
             &[("boardId", &board)],
-            json!({"title": title}),
+            json!({"title": title, "bodyMarkdown": format!("{} roadmap details", case.label)}),
         )
         .await
         .value();
@@ -489,6 +493,32 @@ async fn ask_the_assistant(case: &mut Case) {
     case.run("getAiStatus", &[], json!({})).await;
     let asked = json!({"containerId": board, "blockId": card, "action": "summarize"});
     case.run("aiAssist", &[], asked).await;
+    let qa = case
+        .run(
+            "aiAskWorkspace",
+            &[],
+            json!({"question": format!("{} roadmap details", case.label)}),
+        )
+        .await
+        .value();
+    assert!(
+        qa["citations"]
+            .as_array()
+            .is_some_and(|list| list.iter().any(|c| c["blockId"] == card)),
+        "workspace AI Q&A cites only this organization's card: {qa}"
+    );
+    let autofill = case
+        .run(
+            "aiAutofillBoard",
+            &[("boardId", &board)],
+            json!({"cardIds": [card], "propertyId": "prop-summary", "preset": "summary"}),
+        )
+        .await
+        .value();
+    assert_eq!(
+        autofill["items"][0]["status"], "updated",
+        "board AI autofill must update the target card property"
+    );
 }
 
 /// The founder keeps a diary in the space of their own, which alone has diaries: every

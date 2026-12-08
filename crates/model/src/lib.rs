@@ -4,7 +4,7 @@
 mod words;
 
 mod account_deletion;
-mod ai;
+pub mod ai;
 mod allowlist;
 mod api_token;
 mod archive;

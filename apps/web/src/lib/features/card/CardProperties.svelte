@@ -13,6 +13,7 @@
 -->
 <script lang="ts">
   import RepeatIcon from '@lucide/svelte/icons/repeat';
+  import SparklesIcon from '@lucide/svelte/icons/sparkles';
 
   import ActionMenu from '$lib/components/menu/ActionMenu.svelte';
   import type { MenuAction } from '$lib/components/menu/actions.ts';
@@ -42,6 +43,10 @@
   import type { BoardStore } from '$lib/state/board.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
 
+  import {
+    isAutofillableProperty,
+    useBoardAutofillOpener,
+  } from '$lib/state/board-autofill.svelte.ts';
   import { propertyTypeIcon } from './icons.ts';
   import { addProperty, optionCallbacks } from './property-actions.ts';
   import { propertyTypeName } from './property-names.ts';
@@ -57,6 +62,8 @@
   }
 
   let { board, view, card, onOpenCard }: Props = $props();
+
+  const autofill = useBoardAutofillOpener();
 
   const workspace = $derived(board.workspace);
   const templates = $derived(board.board?.cardProperties ?? []);
@@ -144,28 +151,53 @@
           {/if}
         </dt>
         <dd class="flex min-h-8 min-w-0 flex-col justify-center roomy:min-h-touch">
-          <PropertyValue
-            {template}
-            {card}
-            value={card.fields.properties[template.id]}
-            readOnly={!editable}
-            showEmptyPlaceholder
-            {users}
-            {named}
-            locale={workspace.locale}
-            regional={workspace.regional}
-            {presentation}
-            cards={board.cardsById}
-            preventLoops={ordering.has(template.id)}
-            {onOpenCard}
-            onChange={(value: StoredValue | undefined) =>
-              void board.setCardProperty(card.id, template.id, value)}
-            onCreateOption={options.onCreateOption}
-            onRenameOption={options.onRenameOption}
-            onRecolorOption={options.onRecolorOption}
-            onDeleteOption={options.onDeleteOption}
-            dateExtra={template.id === dueId ? repeatFields : undefined}
-          />
+          <div class="flex min-w-0 items-center gap-1">
+            <div class="min-w-0 flex-1">
+              <PropertyValue
+                {template}
+                {card}
+                value={card.fields.properties[template.id]}
+                readOnly={!editable}
+                showEmptyPlaceholder
+                {users}
+                {named}
+                locale={workspace.locale}
+                regional={workspace.regional}
+                {presentation}
+                cards={board.cardsById}
+                preventLoops={ordering.has(template.id)}
+                {onOpenCard}
+                onChange={(value: StoredValue | undefined) =>
+                  void board.setCardProperty(card.id, template.id, value)}
+                onCreateOption={options.onCreateOption}
+                onRenameOption={options.onRenameOption}
+                onRecolorOption={options.onRecolorOption}
+                onDeleteOption={options.onDeleteOption}
+                dateExtra={template.id === dueId ? repeatFields : undefined}
+              />
+            </div>
+            {#if editable && !board.board?.isTemplate && !card.fields.isTemplate && isAutofillableProperty(template) && autofill?.available}
+              <button
+                type="button"
+                aria-label={m.ai_autofill_action()}
+                title={m.ai_autofill_action()}
+                data-testid="card-ai-autofill-{template.id}"
+                aria-haspopup="dialog"
+                class="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring roomy:size-touch"
+                onpointerenter={() => {
+                  autofill.warm();
+                }}
+                onfocusin={() => {
+                  autofill.warm();
+                }}
+                onclick={() => {
+                  autofill.launch([card.id], template.id);
+                }}
+              >
+                <SparklesIcon class="size-3.5" aria-hidden="true" />
+              </button>
+            {/if}
+          </div>
           {#if template.id === dueId && repeats}
             <p
               class="flex items-center gap-1 px-2 pb-1 text-xs text-muted-foreground"
