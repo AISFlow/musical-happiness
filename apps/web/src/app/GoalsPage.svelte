@@ -7,6 +7,7 @@
   import GoalsWorkspace from '$lib/features/goals/GoalsWorkspace.svelte';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
 
+  import { placeRoute, type Route } from './route-path.ts';
   import type { Router } from './router.svelte.ts';
 
   let {
@@ -19,6 +20,12 @@
 
   const goalRoute = (id: string | undefined) =>
     ({ kind: 'goals', workspaceId, ...(id ? { goalId: id } : {}) }) as const;
+
+  function containerRoute(containerId: string): Route {
+    const found = workspace.containers.find((one) => one.id === containerId);
+    if (found) return placeRoute({ workspaceId, id: found.id, kind: found.kind });
+    return { kind: 'board', workspaceId, boardId: containerId };
+  }
 </script>
 
 {#key workspaceId}
@@ -27,9 +34,12 @@
     {workspaceId}
     {goalId}
     goalHref={(id: string | undefined) => router.href(goalRoute(id))}
-    boardHref={(boardId: string) => router.href({ kind: 'board', workspaceId, boardId })}
+    containerHref={(id: string) => router.href(containerRoute(id))}
     onGoal={(id: string | undefined) => {
       router.go(goalRoute(id));
+    }}
+    onOpenContainer={(id: string) => {
+      router.go(containerRoute(id));
     }}
   />
 {/key}

@@ -41,11 +41,13 @@
     /** The goal the address names. */
     goalId: string | undefined;
     goalHref: (goalId: string | undefined) => string;
-    boardHref: (containerId: string) => string;
+    containerHref: (containerId: string) => string;
     onGoal: (goalId: string | undefined) => void;
+    onOpenContainer: (containerId: string) => void;
   }
 
-  let { workspace, workspaceId, goalId, goalHref, boardHref, onGoal }: Props = $props();
+  let { workspace, workspaceId, goalId, goalHref, containerHref, onGoal, onOpenContainer }: Props =
+    $props();
 
   const uid = $props.id();
 
@@ -62,9 +64,17 @@
   });
 
   const goals = $derived(store.list?.goals ?? []);
+  const allGoals = $derived(store.catalog.length > 0 ? store.catalog : goals);
   const placed = $derived(alignmentOrder(goals));
-  const counts = $derived(statusCounts(goals));
+  const counts = $derived(statusCounts(store.statusPool));
   const detail = $derived(store.detail?.view.goal.id === goalId ? store.detail : undefined);
+  const archived = $derived(detail?.view.goal.archivedAt !== null);
+  const canDeleteGoal = $derived(
+    detail !== undefined &&
+      (detail.view.goal.ownerUserId === workspace.me?.id ||
+        detail.view.goal.createdBy === workspace.me?.id ||
+        administers(workspace)),
+  );
   const compact = $derived(page.stage === 'compact');
   const boards = $derived(
     workspace.containers
@@ -72,7 +82,8 @@
       .map((one) => ({ id: one.id, title: one.title })),
   );
 
-  let goalForm = $state<'new' | 'edit' | undefined>(undefined);
+  let goalFormOpen = $state(false);
+  let goalFormMode = $state<'new' | 'edit'>('new');
   let krForm = $state(false);
   let sheet = $state(false);
   let deleting = $state(false);
@@ -88,7 +99,7 @@
   }
 
   function saveGoal(request: CreateGoalRequest): Promise<boolean> {
-    if (goalForm === 'edit' && detail) {
+    if (goalFormMode === 'edit' && detail) {
       return saved(() => store.patch(detail.view.goal.id, request));
     }
     return saved(async () => {
@@ -131,19 +142,37 @@
       periods={store.list?.periods ?? []}
       period={store.query.period}
       status={store.query.status === 'dropped' ? undefined : store.query.status}
+      includeArchived={store.query.includeArchived === true}
       {counts}
       activeCount={store.list?.activeCount ?? 0}
       activeLimit={store.list?.activeLimit ?? 200}
       onPeriod={(period: string | undefined) => void store.load({ ...store.query, period })}
       onStatus={(status: CheckinStatus | undefined) => void store.load({ ...store.query, status })}
+      onIncludeArchived={(includeArchived: boolean) =>
+        void store.load({ ...store.query, includeArchived: includeArchived || undefined })}
       onSearch={(q: string) => void store.load({ ...store.query, q: q || undefined })}
-      onNew={() => (goalForm = 'new')}
+      onNew={() => {
+        goalFormMode = 'new';
+        goalFormOpen = true;
+      }}
     />
   </header>
 
   <section class="list" aria-label={m.goals_list_label()} data-testid="goals-list">
     {#if store.status === 'loading' && !store.list}
       <p class="muted">{m.app_loading()}</p>
+    {:else if store.status === 'failed' && !store.list}
+      <div class="failed-load" role="alert" data-testid="goals-load-error">
+        <p class="muted">{m.app_problem_load()}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          class="roomy:min-h-touch"
+          onclick={() => void store.load(store.query, true)}
+        >
+          {m.app_retry()}
+        </Button>
+      </div>
     {:else if placed.length === 0}
       <p class="muted" data-testid="goals-empty">
         {store.query.q || store.query.status || store.query.period
@@ -182,15 +211,22 @@
       </Button>
       <GoalDetailPane
         {detail}
-        {goals}
+        goals={allGoals}
+        canDelete={canDeleteGoal}
         goalHref={(id: string) => goalHref(id)}
-        {boardHref}
+        {containerHref}
         onGoal={(id: string) => {
           onGoal(id);
         }}
-        onEdit={() => (goalForm = 'edit')}
-        onArchive={(archived: boolean) =>
-          void saved(() => store.patch(detail.view.goal.id, { archived }))}
+        {onOpenContainer}
+        onEdit={() => {
+          goalFormMode = 'edit';
+          goalFormOpen = true;
+        }}
+        onArchive={(nextArchived: boolean) => {
+          if (nextArchived) sheet = false;
+          void saved(() => store.patch(detail.view.goal.id, { archived: nextArchived }));
+        }}
         onDelete={() => (deleting = true)}
         onAddKeyResult={() => (krForm = true)}
         onValue={(kr: KeyResultView, value: number) =>
@@ -206,7 +242,11 @@
   {#if detail}
     <section class="checkins" aria-labelledby="{uid}-checkins">
       <h3 id="{uid}-checkins">{m.goals_checkin_title()}</h3>
-      {#if compact}
+      {#if archived}
+        <p class="muted" data-testid="checkin-archived-notice">
+          {m.goals_archived_no_checkins()}
+        </p>
+      {:else if compact}
         <Button class="touch" onclick={() => (sheet = true)} data-testid="checkin-open">
           {m.goals_checkin_open()}
         </Button>
@@ -227,7 +267,7 @@
   {/if}
 </div>
 
-{#if compact && detail}
+{#if compact && detail && !archived}
   <BottomSheet bind:open={sheet} title={m.goals_checkin_title()} subtitle={detail.view.goal.title}>
     <div class="sheet">
       <CheckinComposer {current} saving={store.saving} onPost={checkIn} />
@@ -235,25 +275,19 @@
   </BottomSheet>
 {/if}
 
-{#if goalForm}
-  <GoalFormDialog
-    bind:open={
-      () => goalForm !== undefined,
-      (open: boolean) => {
-        if (!open) goalForm = undefined;
-      }
-    }
-    goal={goalForm === 'edit' ? detail?.view.goal : undefined}
-    hasChildren={goalForm === 'edit' && (detail?.childGoalIds.length ?? 0) > 0}
-    {goals}
-    period={store.query.period}
-    saving={store.saving}
-    onSave={saveGoal}
-  />
-{/if}
+<GoalFormDialog
+  bind:open={goalFormOpen}
+  goal={goalFormMode === 'edit' ? detail?.view.goal : undefined}
+  hasChildren={goalFormMode === 'edit' && (detail?.childGoalIds.length ?? 0) > 0}
+  goals={allGoals}
+  period={store.query.period}
+  saving={store.saving}
+  onSave={saveGoal}
+/>
+
+<KeyResultFormDialog bind:open={krForm} {boards} saving={store.saving} onSave={addKeyResult} />
 
 {#if detail}
-  <KeyResultFormDialog bind:open={krForm} {boards} saving={store.saving} onSave={addKeyResult} />
   <ConfirmDialog
     bind:open={deleting}
     title={m.goals_delete_confirm({ title: detail.view.goal.title })}
@@ -271,6 +305,11 @@
 {/if}
 
 <style>
+  .failed-load {
+    display: grid;
+    justify-items: start;
+    gap: 0.5rem;
+  }
   .goals {
     display: grid;
     gap: 1rem;

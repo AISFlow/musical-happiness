@@ -15,11 +15,14 @@
 
   interface Props {
     detail: GoalDetail;
-    /** The goals of the list, by which the parent and the children are named. */
+    /** The workspace's goals, by which the parent and the children are named. */
     goals: readonly GoalView[];
+    /** Whether the caller may remove the goal (owner, maker, or workspace admin). */
+    canDelete: boolean;
     goalHref: (goalId: string) => string;
-    boardHref: (containerId: string) => string;
+    containerHref: (containerId: string) => string;
     onGoal: (goalId: string) => void;
+    onOpenContainer: (containerId: string) => void;
     onEdit: () => void;
     onArchive: (archived: boolean) => void;
     onDelete: () => void;
@@ -31,9 +34,11 @@
   let {
     detail,
     goals,
+    canDelete,
     goalHref,
-    boardHref,
+    containerHref,
     onGoal,
+    onOpenContainer,
     onEdit,
     onArchive,
     onDelete,
@@ -58,7 +63,8 @@
   <a
     href={goalHref(goalId)}
     onclick={(event: MouseEvent) => {
-      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) return;
+      if (event.defaultPrevented || event.button !== 0) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       onGoal(goalId);
     }}
@@ -90,9 +96,11 @@
       >
         {goal.archivedAt === null ? m.goals_archive() : m.goals_unarchive()}
       </Button>
-      <Button variant="ghost" size="sm" class="roomy:min-h-touch" onclick={onDelete}>
-        {m.goals_delete()}
-      </Button>
+      {#if canDelete}
+        <Button variant="ghost" size="sm" class="roomy:min-h-touch" onclick={onDelete}>
+          {m.goals_delete()}
+        </Button>
+      {/if}
     </div>
   </header>
 
@@ -140,7 +148,8 @@
         {#each detail.view.keyResults as kr (kr.id)}
           <KeyResultRow
             {kr}
-            {boardHref}
+            {containerHref}
+            {onOpenContainer}
             onValue={(value: number) => {
               onValue(kr, value);
             }}

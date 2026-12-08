@@ -98,8 +98,13 @@
   }
   .lights {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 0.375rem;
+  }
+  @media (min-width: 64rem) and (max-width: 89.99rem) {
+    .lights {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
   }
   .light {
     display: flex;
@@ -107,7 +112,7 @@
     justify-content: center;
     gap: 0.375rem;
     min-height: 2.75rem;
-    padding: 0 0.25rem;
+    padding: 0 0.5rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
     font-size: 0.875rem;
@@ -129,6 +134,7 @@
     height: 1px;
   }
   .dot {
+    flex: 0 0 auto;
     width: 0.625rem;
     height: 0.625rem;
     border-radius: 999px;

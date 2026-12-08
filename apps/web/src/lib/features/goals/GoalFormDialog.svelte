@@ -4,7 +4,10 @@
   goal that has goals under it), and what it is about.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { CreateGoalRequest, Goal, GoalView } from '$lib/state/goal-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -15,7 +18,7 @@
     goal?: Goal | undefined;
     /** Whether `goal` has goals aligned under it, which keeps it at the top. */
     hasChildren?: boolean;
-    /** The goals of the list, of which those at the top may be a parent. */
+    /** The workspace's goals, of which active top-level ones (and the current parent) may be a parent. */
     goals: readonly GoalView[];
     /** A period to start a new goal in: the one the list shows. */
     period?: string | undefined;
@@ -35,16 +38,46 @@
   }: Props = $props();
 
   const uid = $props.id();
-  let title = $derived(goal?.title ?? '');
-  let periodLabel = $derived(goal?.periodLabel ?? period ?? '');
-  let startDate = $derived(goal?.startDate ?? '');
-  let dueDate = $derived(goal?.dueDate ?? '');
-  let parentGoalId = $derived(goal?.parentGoalId ?? '');
-  let description = $derived(goal?.description ?? '');
+  let title = $state('');
+  let periodLabel = $state('');
+  let startDate = $state('');
+  let dueDate = $state('');
+  let parentGoalId = $state('');
+  let description = $state('');
   let failed = $state(false);
+  let snapshotKey = '';
+
+  // Snapshot the target goal once when the dialog opens so failed saves or refreshes keep user edits.
+  $effect(() => {
+    const key = open ? (goal?.id ?? 'new') : '';
+    if (key === snapshotKey) return;
+    snapshotKey = key;
+    if (!open) return;
+    untrack(() => {
+      title = goal?.title ?? '';
+      periodLabel = goal?.periodLabel ?? period ?? '';
+      startDate = goal?.startDate ?? '';
+      dueDate = goal?.dueDate ?? '';
+      parentGoalId = goal?.parentGoalId ?? '';
+      description = goal?.description ?? '';
+      failed = false;
+    });
+  });
+
+  closeOnBack(
+    () => open,
+    () => {
+      open = false;
+    },
+  );
 
   const parents = $derived(
-    goals.filter((view) => view.goal.parentGoalId === null && view.goal.id !== goal?.id),
+    goals.filter(
+      (view) =>
+        view.goal.parentGoalId === null &&
+        view.goal.id !== goal?.id &&
+        (view.goal.archivedAt === null || view.goal.id === goal?.parentGoalId),
+    ),
   );
 
   async function submit(event: SubmitEvent): Promise<void> {
@@ -92,7 +125,11 @@
       </div>
       <label>
         <span>{m.goals_field_parent()}</span>
-        <select bind:value={parentGoalId} disabled={hasChildren} aria-describedby="{uid}-parent">
+        <select
+          bind:value={parentGoalId}
+          disabled={hasChildren}
+          aria-describedby={hasChildren ? `${uid}-parent` : undefined}
+        >
           <option value="">{m.goals_parent_none()}</option>
           {#each parents as view (view.goal.id)}
             <option value={view.goal.id}>{view.goal.title}</option>

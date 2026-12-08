@@ -16,11 +16,13 @@
     periods: readonly string[];
     period: string | undefined;
     status: CheckinStatus | undefined;
+    includeArchived: boolean;
     counts: Readonly<Record<CheckinStatus, number>>;
     activeCount: number;
     activeLimit: number;
     onPeriod: (period: string | undefined) => void;
     onStatus: (status: CheckinStatus | undefined) => void;
+    onIncludeArchived: (includeArchived: boolean) => void;
     onSearch: (words: string) => void;
     onNew: () => void;
   }
@@ -29,11 +31,13 @@
     periods,
     period,
     status,
+    includeArchived,
     counts,
     activeCount,
     activeLimit,
     onPeriod,
     onStatus,
+    onIncludeArchived,
     onSearch,
     onNew,
   }: Props = $props();
@@ -93,6 +97,17 @@
         searchSoon(event.currentTarget.value);
       }}
     />
+    <button
+      type="button"
+      class="pill"
+      aria-pressed={includeArchived}
+      data-testid="goals-include-archived"
+      onclick={() => {
+        onIncludeArchived(!includeArchived);
+      }}
+    >
+      {m.goals_include_archived()}
+    </button>
   </div>
   <div class="pills" role="group" aria-label={m.goals_status_filter()}>
     <button
@@ -181,6 +196,7 @@
     outline-offset: 2px;
   }
   .dot {
+    flex: 0 0 auto;
     width: 0.5rem;
     height: 0.5rem;
     border-radius: 999px;

@@ -47,6 +47,10 @@ class Latest {
 
 export class GoalsStore {
   list = $state.raw<GoalList | undefined>(undefined);
+  /** Unfiltered workspace goals (active and archived) for parent/child titles and parent select. */
+  catalog = $state.raw<readonly GoalView[]>([]);
+  /** Goals matching the active period/search/archive scope across every status, for status pill counts. */
+  statusPool = $state.raw<readonly GoalView[]>([]);
   status = $state<'loading' | 'ready' | 'failed'>('loading');
   query = $state.raw<ListGoalsQuery>({});
   selectedId = $state<string | undefined>(undefined);
@@ -69,6 +73,7 @@ export class GoalsStore {
   /** The key results whose values are on their way. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing that is drawn reads it
   readonly #sendingValues = new Set<string>();
+  #catalogLoaded = false;
   #closed = false;
 
   constructor(workspace: Workspace, workspaceId: string) {
@@ -81,17 +86,49 @@ export class GoalsStore {
     return loader ? loader() : undefined;
   }
 
+  #learnGoalUsers(views: readonly GoalView[]): void {
+    const people = views.flatMap((view) => [
+      view.goal.ownerUserId,
+      view.goal.createdBy,
+      ...(view.latestCheckin ? [view.latestCheckin.authorId] : []),
+    ]);
+    if (people.length > 0) void this.#workspace.learnUsers(people);
+  }
+
   /** Reads the list anew, with `query` when it is given. */
-  async load(query: ListGoalsQuery = this.query): Promise<void> {
+  async load(
+    query: ListGoalsQuery = this.query,
+    includeCatalog = !this.#catalogLoaded,
+  ): Promise<void> {
     this.query = query;
     const read = this.#listRead.begin();
+    const needsPool = query.status !== undefined;
+    const isFullCatalog =
+      !query.period && !query.status && !query.q && query.includeArchived === true;
     try {
       const api = await this.#api();
       if (!api || !read.current()) return;
-      const list = await api.list(this.workspaceId, query, read.signal);
+      const [list, poolList, catalogList] = await Promise.all([
+        api.list(this.workspaceId, query, read.signal),
+        needsPool
+          ? api.list(this.workspaceId, { ...query, status: undefined }, read.signal)
+          : Promise.resolve(undefined),
+        includeCatalog && !isFullCatalog
+          ? api.list(this.workspaceId, { includeArchived: true }, read.signal)
+          : Promise.resolve(undefined),
+      ]);
       if (!read.current()) return;
       this.list = list;
+      this.statusPool = poolList ? poolList.goals : list.goals;
+      if (isFullCatalog) {
+        this.catalog = list.goals;
+        this.#catalogLoaded = true;
+      } else if (catalogList) {
+        this.catalog = catalogList.goals;
+        this.#catalogLoaded = true;
+      }
       this.status = 'ready';
+      this.#learnGoalUsers(catalogList ? catalogList.goals : list.goals);
     } catch (error) {
       if (!read.current()) return;
       this.status = 'failed';
@@ -121,7 +158,9 @@ export class GoalsStore {
       const api = await this.#api();
       if (!api || !read.current()) return;
       const detail = await api.get(this.workspaceId, goalId, read.signal);
-      if (read.current() && this.selectedId === goalId) this.detail = detail;
+      if (!read.current() || this.selectedId !== goalId) return;
+      this.detail = detail;
+      this.#learnGoalUsers([detail.view]);
     } catch (error) {
       if (read.current()) this.#workspace.report('load', error);
     }
@@ -136,6 +175,8 @@ export class GoalsStore {
       if (!read.current() || this.selectedId !== goalId) return;
       this.checkins = cursor === undefined ? page.checkins : [...this.checkins, ...page.checkins];
       this.nextCursor = page.nextCursor;
+      const authors = page.checkins.map((checkin) => checkin.authorId);
+      if (authors.length > 0) void this.#workspace.learnUsers(authors);
     } catch (error) {
       if (read.current()) this.#workspace.report('load', error);
     }
@@ -153,21 +194,27 @@ export class GoalsStore {
     if (this.#closed) return;
     const goalId = this.selectedId;
     await Promise.all([
-      this.load(),
+      this.load(this.query, true),
       goalId === undefined ? undefined : this.#readDetail(goalId),
       goalId === undefined ? undefined : this.#readPage(goalId, undefined),
     ]);
   }
 
-  /** Runs `write` against the API, then reads anew; rethrows for the form to show. */
-  async #write<T>(write: (api: GoalsApi) => Promise<T>): Promise<T | undefined> {
+  /** Runs `write` against the API, then reads anew on success; rethrows for the form to show. */
+  async #write<T>(
+    write: (api: GoalsApi) => Promise<T>,
+    afterSuccess?: () => void,
+  ): Promise<T | undefined> {
     this.#writes += 1;
     try {
       const api = await this.#api();
-      return api ? await write(api) : undefined;
+      if (!api) return undefined;
+      const result = await write(api);
+      afterSuccess?.();
+      void this.refresh();
+      return result;
     } finally {
       this.#writes -= 1;
-      void this.refresh();
     }
   }
 
@@ -180,8 +227,19 @@ export class GoalsStore {
   }
 
   async remove(goalId: string): Promise<void> {
-    await this.#write((api) => api.remove(this.workspaceId, goalId));
-    if (this.selectedId === goalId) await this.select(undefined);
+    await this.#write(
+      (api) => api.remove(this.workspaceId, goalId),
+      () => {
+        if (this.selectedId === goalId) {
+          this.selectedId = undefined;
+          this.detail = undefined;
+          this.checkins = [];
+          this.nextCursor = null;
+          this.#detailRead.stop();
+          this.#pageRead.stop();
+        }
+      },
+    );
   }
 
   addKeyResult(

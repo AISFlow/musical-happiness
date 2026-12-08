@@ -17,25 +17,29 @@
 
   interface Props {
     kr: KeyResultView;
-    /** The address of a board, for a live key result the reader reads the board of. */
-    boardHref: (containerId: string) => string;
+    /** The address of a board or course, for a live key result the reader reads the source of. */
+    containerHref: (containerId: string) => string;
+    onOpenContainer: (containerId: string) => void;
     onValue: (value: number) => void;
     onRemove: () => void;
   }
 
-  let { kr, boardHref, onValue, onRemove }: Props = $props();
+  let { kr, containerHref, onOpenContainer, onValue, onRemove }: Props = $props();
 
   const uid = $props.id();
   /** The value shown: the stored one, or the one being moved to until it is saved. */
   let value = $derived(kr.currentValue);
+  /** The value last sent to the server, or the stored one; lets reverting mid-flight send. */
+  let lastCommitted = $derived(kr.currentValue);
   const low = $derived(Math.min(kr.startValue, kr.targetValue));
   const high = $derived(Math.max(kr.startValue, kr.targetValue));
   const percent = $derived(wholePercent(kr.progressPercent));
   const manual = $derived(kr.sourceKind === 'manual');
 
   function commit(next: number): void {
-    if (!Number.isFinite(next) || next === kr.currentValue) return;
+    if (!Number.isFinite(next) || next === lastCommitted) return;
     value = next;
+    lastCommitted = next;
     onValue(next);
   }
 </script>
@@ -88,7 +92,18 @@
     <p class="source">
       <span class="live" data-testid="key-result-live">{m.goals_kr_live()}</span>
       {#if kr.sourceContainerId && kr.sourceTitle}
-        <a href={boardHref(kr.sourceContainerId)}>{kr.sourceTitle}</a>
+        {@const sourceId = kr.sourceContainerId}
+        <a
+          href={containerHref(sourceId)}
+          onclick={(event: MouseEvent) => {
+            if (event.defaultPrevented || event.button !== 0) return;
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+            event.preventDefault();
+            onOpenContainer(sourceId);
+          }}
+        >
+          {kr.sourceTitle}
+        </a>
       {/if}
       <span>{sourceLabel(kr.sourceKind)}</span>
     </p>

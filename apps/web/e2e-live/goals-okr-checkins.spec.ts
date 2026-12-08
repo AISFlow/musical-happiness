@@ -85,7 +85,10 @@ async function smallTargets(page: Page, testId: string): Promise<string[]> {
     ]
       .filter((one) => one.getClientRects().length > 0)
       .filter((one) => one.getBoundingClientRect().height < 44)
-      .map((one) => one.getAttribute('aria-label') ?? (one.textContent.trim() || one.tagName)),
+      .map(
+        (one) =>
+          `${one.getAttribute('aria-label') ?? (one.textContent.trim() || one.tagName)} (${one.getBoundingClientRect().height}px)`,
+      ),
   );
 }
 
@@ -93,6 +96,44 @@ async function box(page: Page, testId: string) {
   const found = await page.getByTestId(testId).first().boundingBox();
   if (!found) throw new Error(`${testId} is not on the page`);
   return found;
+}
+
+/** Verifies filtering keeps status counts & parent title, archive/unarchive works, and dialog restores focus. */
+async function verifyFiltersArchiveAndFocus(page: Page): Promise<void> {
+  const cards = page.getByTestId('goal-card');
+  const detail = page.getByTestId('goal-detail');
+  const atRiskPill = page.getByTestId('goals-pill').filter({ hasText: 'At risk' });
+  const onTrackPill = page.getByTestId('goals-pill').filter({ hasText: 'On track' });
+
+  await atRiskPill.click();
+  await expect(cards).toHaveCount(1);
+  await expect(onTrackPill).toContainText('1');
+  await expect(detail.getByRole('link', { name: 'Grow the product' })).toBeVisible();
+  await atRiskPill.click();
+  await expect(cards).toHaveCount(2);
+
+  await page.getByTestId('goals-period').selectOption('2026 Q4');
+  await expect(cards).toHaveCount(1);
+  await expect(detail.getByRole('link', { name: 'Grow the product' })).toBeVisible();
+  await page.getByTestId('goals-period').selectOption('');
+  await expect(cards).toHaveCount(2);
+
+  await detail.getByRole('button', { name: 'Archive' }).click();
+  await expect(page.getByTestId('checkin-archived-notice')).toBeVisible();
+  await expect(page.getByTestId('checkin-composer')).toBeHidden();
+  await page.getByTestId('goals-include-archived').click();
+  await expect(cards.filter({ hasText: 'Ship the beta' })).toContainText('Archived');
+  await detail.getByRole('button', { name: 'Unarchive' }).click();
+  await expect(page.getByTestId('checkin-composer')).toBeVisible();
+  await page.getByTestId('goals-include-archived').click();
+
+  const newBtn = page.getByTestId('goals-new');
+  await newBtn.focus();
+  await newBtn.click();
+  await expect(page.getByTestId('goal-form')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('goal-form')).toBeHidden();
+  await expect(newBtn).toBeFocused();
 }
 
 test('goals: alignment tree, live key result, weekly check-in, panes at four sizes, Today', async ({
@@ -146,9 +187,7 @@ test('goals: alignment tree, live key result, weekly check-in, panes at four siz
   await expect(entries).toHaveCount(1);
   await expect(entries.first()).toContainText('Docs drafted');
   await expect(page.getByRole('img', { name: /last 1 check-ins: 45% to 45%/ })).toBeVisible();
-  await page.getByTestId('goals-pill').filter({ hasText: 'At risk' }).click();
-  await expect(cards).toHaveCount(1);
-  await page.getByTestId('goals-pill').filter({ hasText: 'At risk' }).click();
+  await verifyFiltersArchiveAndFocus(page);
 
   for (const size of [
     { width: 1920, height: 1080 },
@@ -197,7 +236,9 @@ test('goals: alignment tree, live key result, weekly check-in, panes at four siz
   await mobile.getByTestId('checkin-open').click();
   const sheet = mobile.getByTestId('bottom-sheet');
   await expect(sheet.getByTestId('checkin-composer')).toBeVisible();
-  expect(await smallTargets(mobile, 'bottom-sheet'), 'the check-in sheet').toEqual([]);
+  await expect
+    .poll(() => smallTargets(mobile, 'bottom-sheet'), { message: 'the check-in sheet' })
+    .toEqual([]);
   await sheet.getByRole('button', { name: 'Done' }).click();
   await expect(sheet).toBeHidden();
   await mobile.getByRole('button', { name: /All goals/ }).click();

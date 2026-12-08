@@ -4390,6 +4390,8 @@
   "goals_progress_heading": "진척",
   "goals_needs_checkin": "이번 주 체크인 필요",
   "goals_archived": "보관됨",
+  "goals_include_archived": "보관됨 보기",
+  "goals_archived_no_checkins": "보관된 목표에는 새 체크인을 올릴 수 없습니다.",
   "goals_select_prompt": "목표를 고르면 핵심 결과와 체크인이 여기에 보입니다.",
   "goals_back": "목표 목록",
   "goals_parent": "상위 목표",

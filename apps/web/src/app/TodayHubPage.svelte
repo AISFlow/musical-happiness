@@ -352,6 +352,7 @@
           <TodayGoalCheckins
             due={data.dueGoalCheckins}
             more={data.hasMoreDueGoalCheckins}
+            {spaceOf}
             onOpen={(goalsOf: string) => {
               router.go({ kind: 'goals', workspaceId: goalsOf });
             }}

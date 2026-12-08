@@ -4,7 +4,10 @@
   share of them done) or from the goal owner's time entries.
 -->
 <script lang="ts">
+  import { untrack } from 'svelte';
+
   import { m } from '$lib/i18n/paraglide/messages.js';
+  import { closeOnBack } from '$lib/layout/back.svelte.ts';
   import type { CreateKeyResultRequest, KeyResultSource } from '$lib/state/goal-types.ts';
   import { Button } from '$lib/ui/button/index.js';
   import * as Dialog from '$lib/ui/dialog/index.js';
@@ -37,14 +40,47 @@
   let sourceKind = $state<KeyResultSource>('manual');
   let boardId = $state('');
   let failed = $state(false);
+  let wasOpen = false;
+
+  $effect(() => {
+    if (open && !wasOpen) {
+      untrack(() => {
+        title = '';
+        unit = '';
+        startValue = 0;
+        targetValue = 100;
+        weight = 1;
+        sourceKind = 'manual';
+        boardId = '';
+        failed = false;
+      });
+    }
+    wasOpen = open;
+  });
+
+  closeOnBack(
+    () => open,
+    () => {
+      open = false;
+    },
+  );
 
   const onBoard = $derived(
     sourceKind === 'board_cards_done' || sourceKind === 'board_cards_percent',
   );
-  const ready = $derived(title.trim() !== '' && (!onBoard || boardId !== ''));
+  const validNumbers = $derived(
+    Number.isFinite(startValue) &&
+      Number.isFinite(targetValue) &&
+      startValue !== targetValue &&
+      Number.isFinite(weight) &&
+      weight > 0 &&
+      weight <= 100,
+  );
+  const ready = $derived(title.trim() !== '' && validNumbers && (!onBoard || boardId !== ''));
 
   async function submit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (!ready) return;
     failed = false;
     const saved = await onSave({
       title: title.trim(),
@@ -55,13 +91,8 @@
       sourceKind,
       sourceContainerId: onBoard ? boardId : null,
     });
-    if (saved) {
-      open = false;
-      title = '';
-      unit = '';
-    } else {
-      failed = true;
-    }
+    if (saved) open = false;
+    else failed = true;
   }
 </script>
 
@@ -119,7 +150,7 @@
         {/if}
         <label>
           <span>{m.goals_kr_field_weight()}</span>
-          <input type="number" min="0" max="100" step="any" bind:value={weight} />
+          <input type="number" min="0.01" max="100" step="any" bind:value={weight} />
         </label>
       </div>
       {#if failed}
