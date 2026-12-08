@@ -37,7 +37,7 @@
   import ImageLightbox from './ImageLightbox.svelte';
   import { zoomImagesOf, type LightboxImage } from './image-zoom.ts';
   import { attachReferences, type ReferenceDrawing } from './reference-chip.ts';
-  import { mountNoteQueries, type NoteQueryHost } from './note-query.ts';
+  import { mountNoteQueries, type NoteQueryHost } from './note-query-read.ts';
   import { renderBody } from './render.ts';
 
   interface Props {

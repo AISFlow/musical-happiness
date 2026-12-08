@@ -45,7 +45,7 @@ export function titleLinksIn(text: string): TitleLink[] {
   for (const [from, to] of bracketsIn(text)) {
     if (text[from - 1] === '!') continue;
     const inner = text.slice(from + 2, to - 2);
-    const title = (inner.split('|')[0] ?? '').split(/[#^]/)[0]?.trim() ?? '';
+    const title = (inner.split('|')[0] ?? '').split(/[\^#]/)[0]?.trim() ?? '';
     if (title !== '' && Array.from(title).length <= TITLE_LINK_MAX_CHARS && !ID.test(title)) {
       links.push({ title, from, to });
     }
