@@ -37,6 +37,29 @@ pub(super) enum Held<'a> {
     Cover(&'a CatalogCoverTarget, HeldCover),
 }
 
+/// Whether [`hold`] already locked the `blobs` rows for the upload's digest.
+pub(super) enum PrelockedBlob<'a> {
+    /// `blobs` has not been locked yet; look up by digest normally.
+    NotLocked,
+    /// `blobs` was locked in canonical `blob_id` order and no row matched the digest.
+    Miss,
+    /// `blobs` was locked in canonical `blob_id` order and this row matched the digest.
+    Hit(&'a BlobRef),
+}
+
+impl Held<'_> {
+    /// Reports whether [`hold`] already locked the blob table for the target digest.
+    pub(super) fn prelocked_blob(&self) -> PrelockedBlob<'_> {
+        match self {
+            Self::Cover(_, held) => match held.matched() {
+                Some(blob) => PrelockedBlob::Hit(blob),
+                None => PrelockedBlob::Miss,
+            },
+            Self::Nothing | Self::File(..) => PrelockedBlob::NotLocked,
+        }
+    }
+}
+
 /// Holds what `attach` records the blob of `sha256` as, before the blob is taken: the
 /// lease of a completed upload, or the writer, catalog, entry and blobs of a cover.
 pub(super) async fn hold<'a>(
@@ -62,15 +85,19 @@ pub(super) async fn hold<'a>(
     }
 }
 
-/// Records the committed `blob` as [`hold`] held it.
+/// Records the committed `blob` as [`hold`] held it, returning any logical bytes freed
+/// by replacing an existing attachment (such as a catalog cover).
 pub(super) async fn attach_in_tx(
     scope: &mut Scope<'_>,
     blob: &BlobRef,
     held: Held<'_>,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     match held {
-        Held::Nothing => Ok(()),
-        Held::File(file, complete) => commit_attached_file_in_tx(scope, blob, file, complete).await,
+        Held::Nothing => Ok(0),
+        Held::File(file, complete) => {
+            commit_attached_file_in_tx(scope, blob, file, complete).await?;
+            Ok(0)
+        }
         Held::Cover(target, held) => catalogs::attach_cover_in_tx(scope, target, held, blob).await,
     }
 }

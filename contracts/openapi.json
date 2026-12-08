@@ -12737,6 +12737,21 @@
         ],
         "description": "A page as `getPage` reads it, and the reactions to it."
       },
+      "ParseCatalogLocation": {
+        "additionalProperties": false,
+        "description": "The body that asks the server to read a place offline from a map link or coordinates.",
+        "properties": {
+          "text": {
+            "description": "A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters).",
+            "maxLength": 2048,
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "type": "object"
+      },
       "PatchCatalog": {
         "additionalProperties": false,
         "description": "The body that changes a catalog: what it leaves out stays as it is.",
@@ -33909,7 +33924,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TripLocationParseRequest"
+                "$ref": "#/components/schemas/ParseCatalogLocation"
               }
             }
           },

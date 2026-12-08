@@ -253,3 +253,87 @@ async fn a_guest_is_answered_as_for_nothing_and_an_own_space_has_catalogs() {
         .check_not_found();
     th.teardown().await;
 }
+
+#[tokio::test]
+async fn url_label_sanitization_tag_nul_patch_maps_url_and_long_parse() {
+    let th = Setup::native().start().await.init_basic().await;
+    let catalog = make_catalog(&th.client, TEST_WS, "Sanitized").await;
+    let entries = format!("{TEST_WS}/catalogs/{}/entries", catalog.id);
+
+    // P2-1: Percent-decoded %00 and %0A in map URL labels are stripped instead of 500.
+    let created = record(
+        &th.client,
+        &catalog,
+        json!({
+            "title": "Clean label",
+            "locationText": "https://www.google.com/maps/place/A%00B%0AC/@37.5,127.0",
+        }),
+    )
+    .await;
+    assert_eq!(created.place_name, "ABC");
+
+    // P2-2: ?tag=%00 returns 400 (never PG 22021 500), while ?tag=%23 returns 200 empty.
+    th.client
+        .get(&format!("{TEST_WS}/catalog-entries?tag=%00"))
+        .await
+        .check_bad_request();
+    th.client
+        .get(&format!("{entries}?tag=a%00b"))
+        .await
+        .check_bad_request();
+    let empty_tag: CatalogEntryPage = th.client.get(&format!("{entries}?tag=%23")).await.ok_json();
+    assert_eq!(empty_tag.entries, Vec::new());
+
+    // P2-3: PATCH locationText updates mapsUrl and placeName, and clearing clears mapsUrl.
+    let url = "https://www.google.com/maps/place/Mingles/@37.5249,127.0405,17z";
+    let entry_path = format!("{entries}/{}", created.id);
+    let moved: CatalogEntry = th
+        .client
+        .patch(
+            &entry_path,
+            &json!({ "placeName": "", "locationText": url }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(moved.maps_url, url);
+    assert_eq!(moved.place_name, "Mingles");
+    let cleared: CatalogEntry = th
+        .client
+        .patch(&entry_path, &json!({ "locationText": "" }))
+        .await
+        .ok_json();
+    assert_eq!((cleared.lat, cleared.lng), (None, None));
+    assert_eq!(cleared.maps_url, "");
+
+    // P3-3: parseCatalogLocation accepts 501..=2048-char Google Maps URLs.
+    let long_label = "a".repeat(600);
+    let long_url = format!("https://www.google.com/maps/place/{long_label}/@37.5249,127.0405,17z");
+    let parsed: fvoci_model::TripParsedLocation = th
+        .client
+        .post(
+            &format!("{TEST_WS}/catalog-location/parse"),
+            &json!({ "text": long_url }),
+        )
+        .await
+        .ok_json();
+    assert!((parsed.lat - 37.5249).abs() < 1e-6);
+    assert_eq!(parsed.label.as_deref().map(str::len), Some(200));
+
+    // P3-4: Non-image body rejected with 422 before reserving any storage quota.
+    let bad_stream = Client::send(
+        th.client
+            .request(Method::PUT, &format!("{entry_path}/cover"))
+            .header(CONTENT_TYPE, "application/octet-stream")
+            .body(b"<svg xmlns=\"http://www.w3.org/2000/svg\">not-a-raster-image</svg>".to_vec()),
+    )
+    .await;
+    bad_stream.check_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let counters = th
+        .app
+        .store()
+        .org_storage_counters()
+        .await
+        .expect("counters");
+    assert_eq!((counters.used_bytes, counters.reserved_bytes), (0, 0));
+    th.teardown().await;
+}

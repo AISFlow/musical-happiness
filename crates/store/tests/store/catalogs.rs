@@ -602,3 +602,265 @@ async fn a_purged_workspace_and_an_erased_space_give_their_covers_back() {
     assert_eq!(doomed, ["doomed"]);
     test.teardown().await;
 }
+
+/// Waits until at least `expected` backend sessions on this test's database are blocked on
+/// a lock, so a deterministic AB-BA lock ordering test exercises real lock contention.
+async fn wait_for_lock_waiters(database_connection: &str, expected: i64) {
+    let mut conn = common::connect_past_the_store(database_connection).await;
+    for _ in 0..80 {
+        let waiting: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM pg_stat_activity \
+             WHERE datname = current_database() AND wait_event_type = 'Lock'",
+        )
+        .fetch_one(&mut conn)
+        .await
+        .expect("pg_stat_activity readable");
+        if waiting >= expected {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    }
+    let _ = sqlx::Connection::close(conn).await;
+}
+
+/// Returns two PNG payloads whose SHA-256 digests are in strictly descending order
+/// (`sha256(first) > sha256(second)`), so uploading `first` before `second` produces
+/// `blob_id_first < blob_id_second` with inverted digest order.
+fn inverted_digest_pngs() -> (Vec<u8>, Vec<u8>) {
+    let a = png(1, 300);
+    let b = png(2, 500);
+    if sha256_hex(&a) > sha256_hex(&b) {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
+/// Opens a raw connection inside a transaction holding `FOR UPDATE` on the given query.
+async fn hold_row_lock(
+    database_connection: &str,
+    sql: &'static str,
+    id: &str,
+) -> sqlx::PgConnection {
+    let mut conn = common::connect_past_the_store(database_connection).await;
+    sqlx::raw_sql("BEGIN")
+        .execute(&mut conn)
+        .await
+        .expect("begin");
+    sqlx::query(sql)
+        .bind(id.to_owned())
+        .fetch_one(&mut conn)
+        .await
+        .expect("hold row lock");
+    conn
+}
+
+/// Rolls back and closes a raw lock-holding connection.
+async fn release_row_lock(mut conn: sqlx::PgConnection) {
+    use sqlx::Connection as _;
+    sqlx::raw_sql("ROLLBACK")
+        .execute(&mut conn)
+        .await
+        .expect("rollback");
+    conn.close().await.expect("close blocker");
+}
+
+#[tokio::test]
+async fn cover_replacement_and_catalog_delete_lock_blobs_in_canonical_blob_id_order() {
+    let test = common::setup().await;
+    let maker = common::user(&test, "maker").await;
+    let ws = common::workspace_of(&test, &[&maker]).await;
+    let c1 = test
+        .create_catalog(&ws, &maker, &new_catalog("one"), T0)
+        .await
+        .expect("c1");
+    let c2 = test
+        .create_catalog(&ws, &maker, &new_catalog("two"), T0)
+        .await
+        .expect("c2");
+    let e1 = test
+        .create_catalog_entry(&ws, &c1.id, &maker, &draft("e1", "", None), T0)
+        .await
+        .expect("e1");
+    let e1_b = test
+        .create_catalog_entry(&ws, &c1.id, &maker, &draft("e1b", "", None), T0)
+        .await
+        .expect("e1b");
+    let e2 = test
+        .create_catalog_entry(&ws, &c2.id, &maker, &draft("e2", "", None), T0)
+        .await
+        .expect("e2");
+    let e3 = test
+        .create_catalog_entry(&ws, &c2.id, &maker, &draft("e3", "", None), T0)
+        .await
+        .expect("e3");
+
+    let (bytes_a, bytes_b) = inverted_digest_pngs();
+    let blob_a = put_cover(&test, (&ws, &c1.id, &e1.id, &maker), &bytes_a)
+        .await
+        .expect("blob A");
+    tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    let blob_b = put_cover(&test, (&ws, &c1.id, &e1_b.id, &maker), &bytes_b)
+        .await
+        .expect("blob B");
+    assert!(blob_a < blob_b, "UUIDv7 order: {blob_a} < {blob_b}");
+    assert!(sha256_hex(&bytes_a) > sha256_hex(&bytes_b));
+    assert_eq!(
+        put_cover(&test, (&ws, &c2.id, &e2.id, &maker), &bytes_a)
+            .await
+            .expect("c2 A"),
+        blob_a
+    );
+    assert_eq!(
+        put_cover(&test, (&ws, &c2.id, &e3.id, &maker), &bytes_b)
+            .await
+            .expect("c2 B"),
+        blob_b
+    );
+
+    // Hold `blob_b` so `delete_catalog(c2)` locks `blob_a` first and blocks on `blob_b`.
+    // Cover replacement (`A -> B`) must also lock `blob_a` first (blocking behind
+    // `delete_catalog` rather than grabbing `blob_b` first and deadlocking 40P01).
+    let blocker = hold_row_lock(
+        &test.database_connection(),
+        "SELECT 1 FROM blobs WHERE blob_id = $1::uuid FOR UPDATE",
+        &blob_b,
+    )
+    .await;
+    let (del_store, del_ws, del_c2, del_maker) =
+        (test.store.clone(), ws.clone(), c2.id.clone(), maker.clone());
+    let del_task =
+        tokio::spawn(async move { del_store.delete_catalog(&del_ws, &del_c2, &del_maker).await });
+    wait_for_lock_waiters(&test.database_connection(), 1).await;
+
+    let (swap_store, swap_ws, swap_catalog, swap_entry, swap_maker, swap_bytes) = (
+        test.store.clone(),
+        ws.clone(),
+        c1.id.clone(),
+        e1.id.clone(),
+        maker.clone(),
+        bytes_b.clone(),
+    );
+    let swap_handle = tokio::spawn(async move {
+        put_cover(
+            &swap_store,
+            (&swap_ws, &swap_catalog, &swap_entry, &swap_maker),
+            &swap_bytes,
+        )
+        .await
+    });
+    wait_for_lock_waiters(&test.database_connection(), 2).await;
+    release_row_lock(blocker).await;
+
+    del_task
+        .await
+        .expect("join delete")
+        .expect("delete succeeds without 40P01 deadlock");
+    let replaced = swap_handle
+        .await
+        .expect("join replace")
+        .expect("replace succeeds without 40P01 deadlock");
+    assert_eq!(replaced, blob_b);
+    assert_eq!(test.blob_ref_count(&blob_a).await.expect("a"), None);
+    assert_eq!(test.blob_ref_count(&blob_b).await.expect("b"), Some(2));
+    assert_eq!(
+        used_without_drift(&test).await,
+        i64::try_from(bytes_b.len() * 2).expect("len")
+    );
+    test.teardown().await;
+}
+
+#[tokio::test]
+async fn cover_replacement_settles_reservation_before_org_storage_without_deadlock() {
+    let test = common::setup().await;
+    let maker = common::user(&test, "maker").await;
+    let ws = common::workspace_of(&test, &[&maker]).await;
+    let catalog = test
+        .create_catalog(&ws, &maker, &new_catalog("c"), T0)
+        .await
+        .expect("catalog");
+    let entry = test
+        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("e", "", None), T0)
+        .await
+        .expect("entry");
+    let e2 = test
+        .create_catalog_entry(&ws, &catalog.id, &maker, &draft("e2", "", None), T0)
+        .await
+        .expect("e2");
+    let (old_bytes, new_bytes) = (png(11, 300), png(12, 500));
+    let new_size = i64::try_from(new_bytes.len()).expect("len");
+    put_cover(&test, (&ws, &catalog.id, &entry.id, &maker), &old_bytes)
+        .await
+        .expect("initial");
+    put_cover(&test, (&ws, &catalog.id, &e2.id, &maker), &new_bytes)
+        .await
+        .expect("seed new");
+
+    // Reserve with `expires_at = T0`, hold `org_storage` so `reap_expired_reservations`
+    // deletes `storage_reservations` first and blocks on `org_storage`, then run cover
+    // replacement concurrently: it must also lock `storage_reservations` before
+    // `org_storage` (failing cleanly with NotFound, never deadlocking 40P01).
+    let res = test
+        .reserve_storage(new_size, CAP, T0)
+        .await
+        .expect("reservation");
+    let blocker = hold_row_lock(
+        &test.database_connection(),
+        "SELECT 1 FROM org_storage WHERE org_id = $1::uuid FOR UPDATE",
+        &test.org_id,
+    )
+    .await;
+    let reaper = test.store.clone();
+    let reap_handle = tokio::spawn(async move { reaper.reap_expired_reservations(T0).await });
+    wait_for_lock_waiters(&test.database_connection(), 1).await;
+
+    let swapper = test.store.clone();
+    let target = CatalogCoverTarget {
+        workspace_id: ws.clone(),
+        catalog_id: catalog.id.clone(),
+        entry_id: entry.id.clone(),
+        user_id: maker.clone(),
+        content_type: CoverImageType::Png,
+    };
+    let digest: Sha256Digest = sha256_hex(&new_bytes).parse().expect("digest");
+    let res_id = res.id.clone();
+    let swap_handle = tokio::spawn(async move {
+        swapper
+            .commit_short_blob_hit(
+                digest,
+                new_size,
+                &res_id,
+                CAP,
+                Some(BlobAttach::CatalogCover(&target)),
+            )
+            .await
+    });
+    wait_for_lock_waiters(&test.database_connection(), 2).await;
+    release_row_lock(blocker).await;
+
+    assert_eq!(
+        reap_handle
+            .await
+            .expect("join reap")
+            .expect("reap succeeds")
+            .count,
+        1
+    );
+    let swap_result = swap_handle.await.expect("join replace");
+    assert!(
+        matches!(swap_result, Err(StoreError::NotFound(_))),
+        "reaped reservation fails cleanly with NotFound (never 40P01): {swap_result:?}"
+    );
+    assert_eq!(used_without_drift(&test).await, 800);
+
+    // A live replacement racing an unrelated expired reservation succeeds with zero drift.
+    let _expired = test.reserve_storage(128, CAP, T0).await.expect("expired");
+    let (reaped_live, live_cover) = tokio::join!(
+        test.reap_expired_reservations(T0),
+        put_cover(&test, (&ws, &catalog.id, &entry.id, &maker), &new_bytes),
+    );
+    assert_eq!(reaped_live.expect("reap").count, 1);
+    live_cover.expect("live replacement succeeds");
+    assert_eq!(used_without_drift(&test).await, 1_000);
+    test.teardown().await;
+}

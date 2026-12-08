@@ -247,15 +247,7 @@ impl Scope<'_> {
         Ok(())
     }
 
-    /// The first row `sql` reads, held under `lock` and recorded at `rank` under the
-    /// identifier its first column holds: for a row found through what it is joined
-    /// to, whose key is not known before the statement reads it. Nothing is recorded
-    /// if there is no row. The record comes after the lock is taken: a lock out of
-    /// order is waited for before it is seen.
-    ///
-    /// # Errors
-    ///
-    /// Returns what [`Scope::first`] returns.
+    /// First row `sql` reads, held under `lock` and recorded at `rank` by its first column.
     pub(crate) async fn first_held<T: FromRow>(
         &mut self,
         rank: LockRank,
@@ -270,6 +262,26 @@ impl Scope<'_> {
         let key: String = FromRow::from_row(&row)?;
         self.record_lock(rank, &key, lock.lock);
         T::from_row(&row).map(Some)
+    }
+
+    /// Every row `sql` reads, held under `lock` and recorded at `rank` by its first column
+    /// in returned order (which `ORDER BY` must guarantee).
+    pub(crate) async fn all_held<T: FromRow>(
+        &mut self,
+        rank: LockRank,
+        mut sql: Sql,
+        lock: impl Into<Locking>,
+    ) -> Result<Vec<T>, StoreError> {
+        let lock = lock.into();
+        sql.push_lock(lock.lock_clause());
+        let rows = self.fetch_all(sql).await?;
+        rows.iter()
+            .map(|row| {
+                let key: String = FromRow::from_row(row)?;
+                self.record_lock(rank, &key, lock.lock);
+                T::from_row(row)
+            })
+            .collect()
     }
 }
 
@@ -317,7 +329,7 @@ pub(crate) enum LockRank {
     CatalogEntry,
     /// TUS upload session (`uploads`), held before blob catalog or storage counter updates.
     Upload,
-    /// Content-addressed blob (`blobs`), held under `FOR UPDATE` on `(org_id, sha256)` or `blob_id`.
+    /// Content-addressed blob (`blobs`), held under `FOR UPDATE` in `blob_id` order.
     Blob,
     /// Organization storage counter and reservations (`org_storage`, `storage_reservations`).
     OrgStorage,

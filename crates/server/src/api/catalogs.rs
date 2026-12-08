@@ -11,12 +11,13 @@ mod cover;
 mod entries;
 
 use axum::body::Bytes;
-use axum::extract::Path;
-use fvoci_model::catalog::{Catalog, CatalogRecap, CreateCatalog, PatchCatalog, parse_year};
-use fvoci_model::{
-    RefusalReason, Refusals, TripLocationParseRequest, TripParsedLocation, is_id,
-    parse_location_text,
+use axum::extract::{FromRequestParts, Path};
+use axum::http::request::Parts;
+use fvoci_model::catalog::{
+    Catalog, CatalogRecap, CreateCatalog, ParseCatalogLocation, PatchCatalog, clean_url_label,
+    parse_year,
 };
+use fvoci_model::{RefusalReason, Refusals, TripParsedLocation, is_id, parse_location_text};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -54,9 +55,17 @@ pub(super) fn upload_routes() -> OpenApiRouter<App> {
     cover::upload_routes()
 }
 
-/// The workspace for a member who works in it: a guest is told what anybody else is.
-pub(super) fn worker(ws: InWorkspace) -> Result<InWorkspace, AppError> {
-    ws.require_no_guest()
+/// The workspace for a member who works in it: a guest is rejected (404) during
+/// request-parts extraction, before any request body is buffered.
+pub(super) struct InWorkerWorkspace(pub(super) InWorkspace);
+
+impl FromRequestParts<App> for InWorkerWorkspace {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
+        let ws = InWorkspace::from_request_parts(parts, app).await?;
+        Ok(Self(ws.require_no_guest()?))
+    }
 }
 
 /// A path identifier that names nothing is answered as one of nothing.
@@ -97,8 +106,7 @@ fn recap_year(text: &str) -> Result<Option<i32>, AppError> {
     params(WorkerWorkspaceId),
     responses((status = 200, description = "The catalogs of the workspace.", body = Vec<Catalog>)),
 )]
-async fn handle_list_catalogs(ws: InWorkspace) -> ApiResult {
-    let ws = worker(ws)?;
+async fn handle_list_catalogs(InWorkerWorkspace(ws): InWorkerWorkspace) -> ApiResult {
     let catalogs = ws.app.list_catalogs(&ws.workspace_id).await?;
     Ok(json_response(&catalogs))
 }
@@ -118,8 +126,7 @@ async fn handle_list_catalogs(ws: InWorkspace) -> ApiResult {
     request_body = CreateCatalog,
     responses((status = 201, description = "The catalog made.", body = Catalog)),
 )]
-async fn handle_create_catalog(ws: InWorkspace, body: Bytes) -> ApiResult {
-    let ws = worker(ws)?;
+async fn handle_create_catalog(InWorkerWorkspace(ws): InWorkerWorkspace, body: Bytes) -> ApiResult {
     let request: CreateCatalog = decode_object(&body)?;
     let new = request.check()?;
     let catalog = ws
@@ -139,10 +146,9 @@ async fn handle_create_catalog(ws: InWorkspace, body: Bytes) -> ApiResult {
     responses((status = 200, description = "The catalog.", body = Catalog)),
 )]
 async fn handle_get_catalog(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     let catalog = ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
     Ok(json_response(&catalog))
@@ -162,11 +168,10 @@ async fn handle_get_catalog(
     responses((status = 200, description = "The catalog as changed.", body = Catalog)),
 )]
 async fn handle_update_catalog(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     let patch: PatchCatalog = decode_object(&body)?;
     let change = patch.check()?;
@@ -197,10 +202,9 @@ async fn handle_update_catalog(
     responses((status = 204, description = "The catalog was deleted.")),
 )]
 async fn handle_delete_catalog(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     ws.app
         .delete_catalog(&ws.workspace_id, &catalog_id, &ws.caller.user_id)
@@ -223,11 +227,10 @@ async fn handle_delete_catalog(
     responses((status = 200, description = "The recap.", body = CatalogRecap)),
 )]
 async fn handle_get_catalog_recap(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
     QueryParams(query): QueryParams<RecapQuery>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     if !query.catalog_id.is_empty() {
         return Err(AppError::bad_request("the catalog is the path's").with_parameter("catalogId"));
@@ -253,10 +256,9 @@ async fn handle_get_catalog_recap(
     responses((status = 200, description = "The recap.", body = CatalogRecap)),
 )]
 async fn handle_get_workspace_catalog_recap(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     QueryParams(query): QueryParams<RecapQuery>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     let year = recap_year(&query.year)?;
     let catalog_id = (!query.catalog_id.is_empty()).then_some(query.catalog_id.as_str());
     if let Some(catalog_id) = catalog_id {
@@ -280,14 +282,16 @@ async fn handle_get_workspace_catalog_recap(
     operation_id = "parseCatalogLocation",
     tag = tag::CATALOGS,
     params(WorkerWorkspaceId),
-    request_body = TripLocationParseRequest,
+    request_body = ParseCatalogLocation,
     responses((status = 200, description = "The place read.", body = TripParsedLocation)),
 )]
-async fn handle_parse_catalog_location(ws: InWorkspace, body: Bytes) -> ApiResult {
-    worker(ws)?;
-    let request: TripLocationParseRequest = decode_object(&body)?;
-    request.validate()?;
-    let parsed = parse_location_text(&request.text).ok_or_else(|| {
+async fn handle_parse_catalog_location(
+    InWorkerWorkspace(_ws): InWorkerWorkspace,
+    body: Bytes,
+) -> ApiResult {
+    let request: ParseCatalogLocation = decode_object(&body)?;
+    let text = request.check()?;
+    let mut parsed = parse_location_text(text).ok_or_else(|| {
         let mut refused = Refusals::new();
         refused.refuse(
             "text",
@@ -296,5 +300,6 @@ async fn handle_parse_catalog_location(ws: InWorkspace, body: Bytes) -> ApiResul
         );
         AppError::from(refused)
     })?;
+    parsed.label = parsed.label.as_deref().and_then(clean_url_label);
     Ok(json_response(&parsed))
 }

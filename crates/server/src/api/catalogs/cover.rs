@@ -7,13 +7,14 @@
 //! come; the transaction that commits the blob also puts it on the entry and gives back
 //! the cover it replaces, so that no reference is counted without an entry that holds it.
 
-use axum::body::Body;
+use axum::body::{Body, BodyDataStream};
 use axum::extract::Path;
 use axum::http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::IntoResponse as _;
+use bytes::Bytes;
 use futures_util::StreamExt as _;
 use fvoci_model::catalog::{
     CATALOG_COVER_MAX_BYTES, COVER_SNIFF_BYTES, CatalogCoverTarget, CatalogEntry, CoverImageType,
@@ -22,18 +23,18 @@ use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
 use super::entries::ENTRY;
-use super::{CATALOG, checked_id, worker};
+use super::{CATALOG, InWorkerWorkspace, checked_id};
 use crate::api::contract::bodies::Binary;
 use crate::api::contract::params::{
     CatalogCoverVersion, CatalogEntryId, CatalogId, WorkerWorkspaceId,
 };
 use crate::api::contract::tag;
 use crate::api::etag;
-use crate::api::workspace::InWorkspace;
 use crate::api::{ApiResult, json_response};
 use crate::app::{App, BlobCapture, PART_IDLE_TIMEOUT, StoredCover, StreamingBlobSink};
 use crate::error::AppError;
 use crate::metrics::UploadAbortReason;
+use crate::storage::StorageError;
 
 /// The routes that serve a cover, and take one off.
 pub(super) fn read_routes() -> OpenApiRouter<App> {
@@ -61,15 +62,76 @@ fn declared_length(headers: &HeaderMap) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
-/// Streams `body` into `sink`, at most [`CATALOG_COVER_MAX_BYTES`], and returns its
-/// leading bytes and its length. The sink is aborted on every error.
-async fn stream_photo(
-    sink: &mut Option<StreamingBlobSink>,
-    body: Body,
-) -> Result<(Vec<u8>, u64), AppError> {
+/// Leading chunks read to sniff magic bytes before reserving quota or opening a sink.
+struct SniffedCover {
+    content_type: CoverImageType,
+    initial: Vec<Bytes>,
+    total: u64,
+    stream: BodyDataStream,
+}
+
+/// Reads at least [`COVER_SNIFF_BYTES`] (or until EOF) and verifies the image magic bytes
+/// before reserving org storage quota or buffering/hashing up to 10 MiB.
+async fn sniff_photo(body: Body) -> Result<SniffedCover, AppError> {
     let mut head = Vec::with_capacity(COVER_SNIFF_BYTES);
+    let mut initial = Vec::new();
     let mut total: u64 = 0;
     let mut stream = body.into_data_stream();
+    while head.len() < COVER_SNIFF_BYTES {
+        match tokio::time::timeout(PART_IDLE_TIMEOUT, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                total = total.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                if total > CATALOG_COVER_MAX_BYTES {
+                    return Err(too_large());
+                }
+                let wanted = COVER_SNIFF_BYTES
+                    .saturating_sub(head.len())
+                    .min(chunk.len());
+                head.extend_from_slice(&chunk[..wanted]);
+                if !chunk.is_empty() {
+                    initial.push(chunk);
+                }
+            }
+            Ok(None) => break,
+            Ok(Some(Err(_))) => return Err(AppError::bad_request("the photo could not be read")),
+            Err(_) => {
+                return Err(AppError::bad_request(
+                    "the upload timed out waiting for data",
+                ));
+            }
+        }
+    }
+    let Some(content_type) = CoverImageType::sniff(&head).filter(|_| total > 0) else {
+        return Err(AppError::unprocessable_entity(
+            "the cover must be a JPEG, PNG, WebP, GIF or AVIF image",
+        ));
+    };
+    Ok(SniffedCover {
+        content_type,
+        initial,
+        total,
+        stream,
+    })
+}
+
+/// Streams the already-sniffed chunks and the rest of `sniffed.stream` into `sink`, at
+/// most [`CATALOG_COVER_MAX_BYTES`]. The sink is aborted on every error.
+async fn stream_photo(
+    sink: &mut Option<StreamingBlobSink>,
+    sniffed: SniffedCover,
+) -> Result<(), AppError> {
+    for chunk in sniffed.initial {
+        let Some(open) = sink.as_mut() else {
+            return Err(AppError::internal("the cover's sink is gone"));
+        };
+        if let Err(error) = open.write(&chunk).await {
+            // The sink aborted itself.
+            sink.take();
+            return Err(error);
+        }
+    }
+    let mut total = sniffed.total;
+    let mut stream = sniffed.stream;
     loop {
         let failure = match tokio::time::timeout(PART_IDLE_TIMEOUT, stream.next()).await {
             Ok(Some(Ok(chunk))) => {
@@ -77,10 +139,6 @@ async fn stream_photo(
                 if total > CATALOG_COVER_MAX_BYTES {
                     (UploadAbortReason::PayloadTooLarge, too_large())
                 } else {
-                    let wanted = COVER_SNIFF_BYTES
-                        .saturating_sub(head.len())
-                        .min(chunk.len());
-                    head.extend_from_slice(&chunk[..wanted]);
                     let Some(open) = sink.as_mut() else {
                         return Err(AppError::internal("the cover's sink is gone"));
                     };
@@ -92,7 +150,7 @@ async fn stream_photo(
                     continue;
                 }
             }
-            Ok(None) => return Ok((head, total)),
+            Ok(None) => return Ok(()),
             Ok(Some(Err(_))) => (
                 UploadAbortReason::ClientDisconnect,
                 AppError::bad_request("the photo could not be read"),
@@ -126,12 +184,11 @@ async fn stream_photo(
     responses((status = 200, description = "The entry with its new cover.", body = CatalogEntry)),
 )]
 async fn handle_put_catalog_entry_cover(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     let declared = declared_length(&headers);
@@ -142,17 +199,13 @@ async fn handle_put_catalog_entry_cover(
     ws.app
         .catalog_entry(&ws.workspace_id, &catalog_id, &entry_id)
         .await?;
+    let sniffed = sniff_photo(body).await?;
+    let content_type = sniffed.content_type;
     let mut sink =
         Some(StreamingBlobSink::begin(ws.app.clone(), declared, BlobCapture::Disabled).await?);
-    let (head, total) = stream_photo(&mut sink, body).await?;
+    stream_photo(&mut sink, sniffed).await?;
     let Some(sink) = sink else {
         return Err(AppError::internal("the cover's sink is gone"));
-    };
-    let Some(content_type) = CoverImageType::sniff(&head).filter(|_| total > 0) else {
-        sink.abort().await;
-        return Err(AppError::unprocessable_entity(
-            "the cover must be a JPEG, PNG, WebP, GIF or AVIF image",
-        ));
     };
     let target = CatalogCoverTarget {
         workspace_id: ws.workspace_id.clone(),
@@ -178,11 +231,10 @@ async fn handle_put_catalog_entry_cover(
     responses((status = 200, description = "The photo.", body = inline(Binary), content_type = "application/octet-stream")),
 )]
 async fn handle_get_catalog_entry_cover(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
     request: HeaderMap,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     let StoredCover { path, size, kind } = ws
@@ -213,7 +265,12 @@ async fn handle_get_catalog_entry_cover(
         .files()
         .open(&path, None)
         .await
-        .map_err(|_| AppError::not_found("cover"))?;
+        .map_err(|error| match error {
+            StorageError::NotFound(_) | StorageError::InvalidPath(_) => {
+                AppError::not_found("cover")
+            }
+            other => other.into(),
+        })?;
     if opened.size != size {
         return Err(AppError::internal(format_args!(
             "the stored cover at {path} is {} bytes long, its blob says {size}",
@@ -238,10 +295,9 @@ async fn handle_get_catalog_entry_cover(
     responses((status = 200, description = "The entry without a cover.", body = CatalogEntry)),
 )]
 async fn handle_delete_catalog_entry_cover(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     let entry = ws
