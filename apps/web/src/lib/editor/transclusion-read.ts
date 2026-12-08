@@ -42,6 +42,24 @@ export interface TransclusionHost {
   choices?: (query: string) => Promise<{ value: string; label: string }[]>;
 }
 
+/**
+ * What `![[` was given, read with nothing of the editor: the app's lists
+ * (body-transclusions.ts) are drawn where no editor is loaded yet.
+ *
+ * The words of a title and of a heading in what was typed: `Plan#Steps` is both, `Plan` a title.
+ */
+export function splitQuery(query: string): { title: string; heading: string | undefined } {
+  const at = query.indexOf('#');
+  return at === -1
+    ? { title: query.trim(), heading: undefined }
+    : { title: query.slice(0, at).trim(), heading: query.slice(at + 1).trim() };
+}
+
+/** The value of an entry that shows `target`. */
+export function transclusionValue(target: TranscludedTarget): string {
+  return target.heading === undefined ? target.id : `${target.id}#${target.heading}`;
+}
+
 /** What a transclusion's attributes name, or nothing for one that names nothing. */
 export function targetOf(id: unknown, heading: unknown): TranscludedTarget | undefined {
   if (typeof id !== 'string' || !isBlockId(id)) return undefined;

@@ -1,6 +1,6 @@
 <!--
   A body edited as rich text (`children`, the editor) or as its Markdown
-  (markdown-source.ts): a switch above it, `리치 편집 | 마크다운 원문`, or
+  (markdown-source.ts): a switch below it, `리치 편집 | 마크다운 원문`, or
   ⌘⇧M / Ctrl+Shift+M, goes from one to the other. The editor stays where it
   is while the Markdown is shown, hidden, so that the body is still edited
   together; what the text changed goes into it on the way back, or with ⌘S /
@@ -200,22 +200,6 @@
 </script>
 
 <div class="source-host" role="presentation" onkeydowncapture={switched}>
-  {#if enabled && editor}
-    <div class="switch" role="group" aria-label={m.editor_source_mode()}>
-      {#each [['rich', m.editor_source_rich()], ['source', m.editor_source_markdown()]] as const as [name, label] (name)}
-        <button
-          type="button"
-          class="choice"
-          aria-pressed={mode === name}
-          aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
-          data-testid="body-mode-{name}"
-          onclick={() => void (name === 'source' ? toSource() : toRich())}
-        >
-          {label}
-        </button>
-      {/each}
-    </div>
-  {/if}
   {#if mode === 'source'}
     {#if problem}
       <p class="problem" role="alert">
@@ -240,6 +224,23 @@
   <div hidden={mode === 'source'}>
     {@render children()}
   </div>
+  <!-- Below the body: the body starts where it does without the switch, and nothing moves when the editor arrives. -->
+  {#if enabled && editor}
+    <div class="switch" role="group" aria-label={m.editor_source_mode()}>
+      {#each [['rich', m.editor_source_rich()], ['source', m.editor_source_markdown()]] as const as [name, label] (name)}
+        <button
+          type="button"
+          class="choice"
+          aria-pressed={mode === name}
+          aria-keyshortcuts="Meta+Shift+M Control+Shift+M"
+          data-testid="body-mode-{name}"
+          onclick={() => void (name === 'source' ? toSource() : toRich())}
+        >
+          {label}
+        </button>
+      {/each}
+    </div>
+  {/if}
 </div>
 
 <style>
@@ -247,7 +248,7 @@
     display: flex;
     justify-content: flex-end;
     gap: 0.25rem;
-    margin-block-end: 0.5rem;
+    margin-block-start: 0.5rem;
   }
   .choice {
     min-height: 2rem;

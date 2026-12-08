@@ -9,7 +9,7 @@
  * The list is offered only where a transclusion may stand, a line of the
  * document or of what a toggle hides, and not in code; `[[` without the `!`
  * is a reference's (reference.ts). An entry's value is the identifier, and
- * the heading after a `#` (`transclusionValue`).
+ * the heading after a `#` (`transclusionValue`, transclusion-read.ts).
  */
 import type { Editor } from '@tiptap/core';
 import { PluginKey } from '@tiptap/pm/state';
@@ -53,19 +53,6 @@ export function transclusionMatch({ $position }: Trigger): SuggestionMatch {
     query,
     text: `${TRANSCLUSION_TRIGGER}${query}`,
   };
-}
-
-/** The words of a title and of a heading in what was typed: `Plan#Steps` is both, `Plan` a title. */
-export function splitQuery(query: string): { title: string; heading: string | undefined } {
-  const at = query.indexOf('#');
-  return at === -1
-    ? { title: query.trim(), heading: undefined }
-    : { title: query.slice(0, at).trim(), heading: query.slice(at + 1).trim() };
-}
-
-/** The value of an entry that shows `target`. */
-export function transclusionValue(target: TranscludedTarget): string {
-  return target.heading === undefined ? target.id : `${target.id}#${target.heading}`;
 }
 
 /** What an entry's value shows; nothing for one that names nothing. */

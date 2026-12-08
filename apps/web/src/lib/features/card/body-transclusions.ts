@@ -8,7 +8,7 @@
  * reader (`Transcluded`): what the reader may not see offers none.
  */
 import { headingsOf } from '$lib/editor/transclusion-parts.ts';
-import { splitQuery, transclusionValue } from '$lib/editor/transclusion-suggest.ts';
+import { splitQuery, transclusionValue } from '$lib/editor/transclusion-read.ts';
 import { isTransclusionHeading } from '$lib/editor/schema-rules.ts';
 import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
 import { Transcluded } from '$lib/state/transcluded.svelte.ts';
