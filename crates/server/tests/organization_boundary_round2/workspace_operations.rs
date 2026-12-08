@@ -356,13 +356,30 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
+    assert_operator_parity(
+        &mut first.seen,
+        &mut second.seen,
+        &first.responses,
+        &second.responses,
+    );
+    server.teardown().await;
+    smtp.stop().await;
+    anthropic.stop();
+}
+
+fn assert_operator_parity(
+    first_seen: &mut BTreeMap<&'static str, u16>,
+    second_seen: &mut BTreeMap<&'static str, u16>,
+    first_responses: &BTreeMap<&'static str, Vec<Value>>,
+    second_responses: &BTreeMap<&'static str, Vec<Value>>,
+) {
     assert_eq!(
-        first.seen.remove("setUserAdmin"),
+        first_seen.remove("setUserAdmin"),
         Some(200),
         "first founder has instance authority"
     );
     assert_eq!(
-        second.seen.remove("setUserAdmin"),
+        second_seen.remove("setUserAdmin"),
         Some(403),
         "later founder has only organization authority"
     );
@@ -390,29 +407,26 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         ("operatorLiftMailSuppression", 200),
     ] {
         assert_eq!(
-            first.seen.remove(op),
+            first_seen.remove(op),
             Some(expected_ok),
             "first founder has SaaS operator authority for {op}"
         );
         assert_eq!(
-            second.seen.remove(op),
+            second_seen.remove(op),
             Some(403),
             "later founder has only organization authority for {op}"
         );
     }
     assert_eq!(
-        first.seen, second.seen,
+        first_seen, second_seen,
         "all operations return the same successful status in each organization"
     );
-    for (operation, responses) in first.responses {
+    for (operation, responses) in first_responses {
         assert_eq!(
-            responses, second.responses[operation],
+            responses, &second_responses[operation],
             "{operation} returns the same fields and collection contents in both organizations"
         );
     }
-    server.teardown().await;
-    smtp.stop().await;
-    anthropic.stop();
 }
 
 /// The server both founders sign up on, with the fakes of the services it calls.
