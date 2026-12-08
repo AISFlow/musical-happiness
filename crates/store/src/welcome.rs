@@ -214,7 +214,13 @@ impl Store {
                 containers::save_member(scope, &member).await?;
                 created_members.push(member);
             }
-            loose_objects::commit_written_files(scope, files, settlement).await?;
+            loose_objects::commit_written_files(
+                scope,
+                files,
+                settlement,
+                loose_objects::BlobAccounting::IncrementNew,
+            )
+            .await?;
             Ok(Some(created_members))
         })
         .await

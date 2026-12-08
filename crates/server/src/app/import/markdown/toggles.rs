@@ -259,7 +259,7 @@ impl Converter<'_> {
     /// formula of its own, is the first of what the toggle hides.
     fn read_summary(&mut self, line: &str) -> Result<(), AppError> {
         self.push_frame(Frame::Paragraph(Vec::new()))?;
-        for event in Parser::new_ext(line.trim(), self.options) {
+        for event in Parser::new_ext(line.trim(), self.dialect.options()) {
             match event {
                 Event::Start(tag) if !is_inline(&tag) => {}
                 Event::End(end) if !ends_inline(end) => {}

@@ -180,7 +180,13 @@ impl Store {
                     .push(OLDEST_FIRST);
                 blocks.extend(fetch_blocks(scope, sql).await?);
             }
-            loose_objects::commit_written_files(scope, staged_files, settlement).await?;
+            loose_objects::commit_written_files(
+                scope,
+                staged_files,
+                settlement,
+                loose_objects::BlobAccounting::IncrementNew,
+            )
+            .await?;
             Ok(blocks)
         })
         .await

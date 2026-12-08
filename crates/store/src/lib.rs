@@ -142,6 +142,7 @@ mod webhook_deliveries;
 mod webhook_endpoints;
 mod webhook_outbox;
 mod welcome;
+pub mod wiki_seals;
 mod workspace_entry;
 mod workspace_graph;
 mod workspace_membership;
@@ -366,8 +367,7 @@ impl Tenant {
     /// The statement that starts a transaction on PostgreSQL and tells its policies
     /// whose rows it reaches. The settings last as long as the transaction (the third
     /// argument of `set_config`), so nothing of them stays on the connection when it
-    /// goes back to the pool; and both go to the server with the `BEGIN`, in one
-    /// message.
+    /// goes back to the pool; and both go to the server with the `BEGIN`, in one message.
     fn begin_on_postgres(self) -> sqlx::AssertSqlSafe<String> {
         self.postgres_begin("BEGIN")
     }

@@ -42,6 +42,7 @@ import {
   type User,
   type ViewDraft,
 } from '../state/backend.ts';
+import type { BoardForm } from '../state/board-form-types.ts';
 import type { BodySummary } from '../state/body-summary.ts';
 
 import type { components } from './contract.ts';
@@ -413,5 +414,46 @@ export function containerPatchOf(patch: ContainerPatch): Schemas['ContainerPatch
     ...(minimumRole === undefined ? {} : { minimumRole }),
     ...(updatedCardProperties === undefined ? {} : { updatedCardProperties }),
     ...(wiredDoneWhen === undefined ? {} : { doneWhen: wiredDoneWhen }),
+  };
+}
+
+/**
+ * A form as the contract has it, as the web keeps it: the counts of its draws as
+ * numbers, and the strategy of its assignment, which is uniform where it is left out.
+ */
+export function boardFormOf(form: Schemas['BoardForm']): BoardForm {
+  const counts: Record<string, number> = {};
+  for (const [option, count] of Object.entries(form.assignmentCounts)) {
+    if (typeof count === 'number') counts[option] = count;
+  }
+  return {
+    id: form.id,
+    boardId: form.boardId,
+    token: form.token,
+    title: form.title,
+    description: form.description,
+    enabled: form.enabled,
+    submitLabel: form.submitLabel,
+    thankYouMessage: form.thankYouMessage,
+    titleFieldLabel: form.titleFieldLabel,
+    fields: form.fields.map(({ showWhen, ...field }) =>
+      showWhen ? { ...field, showWhen } : field,
+    ),
+    defaultProperties: form.defaultProperties,
+    consentRequired: form.consentRequired,
+    consentText: form.consentText,
+    ...(form.randomAssignment
+      ? {
+          randomAssignment: {
+            ...form.randomAssignment,
+            strategy: form.randomAssignment.strategy ?? 'uniform',
+          },
+        }
+      : {}),
+    assignmentCounts: counts,
+    submissionCount: form.submissionCount,
+    createdBy: form.createdBy,
+    createdAt: form.createdAt,
+    updatedAt: form.updatedAt,
   };
 }
