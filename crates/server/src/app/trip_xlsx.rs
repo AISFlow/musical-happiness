@@ -394,9 +394,7 @@ fn parse_workbook(
         )));
     }
     let mut w = Warnings::default();
-    let read_notes = notes_sheet
-        .map(|sheet| note_rows::import_notes(sheet, &mut w))
-        .unwrap_or_default();
+    let read_notes = notes_sheet.map_or_default(|sheet| note_rows::import_notes(sheet, &mut w));
     let money = match money_sheet {
         Some(sheet) => money_rows::import_money(sheet, defaults, &mut w),
         None => money_rows::SheetMoney::of_settings(defaults),

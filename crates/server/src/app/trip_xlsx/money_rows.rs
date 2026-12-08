@@ -70,8 +70,7 @@ enum RowKind {
 fn row_kind(row: &[XlsxCell]) -> RowKind {
     let first = row
         .first()
-        .map(|cell| cell.text.trim().to_lowercase())
-        .unwrap_or_default();
+        .map_or_default(|cell| cell.text.trim().to_lowercase());
     if matches!(
         first.as_str(),
         "동행자" | "travelers" | "traveler" | "이름" | "name"
@@ -377,7 +376,7 @@ pub(super) fn import_money(
             RowKind::Other => match &section {
                 None => read_setting(row, &mut settings_rows, &mut out, w),
                 Some((RowKind::TravelerHeader, h)) => {
-                    read_traveler(sheet, index, row, h, &mut out, w)
+                    read_traveler(sheet, index, row, h, &mut out, w);
                 }
                 Some((_, h)) => read_expense(sheet, index, row, h, &mut out, w),
             },
@@ -454,8 +453,7 @@ pub(super) fn export_rows(
         travelers
             .iter()
             .find(|traveler| traveler.id == id)
-            .map(|traveler| traveler.name.clone())
-            .unwrap_or_default()
+            .map_or_default(|traveler| traveler.name.clone())
     };
     for expense in expenses {
         let detail: Vec<String> = expense
@@ -478,8 +476,7 @@ pub(super) fn export_rows(
                 expense
                     .paid_by_traveler_id
                     .as_deref()
-                    .map(name_of)
-                    .unwrap_or_default(),
+                    .map_or_default(name_of),
             ),
             Cell::Number(format_minor(expense.amount_minor, &expense.currency)),
             Cell::text(expense.currency.clone()),

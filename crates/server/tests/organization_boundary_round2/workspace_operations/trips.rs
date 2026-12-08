@@ -304,7 +304,7 @@ async fn exercise_xlsx(case: &mut Case, trip: &str) {
     let form = Form::new()
         .part(
             "file",
-            Part::bytes(template.body.to_vec()).file_name("template.xlsx"),
+            Part::bytes(template.body.clone()).file_name("template.xlsx"),
         )
         .text("title", format!("{} imported", case.label));
     let req = case.request("importTripXlsx", &[]).multipart(form);
@@ -315,7 +315,7 @@ async fn exercise_xlsx(case: &mut Case, trip: &str) {
     let exported = case.run("exportTripXlsx", at_trip, json!({})).await;
     let form = Form::new().part(
         "file",
-        Part::bytes(exported.body.to_vec()).file_name("trip.xlsx"),
+        Part::bytes(exported.body.clone()).file_name("trip.xlsx"),
     );
     let req = case.request("replaceTripFromXlsx", at_trip).multipart(form);
     case.send("replaceTripFromXlsx", req).await;

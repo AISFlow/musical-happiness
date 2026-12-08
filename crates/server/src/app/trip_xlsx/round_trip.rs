@@ -21,15 +21,19 @@ fn note(section: TripSectionKind, day: Option<&str>, title: &str, content: Value
         id: fvoci_model::new_id(),
         title: title.to_owned(),
         fields: note_field_map(section, day),
-        body: Some(Body::from_stored(
-            json!({ "type": "doc", "content": content }),
-        )),
+        body: Some(Body::from_stored({
+            let mut doc = json!({ "type": "doc" });
+            doc["content"] = content;
+            doc
+        })),
         ..Block::default()
     })
 }
 
 fn paragraph(content: Value) -> Value {
-    json!({ "type": "paragraph", "content": content })
+    let mut node = json!({ "type": "paragraph" });
+    node["content"] = content;
+    node
 }
 
 fn trip() -> (

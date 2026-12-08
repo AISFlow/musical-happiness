@@ -325,10 +325,7 @@ fn run_of(node: &Value) -> Option<Run> {
         "mention" => format!("@{}", node["attrs"]["label"].as_str().unwrap_or_default()),
         _ => return None,
     };
-    let marks = node["marks"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let marks = node["marks"].as_array().map_or_default(Vec::as_slice);
     let has = |name: &str| marks.iter().any(|mark| mark["type"] == name);
     let href = marks
         .iter()
@@ -414,10 +411,7 @@ fn line_cells(nodes: &[Value]) -> [String; 4] {
 /// if it is the first of a checklist's item.
 fn push_line_rows(node: &Value, check: Option<bool>, rows: &mut Vec<Vec<Cell>>) {
     let kind = node["type"].as_str().unwrap_or_default();
-    let children = node["content"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or_default();
+    let children = node["content"].as_array().map_or_default(Vec::as_slice);
     if fvoci_model::TRIP_NOTE_LINE_TYPES.contains(&kind) {
         let [time, content, map, memo] = line_cells(children);
         if time.is_empty()

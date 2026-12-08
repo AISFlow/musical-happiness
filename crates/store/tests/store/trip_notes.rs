@@ -3,7 +3,7 @@
 //! workbook written over a trip.
 
 use fvoci_model::{
-    Block, BlockError, BlockType, Body, Container, ContainerKind, ContainerVisibility,
+    Block, BlockError, BlockType, Body, Container, ContainerKind, ContainerVisibility, JsonMap,
     NewTripExpense, NewTripNote, NewTripTraveler, TripNote, TripNoteSeed, TripSectionKind,
     TripSeedLanguage, TripSettings, TripTraveler, new_id, note_field_map, seed_trip_notes,
 };
@@ -178,7 +178,7 @@ async fn a_note_goes_where_it_is_put_and_a_trip_holds_nothing_but_notes() {
         fields,
         ..Block::default()
     };
-    let mut card = on_trip(BlockType::Card, "", Default::default());
+    let mut card = on_trip(BlockType::Card, "", JsonMap::default());
     let refused = block_error(test.insert_block(&mut card, &user_id).await);
     assert_eq!(refused, BlockError::NotNoteOnTrip);
     let mut below = on_trip(BlockType::Page, day, note_field_map(DAY, None));

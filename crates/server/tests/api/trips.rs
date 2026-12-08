@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use futures_util::{SinkExt as _, StreamExt as _};
 use fvoci_model::{
-    AccountToday, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote, TripSectionKind,
-    TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
+    AccountToday, Body, Container, OrgKind, SearchHit, SharedTripSnapshot, TripNote,
+    TripSectionKind, TripSettlementSummary, TripSnapshot, UserWorkspace, WorkspaceToday,
 };
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -124,6 +124,10 @@ async fn a_guest_lists_only_the_trips_it_was_added_to() {
 /// in the creator's language; notes are added in their place, moved, written and
 /// deleted, and the places their lines name make each day's route.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "the life of a trip's notes as one story: seeded, written, moved, refused, deleted"
+)]
 async fn trip_notes_start_seeded_and_are_written_moved_and_deleted() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let request = ts
@@ -172,8 +176,7 @@ async fn trip_notes_start_seeded_and_are_written_moved_and_deleted() {
     assert_eq!(
         day1.body
             .as_ref()
-            .map(|b| b.text())
-            .unwrap_or_default()
+            .map_or_default(Body::text)
             .lines()
             .count(),
         2
@@ -293,6 +296,10 @@ async fn seed_travelers_4_to_2(client: &Client, base: &str) -> Vec<String> {
 /// Expenses in three currencies settle with no drift between the travelers active on
 /// each day, and what is left of the budget is the budget less the spending.
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one trip's money as one story: settled, budgeted, copied, trashed and restored"
+)]
 async fn trip_settlement_budget_duplicate_and_trash_restore() {
     let ts = Setup::local_mode().start().await.init_basic().await;
     let trip = create_trip(&ts.client, ROOT_WS, "Southwest Loop", "private").await;
@@ -547,6 +554,10 @@ async fn verify_ws_trip_broadcast_isolation(ts: &TestServer, trip_id: &str, base
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "everything one public link must leave out, checked on the same trip"
+)]
 async fn trip_public_link_isolation_redaction_and_zero_external_calls() {
     let fake_geo = FakeGeo::start().await;
     let ts = Setup::local_mode()

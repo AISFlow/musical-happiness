@@ -187,14 +187,16 @@ impl App {
         for traveler in &mut read.travelers {
             traveler.user_id = None;
         }
-        let sensitive = read.settings.share_hide_sensitive_notes;
-        let notes = shared_notes(read.notes, sensitive);
+        let notes = shared_notes(read.notes, &read.settings);
         let plan = extract_trip_note_places(&notes);
         let (expenses, settlement) = if read.settings.share_hide_expenses {
             (Vec::new(), None)
         } else {
             let summary = compute_trip_settlement(&read.settings, &read.travelers, &read.expenses);
-            (shared_expenses(read.expenses, sensitive), Some(summary))
+            (
+                shared_expenses(read.expenses, &read.settings),
+                Some(summary),
+            )
         };
         Ok(SharedTripSnapshot {
             container,
@@ -380,9 +382,11 @@ impl App {
 }
 
 /// The notes a public link shows: without who wrote them, the users their mentions name,
-/// or what their references point at; with `sensitive` (`shareHideSensitiveNotes`), also
-/// without the overview, and without the images and files of any note.
-pub(crate) fn shared_notes(notes: Vec<TripNote>, sensitive: bool) -> Vec<TripNote> {
+/// or what their references point at; where `settings` hide what is sensitive
+/// (`shareHideSensitiveNotes`), also without the overview, and without the images and
+/// files of any note.
+pub(crate) fn shared_notes(notes: Vec<TripNote>, settings: &TripSettings) -> Vec<TripNote> {
+    let sensitive = settings.share_hide_sensitive_notes;
     notes
         .into_iter()
         .filter(|note| !(sensitive && note.section_kind == fvoci_model::TripSectionKind::Overview))
@@ -403,9 +407,13 @@ pub(crate) fn shared_notes(notes: Vec<TripNote>, sensitive: bool) -> Vec<TripNot
         .collect()
 }
 
-/// The expenses a public link shows: with `sensitive`, without their notes and receipts.
-pub(crate) fn shared_expenses(mut expenses: Vec<TripExpense>, sensitive: bool) -> Vec<TripExpense> {
-    if sensitive {
+/// The expenses a public link shows: where `settings` hide what is sensitive, without
+/// their notes and receipts.
+pub(crate) fn shared_expenses(
+    mut expenses: Vec<TripExpense>,
+    settings: &TripSettings,
+) -> Vec<TripExpense> {
+    if settings.share_hide_sensitive_notes {
         for expense in &mut expenses {
             expense.notes.clear();
             expense.file_ids.clear();

@@ -3,9 +3,10 @@
 //! workbooks refused (corrupt, a ZIP bomb, no trip's); and the offline exports of the
 //! notes' places (`.gpx`, `.geojson`, `.ics`).
 
+use std::fmt::Write as _;
 use std::io::{Cursor, Write as _};
 
-use fvoci_model::{TripImportResult, TripSnapshot};
+use fvoci_model::{Body, TripImportResult, TripSnapshot};
 use reqwest::StatusCode;
 use reqwest::multipart::{Form, Part};
 use serde_json::Value;
@@ -18,14 +19,15 @@ use crate::fake_geo::FakeGeo;
 fn sheet_xml(rows: &[&[Option<&str>]]) -> String {
     let mut xml = String::from("<worksheet><sheetData>");
     for (r, cells) in rows.iter().enumerate() {
-        xml.push_str(&format!("<row r=\"{}\">", r + 1));
+        let _ = write!(xml, "<row r=\"{}\">", r + 1);
         for (c, cell) in cells.iter().enumerate() {
             if let Some(text) = cell {
                 let col = char::from(b'A' + u8::try_from(c).expect("a column"));
-                xml.push_str(&format!(
+                let _ = write!(
+                    xml,
                     "<c r=\"{col}{}\" t=\"inlineStr\"><is><t>{text}</t></is></c>",
                     r + 1
-                ));
+                );
             }
         }
         xml.push_str("</row>");
@@ -136,6 +138,10 @@ pub(crate) async fn send_workbook(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one trip's files in a row: each export, then each workbook taken or refused"
+)]
 async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
     let fake_geo = FakeGeo::start().await;
     let ts = Setup::local_mode()
@@ -220,7 +226,7 @@ async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
         &ts.client,
         reqwest::Method::PUT,
         &replace,
-        exported.body.to_vec(),
+        exported.body.clone(),
     )
     .await
     .ok_json();
@@ -234,7 +240,7 @@ async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
                     n.id.clone(),
                     n.title.clone(),
                     n.day_date.clone(),
-                    n.body.as_ref().map(|b| b.text()).unwrap_or_default(),
+                    n.body.as_ref().map_or_default(Body::text),
                 )
             })
             .collect()
@@ -272,7 +278,7 @@ async fn trip_exports_and_xlsx_import_with_zip_bomb_rejection() {
         &ts.client,
         reqwest::Method::PUT,
         &replace,
-        template.body.to_vec(),
+        template.body.clone(),
     )
     .await
     .check_ok();
@@ -299,17 +305,17 @@ fn with_sheets_named(bytes: &[u8], names: &[&str]) -> Vec<u8> {
             let mut body = String::new();
             std::io::Read::read_to_string(&mut entry, &mut body).expect("text");
             if name == "xl/workbook.xml" {
-                let sheets: String = names
+                let sheets = names
                     .iter()
                     .enumerate()
-                    .map(|(i, sheet)| {
-                        format!(
-                            "<sheet name=\"{sheet}\" sheetId=\"{}\" r:id=\"rId{}\"/>",
-                            i + 1,
-                            i + 1
-                        )
-                    })
-                    .collect();
+                    .fold(String::new(), |mut out, (i, sheet)| {
+                        let n = i + 1;
+                        let _ = write!(
+                            out,
+                            "<sheet name=\"{sheet}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>"
+                        );
+                        out
+                    });
                 let (head, rest) = body.split_once("<sheets>").expect("sheets");
                 let (_, tail) = rest.split_once("</sheets>").expect("sheets end");
                 body = format!("{head}<sheets>{sheets}</sheets>{tail}");
