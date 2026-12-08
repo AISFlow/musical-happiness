@@ -58,7 +58,7 @@ impl App {
             metrics.clone(),
         );
         let files = files.measured(metrics.clone());
-        let (webhooks, oidc) = Self::outbound_clients(config)?;
+        let (webhooks, oidc, reader) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
         let slots =
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
@@ -78,6 +78,10 @@ impl App {
             store.keep_search_outbox();
         }
         let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
+        let dav_token_limits = crate::auth::api_token::TokenLimits::new(
+            (config.login_address_attempts_per_minute > 0)
+                .then_some(config.login_address_attempts_per_minute),
+        );
         Ok(Self {
             store,
             ws,
@@ -119,7 +123,9 @@ impl App {
                 search,
                 assistant,
                 geo,
+                reader,
                 basemap,
+                dav_token_limits,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
@@ -158,7 +164,9 @@ impl App {
         Ok((mail_events, mail))
     }
 
-    fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {
+    fn outbound_clients(
+        config: &Configuration,
+    ) -> anyhow::Result<(WebhookClient, Fetcher, super::reader::ReaderClient)> {
         let addresses = |any| {
             if any {
                 Addresses::Any
@@ -176,6 +184,10 @@ impl App {
             &config.oidc_trusted_roots()?,
         )
         .context("unable to set up the client of the providers")?;
-        Ok((webhooks, oidc))
+        let reader = super::reader::ReaderClient::new(addresses(
+            config.webhooks.reader_allow_private_addresses,
+        ))
+        .context("unable to set up the client of the reader")?;
+        Ok((webhooks, oidc, reader))
     }
 }

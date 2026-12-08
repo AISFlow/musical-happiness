@@ -309,6 +309,20 @@ impl FileBackend {
         Ok(self.open(path, range).await?.stream)
     }
 
+    /// [`FileBackend::read`] of the whole file at `path`, which its record says holds
+    /// `size` bytes. An empty file is read empty without the storage: the organization's
+    /// one empty blob is recorded and never written.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileBackend::read`].
+    pub async fn read_sized(&self, path: &str, size: i64) -> Result<FileStream, StorageError> {
+        if size == 0 {
+            return Ok(Box::pin(futures_util::stream::empty()));
+        }
+        self.read(path, None).await
+    }
+
     /// [`FileBackend::read`], with the length of the whole file as the backend found it
     /// in opening it: the object store's answer to the one `GET`, the file's metadata on
     /// the disk. A caller that knows the length a record gives tells by it that the
@@ -363,6 +377,20 @@ impl FileBackend {
             .await;
         self.observe_s3_result(&result);
         result
+    }
+
+    /// [`FileBackend::copy`] of a file whose record says it holds `size` bytes. An empty
+    /// file is written empty rather than copied: the organization's one empty blob is
+    /// recorded and never written, so there may be no object to copy.
+    ///
+    /// # Errors
+    ///
+    /// As [`FileBackend::copy`], and [`FileBackend::put_bytes`] for an empty file.
+    pub async fn copy_sized(&self, from: &str, to: &str, size: u64) -> Result<(), StorageError> {
+        if size == 0 {
+            return self.put_bytes(to, Bytes::new()).await;
+        }
+        self.copy(from, to).await
     }
 
     /// Removes the file at `path`. Removing a file that is not there succeeds.

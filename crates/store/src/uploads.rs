@@ -23,7 +23,7 @@ const UPLOAD_COLUMNS: &str = "id, user_id, container_id, name, size, content_typ
                               created_at, expires_at, closed_at, multipart_id, path, purpose, \
                               upload_offset, sha256_state, blob_id, reservation_id, part_etags, \
                               staged_tail_bytes, patching, patching_since, patch_lease, \
-                              tail_lease, tail_sha256, completed_file_id";
+                              tail_lease, tail_sha256, completed_file_id, client_mtime";
 
 /// What the open upload sessions hold back across the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -261,7 +261,7 @@ impl Store {
             let Some(row) = scope.fetch_optional(sql).await? else {
                 return Ok(None);
             };
-            let (upload, org_id) = (Upload::from_row(&row)?, row.id(24)?);
+            let (upload, org_id) = (Upload::from_row(&row)?, row.id(25)?);
             let mut del = scope.sql("DELETE FROM uploads WHERE id = ");
             del.bind(Id(upload_id));
             scope.execute(del).await?;
@@ -306,7 +306,7 @@ impl Store {
 
 async fn insert_upload(scope: &mut Scope<'_>, upload: &Upload) -> Result<(), StoreError> {
     let target = match upload.purpose {
-        UploadPurpose::File => &upload.container_id,
+        UploadPurpose::File | UploadPurpose::Dav => &upload.container_id,
         UploadPurpose::Import => &upload.workspace_id,
     };
     let etags_json =
@@ -353,7 +353,9 @@ async fn insert_upload(scope: &mut Scope<'_>, upload: &Upload) -> Result<(), Sto
         Some(digest) => sql.push_bind(", ", Param::Bytes(digest.as_slice().to_vec())),
         None => sql.push(", NULL"),
     };
-    sql.push_bind(", ", &upload.completed_file_id).push(")");
+    sql.push_bind(", ", &upload.completed_file_id)
+        .push_bind(", ", OptTime(upload.client_mtime))
+        .push(")");
     scope.execute(sql).await?;
     Ok(())
 }
@@ -368,7 +370,7 @@ impl FromRow for Upload {
                 reason: format!("unknown upload purpose {purpose_name:?}"),
             })?;
         let (container_id, workspace_id) = match purpose {
-            UploadPurpose::File => (target, String::new()),
+            UploadPurpose::File | UploadPurpose::Dav => (target, String::new()),
             UploadPurpose::Import => (String::new(), target),
         };
         let raw_sha = row.bytes(13)?;
@@ -413,6 +415,7 @@ impl FromRow for Upload {
             tail_lease: row.opt_id(21)?,
             tail_sha256,
             completed_file_id: row.text(23)?,
+            client_mtime: row.opt_time(24)?,
         })
     }
 }

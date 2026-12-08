@@ -15,7 +15,7 @@ use crate::operator_compliance::{self, ErasedCounts};
 /// excluded: shared study meeting history stays under the erased user's tombstone identifier.
 /// So are `goals` (`owner_user_id`, `created_by`) and `goal_checkins` (`author_id`): a goal and
 /// its weekly check-ins are the workspace's record, kept under the tombstone like comments.
-const PERSONAL_DELETES: [&str; 27] = [
+const PERSONAL_DELETES: [&str; 28] = [
     "DELETE FROM notifications WHERE recipient_id = ",
     "DELETE FROM mail_outbox WHERE user_id = ",
     "DELETE FROM notification_outbox WHERE recipient_id = ",
@@ -41,6 +41,7 @@ const PERSONAL_DELETES: [&str; 27] = [
     "DELETE FROM exam_scores WHERE user_id = ",
     "DELETE FROM unit_reviews WHERE user_id = ",
     "DELETE FROM unit_notes WHERE user_id = ",
+    "DELETE FROM reader_highlights WHERE created_by = ",
     "DELETE FROM fsrs_review_logs WHERE user_id = ",
     "DELETE FROM fsrs_cards WHERE user_id = ",
 ];

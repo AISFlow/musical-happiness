@@ -183,11 +183,7 @@ fn saved_as(record: &FileRecord) -> Result<CleanFilename, AppError> {
     CleanFilename::parse(&record.name)
         .or_else(|unfit| {
             // A record is written with a name of a file: one that is none is the server's.
-            tracing::warn!(
-                %unfit,
-                file_id = %record.id,
-                "a file is offered under its stored name"
-            );
+            tracing::warn!(%unfit, file_id = %record.id, "offering file under stored name");
             CleanFilename::parse(&record.stored_name)
         })
         .map_err(|unfit| {
@@ -438,9 +434,13 @@ async fn serve_content(
         .filter(|_| if_range_allows_range(request_headers, &etag, modtime));
     match range_header.map(|header| parse_range(header, size)) {
         None | Some(RangeResult::Full) => {
-            let stream = read_stored(app, path, None, size).await?;
             headers.insert(CONTENT_LENGTH, HeaderValue::from(size));
-            Ok((StatusCode::OK, headers, Body::from_stream(stream)).into_response())
+            let body = if size == 0 {
+                Body::empty()
+            } else {
+                Body::from_stream(read_stored(app, path, None, size).await?)
+            };
+            Ok((StatusCode::OK, headers, body).into_response())
         }
         Some(RangeResult::Satisfiable { start, end }) => {
             let stream = read_stored(app, path, Some(start..end + 1), size).await?;
