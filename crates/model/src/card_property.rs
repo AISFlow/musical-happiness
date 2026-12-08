@@ -19,7 +19,7 @@ pub use property_type::{ParsePropertyTypeError, PropertyType};
 
 use crate::JsonMap;
 use crate::block::{BlockFields, CARD_VALUES_FIELD};
-use crate::computed::{ComputedPlan, RollupSettings};
+use crate::computed::{ComputedPlan, MAX_COMPUTED_PROPERTIES, RollupSettings};
 use crate::date_value::{DateValueError, check_date_value};
 use crate::formula::FormulaError;
 use crate::refusal::{RefusalReason, Refusals};
@@ -343,6 +343,13 @@ pub enum CardPropertyError {
     ComputedCycle {
         /// The properties of the circle, the first again at its end.
         ids: Vec<String>,
+    },
+    /// A board defines more computed properties (formulas and rollups combined) than one
+    /// board may hold.
+    #[error("a board may have at most {limit} computed properties")]
+    TooManyComputedProperties {
+        /// The maximum number of computed properties allowed on one board.
+        limit: usize,
     },
     /// A card is given a value of a property the server computes.
     #[error("card property {id:?} is computed by the server: its value is not written")]
@@ -702,6 +709,7 @@ pub fn validate_card_property_shapes(
     definitions: &[CardPropertyDefinition],
 ) -> Result<(), CardPropertyError> {
     let mut seen = std::collections::HashSet::with_capacity(definitions.len());
+    let mut computed_count = 0_usize;
     for (index, definition) in definitions.iter().enumerate() {
         if definition.id.is_empty() {
             return Err(CardPropertyError::MissingId {
@@ -712,6 +720,14 @@ pub fn validate_card_property_shapes(
             return Err(CardPropertyError::DuplicateId {
                 id: definition.id.clone(),
             });
+        }
+        if definition.property_type.is_computed() {
+            computed_count += 1;
+            if computed_count > MAX_COMPUTED_PROPERTIES {
+                return Err(CardPropertyError::TooManyComputedProperties {
+                    limit: MAX_COMPUTED_PROPERTIES,
+                });
+            }
         }
         if let Some(member) = definition.member_of_another_kind() {
             return Err(CardPropertyError::MemberOfAnotherKind {

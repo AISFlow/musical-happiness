@@ -114,6 +114,23 @@ fn an_overflow_is_a_fault_and_never_a_number_json_cannot_hold() {
         value(&format!("{big} * {big}")),
         FormulaValue::Fault(FormulaFault::NotFinite)
     );
+    let huge = format!("1{}", "0".repeat(308));
+    assert_eq!(
+        value_with(&format!("{huge} * 10 * $a"), &[]),
+        FormulaValue::Fault(FormulaFault::NotFinite)
+    );
+    assert_eq!(
+        value_with(&format!("({huge} * 10) * $a"), &[]),
+        FormulaValue::Fault(FormulaFault::NotFinite)
+    );
+    assert_eq!(
+        value(&format!("round({big}, 10)")),
+        FormulaValue::Number(1e300)
+    );
+    assert_eq!(
+        value(&format!("round({big}, 1 / 0)")),
+        FormulaValue::Fault(FormulaFault::DivisionByZero)
+    );
 }
 
 #[test]
@@ -156,6 +173,22 @@ fn logic_and_comparisons_read_as_written() {
     assert_eq!(
         value("if(true and false, \"y\", \"n\")"),
         FormulaValue::Text("n".to_owned())
+    );
+    let zero = [
+        ("a", FormulaValue::Number(10.0)),
+        ("b", FormulaValue::Number(0.0)),
+    ];
+    assert_eq!(
+        value_with("$b != 0 and $a / $b > 1", &zero),
+        FormulaValue::Bool(false)
+    );
+    assert_eq!(
+        value_with("$b == 0 or $a / $b > 1", &zero),
+        FormulaValue::Bool(true)
+    );
+    assert_eq!(
+        value_with("$a / $b > 1 and false", &zero),
+        FormulaValue::Fault(FormulaFault::DivisionByZero)
     );
 }
 
