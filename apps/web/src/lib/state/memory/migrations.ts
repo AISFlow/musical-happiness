@@ -4,7 +4,6 @@
  */
 import { createId, type Container } from '../../logic/wire.ts';
 import { BackendError, type UploadOptions, type User } from '../backend.ts';
-import type { ImportSummary } from '../import-types.ts';
 import type {
   CommitMigrationInput,
   CommitMigrationResponse,
@@ -14,7 +13,9 @@ import type {
   InspectMigrationResponse,
   MigrationFormat,
   MigrationHubApi,
+  MigrationSummary,
   MigrationTargetModule,
+  MigrationWorkspaceMember,
   PreparedMigrationUpload,
 } from '../migration-types.ts';
 
@@ -173,6 +174,20 @@ export class MemoryMigrations implements MigrationHubApi {
     this.#workspaceUsers = workspaceUsers;
   }
 
+  async #activeMembers(workspaceId: string): Promise<User[]> {
+    if (workspaceId === this.#world.workspace.id) {
+      const out: User[] = [];
+      for (const uid of this.#world.workspaceMembers) {
+        if (this.#world.workspaceGuests.has(uid)) continue;
+        const user = this.#world.users.get(uid);
+        if (user) out.push(user);
+      }
+      return out;
+    }
+    const users = await this.#workspaceUsers(workspaceId);
+    return users.filter((u) => !this.#world.workspaceGuests.has(u.id));
+  }
+
   async uploadAndInspect(
     workspaceId: string,
     file: File,
@@ -182,7 +197,12 @@ export class MemoryMigrations implements MigrationHubApi {
     if (file.size === 0) {
       throw new BackendError(400, { detail: 'cannot inspect an empty file' });
     }
-    const members = await this.#workspaceUsers(workspaceId);
+    const members = await this.#activeMembers(workspaceId);
+    const availableMembers: MigrationWorkspaceMember[] = members.map((member) => ({
+      id: member.id,
+      username: member.username,
+      displayName: member.displayName,
+    }));
     const text = await file.text();
     options?.onProgress?.({ sentBytes: file.size, totalBytes: file.size });
 
@@ -210,6 +230,7 @@ export class MemoryMigrations implements MigrationHubApi {
       estimatedItems,
       attachmentCount,
       detectedAuthors,
+      availableMembers,
       warnings: [],
     };
     const uploadId = createId('block');
@@ -239,12 +260,19 @@ export class MemoryMigrations implements MigrationHubApi {
     if (staged?.workspaceId !== workspaceId || staged.userId !== this.#userId) {
       throw new BackendError(404, { detail: 'upload not found' });
     }
-    const members = await this.#workspaceUsers(workspaceId);
+    const members = await this.#activeMembers(workspaceId);
     const memberIds = new Set(members.map((u) => u.id));
     for (const targetId of Object.values(input.authorMap ?? {})) {
       if (targetId && !memberIds.has(targetId)) {
         throw new BackendError(400, {
           detail: 'mapped author is not an active member of this workspace',
+          errors: [
+            {
+              pointer: '/authorMap',
+              reason: 'invalid',
+              detail: 'mapped author is not an active member of this workspace',
+            },
+          ],
         });
       }
     }
@@ -267,8 +295,8 @@ export class MemoryMigrations implements MigrationHubApi {
       );
 
     if (duplicate) {
-      const skippedSummary: ImportSummary = {
-        format: format === 'trello' ? 'trello' : format === 'notion' ? 'notion' : 'fvoci',
+      const skippedSummary: MigrationSummary = {
+        format,
         imported: { boards: 0, wikis: 0, cards: 0, pages: 0, comments: 0, files: 0 },
         membersLeftOut: 0,
         containerIds: [],
@@ -344,8 +372,8 @@ function persistMemoryContainer(
     path: `/w/${encodeURIComponent(workspaceId)}/${section}/${encodeURIComponent(container.id)}`,
   };
   const items = Math.max(1, staged.inspection.estimatedItems);
-  const summary: ImportSummary = {
-    format: format === 'trello' ? 'trello' : format === 'notion' ? 'notion' : 'fvoci',
+  const summary: MigrationSummary = {
+    format,
     imported: {
       boards: kind === 'board' ? 1 : 0,
       wikis: kind === 'wiki' ? 1 : 0,

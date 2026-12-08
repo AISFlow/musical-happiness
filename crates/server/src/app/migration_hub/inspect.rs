@@ -10,18 +10,22 @@ use std::path::Path;
 
 use fvoci_model::{
     BlockType, CleanFilename, OrgRole, SPREADSHEET_MAX_BYTES, SpreadsheetFormat, TABLE_MAX_COLUMNS,
-    TABLE_MAX_ROWS,
+    TABLE_MAX_ROWS, WorkspaceMember, WorkspaceRole,
 };
 
-use super::authors::{RawExternalAuthor, match_authors_to_workspace};
-use super::authors_scan::{scan_bundle_authors, scan_trello_authors};
+use super::authors::match_authors_to_workspace;
 use super::inspect_native::inspect_native_fvoci;
-use super::registry::{InspectMigrationResponse, MigrationFormat, MigrationTargetModule};
+use super::registry::{
+    InspectMigrationResponse, MigrationFormat, MigrationTargetModule, MigrationWorkspaceMember,
+};
 use crate::app::App;
-use crate::app::import::archive::{Archive, entry_name, open_archive, too_many_entries};
+use crate::app::import::archive::{
+    Archive, entry_name, open_archive, open_import_file, too_many_entries,
+};
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
 use crate::app::import::document::{document_to_body, map_extract_error};
 use crate::app::import::staged::StagedArchive;
+use crate::app::import::staged_authors::StagedAuthor;
 use crate::app::import::summary::{
     BundleLimits, ImportSummary, ImportWarning, ImportWarningCode, MAX_REPORTED_WARNINGS,
 };
@@ -39,7 +43,7 @@ pub(super) struct RawInspection {
     pub(super) target_modules: Vec<MigrationTargetModule>,
     pub(super) estimated_items: usize,
     pub(super) attachment_count: usize,
-    pub(super) raw_authors: Vec<RawExternalAuthor>,
+    pub(super) raw_authors: Vec<StagedAuthor>,
     pub(super) warnings: Vec<ImportWarning>,
 }
 
@@ -62,6 +66,12 @@ pub(super) async fn sniff_and_inspect(
     let largest_file = app.file_limits().await?.largest_file;
     let limits = BundleLimits::for_largest_file(largest_file);
     let ext = lowercase_extension(file_name);
+    let active_members: Vec<WorkspaceMember> = app
+        .workspace_members(workspace_id)
+        .await?
+        .into_iter()
+        .filter(|member| member.role != WorkspaceRole::Guest)
+        .collect();
 
     let raw = dispatch_inspection(
         app,
@@ -71,6 +81,7 @@ pub(super) async fn sniff_and_inspect(
         &magic,
         workspace_id,
         caller_id,
+        &active_members,
         largest_file,
         &limits,
     )
@@ -78,7 +89,16 @@ pub(super) async fn sniff_and_inspect(
 
     let descriptor = raw.format.descriptor();
     let detected_authors =
-        match_authors_to_workspace(app, workspace_id, caller_id, org_role, raw.raw_authors).await?;
+        match_authors_to_workspace(app, &active_members, caller_id, org_role, raw.raw_authors)
+            .await?;
+    let available_members = active_members
+        .into_iter()
+        .map(|member| MigrationWorkspaceMember {
+            id: member.user_id,
+            username: member.username,
+            display_name: member.display_name,
+        })
+        .collect();
 
     Ok(InspectMigrationResponse {
         detected_format: raw.format,
@@ -88,6 +108,7 @@ pub(super) async fn sniff_and_inspect(
         estimated_items: raw.estimated_items,
         attachment_count: raw.attachment_count,
         detected_authors,
+        available_members,
         warnings: raw.warnings,
     })
 }
@@ -104,6 +125,7 @@ async fn dispatch_inspection(
     magic: &[u8],
     workspace_id: &str,
     caller_id: &str,
+    active_members: &[WorkspaceMember],
     largest_file: u64,
     limits: &BundleLimits,
 ) -> Result<RawInspection, AppError> {
@@ -116,7 +138,15 @@ async fn dispatch_inspection(
             ZipKind::OfficeDocument => inspect_document(path, largest_file).await,
             ZipKind::Xlsx => inspect_spreadsheet(app, path, file_name).await,
             ZipKind::NativeFvoci => {
-                inspect_native_fvoci(app, &zip, workspace_id, caller_id, largest_file).await
+                inspect_native_fvoci(
+                    app,
+                    &zip,
+                    workspace_id,
+                    caller_id,
+                    active_members,
+                    largest_file,
+                )
+                .await
             }
             ZipKind::ExternalBundle(nesting) => {
                 inspect_zip_bundle(app, path, limits, nesting).await
@@ -144,14 +174,14 @@ pub(super) enum BundleNesting {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ZipKind {
+pub(super) enum ZipKind {
     OfficeDocument,
     Xlsx,
     NativeFvoci,
     ExternalBundle(BundleNesting),
 }
 
-fn classify_zip(zip: &Archive) -> Result<ZipKind, AppError> {
+pub(super) fn classify_zip(zip: &Archive) -> Result<ZipKind, AppError> {
     if zip.is_empty() {
         return Err(AppError::bad_request("zip: archive has no entries"));
     }
@@ -191,7 +221,6 @@ async fn inspect_zip_bundle(
     let staged =
         crate::app::import::notion::convert_notion_bundle(&bundle, limits, app.limits().pages)
             .await?;
-    let author_index = scan_bundle_authors(&bundle, limits).await?;
     let (target_modules, estimated_items, attachment_count, warnings) = summarize_staged(&staged);
 
     Ok(RawInspection {
@@ -200,7 +229,7 @@ async fn inspect_zip_bundle(
         target_modules,
         estimated_items,
         attachment_count,
-        raw_authors: author_index.authors,
+        raw_authors: staged.authors.authors,
         warnings,
     })
 }
@@ -241,10 +270,8 @@ fn has_notion_32hex_suffix(stem: &str) -> bool {
 async fn inspect_trello(path: &Path, limits: &BundleLimits) -> Result<RawInspection, AppError> {
     let bytes = read_bounded_file(path, limits.max_trello_json_bytes).await?;
     let limits_copy = *limits;
-    let (staged, author_index) = tokio::task::spawn_blocking(move || {
-        let staged = crate::app::import::trello::convert_trello_bytes(&bytes, &limits_copy)?;
-        let authors = scan_trello_authors(&bytes, &limits_copy)?;
-        Ok::<_, AppError>((staged, authors))
+    let staged = tokio::task::spawn_blocking(move || {
+        crate::app::import::trello::convert_trello_bytes(&bytes, &limits_copy)
     })
     .await
     .map_err(|error| AppError::internal(format_args!("trello inspect worker failed: {error}")))??;
@@ -258,8 +285,8 @@ async fn inspect_trello(path: &Path, limits: &BundleLimits) -> Result<RawInspect
             .to_owned(),
         target_modules,
         estimated_items,
-        attachment_count: author_index.attachment_links,
-        raw_authors: author_index.authors,
+        attachment_count: staged.authors.external_attachments,
+        raw_authors: staged.authors.authors,
         warnings,
     })
 }
@@ -382,8 +409,7 @@ fn summarize_staged(
 pub(super) async fn read_file_header(path: &Path) -> Result<(u64, [u8; 16]), AppError> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let mut file = std::fs::File::open(&path)
-            .map_err(|e| AppError::internal(format_args!("cannot open migration file: {e}")))?;
+        let mut file = open_import_file(&path, "cannot open migration file")?;
         let len = file
             .metadata()
             .map_err(|e| AppError::internal(format_args!("cannot stat migration file: {e}")))?

@@ -12,22 +12,22 @@ use std::sync::Arc;
 use fvoci_model::{CleanFilename, ContainerKind, ContainerKinds, Upload, WorkspaceRole};
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::authors::{apply_bundle_authors, apply_trello_authors};
-use super::authors_scan::{scan_bundle_authors, scan_trello_authors};
+use super::authors::apply_staged_authors;
 use super::commit_files::{commit_document, commit_spreadsheet};
 use super::inspect::{
-    BundleNesting, detect_markdown_bundle_format, lowercase_extension, read_file_header,
+    ZipKind, classify_zip, detect_markdown_bundle_format, lowercase_extension, read_file_header,
     starts_with_json_object,
 };
 use super::registry::{
-    CommitMigrationResponse, CreatedMigrationContainer, MigrationFormat, container_route_path,
+    CommitMigrationResponse, CreatedMigrationContainer, MigrationFormat, MigrationSummary,
+    container_route_path,
 };
 use crate::app::import::ImportOptions;
-use crate::app::import::archive::{entry_name, open_archive};
+use crate::app::import::archive::open_archive;
 use crate::app::import::bundle::{SafeBundle, read_bounded_file};
-use crate::app::import::native_stream::scan_native_board;
 use crate::app::import::staged::StagedContainer;
-use crate::app::import::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
+use crate::app::import::staged_authors::normalize_dup_title;
+use crate::app::import::summary::{BundleLimits, ImportSummary, ImportWarningCode};
 use crate::app::{App, Slot};
 use crate::error::AppError;
 
@@ -67,9 +67,11 @@ async fn run_commit_pipeline(
         return Err(AppError::bad_request("cannot import an empty file"));
     }
 
-    let format = match job.requested_format {
-        Some(explicit) => explicit,
-        None => sniff_commit_format(app, &job.archive_path, &job.upload.name).await?,
+    let (format, preopened_bundle) = if let Some(explicit) = job.requested_format {
+        (explicit, None)
+    } else {
+        let sniffed = sniff_commit_format(app, &job.archive_path, &job.upload.name).await?;
+        (sniffed.format, sniffed.bundle)
     };
     let existing = if job.skip_duplicates {
         load_existing_container_keys(app, &job.user_id, &job.workspace_id, job.role).await?
@@ -81,13 +83,15 @@ async fn run_commit_pipeline(
         MigrationFormat::Fvoci => commit_fvoci(app, &job, &existing).await?,
         MigrationFormat::Trello => commit_trello(app, &job, &existing).await?,
         MigrationFormat::Notion | MigrationFormat::Obsidian => {
-            commit_bundle(app, &job, format, &existing).await?
+            commit_bundle(app, &job, format, preopened_bundle, &existing).await?
         }
         MigrationFormat::Document => commit_document(app, &job, &existing).await?,
         MigrationFormat::Spreadsheet => {
-            // `import_spreadsheet_board` acquires its own per-user import slot.
-            drop(job.slot.take());
-            commit_spreadsheet(app, &job, &existing).await?
+            let slot = job
+                .slot
+                .take()
+                .ok_or_else(|| AppError::internal("migration commit slot missing"))?;
+            commit_spreadsheet(app, &job, slot, &existing).await?
         }
     };
 
@@ -102,52 +106,68 @@ async fn run_commit_pipeline(
     })
 }
 
+struct SniffedCommit {
+    format: MigrationFormat,
+    bundle: Option<SafeBundle>,
+}
+
 async fn sniff_commit_format(
     app: &App,
     path: &Path,
     file_name: &str,
-) -> Result<MigrationFormat, AppError> {
+) -> Result<SniffedCommit, AppError> {
     let (_, magic) = read_file_header(path).await?;
     let ext = lowercase_extension(file_name);
     if matches!(ext.as_deref(), Some("hwp" | "hwpx" | "docx"))
         || magic.starts_with(b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")
     {
-        return Ok(MigrationFormat::Document);
+        return Ok(SniffedCommit {
+            format: MigrationFormat::Document,
+            bundle: None,
+        });
     }
     if magic.starts_with(b"PK") {
         let zip = open_archive(path).await?;
-        let mut nesting = BundleNesting::Flat;
-        for idx in 0..zip.len() {
-            let (dir, name) = entry_name(&zip, idx)?;
-            if dir == "." && name == "version.json" {
-                return Ok(MigrationFormat::Fvoci);
+        return match classify_zip(&zip)? {
+            ZipKind::NativeFvoci => Ok(SniffedCommit {
+                format: MigrationFormat::Fvoci,
+                bundle: None,
+            }),
+            ZipKind::OfficeDocument => Ok(SniffedCommit {
+                format: MigrationFormat::Document,
+                bundle: None,
+            }),
+            ZipKind::Xlsx => Ok(SniffedCommit {
+                format: MigrationFormat::Spreadsheet,
+                bundle: None,
+            }),
+            ZipKind::ExternalBundle(nesting) => {
+                let largest = app.file_limits().await?.largest_file;
+                let bundle = SafeBundle::open(
+                    path,
+                    &app.config().tmp_dir(),
+                    BundleLimits::for_largest_file(largest),
+                )
+                .await?;
+                let format = detect_markdown_bundle_format(&bundle, nesting);
+                Ok(SniffedCommit {
+                    format,
+                    bundle: Some(bundle),
+                })
             }
-            if (dir == "word" && name == "document.xml")
-                || (dir == "Contents" && (name == "section0.xml" || name == "header.xml"))
-            {
-                return Ok(MigrationFormat::Document);
-            }
-            if dir == "xl" && name == "workbook.xml" {
-                return Ok(MigrationFormat::Spreadsheet);
-            }
-            if lowercase_extension(&name).as_deref() == Some("zip") {
-                nesting = BundleNesting::HasNestedZip;
-            }
-        }
-        let largest = app.file_limits().await?.largest_file;
-        let bundle = SafeBundle::open(
-            path,
-            &app.config().tmp_dir(),
-            BundleLimits::for_largest_file(largest),
-        )
-        .await?;
-        return Ok(detect_markdown_bundle_format(&bundle, nesting));
+        };
     }
     if matches!(ext.as_deref(), Some("xlsx" | "csv" | "tsv")) {
-        return Ok(MigrationFormat::Spreadsheet);
+        return Ok(SniffedCommit {
+            format: MigrationFormat::Spreadsheet,
+            bundle: None,
+        });
     }
     if ext.as_deref() == Some("json") || starts_with_json_object(&magic) {
-        return Ok(MigrationFormat::Trello);
+        return Ok(SniffedCommit {
+            format: MigrationFormat::Trello,
+            bundle: None,
+        });
     }
     Err(AppError::bad_request("unsupported migration file format"))
 }
@@ -156,8 +176,7 @@ async fn commit_fvoci(
     app: &App,
     job: &CommitJob,
     existing: &HashSet<(ContainerKind, String)>,
-) -> Result<(ImportSummary, String), AppError> {
-    ImportFormat::Fvoci.validate_upload(&job.upload.name, job.upload.size)?;
+) -> Result<(MigrationSummary, String), AppError> {
     app.require_import_workspace(&job.workspace_id, &job.user_id)
         .await?;
     let options = ImportOptions {
@@ -165,46 +184,18 @@ async fn commit_fvoci(
         modified_by: job.user_id.clone(),
         page_limits: app.limits().pages,
         author_map: Arc::new(job.author_map.clone()),
+        skip_existing: if job.skip_duplicates {
+            Arc::new(existing.clone())
+        } else {
+            Arc::default()
+        },
     };
-
-    if job.skip_duplicates && !existing.is_empty() {
-        let zip = open_archive(&job.archive_path).await?;
-        let mut all_planned = Vec::new();
-        for idx in 0..zip.len() {
-            let (dir, filename) = entry_name(&zip, idx)?;
-            if filename == "container.jsonl" {
-                let scanned = scan_native_board(&zip, idx, dir, &options).await?;
-                all_planned.extend(scanned.containers);
-            }
-        }
-        if !all_planned.is_empty()
-            && all_planned
-                .iter()
-                .all(|c| existing.contains(&(c.kind, normalize_dup_title(&c.title))))
-        {
-            let mut skipped = ImportSummary::new(ImportFormat::Fvoci);
-            for c in all_planned {
-                skipped.push_skipped(
-                    ImportWarningCode::UnsupportedEntrySkipped,
-                    &c.title,
-                    "skipped duplicate container with matching title in this workspace",
-                );
-            }
-            return Ok((
-                skipped,
-                MigrationFormat::Fvoci
-                    .descriptor()
-                    .source_product
-                    .to_owned(),
-            ));
-        }
-    }
 
     let summary = app
         .import_native_summary(&job.archive_path, &options)
         .await?;
     Ok((
-        summary,
+        MigrationSummary::from_import(MigrationFormat::Fvoci, summary),
         MigrationFormat::Fvoci
             .descriptor()
             .source_product
@@ -216,8 +207,7 @@ async fn commit_trello(
     app: &App,
     job: &CommitJob,
     existing: &HashSet<(ContainerKind, String)>,
-) -> Result<(ImportSummary, String), AppError> {
-    ImportFormat::Trello.validate_upload(&job.upload.name, job.upload.size)?;
+) -> Result<(MigrationSummary, String), AppError> {
     app.require_import_workspace(&job.workspace_id, &job.user_id)
         .await?;
     let largest = app.file_limits().await?.largest_file;
@@ -226,8 +216,7 @@ async fn commit_trello(
     let author_map = job.author_map.clone();
     let mut staged = tokio::task::spawn_blocking(move || {
         let mut staged = crate::app::import::trello::convert_trello_bytes(&bytes, &limits)?;
-        let authors = scan_trello_authors(&bytes, &limits)?;
-        apply_trello_authors(&mut staged, &authors, &author_map);
+        apply_staged_authors(&mut staged, &author_map);
         Ok::<_, AppError>(staged)
     })
     .await
@@ -239,56 +228,67 @@ async fn commit_trello(
         .source_product
         .to_owned();
     if staged.containers.is_empty() {
-        return Ok((staged.summary, product));
+        return Ok((
+            MigrationSummary::from_import(MigrationFormat::Trello, staged.summary),
+            product,
+        ));
     }
     let options = ImportOptions {
         workspace_id: job.workspace_id.clone(),
         modified_by: job.user_id.clone(),
         page_limits: app.limits().pages,
-        author_map: Arc::default(),
+        ..ImportOptions::default()
     };
     let summary = app
         .commit_staged_archive(staged, None, &options, &limits)
         .await?;
-    Ok((summary, product))
+    Ok((
+        MigrationSummary::from_import(MigrationFormat::Trello, summary),
+        product,
+    ))
 }
 
 async fn commit_bundle(
     app: &App,
     job: &CommitJob,
     format: MigrationFormat,
+    preopened_bundle: Option<SafeBundle>,
     existing: &HashSet<(ContainerKind, String)>,
-) -> Result<(ImportSummary, String), AppError> {
-    ImportFormat::Notion.validate_upload(&job.upload.name, job.upload.size)?;
+) -> Result<(MigrationSummary, String), AppError> {
     app.require_import_workspace(&job.workspace_id, &job.user_id)
         .await?;
     let largest = app.file_limits().await?.largest_file;
     let limits = BundleLimits::for_largest_file(largest);
-    let bundle = SafeBundle::open(&job.archive_path, &app.config().tmp_dir(), limits).await?;
+    let bundle = match preopened_bundle {
+        Some(opened) => opened,
+        None => SafeBundle::open(&job.archive_path, &app.config().tmp_dir(), limits).await?,
+    };
     let mut staged =
         crate::app::import::notion::convert_notion_bundle(&bundle, &limits, app.limits().pages)
             .await?;
     if format == MigrationFormat::Obsidian {
         rename_default_obsidian_wiki(&mut staged.containers, &job.upload.name);
     }
-    let author_index = scan_bundle_authors(&bundle, &limits).await?;
-    apply_bundle_authors(&mut staged, &author_index, &job.author_map);
+    apply_staged_authors(&mut staged, &job.author_map);
     filter_duplicate_staged(&mut staged.containers, &mut staged.summary, existing);
 
     let product = format.descriptor().source_product.to_owned();
     if staged.containers.is_empty() {
-        return Ok((staged.summary, product));
+        return Ok((
+            MigrationSummary::from_import(format, staged.summary),
+            product,
+        ));
     }
     let options = ImportOptions {
         workspace_id: job.workspace_id.clone(),
         modified_by: job.user_id.clone(),
         page_limits: app.limits().pages,
-        author_map: Arc::default(),
+        ..ImportOptions::default()
     };
     let summary = app
         .commit_staged_archive(staged, Some(&bundle), &options, &limits)
         .await?;
-    Ok((summary, product))
+    Ok((MigrationSummary::from_import(format, summary), product))
 }
 
 fn rename_default_obsidian_wiki(containers: &mut [StagedContainer], upload_name: &str) {
@@ -354,10 +354,6 @@ async fn load_existing_container_keys(
         .into_iter()
         .map(|c| (c.kind, normalize_dup_title(&c.title)))
         .collect())
-}
-
-pub(super) fn normalize_dup_title(title: &str) -> String {
-    title.trim().nfc().flat_map(char::to_lowercase).collect()
 }
 
 async fn load_created_containers(

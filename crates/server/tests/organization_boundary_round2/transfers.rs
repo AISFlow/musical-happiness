@@ -132,6 +132,10 @@ async fn export_with_b_only_member(scene: &Scene) -> (Vec<u8>, User) {
     let mut outsider = User {
         id: new_id(),
         username: "B-only-member".to_owned(),
+        name: fvoci_model::PersonName {
+            custom_name: "Org B Secret Name".to_owned(),
+            ..fvoci_model::PersonName::default()
+        },
         email: "b-only@example.com".to_owned(),
         ..User::default()
     };
@@ -431,7 +435,8 @@ async fn migration_inspect_and_commit_refuse_cross_org_uploads_and_cross_org_aut
         "cross-org user ID in authorMap must not be distinguishable from an absent UUID"
     );
 
-    // Valid inspect followed by commit in org A still succeeds cleanly.
+    // Valid inspect in org A must NEVER leak Org B outsider's displayName or @username,
+    // and availableMembers must contain strictly Org A active non-guest members.
     let inspected = scene
         .ts
         .client
@@ -442,6 +447,37 @@ async fn migration_inspect_and_commit_refuse_cross_org_uploads_and_cross_org_aut
         .await
         .value();
     assert_eq!(inspected["detectedFormat"], "fvoci");
+    let authors = inspected["detectedAuthors"]
+        .as_array()
+        .expect("detectedAuthors");
+    let leaked = authors
+        .iter()
+        .find(|a| a["externalKey"] == outsider.id)
+        .expect("outsider key in archive members");
+    assert_ne!(leaked["displayName"], outsider.display_name);
+    assert_ne!(leaked["displayName"], format!("@{}", outsider.username));
+    assert_eq!(
+        leaked["displayName"],
+        format!("구성원 ({})", fvoci_model::first_chars(&outsider.id, 8))
+    );
+    assert!(
+        !outsider.display_name.is_empty() && !outsider.username.is_empty(),
+        "test fixture outsider must have non-empty display_name and username"
+    );
+    let body_text = inspected.to_string();
+    assert!(
+        !body_text.contains(&outsider.display_name) && !body_text.contains(&outsider.username),
+        "inspect response must disclose zero foreign-org user identity: {body_text}"
+    );
+    assert!(leaked["suggestedMemberId"].is_null());
+    let available = inspected["availableMembers"]
+        .as_array()
+        .expect("availableMembers");
+    assert!(
+        !available.iter().any(|m| m["id"] == outsider.id),
+        "Org B outsider must never appear in Org A availableMembers"
+    );
+
     scene
         .ts
         .client

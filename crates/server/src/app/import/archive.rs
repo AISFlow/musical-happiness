@@ -141,14 +141,24 @@ impl Seek for SharedFile {
     }
 }
 
+/// Opens a staged import file from disk, mapping a concurrent removal (`NotFound`) to
+/// `404` (`upload`) instead of a 500 internal error.
+pub(crate) fn open_import_file(path: &Path, context: &str) -> Result<std::fs::File, AppError> {
+    std::fs::File::open(path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            AppError::not_found("upload")
+        } else {
+            AppError::internal(format_args!("{context}: {error}"))
+        }
+    })
+}
+
 /// Opens the archive in the file at `path` and reads its directory, off the runtime's
 /// workers.
 pub(crate) async fn open_archive(path: &Path) -> Result<Archive, AppError> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
-        let file = std::fs::File::open(&path).map_err(|error| {
-            AppError::internal(format_args!("cannot open the archive: {error}"))
-        })?;
+        let file = open_import_file(&path, "cannot open the archive")?;
         let len = file
             .metadata()
             .map_err(|error| AppError::internal(format_args!("cannot read the archive: {error}")))?

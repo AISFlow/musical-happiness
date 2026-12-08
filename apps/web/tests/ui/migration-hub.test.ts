@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import MigrationHubScreen from '$lib/features/migration-hub/MigrationHubScreen.svelte';
+import MigrationHubScreen, {
+  type FolderPackResult,
+} from '$lib/features/migration-hub/MigrationHubScreen.svelte';
 import { SOURCE_PILL_ORDER } from '$lib/features/migration-hub/concept-bridge.ts';
 import type { ContainerPlace } from '$lib/logic/urls.ts';
+import { BackendError } from '$lib/state/backend.ts';
+import type { PreparedMigrationUpload } from '$lib/state/migration-types.ts';
 
 import {
   parseRoute,
@@ -190,5 +194,228 @@ describe('Soft-Landing Migration Wizard Hub (/w/{workspaceId}/migrate)', () => {
       expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
     });
     expect(screen.queryByTestId('migration-author-mapper')).toBeNull();
+  });
+
+  it('lists all non-guest members beyond 10, excludes guests, and never submits hidden suggestions', async () => {
+    const { workspace, world } = setup();
+    for (let i = 1; i <= 12; i += 1) {
+      const id = `u-extra-${i}`;
+      world.users.set(id, {
+        id,
+        username: `member${i}`,
+        displayName: `Member ${i}`,
+        email: `member${i}@example.test`,
+        isAdmin: false,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      world.workspaceMembers.add(id);
+    }
+    const guestId = 'u-guest-only';
+    world.users.set(guestId, {
+      id: guestId,
+      username: 'guest_user',
+      displayName: 'Guest Person',
+      email: 'guest@example.test',
+      isAdmin: false,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    world.workspaceMembers.add(guestId);
+    world.workspaceGuests.add(guestId);
+
+    await workspace.load();
+    const sharedWs = workspace.workspaces.find((ws) => ws.kind !== 'personal');
+    const wsId = sharedWs?.id ?? '';
+    await workspace.enter(wsId);
+
+    // Even if workspaceUsers includes the Guest (as server directory search does), the author mapper
+    // must use `availableMembers` from `/migrations/inspect` (all >10 non-guests, zero guests).
+    expect(workspace.workspaceUsers.some((u) => u.id === guestId)).toBe(true);
+
+    render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: wsId,
+        containerHref: (place: ContainerPlace) =>
+          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        onOpenContainer: vi.fn(),
+      },
+    });
+
+    const trelloPayload = JSON.stringify({
+      name: 'Large Team Board',
+      members: [
+        {
+          id: 'ext-12',
+          fullName: 'Member 12',
+          username: 'member12',
+          email: 'member12@example.test',
+        },
+        { id: 'ext-guest', fullName: 'Guest Person', username: 'guest_user' },
+      ],
+      cards: [{ id: 'c1', name: 'Ship It', closed: false }],
+    });
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [new File([trelloPayload], 'large.json', { type: 'application/json' })] },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-author-mapper')).toBeInTheDocument();
+    });
+
+    const selects = screen.getAllByTestId<HTMLSelectElement>('migration-author-select');
+    expect(selects).toHaveLength(2);
+    const optionValues = Array.from(selects[0]?.options ?? []).map((opt) => opt.value);
+    expect(optionValues).toContain('u-extra-12');
+    expect(optionValues).not.toContain(guestId);
+    expect(selects[0]?.value).toBe('u-extra-12');
+    expect(selects[1]?.value).toBe('');
+  });
+
+  it('guards folder pack unmount, active commit destroy, 429 retry, refresh failure, and dropzone polish', async () => {
+    const { workspace } = setup();
+    await workspace.load();
+    const sharedWs = workspace.workspaces.find((ws) => ws.kind !== 'personal');
+    const wsId = sharedWs?.id ?? '';
+    await workspace.enter(wsId);
+
+    const api = await workspace.backend.migrations?.();
+    expect(api).toBeDefined();
+    if (!api) return;
+
+    // 1) Unmount while packFolder is still resolving must not call uploadAndInspect.
+    let resolvePack: ((result: FolderPackResult) => void) | undefined;
+    const uploadSpy = vi.spyOn(api, 'uploadAndInspect');
+    const firstRender = render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: wsId,
+        containerHref: (place: ContainerPlace) =>
+          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        onOpenContainer: vi.fn(),
+        packFolder: () =>
+          new Promise<FolderPackResult>((resolve) => {
+            resolvePack = resolve;
+          }),
+      },
+    });
+    await fireEvent.click(screen.getByTestId('bridge-pill-obsidian'));
+    const folderInput = screen.getByTestId('migration-folder-input');
+    const dummy = new File(['# note'], 'note.md', { type: 'text/markdown' });
+    await fireEvent.change(folderInput, { target: { files: [dummy] } });
+    firstRender.unmount();
+    resolvePack?.(new File(['{}'], 'vault.zip', { type: 'application/zip' }));
+    await Promise.resolve();
+    expect(uploadSpy).not.toHaveBeenCalled();
+    uploadSpy.mockRestore();
+
+    // 2) Child-hover ondragleave keeps dropzone active; 429/400 preserves Step 2; refresh failure keeps Launchpad.
+    const commitSpy = vi.spyOn(api, 'commit');
+    commitSpy.mockRejectedValueOnce(
+      new BackendError(429, { detail: 'an import is running', reason: 'import_running' }),
+    );
+    const refreshSpy = vi
+      .spyOn(workspace, 'refreshContainers')
+      .mockRejectedValueOnce(new BackendError(500, { detail: 'transient refresh error' }));
+
+    const secondRender = render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: wsId,
+        containerHref: (place: ContainerPlace) =>
+          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        onOpenContainer: vi.fn(),
+      },
+    });
+
+    const dropzone = screen.getByTestId('migration-dropzone');
+    await fireEvent.dragOver(dropzone);
+    expect(dropzone.className).toContain('border-primary');
+    const childParagraph = dropzone.querySelector('p');
+    expect(childParagraph).not.toBeNull();
+    await fireEvent(
+      dropzone,
+      new MouseEvent('dragleave', { bubbles: true, relatedTarget: childParagraph }),
+    );
+    expect(dropzone.className).toContain('border-primary');
+    await fireEvent(
+      dropzone,
+      new MouseEvent('dragleave', { bubbles: true, relatedTarget: document.body }),
+    );
+    expect(dropzone.className).not.toContain('border-primary');
+
+    // Progress bar carries accessible aria-label while inspecting.
+    let resolveInspect: ((value: PreparedMigrationUpload) => void) | undefined;
+    const realUpload = api.uploadAndInspect.bind(api);
+    const pendingInspect = vi.spyOn(api, 'uploadAndInspect').mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInspect = resolve;
+        }),
+    );
+    const file = new File(
+      [JSON.stringify({ name: 'Retry Board', cards: [{ id: 'c1', name: 'Card', closed: false }] })],
+      'retry.json',
+      { type: 'application/json' },
+    );
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [file] },
+    });
+    const progressEl = await screen.findByRole('progressbar');
+    expect(progressEl).toHaveAccessibleName(/retry\.json/);
+    const prepared = await realUpload(wsId, file);
+    resolveInspect?.(prepared);
+    pendingInspect.mockRestore();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
+    });
+
+    // First commit rejects with 429 -> Step 2 preview stays mounted so the user can retry.
+    await fireEvent.click(screen.getByTestId('migration-commit-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-error')).toHaveTextContent('an import is running');
+    });
+    expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
+
+    // Second commit succeeds even though refreshContainers rejects -> Launchpad stays visible!
+    await fireEvent.click(screen.getByTestId('migration-commit-button'));
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-launchpad')).toBeInTheDocument();
+    });
+    expect(screen.getByTestId('launchpad-container-link')).toHaveTextContent('Retry Board');
+    secondRender.unmount();
+
+    // 3) Unmounting while commit is actively in flight must NOT call discardUpload.
+    const discardSpy = vi.spyOn(api, 'discardUpload');
+    commitSpy.mockImplementationOnce(
+      () =>
+        new Promise(() => {
+          /* intentionally unsettled to simulate in-flight commit */
+        }),
+    );
+    const thirdRender = render(MigrationHubScreen, {
+      props: {
+        workspace,
+        workspaceId: wsId,
+        containerHref: (place: ContainerPlace) =>
+          `/w/${place.workspaceId}/${place.kind}s/${place.id}`,
+        onOpenContainer: vi.fn(),
+      },
+    });
+    await fireEvent.change(screen.getByTestId('migration-file-input'), {
+      target: { files: [file] },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('migration-preview-step')).toBeInTheDocument();
+    });
+    await fireEvent.click(screen.getByTestId('migration-commit-button'));
+    thirdRender.unmount();
+    expect(discardSpy).not.toHaveBeenCalled();
+
+    commitSpy.mockRestore();
+    refreshSpy.mockRestore();
+    discardSpy.mockRestore();
   });
 });

@@ -11,9 +11,7 @@ use fvoci_model::{
 use tokio::sync::mpsc::Receiver;
 
 use crate::Store;
-use crate::blocks::{self, BlockCreators, BlockFilter, CopyChanges, CopyTitles, Written};
-use crate::body_versions::BodyWrite;
-use crate::card_room::CardRooms;
+use crate::blocks::{self, BlockCreators, BlockFilter, CopyChanges, CopyTitles};
 use crate::card_values;
 use crate::container_membership;
 use crate::containers;
@@ -367,8 +365,13 @@ pub(crate) async fn create_containers<E>(
     // below finds them held.
     containers::lock_containers(scope, containers.iter().map(|made| made.id.as_str())).await?;
     loose_objects::stage_written_files(scope, files, "imported").await?;
+    let mut mapped_authors: BTreeSet<(String, String)> = BTreeSet::new();
     match blocks {
         NewBlocks::Whole(blocks) => {
+            if block_creators == BlockCreators::Prevalidated {
+                members::collect_mapped_authors(containers, blocks, user_id, &mut mapped_authors);
+                members::check_mapped_authors(scope, &mapped_authors).await?;
+            }
             let how = (body_files, Telling::Nobody);
             blocks::store_blocks(
                 scope,
@@ -381,8 +384,16 @@ pub(crate) async fn create_containers<E>(
             .await?;
         }
         NewBlocks::Streamed(batches) => {
-            stream_block_batches_in_tx(scope, user_id, body_files, block_creators, batches, abort)
-                .await?;
+            blocks::stream_block_batches(
+                scope,
+                containers,
+                user_id,
+                (body_files, block_creators),
+                batches,
+                &mut mapped_authors,
+                abort,
+            )
+            .await?;
         }
     }
     if let Some(first) = new_cards.first() {
@@ -405,6 +416,7 @@ pub(crate) async fn create_containers<E>(
     }
     insert_schedules(scope, containers, schedules).await?;
     let made_members = add_members(scope, containers, creator, members).await?;
+    members::hold_mapped_authors(scope, &mapped_authors).await?;
     loose_objects::commit_written_files(scope, files, settlement, blobs).await?;
     Ok(made_members)
 }
@@ -417,74 +429,6 @@ pub(crate) async fn create_whole(
     user_id: &str,
 ) -> Result<Vec<ContainerMember>, StoreError> {
     create_containers(scope, new, user_id, &mut None).await
-}
-
-async fn stream_block_batches_in_tx<E>(
-    scope: &mut Scope<'_>,
-    user_id: &str,
-    new_files: NewBodyFiles,
-    creators: BlockCreators,
-    mut batches: tokio::sync::mpsc::Receiver<StreamBatch<E>>,
-    abort: &mut Option<StreamAbort<E>>,
-) -> Result<(), StoreError> {
-    let now = scope.now_millis();
-    let mut named = Vec::new();
-    let mut finished = false;
-    let mut rooms = CardRooms::default();
-    while let Some(next) = batches.recv().await {
-        let mut batch = match next {
-            StreamBatch::Batch(batch) => batch,
-            StreamBatch::Done => {
-                finished = true;
-                break;
-            }
-            StreamBatch::Err(error) => {
-                *abort = Some(StreamAbort::Producer(error));
-                return Err(StoreError::NoRows);
-            }
-        };
-        if batch.is_empty() {
-            continue;
-        }
-        for block in &batch {
-            block
-                .validate()
-                .map_err(|source| StoreError::InvalidBlock {
-                    id: block.id.clone(),
-                    source,
-                })?;
-        }
-        for index in blocks::parents_first(&batch) {
-            let block = &mut batch[index];
-            let writer = if creators == BlockCreators::Prevalidated && !block.created_by.is_empty()
-            {
-                block.created_by.clone()
-            } else {
-                user_id.to_owned()
-            };
-            named.extend(
-                blocks::insert_block_among(
-                    scope,
-                    block,
-                    &writer,
-                    Some(now),
-                    Written {
-                        new_files,
-                        body_write: BodyWrite::Whole,
-                        telling: Telling::Nobody,
-                    },
-                    &mut rooms,
-                    Posting::WithTheirBoard,
-                )
-                .await?,
-            );
-        }
-    }
-    if !finished {
-        *abort = Some(StreamAbort::Incomplete);
-        return Err(StoreError::NoRows);
-    }
-    card_values::check_named_cards(scope, &named).await
 }
 
 fn map_stream_outcome<T, E>(

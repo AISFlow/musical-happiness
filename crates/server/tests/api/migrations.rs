@@ -4,8 +4,11 @@
 use std::io::{Cursor, Write as _};
 
 use base64::Engine as _;
-use fvoci_model::{BlockType, Container, ContainerVisibility};
-use fvoci_store::BlockFilter;
+use fvoci_model::{
+    Block, BlockType, Container, ContainerKind, ContainerVisibility, ContainersAndBlocks,
+    WorkspaceRole, new_id,
+};
+use fvoci_store::{BlockFilter, NewContainers, Paging, StoreError};
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
 use serde_json::{Value, json};
@@ -301,14 +304,42 @@ async fn trello_json_multipart_inspect_and_author_mapped_commit_with_duplicate_s
         .find(|b| b.title == "Ship Wizard")
         .expect("card");
     assert_eq!(card.created_by, alice_me.id);
+    assert_eq!(
+        card.modified_by, importer_id,
+        "mapped card must preserve authenticated importer as modified_by"
+    );
+    let events = ts
+        .app
+        .store()
+        .card_events(
+            &card.id,
+            Paging {
+                page: 0,
+                per_page: std::num::NonZeroU32::new(50).expect("non-zero"),
+            },
+        )
+        .await
+        .expect("card events");
+    assert!(
+        !events.is_empty()
+            && events
+                .iter()
+                .all(|ev| ev.actor_id.as_deref() == Some(importer_id.as_str())),
+        "card_events actor_id must record the importer, not the mapped author"
+    );
     let comments: Vec<_> = blocks
         .iter()
         .filter(|b| b.block_type == BlockType::Comment)
         .collect();
     assert_eq!(comments.len(), 2);
-    assert!(comments.iter().any(|c| c.created_by == alice_me.id));
+    assert!(
+        comments
+            .iter()
+            .any(|c| c.created_by == alice_me.id && c.modified_by == importer_id)
+    );
     assert!(comments.iter().any(|c| {
         c.created_by == importer_id
+            && c.modified_by == importer_id
             && c.body
                 .as_ref()
                 .is_some_and(|b| b.text().contains("가져옴: Former Contractor"))
@@ -353,6 +384,7 @@ async fn obsidian_docx_csv_and_fvoci_formats_sniff_and_commit() {
         "Research Vault"
     );
     assert_eq!(obs_commit["createdContainers"][0]["kind"], "wiki");
+    assert_eq!(obs_commit["summary"]["format"], "obsidian");
 
     let docx = minimal_docx("주간 회의록", "소프트 랜딩 마법사 점검");
     let doc_upload =
@@ -363,6 +395,7 @@ async fn obsidian_docx_csv_and_fvoci_formats_sniff_and_commit() {
     let doc_commit = commit_upload(&ts.client, &json!({ "uploadId": doc_upload })).await;
     assert_eq!(doc_commit["createdContainers"][0]["kind"], "wiki");
     assert_eq!(doc_commit["summary"]["imported"]["pages"], 1);
+    assert_eq!(doc_commit["summary"]["format"], "document");
 
     let csv_bytes = b"Title,Stage,Due\nTask A,Doing,2026-12-10\nTask B,Done,2026-12-12\n";
     let csv_upload =
@@ -373,6 +406,7 @@ async fn obsidian_docx_csv_and_fvoci_formats_sniff_and_commit() {
     let csv_commit = commit_upload(&ts.client, &json!({ "uploadId": csv_upload })).await;
     assert_eq!(csv_commit["createdContainers"][0]["kind"], "board");
     assert_eq!(csv_commit["summary"]["imported"]["cards"], 2);
+    assert_eq!(csv_commit["summary"]["format"], "spreadsheet");
 
     let board = ts
         .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
@@ -440,4 +474,328 @@ async fn malicious_migration_zips_refuse_traversal_symlinks_and_zip_bombs() {
         .await;
     assert_eq!(bomb_commit.status.as_u16(), 413);
     ts.teardown().await;
+}
+
+fn fvoci_board_entry(board_id: &str, title: &str) -> Vec<u8> {
+    let line = json!({
+        "type": "container",
+        "data": {
+            "id": board_id,
+            "workspaceId": TEST_WORKSPACE_ID,
+            "kind": "board",
+            "title": title,
+            "visibility": "private",
+            "minimumRole": "editor",
+        }
+    });
+    format!("{line}\n").into_bytes()
+}
+
+#[tokio::test]
+async fn fvoci_skip_duplicates_validates_header_and_skips_partial_duplicates_cleanly() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let existing = ts
+        .create_board(TEST_WORKSPACE_ID, ContainerVisibility::Private)
+        .await;
+    let existing_title = existing.title.clone();
+
+    // 1) Corrupt archive missing version.json must fail 400 even when skipDuplicates=true matches existing title.
+    let corrupt_zip = build_zip(&[(
+        "b1/container.jsonl",
+        &fvoci_board_entry(&new_id(), &existing_title),
+    )]);
+    let corrupt_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "corrupt.fvoci", &corrupt_zip).await;
+    let corrupt_res = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/commit"),
+            &json!({ "uploadId": corrupt_upload, "format": "fvoci", "skipDuplicates": true }),
+        )
+        .await;
+    assert_eq!(corrupt_res.status.as_u16(), 400);
+
+    // 2) Mixed archive (1 existing board + 1 new board) with skipDuplicates=true skips ONLY the existing board.
+    let version = br#"{"version":1,"date":1700000000000}"#;
+    let mixed_zip = build_zip(&[
+        ("version.json", version),
+        (
+            "b1/container.jsonl",
+            &fvoci_board_entry(&new_id(), &existing_title),
+        ),
+        (
+            "b2/container.jsonl",
+            &fvoci_board_entry(&new_id(), "Brand New Board"),
+        ),
+    ]);
+    let mixed_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "mixed.fvoci", &mixed_zip).await;
+    let mixed_commit = commit_upload(
+        &ts.client,
+        &json!({ "uploadId": mixed_upload, "format": "fvoci", "skipDuplicates": true }),
+    )
+    .await;
+    assert_eq!(mixed_commit["summary"]["imported"]["boards"], 1);
+    assert_eq!(
+        mixed_commit["createdContainers"].as_array().map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        mixed_commit["createdContainers"][0]["title"],
+        "Brand New Board"
+    );
+    assert_eq!(
+        mixed_commit["summary"]["skipped"].as_array().map(Vec::len),
+        Some(1)
+    );
+    let all_containers: Vec<Container> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers"))
+        .await
+        .ok_json();
+    let existing_count = all_containers
+        .iter()
+        .filter(|c| c.title == existing_title)
+        .count();
+    assert_eq!(
+        existing_count, 1,
+        "existing board must not be duplicated during partial-duplicate fvoci commit"
+    );
+
+    // 3) Archive containing a diary is refused upfront by inspect on a shared org workspace.
+    let diary_line = json!({
+        "type": "container",
+        "data": {
+            "id": new_id(),
+            "workspaceId": TEST_WORKSPACE_ID,
+            "kind": "diary",
+            "title": "My Private Diary",
+            "visibility": "private",
+            "minimumRole": "editor",
+        }
+    });
+    let diary_zip = build_zip(&[
+        ("version.json", version),
+        ("d1/container.jsonl", format!("{diary_line}\n").as_bytes()),
+    ]);
+    let diary_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "diary.fvoci", &diary_zip).await;
+    let diary_inspect = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/inspect"),
+            &json!({ "uploadId": diary_upload }),
+        )
+        .await;
+    assert_eq!(diary_inspect.status.as_u16(), 400);
+    ts.teardown().await;
+}
+
+#[tokio::test]
+async fn blue_team_regressions_throttling_toctou_extensions_atomicity_guests_and_missing_file() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let importer_id = ts.client.me().await.id;
+    let alice_me = ts.add_user("alice_bt").await.me().await;
+    let guest_id = ts.stranger().await;
+    ts.app
+        .store()
+        .add_workspace_member(TEST_WORKSPACE_ID, &guest_id, WorkspaceRole::Guest)
+        .await
+        .expect("add guest");
+
+    // 1) Inspect concurrency slot (429) on both uploadId and multipart when an import slot is held.
+    let trello_json = sample_trello_export();
+    let upload_slot = upload_tus_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "trello-export.txt",
+        &trello_json,
+    )
+    .await;
+    {
+        let _held = ts.app.start_import(&importer_id).expect("hold slot");
+        let busy_json = ts
+            .client
+            .post(
+                &format!("{TEST_WS}/migrations/inspect"),
+                &json!({ "uploadId": upload_slot }),
+            )
+            .await;
+        assert_eq!(busy_json.status.as_u16(), 429);
+        let busy_mp = Client::send(
+            ts.client
+                .request(Method::POST, &format!("{TEST_WS}/migrations/inspect"))
+                .multipart(
+                    Form::new().part("file", Part::bytes(trello_json.clone()).file_name("a.json")),
+                ),
+        )
+        .await;
+        assert_eq!(busy_mp.status.as_u16(), 429);
+    }
+
+    // 2) Extension-mismatch consistency (trello-export.txt) + availableMembers excludes Guests.
+    let inspected_txt = inspect_upload(&ts.client, &upload_slot).await;
+    assert_eq!(inspected_txt["detectedFormat"], "trello");
+    let available = inspected_txt["availableMembers"]
+        .as_array()
+        .expect("availableMembers");
+    assert!(available.iter().any(|m| m["id"] == alice_me.id));
+    assert!(!available.iter().any(|m| m["id"] == guest_id));
+    let commit_txt = commit_upload(
+        &ts.client,
+        &json!({ "uploadId": upload_slot, "format": "trello" }),
+    )
+    .await;
+    assert_eq!(commit_txt["summary"]["format"], "trello");
+    assert_eq!(commit_txt["summary"]["imported"]["boards"], 1);
+
+    // 3) Obsidian ZIP named `vault.fvoci` sniffs and commits consistently without double-open error.
+    let obs_zip = build_zip(&[("Notes.md", b"# Vault\n")]);
+    let obs_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "vault.fvoci", &obs_zip).await;
+    assert_eq!(
+        inspect_upload(&ts.client, &obs_upload).await["detectedFormat"],
+        "obsidian"
+    );
+    let obs_commit = commit_upload(&ts.client, &json!({ "uploadId": obs_upload })).await;
+    assert_eq!(obs_commit["summary"]["format"], "obsidian");
+
+    // 4) Missing staged archive file during inspect returns 404 (not 500).
+    let vanished_upload =
+        upload_tus_import(&ts.client, TEST_WORKSPACE_ID, "vanished.json", &trello_json).await;
+    std::fs::remove_file(
+        ts.config
+            .tmp_dir()
+            .join("tus-imports")
+            .join(format!("{vanished_upload}.archive")),
+    )
+    .expect("remove staged file");
+    let vanished_res = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/inspect"),
+            &json!({ "uploadId": vanished_upload }),
+        )
+        .await;
+    assert_eq!(vanished_res.status.as_u16(), 404);
+
+    assert_csv_dup_and_atomic_doc(&ts).await;
+    assert_toctou_refuses_bad_authors(&ts, &importer_id, &guest_id).await;
+    ts.teardown().await;
+}
+
+async fn assert_csv_dup_and_atomic_doc(ts: &crate::common::TestServer) {
+    // 5) Long-stem (210-char) CSV duplicate detection matches board_title_of truncation cleanly.
+    let long_name = format!("{}.csv", "a".repeat(210));
+    let csv = b"Title,Status\nItem 1,Todo\n";
+    let initial_upload = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, &long_name, csv).await;
+    let initial_commit = commit_upload(&ts.client, &json!({ "uploadId": initial_upload })).await;
+    assert_eq!(
+        initial_commit["summary"]["imported"]["boards"], 1,
+        "initial long-stem CSV commit must create 1 board"
+    );
+    let dup_upload = upload_tus_import(&ts.client, TEST_WORKSPACE_ID, &long_name, csv).await;
+    let dup_commit = commit_upload(
+        &ts.client,
+        &json!({ "uploadId": dup_upload, "skipDuplicates": true }),
+    )
+    .await;
+    assert_eq!(
+        dup_commit["createdContainers"],
+        json!([]),
+        "duplicate long-stem CSV must create zero containers"
+    );
+    assert_eq!(
+        dup_commit["summary"]["format"], "spreadsheet",
+        "skipped spreadsheet summary must report spreadsheet format"
+    );
+    assert_eq!(
+        dup_commit["summary"]["skipped"].as_array().map(Vec::len),
+        Some(1),
+        "duplicate long-stem CSV must record 1 skipped board"
+    );
+
+    // 6) Atomic commit_document: corrupt `.docx` fails with 422 and leaves ZERO orphan empty Wikis.
+    let before_wikis: Vec<Container> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers"))
+        .await
+        .ok_json();
+    let bad_doc_upload = upload_tus_import(
+        &ts.client,
+        TEST_WORKSPACE_ID,
+        "broken.docx",
+        b"PK\x03\x04not-a-valid-docx-archive",
+    )
+    .await;
+    let bad_doc_res = ts
+        .client
+        .post(
+            &format!("{TEST_WS}/migrations/commit"),
+            &json!({ "uploadId": bad_doc_upload, "format": "document" }),
+        )
+        .await;
+    assert_eq!(
+        bad_doc_res.status.as_u16(),
+        422,
+        "corrupt docx commit must fail with 422"
+    );
+    let after_wikis: Vec<Container> = ts
+        .client
+        .get(&format!("{TEST_WS}/containers"))
+        .await
+        .ok_json();
+    assert_eq!(
+        after_wikis.len(),
+        before_wikis.len(),
+        "failed commit_document must never leave an orphan empty Wiki"
+    );
+}
+
+async fn assert_toctou_refuses_bad_authors(
+    ts: &crate::common::TestServer,
+    importer_id: &str,
+    guest_id: &str,
+) {
+    // 7) In-transaction TOCTOU enforcement in Store::create_containers(preserving_block_creators):
+    // guest or non-member block.created_by is rejected atomically with StoreError::Refused (400).
+    for bad_author in [guest_id.to_owned(), new_id()] {
+        let cid = new_id();
+        let mut cab = ContainersAndBlocks {
+            containers: vec![Container {
+                id: cid.clone(),
+                workspace_id: TEST_WORKSPACE_ID.to_owned(),
+                kind: ContainerKind::Board,
+                title: "TOCTOU Guard Board".to_owned(),
+                visibility: ContainerVisibility::Private,
+                ..Container::default()
+            }],
+            blocks: vec![Block {
+                id: new_id(),
+                container_id: cid.clone(),
+                block_type: BlockType::Card,
+                title: "Spoofed Card".to_owned(),
+                created_by: bad_author,
+                ..Block::default()
+            }],
+        };
+        let err = ts
+            .app
+            .store()
+            .create_containers(
+                NewContainers::whole(&mut cab).preserving_block_creators(),
+                importer_id,
+            )
+            .await
+            .map_err(StoreError::from)
+            .expect_err("guest or non-member block creator must be rejected inside transaction");
+        assert!(
+            matches!(err, StoreError::Refused(_)),
+            "expected StoreError::Refused, got {err:?}"
+        );
+        assert!(
+            ts.app.store().get_container(&cid).await.is_err(),
+            "rejected transaction must leave zero containers persisted"
+        );
+    }
 }

@@ -17,6 +17,7 @@ use fvoci_model::{
 };
 
 use super::bundle::{BundleEntry, SafeBundle};
+use super::staged_authors::StagedAuthors;
 use super::staged_blobs::StagedBlobs;
 use super::summary::{BundleLimits, ImportCounts, ImportSummary};
 use super::zip_name::spelled;
@@ -51,6 +52,7 @@ pub(crate) struct StagedContainer {
 pub(crate) struct StagedArchive {
     pub(crate) containers: Vec<StagedContainer>,
     pub(crate) summary: ImportSummary,
+    pub(crate) authors: StagedAuthors,
 }
 
 /// File prepared for streaming into [`StreamingBlobSink`](crate::app::blob_sink::StreamingBlobSink).
@@ -185,6 +187,7 @@ async fn prepare_staged_off_thread(
         modified_by: options.modified_by.clone(),
         page_limits: options.page_limits,
         author_map: std::sync::Arc::clone(&options.author_map),
+        skip_existing: std::sync::Arc::clone(&options.skip_existing),
     };
     tokio::task::spawn_blocking(move || {
         prepare_staged_for_commit(staged, &blocking_opts, &limits, &org_id)
@@ -208,6 +211,7 @@ fn prepare_staged_for_commit(
     let StagedArchive {
         containers: staged_containers,
         summary,
+        authors: _,
     } = staged;
     let (combined, staged_files_by_index) =
         validate_and_merge_staged(staged_containers, options, limits)?;

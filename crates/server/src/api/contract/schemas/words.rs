@@ -76,8 +76,10 @@ pub(in crate::api::contract) const WORDS: &[(&str, Members)] = &[
     ("MigrationTargetModule", Members::AsWritten),
     ("InspectMigrationRequest", Members::AsWritten),
     ("DetectedMigrationAuthor", Members::All),
+    ("MigrationWorkspaceMember", Members::All),
     ("InspectMigrationResponse", Members::All),
     ("CommitMigrationRequest", Members::Only(&["uploadId"])),
+    ("MigrationSummary", Members::AllBut(&["warningsOmitted"])),
     ("CreatedMigrationContainer", Members::All),
     ("CommitMigrationResponse", Members::All),
 ];

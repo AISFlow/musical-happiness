@@ -6,23 +6,15 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use fvoci_model::{Block, BlockType, Body, OrgRole, WorkspaceMember, WorkspaceRole, is_id};
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::authors_scan::{BundleAuthorIndex, TrelloAuthorIndex};
 use super::registry::{
     DetectedMigrationAuthor, MAX_AUTHOR_KEY_CHARS, MAX_AUTHOR_MAP_ENTRIES, MAX_DETECTED_AUTHORS,
 };
 use crate::app::App;
 use crate::app::import::markdown::{blocks_to_body, text_paragraph};
 use crate::app::import::staged::StagedArchive;
+use crate::app::import::staged_authors::{StagedAuthor, normalize_person_token};
 use crate::app::import::summary::truncate_chars;
 use crate::error::AppError;
-
-/// Raw external author candidate before workspace member matching.
-#[derive(Debug, Clone)]
-pub(super) struct RawExternalAuthor {
-    pub(super) external_key: String,
-    pub(super) display_name: String,
-    pub(super) email: Option<String>,
-}
 
 /// Validates every entry in a client-supplied `author_map` against active non-guest
 /// members of `workspace_id` behind `org_wall`.
@@ -75,24 +67,18 @@ pub(super) async fn validate_author_map(
 /// email addresses to non-organization-administrators.
 pub(super) async fn match_authors_to_workspace(
     app: &App,
-    workspace_id: &str,
+    members: &[WorkspaceMember],
     caller_id: &str,
     org_role: Option<OrgRole>,
-    raw_authors: Vec<RawExternalAuthor>,
+    raw_authors: Vec<StagedAuthor>,
 ) -> Result<Vec<DetectedMigrationAuthor>, AppError> {
     if raw_authors.is_empty() {
         return Ok(Vec::new());
     }
-    let members: Vec<WorkspaceMember> = app
-        .workspace_members(workspace_id)
-        .await?
-        .into_iter()
-        .filter(|member| member.role != WorkspaceRole::Guest)
-        .collect();
 
     let can_match_all_emails = org_role == Some(OrgRole::Admin);
     let mut email_by_user_id: HashMap<String, String> = HashMap::new();
-    for member in &members {
+    for member in members {
         if (can_match_all_emails || member.user_id == caller_id)
             && let Ok(user) = app.user(&member.user_id).await
             && !user.email.is_empty()
@@ -103,7 +89,7 @@ pub(super) async fn match_authors_to_workspace(
 
     let mut out = Vec::with_capacity(raw_authors.len().min(MAX_DETECTED_AUTHORS));
     for author in raw_authors.into_iter().take(MAX_DETECTED_AUTHORS) {
-        let suggested_member_id = suggest_member(&author, &members, &email_by_user_id);
+        let suggested_member_id = suggest_member(&author, members, &email_by_user_id);
         out.push(DetectedMigrationAuthor {
             external_key: author.external_key,
             display_name: author.display_name,
@@ -115,7 +101,7 @@ pub(super) async fn match_authors_to_workspace(
 }
 
 fn suggest_member(
-    author: &RawExternalAuthor,
+    author: &StagedAuthor,
     members: &[WorkspaceMember],
     emails_by_id: &HashMap<String, String>,
 ) -> Option<String> {
@@ -171,78 +157,27 @@ pub(super) fn normalize_handle(text: &str) -> String {
         .collect()
 }
 
-pub(super) fn normalize_person_token(text: &str) -> String {
-    text.trim()
-        .nfc()
-        .filter(|ch| !ch.is_whitespace())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
 /// Applies validated `author_map` overrides (and preserved fallback attribution notes)
-/// to a [`StagedArchive`] for Trello before atomic persistence.
-pub(super) fn apply_trello_authors(
+/// to a [`StagedArchive`] by exact generated `block.id` before atomic persistence.
+pub(super) fn apply_staged_authors(
     staged: &mut StagedArchive,
-    index: &TrelloAuthorIndex,
     author_map: &HashMap<String, String>,
 ) {
-    let Some(board) = staged.containers.first_mut() else {
-        return;
-    };
-    for block in &mut board.blocks {
-        if block.block_type != BlockType::Card {
-            continue;
-        }
-        let norm_title: String = block.title.trim().nfc().collect();
-        if let Some(assigned) = index.card_authors_by_title.get(&norm_title) {
-            if let Some((_, mapped_id)) = assigned
-                .iter()
-                .find_map(|(key, _)| author_map.get(key).map(|uid| (key, uid)))
-            {
-                block.created_by.clone_from(mapped_id);
-            } else if let Some((_, first_name)) = assigned.first() {
-                append_attribution_if_needed(block, first_name);
-            }
-        }
-    }
-    let comment_blocks: Vec<&mut Block> = board
-        .blocks
-        .iter_mut()
-        .filter(|b| b.block_type == BlockType::Comment)
-        .collect();
-    for (block, (_, ext_key, _)) in comment_blocks
-        .into_iter()
-        .zip(&index.comment_keys_by_card_and_order)
-    {
-        if let Some(mapped_id) = author_map.get(ext_key) {
-            block.created_by.clone_from(mapped_id);
-        }
-    }
-}
-
-/// Applies validated `author_map` overrides (and preserved fallback attribution notes)
-/// to a [`StagedArchive`] for Notion / Obsidian bundles before atomic persistence.
-pub(super) fn apply_bundle_authors(
-    staged: &mut StagedArchive,
-    index: &BundleAuthorIndex,
-    author_map: &HashMap<String, String>,
-) {
-    if index.by_item_title.is_empty() {
+    let by_block = &staged.authors.by_block_id;
+    if by_block.is_empty() {
         return;
     }
     for container in &mut staged.containers {
         for block in &mut container.blocks {
-            if !matches!(block.block_type, BlockType::Card | BlockType::Page) {
-                continue;
-            }
-            let norm_title: String = block.title.trim().nfc().collect();
-            let Some((ext_key, display_name)) = index.by_item_title.get(&norm_title) else {
+            let Some(candidates) = by_block.get(&block.id) else {
                 continue;
             };
-            if let Some(mapped_id) = author_map.get(ext_key) {
+            if let Some(mapped_id) = candidates.iter().find_map(|(key, _)| author_map.get(key)) {
                 block.created_by.clone_from(mapped_id);
-            } else {
-                append_attribution_if_needed(block, display_name);
+            } else if block.block_type != BlockType::Comment
+                && let Some((_, first_name)) = candidates.first()
+            {
+                append_attribution_if_needed(block, first_name);
             }
         }
     }

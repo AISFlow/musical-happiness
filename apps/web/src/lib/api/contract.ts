@@ -8068,7 +8068,7 @@ export interface paths {
          *     refused before claiming (`400` on `authorMap` or `429` when an import is already
          *     running).
          *
-         *     Returns the structured `ImportSummary` together with `createdContainers` carrying
+         *     Returns the structured `MigrationSummary` together with `createdContainers` carrying
          *     direct 1-click navigation paths, `sourceProduct`, and `conceptBridgeKey` for the
          *     post-import Soft-Landing Launchpad. For non-guest members of the workspace (`session`
          *     only).
@@ -8095,14 +8095,15 @@ export interface paths {
          *     storage mutations. Accepts either a JSON body `{ "uploadId": "..." }` naming a
          *     completed TUS `purpose=import` upload session (which remains open for a subsequent
          *     `commitMigration` call) or a `multipart/form-data` form carrying a `file` part of at
-         *     most 64 MiB.
+         *     most 64 MiB (streamed to bounded scratch storage).
          *
          *     Supported formats include native `.fvoci` archives, Notion Markdown & CSV `.zip`
          *     exports (including nested `.zip` archives), Obsidian / Markdown `.zip` vaults, Trello
          *     board `.json` exports, `.hwp` / `.hwpx` / `.docx` documents, and `.xlsx` / `.csv` /
          *     `.tsv` spreadsheets. Enforces bounded decompression, entry count, compression ratio,
-         *     filename, and JSON safety limits, and suggests matching workspace members for
-         *     discovered external authors. For non-guest members of the workspace (`session` only).
+         *     filename, concurrency slot, and JSON safety limits, and returns matching workspace
+         *     members alongside `availableMembers`. For non-guest members of the workspace (`session`
+         *     only).
          */
         post: operations["inspectMigration"];
         delete?: never;
@@ -11823,7 +11824,7 @@ export interface components {
             /** @description Human-readable source product name. */
             sourceProduct: string;
             /** @description Counts, created container IDs, skipped items, and warnings. */
-            summary: components["schemas"]["ImportSummary"];
+            summary: components["schemas"]["MigrationSummary"];
         };
         /**
          * @description A card in short, as a list gives it with `compact=true` (`getCards`): enough to tell
@@ -13697,6 +13698,8 @@ export interface components {
         InspectMigrationResponse: {
             /** @description Bundled local attachment/image count (or external linked attachment count for Trello). */
             attachmentCount: number;
+            /** @description Active non-guest members of the target workspace eligible for `authorMap`. */
+            availableMembers: components["schemas"]["MigrationWorkspaceMember"][];
             /** @description Concept & terminology bridge key matching the detected source tool. */
             conceptBridgeKey: components["schemas"]["ConceptBridgeKey"];
             /** @description External authors discovered in the export with workspace member suggestions. */
@@ -14307,10 +14310,39 @@ export interface components {
          */
         MigrationFormat: "fvoci" | "notion" | "obsidian" | "trello" | "document" | "spreadsheet";
         /**
+         * @description Result summary returned inside `CommitMigrationResponse` with the accurate
+         *     `MigrationFormat` that was committed.
+         */
+        MigrationSummary: {
+            /** @description Identifiers of the newly created containers, in creation order. */
+            containerIds: string[];
+            /** @description Registered migration format that was committed. */
+            format: components["schemas"]["MigrationFormat"];
+            /** @description Counts of items stored in the workspace. */
+            imported: components["schemas"]["ImportCounts"];
+            /** @description Native archive members left out because they are not in the workspace. */
+            membersLeftOut: number;
+            /** @description Items skipped during conversion or duplicate filtering. */
+            skipped: components["schemas"]["ImportWarning"][];
+            /** @description Non-fatal degradation notices (e.g. external URLs kept as links). */
+            warnings: components["schemas"]["ImportWarning"][];
+            /** @description Number of additional skipped items or warnings omitted past the warning cap. */
+            warningsOmitted?: number;
+        };
+        /**
          * @description Destination fvoci module family created or populated by a migration format.
          * @enum {string}
          */
         MigrationTargetModule: "board" | "wiki" | "diary" | "journal" | "reader" | "catalog" | "course";
+        /** @description Active non-guest member of the target workspace eligible as an `authorMap` target. */
+        MigrationWorkspaceMember: {
+            /** @description Member display name (empty when unset). */
+            displayName: string;
+            /** @description Active workspace member UUID. */
+            id: string;
+            /** @description Member username (handle). */
+            username: string;
+        };
         /**
          * @description The minimum role of a board: the role a user gets who joins the board, or is added
          *     to it by somebody who does not manage its roles.
@@ -32974,7 +33006,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Read-only format detection, concept bridge key, item estimates, author suggestions, and dry-run warnings. */
+            /** @description Read-only format detection, concept bridge key, item estimates, author suggestions, available workspace members, and dry-run warnings. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -32994,6 +33026,15 @@ export interface operations {
             };
             /** @description Document or spreadsheet cannot be parsed (`document_encrypted`, `document_unreadable`, `spreadsheet_unreadable`, etc.). */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An import or inspection is already running for this user or the server (`import_running` or `server_imports_busy`). */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -5,7 +5,7 @@
 import type { ContainerKind } from '../logic/wire.ts';
 
 import type { UploadOptions } from './backend-model.ts';
-import type { ImportSummary, ImportWarning } from './import-types.ts';
+import type { ImportCounts, ImportWarning } from './import-types.ts';
 
 /** Source format identifiers registered in the server's extensible `MIGRATION_REGISTRY`. */
 export type MigrationFormat =
@@ -36,6 +36,13 @@ export interface DetectedMigrationAuthor {
   readonly suggestedMemberId: string | null;
 }
 
+/** Active non-guest member of the target workspace eligible as an author-mapping target. */
+export interface MigrationWorkspaceMember {
+  readonly id: string;
+  readonly username: string;
+  readonly displayName: string;
+}
+
 /** Read-only dry-run inspection response (`POST /api/v1/w/{workspaceId}/migrations/inspect`). */
 export interface InspectMigrationResponse {
   readonly detectedFormat: MigrationFormat;
@@ -45,6 +52,7 @@ export interface InspectMigrationResponse {
   readonly estimatedItems: number;
   readonly attachmentCount: number;
   readonly detectedAuthors: readonly DetectedMigrationAuthor[];
+  readonly availableMembers: readonly MigrationWorkspaceMember[];
   readonly warnings: readonly ImportWarning[];
 }
 
@@ -72,9 +80,20 @@ export interface CreatedMigrationContainer {
   readonly path: string;
 }
 
+/** Commit summary stamped with the exact committed `MigrationFormat`. */
+export interface MigrationSummary {
+  readonly format: MigrationFormat;
+  readonly imported: ImportCounts;
+  readonly membersLeftOut: number;
+  readonly containerIds: readonly string[];
+  readonly skipped: readonly ImportWarning[];
+  readonly warnings: readonly ImportWarning[];
+  readonly warningsOmitted?: number;
+}
+
 /** Commit response (`POST /api/v1/w/{workspaceId}/migrations/commit`). */
 export interface CommitMigrationResponse {
-  readonly summary: ImportSummary;
+  readonly summary: MigrationSummary;
   readonly createdContainers: readonly CreatedMigrationContainer[];
   readonly detectedFormat: MigrationFormat;
   readonly sourceProduct: string;

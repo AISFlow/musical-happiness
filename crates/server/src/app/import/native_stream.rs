@@ -29,7 +29,7 @@ use serde_json::value::RawValue;
 
 use super::archive::{Archive, entry_name};
 use super::places::{self, BlockPlace};
-use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES, file_names_of, missing_files_of};
+use super::{ArchiveFiles, ImportOptions, MAX_JSONL_BYTES};
 use crate::auth::now_millis;
 use crate::error::{AppError, Reason};
 use fvoci_store::StoreError;
@@ -83,14 +83,6 @@ pub(super) struct RawArchiveLine {
     #[serde(rename = "type")]
     pub(super) line_type: String,
     pub(super) data: Option<Box<RawValue>>,
-}
-
-/// Optional archive-only metadata carried alongside a `container` JSONL line.
-#[derive(Default, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct ArchiveContainerExtras {
-    file_names: Option<Value>,
-    missing_files: Option<Value>,
 }
 
 /// Typed `block` wire payload keeping `body` as `Option<Box<RawValue>>` so large card/page
@@ -202,7 +194,7 @@ pub(super) fn decode_archive_block(raw_data: &str, line_number: usize) -> Result
 pub(crate) struct BlockMeta {
     line_number: usize,
     pub(crate) id: String,
-    container_idx: Option<usize>,
+    pub(super) container_idx: Option<usize>,
     parent_id: String,
     pub(crate) block_type: BlockType,
     is_template: bool,
@@ -234,7 +226,7 @@ pub(crate) struct ScannedBoard {
     pub(crate) keep: Vec<bool>,
     referenced: HashSet<String>,
     pub(super) external_refs: HashSet<String>,
-    pub(super) diaries: u32,
+    pub(crate) diaries: u32,
 }
 
 /// Compact identifier-renewal plan for Pass 2 of one `container.jsonl` entry.
@@ -502,15 +494,7 @@ impl ScanAccum {
                 "a trip cannot be imported from an archive (line {line_number}): import its workbook"
             )));
         }
-        let extras: ArchiveContainerExtras = serde_json::from_str(raw_data).unwrap_or_default();
-        if let Some(file_names) = extras.file_names {
-            let wrapper = serde_json::json!({ "fileNames": file_names });
-            self.files.names.extend(file_names_of(&wrapper));
-        }
-        if let Some(missing_files) = extras.missing_files {
-            let wrapper = serde_json::json!({ "missingFiles": missing_files });
-            self.files.missing.extend(missing_files_of(&wrapper));
-        }
+        recheck::collect_archive_file_extras(&mut self.files, raw_data);
         modified_by.clone_into(&mut container.modified_by);
         container.updated_at = self.now;
         container.deleted_at = None;
@@ -968,7 +952,7 @@ fn assign_block_ids(
     )
 }
 
-mod recheck;
+pub(super) mod recheck;
 pub(super) use recheck::recheck_planned_fields;
 
 #[cfg(test)]

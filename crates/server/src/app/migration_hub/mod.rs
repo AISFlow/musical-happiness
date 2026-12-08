@@ -6,19 +6,18 @@
 //! and atomic author-mapped commit.
 
 mod authors;
-mod authors_scan;
 mod commit;
 mod commit_files;
 mod inspect;
 mod inspect_native;
 mod registry;
 
-use std::io::Write as _;
+use std::path::{Path, PathBuf};
 
 use fvoci_model::{CleanFilename, OrgRole, UploadPurpose, WorkspaceRole};
 
-use crate::app::App;
 use crate::app::doomed::Doomed;
+use crate::app::{App, Slot};
 use crate::auth::secret::new_secret;
 use crate::error::{AppError, Reason};
 
@@ -26,18 +25,66 @@ pub use registry::{
     CommitMigrationRequest, CommitMigrationResponse, ConceptBridgeKey, CreatedMigrationContainer,
     DetectedMigrationAuthor, InspectMigrationRequest, InspectMigrationResponse,
     MAX_INSPECT_MULTIPART_BYTES, MIGRATION_REGISTRY, MigrationFormat, MigrationFormatDescriptor,
-    MigrationTargetModule, ParseMigrationFormatError, container_route_path,
+    MigrationSummary, MigrationTargetModule, MigrationWorkspaceMember, ParseMigrationFormatError,
+    container_route_path,
 };
 
+/// Self-deleting temporary scratch directory holding a streamed multipart inspect payload.
+pub(crate) struct InspectScratch {
+    _guard: Doomed,
+    path: PathBuf,
+}
+
+impl InspectScratch {
+    /// Path to the streamed payload file inside the scratch directory.
+    #[must_use]
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
 impl App {
+    /// Creates an isolated self-deleting scratch file under `tmp_dir` for streaming a
+    /// multipart `/migrations/inspect` upload directly to disk without buffering 64 MiB in RAM.
+    ///
+    /// # Errors
+    ///
+    /// Returns 500 if the scratch directory or file cannot be created.
+    pub(crate) async fn open_inspect_scratch(
+        &self,
+    ) -> Result<(InspectScratch, tokio::fs::File), AppError> {
+        let temp_dir = self
+            .config()
+            .tmp_dir()
+            .join(format!("migration-inspect-{}", new_secret()));
+        tokio::fs::create_dir_all(&temp_dir).await.map_err(|e| {
+            AppError::internal(format_args!("cannot create inspect scratch dir: {e}"))
+        })?;
+        let guard = Doomed::directory(temp_dir.clone());
+        let path = temp_dir.join("payload.bin");
+        let file = tokio::fs::File::create(&path).await.map_err(|e| {
+            AppError::internal(format_args!("cannot create inspect scratch file: {e}"))
+        })?;
+        Ok((
+            InspectScratch {
+                _guard: guard,
+                path,
+            },
+            file,
+        ))
+    }
+
     /// Inspects an already-uploaded TUS `purpose == Import` archive session read-only
     /// (zero database mutations, upload remains open for subsequent commit).
+    ///
+    /// Acquires a bounded per-user/server import slot for the duration of inspection.
     ///
     /// # Errors
     ///
     /// Returns 404 if the workspace or upload does not belong to `user_id`, 400 if the
     /// upload is incomplete, for a file rather than an import, or fails format validation,
-    /// 413 if archive bounds are exceeded, or 422 on encrypted/unreadable documents.
+    /// 413 if archive bounds are exceeded, 422 on encrypted/unreadable documents, or 429
+    /// when concurrent import slots are saturated.
     pub async fn inspect_migration_upload(
         &self,
         upload_id: &str,
@@ -66,6 +113,7 @@ impl App {
         if upload.size <= 0 {
             return Err(AppError::bad_request("cannot inspect an empty upload"));
         }
+        let _slot = self.start_import(user_id)?;
         let archive_path = self.tus_import_path(&upload.id);
         inspect::sniff_and_inspect(
             self,
@@ -78,62 +126,42 @@ impl App {
         .await
     }
 
-    /// Inspects a standalone bounded multipart file payload (`<= 64 MiB`) read-only
-    /// using a self-deleting temporary scratch file (zero database mutations).
+    /// Inspects a streamed multipart scratch file (`<= 64 MiB`) read-only while holding
+    /// the caller's pre-acquired import [`Slot`] (zero database mutations).
     ///
     /// # Errors
     ///
     /// Returns 404 if `user_id` is not a non-guest member of `workspace_id`, 400/413/422
     /// on filename, byte limit, or format validation failures, or 500 on I/O failure.
-    pub async fn inspect_migration_bytes(
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "internal handler entry threads streamed scratch file, bounds, and held slot"
+    )]
+    pub(crate) async fn inspect_migration_scratch(
         &self,
-        bytes: Vec<u8>,
+        scratch: &InspectScratch,
         file_name: &str,
+        byte_len: u64,
         user_id: &str,
         workspace_id: &str,
         org_role: Option<OrgRole>,
+        _slot: Slot,
     ) -> Result<InspectMigrationResponse, AppError> {
         self.require_import_workspace(workspace_id, user_id).await?;
         let clean_name = CleanFilename::parse(file_name).map_err(|unfit| {
             AppError::bad_request(format_args!("the uploaded filename {unfit}"))
         })?;
-        if bytes.is_empty() {
+        if byte_len == 0 {
             return Err(AppError::bad_request("cannot inspect an empty file"));
         }
-        let byte_len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if byte_len > MAX_INSPECT_MULTIPART_BYTES {
             return Err(AppError::payload_too_large(MAX_INSPECT_MULTIPART_BYTES)
                 .with_reason(Reason::FileTooLarge));
         }
 
-        let temp_dir = self
-            .config()
-            .tmp_dir()
-            .join(format!("migration-inspect-{}", new_secret()));
-        let scratch_file = temp_dir.join("payload.bin");
-        let doomed = tokio::task::spawn_blocking(move || {
-            std::fs::create_dir_all(&temp_dir).map_err(|e| {
-                AppError::internal(format_args!("cannot create inspect scratch dir: {e}"))
-            })?;
-            let guard = Doomed::directory(temp_dir);
-            let mut file = std::fs::File::create(&scratch_file).map_err(|e| {
-                AppError::internal(format_args!("cannot create inspect scratch file: {e}"))
-            })?;
-            file.write_all(&bytes).map_err(|e| {
-                AppError::internal(format_args!("cannot write inspect scratch file: {e}"))
-            })?;
-            file.flush().map_err(|e| {
-                AppError::internal(format_args!("cannot flush inspect scratch file: {e}"))
-            })?;
-            Ok::<_, AppError>((guard, scratch_file))
-        })
-        .await
-        .map_err(|e| AppError::internal(format_args!("inspect scratch worker failed: {e}")))??;
-
-        let (_guard, path) = doomed;
         inspect::sniff_and_inspect(
             self,
-            &path,
+            scratch.path(),
             clean_name.as_str(),
             user_id,
             workspace_id,

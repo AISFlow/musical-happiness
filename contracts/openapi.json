@@ -3846,7 +3846,7 @@
             "type": "string"
           },
           "summary": {
-            "$ref": "#/components/schemas/ImportSummary",
+            "$ref": "#/components/schemas/MigrationSummary",
             "description": "Counts, created container IDs, skipped items, and warnings."
           }
         },
@@ -7799,6 +7799,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "availableMembers": {
+            "description": "Active non-guest members of the target workspace eligible for `authorMap`.",
+            "items": {
+              "$ref": "#/components/schemas/MigrationWorkspaceMember"
+            },
+            "type": "array"
+          },
           "conceptBridgeKey": {
             "$ref": "#/components/schemas/ConceptBridgeKey",
             "description": "Concept & terminology bridge key matching the detected source tool."
@@ -7840,6 +7847,7 @@
         },
         "required": [
           "attachmentCount",
+          "availableMembers",
           "conceptBridgeKey",
           "detectedAuthors",
           "detectedFormat",
@@ -8890,6 +8898,59 @@
         ],
         "type": "string"
       },
+      "MigrationSummary": {
+        "description": "Result summary returned inside `CommitMigrationResponse` with the accurate\n`MigrationFormat` that was committed.",
+        "properties": {
+          "containerIds": {
+            "description": "Identifiers of the newly created containers, in creation order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "format": {
+            "$ref": "#/components/schemas/MigrationFormat",
+            "description": "Registered migration format that was committed."
+          },
+          "imported": {
+            "$ref": "#/components/schemas/ImportCounts",
+            "description": "Counts of items stored in the workspace."
+          },
+          "membersLeftOut": {
+            "description": "Native archive members left out because they are not in the workspace.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Items skipped during conversion or duplicate filtering.",
+            "items": {
+              "$ref": "#/components/schemas/ImportWarning"
+            },
+            "type": "array"
+          },
+          "warnings": {
+            "description": "Non-fatal degradation notices (e.g. external URLs kept as links).",
+            "items": {
+              "$ref": "#/components/schemas/ImportWarning"
+            },
+            "type": "array"
+          },
+          "warningsOmitted": {
+            "description": "Number of additional skipped items or warnings omitted past the warning cap.",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "containerIds",
+          "format",
+          "imported",
+          "membersLeftOut",
+          "skipped",
+          "warnings"
+        ],
+        "type": "object"
+      },
       "MigrationTargetModule": {
         "description": "Destination fvoci module family created or populated by a migration format.",
         "enum": [
@@ -8902,6 +8963,29 @@
           "course"
         ],
         "type": "string"
+      },
+      "MigrationWorkspaceMember": {
+        "description": "Active non-guest member of the target workspace eligible as an `authorMap` target.",
+        "properties": {
+          "displayName": {
+            "description": "Member display name (empty when unset).",
+            "type": "string"
+          },
+          "id": {
+            "description": "Active workspace member UUID.",
+            "type": "string"
+          },
+          "username": {
+            "description": "Member username (handle).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "displayName",
+          "id",
+          "username"
+        ],
+        "type": "object"
       },
       "MinimumRole": {
         "description": "The minimum role of a board: the role a user gets who joins the board, or is added\nto it by somebody who does not manage its roles.\n\nA board always has one, and it is never admin: nobody becomes an administrator of a\nboard by joining it.",
@@ -41799,7 +41883,7 @@
     },
     "/api/v1/w/{workspaceId}/migrations/commit": {
       "post": {
-        "description": "Claims and imports a completed TUS `purpose=import` upload into the workspace,\napplying optional external-author -> workspace-member mappings (`authorMap`) with\nfallback attribution notes (`\"가져옴: <name>\"`) and optional duplicate-title container\nskipping (`skipDuplicates`). Always cleans up the TUS upload session afterward unless\nrefused before claiming (`400` on `authorMap` or `429` when an import is already\nrunning).\n\nReturns the structured `ImportSummary` together with `createdContainers` carrying\ndirect 1-click navigation paths, `sourceProduct`, and `conceptBridgeKey` for the\npost-import Soft-Landing Launchpad. For non-guest members of the workspace (`session`\nonly).",
+        "description": "Claims and imports a completed TUS `purpose=import` upload into the workspace,\napplying optional external-author -> workspace-member mappings (`authorMap`) with\nfallback attribution notes (`\"가져옴: <name>\"`) and optional duplicate-title container\nskipping (`skipDuplicates`). Always cleans up the TUS upload session afterward unless\nrefused before claiming (`400` on `authorMap` or `429` when an import is already\nrunning).\n\nReturns the structured `MigrationSummary` together with `createdContainers` carrying\ndirect 1-click navigation paths, `sourceProduct`, and `conceptBridgeKey` for the\npost-import Soft-Landing Launchpad. For non-guest members of the workspace (`session`\nonly).",
         "operationId": "commitMigration",
         "parameters": [
           {
@@ -41871,7 +41955,7 @@
     },
     "/api/v1/w/{workspaceId}/migrations/inspect": {
       "post": {
-        "description": "Sniffs and dry-runs an external export or archive read-only with zero database or\nstorage mutations. Accepts either a JSON body `{ \"uploadId\": \"...\" }` naming a\ncompleted TUS `purpose=import` upload session (which remains open for a subsequent\n`commitMigration` call) or a `multipart/form-data` form carrying a `file` part of at\nmost 64 MiB.\n\nSupported formats include native `.fvoci` archives, Notion Markdown & CSV `.zip`\nexports (including nested `.zip` archives), Obsidian / Markdown `.zip` vaults, Trello\nboard `.json` exports, `.hwp` / `.hwpx` / `.docx` documents, and `.xlsx` / `.csv` /\n`.tsv` spreadsheets. Enforces bounded decompression, entry count, compression ratio,\nfilename, and JSON safety limits, and suggests matching workspace members for\ndiscovered external authors. For non-guest members of the workspace (`session` only).",
+        "description": "Sniffs and dry-runs an external export or archive read-only with zero database or\nstorage mutations. Accepts either a JSON body `{ \"uploadId\": \"...\" }` naming a\ncompleted TUS `purpose=import` upload session (which remains open for a subsequent\n`commitMigration` call) or a `multipart/form-data` form carrying a `file` part of at\nmost 64 MiB (streamed to bounded scratch storage).\n\nSupported formats include native `.fvoci` archives, Notion Markdown & CSV `.zip`\nexports (including nested `.zip` archives), Obsidian / Markdown `.zip` vaults, Trello\nboard `.json` exports, `.hwp` / `.hwpx` / `.docx` documents, and `.xlsx` / `.csv` /\n`.tsv` spreadsheets. Enforces bounded decompression, entry count, compression ratio,\nfilename, concurrency slot, and JSON safety limits, and returns matching workspace\nmembers alongside `availableMembers`. For non-guest members of the workspace (`session`\nonly).",
         "operationId": "inspectMigration",
         "parameters": [
           {
@@ -41908,7 +41992,7 @@
                 }
               }
             },
-            "description": "Read-only format detection, concept bridge key, item estimates, author suggestions, and dry-run warnings."
+            "description": "Read-only format detection, concept bridge key, item estimates, author suggestions, available workspace members, and dry-run warnings."
           },
           "413": {
             "content": {
@@ -41929,6 +42013,16 @@
               }
             },
             "description": "Document or spreadsheet cannot be parsed (`document_encrypted`, `document_unreadable`, `spreadsheet_unreadable`, etc.)."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "An import or inspection is already running for this user or the server (`import_running` or `server_imports_busy`)."
           },
           "default": {
             "content": {

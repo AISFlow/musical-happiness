@@ -15,8 +15,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use utoipa::ToSchema;
 
-use crate::app::import::ImportSummary;
-use crate::app::import::ImportWarning;
+use crate::app::import::{ImportCounts, ImportSummary, ImportWarning, ImportWarningCode};
 
 /// Maximum standalone multipart payload accepted by `/migrations/inspect` (`64 MiB`).
 pub const MAX_INSPECT_MULTIPART_BYTES: u64 = 64 * 1024 * 1024;
@@ -25,10 +24,12 @@ pub const MAX_INSPECT_MULTIPART_BYTES: u64 = 64 * 1024 * 1024;
 pub(super) const MAX_AUTHOR_MAP_ENTRIES: usize = 500;
 
 /// Maximum Unicode scalar values permitted in an external author key.
-pub(super) const MAX_AUTHOR_KEY_CHARS: usize = 200;
+pub(super) const MAX_AUTHOR_KEY_CHARS: usize =
+    crate::app::import::staged_authors::MAX_AUTHOR_KEY_CHARS;
 
 /// Maximum detected external authors returned by `/migrations/inspect`.
-pub(super) const MAX_DETECTED_AUTHORS: usize = 200;
+pub(super) const MAX_DETECTED_AUTHORS: usize =
+    crate::app::import::staged_authors::MAX_DETECTED_AUTHORS;
 
 /// Registered migration formats supported by the soft-landing migration hub.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
@@ -255,6 +256,18 @@ pub struct DetectedMigrationAuthor {
     pub suggested_member_id: Option<String>,
 }
 
+/// Active non-guest member of the target workspace eligible as an `authorMap` target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationWorkspaceMember {
+    /// Active workspace member UUID.
+    pub id: String,
+    /// Member username (handle).
+    pub username: String,
+    /// Member display name (empty when unset).
+    pub display_name: String,
+}
+
 /// Dry-run inspection preview returned by `POST /w/{workspaceId}/migrations/inspect`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -273,6 +286,8 @@ pub struct InspectMigrationResponse {
     pub attachment_count: usize,
     /// External authors discovered in the export with workspace member suggestions.
     pub detected_authors: Vec<DetectedMigrationAuthor>,
+    /// Active non-guest members of the target workspace eligible for `authorMap`.
+    pub available_members: Vec<MigrationWorkspaceMember>,
     /// Non-fatal degradation or skipped-item notices surfaced during dry-run analysis.
     pub warnings: Vec<ImportWarning>,
 }
@@ -314,12 +329,106 @@ pub struct CreatedMigrationContainer {
     pub path: String,
 }
 
+/// Result summary returned inside [`CommitMigrationResponse`] with the accurate
+/// [`MigrationFormat`] that was committed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationSummary {
+    /// Registered migration format that was committed.
+    pub format: MigrationFormat,
+    /// Counts of items stored in the workspace.
+    pub imported: ImportCounts,
+    /// Native archive members left out because they are not in the workspace.
+    pub members_left_out: usize,
+    /// Identifiers of the newly created containers, in creation order.
+    pub container_ids: Vec<String>,
+    /// Items skipped during conversion or duplicate filtering.
+    pub skipped: Vec<ImportWarning>,
+    /// Non-fatal degradation notices (e.g. external URLs kept as links).
+    pub warnings: Vec<ImportWarning>,
+    /// Number of additional skipped items or warnings omitted past the warning cap.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub warnings_omitted: usize,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde skip_serializing_if passes a reference"
+)]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+impl MigrationSummary {
+    /// Creates an empty summary for `format`.
+    #[must_use]
+    pub fn new(format: MigrationFormat) -> Self {
+        Self {
+            format,
+            imported: ImportCounts::default(),
+            members_left_out: 0,
+            container_ids: Vec::new(),
+            skipped: Vec::new(),
+            warnings: Vec::new(),
+            warnings_omitted: 0,
+        }
+    }
+
+    /// Converts an [`ImportSummary`] into a [`MigrationSummary`] stamped with `format`.
+    #[must_use]
+    pub fn from_import(format: MigrationFormat, summary: ImportSummary) -> Self {
+        Self {
+            format,
+            imported: summary.imported,
+            members_left_out: summary.members_left_out,
+            container_ids: summary.container_ids,
+            skipped: summary.skipped,
+            warnings: summary.warnings,
+            warnings_omitted: summary.warnings_omitted,
+        }
+    }
+
+    /// Records a skipped item, bounded by the summary warning cap.
+    pub fn push_skipped(
+        &mut self,
+        code: ImportWarningCode,
+        item: impl AsRef<str>,
+        reason: impl Into<String>,
+    ) {
+        let mut inner = ImportSummary {
+            skipped: std::mem::take(&mut self.skipped),
+            warnings_omitted: self.warnings_omitted,
+            ..ImportSummary::default()
+        };
+        inner.push_skipped(code, item, reason);
+        self.skipped = inner.skipped;
+        self.warnings_omitted = inner.warnings_omitted;
+    }
+
+    /// Records a non-fatal warning, bounded by the summary warning cap.
+    pub fn push_warning(
+        &mut self,
+        code: ImportWarningCode,
+        item: impl AsRef<str>,
+        reason: impl Into<String>,
+    ) {
+        let mut inner = ImportSummary {
+            warnings: std::mem::take(&mut self.warnings),
+            warnings_omitted: self.warnings_omitted,
+            ..ImportSummary::default()
+        };
+        inner.push_warning(code, item, reason);
+        self.warnings = inner.warnings;
+        self.warnings_omitted = inner.warnings_omitted;
+    }
+}
+
 /// Commit result returned by `POST /w/{workspaceId}/migrations/commit`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitMigrationResponse {
     /// Counts, created container IDs, skipped items, and warnings.
-    pub summary: ImportSummary,
+    pub summary: MigrationSummary,
     /// Newly created containers with direct 1-click navigation paths for the Launchpad.
     pub created_containers: Vec<CreatedMigrationContainer>,
     /// Format that was committed.

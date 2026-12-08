@@ -1,5 +1,9 @@
 //! Block row persistence, batch parent ordering, and single-roundtrip block patching.
 
+use std::collections::BTreeSet;
+
+use fvoci_model::Container;
+
 use super::{
     BLOCK_COLUMNS, BODY_SUMMARY_COLUMNS, BODY_VERSION, Before, Block, BlockPatch, Body, BodyWrite,
     CardRooms, HashSet, Id, NewBodyFiles, OptId, Param, Scope, Sql, StoreError, Telling, Written,
@@ -7,7 +11,9 @@ use super::{
     comment_versions, containers, find_container_id, get_block, insert_block_among,
     insert_block_inner, notification_noting,
 };
+use crate::containers_and_blocks::{StreamAbort, StreamBatch};
 use crate::db::Time;
+use crate::members;
 use crate::webhook_outbox::{self, Posting};
 
 /// Stores the change of `existing` to `block`. Where the change completes a card that
@@ -140,6 +146,23 @@ pub(super) fn push_body(
     Ok(())
 }
 
+/// Who is recorded as a new block's creator versus the authenticated caller who wrote it
+/// (`modified_by`, `card_events.actor_id`, webhooks, notifications).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BlockActor<'a> {
+    pub(crate) created_by: &'a str,
+    pub(crate) modified_by: &'a str,
+}
+
+impl<'a> BlockActor<'a> {
+    pub(crate) const fn same(user_id: &'a str) -> Self {
+        Self {
+            created_by: user_id,
+            modified_by: user_id,
+        }
+    }
+}
+
 /// Whether [`store_blocks`] stamps `user_id` on every block or preserves non-empty
 /// workspace-validated `block.created_by` values from an author-mapped migration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,16 +222,20 @@ pub(crate) async fn store_blocks(
     let holding = webhook_outbox::hold_changes(scope);
     for index in parents_first(blocks) {
         let block = &mut blocks[index];
-        let writer = if creators == BlockCreators::Prevalidated && !block.created_by.is_empty() {
+        let creator = if creators == BlockCreators::Prevalidated && !block.created_by.is_empty() {
             block.created_by.clone()
         } else {
             user_id.to_owned()
+        };
+        let actor = BlockActor {
+            created_by: &creator,
+            modified_by: user_id,
         };
         named.extend(
             insert_block_among(
                 scope,
                 block,
-                &writer,
+                actor,
                 Some(now),
                 Written {
                     new_files,
@@ -224,6 +251,91 @@ pub(crate) async fn store_blocks(
     webhook_outbox::note_held_changes(scope, holding).await?;
     // A card added after others of the write may have numbered them anew.
     card_room::refresh_renumbered(scope, blocks).await?;
+    card_values::check_named_cards(scope, &named).await
+}
+
+/// Inserts streamed block batches inside an active `create_containers` transaction,
+/// keeping `user_id` as `modified_by`/event actor and collecting preserved block creators
+/// for in-transaction workspace membership verification.
+pub(crate) async fn stream_block_batches<E>(
+    scope: &mut Scope<'_>,
+    containers: &[Container],
+    user_id: &str,
+    (new_files, creators): (NewBodyFiles, BlockCreators),
+    mut batches: tokio::sync::mpsc::Receiver<StreamBatch<E>>,
+    mapped_authors: &mut BTreeSet<(String, String)>,
+    abort: &mut Option<StreamAbort<E>>,
+) -> Result<(), StoreError> {
+    let now = scope.now_millis();
+    let mut named = Vec::new();
+    let mut finished = false;
+    let mut rooms = CardRooms::default();
+    while let Some(next) = batches.recv().await {
+        let mut batch = match next {
+            StreamBatch::Batch(batch) => batch,
+            StreamBatch::Done => {
+                finished = true;
+                break;
+            }
+            StreamBatch::Err(error) => {
+                *abort = Some(StreamAbort::Producer(error));
+                return Err(StoreError::NoRows);
+            }
+        };
+        if batch.is_empty() {
+            continue;
+        }
+        for block in &batch {
+            block
+                .validate()
+                .map_err(|source| StoreError::InvalidBlock {
+                    id: block.id.clone(),
+                    source,
+                })?;
+        }
+        if creators == BlockCreators::Prevalidated {
+            let mut batch_authors = BTreeSet::new();
+            members::collect_mapped_authors(containers, &batch, user_id, &mut batch_authors);
+            for (ws, uid) in batch_authors {
+                if mapped_authors.insert((ws.clone(), uid.clone())) {
+                    members::check_mapped_author(scope, &ws, &uid).await?;
+                }
+            }
+        }
+        for index in parents_first(&batch) {
+            let block = &mut batch[index];
+            let creator = if creators == BlockCreators::Prevalidated && !block.created_by.is_empty()
+            {
+                block.created_by.clone()
+            } else {
+                user_id.to_owned()
+            };
+            let actor = BlockActor {
+                created_by: &creator,
+                modified_by: user_id,
+            };
+            named.extend(
+                insert_block_among(
+                    scope,
+                    block,
+                    actor,
+                    Some(now),
+                    Written {
+                        new_files,
+                        body_write: BodyWrite::Whole,
+                        telling: Telling::Nobody,
+                    },
+                    &mut rooms,
+                    Posting::WithTheirBoard,
+                )
+                .await?,
+            );
+        }
+    }
+    if !finished {
+        *abort = Some(StreamAbort::Incomplete);
+        return Err(StoreError::NoRows);
+    }
     card_values::check_named_cards(scope, &named).await
 }
 
@@ -339,7 +451,7 @@ pub(crate) async fn patch_block_naming(
     let named = insert_block_inner(
         scope,
         &mut block,
-        user_id,
+        BlockActor::same(user_id),
         None,
         how,
         Some((kind, existing)),

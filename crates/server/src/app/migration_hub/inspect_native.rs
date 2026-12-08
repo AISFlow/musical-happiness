@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use fvoci_model::BlockType;
+use fvoci_model::{BlockType, WorkspaceMember};
 
-use super::authors::RawExternalAuthor;
 use super::inspect::RawInspection;
 use super::registry::{MAX_DETECTED_AUTHORS, MigrationFormat, MigrationTargetModule};
 use crate::app::App;
 use crate::app::import::archive::{Archive, entry_name, entry_path};
 use crate::app::import::native_stream::scan_native_board;
+use crate::app::import::staged_authors::StagedAuthor;
 use crate::app::import::zip_name::EntryPaths;
 use crate::app::import::{ImportOptions, check_native_unpacked_budget, verify_native_header};
 use crate::error::AppError;
@@ -19,6 +19,7 @@ pub(super) async fn inspect_native_fvoci(
     zip: &Archive,
     workspace_id: &str,
     caller_id: &str,
+    active_members: &[WorkspaceMember],
     largest_file: u64,
 ) -> Result<RawInspection, AppError> {
     verify_native_header(zip).await?;
@@ -48,6 +49,7 @@ pub(super) async fn inspect_native_fvoci(
     let mut valid_dirs = HashSet::new();
     let mut missing_by_dir: HashMap<String, HashSet<String>> = HashMap::new();
     let mut member_ids = BTreeSet::new();
+    let mut diaries: u32 = 0;
 
     for (index, dir) in container_entries {
         let scanned = scan_native_board(zip, index, dir.clone(), &options).await?;
@@ -56,6 +58,7 @@ pub(super) async fn inspect_native_fvoci(
                 .map_err(|error| error.under(&format!("/containers/{c_idx}")))?;
             modules.insert(MigrationTargetModule::from_container_kind(container.kind));
         }
+        diaries = diaries.saturating_add(scanned.diaries);
         for (meta, &kept) in scanned.blocks.iter().zip(&scanned.keep) {
             if kept
                 && matches!(
@@ -78,9 +81,14 @@ pub(super) async fn inspect_native_fvoci(
         valid_dirs.insert(dir.clone());
         missing_by_dir.insert(dir, scanned.files.missing);
     }
+    if diaries > 0 {
+        app.store()
+            .check_room_for_diaries(workspace_id, diaries)
+            .await?;
+    }
 
     let attachment_count = count_native_files(zip, &valid_dirs, &missing_by_dir)?;
-    let raw_authors = resolve_native_authors(app, member_ids).await;
+    let raw_authors = resolve_native_authors(active_members, member_ids);
     let target_modules = if modules.is_empty() {
         vec![MigrationTargetModule::Board]
     } else {
@@ -123,18 +131,27 @@ fn count_native_files(
     Ok(count)
 }
 
-async fn resolve_native_authors(app: &App, member_ids: BTreeSet<String>) -> Vec<RawExternalAuthor> {
+/// Resolves display names strictly from active non-guest members of the current workspace
+/// (behind `org_wall`), never touching the global `users` table for untrusted archive UUIDs.
+fn resolve_native_authors(
+    active_members: &[WorkspaceMember],
+    member_ids: BTreeSet<String>,
+) -> Vec<StagedAuthor> {
+    let by_id: HashMap<&str, &WorkspaceMember> = active_members
+        .iter()
+        .map(|member| (member.user_id.as_str(), member))
+        .collect();
     let mut out = Vec::with_capacity(member_ids.len());
     for uid in member_ids {
-        let display = match app.user(&uid).await {
-            Ok(user) if !user.display_name.is_empty() => user.display_name,
-            Ok(user) if !user.username.is_empty() => format!("@{}", user.username),
+        let display = match by_id.get(uid.as_str()) {
+            Some(member) if !member.display_name.is_empty() => member.display_name.clone(),
+            Some(member) if !member.username.is_empty() => format!("@{}", member.username),
             _ => {
                 let short = fvoci_model::first_chars(&uid, 8);
                 format!("구성원 ({short})")
             }
         };
-        out.push(RawExternalAuthor {
+        out.push(StagedAuthor {
             external_key: uid,
             display_name: display,
             email: None,

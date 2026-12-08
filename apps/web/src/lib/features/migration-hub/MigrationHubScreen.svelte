@@ -17,6 +17,7 @@
   import type {
     BridgeSourcePillKey,
     CommitMigrationResponse,
+    MigrationWorkspaceMember,
     PreparedMigrationUpload,
   } from '$lib/state/migration-types.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -61,10 +62,13 @@
   let folderField: HTMLInputElement | null = null;
   let activeAbort: AbortController | undefined;
   let runToken = 0;
+  let destroyed = false;
 
   const step = $derived<1 | 2 | 3>(committed ? 3 : prepared ? 2 : 1);
   const ownSpace = $derived(isOwnSpace(workspace.info));
-  const members = $derived(workspace.workspaceUsers);
+  const members = $derived<readonly MigrationWorkspaceMember[]>(
+    prepared?.inspection.availableMembers ?? [],
+  );
   const activeGuide = $derived(bridgeGuideOf(selectedPill));
   const layoutMode = $derived<'stacked' | 'two-pane' | 'wide'>(
     !room.measured || room.width < 820 ? 'stacked' : room.width >= 1340 ? 'wide' : 'two-pane',
@@ -91,11 +95,11 @@
     };
   }
 
-  function discardStaged(uploadId: string | undefined): void {
+  function discardStaged(uploadId: string | undefined, targetWorkspace = workspaceId): void {
     if (!uploadId || !workspace.backend.migrations) return;
     void workspace.backend
       .migrations()
-      .then((api) => api.discardUpload(workspaceId, uploadId))
+      .then((api) => api.discardUpload(targetWorkspace, uploadId))
       .catch((error: unknown) => {
         console.warn('Migration staged upload cleanup failed', error);
       });
@@ -106,19 +110,39 @@
     return m.app_problem_load();
   }
 
+  function keepsStagedUpload(error: unknown): boolean {
+    if (!(error instanceof BackendError)) return false;
+    if (error.status === 429) return true;
+    return error.status === 400 && error.refusalAt('/authorMap') !== undefined;
+  }
+
+  function isDestroyed(): boolean {
+    return destroyed;
+  }
+
+  function isActiveRun(token: number): boolean {
+    return !destroyed && token === runToken;
+  }
+
+  function isCurrentRun(token: number, targetWorkspace: string): boolean {
+    return isActiveRun(token) && targetWorkspace === workspaceId;
+  }
+
   onDestroy(() => {
+    destroyed = true;
     runToken += 1;
     activeAbort?.abort();
-    discardStaged(prepared?.uploadId);
+    if (!committing) discardStaged(prepared?.uploadId);
   });
 
   async function inspectFile(file: File): Promise<void> {
-    if (!workspace.backend.migrations) return;
+    if (isDestroyed() || !workspace.backend.migrations) return;
     const token = ++runToken;
+    const targetWorkspace = workspaceId;
     activeAbort?.abort();
     const controller = new AbortController();
     activeAbort = controller;
-    discardStaged(prepared?.uploadId);
+    discardStaged(prepared?.uploadId, targetWorkspace);
     prepared = undefined;
     committed = undefined;
     errorMessage = undefined;
@@ -127,30 +151,35 @@
 
     try {
       const api = await workspace.backend.migrations();
-      const next = await api.uploadAndInspect(workspaceId, file, {
+      const next = await api.uploadAndInspect(targetWorkspace, file, {
         signal: controller.signal,
         onProgress: ({ sentBytes, totalBytes }) => {
-          if (token === runToken) uploadProgress = { sent: sentBytes, total: totalBytes };
+          if (isActiveRun(token)) {
+            uploadProgress = { sent: sentBytes, total: totalBytes };
+          }
         },
       });
-      if (token !== runToken) {
-        discardStaged(next.uploadId);
+      if (!isCurrentRun(token, targetWorkspace)) {
+        discardStaged(next.uploadId, targetWorkspace);
         return;
       }
+      const availableIds = new Set(next.inspection.availableMembers.map((member) => member.id));
       const initialAuthors: Record<string, string> = {};
-      for (const author of next.inspection.detectedAuthors) {
-        if (author.suggestedMemberId) {
-          initialAuthors[author.externalKey] = author.suggestedMemberId;
+      if (!ownSpace && next.inspection.availableMembers.length > 1) {
+        for (const author of next.inspection.detectedAuthors) {
+          if (author.suggestedMemberId && availableIds.has(author.suggestedMemberId)) {
+            initialAuthors[author.externalKey] = author.suggestedMemberId;
+          }
         }
       }
       authorMap = initialAuthors;
       selectedPill = pillForBridgeKey(next.inspection.conceptBridgeKey, selectedPill);
       prepared = next;
     } catch (error) {
-      if (token !== runToken || controller.signal.aborted) return;
+      if (!isActiveRun(token) || controller.signal.aborted) return;
       errorMessage = formatError(error);
     } finally {
-      if (token === runToken) {
+      if (isActiveRun(token)) {
         inspectingName = undefined;
         uploadProgress = undefined;
       }
@@ -162,19 +191,27 @@
   ): Promise<void> {
     const field = event.currentTarget;
     const files = field.files;
-    if (!files || files.length === 0 || !packFolder) return;
+    if (isDestroyed() || !files || files.length === 0 || !packFolder) return;
+    const token = ++runToken;
+    const targetWorkspace = workspaceId;
+    activeAbort?.abort();
     packingFolder = true;
     errorMessage = undefined;
     let packed: FolderPackResult;
     try {
       packed = await packFolder(files);
     } catch {
-      errorMessage = m.shell_import_folder_failed();
+      if (isCurrentRun(token, targetWorkspace)) {
+        errorMessage = m.shell_import_folder_failed();
+      }
       return;
     } finally {
       field.value = '';
-      packingFolder = false;
+      if (isActiveRun(token)) {
+        packingFolder = false;
+      }
     }
+    if (!isCurrentRun(token, targetWorkspace)) return;
     if (packed === 'empty') {
       errorMessage = m.shell_import_folder_empty();
       return;
@@ -188,33 +225,40 @@
 
   async function commitPrepared(): Promise<void> {
     const current = prepared;
-    if (!current || committing || !workspace.backend.migrations) return;
+    if (isDestroyed() || !current || committing || !workspace.backend.migrations) return;
     const token = ++runToken;
+    const targetWorkspace = workspaceId;
     committing = true;
     errorMessage = undefined;
     try {
       const api = await workspace.backend.migrations();
+      const availableIds = new Set(current.inspection.availableMembers.map((member) => member.id));
       const filteredMap: Record<string, string> = {};
-      for (const [extKey, uid] of Object.entries(authorMap)) {
-        if (uid) filteredMap[extKey] = uid;
+      if (!ownSpace && current.inspection.availableMembers.length > 1) {
+        for (const [extKey, uid] of Object.entries(authorMap)) {
+          if (uid && availableIds.has(uid)) filteredMap[extKey] = uid;
+        }
       }
-      const res = await api.commit(workspaceId, {
+      const res = await api.commit(targetWorkspace, {
         uploadId: current.uploadId,
         format: current.inspection.detectedFormat,
         authorMap: filteredMap,
         skipDuplicates,
       });
-      await workspace.refreshContainers();
-      if (token !== runToken) return;
+      if (!isCurrentRun(token, targetWorkspace)) return;
       prepared = undefined;
       committed = res;
+      void workspace.refreshContainers().catch((refreshError: unknown) => {
+        workspace.report('load', refreshError);
+      });
     } catch (error) {
-      if (token !== runToken) return;
-      // The server cleans up the claimed TUS upload session when commit finishes or fails.
-      prepared = undefined;
+      if (!isActiveRun(token)) return;
+      if (!keepsStagedUpload(error)) {
+        prepared = undefined;
+      }
       errorMessage = formatError(error);
     } finally {
-      if (token === runToken) committing = false;
+      if (isActiveRun(token)) committing = false;
     }
   }
 
@@ -295,7 +339,9 @@
               event.preventDefault();
               dragActive = true;
             }}
-            ondragleave={() => {
+            ondragleave={(event) => {
+              const next = event.relatedTarget;
+              if (next instanceof Node && event.currentTarget.contains(next)) return;
               dragActive = false;
             }}
             ondrop={(event) => {
@@ -331,6 +377,7 @@
                 </div>
                 <progress
                   class="h-1.5 w-full accent-primary"
+                  aria-label={m.migrate_inspecting_status({ name: inspectingName })}
                   max={uploadProgress?.total || undefined}
                   value={uploadProgress?.total ? uploadProgress.sent : undefined}
                 ></progress>

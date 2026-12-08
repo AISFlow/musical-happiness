@@ -6,8 +6,10 @@
 -->
 <script lang="ts">
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import type { User } from '$lib/state/backend.ts';
-  import type { PreparedMigrationUpload } from '$lib/state/migration-types.ts';
+  import type {
+    MigrationWorkspaceMember,
+    PreparedMigrationUpload,
+  } from '$lib/state/migration-types.ts';
   import { Button } from '$lib/ui/button/index.js';
 
   import { moduleLabelOf } from './concept-bridge.ts';
@@ -15,7 +17,7 @@
   interface Props {
     prepared: PreparedMigrationUpload;
     ownSpace: boolean;
-    members: readonly User[];
+    members: readonly MigrationWorkspaceMember[];
     authorMap: Readonly<Record<string, string>>;
     skipDuplicates: boolean;
     committing: boolean;
@@ -44,7 +46,7 @@
     !ownSpace && members.length > 1 && inspection.detectedAuthors.length > 0,
   );
 
-  function memberOptionLabel(member: User): string {
+  function memberOptionLabel(member: MigrationWorkspaceMember): string {
     const base = member.displayName.trim() || member.username.trim();
     return member.username && member.displayName && member.displayName !== member.username
       ? `${base} (@${member.username})`
@@ -154,16 +156,16 @@
       </div>
 
       <div
-        class="flex items-center justify-between gap-2 border-b pb-1.5 font-medium text-muted-foreground"
+        class="hidden items-center gap-2 border-b pb-1.5 font-medium text-muted-foreground sm:flex"
       >
-        <span>{m.migrate_authors_col_external()}</span>
-        <span>{m.migrate_authors_col_member()}</span>
+        <span class="flex-1">{m.migrate_authors_col_external()}</span>
+        <span class="flex-1">{m.migrate_authors_col_member()}</span>
       </div>
 
       <div class="grid gap-2">
         {#each inspection.detectedAuthors as author, idx (author.externalKey)}
           <div
-            class="grid gap-1.5 rounded border bg-background p-2.5"
+            class="grid gap-1.5 rounded border bg-background p-2.5 sm:grid-cols-2 sm:items-center"
             data-testid="migration-author-row"
           >
             <label for="{uid}-author-{idx}" class="grid min-w-0 gap-0.5">
