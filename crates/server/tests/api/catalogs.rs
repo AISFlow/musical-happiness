@@ -337,3 +337,57 @@ async fn url_label_sanitization_tag_nul_patch_maps_url_and_long_parse() {
     assert_eq!((counters.used_bytes, counters.reserved_bytes), (0, 0));
     th.teardown().await;
 }
+
+#[tokio::test]
+async fn patch_location_preserves_place_name_and_clears_stale_maps_url() {
+    let th = Setup::native().start().await.init_basic().await;
+    let catalog = make_catalog(&th.client, TEST_WS, "Places").await;
+    let entries = format!("{TEST_WS}/catalogs/{}/entries", catalog.id);
+    let url = "https://www.google.com/maps/place/5+Gyedong-gil/@37.5776,126.9866,17z";
+
+    let named = record(
+        &th.client,
+        &catalog,
+        json!({
+            "title": "Coffee",
+            "placeName": "My Favorite Cafe",
+            "locationText": "37.50, 127.00",
+        }),
+    )
+    .await;
+    let named_path = format!("{entries}/{}", named.id);
+    let moved_link: CatalogEntry = th
+        .client
+        .patch(&named_path, &json!({ "locationText": url }))
+        .await
+        .ok_json();
+    assert_eq!(moved_link.place_name, "My Favorite Cafe");
+    assert_eq!(moved_link.maps_url, url);
+
+    let moved_raw: CatalogEntry = th
+        .client
+        .patch(&named_path, &json!({ "locationText": "37.51, 127.01" }))
+        .await
+        .ok_json();
+    assert_eq!(moved_raw.place_name, "My Favorite Cafe");
+    assert_eq!(moved_raw.maps_url, "");
+
+    let unnamed = record(
+        &th.client,
+        &catalog,
+        json!({ "title": "Blank", "locationText": "37.50, 127.00" }),
+    )
+    .await;
+    assert_eq!(unnamed.place_name, "");
+    let filled: CatalogEntry = th
+        .client
+        .patch(
+            &format!("{entries}/{}", unnamed.id),
+            &json!({ "locationText": url }),
+        )
+        .await
+        .ok_json();
+    assert_eq!(filled.place_name, "5 Gyedong-gil");
+    assert_eq!(filled.maps_url, url);
+    th.teardown().await;
+}

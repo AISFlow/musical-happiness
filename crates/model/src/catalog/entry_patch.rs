@@ -16,6 +16,18 @@ use super::{
 };
 use crate::refusal::{RefusalReason, Refusals};
 
+/// What a change does to an entry's place name.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PlaceNameChange {
+    /// Keep the stored `place_name` as it is.
+    #[default]
+    Keep,
+    /// Replace `place_name` unconditionally.
+    Set(String),
+    /// Fill `place_name` from a parsed URL label only when the stored `place_name` is empty.
+    FillIfEmpty(String),
+}
+
 /// What a change does to an entry's place on the map.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum LocationChange {
@@ -89,8 +101,8 @@ pub struct CatalogEntryChange {
     pub experienced_on: Option<String>,
     /// Its new tags.
     pub tags: Option<Vec<String>>,
-    /// Its place's new name.
-    pub place_name: Option<String>,
+    /// What becomes of its place's name.
+    pub place_name: PlaceNameChange,
     /// Its place's new region.
     pub region: Option<String>,
     /// Its place's new address.
@@ -117,6 +129,8 @@ impl PatchCatalogEntry {
             raw.as_deref()
                 .map(|raw| clean_line(raw, member, max, Blank::Allowed, r))
         };
+        let explicit_place_name =
+            line(&self.place_name, "placeName", ENTRY_PLACE_NAME_MAX_CHARS, r);
         let mut change = CatalogEntryChange {
             title: self
                 .title
@@ -131,7 +145,7 @@ impl PatchCatalogEntry {
                 .map(|raw| clean_text(raw, "notes", ENTRY_NOTES_MAX_CHARS, Blank::Allowed, r)),
             experienced_on: self.experienced_on.as_deref().map(|raw| check_day(raw, r)),
             tags: self.tags.as_deref().map(|raw| clean_tags(raw, r)),
-            place_name: line(&self.place_name, "placeName", ENTRY_PLACE_NAME_MAX_CHARS, r),
+            place_name: PlaceNameChange::Keep,
             region: line(&self.region, "region", ENTRY_REGION_MAX_CHARS, r),
             formatted_address: line(
                 &self.formatted_address,
@@ -150,15 +164,20 @@ impl PatchCatalogEntry {
             self.location_change(change.maps_url.as_deref(), r);
         change.location = location;
         refused.into_result()?;
-        if let Some(label) = label.as_deref().and_then(clean_url_label)
-            && change.place_name.as_deref().is_none_or(str::is_empty)
-        {
-            change.place_name = Some(label);
-        }
+        let url_label = label.as_deref().and_then(clean_url_label);
+        change.place_name = match (explicit_place_name, url_label) {
+            (Some(name), Some(label)) if name.is_empty() => PlaceNameChange::Set(label),
+            (Some(name), _) => PlaceNameChange::Set(name),
+            (None, Some(label)) => PlaceNameChange::FillIfEmpty(label),
+            (None, None) => PlaceNameChange::Keep,
+        };
         if change.maps_url.is_none() {
             if let Some(url) = parsed_maps_url {
                 change.maps_url = Some(url);
-            } else if change.location == LocationChange::Clear {
+            } else if change.location == LocationChange::Clear
+                || (matches!(change.location, LocationChange::Set(_))
+                    && (self.location_text.is_some() || self.lat.is_some()))
+            {
                 change.maps_url = Some(String::new());
             }
         }

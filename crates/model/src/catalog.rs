@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use self::entry_body::{CatalogEntryDraft, CatalogLocation, CreateCatalogEntry};
-pub use self::entry_patch::{CatalogEntryChange, LocationChange, PatchCatalogEntry};
+pub use self::entry_patch::{
+    CatalogEntryChange, LocationChange, PatchCatalogEntry, PlaceNameChange,
+};
 pub use self::listing::{
     BadCursor, CatalogEntryCursor, CatalogEntryFilter, CatalogEntryPage, CatalogRecap,
     CatalogTally, DEFAULT_ENTRY_PAGE, MAX_ENTRY_PAGE, parse_min_rating, parse_year,

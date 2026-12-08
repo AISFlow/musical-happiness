@@ -271,7 +271,10 @@ fn patch_preserves_parsed_label_and_maps_url_and_clears_maps_url_on_clear() {
     .expect("moved via link");
     assert!(matches!(moved.location, LocationChange::Set(_)));
     assert_eq!(moved.maps_url.as_deref(), Some(url));
-    assert_eq!(moved.place_name.as_deref(), Some("Mingles"));
+    assert_eq!(
+        moved.place_name,
+        PlaceNameChange::FillIfEmpty("Mingles".to_owned())
+    );
 
     let custom_name = PatchCatalogEntry {
         place_name: Some("My Spot".to_owned()),
@@ -280,8 +283,21 @@ fn patch_preserves_parsed_label_and_maps_url_and_clears_maps_url_on_clear() {
     }
     .check()
     .expect("explicit placeName wins over URL label");
-    assert_eq!(custom_name.place_name.as_deref(), Some("My Spot"));
+    assert_eq!(
+        custom_name.place_name,
+        PlaceNameChange::Set("My Spot".to_owned())
+    );
     assert_eq!(custom_name.maps_url.as_deref(), Some(url));
+
+    let raw_coords = PatchCatalogEntry {
+        location_text: Some("37.50, 127.00".to_owned()),
+        ..PatchCatalogEntry::default()
+    }
+    .check()
+    .expect("moving via raw coordinates clears stale mapsUrl");
+    assert!(matches!(raw_coords.location, LocationChange::Set(_)));
+    assert_eq!(raw_coords.place_name, PlaceNameChange::Keep);
+    assert_eq!(raw_coords.maps_url.as_deref(), Some(""));
 
     let cleared_text = PatchCatalogEntry {
         location_text: Some(String::new()),
