@@ -25,12 +25,19 @@
   let query = $state('');
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  closeOnBack(
-    () => open,
-    () => {
-      open = false;
-    },
-  );
+  /** What was asked and found is forgotten, however the dialog closes. */
+  function forget(): void {
+    clearTimeout(timer);
+    query = '';
+    void view.search(slug, '');
+  }
+
+  function close(): void {
+    open = false;
+    forget();
+  }
+
+  closeOnBack(() => open, close);
 
   function typed(text: string): void {
     query = text;
@@ -39,7 +46,7 @@
   }
 
   function pick(id: string): void {
-    open = false;
+    close();
     onpick(id);
   }
 </script>
@@ -47,10 +54,7 @@
 <Dialog.Root
   bind:open
   onOpenChange={(now: boolean) => {
-    if (now) return;
-    clearTimeout(timer);
-    query = '';
-    void view.search(slug, '');
+    if (!now) forget();
   }}
 >
   <Dialog.Content

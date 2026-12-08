@@ -194,6 +194,12 @@ test('a wiki published from its share dialog is read, searched and copied by any
   await expect(search.getByTestId('site-search-hit')).toHaveCount(1);
   await search.getByTestId('site-search-hit').click();
   await expect(phone.getByTestId('site-page-title')).toHaveText('Welcome');
+  // Picked, the search is forgotten: opened again, it starts empty.
+  await phone.keyboard.press('Control+k');
+  await expect(search.getByTestId('site-search-input')).toHaveValue('');
+  await expect(search.getByTestId('site-search-hit')).toHaveCount(0);
+  await phone.keyboard.press('Escape');
+  await expect(search).toBeHidden();
 
   await phone.getByTestId('site-theme').click();
   await expect(phone.locator('html')).toHaveClass(/\bdark\b/);

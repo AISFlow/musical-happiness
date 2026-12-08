@@ -39,6 +39,17 @@
     },
   );
 
+  // Opened (by the top bar's button, which the dialog's own `onOpenChange` is not told
+  // of), it asks anew where a copy may go; closed however it closes, an answer still on
+  // its way is let go.
+  $effect(() => {
+    if (!open) return;
+    void readTargets();
+    return () => {
+      readings += 1;
+    };
+  });
+
   async function readTargets(): Promise<void> {
     const reading = ++readings;
     step = 'loading';
@@ -77,13 +88,7 @@
   }
 </script>
 
-<Dialog.Root
-  bind:open
-  onOpenChange={(now: boolean) => {
-    if (now) void readTargets();
-    else readings += 1;
-  }}
->
+<Dialog.Root bind:open>
   <Dialog.Content
     data-testid="site-clone-dialog"
     class="w-[min(28rem,calc(100%-2rem))] max-w-none sm:max-w-none"
