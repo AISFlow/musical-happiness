@@ -7,9 +7,13 @@
 <script lang="ts" module>
   import type CatalogMapView from './CatalogMap.svelte';
 
-  /** The map and its engine: fetched once, when the map is first shown. */
+  /** The map and its engine: fetched once when first shown; cleared on failure so retry works. */
   let mapChunk: Promise<{ default: typeof CatalogMapView }> | undefined;
-  const loadMap = () => (mapChunk ??= import('./CatalogMap.svelte'));
+  const loadMap = () =>
+    (mapChunk ??= import('./CatalogMap.svelte').catch((error: unknown) => {
+      mapChunk = undefined;
+      throw error;
+    }));
 </script>
 
 <script lang="ts">
@@ -39,6 +43,11 @@
 
   let { hub, workspace, view, filters, onOpen, onAdd, onRetry }: Props = $props();
 
+  let mapAttempt = $state(0);
+  const mapPromise = $derived(
+    view === 'map' && hub.entriesStatus !== 'failed' && mapAttempt >= 0 ? loadMap() : undefined,
+  );
+
   const coverOf = (entry: CatalogEntry) => hub.api.coverUrl(hub.workspaceId, entry);
   const catalogName = (entry: CatalogEntry) => hub.catalogOf(entry.catalogId)?.title ?? '';
 </script>
@@ -54,19 +63,29 @@
   {/if}
 {/snippet}
 
-{#if view === 'map'}
-  {#await loadMap()}
-    <p class="note" aria-busy="true">{m.catalog_loading()}</p>
-  {:then module}
-    <module.default {workspace} entries={hub.entries} {catalogName} {onOpen} />
-  {:catch}
-    <p class="note" role="alert">{m.app_problem_load()}</p>
-  {/await}
-{:else if hub.entriesStatus === 'failed'}
+{#if hub.entriesStatus === 'failed'}
   <div class="note" role="alert">
     <p>{m.app_problem_load()}</p>
     <Button variant="outline" onclick={onRetry}>{m.app_retry()}</Button>
   </div>
+{:else if view === 'map' && mapPromise}
+  {#await mapPromise}
+    <p class="note" aria-busy="true">{m.catalog_loading()}</p>
+  {:then module}
+    <module.default {workspace} entries={hub.entries} {catalogName} {onOpen} />
+  {:catch}
+    <div class="note" role="alert">
+      <p>{m.app_problem_load()}</p>
+      <Button
+        variant="outline"
+        onclick={() => {
+          mapAttempt += 1;
+        }}
+      >
+        {m.app_retry()}
+      </Button>
+    </div>
+  {/await}
 {:else if hub.entriesStatus === 'ready' && hub.entries.length === 0}
   <div class="none" data-testid="catalog-empty">
     {#if filtering(filters)}

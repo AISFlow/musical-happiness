@@ -117,10 +117,11 @@
     catalogOpen = true;
   }
 
-  /** An entry was recorded, changed or deleted: the counts and the recap follow. */
+  /** An entry was recorded, changed or deleted: counts, entries and recap follow. */
   function entriesChanged(): void {
     if (!hub) return;
     void hub.loadCatalogs();
+    void hub.loadEntries(query);
     void hub.loadRecap(selected, recapYear);
   }
 
@@ -131,8 +132,14 @@
   }
 
   function catalogDeleted(): void {
+    const wasAll = selected === undefined;
     selected = undefined;
-    if (hub) void hub.loadCatalogs();
+    if (!hub) return;
+    void hub.loadCatalogs();
+    if (wasAll) {
+      void hub.loadEntries(query);
+      void hub.loadRecap(undefined, recapYear);
+    }
   }
 </script>
 
@@ -186,6 +193,7 @@
     <EntryDrawer
       bind:open={entryOpen}
       {hub}
+      {workspace}
       entry={editing}
       catalogId={selected ?? hub.catalogs[0]?.id ?? ''}
       returnFocus={() => opener}
@@ -194,6 +202,7 @@
     <CatalogDrawer
       bind:open={catalogOpen}
       {hub}
+      {workspace}
       catalog={catalogEditing}
       returnFocus={() => opener}
       onSaved={catalogSaved}

@@ -12,7 +12,7 @@ import type {
   CatalogsApi,
 } from '$lib/state/catalog-types.ts';
 
-import { appendPage } from './catalog.ts';
+import { appendPage, matchesQuery } from './catalog.ts';
 
 export type Loading = 'loading' | 'ready' | 'failed';
 
@@ -32,9 +32,11 @@ export class CatalogHub {
   recap = $state.raw<CatalogRecap | undefined>(undefined);
   recapStatus = $state<Loading>('loading');
 
+  #catalogsTurn = 0;
   #entriesTurn = 0;
   #recapTurn = 0;
   #asked: CatalogEntryQuery = {};
+  #catalogsStop: AbortController | undefined;
   #entriesStop: AbortController | undefined;
   #recapStop: AbortController | undefined;
 
@@ -44,11 +46,18 @@ export class CatalogHub {
   }
 
   async loadCatalogs(): Promise<void> {
+    this.#catalogsStop?.abort();
+    const stop = new AbortController();
+    this.#catalogsStop = stop;
+    const turn = ++this.#catalogsTurn;
     this.catalogsStatus = 'loading';
     try {
-      this.catalogs = await this.api.listCatalogs(this.workspaceId);
+      const catalogs = await this.api.listCatalogs(this.workspaceId, stop.signal);
+      if (turn !== this.#catalogsTurn) return;
+      this.catalogs = catalogs;
       this.catalogsStatus = 'ready';
     } catch {
+      if (turn !== this.#catalogsTurn) return;
       this.catalogsStatus = 'failed';
     }
   }
@@ -112,8 +121,12 @@ export class CatalogHub {
     }
   }
 
-  /** Puts a recorded or changed entry where the list shows it, or first. */
+  /** Puts a recorded or changed entry where the list shows it if it matches the active query. */
   showEntry(entry: CatalogEntry): void {
+    if (!matchesQuery(entry, this.#asked)) {
+      this.entries = this.entries.filter((one) => one.id !== entry.id);
+      return;
+    }
     const shown = this.entries.some((one) => one.id === entry.id);
     this.entries = shown
       ? this.entries.map((one) => (one.id === entry.id ? entry : one))
@@ -130,8 +143,10 @@ export class CatalogHub {
 
   /** Gives up every reading under way: the screen is going. */
   stop(): void {
+    this.#catalogsTurn += 1;
     this.#entriesTurn += 1;
     this.#recapTurn += 1;
+    this.#catalogsStop?.abort();
     this.#entriesStop?.abort();
     this.#recapStop?.abort();
   }

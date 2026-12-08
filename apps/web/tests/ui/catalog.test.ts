@@ -10,6 +10,7 @@ import {
   draftOf,
   filtering,
   googleMapsUrl,
+  matchesQuery,
   NO_FILTERS,
   patchRequestOf,
   queryOf,
@@ -151,5 +152,24 @@ describe('pages and bars', () => {
     expect(recentYears(new Date(2026, 5, 1))).toEqual([
       2026, 2025, 2024, 2023, 2022, 2021, 2020, 2019, 2018, 2017,
     ]);
+  });
+});
+
+describe('matchesQuery', () => {
+  it('checks catalog, rating, tag, year, placement, and search words', () => {
+    const item = entry();
+    expect(matchesQuery(item, {})).toBe(true);
+    expect(matchesQuery(item, { catalogId: 'c' })).toBe(true);
+    expect(matchesQuery(item, { catalogId: 'other' })).toBe(false);
+    expect(matchesQuery(item, { minRating: 4.5 })).toBe(true);
+    expect(matchesQuery(item, { minRating: 5 })).toBe(false);
+    expect(matchesQuery(item, { tag: '#coffee' })).toBe(true);
+    expect(matchesQuery(item, { tag: 'ramen' })).toBe(false);
+    expect(matchesQuery(item, { year: 2026 })).toBe(true);
+    expect(matchesQuery(item, { year: 2025 })).toBe(false);
+    expect(matchesQuery(item, { hasLocation: true })).toBe(true);
+    expect(matchesQuery(entry({ lat: null, lng: null }), { hasLocation: true })).toBe(false);
+    expect(matchesQuery(item, { q: 'onion jongno' })).toBe(true);
+    expect(matchesQuery(item, { q: 'onion tokyo' })).toBe(false);
   });
 });

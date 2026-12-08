@@ -212,6 +212,37 @@ export function appleMapsUrl(entry: CatalogEntry & { lat: number; lng: number })
   return url.toString();
 }
 
+/** Whether an entry matches the active catalog and filter query currently shown. */
+export function matchesQuery(entry: CatalogEntry, query: CatalogEntryQuery): boolean {
+  if (query.catalogId !== undefined && entry.catalogId !== query.catalogId) return false;
+  if (
+    query.minRating !== undefined &&
+    (entry.ratingHalf === null || entry.ratingHalf < Math.round(query.minRating * 2))
+  ) {
+    return false;
+  }
+  if (query.tag !== undefined) {
+    const wanted = query.tag.trim().replace(/^#+/u, '').normalize('NFC');
+    if (wanted === '' || !entry.tags.includes(wanted)) return false;
+  }
+  if (query.year !== undefined && !entry.experiencedOn.startsWith(`${String(query.year)}-`)) {
+    return false;
+  }
+  if (query.hasLocation === true && !placed(entry)) return false;
+  if (query.hasLocation === false && placed(entry)) return false;
+  if (query.q !== undefined) {
+    const words = query.q.normalize('NFC').trim().toLowerCase().split(/\s+/u).filter(Boolean);
+    if (words.length > 0) {
+      const haystack = [entry.title, entry.subtitle, entry.oneLiner, entry.placeName, entry.region]
+        .join('\n')
+        .normalize('NFC')
+        .toLowerCase();
+      if (words.some((word) => !haystack.includes(word))) return false;
+    }
+  }
+  return true;
+}
+
 /** The entries of `next` after those of `shown`, each once. */
 export function appendPage(shown: readonly CatalogEntry[], next: readonly CatalogEntry[]) {
   const seen = new Set(shown.map((entry) => entry.id));

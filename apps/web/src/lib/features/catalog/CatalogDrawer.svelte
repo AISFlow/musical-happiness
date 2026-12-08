@@ -11,6 +11,8 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { Catalog, CatalogCategory } from '$lib/state/catalog-types.ts';
+  import { administers } from '$lib/state/people.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
@@ -23,6 +25,7 @@
   interface Props {
     open: boolean;
     hub: CatalogHub;
+    workspace: Workspace;
     /** The catalog to change; none makes a new one. */
     catalog: Catalog | undefined;
     returnFocus: () => HTMLElement | null | undefined;
@@ -30,7 +33,15 @@
     onDeleted: () => void;
   }
 
-  let { open = $bindable(), hub, catalog, returnFocus, onSaved, onDeleted }: Props = $props();
+  let {
+    open = $bindable(),
+    hub,
+    workspace,
+    catalog,
+    returnFocus,
+    onSaved,
+    onDeleted,
+  }: Props = $props();
 
   const uid = $props.id();
   const formId = `${uid}-form`;
@@ -42,11 +53,20 @@
   let saving = $state(false);
   let error = $state('');
   let confirming = $state(false);
+  let session = 0;
+
+  const canDelete = $derived(
+    catalog !== undefined && (administers(workspace) || workspace.me?.id === catalog.createdBy),
+  );
 
   $effect.pre(() => {
-    if (!open) return;
+    const isOpen = open;
     const opened = catalog;
     untrack(() => {
+      session += 1;
+      saving = false;
+      confirming = false;
+      if (!isOpen) return;
       title = opened?.title ?? '';
       category = opened?.category ?? 'dining';
       icon = opened?.icon ?? '';
@@ -62,6 +82,8 @@
       error = m.catalog_name_required();
       return;
     }
+    const mySession = session;
+    const target = catalog;
     saving = true;
     error = '';
     const fields = {
@@ -71,33 +93,45 @@
       description: description.trim(),
     };
     try {
-      const saved = catalog
-        ? await hub.api.updateCatalog(hub.workspaceId, catalog.id, fields)
+      const saved = target
+        ? await hub.api.updateCatalog(hub.workspaceId, target.id, fields)
         : await hub.api.createCatalog(hub.workspaceId, fields);
       onSaved(saved);
+      if (mySession !== session) return;
       open = false;
     } catch (failure) {
+      if (mySession !== session) return;
       error =
-        isBackendError(failure) && failure.status === 400 && !catalog
+        isBackendError(failure) && failure.status === 400 && !target
           ? m.catalog_limit_reached()
           : m.app_problem_save();
     } finally {
-      saving = false;
+      if (mySession === session) saving = false;
     }
   }
 
   async function remove(): Promise<void> {
-    if (!catalog || saving) return;
+    const target = catalog;
+    if (!target || !canDelete || saving) return;
+    const mySession = session;
     saving = true;
     try {
-      await hub.api.deleteCatalog(hub.workspaceId, catalog.id);
+      await hub.api.deleteCatalog(hub.workspaceId, target.id);
       onDeleted();
+      if (mySession !== session) return;
       open = false;
     } catch {
+      if (mySession !== session) return;
       error = m.app_problem_save();
     } finally {
-      saving = false;
+      if (mySession === session) saving = false;
     }
+  }
+
+  function keepWhileConfirming(): boolean {
+    if (!confirming) return false;
+    confirming = false;
+    return true;
   }
 </script>
 
@@ -105,6 +139,7 @@
   bind:open
   title={catalog ? m.catalog_edit() : m.catalog_new()}
   {returnFocus}
+  stays={keepWhileConfirming}
   testId="catalog-drawer"
 >
   <form id={formId} class="form" onsubmit={save} novalidate>
@@ -142,7 +177,7 @@
   </form>
 
   {#snippet footer()}
-    {#if catalog}
+    {#if canDelete}
       <Button
         variant="ghost"
         class="foot-start text-destructive"
@@ -160,14 +195,16 @@
   {/snippet}
 </CatalogSheet>
 
-<ConfirmDialog
-  bind:open={confirming}
-  title={m.catalog_delete_question({ title: catalog?.title ?? '' })}
-  description={m.catalog_delete_description()}
-  confirmLabel={m.catalog_delete()}
-  destructive
-  onConfirm={() => void remove()}
-/>
+{#if canDelete}
+  <ConfirmDialog
+    bind:open={confirming}
+    title={m.catalog_delete_question({ title: catalog?.title ?? '' })}
+    description={m.catalog_delete_description()}
+    confirmLabel={m.catalog_delete()}
+    destructive
+    onConfirm={() => void remove()}
+  />
+{/if}
 
 <style>
   .form {

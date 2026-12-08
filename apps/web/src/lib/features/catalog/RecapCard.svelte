@@ -34,7 +34,10 @@
   const months = $derived(barShares(recap?.monthlyCounts ?? []));
   const ratings = $derived(barShares(recap?.ratingHistogram ?? []));
   const places = $derived(
-    [...(recap?.topRegions ?? []), ...(recap?.topCountries ?? [])].slice(0, 5),
+    [
+      ...(recap?.topRegions ?? []).map((tally) => ({ kind: 'region' as const, ...tally })),
+      ...(recap?.topCountries ?? []).map((tally) => ({ kind: 'country' as const, ...tally })),
+    ].slice(0, 5),
   );
 </script>
 
@@ -135,7 +138,7 @@
           <div class="best">
             <h3>{m.catalog_recap_regions()}</h3>
             <ol class="tally">
-              {#each places as place (place.name)}
+              {#each places as place (`${place.kind}:${place.name}`)}
                 <li><span class="name">{place.name}</span><span>{place.count}</span></li>
               {/each}
             </ol>

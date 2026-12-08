@@ -11,7 +11,7 @@
   import IconButton from '$lib/components/icon-button/IconButton.svelte';
   import { focusRevealed } from '$lib/focus.ts';
   import { m } from '$lib/i18n/paraglide/messages.js';
-  import { closeOnBack } from '$lib/layout/back.svelte.ts';
+  import { closeOnBack, type StaysOnBack } from '$lib/layout/back.svelte.ts';
   import { page } from '$lib/layout/room.svelte.ts';
   import * as Sheet from '$lib/ui/sheet/index.js';
 
@@ -19,12 +19,13 @@
     open: boolean;
     title: string;
     returnFocus?: (() => HTMLElement | null | undefined) | undefined;
+    stays?: StaysOnBack | undefined;
     testId: string;
     children: Snippet;
     footer?: Snippet | undefined;
   }
 
-  let { open = $bindable(), title, returnFocus, testId, children, footer }: Props = $props();
+  let { open = $bindable(), title, returnFocus, stays, testId, children, footer }: Props = $props();
 
   const compact = $derived(page.stage === 'compact');
 
@@ -33,6 +34,7 @@
     () => {
       open = false;
     },
+    () => stays?.() ?? false,
   );
 </script>
 

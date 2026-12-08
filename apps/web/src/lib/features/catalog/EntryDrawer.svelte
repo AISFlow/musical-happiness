@@ -13,6 +13,8 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { isBackendError } from '$lib/state/backend.ts';
   import type { CatalogEntry } from '$lib/state/catalog-types.ts';
+  import { administers } from '$lib/state/people.ts';
+  import type { Workspace } from '$lib/state/workspace.svelte.ts';
   import { Button } from '$lib/ui/button/index.js';
   import { Input } from '$lib/ui/input/index.js';
   import { Textarea } from '$lib/ui/textarea/index.js';
@@ -35,6 +37,7 @@
   interface Props {
     open: boolean;
     hub: CatalogHub;
+    workspace: Workspace;
     /** The entry to change; none records a new one. */
     entry: CatalogEntry | undefined;
     /** The catalog a new entry goes in, unless the form chooses another. */
@@ -43,7 +46,15 @@
     onChanged: () => void;
   }
 
-  let { open = $bindable(), hub, entry, catalogId, returnFocus, onChanged }: Props = $props();
+  let {
+    open = $bindable(),
+    hub,
+    workspace,
+    entry,
+    catalogId,
+    returnFocus,
+    onChanged,
+  }: Props = $props();
 
   const uid = $props.id();
   const formId = `${uid}-form`;
@@ -56,13 +67,23 @@
   let error = $state('');
   let confirming = $state(false);
   let photoInput = $state<HTMLInputElement | undefined>(undefined);
+  let session = 0;
 
-  // Each opening starts from the entry opened, or from nothing.
+  const canDelete = $derived(
+    current !== undefined && (administers(workspace) || workspace.me?.id === current.createdBy),
+  );
+
+  // Each opening starts from the entry opened, or from nothing; closing invalidates any
+  // in-flight save or delete so a late response never corrupts a reopened drawer.
   $effect.pre(() => {
-    if (!open) return;
+    const isOpen = open;
     const opened = entry;
     const into = catalogId;
     untrack(() => {
+      session += 1;
+      saving = false;
+      confirming = false;
+      if (!isOpen) return;
       current = opened;
       draft = draftOf(opened, into);
       photo = undefined;
@@ -107,18 +128,23 @@
   }
 
   /** Records the entry, or changes it; returns it as the server keeps it. */
-  async function written(): Promise<CatalogEntry> {
+  async function written(mySession: number): Promise<CatalogEntry> {
     const ws = hub.workspaceId;
     if (!current) {
       const made = await hub.api.createEntry(ws, draft.catalogId, createRequestOf(draft));
-      current = made;
-      draft = { ...draft, locationText: '' };
+      if (mySession === session) {
+        current = made;
+        draft = draftOf(made, made.catalogId);
+      }
       return made;
     }
     const patch = patchRequestOf(current, draft);
     if (Object.keys(patch).length === 0) return current;
     const changed = await hub.api.updateEntry(ws, current.catalogId, current.id, patch);
-    current = changed;
+    if (mySession === session) {
+      current = changed;
+      draft = draftOf(changed, changed.catalogId);
+    }
     return changed;
   }
 
@@ -129,42 +155,59 @@
       error = m.catalog_entry_title_required();
       return;
     }
+    const mySession = session;
+    const chosenPhoto = photo;
+    const shouldDropCover = dropCover;
     saving = true;
     error = '';
+    let wrote = false;
     try {
-      let saved = await written();
+      let saved = await written(mySession);
+      wrote = true;
       hub.showEntry(saved);
-      if (photo) {
-        saved = await hub.api.putCover(hub.workspaceId, saved.catalogId, saved.id, photo);
-      } else if (dropCover && saved.cover) {
+      if (chosenPhoto) {
+        saved = await hub.api.putCover(hub.workspaceId, saved.catalogId, saved.id, chosenPhoto);
+      } else if (shouldDropCover && saved.cover) {
         saved = await hub.api.removeCover(hub.workspaceId, saved.catalogId, saved.id);
       }
-      current = saved;
       hub.showEntry(saved);
       onChanged();
+      if (mySession !== session) return;
+      current = saved;
+      draft = draftOf(saved, saved.catalogId);
       open = false;
     } catch (failure) {
+      if (wrote) onChanged();
+      if (mySession !== session) return;
       error = problemOf(failure);
-      if (current) onChanged();
     } finally {
-      saving = false;
+      if (mySession === session) saving = false;
     }
   }
 
   async function remove(): Promise<void> {
     const gone = current;
-    if (!gone || saving) return;
+    if (!gone || !canDelete || saving) return;
+    const mySession = session;
     saving = true;
     try {
       await hub.api.deleteEntry(hub.workspaceId, gone.catalogId, gone.id);
       hub.forgetEntry(gone.id);
       onChanged();
+      if (mySession !== session) return;
       open = false;
     } catch {
+      if (mySession !== session) return;
       error = m.app_problem_save();
     } finally {
-      saving = false;
+      if (mySession === session) saving = false;
     }
+  }
+
+  function keepWhileConfirming(): boolean {
+    if (!confirming) return false;
+    confirming = false;
+    return true;
   }
 </script>
 
@@ -172,6 +215,7 @@
   bind:open
   title={current ? m.catalog_entry_edit() : m.catalog_add_entry()}
   {returnFocus}
+  stays={keepWhileConfirming}
   testId="catalog-entry-drawer"
 >
   <form id={formId} class="form" onsubmit={save} novalidate>
@@ -321,7 +365,7 @@
   </form>
 
   {#snippet footer()}
-    {#if current}
+    {#if canDelete}
       <Button
         variant="ghost"
         class="foot-start text-destructive"
@@ -339,24 +383,28 @@
   {/snippet}
 </CatalogSheet>
 
-<ConfirmDialog
-  bind:open={confirming}
-  title={m.catalog_entry_delete_question({ title: current?.title ?? '' })}
-  description={m.catalog_entry_delete_description()}
-  confirmLabel={m.catalog_entry_delete()}
-  destructive
-  onConfirm={() => void remove()}
-/>
+{#if canDelete}
+  <ConfirmDialog
+    bind:open={confirming}
+    title={m.catalog_entry_delete_question({ title: current?.title ?? '' })}
+    description={m.catalog_entry_delete_description()}
+    confirmLabel={m.catalog_entry_delete()}
+    destructive
+    onConfirm={() => void remove()}
+  />
+{/if}
 
 <style>
-  .form {
+  .form,
+  .field,
+  .cover-actions {
     display: flex;
     flex-direction: column;
+  }
+  .form {
     gap: 0.875rem;
   }
   .field {
-    display: flex;
-    flex-direction: column;
     gap: 0.375rem;
     min-width: 0;
     margin: 0;
@@ -432,8 +480,6 @@
     color: var(--muted-foreground);
   }
   .cover-actions {
-    display: flex;
-    flex-direction: column;
     align-items: flex-start;
     gap: 0.375rem;
     min-width: 0;

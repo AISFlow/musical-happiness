@@ -158,7 +158,12 @@
     border-radius: var(--radius-lg);
     background: transparent;
     color: var(--foreground);
-    font-size: var(--text-sm);
+    font-size: var(--text-base);
+  }
+  @media (pointer: fine) and (min-width: 48rem) {
+    .select {
+      font-size: var(--text-sm);
+    }
   }
   .select:focus-visible,
   .views button:focus-visible,
