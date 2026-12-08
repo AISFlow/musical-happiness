@@ -1,7 +1,8 @@
 //! The accounting data module across the wall between organizations: on for one
 //! organization, it is no route for a member of another asking of its workspace, nor for
 //! its own members asking of the other's workspace, where it is off; an operator's
-//! switch of one organization changes nothing of the other.
+//! switch of one organization changes nothing of the other. It is no route in an own
+//! space, nor to one without a session: `own_space`'s sweeps of 401 leave it out.
 
 use fvoci_model::accounting_data::OperatorSecretModules;
 use fvoci_model::{OrgKind, OrgRole, UserWorkspace, Workspace, WorkspaceRole, new_id};
@@ -148,5 +149,40 @@ async fn the_module_of_one_organization_is_no_route_for_another() {
     check_hidden(&op, &first.id, "the first organization, off again").await;
     let ours = send(&ts.client2, &workspace.id, ("GET", "status")).await;
     assert_eq!(ours.0, StatusCode::OK, "the other organization has it now");
+    ts.teardown().await;
+}
+
+/// Nobody reaches the module in an account's own space, where it is never on, though
+/// the organization they work in has it: not the owner, not another, not one without
+/// a session; nor reaches it without a session where it is on.
+#[tokio::test]
+async fn the_module_is_no_route_in_an_own_space_nor_without_a_session() {
+    let ts = Setup::native().start().await.init_basic().await;
+    let theirs: Vec<UserWorkspace> = ts.client2.get("/users/me/workspaces").await.ok_json();
+    let own = theirs
+        .iter()
+        .find(|each| each.kind == OrgKind::Personal)
+        .expect("user2's own space");
+    let shared = theirs
+        .iter()
+        .find(|each| each.kind == OrgKind::Shared)
+        .expect("the root workspace user2 works in");
+    let op = operator(&ts).await;
+    assert!(
+        switch(&op, &shared.org_id, Switch::On)
+            .await
+            .secret_accounting_enabled
+    );
+    let status = send(&ts.client2, &shared.id, ("GET", "status")).await;
+    assert_eq!(status.0, StatusCode::OK, "on where user2 works");
+    let anonymous = ts.anonymous();
+    for (client, case) in [
+        (&ts.client2, "the owner, in their own space"),
+        (&op, "another, in user2's own space"),
+        (&anonymous, "no session, in user2's own space"),
+    ] {
+        check_hidden(client, &own.id, case).await;
+    }
+    check_hidden(&anonymous, &shared.id, "no session, where it is on").await;
     ts.teardown().await;
 }
