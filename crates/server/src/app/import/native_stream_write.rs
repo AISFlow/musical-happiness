@@ -14,6 +14,7 @@ use fvoci_model::{Block, BlockType, UnmatchedRelation, rewrite_block_ids};
 use fvoci_store::{StoreError, StreamBatch};
 use serde_json::value::RawValue;
 use tokio::sync::mpsc;
+use unicode_normalization::UnicodeNormalization as _;
 
 use super::MAX_JSONL_BYTES;
 use super::archive::Archive;
@@ -430,6 +431,14 @@ impl<'a> BoardStreamer<'a> {
     }
 }
 
+/// Looks up a file reference from `container.jsonl` against NFC-keyed `file_map`.
+fn lookup_stored_file(files: &HashMap<String, String>, raw: &str) -> Option<String> {
+    files.get(raw).cloned().or_else(|| {
+        let nfc: String = raw.nfc().collect();
+        files.get(&nfc).cloned()
+    })
+}
+
 /// Points a streamed block's body and attachment fields at the newly stored file names
 /// and cross-container copies in-flight prior to database insertion.
 fn point_block_files_and_copies(
@@ -442,7 +451,7 @@ fn point_block_files_and_copies(
         block.body = if came_with_more(&body, all_copies) {
             pointed(
                 body,
-                |old| container_files.and_then(|files| files.get(old)).cloned(),
+                |old| container_files.and_then(|files| lookup_stored_file(files, old)),
                 all_copies,
             )
         } else {
@@ -453,8 +462,7 @@ fn point_block_files_and_copies(
         for key in ["fileId", "attachmentId"] {
             if let Some(old) = block.fields.get(key).and_then(serde_json::Value::as_str) {
                 let new_name = container_files
-                    .and_then(|files| files.get(old))
-                    .cloned()
+                    .and_then(|files| lookup_stored_file(files, old))
                     .unwrap_or_default();
                 block
                     .fields
@@ -462,4 +470,13 @@ fn point_block_files_and_copies(
             }
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn point_block_files_and_copies_for_test(
+    block: &mut Block,
+    file_map: &HashMap<String, HashMap<String, String>>,
+    all_copies: &HashMap<String, String>,
+) {
+    point_block_files_and_copies(block, file_map, all_copies);
 }

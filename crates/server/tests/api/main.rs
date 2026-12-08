@@ -163,6 +163,7 @@ mod notifications;
 mod notifications_isolation;
 mod notifications_reach;
 mod notifications_watching;
+mod notion_eln_templates;
 mod obsidian_canvas;
 mod obsidian_vault;
 mod oidc;

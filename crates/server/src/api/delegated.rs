@@ -26,7 +26,7 @@ use crate::error::AppError;
 /// server (`postMcp`), which a token of either scope is sent to and whose tools each ask
 /// for their own; as a test of the sources holds it. The contract says it of each of
 /// them.
-pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
+pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 95] = [
     ("addReaction", ApiTokenScope::Write),
     ("appendCardMarkdown", ApiTokenScope::Write),
     ("batchPatchCards", ApiTokenScope::Write),
@@ -41,6 +41,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
     ("deleteCardComment", ApiTokenScope::Write),
     ("deletePageComment", ApiTokenScope::Write),
     ("deleteUnitComment", ApiTokenScope::Write),
+    ("downloadPageRevisionSealReceipt", ApiTokenScope::Read),
     ("exportCanvas", ApiTokenScope::Read),
     ("getBoardCardPreviews", ApiTokenScope::Read),
     ("getBoardView", ApiTokenScope::Read),
@@ -66,6 +67,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
     ("getMyCourseProgress", ApiTokenScope::Read),
     ("getPage", ApiTokenScope::Read),
     ("getPageBodyVersion", ApiTokenScope::Read),
+    ("getPageBodyVersionDiff", ApiTokenScope::Read),
     ("getPageBodyVersions", ApiTokenScope::Read),
     ("getPageCommentVersions", ApiTokenScope::Read),
     ("getPageComments", ApiTokenScope::Read),
@@ -96,6 +98,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
     ("listContainerFiles", ApiTokenScope::Read),
     ("listCourseExams", ApiTokenScope::Read),
     ("listCourseMeetings", ApiTokenScope::Read),
+    ("listPageRevisionSeals", ApiTokenScope::Read),
     ("listWorkspaceContainers", ApiTokenScope::Read),
     ("patchCard", ApiTokenScope::Write),
     ("patchCardComment", ApiTokenScope::Write),
@@ -118,6 +121,7 @@ pub(crate) const TOKEN_OPERATIONS: [(&str, ApiTokenScope); 91] = [
     ("tusPatch", ApiTokenScope::Write),
     ("tusTerminate", ApiTokenScope::Write),
     ("uploadFile", ApiTokenScope::Write),
+    ("verifyPageRevisionSeal", ApiTokenScope::Read),
 ];
 
 /// The scope a personal API token needs for the operation `operation_id`; `None` for

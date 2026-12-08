@@ -25,8 +25,8 @@ use self::links::VaultIndex;
 use super::bundle::SafeBundle;
 use super::markdown_nodes::BodyBudget;
 use super::notion::{
-    AssetLookup, LogicalEntry, PlannedPage, build_wiki_plan, convert_markdown_off_thread,
-    is_markdown_path, strip_single_wrapper, truncate_title,
+    AssetLookup, LogicalEntry, PlannedPage, build_asset_lookup, build_wiki_plan,
+    convert_markdown_off_thread, is_markdown_path, strip_single_wrapper, truncate_title,
 };
 use super::staged::{StagedArchive, StagedContainer, StagedFile};
 use super::summary::{BundleLimits, ImportFormat, ImportSummary, ImportWarningCode};
@@ -120,13 +120,7 @@ pub(super) async fn convert_vault(
         }
         metas.insert(note.logical_path.clone(), meta);
     }
-    let lookup = Arc::new(AssetLookup {
-        by_logical: kept
-            .iter()
-            .map(|item| (item.logical_path.clone(), item.entry.clone()))
-            .collect(),
-        md_to_block_id,
-    });
+    let lookup = Arc::new(build_asset_lookup(&kept, md_to_block_id));
     let wiki_id = fvoci_model::new_id();
     let mut converted = Converted::default();
     let mut blocks = Vec::with_capacity(plan.pages.len());

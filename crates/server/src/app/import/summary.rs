@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -305,6 +306,8 @@ pub struct BundleLimits {
     pub max_trello_attachments: usize,
     /// Maximum container nesting depth in Markdown inputs (blockquotes, lists).
     pub max_markdown_depth: usize,
+    /// Hard wall-clock deadline for scanning, parsing, and converting an external bundle.
+    pub parse_timeout: Duration,
 }
 
 impl BundleLimits {
@@ -358,6 +361,8 @@ impl BundleLimits {
     pub const DEFAULT_MAX_TRELLO_ATTACHMENTS: usize = 10_000;
     /// Default maximum Markdown container nesting depth (leaves room under `BODY_MAX_DEPTH = 60`).
     pub const DEFAULT_MAX_MARKDOWN_DEPTH: usize = 50;
+    /// Default parse timeout for scanning and converting an external bundle (60 seconds).
+    pub const DEFAULT_PARSE_TIMEOUT: Duration = Duration::from_secs(60);
 
     /// Builds default limits with `max_file_bytes` clamped to the organization's file limit.
     #[must_use]
@@ -388,6 +393,7 @@ impl BundleLimits {
             max_trello_check_items: Self::DEFAULT_MAX_TRELLO_CHECK_ITEMS,
             max_trello_attachments: Self::DEFAULT_MAX_TRELLO_ATTACHMENTS,
             max_markdown_depth: Self::DEFAULT_MAX_MARKDOWN_DEPTH,
+            parse_timeout: Self::DEFAULT_PARSE_TIMEOUT,
         }
     }
 }
