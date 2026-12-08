@@ -26,13 +26,14 @@ import {
   zstdWindowSize,
 } from '../../tools/build/output.ts';
 
-/** The pre-auth pages a mailed link, the sign-in form or a form's link opens, each a chunk of its own. */
+/** The pre-auth pages a mailed link, the sign-in form, a form's link or a site's address opens, each a chunk of its own. */
 const LINK_PAGES = [
   'ResetPasswordApp',
   'VerifyEmailApp',
   'RevertEmailApp',
   'ConfirmEmailApp',
   'FormEntry',
+  'PublicSitePage',
 ];
 
 /** Those pages as chunks of a graph, numbered from `first` on. */
@@ -320,6 +321,7 @@ describe('bundle codeSplitting and lazy-chunk isolation invariants', () => {
       'i18n-trip',
       'i18n-rnr',
       'i18n-forms',
+      'i18n-site',
       'i18n-fsrs',
       'i18n-reader',
       'i18n-board',
