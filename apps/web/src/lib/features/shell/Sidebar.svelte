@@ -19,6 +19,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus';
   import SearchIcon from '@lucide/svelte/icons/search';
   import SunIcon from '@lucide/svelte/icons/sun';
+  import TargetIcon from '@lucide/svelte/icons/target';
   import WaypointsIcon from '@lucide/svelte/icons/waypoints';
   import XIcon from '@lucide/svelte/icons/x';
 
@@ -58,6 +59,8 @@
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     /** The knowledge graph of the workspace; none of an own space. */
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    /** The goals of the workspace; none for a guest. */
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     containerHref: (container: ContainerPlace) => string;
     /** Where the reader's stars lead; none, no stars. */
     favoritePlaces?: FavoritePlaces | undefined;
@@ -75,7 +78,7 @@
     /** Fetches ahead what the search needs to open. */
     onWarmSearch?: (() => void) | undefined;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'goals') => void) | undefined;
   }
 
   let {
@@ -86,6 +89,7 @@
     onOpenTime,
     todayHub,
     graph,
+    goals,
     containerHref,
     favoritePlaces,
     beside,
@@ -305,6 +309,18 @@
 {:else}
   {#if hubShown}<div class="shrink-0 px-2 pb-1">{@render hub()}</div>{/if}
   {#if graphShown}<div class="shrink-0 px-2 pb-1">{@render graphButton()}</div>{/if}
+{/if}
+{#if goals && workspace.me?.id && !isGuest(workspace)}
+  <div class="shrink-0 px-2 pb-1">
+    <SidebarNavButton
+      testId="open-goals"
+      active={goals.active}
+      label={m.shell_goals()}
+      onclick={goals.onOpen}
+      onWarm={() => onWarm?.('goals')}
+      icon={TargetIcon}
+    />
+  </div>
 {/if}
 
 {#snippet tools(part: 'diary' | 'rest' | 'drawer')}

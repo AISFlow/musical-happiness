@@ -233,6 +233,19 @@ export interface AccountToday {
   /** Bookings whose free cancellation ends within three days. */
   tripCancelWarnings: TodayTripCancelWarning[];
   hasMoreTripCancelWarnings: boolean;
+  /** The reader's goals under way that ask for this week's check-in. */
+  dueGoalCheckins: TodayGoalCheckin[];
+  hasMoreDueGoalCheckins: boolean;
+}
+
+/** A goal of the reader's that asks for this week's check-in, on Today. */
+export interface TodayGoalCheckin {
+  goalId: string;
+  title: string;
+  periodLabel: string;
+  status: 'on_track' | 'at_risk' | 'off_track' | 'achieved' | 'dropped';
+  lastCheckinAt: number | null;
+  workspace: TodayWorkspaceMeta;
 }
 
 export interface WorkspaceToday {

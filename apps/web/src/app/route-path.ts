@@ -75,7 +75,9 @@ export type Route =
       readonly containerId: string;
       readonly fileId: string;
     }
-  | { readonly kind: 'graph'; readonly workspaceId: string };
+  | { readonly kind: 'graph'; readonly workspaceId: string }
+  /** The goals of a workspace, and the one selected. */
+  | { readonly kind: 'goals'; readonly workspaceId: string; readonly goalId?: string };
 
 /**
  * Shorthand accepted by `settled`, `routePath`, and `Router` navigation methods
@@ -116,6 +118,8 @@ export interface RouteFields {
   /** With `fileId`, the container of a file open in the document studio. */
   readonly containerId?: string | undefined;
   readonly fileId?: string | undefined;
+  /** With `kind: 'goals'`, the goal selected. */
+  readonly goalId?: string | undefined;
 }
 
 export type RouteTarget = Route | RouteFields;
@@ -147,6 +151,7 @@ export function workspaceIdOf(route: Route): string | undefined {
     case 'reviewsToday':
     case 'studio':
     case 'graph':
+    case 'goals':
       return route.workspaceId;
     default:
       return undefined;
@@ -316,6 +321,10 @@ export function settled(target: RouteTarget): Route {
     return { kind: 'learningToday', workspaceId };
   }
   if (route.kind === 'graph') return { kind: 'graph', workspaceId };
+  if (route.kind === 'goals') {
+    const goalId = route.goalId || undefined;
+    return { kind: 'goals', workspaceId, ...(goalId ? { goalId } : {}) };
+  }
   if (route.boardId) {
     const viewId = route.viewId || undefined;
     const cardId = viewId ? route.cardId || undefined : undefined;
@@ -407,6 +416,10 @@ export function routePath(target: RouteTarget, basePath: string): string {
     }
     case 'graph':
       return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/graph`, basePath);
+    case 'goals': {
+      const rest = next.goalId ? `/${encodeURIComponent(next.goalId)}` : '';
+      return buildUrl(`/w/${encodeURIComponent(next.workspaceId)}/goals${rest}`, basePath);
+    }
     case 'board': {
       const rest = encodeParts([next.boardId, next.viewId, next.cardId]);
       return buildUrl(

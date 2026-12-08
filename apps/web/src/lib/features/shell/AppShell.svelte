@@ -62,6 +62,7 @@
     onOpenTime?: (() => void) | undefined;
     todayHub?: { active: boolean; onOpen: () => void } | undefined;
     graph?: { active: boolean; onOpen: () => void } | undefined;
+    goals?: { active: boolean; onOpen: () => void } | undefined;
     reviewsToday?: boolean;
     learningToday?: boolean;
     containerHref: (container: ContainerPlace) => string;
@@ -87,7 +88,7 @@
     readRecords?: (workspaceId: string) => Promise<AuditRecord[]>;
     search?: Snippet<[Workspace]>;
     /** Fetches ahead the page of a kind of container, of Today or of the graph. */
-    onWarm?: ((page: ContainerKind | 'today' | 'graph') => void) | undefined;
+    onWarm?: ((page: ContainerKind | 'today' | 'graph' | 'goals') => void) | undefined;
     children: Snippet<[PaneTools]>;
   }
 
@@ -100,6 +101,7 @@
     onOpenTime,
     todayHub,
     graph,
+    goals,
     reviewsToday = false,
     learningToday = false,
     containerHref,
@@ -218,6 +220,7 @@
     };
   const todayHubEntry = $derived(drawerEntry(todayHub));
   const graphEntry = $derived(drawerEntry(graph));
+  const goalsEntry = $derived(drawerEntry(goals));
 
   const handoff = new DrawerHandoff();
   onDestroy(() => void handoff.cancel());
@@ -390,6 +393,7 @@
       onOpenTime={closeDrawerThen(onOpenTime)}
       todayHub={todayHubEntry}
       graph={graphEntry}
+      goals={goalsEntry}
       {containerHref}
       favoritePlaces={favoritePlaces && {
         href: favoritePlaces.href,

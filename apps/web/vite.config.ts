@@ -253,6 +253,13 @@ export default defineConfig(({ command }) => ({
               includeDependenciesRecursively: false,
             },
             {
+              // The goals' strings, loaded with the goals' page alone.
+              name: 'i18n-goals',
+              test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]goals_/i,
+              minShareCount: 2,
+              includeDependenciesRecursively: false,
+            },
+            {
               // Remaining shared board, card, view-header, and property strings.
               name: 'i18n-board',
               test: /src[\\/]lib[\\/]i18n[\\/]paraglide[\\/]messages[\\/]/,

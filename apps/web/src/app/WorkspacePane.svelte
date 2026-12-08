@@ -15,6 +15,7 @@
   const tripPageChunk = new LazyChunk(() => import('./TripPage.svelte'));
   const studioPageChunk = new LazyChunk(() => import('./DocumentStudioPage.svelte'));
   const graphPageChunk = new LazyChunk(() => import('./GraphPage.svelte'));
+  const goalsPageChunk = new LazyChunk(() => import('./GoalsPage.svelte'));
 </script>
 
 <script lang="ts">
@@ -29,6 +30,7 @@
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { confirmPassword } from '$lib/state/account.ts';
   import { isOwnSpace, type WorkspaceInfo } from '$lib/state/backend.ts';
+  import { isGuest } from '$lib/state/people.ts';
   import { newKinds } from '$lib/state/new-container.ts';
   import { followDeviceTimeZone } from '$lib/state/time-zone-sync.svelte.ts';
   import type { Workspace } from '$lib/state/workspace.svelte.ts';
@@ -278,6 +280,17 @@
     <LazyView chunk={graphPageChunk}>
       {#snippet children(GraphPage)}
         <GraphPage {workspace} {router} {workspaceId} />
+      {/snippet}
+    </LazyView>
+  {:else}
+    <NotFound {router} />
+  {/if}
+{:else if router.route.kind === 'goals'}
+  {#if workspace.backend.goals && !isGuest(workspace)}
+    {@const { workspaceId, goalId } = router.route}
+    <LazyView chunk={goalsPageChunk}>
+      {#snippet children(GoalsPage)}
+        <GoalsPage {workspace} {router} {workspaceId} {goalId} />
       {/snippet}
     </LazyView>
   {:else}

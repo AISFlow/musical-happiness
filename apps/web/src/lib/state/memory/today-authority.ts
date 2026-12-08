@@ -204,5 +204,7 @@ export async function memoryAccountToday(ctx: MemoryContainerContext): Promise<A
       .flatMap((w) => w.tripCancelWarnings)
       .sort((a, b) => a.freeCancelUntil.localeCompare(b.freeCancelUntil)),
     hasMoreTripCancelWarnings: perWs.some((w) => w.hasMoreTripCancelWarnings),
+    dueGoalCheckins: [],
+    hasMoreDueGoalCheckins: false,
   };
 }
