@@ -125,16 +125,13 @@ fn route_body(operation: &str, user_id: &str, workspace: &str) -> Value {
     }
 }
 
-/// The operations of `WORKSPACE_ROUTES` that answer a guest of a workspace that has
-/// nothing for them with an empty list: the boards, the wikis and the containers of any
-/// kind the guest is on, their stars, what
-/// the references of no body name, what a reference of the guest may name, and what a
-/// search of their bodies finds.
+/// Operations that answer a workspace guest with an empty list when nothing is shared.
 const EMPTY_FOR_A_GUEST: &[&str] = &[
     "getWorkspaceBoards",
     "getFavorites",
     "listWorkspaceContainers",
     "getWikis",
+    "getJournals",
     "getCourses",
     "listTrips",
     "getWorkspaceTodayReviews",
@@ -737,6 +734,7 @@ impl Items<'_> {
             .replace("{reviewId}", UNKNOWN_ID)
             .replace("{noteId}", UNKNOWN_ID)
             .replace("{tripId}", &pick(&self.board.id, UNKNOWN_ID))
+            .replace("{journalId}", &pick(&self.board.id, UNKNOWN_ID))
             .replace("{travelerId}", UNKNOWN_ID)
             .replace("{stopId}", UNKNOWN_ID)
             .replace("{dayDate}", "2026-07-10")

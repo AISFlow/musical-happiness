@@ -64,10 +64,12 @@ fn a_token_that_reads_is_told_of_every_tool_but_those_that_write() {
             "record_unit_review",
             "create_review_card",
             "set_automation_enabled",
+            "create_journal_entry",
+            "update_journal_entry",
         ]
     );
-    assert_eq!(all.len(), 26);
-    assert_eq!(read.len(), 17);
+    assert_eq!(all.len(), 31);
+    assert_eq!(read.len(), 20);
     for tool in TOOLS {
         assert_eq!(
             read.iter().any(|name| name == tool.name()),

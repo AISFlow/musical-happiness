@@ -162,21 +162,18 @@ impl World {
     /// and a comment, a wiki a page and a comment, and a course a unit.
     async fn make(&self, kind: ContainerKind) -> Things {
         let client = &self.ts.client;
-        let container = if kind == ContainerKind::Journal {
-            self.seed_journal().await
-        } else {
-            let made_at = match kind {
-                ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
-                ContainerKind::Course => format!("{ROOT_WS}/courses"),
-                ContainerKind::Trip => format!("{ROOT_WS}/trips"),
-                _ => format!("{ROOT_WS}/boards"),
-            };
-            let made = client
-                .post(&made_at, &json!({"visibility": "private"}))
-                .await;
-            made.check_done();
-            text(&made.value(), "id")
+        let made_at = match kind {
+            ContainerKind::Wiki => format!("{ROOT_WS}/wikis"),
+            ContainerKind::Journal => format!("{ROOT_WS}/journals"),
+            ContainerKind::Course => format!("{ROOT_WS}/courses"),
+            ContainerKind::Trip => format!("{ROOT_WS}/trips"),
+            _ => format!("{ROOT_WS}/boards"),
         };
+        let made = client
+            .post(&made_at, &json!({"visibility": "private"}))
+            .await;
+        made.check_done();
+        let container = text(&made.value(), "id");
         let (file, upload, token) = self.seed_container_common(&container, kind).await;
         let (block, view, comment) = match kind {
             ContainerKind::Wiki => {
@@ -377,49 +374,26 @@ impl World {
         }
     }
 
-    async fn seed_journal(&self) -> String {
-        let user_id = self.ts.client.me().await.id;
-        let mut journal = fvoci_model::Container {
-            id: fvoci_model::new_id(),
-            workspace_id: ROOT_WORKSPACE_ID.to_owned(),
-            visibility: fvoci_model::ContainerVisibility::Private,
-            kind: ContainerKind::Journal,
-            title: "a journal".to_owned(),
-            ..fvoci_model::Container::default()
-        };
-        self.ts
-            .app
-            .store()
-            .insert_container_with_admin(&mut journal, &user_id)
-            .await
-            .expect("journal seeded");
-        journal.id
-    }
-
     async fn journal_entry_with_body(&self, journal: &str) -> String {
-        let user_id = self.ts.client.me().await.id;
-        let body = fvoci_model::Body::parse(said()).expect("valid body");
-        let new = fvoci_model::journal::NewJournalEntry {
-            title: "a journal entry".to_owned(),
-            recorded_at: Some(1_765_000_000_000),
-            tags: vec!["lab".to_owned()],
-            body,
-        }
-        .check_request(1_765_000_000_000)
-        .expect("valid entry");
-        let entry = self
-            .ts
-            .app
-            .store()
-            .create_journal_entry(
-                journal,
-                new,
-                fvoci_model::journal::ENTRIES_PER_JOURNAL,
-                &user_id,
+        let client = &self.ts.client;
+        let entries = format!("{ROOT_WS}/journals/{journal}/entries");
+        let entry = client
+            .post(
+                &entries,
+                &json!({"title": "a journal entry", "tags": ["lab"]}),
+            )
+            .await;
+        entry.check_done();
+        let entry = entry.value();
+        let id = text(&entry, "id");
+        client
+            .patch(
+                &format!("{entries}/{id}"),
+                &json!({"readAt": entry["updatedAt"], "body": said()}),
             )
             .await
-            .expect("journal entry seeded");
-        entry.id
+            .check_ok();
+        id
     }
 
     async fn wiki_page_with_a_comment(&self, wiki: &str) -> (String, String) {

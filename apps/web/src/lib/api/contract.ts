@@ -2681,6 +2681,68 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/shared/{containerId}/journal/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Timeline entries of a shared journal
+         * @description Keyset-paginated entries of a publicly shared journal (`kind: "journal"`), stripping
+         *     all user identifiers (`createdBy`, `modifiedBy`). Returns 404 for non-journal links.
+         */
+        get: operations["getSharedJournalEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shared/{containerId}/journal/entries/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Single entry of a shared journal
+         * @description Returns one entry of a publicly shared journal, clearing user identifiers, body
+         *     mentions, and references outside this journal.
+         */
+        get: operations["getSharedJournalEntry"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shared/{containerId}/journal/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Distinct tags of a shared journal
+         * @description Ordered by live entry count descending, then alphabetically.
+         */
+        get: operations["getSharedJournalTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/shared/{containerId}/pages": {
         parameters: {
             query?: never;
@@ -7770,6 +7832,331 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{workspaceId}/journals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List journals in a workspace
+         * @description Returns every journal container (`kind: "journal"`) the user reads in the workspace:
+         *     their own journals and open workspace journals (guests see only invited journals;
+         *     workspace administrators see all journals). Oldest first.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getJournals"];
+        put?: never;
+        /**
+         * Create a journal
+         * @description Creates a journal (`kind: "journal"`) in either a personal space or a shared workspace.
+         *     Visibility defaults to `open` (team journal) and may be set to `private` (invited only).
+         *     Guests are refused (403).
+         */
+        post: operations["createJournal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List journal entries in reverse-chronological timeline order
+         * @description Returns keyset-paginated entry summaries ordered by `(recordedAt DESC, id DESC)`
+         *     (default limit 50, max 100), optionally filtered by `from`, `to`, and normalized `tag`.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["listJournalEntries"];
+        put?: never;
+        /**
+         * Create a journal entry
+         * @description Creates a timestamped entry on the journal (multiple entries per day allowed).
+         *     `recordedAt` defaults to now and may be backdated for lab/work logs.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        post: operations["createJournalEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a single journal entry
+         * @description Returns the full journal entry with its collaborative rich-text body (or rendered
+         *     Markdown when `format=markdown`).
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getJournalEntry"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a journal entry
+         * @description Moves the entry to the journal's trash, where it may be restored by `restoreJournalEntry`.
+         */
+        delete: operations["deleteJournalEntry"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a journal entry
+         * @description Updates title, `recordedAt`, normalized `tags`, whole `body` (with `readAt`), or
+         *     appends blocks transactionally via `appendBody`.
+         *
+         *     A personal API token is taken that writes (`write`); one that reads only is answered 403 with the reason `token_scope_insufficient`.
+         */
+        patch: operations["patchJournalEntry"];
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kept body versions of a journal entry
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getJournalEntryBodyVersions"];
+        put?: never;
+        /** Keep a journal entry's body as a version now */
+        post: operations["keepJournalEntryBodyVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{fromVersion}/diff/{toVersion}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Line-by-line Markdown diff between two kept revisions of a journal entry
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getJournalEntryBodyVersionDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read one kept body version of a journal entry
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["getJournalEntryBodyVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a kept body version of a journal entry */
+        post: operations["restoreJournalEntryBodyVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}/seal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Seal a kept journal entry revision with an immutable SHA-256 digest */
+        post: operations["sealJournalEntryBodyVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}/seal/receipt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download a printable HTML verification receipt for a sealed journal entry revision
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["downloadJournalEntryRevisionSealReceipt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}/seal/sign-off": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Counter-sign a sealed journal entry revision as a reviewer or PI */
+        post: operations["counterSignJournalEntryRevisionSeal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/body-versions/{version}/seal/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deterministically verify a sealed journal entry revision
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["verifyJournalEntryRevisionSeal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore a deleted journal entry from trash */
+        post: operations["restoreJournalEntry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/entries/{entryId}/seals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Immutable ELN revision seals on a journal entry
+         * @description A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["listJournalEntryRevisionSeals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List distinct tags used in a journal
+         * @description Returns up to 200 normalized tags ordered by live entry count descending, then alphabetically.
+         *
+         *     A personal API token is taken, of either scope (`read` or `write`).
+         */
+        get: operations["listJournalTags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{workspaceId}/journals/{journalId}/trash/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List deleted entries in a journal's trash
+         * @description Most recently deleted first.
+         */
+        get: operations["getDeletedJournalEntries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{workspaceId}/learning/fsrs/cards": {
         parameters: {
             query?: never;
@@ -12381,6 +12768,27 @@ export interface components {
             /** @description Its title when it was deleted. */
             title: string;
         };
+        /** @description A deleted journal entry sitting in the journal's trash. */
+        DeletedJournalEntry: {
+            /**
+             * Format: int64
+             * @description Deletion timestamp in milliseconds since the Unix epoch.
+             */
+            deletedAt: number;
+            /** @description User who deleted the entry; empty if that account is gone. */
+            deletedBy: string;
+            /** @description Entry identifier. */
+            id: string;
+            /**
+             * Format: int64
+             * @description Recorded timestamp in milliseconds since the Unix epoch.
+             */
+            recordedAt: number;
+            /** @description Normalized tags as they were when deleted. */
+            tags: string[];
+            /** @description Entry title as it was when deleted. */
+            title: string;
+        };
         /**
          * @description A page in the trash, at the top of what went with it, as the trash of a wiki lists
          *     it: `restorePage` brings it back with the pages below it.
@@ -13744,6 +14152,133 @@ export interface components {
              */
             secret: string;
         };
+        /** @description One keyset-paginated page of journal entries ordered by `(recordedAt DESC, id DESC)`. */
+        JournalEntriesPage: {
+            /** @description Entries on this page, newest `recordedAt` first. */
+            entries: components["schemas"]["JournalEntrySummary"][];
+            /** @description Whether more older entries exist beyond this page. */
+            hasMore: boolean;
+            /** @description Keyset cursor identifier (`beforeId`) for fetching the next page, if any. */
+            nextBeforeId?: string;
+            /**
+             * Format: int64
+             * @description Keyset cursor timestamp (`beforeRecordedAt`) for fetching the next page, if any.
+             */
+            nextBeforeRecordedAt?: number;
+        };
+        /** @description A full journal entry with its collaborative rich-text body. */
+        JournalEntry: {
+            body: components["schemas"]["Body"] | null;
+            /** @description Body rendered as Markdown when requested with `format=markdown`. */
+            bodyMarkdown?: string;
+            /**
+             * Format: int64
+             * @description Creation timestamp in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Author user identifier (cleared on public shared links). */
+            createdBy: string;
+            /** @description Whether the body holds blocks Markdown cannot round-trip (only with `format=markdown`). */
+            hasComplexBlocks?: boolean;
+            /** @description Entry block identifier (also its collaborative Yjs document room ID). */
+            id: string;
+            /** @description Owning journal container identifier. */
+            journalId: string;
+            /** @description Last modifier user identifier (cleared on public shared links). */
+            modifiedBy: string;
+            /**
+             * Format: int64
+             * @description Chronological timestamp of the entry in milliseconds since the Unix epoch.
+             */
+            recordedAt: number;
+            /** @description Normalized tags on this entry (at most 10 tags, each up to 40 characters). */
+            tags: string[];
+            /** @description Editable entry title (up to 300 characters; empty if untitled). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description Partial update of a journal entry. Absent members leave the entry unchanged. */
+        JournalEntryPatch: {
+            appendBody?: components["schemas"]["Body"] | null;
+            body?: components["schemas"]["Body"] | null;
+            /**
+             * Format: int64
+             * @description Entry `updatedAt` read by the client; checked against the last body change timestamp.
+             */
+            readAt?: number | null;
+            /**
+             * Format: int64
+             * @description New chronological timestamp (milliseconds since Unix epoch).
+             */
+            recordedAt?: number | null;
+            /** @description Replacement list of tags (empty list clears all tags). */
+            tags?: string[] | null;
+            /** @description New title (at most 300 characters). */
+            title?: string | null;
+        };
+        /** @description A compact journal entry row returned in the reverse-chronological timeline feed. */
+        JournalEntrySummary: {
+            /**
+             * Format: int64
+             * @description Creation timestamp in milliseconds since the Unix epoch.
+             */
+            createdAt: number;
+            /** @description Author user identifier (cleared on public shared links). */
+            createdBy: string;
+            /** @description Whether the entry has a non-empty body document. */
+            hasBody: boolean;
+            /** @description Entry block identifier. */
+            id: string;
+            /** @description Owning journal container identifier. */
+            journalId: string;
+            /** @description Last modifier user identifier (cleared on public shared links). */
+            modifiedBy: string;
+            /** @description Truncated plain-text excerpt of the entry body (up to 240 characters). */
+            previewText: string;
+            /**
+             * Format: int64
+             * @description Chronological timestamp of the entry in milliseconds since the Unix epoch.
+             */
+            recordedAt: number;
+            /**
+             * Format: int32
+             * @description Number of immutable SHA-256 ELN revision seals recorded on this entry.
+             */
+            sealCount: number;
+            /** @description Normalized tags on this entry. */
+            tags: string[];
+            /**
+             * Format: int32
+             * @description Completed task checkboxes in the entry body.
+             */
+            tasksDone: number;
+            /**
+             * Format: int32
+             * @description Total task checkboxes in the entry body.
+             */
+            tasksTotal: number;
+            /** @description Editable entry title (empty if untitled). */
+            title: string;
+            /**
+             * Format: int64
+             * @description Last modification timestamp in milliseconds since the Unix epoch.
+             */
+            updatedAt: number;
+        };
+        /** @description One tag used in a journal with its live entry count. */
+        JournalTagCount: {
+            /**
+             * Format: int32
+             * @description Number of live entries in the journal carrying this tag.
+             */
+            count: number;
+            /** @description Normalized tag name. */
+            tag: string;
+        };
         /** @description The answer to an editor who asked to keep a body as a version now. */
         KeptBodyVersion: {
             /** @description Whether a version was kept, and if not, why. */
@@ -14565,6 +15100,32 @@ export interface components {
             containerRole?: string | null;
             /** @description What whoever accepts becomes in the workspace: `member`, or `guest`. */
             role: components["schemas"]["WorkspaceRole"];
+        };
+        /** @description A journal container to create. */
+        NewJournal: {
+            /** @description Optional journal description. */
+            description?: string;
+            /** @description Optional emoji icon. */
+            icon?: string;
+            /** @description Minimum role granted to workspace members who join; defaults to `editor`. */
+            minimumRole?: components["schemas"]["MinimumRole"];
+            /** @description Journal title. */
+            title?: string;
+            /** @description Whether the journal is `open` (default — team journal) or `private` (invited only). */
+            visibility?: components["schemas"]["ContainerVisibility"];
+        };
+        /** @description Request payload for creating a new journal entry. */
+        NewJournalEntry: {
+            body?: components["schemas"]["Body"] | null;
+            /**
+             * Format: int64
+             * @description Chronological timestamp in milliseconds since the Unix epoch; defaults to now.
+             */
+            recordedAt?: number | null;
+            /** @description Optional tags (at most 10 unique normalized tags, each up to 40 characters). */
+            tags?: string[];
+            /** @description Editable entry title (at most 300 characters; optional). */
+            title?: string;
         };
         /** @description A user to make a member of a board, and the role to give them. */
         NewMember: {
@@ -23417,7 +23978,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23462,7 +24023,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23497,7 +24058,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23538,7 +24099,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23573,7 +24134,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -23619,7 +24180,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -23648,6 +24209,125 @@ export interface operations {
             };
         };
     };
+    getSharedJournalEntries: {
+        parameters: {
+            query: {
+                /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
+                readToken: string;
+                /** @description Exclusive keyset cursor timestamp (`nextBeforeRecordedAt` from the previous page). Must be provided together with `beforeId`. */
+                beforeRecordedAt?: number;
+                /** @description Exclusive keyset cursor entry identifier (`nextBeforeId` from the previous page). Must be provided together with `beforeRecordedAt`. */
+                beforeId?: string;
+                /** @description Maximum journal entries returned per page (1-100, default 50). */
+                limit?: number;
+                /** @description Optional inclusive lower bound on entry `recordedAt` (milliseconds since Unix epoch). */
+                from?: number;
+                /** @description Optional inclusive upper bound on entry `recordedAt` (milliseconds since Unix epoch). */
+                to?: number;
+                /** @description Optional normalized tag filter; only entries carrying this tag are returned. */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sanitized page of journal entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntriesPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSharedJournalEntry: {
+        parameters: {
+            query: {
+                /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
+                readToken: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
+                containerId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sanitized journal entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getSharedJournalTags: {
+        parameters: {
+            query: {
+                /** @description The read token of the board, as `getPublicLink` answers it while the board's public link is enabled. */
+                readToken: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
+                containerId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Distinct tags used in the shared journal. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalTagCount"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     getSharedPageTree: {
         parameters: {
             query: {
@@ -23656,7 +24336,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23691,7 +24371,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the page: a page of the wiki of the path. 404 for a page of another wiki. */
                 pageId: string;
@@ -23728,7 +24408,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23763,7 +24443,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -23798,7 +24478,7 @@ export interface operations {
             };
             header?: never;
             path: {
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the unit or chapter: a unit or chapter of the course of the path. 404 for one of another course. */
                 unitId: string;
@@ -27843,7 +28523,7 @@ export interface operations {
                 workspaceId: string;
                 /** @description The identifier of the category, one of the user's own. */
                 categoryId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -27881,7 +28561,7 @@ export interface operations {
                 workspaceId: string;
                 /** @description The identifier of the category, one of the user's own. */
                 categoryId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -27915,7 +28595,7 @@ export interface operations {
                 workspaceId: string;
                 /** @description The identifier of the category, one of the user's own. */
                 categoryId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -27949,7 +28629,7 @@ export interface operations {
                 workspaceId: string;
                 /** @description The identifier of the category, one of the user's own. */
                 categoryId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28013,7 +28693,7 @@ export interface operations {
     listWorkspaceContainers: {
         parameters: {
             query?: {
-                /** @description Only the containers of this kind: `board`, `wiki`, `course`, `trip` or `diary` (a personal API token reaches no diary). */
+                /** @description Only the containers of this kind: `board`, `wiki`, `course`, `trip`, `journal` or `diary` (a personal API token reaches no diary). */
                 kind?: string;
                 /** @description Only the containers of this visibility: `open` or `private`. */
                 visibility?: string;
@@ -28058,7 +28738,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28092,7 +28772,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28124,7 +28804,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28162,7 +28842,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28277,7 +28957,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -28334,7 +29014,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -28377,7 +29057,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28411,7 +29091,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -28467,7 +29147,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28537,7 +29217,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28573,7 +29253,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28609,7 +29289,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28667,7 +29347,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28703,7 +29383,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28739,7 +29419,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28806,7 +29486,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28846,7 +29526,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28918,7 +29598,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
                 /** @description The identifier of the file, as the upload answered it. It is no UUID: an unguessable name that ends in the file's extension. */
                 fileId: string;
@@ -28987,7 +29667,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29021,7 +29701,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29053,7 +29733,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -29091,7 +29771,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29125,7 +29805,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29163,7 +29843,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
                 /** @description The identifier of the user. */
                 userId: string;
@@ -29203,7 +29883,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
                 /** @description The identifier of the user. */
                 userId: string;
@@ -29237,7 +29917,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -29271,7 +29951,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29305,7 +29985,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29343,7 +30023,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki, the diary or the course. */
+                /** @description The identifier of the board, wiki, diary, journal, course or trip. */
                 containerId: string;
             };
             cookie?: never;
@@ -29377,7 +30057,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
             };
             cookie?: never;
@@ -29411,7 +30091,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
                 /** @description The identifier of a team within this workspace. */
                 teamId: string;
@@ -29449,7 +30129,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session works in it, a member who is no guest; and 404 for the workspace of the user's own space, which has no people to invite, to group, to give another role or to take out. */
                 workspaceId: string;
-                /** @description The identifier of the board, the wiki or the course. A diary is 404, as an identifier of nothing is: it is its owner's alone, with nobody to put on it. */
+                /** @description The identifier of the board, wiki, journal, course or trip. A diary is 404, as an identifier of nothing is. */
                 containerId: string;
                 /** @description The identifier of a team within this workspace. */
                 teamId: string;
@@ -32025,7 +32705,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of what the star is on: a board, a wiki or a course, or a card, a page or a unit of one. A diary and an entry of one are 404, as an identifier of nothing is. */
+                /** @description The identifier of what the star is on: a board, wiki, journal, course or trip, or a card, page, journal entry or unit of one. A diary and an entry of one are 404, as an identifier of nothing is. */
                 targetId: string;
             };
             cookie?: never;
@@ -32057,7 +32737,7 @@ export interface operations {
             path: {
                 /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
                 workspaceId: string;
-                /** @description The identifier of what the star is on: a board, a wiki or a course, or a card, a page or a unit of one. A diary and an entry of one are 404, as an identifier of nothing is. */
+                /** @description The identifier of what the star is on: a board, wiki, journal, course or trip, or a card, page, journal entry or unit of one. A diary and an entry of one are 404, as an identifier of nothing is. */
                 targetId: string;
             };
             cookie?: never;
@@ -32085,9 +32765,9 @@ export interface operations {
     getWorkspaceGraph: {
         parameters: {
             query?: {
-                /** @description The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course` and `unit`. Left out or empty, every kind. Any other word is refused (400). */
+                /** @description The kinds of node the graph shows, separated by commas: `board`, `card`, `wiki`, `page`, `course`, `unit`, `journal`, and `journal_entry`. Left out or empty, every kind. Any other word is refused (400). */
                 kinds?: string;
-                /** @description Centers the graph on this board, wiki or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike. */
+                /** @description Centers the graph on this board, wiki, journal or course: what is on it, and what links with that. 404 unless it is one of the workspace the user reads, of the kinds asked for: a diary, a container in the trash or of another workspace, one the user does not read and an identifier of nothing are answered alike. */
                 containerId?: string;
                 /** @description The most nodes the graph has, from 1 to 500; left out, 250. Any other value is refused (400). */
                 limit?: number;
@@ -32279,6 +32959,809 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getJournals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The journals. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Container"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createJournal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewJournal"];
+            };
+        };
+        responses: {
+            /** @description The created journal. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Container"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listJournalEntries: {
+        parameters: {
+            query?: {
+                /** @description Exclusive keyset cursor timestamp (`nextBeforeRecordedAt` from the previous page). Must be provided together with `beforeId`. */
+                beforeRecordedAt?: number;
+                /** @description Exclusive keyset cursor entry identifier (`nextBeforeId` from the previous page). Must be provided together with `beforeRecordedAt`. */
+                beforeId?: string;
+                /** @description Maximum journal entries returned per page (1-100, default 50). */
+                limit?: number;
+                /** @description Optional inclusive lower bound on entry `recordedAt` (milliseconds since Unix epoch). */
+                from?: number;
+                /** @description Optional inclusive upper bound on entry `recordedAt` (milliseconds since Unix epoch). */
+                to?: number;
+                /** @description Optional normalized tag filter; only entries carrying this tag are returned. */
+                tag?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of journal entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntriesPage"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createJournalEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewJournalEntry"];
+            };
+        };
+        responses: {
+            /** @description The created journal entry. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getJournalEntry: {
+        parameters: {
+            query?: {
+                /** @description `markdown` gives the body in Markdown (`bodyMarkdown`, with `hasComplexBlocks` and `complexBlocks`) in place of `body`; `json`, or left out, gives `body`. Any other value is refused (400). */
+                format?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The journal entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteJournalEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The entry was moved to trash. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    patchJournalEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JournalEntryPatch"];
+            };
+        };
+        responses: {
+            /** @description The updated journal entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getJournalEntryBodyVersions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The versions, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BodyVersion"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    keepJournalEntryBodyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outcome of keeping the version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptBodyVersion"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getJournalEntryBodyVersionDiff: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The base revision number of the journal entry to compare from. */
+                fromVersion: number;
+                /** @description The target revision number of the journal entry to compare to. */
+                toVersion: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unified line-by-line Markdown diff. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionDiff"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getJournalEntryBodyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The version content. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BodyVersionContent"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreJournalEntryBodyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restored journal entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sealJournalEntryBodyVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateRevisionSealRequest"];
+            };
+        };
+        responses: {
+            /** @description The immutable revision seal. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"];
+                };
+            };
+            /** @description Plan lacks `can_seal_revisions` or caller cannot edit. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Already sealed, missing attachment, or seal limit reached. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    downloadJournalEntryRevisionSealReceipt: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The languages the reader takes, as RFC 9110 writes them (`ko-KR, ko;q=0.9, en;q=0.8`). Read where the user's settings name no language the server writes in: the range of the highest `q` that names English or Korean decides, the first of them for equal `q`, and `*` is English. */
+                "Accept-Language"?: string;
+            };
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Printable HTML verification receipt. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    counterSignJournalEntryRevisionSeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CounterSignSealRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated seal including the recorded counter-sign. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"];
+                };
+            };
+            /** @description Plan lacks `can_seal_revisions`, caller cannot edit, or caller is the sealing author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This reviewer has already counter-signed this seal. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    verifyJournalEntryRevisionSeal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+                /** @description The number of the kept body version of the journal entry, as `getJournalEntryBodyVersions` lists it. */
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deterministic verification result. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SealVerification"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    restoreJournalEntry: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The restored journal entry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalEntry"];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listJournalEntryRevisionSeals: {
+        parameters: {
+            query?: {
+                /** @description Lists only the seals of versions below this one: the `version` of the last seal of the page before, to read the next. Omitted, the newest. */
+                before?: number;
+                /** @description The most seals listed (1-100, default 100). A page shorter than this is the last. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+                /** @description The identifier of the journal entry belonging to the journal of the path. 404 for an entry of another journal. */
+                entryId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Immutable seals recorded on the entry, newest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WikiRevisionSeal"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listJournalTags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Distinct tags and counts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JournalTagCount"][];
+                };
+            };
+            /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDeletedJournalEntries: {
+        parameters: {
+            query?: {
+                /** @description The page, counted from 0. Left out, the first one. Below 0 or above 2147483647 is 400. */
+                page?: number;
+                /** @description How many a page has, from 1 to 1000. Left out, 50. Anything else is 400: a longer list is read page after page. */
+                perPage?: number;
+            };
+            header?: never;
+            path: {
+                /** @description The identifier of the workspace. 404 unless the user of the session is a member of it, a guest too. */
+                workspaceId: string;
+                /** @description The identifier of the journal: a container of the `kind` `journal`. A container of another kind is 404, as an identifier of nothing is. */
+                journalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted journal entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedJournalEntry"][];
+                };
             };
             /** @description The request was refused, or failed. The status says the kind: 400 for a request that is malformed or asks for what cannot be, 401 without a session, 403 for what the user may not do, 404 for what is not there for them, 405 for a method the path does not have, 409 for what is in the way, 412 for a condition of the request that does not hold, 413 for a body that is too large, 416 for a range that is not there, 422 for a document or entity the server cannot process, 429 for too many requests, 460 for a TUS checksum mismatch, 500 for a failure of the server, 503 for a server that cannot serve for now, 507 for insufficient storage. */
             default: {
@@ -32943,7 +34426,7 @@ export interface operations {
             query?: {
                 /** @description The words to find, or `#12` (`#00012` normalized to `12`) to match cards by their number across readable boards, at most 200 characters. Without it nothing is found. */
                 q?: string;
-                /** @description The kind of thing to find: `card`, `page`, `entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
+                /** @description The kind of thing to find: `card`, `page`, `entry`, `journal_entry`, `unit` or `trip`. Left out, every kind. Anything else is 400. */
                 kind?: string;
                 /** @description How many hits to answer with at most, from 1 to 50; 20 if left out. */
                 limit?: number;

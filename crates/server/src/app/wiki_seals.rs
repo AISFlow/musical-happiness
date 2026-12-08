@@ -351,6 +351,7 @@ impl App {
             .collect();
         let place = ReceiptPlace {
             org_id: &org_id,
+            container_kind: wiki.kind,
             wiki_title: &wiki.title,
             page_title: &page.title,
         };

@@ -1,21 +1,9 @@
-//! A shared board, wiki or course as whoever holds its link reads it:
-//! `/shared/{containerId}`, with its read token and no session. A board's link reads its
-//! views, cards and comments; a wiki's its tree and pages; a course's its outline and
-//! units; and none reads the routes of another. All three read their files.
-//!
-//! These routes look at nothing of the request but the container, the token and the
-//! client's address: a session that comes along is not read, so who is signed in reads
-//! a shared container as anybody else with the link does. What they answer names no user:
-//! who made or changed the container, a block, a card, a page or a unit, the values of
-//! person properties, the people of a view's filter, and the mentions of a body are
-//! emptied. Nor does it name anything that is not of the container: a reference in a
-//! body keeps its identifier for a card of the board, a page of the wiki, or a unit of
-//! the course, and goes out with an empty one for anything else.
-//!
-//! A token that opens nothing, a container that is not shared and a container in the
-//! trash answer alike, 404. Each such answer, and a read that fails before its token is
-//! looked at, counts against the client's address (`App::shared_reads`), so that tokens
-//! cannot be guessed at speed.
+//! A shared board, wiki, course, trip or journal as whoever holds its link reads it:
+//! `/shared/{containerId}`, with its read token and no session. Each kind reads only its
+//! own routes plus shared files; user identities and external references are stripped.
+//! Invalid/unshared/trashed links answer 404 and count against `App::shared_reads`.
+
+mod journal;
 
 use axum::extract::rejection::RawPathParamsRejection;
 use axum::extract::{FromRequestParts, Path, RawPathParams};
@@ -46,7 +34,7 @@ use crate::error::AppError;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct SharedTokenQuery {
+pub(super) struct SharedTokenQuery {
     read_token: String,
 }
 
@@ -95,20 +83,16 @@ pub(super) fn routes() -> OpenApiRouter<App> {
         .routes(routes!(handle_get_shared_unit_tree))
         .routes(routes!(handle_get_shared_unit))
         .routes(routes!(handle_get_shared_trip))
+        .merge(journal::routes())
 }
 
-/// The board, wiki or course a request under `/shared/{containerId}` names, opened by the
-/// read token of the request: the application behind the wall of its own organization,
-/// reaching its kind alone.
-///
-/// Extraction fails with 404 unless the token opens the container, and with 429 for an
-/// address that has had too many such answers of late.
+/// The container a request under `/shared/{containerId}` names, opened by its read token.
 #[derive(Debug)]
 pub(crate) struct InSharedContainer {
-    /// The application, reaching the rows of the board's organization.
-    app: App,
-    /// The board the path names.
-    container_id: String,
+    /// The application, reaching the rows of the container's organization.
+    pub(super) app: App,
+    /// The container the path names.
+    pub(super) container_id: String,
 }
 
 impl FromRequestParts<App> for InSharedContainer {
@@ -156,7 +140,7 @@ impl InSharedContainer {
     /// cards, a wiki's only pages, and a course's only units; any other kind's routes
     /// answer as not there (404). Every route but the container itself and its files
     /// asks it.
-    fn require_kind(&self, kind: ContainerKind) -> Result<(), AppError> {
+    pub(super) fn require_kind(&self, kind: ContainerKind) -> Result<(), AppError> {
         if self.app.kinds().holds(kind) {
             Ok(())
         } else {

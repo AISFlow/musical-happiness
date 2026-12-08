@@ -59,6 +59,7 @@ mod geo;
 mod housekeeping;
 mod import;
 mod invitations;
+mod journals;
 mod language;
 mod limits;
 mod list_page;
@@ -120,6 +121,10 @@ pub(crate) use changes::Changes;
 pub use comments::is_comment_on;
 pub(crate) use download::download;
 pub use edu::AuditExportCursor;
+pub use journals::{
+    CREATE_JOURNAL_ENTRY_DENIED, DELETE_JOURNAL_ENTRY_DENIED, JOURNAL_TRASH_DENIED,
+    PATCH_JOURNAL_ENTRY_DENIED, UNDELETE_JOURNAL_ENTRY_DENIED,
+};
 pub(crate) use mail_events::RelayEvent;
 pub(crate) use mail_upkeep::start as start_mail_upkeep;
 pub(crate) use notifications::start_upkeep as start_notification_upkeep;

@@ -83,6 +83,7 @@ pub(super) const NOT_THERE_FOR_A_MEMBER: &[&str] = &[
     "restoreCardComment",
     "restoreUnit",
     "restoreUnitComment",
+    "restoreJournalEntry",
     // The member's subscription is to the card, by its own identifier.
     "deleteSubscription",
     // The sweep may take a star off the card before it puts one on.
@@ -174,4 +175,56 @@ pub(super) const MEMBER_READ_OPERATIONS: &[&str] = &[
     "exportTripGeoJson",
     "exportTripIcs",
     "getSharedTrip",
+    "getJournals",
+    "listJournalEntries",
+    "listJournalTags",
+    "getJournalEntry",
+    "getJournalEntryBodyVersions",
+    "getJournalEntryBodyVersion",
+    "getJournalEntryBodyVersionDiff",
+    "listJournalEntryRevisionSeals",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
 ];
+
+/// Creates an open journal with one entry (two body revisions so version 1 exists) and
+/// returns `(journal_id, entry_id)`.
+pub(super) async fn journal_with_entry(
+    founder: &crate::common::Client,
+    at: &str,
+    name: &str,
+) -> (String, String) {
+    let journal = founder
+        .post(
+            &format!("{at}/journals"),
+            &serde_json::json!({"title": format!("{name} journal"), "visibility": "open"}),
+        )
+        .await
+        .value();
+    let journal = journal["id"].as_str().expect("journal id").to_owned();
+    let entry = founder
+        .post(
+            &format!("{at}/journals/{journal}/entries"),
+            &serde_json::json!({"title": format!("{name} entry"), "tags": ["lab"]}),
+        )
+        .await
+        .value();
+    let entry_id = entry["id"].as_str().expect("entry id").to_owned();
+    let at_entry = format!("{at}/journals/{journal}/entries/{entry_id}");
+    let mut read_at = entry["updatedAt"].clone();
+    for text in [format!("{name} v1"), format!("{name} v2")] {
+        let written = founder
+            .patch(
+                &at_entry,
+                &serde_json::json!({
+                    "readAt": read_at,
+                    "body": {"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]}
+                }),
+            )
+            .await;
+        written.check_ok();
+        read_at = written.value()["updatedAt"].clone();
+    }
+    (journal, entry_id)
+}

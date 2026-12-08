@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 pub(super) use self::catalog::listed_for;
 use super::arguments::NoArguments;
 use super::rpc::{INTERNAL_ERROR, RpcError};
-use super::{automations, fsrs, reads, reviews, time, writes};
+use super::{automations, fsrs, journals, reads, reviews, time, writes};
 use crate::api::workspace::InWorkspace;
 use crate::app::{App, Caller};
 use crate::error::{AppError, ErrorKind};
@@ -48,6 +48,9 @@ pub(super) enum Tool {
     ListDueReviewCards,
     GetStudyUnitLinks,
     ListAutomations,
+    ListJournals,
+    ListJournalEntries,
+    GetJournalEntry,
     SaveCard,
     SaveCards,
     SavePageOrUnit,
@@ -57,10 +60,12 @@ pub(super) enum Tool {
     RecordUnitReview,
     CreateReviewCard,
     SetAutomationEnabled,
+    CreateJournalEntry,
+    UpdateJournalEntry,
 }
 
 /// Every tool, in the order they are listed: those that read, then those that write.
-pub(super) const TOOLS: [Tool; 26] = [
+pub(super) const TOOLS: [Tool; 31] = [
     Tool::ListWorkspaces,
     Tool::GetWorkspaceOverview,
     Tool::FindPeople,
@@ -78,6 +83,9 @@ pub(super) const TOOLS: [Tool; 26] = [
     Tool::ListDueReviewCards,
     Tool::GetStudyUnitLinks,
     Tool::ListAutomations,
+    Tool::ListJournals,
+    Tool::ListJournalEntries,
+    Tool::GetJournalEntry,
     Tool::SaveCard,
     Tool::SaveCards,
     Tool::SavePageOrUnit,
@@ -87,6 +95,8 @@ pub(super) const TOOLS: [Tool; 26] = [
     Tool::RecordUnitReview,
     Tool::CreateReviewCard,
     Tool::SetAutomationEnabled,
+    Tool::CreateJournalEntry,
+    Tool::UpdateJournalEntry,
 ];
 
 impl Tool {
@@ -115,6 +125,9 @@ impl Tool {
             Self::ListDueReviewCards => "list_due_review_cards",
             Self::GetStudyUnitLinks => "get_study_unit_links",
             Self::ListAutomations => "list_automations",
+            Self::ListJournals => "list_journals",
+            Self::ListJournalEntries => "list_journal_entries",
+            Self::GetJournalEntry => "get_journal_entry",
             Self::SaveCard => "save_card",
             Self::SaveCards => "save_cards",
             Self::SavePageOrUnit => "save_page_or_unit",
@@ -124,6 +137,8 @@ impl Tool {
             Self::RecordUnitReview => "record_unit_review",
             Self::CreateReviewCard => "create_review_card",
             Self::SetAutomationEnabled => "set_automation_enabled",
+            Self::CreateJournalEntry => "create_journal_entry",
+            Self::UpdateJournalEntry => "update_journal_entry",
         }
     }
 
@@ -138,7 +153,9 @@ impl Tool {
             | Self::DeleteTimeEntry
             | Self::RecordUnitReview
             | Self::CreateReviewCard
-            | Self::SetAutomationEnabled => ApiTokenScope::Write,
+            | Self::SetAutomationEnabled
+            | Self::CreateJournalEntry
+            | Self::UpdateJournalEntry => ApiTokenScope::Write,
             _ => ApiTokenScope::Read,
         }
     }
@@ -327,6 +344,11 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::ListAutomations => {
             automations::list_automations(app, caller, decode(arguments)?).await
         }
+        Tool::ListJournals => journals::list_journals(app, caller, decode(arguments)?).await,
+        Tool::ListJournalEntries => {
+            journals::list_journal_entries(app, caller, decode(arguments)?).await
+        }
+        Tool::GetJournalEntry => journals::get_journal_entry(app, caller, decode(arguments)?).await,
         Tool::SaveCard => writes::save_card(app, caller, decode(arguments)?).await,
         Tool::SaveCards => writes::save_cards(app, caller, decode(arguments)?).await,
         Tool::SavePageOrUnit => writes::save_page_or_unit(app, caller, decode(arguments)?).await,
@@ -339,6 +361,12 @@ async fn run(tool: Tool, app: &App, caller: &Caller, arguments: Value) -> Result
         Tool::CreateReviewCard => fsrs::create_review_card(app, caller, decode(arguments)?).await,
         Tool::SetAutomationEnabled => {
             automations::set_automation_enabled(app, caller, decode(arguments)?).await
+        }
+        Tool::CreateJournalEntry => {
+            journals::create_journal_entry(app, caller, decode(arguments)?).await
+        }
+        Tool::UpdateJournalEntry => {
+            journals::update_journal_entry(app, caller, decode(arguments)?).await
         }
     }
 }

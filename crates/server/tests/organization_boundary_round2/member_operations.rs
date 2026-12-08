@@ -7,7 +7,7 @@ mod lists;
 
 use std::collections::BTreeMap;
 
-use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER};
+use lists::{MEMBER_READ_OPERATIONS, NOT_THERE_FOR_A_MEMBER, journal_with_entry};
 
 use reqwest::Method;
 use reqwest::multipart::{Form, Part};
@@ -51,6 +51,8 @@ struct Named {
     fsrs_card: String,
     /// A trip for everybody in the workspace, which the member joined, with seeded items.
     trip: TripFixtures,
+    journal: String,
+    journal_entry: String,
     file: String,
     upload: String,
     category: String,
@@ -63,6 +65,7 @@ struct Named {
     course_token: String,
     /// The read token of the trip, which is shared too.
     trip_token: String,
+    journal_token: String,
     /// A team of the workspace with a role on the board, which the member is in.
     team: String,
     /// What the member was told: that the founder named them in a card of the board.
@@ -122,6 +125,7 @@ fn operations() -> Vec<(String, String, String)> {
         | "batchDeleteCards"
         | "deletePage"
         | "deleteUnit"
+        | "deleteJournalEntry"
         | "deleteCourseMeeting"
         | "deleteCourseExam"
         | "deleteUnitReview"
@@ -160,6 +164,8 @@ impl Named {
             template.replacen("{containerId}", &self.course, 1)
         } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
             template.replacen("{containerId}", &self.trip.trip, 1)
+        } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
+            template.replacen("{containerId}", &self.journal, 1)
         } else {
             template.to_owned()
         };
@@ -172,6 +178,8 @@ impl Named {
         };
         let entry_id = if template.starts_with("/api/v1/users/me/time/") {
             &self.time_entry
+        } else if template.contains("/journals/") || template.contains("/journal/entries/") {
+            &self.journal_entry
         } else {
             &self.card
         };
@@ -226,6 +234,7 @@ impl Named {
             // No workspace of an organization has a diary: the board named as one is
             // none, in either organization.
             .replace("{diaryId}", &self.board)
+            .replace("{journalId}", &self.journal)
             .replace("{entryId}", entry_id)
             .replace("{monthDay}", "02-29")
             .replace("{fileId}", &self.file)
@@ -314,6 +323,8 @@ impl Named {
                 format!("{path}?readToken={}", self.course_token)
             } else if template.starts_with("/api/v1/shared/{containerId}/trip") {
                 format!("{path}?readToken={}", self.trip_token)
+            } else if template.starts_with("/api/v1/shared/{containerId}/journal") {
+                format!("{path}?readToken={}", self.journal_token)
             } else if template.starts_with("/api/v1/shared/") {
                 format!("{path}?readToken={}", self.read_token)
             } else {
@@ -422,6 +433,7 @@ async fn organization(server: &TestServer, name: &str) -> Named {
     let (course, unit, course_comment, meeting, exam) =
         course_with_a_unit(&founder, &at, name).await;
     let trip = trip_with_items(&founder, &at, name).await;
+    let (journal, journal_entry) = journal_with_entry(&founder, &at, name).await;
     write_a_body(&founder, &at, &card).await;
     let file = Client::send(
         founder
@@ -439,8 +451,8 @@ async fn organization(server: &TestServer, name: &str) -> Named {
     let wiki_token = share_token(&founder, &at, &wiki).await;
     let course_token = share_token(&founder, &at, &course).await;
     let trip_token = share_token(&founder, &at, &trip.trip).await;
-    // On the board, wiki, course and trip, the member asks what their members are asked.
-    for joined in [&board, &wiki, &course, &trip.trip] {
+    let journal_token = share_token(&founder, &at, &journal).await;
+    for joined in [&board, &wiki, &course, &trip.trip, &journal] {
         member
             .post(&format!("{at}/containers/{joined}/join"), &json!({}))
             .await
@@ -467,7 +479,10 @@ async fn organization(server: &TestServer, name: &str) -> Named {
         wiki_token,
         course_token,
         trip_token,
+        journal_token,
         trip,
+        journal,
+        journal_entry,
         file: text(&file, "fileId"),
         upload,
         invitation: token,

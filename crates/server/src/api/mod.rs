@@ -52,6 +52,9 @@ mod graph;
 mod invitation_mail;
 mod invitations;
 mod items;
+mod journal_seals;
+mod journal_versions;
+mod journals;
 mod limits;
 mod lists;
 mod mail_events;
@@ -185,6 +188,9 @@ fn routes() -> Routes {
         .merge(wiki_seals::routes())
         .merge(diaries::routes())
         .merge(diary_versions::routes())
+        .merge(journals::routes())
+        .merge(journal_versions::routes())
+        .merge(journal_seals::routes())
         .merge(courses::routes())
         .merge(course_events::routes())
         .merge(course_schedules::routes())

@@ -10,6 +10,7 @@ impl Reaches {
     pub(super) const BOARDS: Self = Self(ContainerKinds::BOARDS);
     pub(super) const WIKIS: Self = Self(ContainerKinds::WIKIS);
     pub(super) const DIARIES: Self = Self(ContainerKinds::DIARIES);
+    pub(super) const JOURNALS: Self = Self(ContainerKinds::JOURNALS);
     pub(super) const COURSES: Self = Self(ContainerKinds::COURSES);
     pub(super) const TRIPS: Self = Self(ContainerKinds::TRIPS);
     /// Boards, wikis and courses: containers that hold reacted/auto-subscribed blocks.
@@ -189,6 +190,25 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getDiaryEntryBodyVersion", Reaches::DIARIES),
     ("restoreDiaryEntryBodyVersion", Reaches::DIARIES),
     ("keepDiaryEntryBodyVersion", Reaches::DIARIES),
+    // What a journal holds.
+    ("listJournalEntries", Reaches::JOURNALS),
+    ("createJournalEntry", Reaches::JOURNALS),
+    ("listJournalTags", Reaches::JOURNALS),
+    ("getJournalEntry", Reaches::JOURNALS),
+    ("patchJournalEntry", Reaches::JOURNALS),
+    ("deleteJournalEntry", Reaches::JOURNALS),
+    ("getDeletedJournalEntries", Reaches::JOURNALS),
+    ("restoreJournalEntry", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersions", Reaches::JOURNALS),
+    ("keepJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("restoreJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("getJournalEntryBodyVersionDiff", Reaches::JOURNALS),
+    ("listJournalEntryRevisionSeals", Reaches::JOURNALS),
+    ("sealJournalEntryBodyVersion", Reaches::JOURNALS),
+    ("verifyJournalEntryRevisionSeal", Reaches::JOURNALS),
+    ("counterSignJournalEntryRevisionSeal", Reaches::JOURNALS),
+    ("downloadJournalEntryRevisionSealReceipt", Reaches::JOURNALS),
     // What a course holds.
     ("getUnitTree", Reaches::COURSES),
     ("createUnit", Reaches::COURSES),
@@ -295,14 +315,18 @@ pub(super) const REACHED: &[(&str, Reaches)] = &[
     ("getSharedFileRecord", Reaches::LINKED),
     ("getSharedPageTree", Reaches::WIKIS),
     ("getSharedPage", Reaches::WIKIS),
+    ("getSharedJournalEntries", Reaches::JOURNALS),
+    ("getSharedJournalEntry", Reaches::JOURNALS),
+    ("getSharedJournalTags", Reaches::JOURNALS),
     ("getSharedUnitTree", Reaches::COURSES),
     ("getSharedUnit", Reaches::COURSES),
     ("getSharedTrip", Reaches::TRIPS),
 ];
 
 /// The parameters of a path that name a container or something that is of one.
-pub(super) const NAMING: [&str; 25] = [
+pub(super) const NAMING: [&str; 26] = [
     "{diaryId}",
+    "{journalId}",
     "{entryId}",
     "{courseId}",
     "{unitId}",

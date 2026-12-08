@@ -18,6 +18,10 @@ use crate::api::mcp::automations::{ListAutomationsArguments, SetAutomationEnable
 use crate::api::mcp::fsrs::{
     CreateReviewCardArguments, GetStudyUnitLinksArguments, ListDueReviewCardsArguments,
 };
+use crate::api::mcp::journals::{
+    CreateJournalEntryArguments, GetJournalEntryArguments, ListJournalEntriesArguments,
+    ListJournalsArguments, UpdateJournalEntryArguments,
+};
 
 impl Tool {
     /// What a person reads it as.
@@ -40,6 +44,9 @@ impl Tool {
             Self::ListDueReviewCards => "List due FSRS review cards",
             Self::GetStudyUnitLinks => "Read study unit links",
             Self::ListAutomations => "List automations of a board",
+            Self::ListJournals => "List journals",
+            Self::ListJournalEntries => "List journal entries",
+            Self::GetJournalEntry => "Read a journal entry",
             Self::SaveCard => "Save a card",
             Self::SaveCards => "Change cards alike",
             Self::SavePageOrUnit => "Save a page or unit",
@@ -49,6 +56,8 @@ impl Tool {
             Self::RecordUnitReview => "Record a unit review",
             Self::CreateReviewCard => "Create a source-anchored FSRS review card",
             Self::SetAutomationEnabled => "Turn an automation on or off",
+            Self::CreateJournalEntry => "Create a journal entry",
+            Self::UpdateJournalEntry => "Update a journal entry",
         }
     }
 
@@ -140,12 +149,36 @@ impl Tool {
                  backlinks from boards, wikis, and courses, file attachments on the unit, and the \
                  caller's own personal FSRS review cards anchored to the unit or its files."
             }
+            Self::ListAutomations
+            | Self::ListJournals
+            | Self::ListJournalEntries
+            | Self::GetJournalEntry => self.extra_read_description(),
+            other => other.write_description(),
+        }
+    }
+
+    /// Descriptions for read tools split out to keep [`Self::description`] short.
+    fn extra_read_description(self) -> &'static str {
+        match self {
             Self::ListAutomations => {
                 "The automations of a board, for its admins: each rule's name, whether it is on \
                  (enabled) or paused and why, what fires it (trigger), what must hold of the card \
                  (conditions) and what it does (actions), in the order the rules run."
             }
-            other => other.write_description(),
+            Self::ListJournals => {
+                "List the journals (`kind: \"journal\"`) the caller can read in the workspace. \
+                 Never returns personal diaries (`kind: \"diary\"`)."
+            }
+            Self::ListJournalEntries => {
+                "List reverse-chronological timeline entries of a readable journal, ordered by \
+                 (recordedAt DESC, id DESC) with keyset pagination (beforeRecordedAt/beforeId, \
+                 default 50, max 100) and optional from/to timestamp and tag filters."
+            }
+            Self::GetJournalEntry => {
+                "Read one journal entry with its body rendered in Markdown (bodyMarkdown), tags, \
+                 recordedAt timestamp, and hasComplexBlocks indicator."
+            }
+            _ => unreachable!("only called for extra read tools"),
         }
     }
 
@@ -200,6 +233,15 @@ impl Tool {
                  the board as it is now and runs with the caller's rights from then on; turned \
                  off, it keeps its owner."
             }
+            Self::CreateJournalEntry => {
+                "Create a new timestamped journal entry in a writable journal with optional title, \
+                 recordedAt timestamp (defaults to now), up to 10 normalized tags, and initial \
+                 Markdown body. Never reaches personal diaries."
+            }
+            Self::UpdateJournalEntry => {
+                "Update an existing journal entry's title, recordedAt, tags, or body in Markdown \
+                 (whole bodyMarkdown with readAt, or conflict-free appendMarkdown)."
+            }
             _ => unreachable!("only write tools reach write_description"),
         }
     }
@@ -223,6 +265,9 @@ impl Tool {
             Self::ListDueReviewCards => ListDueReviewCardsArguments::schema(),
             Self::GetStudyUnitLinks => GetStudyUnitLinksArguments::schema(),
             Self::ListAutomations => ListAutomationsArguments::schema(),
+            Self::ListJournals => ListJournalsArguments::schema(),
+            Self::ListJournalEntries => ListJournalEntriesArguments::schema(),
+            Self::GetJournalEntry => GetJournalEntryArguments::schema(),
             Self::SaveCard => SaveCardArguments::schema(),
             Self::SaveCards => SaveCardsArguments::schema(),
             Self::SavePageOrUnit => SavePageOrUnitArguments::schema(),
@@ -232,6 +277,8 @@ impl Tool {
             Self::RecordUnitReview => RecordUnitReviewArguments::schema(),
             Self::CreateReviewCard => CreateReviewCardArguments::schema(),
             Self::SetAutomationEnabled => SetAutomationEnabledArguments::schema(),
+            Self::CreateJournalEntry => CreateJournalEntryArguments::schema(),
+            Self::UpdateJournalEntry => UpdateJournalEntryArguments::schema(),
         };
         serde_json::to_value(schema).expect("a schema is JSON")
     }
@@ -249,6 +296,7 @@ impl Tool {
                     | Self::SavePageOrUnit
                     | Self::SaveTimeEntry
                     | Self::DeleteTimeEntry
+                    | Self::UpdateJournalEntry
             ),
             "idempotentHint": reads,
             "openWorldHint": false,

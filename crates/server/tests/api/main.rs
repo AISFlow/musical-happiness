@@ -132,6 +132,7 @@ mod imports;
 mod invitation_mail;
 mod invitation_mail_children;
 mod invitations;
+mod journals;
 mod limits;
 mod login_limits;
 mod loose_objects;

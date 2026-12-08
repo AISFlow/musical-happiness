@@ -16,6 +16,7 @@
 mod arguments;
 mod automations;
 mod fsrs;
+mod journals;
 mod reads;
 mod reviews;
 mod rpc;
@@ -61,11 +62,11 @@ const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
 
 /// What the agent is told of the server when it starts.
 const INSTRUCTIONS: &str = "\
-fvoci keeps the boards of cards, wikis of pages and courses of units that people share in \
-their workspaces. This server acts \
+fvoci keeps the boards of cards, wikis of pages, journals of chronological entries and courses of \
+units that people use in their workspaces. This server acts \
 for the person who made the token, and reaches only the workspaces the token was given, never \
-a diary. Start with list_workspaces, then get_workspace_overview for the boards, wikis and \
-courses of a workspace and the properties a board's cards take. Bodies and comments are \
+a diary. Start with list_workspaces, then get_workspace_overview for the boards, wikis, journals \
+and courses of a workspace and the properties a board's cards take. Bodies and comments are \
 read and written in Markdown; a person is named @[name](fvoci-user://<id>) and a file \
 [name](fvoci-file://<fileId>). To add to a body that people may be typing in, use \
 appendMarkdown: it keeps what they type, where bodyMarkdown writes the body whole and is \

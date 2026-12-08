@@ -73,4 +73,19 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("FsrsSourceJump", Members::All),
     ("ImportAnkiTsvRequest", Members::Only(&["content"])),
     ("AnkiImportResult", Members::All),
+    // Journals (chronological multi-entry logbooks).
+    ("NewJournal", Members::Only(&[])),
+    (
+        "JournalEntry",
+        Members::AllBut(&["bodyMarkdown", "hasComplexBlocks"]),
+    ),
+    ("JournalEntrySummary", Members::All),
+    (
+        "JournalEntriesPage",
+        Members::AllBut(&["nextBeforeRecordedAt", "nextBeforeId"]),
+    ),
+    ("JournalTagCount", Members::All),
+    ("DeletedJournalEntry", Members::All),
+    ("NewJournalEntry", Members::Only(&[])),
+    ("JournalEntryPatch", Members::Only(&[])),
 ];

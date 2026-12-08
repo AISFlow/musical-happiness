@@ -137,13 +137,16 @@ const NO_SESSION: [&str; 23] = [
     "takeSnsMailEvent",
 ];
 /// The operations that read a shared container with its read token, and look at no session.
-const READ_TOKEN: [&str; 11] = [
+const READ_TOKEN: [&str; 14] = [
     "getSharedBlocks",
     "getSharedCardPreviews",
     "getSharedCards",
     "getSharedContainer",
     "getSharedFile",
     "getSharedFileRecord",
+    "getSharedJournalEntries",
+    "getSharedJournalEntry",
+    "getSharedJournalTags",
     "getSharedPage",
     "getSharedPageTree",
     "getSharedTrip",
@@ -622,6 +625,7 @@ const ORDERS: &[(&str, &str)] = &[
         "The last deleted first; the pages cut that order",
     ),
     ("getDeletedDiaryEntries", "the last deleted first"),
+    ("getDeletedJournalEntries", "Most recently deleted first"),
     (
         "getDeletedPages",
         "The last deleted first; the pages cut that order",
@@ -638,6 +642,8 @@ const ORDERS: &[(&str, &str)] = &[
     ("getFavorites", "in their order"),
     ("getFileVersions", "The newest first"),
     ("getInvitations", "The newest first"),
+    ("getJournalEntryBodyVersions", "newest first"),
+    ("getJournals", "Oldest first"),
     ("getMembers", "By the identifier of the user"),
     ("getMyCourseProgress", "ordered by `unitId`"),
     ("getMyIdentities", "Oldest first"),
@@ -663,6 +669,10 @@ const ORDERS: &[(&str, &str)] = &[
     ),
     ("getSharedCardPreviews", "Oldest first"),
     ("getSharedCards", "Oldest first; the pages cut that order"),
+    (
+        "getSharedJournalTags",
+        "Ordered by live entry count descending, then alphabetically",
+    ),
     (
         "getSharedPageTree",
         "By `order` as strings compare by code unit, then by `id`",
@@ -712,6 +722,11 @@ const ORDERS: &[(&str, &str)] = &[
     (
         "listCourseMeetings",
         "ordered by `startsAt` ascending, then by `id`",
+    ),
+    ("listJournalEntryRevisionSeals", "newest first"),
+    (
+        "listJournalTags",
+        "ordered by live entry count descending, then alphabetically",
     ),
     (
         "listMyCourseReviews",
