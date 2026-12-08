@@ -7,8 +7,8 @@ use fvoci_model::is_id;
 use fvoci_model::reader::{
     CreateHighlightCard, CreateReaderHighlight, DEFAULT_PAGE_ITEMS, MAX_PAGE_ITEMS,
     PatchReaderHighlight, PatchReaderItem, ReaderHighlight, ReaderHighlightCard, ReaderItem,
-    ReaderItemCursor, ReaderItemDetail, ReaderItemFilter, ReaderItemPage, ReaderView, TAG_MAX_CHARS,
-    check_search,
+    ReaderItemCursor, ReaderItemDetail, ReaderItemFilter, ReaderItemPage, ReaderView,
+    TAG_MAX_CHARS, check_search,
 };
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
@@ -56,17 +56,23 @@ struct ItemsQuery {
 
 /// The filter `query` asks for.
 fn item_filter(query: &ItemsQuery) -> Result<ReaderItemFilter, AppError> {
-    let refused = |parameter: &str, detail: &str| AppError::bad_request(detail).with_parameter(parameter);
+    let refused =
+        |parameter: &str, detail: &str| AppError::bad_request(detail).with_parameter(parameter);
     let view = match query.view.as_str() {
         "" => ReaderView::Inbox,
-        view => view.parse().map_err(|error| refused("view", &format!("{error}")))?,
+        view => view
+            .parse()
+            .map_err(|error| refused("view", &format!("{error}")))?,
     };
     let feed_id = non_empty_opt(&query.feed_id);
     if feed_id.as_deref().is_some_and(|id| !is_id(id)) {
         return Err(refused("feedId", "feedId must be a UUID"));
     }
     let tag = non_empty_opt(query.tag.trim());
-    if tag.as_deref().is_some_and(|tag| tag.chars().count() > TAG_MAX_CHARS) {
+    if tag
+        .as_deref()
+        .is_some_and(|tag| tag.chars().count() > TAG_MAX_CHARS)
+    {
         return Err(refused("tag", "a tag has at most 40 characters"));
     }
     let unread_only = match query.unread.as_str() {
@@ -76,7 +82,10 @@ fn item_filter(query: &ItemsQuery) -> Result<ReaderItemFilter, AppError> {
     };
     let cursor = match query.cursor.as_str() {
         "" => None,
-        text => Some(ReaderItemCursor::parse(text).ok_or_else(|| refused("cursor", "cursor is not one this list answered"))?),
+        text => Some(
+            ReaderItemCursor::parse(text)
+                .ok_or_else(|| refused("cursor", "cursor is not one this list answered"))?,
+        ),
     };
     let limit = match query.limit.as_str() {
         "" => DEFAULT_PAGE_ITEMS,
@@ -86,8 +95,17 @@ fn item_filter(query: &ItemsQuery) -> Result<ReaderItemFilter, AppError> {
             .filter(|limit| (1..=MAX_PAGE_ITEMS).contains(limit))
             .ok_or_else(|| refused("limit", "limit must be from 1 to 100"))?,
     };
-    let words = check_search(&query.q).map_err(|_| refused("q", "at most 8 words and 200 characters"))?;
-    Ok(ReaderItemFilter { view, feed_id, tag, words, unread_only, cursor, limit })
+    let words =
+        check_search(&query.q).map_err(|_| refused("q", "at most 8 words and 200 characters"))?;
+    Ok(ReaderItemFilter {
+        view,
+        feed_id,
+        tag,
+        words,
+        unread_only,
+        cursor,
+        limit,
+    })
 }
 
 /// List the items
@@ -119,7 +137,9 @@ async fn handle_list_reader_items(
 ) -> ApiResult {
     let ws = reading(linked)?;
     let filter = item_filter(&query)?;
-    Ok(json_response(&ws.app.reader_items(&ws.workspace_id, &filter).await?))
+    Ok(json_response(
+        &ws.app.reader_items(&ws.workspace_id, &filter).await?,
+    ))
 }
 
 /// Read an item
@@ -165,7 +185,10 @@ async fn handle_patch_reader_item(
 ) -> ApiResult {
     let ws = reading(linked)?;
     let patch: PatchReaderItem = decode_object(&body)?;
-    let item = ws.app.patch_reader_item(&ws.workspace_id, &item_id, &patch).await?;
+    let item = ws
+        .app
+        .patch_reader_item(&ws.workspace_id, &item_id, &patch)
+        .await?;
     Ok(json_response(&item))
 }
 
@@ -241,7 +264,11 @@ async fn handle_patch_reader_highlight(
     let patch: PatchReaderHighlight = decode_object(&body)?;
     let highlight = ws
         .app
-        .patch_reader_highlight((&ws.workspace_id, &ws.caller.user_id), (&item_id, &highlight_id), &patch)
+        .patch_reader_highlight(
+            (&ws.workspace_id, &ws.caller.user_id),
+            (&item_id, &highlight_id),
+            &patch,
+        )
         .await?;
     Ok(json_response(&highlight))
 }
@@ -263,7 +290,10 @@ async fn handle_delete_reader_highlight(
 ) -> ApiResult {
     let ws = reading(linked)?;
     ws.app
-        .delete_reader_highlight((&ws.workspace_id, &ws.caller.user_id), (&item_id, &highlight_id))
+        .delete_reader_highlight(
+            (&ws.workspace_id, &ws.caller.user_id),
+            (&item_id, &highlight_id),
+        )
         .await?;
     Ok(no_content())
 }
@@ -297,7 +327,15 @@ async fn handle_create_reader_highlight_card(
     let request: CreateHighlightCard = decode_object(&body)?;
     let made = ws
         .app
-        .make_reader_highlight_card((&ws.workspace_id, &ws.caller.user_id), (&item_id, &highlight_id), &request)
+        .make_reader_highlight_card(
+            (&ws.workspace_id, &ws.caller.user_id),
+            (&item_id, &highlight_id),
+            &request,
+        )
         .await?;
-    Ok(if made.created { created(&made) } else { json_response(&made) })
+    Ok(if made.created {
+        created(&made)
+    } else {
+        json_response(&made)
+    })
 }

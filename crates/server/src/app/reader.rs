@@ -26,9 +26,9 @@ mod target;
 mod tests;
 
 use fvoci_model::reader::{
-    ClipReaderUrl, Clipped, CreateReaderFeed, FORCE_REFRESH_COOLDOWN_MS, FeedFetched,
-    FeedRead, NewReaderItem, REFRESH_COOLDOWN_MS, ReaderRefresh, ReaderRefreshAll,
-    ReaderRefreshOutcome, Subscribed,
+    ClipReaderUrl, Clipped, CreateReaderFeed, FORCE_REFRESH_COOLDOWN_MS, FeedFetched, FeedRead,
+    NewReaderItem, REFRESH_COOLDOWN_MS, ReaderRefresh, ReaderRefreshAll, ReaderRefreshOutcome,
+    Subscribed,
 };
 use reqwest::Url;
 
@@ -41,10 +41,18 @@ use crate::error::{AppError, Reason};
 /// What a clip asks for.
 const PAGE_ACCEPT: &str = "text/html,application/xhtml+xml;q=0.9,*/*;q=0.1";
 /// What a feed's fetch asks for.
-const FEED_ACCEPT: &str =
-    "application/rss+xml,application/atom+xml,application/rdf+xml;q=0.9,application/xml;q=0.8,text/xml;q=0.8,*/*;q=0.1";
+const FEED_ACCEPT: &str = "application/rss+xml,application/atom+xml,application/rdf+xml;q=0.9,application/xml;q=0.8,text/xml;q=0.8,*/*;q=0.1";
 /// How many due feeds one refresh of them all takes.
 const FEEDS_A_REFRESH: i64 = 5;
+
+/// How a refresh of a feed is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refreshing {
+    /// When it is due: 15 minutes after the last began; sooner, it is cooling down.
+    WhenDue,
+    /// By hand (`force`): a minute after the last began; sooner, it is refused.
+    Forced,
+}
 
 impl App {
     fn reader_client(&self) -> &ReaderClient {
@@ -78,10 +86,17 @@ impl App {
         let store = self.store();
         if let Some(kept) = store.reader_item_at(workspace_id, url.as_str()).await? {
             let item = store.reader_item(workspace_id, &kept.id, user_id).await?;
-            return Ok(Clipped { item, created: false });
+            return Ok(Clipped {
+                item,
+                created: false,
+            });
         }
         self.allow_fetch(user_id)?;
-        let fetched = match self.reader_client().fetch(url.clone(), PAGE_ACCEPT, ("", "")).await {
+        let fetched = match self
+            .reader_client()
+            .fetch(url.clone(), PAGE_ACCEPT, ("", ""))
+            .await
+        {
             Ok(Fetch::Fetched(fetched)) => fetched,
             Ok(Fetch::NotModified) => return Err(fetch_failed("status")),
             Err(error) => return Err(fetch_error(error)),
@@ -90,7 +105,9 @@ impl App {
         item.url = url.to_string();
         item.tags = tags;
         let now = self.schedule_now_millis();
-        Ok(store.save_reader_clip((workspace_id, user_id), &item, now).await?)
+        Ok(store
+            .save_reader_clip((workspace_id, user_id), &item, now)
+            .await?)
     }
 
     /// Subscribes the workspace to the feed at the request's `url`: fetched and read,
@@ -109,10 +126,18 @@ impl App {
         let url = first_target(&raw, self.reader_client().addresses()).map_err(url_refused)?;
         let store = self.store();
         if let Some(feed) = store.reader_feed_at(workspace_id, url.as_str()).await? {
-            return Ok(Subscribed { feed, created: false, added: 0 });
+            return Ok(Subscribed {
+                feed,
+                created: false,
+                added: 0,
+            });
         }
         self.allow_fetch(user_id)?;
-        let read = match self.reader_client().fetch(url.clone(), FEED_ACCEPT, ("", "")).await {
+        let read = match self
+            .reader_client()
+            .fetch(url.clone(), FEED_ACCEPT, ("", ""))
+            .await
+        {
             Ok(Fetch::Fetched(fetched)) => read_feed(fetched).await?,
             Ok(Fetch::NotModified) => FeedRead::Failed("status"),
             Err(error) => return Err(fetch_error(error)),
@@ -122,13 +147,18 @@ impl App {
         };
         let now = self.schedule_now_millis();
         let subscribed = store
-            .subscribe_reader_feed((workspace_id, user_id), (url.as_str(), &folder), (&fetched, &entries), now)
+            .subscribe_reader_feed(
+                (workspace_id, user_id),
+                (url.as_str(), &folder),
+                (&fetched, &entries),
+                now,
+            )
             .await?;
         Ok(subscribed)
     }
 
     /// Refreshes a feed of the workspace, unless it was refreshed within 15 minutes;
-    /// `force`d, unless within a minute.
+    /// [`Refreshing::Forced`], unless within a minute.
     ///
     /// # Errors
     ///
@@ -138,20 +168,29 @@ impl App {
         &self,
         (workspace_id, user_id): (&str, &str),
         feed_id: &str,
-        force: bool,
+        refreshing: Refreshing,
     ) -> Result<ReaderRefresh, AppError> {
         self.allow_fetch(user_id)?;
-        let cooldown = if force { FORCE_REFRESH_COOLDOWN_MS } else { REFRESH_COOLDOWN_MS };
+        let cooldown = match refreshing {
+            Refreshing::WhenDue => REFRESH_COOLDOWN_MS,
+            Refreshing::Forced => FORCE_REFRESH_COOLDOWN_MS,
+        };
         if let Some(refresh) = self.refresh_one(workspace_id, feed_id, cooldown).await? {
             return Ok(refresh);
         }
         // Not taken: a feed that is not there is 404, forced or not.
         let feed = self.store().reader_feed(workspace_id, feed_id).await?.feed;
-        if force {
+        if refreshing == Refreshing::Forced {
             let wait = u64::try_from(FORCE_REFRESH_COOLDOWN_MS).unwrap_or(60_000);
-            return Err(AppError::rate_limited(std::time::Duration::from_millis(wait)));
+            return Err(AppError::rate_limited(std::time::Duration::from_millis(
+                wait,
+            )));
         }
-        Ok(ReaderRefresh { feed, outcome: ReaderRefreshOutcome::CoolingDown, added: 0 })
+        Ok(ReaderRefresh {
+            feed,
+            outcome: ReaderRefreshOutcome::CoolingDown,
+            added: 0,
+        })
     }
 
     /// Refreshes the workspace's feeds that are due, at most five at once, side by side.
@@ -169,11 +208,11 @@ impl App {
             .store()
             .due_reader_feeds(workspace_id, (REFRESH_COOLDOWN_MS, now), FEEDS_A_REFRESH)
             .await?;
-        let refreshes = due
+        let asked = due
             .iter()
             .map(|feed_id| self.refresh_one(workspace_id, feed_id, REFRESH_COOLDOWN_MS));
         let mut refreshed = Vec::new();
-        for refresh in futures_util::future::join_all(refreshes).await {
+        for refresh in futures_util::future::join_all(asked).await {
             if let Some(refresh) = refresh? {
                 refreshed.push(refresh);
             }
@@ -195,14 +234,21 @@ impl App {
     ) -> Result<Option<ReaderRefresh>, AppError> {
         let store = self.store();
         let now = self.schedule_now_millis();
-        let Some(state) = store.claim_reader_feed_refresh((workspace_id, feed_id), cooldown, now).await? else {
+        let Some(state) = store
+            .claim_reader_feed_refresh((workspace_id, feed_id), cooldown, now)
+            .await?
+        else {
             return Ok(None);
         };
         let read = match first_target(&state.feed.feed_url, self.reader_client().addresses()) {
             Err(refusal) => FeedRead::Failed(refusal.code()),
             Ok(url) => {
                 let validators = (state.etag.as_str(), state.last_modified.as_str());
-                match self.reader_client().fetch(url, FEED_ACCEPT, validators).await {
+                match self
+                    .reader_client()
+                    .fetch(url, FEED_ACCEPT, validators)
+                    .await
+                {
                     Ok(Fetch::Fetched(fetched)) => read_feed(fetched).await?,
                     Ok(Fetch::NotModified) => FeedRead::NotModified,
                     Err(error) => FeedRead::Failed(error.code()),
@@ -215,18 +261,35 @@ impl App {
             FeedRead::Failed(_) => ReaderRefreshOutcome::Failed,
         };
         let now = self.schedule_now_millis();
-        let (feed, added) = store.finish_reader_feed_refresh((workspace_id, feed_id), &read, now).await?;
-        Ok(Some(ReaderRefresh { feed, outcome, added }))
+        let (feed, added) = store
+            .finish_reader_feed_refresh((workspace_id, feed_id), &read, now)
+            .await?;
+        Ok(Some(ReaderRefresh {
+            feed,
+            outcome,
+            added,
+        }))
     }
 }
 
 /// The item of a page fetched, read off the runtime's workers.
 async fn read_page(fetched: Fetched) -> Result<NewReaderItem, AppError> {
-    let media = fetched.content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    let media = fetched
+        .content_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
     if !matches!(media.as_str(), "" | "text/html" | "application/xhtml+xml") {
         return Err(fetch_failed("not_html"));
     }
-    let Fetched { url, content_type, body, .. } = fetched;
+    let Fetched {
+        url,
+        content_type,
+        body,
+        ..
+    } = fetched;
     let article = tokio::task::spawn_blocking(move || {
         let text = charset::decode(&body, &content_type);
         article::article(dom::parse(&text), &url).with_url(&url)
@@ -238,7 +301,13 @@ async fn read_page(fetched: Fetched) -> Result<NewReaderItem, AppError> {
 
 /// What a feed fetched brought, read off the runtime's workers.
 async fn read_feed(fetched: Fetched) -> Result<FeedRead, AppError> {
-    let Fetched { url, content_type, body, etag, last_modified } = fetched;
+    let Fetched {
+        url,
+        content_type,
+        body,
+        etag,
+        last_modified,
+    } = fetched;
     tokio::task::spawn_blocking(move || {
         let text = charset::decode(&body, &content_type);
         match feed::parse(&text, &url) {
@@ -246,7 +315,11 @@ async fn read_feed(fetched: Fetched) -> Result<FeedRead, AppError> {
                 let host = url.host_str().unwrap_or_default().to_owned();
                 let site_url = article::keepable(&url, &feed.site_url).unwrap_or_default();
                 let fetched = FeedFetched {
-                    title: if feed.title.is_empty() { host } else { feed.title },
+                    title: if feed.title.is_empty() {
+                        host
+                    } else {
+                        feed.title
+                    },
                     site_url,
                     etag,
                     last_modified,

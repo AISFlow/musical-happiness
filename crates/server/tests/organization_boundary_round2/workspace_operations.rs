@@ -590,6 +590,9 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                || text
+                    .strip_prefix("hl-")
+                    .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
                 || matches!(
                     field,
                     "token"

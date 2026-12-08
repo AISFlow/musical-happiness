@@ -25,14 +25,20 @@ impl ReaderFixtures {
         let clip = |page: &str| {
             let url = format!("{site}/article/{name}-{page}");
             async move {
-                let clipped = member.post(&format!("{at}/reader/clips"), &json!({"url": url})).await.value();
+                let clipped = member
+                    .post(&format!("{at}/reader/clips"), &json!({"url": url}))
+                    .await
+                    .value();
                 text(&clipped["item"], "id")
             }
         };
         let item = clip("kept").await;
         let spare = clip("spare").await;
         let feed = member
-            .post(&format!("{at}/reader/feeds"), &json!({"url": format!("{site}/feed.xml")}))
+            .post(
+                &format!("{at}/reader/feeds"),
+                &json!({"url": format!("{site}/feed.xml")}),
+            )
             .await
             .value();
         let highlight = member

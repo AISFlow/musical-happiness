@@ -14,9 +14,9 @@ use fvoci_model::reader::URL_MAX_CHARS;
 
 /// The elements whose text runs on in a line, as a browser lays them out.
 const INLINE: [&str; 31] = [
-    "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "br", "cite", "code", "data", "del",
-    "dfn", "em", "font", "i", "img", "ins", "kbd", "label", "mark", "picture", "q", "s",
-    "samp", "small", "span", "strong", "sub", "sup", "time",
+    "a", "abbr", "acronym", "b", "bdi", "bdo", "big", "br", "cite", "code", "data", "del", "dfn",
+    "em", "font", "i", "img", "ins", "kbd", "label", "mark", "picture", "q", "s", "samp", "small",
+    "span", "strong", "sub", "sup", "time",
 ];
 /// More of them, kept apart for the length of a line.
 const INLINE_TOO: [&str; 6] = ["strike", "tt", "u", "var", "wbr", "source"];
@@ -76,13 +76,18 @@ pub(super) fn destination(base: &Url, raw: &str) -> Option<String> {
             c if c.is_whitespace() || c.is_control() => {
                 let mut bytes = [0_u8; 4];
                 for byte in c.encode_utf8(&mut bytes).bytes() {
-                    written.push_str(&format!("%{byte:02X}"));
+                    written.extend(['%', hex(byte >> 4), hex(byte & 0x0F)]);
                 }
             }
             c => written.push(c),
         }
     }
     (written.len() <= URL_MAX_CHARS).then_some(written)
+}
+
+/// The hexadecimal digit of `nibble` (below 16), in capitals.
+fn hex(nibble: u8) -> char {
+    char::from(b"0123456789ABCDEF"[usize::from(nibble & 0x0F)])
 }
 
 /// Whether `tag` is an element whose text runs on in a line.
@@ -116,12 +121,12 @@ impl Writer<'_> {
         match tag {
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
                 let level = usize::from(tag.as_bytes()[1] - b'0');
-                let text = self.line(index, false);
+                let text = self.line(index, Context::default());
                 if !text.is_empty() {
                     out.push(format!("{} {text}", "#".repeat(level)));
                 }
             }
-            "ul" | "ol" => self.list(index, tag == "ol", out),
+            "ul" | "ol" => self.list(index, out),
             "blockquote" => {
                 let mut inner = Vec::new();
                 self.children(index, &mut inner);
@@ -163,12 +168,13 @@ impl Writer<'_> {
         line.end(out);
     }
 
-    /// The text of the node at `index` on one line, hard breaks as spaces.
-    fn line(&self, index: usize, in_link: bool) -> String {
+    /// The text of the node at `index` on one line, hard breaks as spaces, written where
+    /// `within` says.
+    fn line(&self, index: usize, within: Context) -> String {
         let mut line = Line::default();
         let context = Context {
             breaks: false,
-            in_link,
+            ..within
         };
         for &child in &self.page.item(index).children {
             self.inline(child, &mut line, context);
@@ -208,16 +214,24 @@ impl Writer<'_> {
     }
 
     fn wrapped(&self, index: usize, line: &mut Line, context: Context, mark: &str) {
-        let text = self.line(index, context.in_link);
+        let text = self.line(index, context);
         if !text.is_empty() {
             line.markup(&format!("{mark}{text}{mark}"));
         }
     }
 
     fn link(&self, index: usize, line: &mut Line, context: Context) {
-        let text = self.line(index, true);
+        let text = self.line(
+            index,
+            Context {
+                in_link: true,
+                ..context
+            },
+        );
         let href = self.page.attr(index, "href");
-        let target = href.filter(|_| !context.in_link).and_then(|href| destination(self.base, href));
+        let target = href
+            .filter(|_| !context.in_link)
+            .and_then(|href| destination(self.base, href));
         match target {
             Some(target) if !text.is_empty() => line.markup(&format!("[{text}]({target})")),
             _ => line.markup(&text),
@@ -225,7 +239,10 @@ impl Writer<'_> {
     }
 
     fn image(&self, index: usize, line: &mut Line) {
-        let source = self.page.attr(index, "src").or_else(|| self.page.attr(index, "data-src"));
+        let source = self
+            .page
+            .attr(index, "src")
+            .or_else(|| self.page.attr(index, "data-src"));
         let Some(target) = source.and_then(|source| destination(self.base, source)) else {
             return;
         };
@@ -234,7 +251,8 @@ impl Writer<'_> {
         line.markup(&format!("![{}]({target})", alt.text));
     }
 
-    fn list(&self, index: usize, ordered: bool, out: &mut Vec<String>) {
+    fn list(&self, index: usize, out: &mut Vec<String>) {
+        let ordered = self.page.tag(index) == "ol";
         let mut number = self
             .page
             .attr(index, "start")
@@ -283,16 +301,22 @@ impl Writer<'_> {
         };
         let columns = rows.iter().map(|&row| cells(row).len()).max().unwrap_or(0);
         let laid_out = self.page.descendants(index).into_iter().skip(1).any(|at| {
-            matches!(self.page.tag(at), "table" | "p" | "div" | "ul" | "ol" | "pre" | "blockquote")
+            matches!(
+                self.page.tag(at),
+                "table" | "p" | "div" | "ul" | "ol" | "pre" | "blockquote"
+            )
         });
-        if laid_out || columns < 2 || columns > MOST_COLUMNS {
+        if laid_out || !(2..=MOST_COLUMNS).contains(&columns) {
             // A table that lays out a page, not one of data: its blocks, in order.
             self.children(index, out);
             return;
         }
         let mut lines = Vec::new();
         for (at, &row) in rows.iter().enumerate() {
-            let mut texts: Vec<String> = cells(row).into_iter().map(|cell| self.line(cell, false)).collect();
+            let mut texts: Vec<String> = cells(row)
+                .into_iter()
+                .map(|cell| self.line(cell, Context::default()))
+                .collect();
             texts.resize(columns, String::new());
             lines.push(format!("| {} |", texts.join(" | ")));
             if at == 0 {
@@ -365,7 +389,12 @@ impl Line {
         self.space = false;
         let text = text.trim_end_matches(['\\', '\n', ' ']);
         if !text.is_empty() {
-            out.push(text.lines().map(guard_line_start).collect::<Vec<_>>().join("\n"));
+            out.push(
+                text.lines()
+                    .map(guard_line_start)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            );
         }
     }
 }
@@ -374,8 +403,23 @@ impl Line {
 fn is_markup(c: char) -> bool {
     matches!(
         c,
-        '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '#' | '|' | '~' | '&' | '!' | '('
-            | ')' | '{' | '}' | '$'
+        '\\' | '`'
+            | '*'
+            | '_'
+            | '['
+            | ']'
+            | '<'
+            | '>'
+            | '#'
+            | '|'
+            | '~'
+            | '&'
+            | '!'
+            | '('
+            | ')'
+            | '{'
+            | '}'
+            | '$'
     )
 }
 
@@ -408,7 +452,11 @@ fn longest_backticks(text: &str) -> usize {
 /// `text` as a code span: in more backticks than any run of them in it.
 fn code_span(text: &str) -> String {
     let fence = "`".repeat(longest_backticks(text) + 1);
-    let pad = if text.starts_with('`') || text.ends_with('`') { " " } else { "" };
+    let pad = if text.starts_with('`') || text.ends_with('`') {
+        " "
+    } else {
+        ""
+    };
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
@@ -418,7 +466,10 @@ fn code_block(text: &str, out: &mut Vec<String>) {
     if text.trim().is_empty() {
         return;
     }
-    let text: String = text.chars().filter(|c| *c == '\n' || *c == '\t' || !c.is_control()).collect();
+    let text: String = text
+        .chars()
+        .filter(|c| *c == '\n' || *c == '\t' || !c.is_control())
+        .collect();
     let fence = "`".repeat(longest_backticks(&text).max(2) + 1);
     out.push(format!("{fence}\n{text}\n{fence}"));
 }

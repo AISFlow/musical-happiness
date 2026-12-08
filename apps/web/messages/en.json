@@ -4326,6 +4326,7 @@
   "fsrs_source_kind_unit": "Unit",
   "fsrs_source_kind_file": "File",
   "fsrs_source_kind_paper": "Paper",
+  "fsrs_source_kind_reader": "Reader highlight",
   "fsrs_source_page": "p. {page}",
   "fsrs_source_unavailable": "The linked source was deleted or is no longer accessible.",
   "fsrs_paper_jump_notice": "Paper reference: {id}",

@@ -9,8 +9,8 @@ use fvoci_model::WorkspaceRole;
 use fvoci_model::fsrs::{CreateFsrsCard, FsrsCardKind, FsrsSourceAnchor, FsrsSourceKind};
 use fvoci_model::reader::{
     CreateHighlightCard, CreateReaderHighlight, PatchReaderFeed, PatchReaderHighlight,
-    PatchReaderItem, ReaderFeed, ReaderFeedList, ReaderHighlight, ReaderHighlightCard,
-    ReaderItem, ReaderItemDetail, ReaderItemFilter, ReaderItemPage, plain_line,
+    PatchReaderItem, ReaderFeed, ReaderFeedList, ReaderHighlight, ReaderHighlightCard, ReaderItem,
+    ReaderItemDetail, ReaderItemFilter, ReaderItemPage, plain_line,
 };
 
 use super::super::App;
@@ -43,7 +43,10 @@ impl App {
         let (title, folder) = patch.check()?;
         let now = self.schedule_now_millis();
         let names = (title.as_deref(), folder.as_deref());
-        Ok(self.store().patch_reader_feed((workspace_id, feed_id), names, now).await?)
+        Ok(self
+            .store()
+            .patch_reader_feed((workspace_id, feed_id), names, now)
+            .await?)
     }
 
     /// Ends the workspace's subscription to a feed, for whom subscribed or an
@@ -58,10 +61,17 @@ impl App {
         feed_id: &str,
     ) -> Result<(), AppError> {
         let feed = self.store().reader_feed(workspace_id, feed_id).await?.feed;
-        if feed.created_by.as_deref() != Some(user_id) && !self.is_admin(workspace_id, user_id).await? {
-            return Err(AppError::forbidden("only whom subscribed or an administrator ends a subscription"));
+        if feed.created_by.as_deref() != Some(user_id)
+            && !self.is_admin(workspace_id, user_id).await?
+        {
+            return Err(AppError::forbidden(
+                "only whom subscribed or an administrator ends a subscription",
+            ));
         }
-        Ok(self.store().delete_reader_feed(workspace_id, feed_id).await?)
+        Ok(self
+            .store()
+            .delete_reader_feed(workspace_id, feed_id)
+            .await?)
     }
 
     /// A page of the workspace's items.
@@ -77,7 +87,11 @@ impl App {
         self.store()
             .reader_items(workspace_id, filter)
             .await?
-            .ok_or_else(|| AppError::unprocessable_entity("the search took too long: ask for fewer or longer words"))
+            .ok_or_else(|| {
+                AppError::unprocessable_entity(
+                    "the search took too long: ask for fewer or longer words",
+                )
+            })
     }
 
     /// One item with its snapshot and its highlights.
@@ -90,7 +104,10 @@ impl App {
         (workspace_id, user_id): (&str, &str),
         item_id: &str,
     ) -> Result<ReaderItemDetail, AppError> {
-        Ok(self.store().reader_item(workspace_id, item_id, user_id).await?)
+        Ok(self
+            .store()
+            .reader_item(workspace_id, item_id, user_id)
+            .await?)
     }
 
     /// Marks or tags an item.
@@ -106,7 +123,10 @@ impl App {
     ) -> Result<ReaderItem, AppError> {
         let change = patch.check()?;
         let now = self.schedule_now_millis();
-        Ok(self.store().patch_reader_item((workspace_id, item_id), &change, now).await?)
+        Ok(self
+            .store()
+            .patch_reader_item((workspace_id, item_id), &change, now)
+            .await?)
     }
 
     /// Deletes an item and its highlights, for whom saved it or an administrator.
@@ -119,11 +139,21 @@ impl App {
         (workspace_id, user_id): (&str, &str),
         item_id: &str,
     ) -> Result<(), AppError> {
-        let item = self.store().reader_item_summary(workspace_id, item_id).await?;
-        if item.saved_by.as_deref() != Some(user_id) && !self.is_admin(workspace_id, user_id).await? {
-            return Err(AppError::forbidden("only whom saved it or an administrator deletes an item"));
+        let item = self
+            .store()
+            .reader_item_summary(workspace_id, item_id)
+            .await?;
+        if item.saved_by.as_deref() != Some(user_id)
+            && !self.is_admin(workspace_id, user_id).await?
+        {
+            return Err(AppError::forbidden(
+                "only whom saved it or an administrator deletes an item",
+            ));
         }
-        Ok(self.store().delete_reader_item(workspace_id, item_id).await?)
+        Ok(self
+            .store()
+            .delete_reader_item(workspace_id, item_id)
+            .await?)
     }
 
     /// Marks a passage of an item.
@@ -139,7 +169,10 @@ impl App {
     ) -> Result<ReaderHighlight, AppError> {
         let new = request.check()?;
         let now = self.schedule_now_millis();
-        Ok(self.store().add_reader_highlight((workspace_id, item_id, user_id), &new, now).await?)
+        Ok(self
+            .store()
+            .add_reader_highlight((workspace_id, item_id, user_id), &new, now)
+            .await?)
     }
 
     /// Changes the note or the color of a highlight of the caller.
@@ -157,7 +190,10 @@ impl App {
         let ids = (workspace_id, item_id, highlight_id);
         self.own_highlight(ids, user_id).await?;
         let now = self.schedule_now_millis();
-        Ok(self.store().patch_reader_highlight(ids, user_id, &change, now).await?)
+        Ok(self
+            .store()
+            .patch_reader_highlight(ids, user_id, &change, now)
+            .await?)
     }
 
     /// Deletes a highlight of the caller; a card made of it stays theirs.
@@ -195,10 +231,17 @@ impl App {
         if let Some(deck_id) = request.deck_container_id.as_deref() {
             require_readable_linked_container(self, user_id, deck_id, "deck container").await?;
         }
-        let title = self.store().reader_item_summary(workspace_id, item_id).await?.title;
+        let title = self
+            .store()
+            .reader_item_summary(workspace_id, item_id)
+            .await?
+            .title;
         let new = card_request(&highlight, &title, request).check_request()?;
         let now = self.schedule_now_millis();
-        let made = self.store().make_reader_highlight_card(ids, user_id, &new, now).await?;
+        let made = self
+            .store()
+            .make_reader_highlight_card(ids, user_id, &new, now)
+            .await?;
         Ok(ReaderHighlightCard {
             highlight: made.highlight,
             card: made.card.into_view(now),
@@ -227,14 +270,25 @@ impl App {
 
 /// The card a highlight makes, as asked: `qa` asks the note (or the title) and answers
 /// the passage; `cloze` hides the passage, the title on its back.
-fn card_request(highlight: &ReaderHighlight, title: &str, request: &CreateHighlightCard) -> CreateFsrsCard {
+fn card_request(
+    highlight: &ReaderHighlight,
+    title: &str,
+    request: &CreateHighlightCard,
+) -> CreateFsrsCard {
     let quote = &highlight.quote_text;
     let (front, back) = match request.card_kind {
         FsrsCardKind::Qa => {
-            let asked = if highlight.note.trim().is_empty() { title } else { &highlight.note };
+            let asked = if highlight.note.trim().is_empty() {
+                title
+            } else {
+                &highlight.note
+            };
             (asked.to_owned(), quote.clone())
         }
-        FsrsCardKind::Cloze => (format!("{{{{c1::{}}}}}", cloze_safe(quote)), title.to_owned()),
+        FsrsCardKind::Cloze => (
+            format!("{{{{c1::{}}}}}", cloze_safe(quote)),
+            title.to_owned(),
+        ),
     };
     CreateFsrsCard {
         deck_container_id: request.deck_container_id.clone(),

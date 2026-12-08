@@ -125,28 +125,28 @@ async fn serve(mut stream: TcpStream, answer: fn(&str) -> Answer, heard: &Mutex<
     });
     let written = match answered {
         Answer::Body(content_type, body) => {
-            let head = format!(
+            let opening = format!(
                 "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len()
             );
-            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(opening.as_bytes()).await;
             let _ = stream.write_all(body).await;
             let _ = stream.shutdown().await;
             return;
         }
         Answer::BodyWith(header, body) => {
-            let head = format!(
+            let opening = format!(
                 "HTTP/1.1 200 OK\r\n{header}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
                 body.len()
             );
-            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(opening.as_bytes()).await;
             let _ = stream.write_all(body).await;
             let _ = stream.shutdown().await;
             return;
         }
         Answer::Endless => {
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
-            let _ = stream.write_all(head.as_bytes()).await;
+            let opening = "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n";
+            let _ = stream.write_all(opening.as_bytes()).await;
             let mut chunk = b"400\r\n".to_vec();
             chunk.extend_from_slice(&[b'a'; 1024]);
             chunk.extend_from_slice(b"\r\n");

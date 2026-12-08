@@ -2,6 +2,8 @@
 //! held to what the reader keeps, their text written as safe Markdown, at most 100 of
 //! them, and no feed that declares a document type.
 
+use std::fmt::Write as _;
+
 use fvoci_model::reader::FEED_ENTRIES_PER_REFRESH;
 use reqwest::Url;
 
@@ -48,10 +50,18 @@ fn an_rss_feed_is_read_entry_by_entry() {
     let feed = parse(RSS, &base()).expect("a feed");
     assert_eq!(feed.title, "A & B Blog");
     assert_eq!(feed.site_url, "https://blog.example/");
-    let urls: Vec<&str> = feed.entries.iter().map(|entry| entry.url.as_str()).collect();
+    let urls: Vec<&str> = feed
+        .entries
+        .iter()
+        .map(|entry| entry.url.as_str())
+        .collect();
     assert_eq!(
         urls,
-        ["https://blog.example/posts/3", "https://blog.example/posts/2", "https://blog.example/posts/1"],
+        [
+            "https://blog.example/posts/3",
+            "https://blog.example/posts/2",
+            "https://blog.example/posts/1"
+        ],
         "the trap is passed over"
     );
     let newest = &feed.entries[0];
@@ -63,7 +73,10 @@ fn an_rss_feed_is_read_entry_by_entry() {
     assert_eq!(newest.site_name, "A & B Blog");
     let by_guid = &feed.entries[1];
     assert_eq!(by_guid.content_markdown, "Escaped *HTML* \\& entities");
-    assert_eq!(feed.entries[2].title, "Untitled entry that has a summary for its title.");
+    assert_eq!(
+        feed.entries[2].title,
+        "Untitled entry that has a summary for its title."
+    );
     for entry in &feed.entries {
         assert_safe(&entry.content_markdown);
     }
@@ -94,7 +107,11 @@ fn an_atom_feed_is_read_by_its_links() {
     let feed = parse(atom, &base()).expect("a feed");
     assert_eq!(feed.title, "Atom Notes");
     assert_eq!(feed.site_url, "https://notes.example/");
-    assert_eq!(feed.entries.len(), 1, "an entry without an address is passed over");
+    assert_eq!(
+        feed.entries.len(),
+        1,
+        "an entry without an address is passed over"
+    );
     let entry = &feed.entries[0];
     assert_eq!(entry.url, "https://notes.example/1");
     assert_eq!(entry.title, "Two < three");
@@ -122,11 +139,17 @@ fn what_is_no_feed_is_refused() {
     let laughs = r#"<?xml version="1.0"?>
 <!DOCTYPE lolz [<!ENTITY lol "lol"><!ENTITY lol2 "&lol;&lol;&lol;&lol;">]>
 <rss><channel><title>&lol2;</title></channel></rss>"#;
-    assert_eq!(parse(laughs, &base()).map(|_| ()), Err(NotFeed::DocumentType));
+    assert_eq!(
+        parse(laughs, &base()).map(|_| ()),
+        Err(NotFeed::DocumentType)
+    );
     let page = "<html><head><title>A page</title></head><body></body></html>";
     assert_eq!(parse(page, &base()).map(|_| ()), Err(NotFeed::Root));
     let broken = parse("not xml at all <", &base()).map(|_| ());
-    assert!(matches!(broken, Err(NotFeed::Root | NotFeed::Malformed)), "{broken:?}");
+    assert!(
+        matches!(broken, Err(NotFeed::Root | NotFeed::Malformed)),
+        "{broken:?}"
+    );
     let unknown = "<rss><channel><item><title>&unknown; kept</title><link>https://a.example/</link></item></channel></rss>";
     let feed = parse(unknown, &base()).expect("an entity of its own is left out");
     assert_eq!(feed.entries[0].title, "kept");
@@ -134,9 +157,14 @@ fn what_is_no_feed_is_refused() {
 
 #[test]
 fn at_most_a_hundred_entries_are_read() {
-    let items: String = (0..150)
-        .map(|n| format!("<item><title>{n}</title><link>https://many.example/{n}</link></item>"))
-        .collect();
+    let items = (0..150).fold(String::new(), |mut items, n| {
+        write!(
+            items,
+            "<item><title>{n}</title><link>https://many.example/{n}</link></item>"
+        )
+        .expect("a String is written");
+        items
+    });
     let rss = format!("<rss><channel><title>Many</title>{items}</channel></rss>");
     let feed = parse(&rss, &base()).expect("a feed");
     assert_eq!(feed.entries.len(), FEED_ENTRIES_PER_REFRESH);

@@ -58,11 +58,21 @@ async fn redirects_are_followed_three_times_and_no_more() {
     let Ok(Fetch::Fetched(fetched)) = fetch(&client, at(&receiver, "/one")).await else {
         panic!("three redirects are followed");
     };
-    assert_eq!(fetched.url.path(), "/page", "the address after the redirects");
+    assert_eq!(
+        fetched.url.path(),
+        "/page",
+        "the address after the redirects"
+    );
     assert_eq!(fetched.body, b"<p>hello</p>");
-    let refused = fetch(&client, at(&receiver, "/four")).await.expect_err("four are too many");
+    let refused = fetch(&client, at(&receiver, "/four"))
+        .await
+        .expect_err("four are too many");
     assert_eq!(refused, FetchError::Redirects);
-    assert_eq!(receiver.count("/page"), 1, "the page after a fourth redirect is never asked");
+    assert_eq!(
+        receiver.count("/page"),
+        1,
+        "the page after a fourth redirect is never asked"
+    );
 }
 
 #[tokio::test]
@@ -76,9 +86,17 @@ async fn a_redirect_to_a_target_that_is_refused_is_never_followed() {
         ("/script", Refusal::NoHost),
     ] {
         let refused = fetch(&client, at(&receiver, path)).await.expect_err(path);
-        assert_eq!(refused, FetchError::Target(TargetRefusal::Refused(refusal)), "{path}");
+        assert_eq!(
+            refused,
+            FetchError::Target(TargetRefusal::Refused(refusal)),
+            "{path}"
+        );
     }
-    assert_eq!(receiver.count("/target"), 0, "the refused target is never asked");
+    assert_eq!(
+        receiver.count("/target"),
+        0,
+        "the refused target is never asked"
+    );
 }
 
 #[tokio::test]
@@ -92,8 +110,13 @@ async fn a_name_that_resolves_to_an_address_that_is_not_public_is_never_reached(
         Addresses::PublicOnly,
     )
     .expect("a name is fetched if what it resolves to is public");
-    let refused = fetch(&client, url).await.expect_err("its address is not public");
-    assert_eq!(refused, FetchError::Target(TargetRefusal::Refused(Refusal::NotPublic)));
+    let refused = fetch(&client, url)
+        .await
+        .expect_err("its address is not public");
+    assert_eq!(
+        refused,
+        FetchError::Target(TargetRefusal::Refused(Refusal::NotPublic))
+    );
     assert!(receiver.heard().is_empty(), "nothing reached the receiver");
 }
 
@@ -101,15 +124,26 @@ async fn a_name_that_resolves_to_an_address_that_is_not_public_is_never_reached(
 async fn the_body_and_the_time_are_bounded() {
     let receiver = Receiver::start(answer).await;
     let client = client(Addresses::Any);
-    let refused = fetch(&client, at(&receiver, "/endless")).await.expect_err("too large");
+    let refused = fetch(&client, at(&receiver, "/endless"))
+        .await
+        .expect_err("too large");
     assert_eq!(refused, FetchError::TooLarge);
     let started = tokio::time::Instant::now();
-    let refused = fetch(&client, at(&receiver, "/late")).await.expect_err("too late");
+    let refused = fetch(&client, at(&receiver, "/late"))
+        .await
+        .expect_err("too late");
     assert_eq!(refused, FetchError::Timeout);
-    assert!(started.elapsed() < Duration::from_secs(5), "the deadline holds");
-    let refused = fetch(&client, at(&receiver, "/gzip")).await.expect_err("compressed");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the deadline holds"
+    );
+    let refused = fetch(&client, at(&receiver, "/gzip"))
+        .await
+        .expect_err("compressed");
     assert_eq!(refused, FetchError::Encoded);
-    let refused = fetch(&client, at(&receiver, "/missing")).await.expect_err("an error");
+    let refused = fetch(&client, at(&receiver, "/missing"))
+        .await
+        .expect_err("an error");
     assert_eq!((refused, refused.code()), (FetchError::Status(404), "gone"));
 }
 
@@ -117,7 +151,9 @@ async fn the_body_and_the_time_are_bounded() {
 async fn nothing_of_a_person_is_sent_and_validators_are() {
     let receiver = Receiver::start(answer).await;
     let client = client(Addresses::Any);
-    fetch(&client, at(&receiver, "/one")).await.expect("fetched");
+    fetch(&client, at(&receiver, "/one"))
+        .await
+        .expect("fetched");
     for heard in receiver.heard() {
         for header in ["cookie", "authorization", "referer", "proxy-authorization"] {
             assert_eq!(heard.header(header), None, "{header} on {}", heard.path);
@@ -125,13 +161,24 @@ async fn nothing_of_a_person_is_sent_and_validators_are() {
         assert_eq!(heard.header("accept-encoding"), Some("identity"));
     }
     let same = client
-        .fetch(at(&receiver, "/same"), "application/rss+xml", ("\"v1\"", "Tue, 01 Dec 2026 00:00:00 GMT"))
+        .fetch(
+            at(&receiver, "/same"),
+            "application/rss+xml",
+            ("\"v1\"", "Tue, 01 Dec 2026 00:00:00 GMT"),
+        )
         .await
         .expect("answered");
     assert!(matches!(same, Fetch::NotModified), "not modified");
-    let heard = receiver.heard().into_iter().find(|heard| heard.path == "/same").expect("heard");
+    let heard = receiver
+        .heard()
+        .into_iter()
+        .find(|heard| heard.path == "/same")
+        .expect("heard");
     assert_eq!(heard.header("if-none-match"), Some("\"v1\""));
-    assert_eq!(heard.header("if-modified-since"), Some("Tue, 01 Dec 2026 00:00:00 GMT"));
+    assert_eq!(
+        heard.header("if-modified-since"),
+        Some("Tue, 01 Dec 2026 00:00:00 GMT")
+    );
 }
 
 #[tokio::test]
@@ -139,5 +186,8 @@ async fn localhost_is_not_public() {
     let client = client(Addresses::PublicOnly);
     let url = first_target("https://localhost:9/", Addresses::PublicOnly).expect("a name");
     let refused = fetch(&client, url).await.expect_err("loopback");
-    assert_eq!(refused, FetchError::Target(TargetRefusal::Refused(Refusal::NotPublic)));
+    assert_eq!(
+        refused,
+        FetchError::Target(TargetRefusal::Refused(Refusal::NotPublic))
+    );
 }

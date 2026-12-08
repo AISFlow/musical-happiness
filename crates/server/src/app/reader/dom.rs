@@ -1,31 +1,37 @@
 //! The tree of a page as the reader keeps it: html5ever builds it as a browser would
-//! ([`parse`]), and the reader copies what it may show into a flat [`Page`] of elements
-//! and text. What runs, embeds or asks (scripts, styles, frames, objects, forms, SVG and
-//! MathML) is not copied, nor any comment: no later step can let it through, because it
-//! is not there. Every walk of the tree is a loop, not a recursion, and the tree has
-//! bounds (nodes, depth), so a page made to be deep or large costs no more than its
-//! bytes.
+//! ([`parse`], into the tree of [`tree`]), and the reader copies what it may show into a
+//! flat [`Page`] of elements and text. What runs, embeds or asks (scripts, styles,
+//! frames, objects, forms, `<svg>` and `<math>`) is not copied, nor any comment: no later
+//! step can let it through, because it is not there. Every walk of the tree is a loop, not a
+//! recursion. The parser is given the page a piece at a time, and no more once its tree
+//! passes a bound (nodes, elements open, places moved: [`tree::Spent`]) or the time to
+//! read it is up, so a page made to be deep, large or slow costs no more than that time.
 
-use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+mod tree;
 
-use html5ever::interface::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
 use html5ever::tendril::{StrTendril, TendrilSink as _};
-use html5ever::{Attribute, ParseOpts, QualName, ns, parse_document};
+use html5ever::{ParseOpts, ns, parse_document};
 
-/// The most nodes the parser's tree keeps: what comes after is not put in it.
-const MOST_NODES: usize = 200_000;
+use tree::{Data, Handle, Sink, Spent};
+
+/// How much of a page the parser is given at a time: the bounds are looked at between.
+const PIECE_BYTES: usize = 8 * 1024;
+/// The longest a page is read: what is not read by then is left out. Some of what a page
+/// may hold costs the parser the square of its size where no bound of the tree sees it
+/// (a tag of ever more attributes); a page of ordinary size takes a few milliseconds.
+const READING_TIME: Duration = Duration::from_secs(2);
 /// The deepest an element of a [`Page`] is: one deeper is left out, its children kept
 /// in its place.
 const MOST_DEPTH: usize = 160;
 
 /// The elements a [`Page`] never holds, with everything in them.
 const LEFT_OUT: [&str; 25] = [
-    "applet", "audio", "button", "canvas", "datalist", "dialog", "embed", "fieldset",
-    "form", "frame", "frameset", "iframe", "input", "map", "noembed", "noframes",
-    "noscript", "object", "option", "script", "select", "style", "template", "textarea",
-    "video",
+    "applet", "audio", "button", "canvas", "datalist", "dialog", "embed", "fieldset", "form",
+    "frame", "frameset", "iframe", "input", "map", "noembed", "noframes", "noscript", "object",
+    "option", "script", "select", "style", "template", "textarea", "video",
 ];
 
 /// A page: its nodes, the document first (index 0).
@@ -133,14 +139,24 @@ impl Page {
     }
 }
 
-/// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names.
+/// The page of `html`, as a browser would build it, without what [`LEFT_OUT`] names:
+/// of a page that passes a bound of [`Spent`] or [`READING_TIME`], what came before.
 pub(super) fn parse(html: &str) -> Page {
-    let sink = Sink {
-        document: node(Data::Document),
-        nodes: Cell::new(0),
-    };
-    let document = parse_document(sink, ParseOpts::default()).one(StrTendril::from_slice(html));
-    copy(&document)
+    parse_within(html, READING_TIME)
+}
+
+/// [`parse`], reading for at most `time`.
+pub(super) fn parse_within(html: &str, time: Duration) -> Page {
+    let started = Instant::now();
+    let spent = Rc::new(Spent::default());
+    let mut parser = parse_document(Sink::new(Rc::clone(&spent)), ParseOpts::default());
+    let mut rest = html;
+    while !rest.is_empty() && !spent.over() && started.elapsed() < time {
+        let (piece, after) = rest.split_at(rest.floor_char_boundary(PIECE_BYTES));
+        parser.process(StrTendril::from_slice(piece));
+        rest = after;
+    }
+    copy(&parser.finish())
 }
 
 /// Copies the parser's tree under `document` into a [`Page`].
@@ -183,229 +199,12 @@ fn copy(document: &Handle) -> Page {
             }
         };
         let children = handle.children.borrow();
-        stack.extend(children.iter().rev().map(|child| (Rc::clone(child), at.0, at.1)));
+        stack.extend(
+            children
+                .iter()
+                .rev()
+                .map(|child| (Rc::clone(child), at.0, at.1)),
+        );
     }
     page
-}
-
-type Handle = Rc<Node>;
-
-/// A node of the parser's tree.
-struct Node {
-    data: Data,
-    parent: Cell<Option<Weak<Node>>>,
-    children: RefCell<Vec<Handle>>,
-}
-
-enum Data {
-    Document,
-    Element {
-        name: QualName,
-        attrs: RefCell<Vec<Attribute>>,
-        template: Option<Handle>,
-    },
-    Text(RefCell<StrTendril>),
-    /// A comment, a processing instruction: kept by nobody.
-    Other,
-}
-
-fn node(data: Data) -> Handle {
-    Rc::new(Node {
-        data,
-        parent: Cell::new(None),
-        children: RefCell::new(Vec::new()),
-    })
-}
-
-/// A tree is dropped in a loop: dropped by recursion, a deep one would overflow the stack.
-impl Drop for Node {
-    fn drop(&mut self) {
-        let mut nodes = std::mem::take(self.children.get_mut());
-        if let Data::Element {
-            template: Some(template),
-            ..
-        } = &self.data
-        {
-            nodes.push(Rc::clone(template));
-        }
-        while let Some(node) = nodes.pop() {
-            // Only what nobody else holds goes now: its children go after it, here.
-            if Rc::strong_count(&node) == 1 {
-                nodes.append(&mut node.children.borrow_mut());
-            }
-        }
-    }
-}
-
-/// What builds the parser's tree, keeping at most [`MOST_NODES`] nodes in it.
-struct Sink {
-    document: Handle,
-    nodes: Cell<usize>,
-}
-
-impl Sink {
-    /// Counts a node to be put in the tree; `false` past [`MOST_NODES`].
-    fn room(&self) -> bool {
-        let nodes = self.nodes.get();
-        self.nodes.set(nodes.saturating_add(1));
-        nodes < MOST_NODES
-    }
-
-    /// Puts `child` among the children of `parent`: before `sibling`, or last. Text
-    /// next to text joins it.
-    fn put(&self, parent: &Handle, child: NodeOrText<Handle>, sibling: Option<&Handle>) {
-        let child = match child {
-            NodeOrText::AppendText(text) => {
-                let children = parent.children.borrow();
-                let index = position(&children, sibling);
-                if let Some(previous) = index.checked_sub(1).and_then(|i| children.get(i))
-                    && let Data::Text(previous) = &previous.data
-                {
-                    previous.borrow_mut().push_tendril(&text);
-                    return;
-                }
-                node(Data::Text(RefCell::new(text)))
-            }
-            NodeOrText::AppendNode(node) => node,
-        };
-        if !self.room() {
-            return;
-        }
-        detach(&child);
-        child.parent.set(Some(Rc::downgrade(parent)));
-        let mut children = parent.children.borrow_mut();
-        let index = position(&children, sibling);
-        children.insert(index, child);
-    }
-}
-
-/// Where `sibling` is among `children`; past the last if it is none of them.
-fn position(children: &[Handle], sibling: Option<&Handle>) -> usize {
-    sibling
-        .and_then(|sibling| children.iter().position(|child| Rc::ptr_eq(child, sibling)))
-        .unwrap_or(children.len())
-}
-
-/// The parent of `target`, if it has one.
-fn parent_of(target: &Handle) -> Option<Handle> {
-    let weak = target.parent.take()?;
-    let parent = weak.upgrade();
-    target.parent.set(Some(weak));
-    parent
-}
-
-/// Takes `target` out of its parent's children.
-fn detach(target: &Handle) {
-    let Some(parent) = target.parent.take().and_then(|parent| parent.upgrade()) else {
-        return;
-    };
-    parent
-        .children
-        .borrow_mut()
-        .retain(|child| !Rc::ptr_eq(child, target));
-}
-
-impl TreeSink for Sink {
-    type Handle = Handle;
-    type Output = Handle;
-    type ElemName<'a> = &'a QualName;
-
-    fn finish(self) -> Handle {
-        self.document
-    }
-
-    fn parse_error(&self, _message: Cow<'static, str>) {}
-
-    fn get_document(&self) -> Handle {
-        Rc::clone(&self.document)
-    }
-
-    fn elem_name<'a>(&'a self, target: &'a Handle) -> &'a QualName {
-        match &target.data {
-            Data::Element { name, .. } => name,
-            Data::Document | Data::Text(_) | Data::Other => {
-                unreachable!("the parser names elements alone")
-            }
-        }
-    }
-
-    fn create_element(&self, name: QualName, attrs: Vec<Attribute>, flags: ElementFlags) -> Handle {
-        node(Data::Element {
-            name,
-            attrs: RefCell::new(attrs),
-            template: flags.template.then(|| node(Data::Document)),
-        })
-    }
-
-    fn create_comment(&self, _text: StrTendril) -> Handle {
-        node(Data::Other)
-    }
-
-    fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Handle {
-        node(Data::Other)
-    }
-
-    fn append(&self, parent: &Handle, child: NodeOrText<Handle>) {
-        self.put(parent, child, None);
-    }
-
-    fn append_based_on_parent_node(
-        &self,
-        element: &Handle,
-        prev_element: &Handle,
-        child: NodeOrText<Handle>,
-    ) {
-        if parent_of(element).is_some() {
-            self.append_before_sibling(element, child);
-        } else {
-            self.append(prev_element, child);
-        }
-    }
-
-    fn append_doctype_to_document(&self, _name: StrTendril, _public: StrTendril, _system: StrTendril) {}
-
-    fn get_template_contents(&self, target: &Handle) -> Handle {
-        match &target.data {
-            Data::Element {
-                template: Some(template),
-                ..
-            } => Rc::clone(template),
-            _ => node(Data::Document),
-        }
-    }
-
-    fn same_node(&self, x: &Handle, y: &Handle) -> bool {
-        Rc::ptr_eq(x, y)
-    }
-
-    fn set_quirks_mode(&self, _mode: QuirksMode) {}
-
-    fn append_before_sibling(&self, sibling: &Handle, new_node: NodeOrText<Handle>) {
-        if let Some(parent) = parent_of(sibling) {
-            self.put(&parent, new_node, Some(sibling));
-        }
-    }
-
-    fn add_attrs_if_missing(&self, target: &Handle, attrs: Vec<Attribute>) {
-        if let Data::Element { attrs: kept, .. } = &target.data {
-            let mut kept = kept.borrow_mut();
-            for attr in attrs {
-                if !kept.iter().any(|old| old.name == attr.name) {
-                    kept.push(attr);
-                }
-            }
-        }
-    }
-
-    fn remove_from_parent(&self, target: &Handle) {
-        detach(target);
-    }
-
-    fn reparent_children(&self, node: &Handle, new_parent: &Handle) {
-        let moved = std::mem::take(&mut *node.children.borrow_mut());
-        for child in &moved {
-            child.parent.set(Some(Rc::downgrade(new_parent)));
-        }
-        new_parent.children.borrow_mut().extend(moved);
-    }
 }

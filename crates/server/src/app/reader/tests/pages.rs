@@ -1,13 +1,16 @@
 //! What the reader keeps of a page: its article and what it says of itself, and Markdown
 //! that holds no HTML and no link but to `http` or `https`, however the page is written.
 
+use std::fmt::Write as _;
+use std::time::{Duration, Instant};
+
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use reqwest::Url;
 
 use super::super::article::{Article, article};
 use super::super::dom;
 
-/// Asserts that `markdown`, read by a CommonMark reader with every extension, has no
+/// Asserts that `markdown`, read by a `CommonMark` reader with every extension, has no
 /// HTML in it and links or shows images only at `http` or `https` addresses.
 pub(super) fn assert_safe(markdown: &str) {
     for event in Parser::new_ext(markdown, Options::all()) {
@@ -17,7 +20,10 @@ pub(super) fn assert_safe(markdown: &str) {
             }
             Event::Start(Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. }) => {
                 let url = Url::parse(&dest_url).expect("an absolute address");
-                assert!(matches!(url.scheme(), "http" | "https"), "{dest_url} in {markdown:?}");
+                assert!(
+                    matches!(url.scheme(), "http" | "https"),
+                    "{dest_url} in {markdown:?}"
+                );
             }
             _ => {}
         }
@@ -64,16 +70,42 @@ fn the_article_and_what_the_page_says_of_itself_are_kept() {
     assert_eq!(kept.author, "Kim Reader");
     assert_eq!(kept.excerpt, "Why a quiet page reads better.");
     assert_eq!(kept.published_at, Some(1_795_996_800_000));
-    assert_eq!(kept.canonical_url.as_deref(), Some("https://news.example/2026/the-calm-reader"));
+    assert_eq!(
+        kept.canonical_url.as_deref(),
+        Some("https://news.example/2026/the-calm-reader")
+    );
     let markdown = &kept.markdown;
     assert!(markdown.contains("# The calm reader"), "{markdown}");
-    assert!(markdown.contains("Reading is better without noise"), "{markdown}");
-    assert!(markdown.contains("[link](https://ref.example/a)"), "{markdown}");
+    assert!(
+        markdown.contains("Reading is better without noise"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("[link](https://ref.example/a)"),
+        "{markdown}"
+    );
     assert!(markdown.contains("```\nlet x = `tick`;\n```"), "{markdown}");
-    assert!(markdown.contains("- first point\n- second point"), "{markdown}");
-    assert!(markdown.contains("> A quoted line that matters."), "{markdown}");
-    assert!(markdown.contains("![A picture](https://news.example/pic.png)"), "{markdown}");
-    for gone in ["Home", "newsletter", "First comment", "Copyright", "evil", "color: red", "ads.example"] {
+    assert!(
+        markdown.contains("- first point\n- second point"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("> A quoted line that matters."),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("![A picture](https://news.example/pic.png)"),
+        "{markdown}"
+    );
+    for gone in [
+        "Home",
+        "newsletter",
+        "First comment",
+        "Copyright",
+        "evil",
+        "color: red",
+        "ads.example",
+    ] {
         assert!(!markdown.contains(gone), "{gone} in {markdown}");
     }
     assert_safe(markdown);
@@ -95,7 +127,7 @@ and &lt;script&gt;alert(9)&lt;/script&gt; and &lt;img src=x onerror=alert(10)&gt
 <svg><script>alert(14)</script><a href="javascript:alert(15)">svg</a></svg>
 <math><mi xlink:href="javascript:alert(16)">m</mi></math>
 <object data="javascript:alert(17)"></object><embed src="javascript:alert(18)">
-<form action="javascript:alert(19)"><input value="x"><button>go</button></form>
+<form action="javascript:alert(19)"><input value="x"><button>formbutton</button></form>
 <p onclick="alert(20)" style="x">Handlers go with the element's other attributes.</p>
 <table><tr><th>a|b</th><th>c</th></tr><tr><td><a href="javascript:alert(21)">cell</a></td><td>d</td></tr></table>
 <p>1. not a list, - not an item, # not a heading</p>
@@ -104,14 +136,32 @@ and &lt;script&gt;alert(9)&lt;/script&gt; and &lt;img src=x onerror=alert(10)&gt
     let markdown = read(hostile).markdown;
     assert_safe(&markdown);
     for word in ["here", "there", "this", "that", "data", "vb", "cell"] {
-        assert!(markdown.contains(word), "{word} stays as text in {markdown}");
+        assert!(
+            markdown.contains(word),
+            "{word} stays as text in {markdown}"
+        );
     }
-    assert!(!markdown.contains("alert(14)") && !markdown.contains("svg"), "{markdown}");
-    assert!(!markdown.contains("alert(17)") && !markdown.contains("go"), "{markdown}");
-    assert!(markdown.contains("(https://ok.example/a%20b%29c%28d)"), "{markdown}");
-    assert!(markdown.contains("![ok](https://ok.example/a%20b%29c.png)"), "{markdown}");
+    assert!(
+        !markdown.contains("alert(14)") && !markdown.contains("svg"),
+        "{markdown}"
+    );
+    assert!(
+        !markdown.contains("alert(17)") && !markdown.contains("formbutton"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("(https://ok.example/a%20b%29c%28d)"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("![ok](https://ok.example/a%20b%29c.png)"),
+        "{markdown}"
+    );
     assert!(markdown.contains("\\<script\\>"), "{markdown}");
-    assert!(markdown.contains("`````"), "a fence longer than the runs of backticks: {markdown}");
+    assert!(
+        markdown.contains("`````"),
+        "a fence longer than the runs of backticks: {markdown}"
+    );
     assert!(markdown.contains("| a\\|b | c |"), "{markdown}");
     assert!(markdown.contains("\n\\- a dash first"), "{markdown}");
     assert!(markdown.contains("\n12\\) a number first"), "{markdown}");
@@ -121,19 +171,64 @@ and &lt;script&gt;alert(9)&lt;/script&gt; and &lt;img src=x onerror=alert(10)&gt
             _ => None,
         })
         .collect();
-    assert!(plain.contains("[x](javascript:alert(7))"), "the page's own text: {plain}");
-    assert!(plain.contains("<script>alert(9)</script>"), "as text: {plain}");
+    assert!(
+        plain.contains("[x](javascript:alert(7))"),
+        "the page's own text: {plain}"
+    );
+    assert!(
+        plain.contains("<script>alert(9)</script>"),
+        "as text: {plain}"
+    );
 }
 
 #[test]
 fn a_deep_or_large_page_costs_no_more_than_its_bytes() {
-    let deep = format!("{}<p>deep text that is long enough to count</p>{}", "<div>".repeat(50_000), "</div>".repeat(50_000));
+    // Nested ever deeper, each tag would cost the parser every element open: what comes
+    // before is read, and nothing past the elements the reader lets open.
+    let deep = format!(
+        "<p>shallow text that is long enough to count</p>{}<p>deep text past the bound</p>{}",
+        "<div>".repeat(200_000),
+        "</div>".repeat(200_000)
+    );
     let kept = read(&deep);
-    assert!(kept.markdown.contains("deep text"), "{}", kept.markdown.len());
+    assert!(kept.markdown.contains("shallow text"), "{}", kept.markdown);
+    assert!(!kept.markdown.contains("deep text"), "{}", kept.markdown);
+    // Text in a table goes before it, each time past all that went there before.
+    let fostered = format!(
+        "<p>before the table, long enough to count</p><table>{}</table>",
+        "x<i>y</i>".repeat(100_000)
+    );
+    let kept = read(&fostered);
+    assert!(
+        kept.markdown.contains("before the table"),
+        "{}",
+        kept.markdown.len()
+    );
     let wide = "<p>x</p>".repeat(300_000);
     let kept = read(&wide);
     assert!(kept.markdown.chars().count() <= fvoci_model::reader::CONTENT_MAX_CHARS);
     assert_safe(&kept.markdown);
+}
+
+#[test]
+fn a_tag_of_ever_more_attributes_is_read_for_its_time_and_no_longer() {
+    // Each attribute costs the parser a look at all before it, and no bound of the tree
+    // sees a tag before it ends: the time to read a page is what holds it.
+    let attrs = (0..300_000).fold(String::new(), |mut attrs, i| {
+        write!(attrs, " a{i}=1").expect("a String is written");
+        attrs
+    });
+    let html = format!("<p>before the tag, long enough to count</p><div{attrs}>after</div>");
+    let started = Instant::now();
+    let page = dom::parse_within(&html, Duration::from_millis(50));
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        started.elapsed()
+    );
+    let text = page.text(0);
+    assert!(text.contains("before the tag"), "{text}");
+    assert!(!text.contains("after"), "{text}");
 }
 
 #[test]

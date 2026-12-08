@@ -16,7 +16,7 @@ use crate::error::StoreError;
 impl Store {
     /// Makes `new` the card of the highlight of `user_id`, unless the highlight names a
     /// card of theirs already: that one is answered (`created` false). The learner is
-    /// held first ([`hold_live_learner`]), so two asks of one learner at once are one
+    /// held first (`hold_live_learner`), so two asks of one learner at once are one
     /// after the other, and the second finds the first's card.
     ///
     /// # Errors

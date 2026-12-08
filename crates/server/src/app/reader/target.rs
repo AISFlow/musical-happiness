@@ -41,7 +41,8 @@ impl TargetRefusal {
 pub(crate) fn first_target(raw: &str, addresses: Addresses) -> Result<Url, TargetRefusal> {
     let mut url = Url::parse(raw.trim()).map_err(|_| TargetRefusal::NotUrl)?;
     if url.scheme() == "http" && addresses == Addresses::PublicOnly {
-        url.set_scheme("https").map_err(|()| TargetRefusal::NotUrl)?;
+        url.set_scheme("https")
+            .map_err(|()| TargetRefusal::NotUrl)?;
     }
     checked(url, addresses)
 }
@@ -57,7 +58,9 @@ pub(crate) fn next_target(
     location: &str,
     addresses: Addresses,
 ) -> Result<Url, TargetRefusal> {
-    let url = current.join(location.trim()).map_err(|_| TargetRefusal::NotUrl)?;
+    let url = current
+        .join(location.trim())
+        .map_err(|_| TargetRefusal::NotUrl)?;
     checked(url, addresses)
 }
 
@@ -107,7 +110,10 @@ mod tests {
     #[test]
     fn credentials_other_schemes_and_long_addresses_are_refused() {
         let refused = |reason| Err(TargetRefusal::Refused(reason));
-        assert_eq!(first("https://user:pass@example.com/"), refused(Refusal::Credentials));
+        assert_eq!(
+            first("https://user:pass@example.com/"),
+            refused(Refusal::Credentials)
+        );
         assert_eq!(first("ftp://example.com/"), refused(Refusal::NotHttps));
         assert_eq!(first("javascript:alert(1)"), refused(Refusal::NoHost));
         assert_eq!(first("file:///etc/passwd"), refused(Refusal::NoHost));
@@ -124,15 +130,24 @@ mod tests {
         let url = first_target("http://example.com/a#b", Addresses::PublicOnly).expect("kept");
         assert_eq!(url.as_str(), "https://example.com/a");
         let url = first_target("http://127.0.0.1:9/a", Addresses::Any).expect("any address");
-        assert_eq!(url.as_str(), "http://127.0.0.1:9/a", "where any address is reached");
+        assert_eq!(
+            url.as_str(),
+            "http://127.0.0.1:9/a",
+            "where any address is reached"
+        );
     }
 
     #[test]
     fn a_redirect_is_held_to_what_the_first_address_is() {
         let from = first_target("https://example.com/a/b", Addresses::PublicOnly).expect("kept");
-        let next = |location: &str| next_target(&from, location, Addresses::PublicOnly).map(|url| url.to_string());
+        let next = |location: &str| {
+            next_target(&from, location, Addresses::PublicOnly).map(|url| url.to_string())
+        };
         assert_eq!(next("../c"), Ok("https://example.com/c".to_owned()));
-        assert_eq!(next("//example.org/x"), Ok("https://example.org/x".to_owned()));
+        assert_eq!(
+            next("//example.org/x"),
+            Ok("https://example.org/x".to_owned())
+        );
         for location in [
             "//10.0.0.1/x",
             "https://127.0.0.1/",
@@ -143,8 +158,17 @@ mod tests {
             assert_eq!(next(location).map(|_| ()), NOT_PUBLIC, "{location}");
         }
         let refused = |reason| Err(TargetRefusal::Refused(reason));
-        assert_eq!(next("http://example.org/").map(|_| ()), refused(Refusal::NotHttps));
-        assert_eq!(next("https://a:b@example.org/").map(|_| ()), refused(Refusal::Credentials));
-        assert_eq!(next("file:///etc/passwd").map(|_| ()), refused(Refusal::NoHost));
+        assert_eq!(
+            next("http://example.org/").map(|_| ()),
+            refused(Refusal::NotHttps)
+        );
+        assert_eq!(
+            next("https://a:b@example.org/").map(|_| ()),
+            refused(Refusal::Credentials)
+        );
+        assert_eq!(
+            next("file:///etc/passwd").map(|_| ()),
+            refused(Refusal::NoHost)
+        );
     }
 }

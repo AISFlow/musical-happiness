@@ -95,13 +95,13 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
             Event::Start(start) => {
                 depth += 1;
                 if field.is_none() {
-                    field = open(&start, draft.is_some(), &mut draft, &mut feed, base).map(|field| (field, depth));
+                    field = open(&start, &mut draft, &mut feed, base).map(|field| (field, depth));
                     text.clear();
                 }
             }
             Event::Empty(start) => {
                 if field.is_none() {
-                    open(&start, draft.is_some(), &mut draft, &mut feed, base);
+                    open(&start, &mut draft, &mut feed, base);
                 }
             }
             Event::End(end) => {
@@ -109,12 +109,17 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
                 if let Some((kind, at)) = field
                     && at == depth
                 {
-                    close((kind, std::mem::take(&mut text)), base, &mut draft, &mut feed);
+                    close(
+                        (kind, std::mem::take(&mut text)),
+                        base,
+                        &mut draft,
+                        &mut feed,
+                    );
                     field = None;
                 }
                 if matches!(name.as_str(), "item" | "entry")
                     && let Some(done) = draft.take()
-                    && let Some(entry) = entry(done, base, &feed.title)
+                    && let Some(entry) = entry(&done, base, &feed.title)
                 {
                     feed.entries.push(entry);
                     if feed.entries.len() >= FEED_ENTRIES_PER_REFRESH {
@@ -134,8 +139,15 @@ pub(super) fn parse(xml: &str, base: &Url) -> Result<Feed, NotFeed> {
                 }
             }
             Event::GeneralRef(reference) if field.is_some() => {
-                let character = reference.resolve_char_ref().ok().flatten().map(String::from);
-                let named = reference.decode().ok().and_then(|name| resolve_predefined_entity(&name).map(str::to_owned));
+                let character = reference
+                    .resolve_char_ref()
+                    .ok()
+                    .flatten()
+                    .map(String::from);
+                let named = reference
+                    .decode()
+                    .ok()
+                    .and_then(|name| resolve_predefined_entity(&name).map(str::to_owned));
                 if let Some(resolved) = character.or(named) {
                     text.push_str(&resolved);
                 }
@@ -162,15 +174,16 @@ fn attribute(start: &BytesStart<'_>, key: &str) -> Option<String> {
     Some(value.into_owned())
 }
 
-/// Opens the element `start`: begins an entry, or names the field whose text it holds.
-/// An Atom link is read from its attributes here.
+/// Opens the element `start`: begins an entry, or names the field whose text it holds
+/// (of the entry where one is open, of the feed otherwise). An Atom link is read from its
+/// attributes here.
 fn open(
     start: &BytesStart<'_>,
-    in_entry: bool,
     draft: &mut Option<Draft>,
     feed: &mut Feed,
     base: &Url,
 ) -> Option<Field> {
+    let in_entry = draft.is_some();
     let name = name(start);
     if matches!(name.as_str(), "item" | "entry") {
         *draft = Some(Draft::default());
@@ -190,7 +203,11 @@ fn open(
             }
             return None;
         }
-        return Some(if in_entry { Field::Link } else { Field::FeedLink });
+        return Some(if in_entry {
+            Field::Link
+        } else {
+            Field::FeedLink
+        });
     }
     if !in_entry {
         return (name == "title" && feed.title.is_empty()).then_some(Field::FeedTitle);
@@ -220,7 +237,7 @@ fn close((field, text): (Field, String), base: &Url, draft: &mut Option<Draft>, 
     };
     let keep = |kept: &mut String| {
         if kept.is_empty() {
-            *kept = text.clone();
+            kept.clone_from(&text);
         }
     };
     match field {
@@ -237,17 +254,27 @@ fn close((field, text): (Field, String), base: &Url, draft: &mut Option<Draft>, 
 }
 
 /// The entry of a draft, if it has an address the reader may keep.
-fn entry(draft: Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
+fn entry(draft: &Draft, base: &Url, site: &str) -> Option<NewReaderItem> {
     let url = keepable(base, &draft.link).or_else(|| {
         let guid = draft.guid.trim();
-        guid.starts_with("http").then(|| keepable(base, guid)).flatten()
+        guid.starts_with("http")
+            .then(|| keepable(base, guid))
+            .flatten()
     })?;
     let at = Url::parse(&url).ok()?;
-    let html = if draft.html.trim().is_empty() { &draft.summary } else { &draft.html };
+    let html = if draft.html.trim().is_empty() {
+        &draft.summary
+    } else {
+        &draft.html
+    };
     let page = dom::parse(html);
     let body = page.elements("body").first().copied().unwrap_or(0);
     let markdown = render(&page, &[body], &at, CONTENT_MAX_CHARS);
-    let summary = if draft.summary.trim().is_empty() { page.text(body) } else { html_text(&draft.summary) };
+    let summary = if draft.summary.trim().is_empty() {
+        page.text(body)
+    } else {
+        html_text(&draft.summary)
+    };
     let excerpt = plain_line(&summary, EXCERPT_MAX_CHARS);
     let mut title = plain_line(&html_text(&draft.title), TITLE_MAX_CHARS);
     if title.is_empty() {

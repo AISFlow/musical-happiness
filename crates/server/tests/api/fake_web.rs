@@ -6,6 +6,7 @@
     reason = "the parity tests of organizations use a part of it, the API tests all"
 )]
 
+use std::fmt::Write as _;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
@@ -34,7 +35,11 @@ impl FakeWeb {
         let serving = tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
         });
-        Self { url, asked, serving }
+        Self {
+            url,
+            asked,
+            serving,
+        }
     }
 
     /// The address of `path` on the site.
@@ -70,16 +75,16 @@ pub(crate) fn article(title: &str) -> String {
 
 /// A feed of three entries, the newest first.
 fn feed(url: &str) -> String {
-    let entries: String = (1..=3)
-        .rev()
-        .map(|n| {
-            format!(
-                "<item><title>Entry {n}</title><link>{url}/posts/{n}</link>\
-                 <description>&lt;p&gt;Entry {n} says &lt;b&gt;hello&lt;/b&gt;&lt;/p&gt;</description>\
-                 <pubDate>Tue, 0{n} Dec 2026 09:00:00 +0900</pubDate></item>"
-            )
-        })
-        .collect();
+    let entries = (1..=3).rev().fold(String::new(), |mut entries, n| {
+        write!(
+            entries,
+            "<item><title>Entry {n}</title><link>{url}/posts/{n}</link>\
+             <description>&lt;p&gt;Entry {n} says &lt;b&gt;hello&lt;/b&gt;&lt;/p&gt;</description>\
+             <pubDate>Tue, 0{n} Dec 2026 09:00:00 +0900</pubDate></item>"
+        )
+        .expect("a String is written");
+        entries
+    });
     format!(
         "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Fake Feed</title>\
          <link>{url}/</link>{entries}</channel></rss>"
@@ -92,12 +97,17 @@ async fn answer(
 ) -> Response {
     let path = uri.path().to_owned();
     asked.lock().expect("the record").push(path.clone());
-    let html = |body: String| ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
+    let html =
+        |body: String| ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response();
     match path.as_str() {
-        "/feed.xml" => ([(header::CONTENT_TYPE, "application/rss+xml")], feed(&url)).into_response(),
+        "/feed.xml" => {
+            ([(header::CONTENT_TYPE, "application/rss+xml")], feed(&url)).into_response()
+        }
         "/to-private" => redirect("http://10.0.0.1/secret"),
         "/to-metadata" => redirect("http://169.254.169.254/latest/meta-data/"),
-        "/to-credentials" => redirect(&format!("{url}/article/x").replace("http://", "http://user:pass@")),
+        "/to-credentials" => {
+            redirect(&format!("{url}/article/x").replace("http://", "http://user:pass@"))
+        }
         "/slow" => {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             html(article("Late"))

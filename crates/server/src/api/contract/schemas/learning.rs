@@ -91,7 +91,10 @@ pub(in crate::api::contract) const LEARNING: &[(&str, Members)] = &[
     ("CreateReaderFeed", Members::Only(&["url"])),
     ("PatchReaderFeed", Members::Only(&[])),
     ("PatchReaderItem", Members::Only(&[])),
-    ("CreateReaderHighlight", Members::Only(&["quoteText", "startOffset", "endOffset"])),
+    (
+        "CreateReaderHighlight",
+        Members::Only(&["quoteText", "startOffset", "endOffset"]),
+    ),
     ("PatchReaderHighlight", Members::Only(&[])),
     ("CreateHighlightCard", Members::Only(&["cardKind"])),
 ];

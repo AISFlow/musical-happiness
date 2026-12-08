@@ -20,19 +20,49 @@ use super::markdown::{is_hidden, render};
 
 /// Names of a class or an identifier of what is no part of an article.
 const UNLIKELY: [&str; 30] = [
-    "ad-break", "agegate", "banner", "breadcrumb", "combx", "comment", "community",
-    "cookie", "disqus", "extra", "footer", "gdpr", "legends", "menu", "modal", "navbar",
-    "newsletter", "pager", "pagination", "popup", "promo", "related", "remark", "replies",
-    "share", "shoutbox", "sidebar", "social", "sponsor", "subscribe",
+    "ad-break",
+    "agegate",
+    "banner",
+    "breadcrumb",
+    "combx",
+    "comment",
+    "community",
+    "cookie",
+    "disqus",
+    "extra",
+    "footer",
+    "gdpr",
+    "legends",
+    "menu",
+    "modal",
+    "navbar",
+    "newsletter",
+    "pager",
+    "pagination",
+    "popup",
+    "promo",
+    "related",
+    "remark",
+    "replies",
+    "share",
+    "shoutbox",
+    "sidebar",
+    "social",
+    "sponsor",
+    "subscribe",
 ];
 /// Names of a class or an identifier that keep an element [`UNLIKELY`] names.
-const MAYBE: [&str; 8] = ["article", "body", "column", "content", "main", "post", "entry", "story"];
+const MAYBE: [&str; 8] = [
+    "article", "body", "column", "content", "main", "post", "entry", "story",
+];
 /// Names that raise the score of an element.
-const POSITIVE: [&str; 9] = ["article", "blog", "body", "content", "entry", "main", "post", "story", "text"];
+const POSITIVE: [&str; 9] = [
+    "article", "blog", "body", "content", "entry", "main", "post", "story", "text",
+];
 /// Names that lower it.
 const NEGATIVE: [&str; 14] = [
-    "banner", "comment", "contact", "foot", "footnote", "masthead", "meta", "outbrain",
-    "promo", "related", "share", "sidebar", "sponsor", "widget",
+    "banner", "comment", "contact", "foot", "footnote", "masthead", "meta", "outbrain", "promo",
+    "related", "share", "sidebar", "sponsor", "widget",
 ];
 /// The elements of a page that are never part of its article.
 const NEVER: [&str; 3] = ["nav", "aside", "footer"];
@@ -66,25 +96,45 @@ pub(super) fn article(mut page: Page, url: &Url) -> Article {
     let said = |keys: &[&str]| keys.iter().find_map(|key| meta.get(*key)).cloned();
     let mut title = said(&["og:title", "twitter:title"]).unwrap_or_default();
     if title.trim().is_empty() {
-        title = first_text(&page, "title").or_else(|| first_text(&page, "h1")).unwrap_or_default();
+        title = first_text(&page, "title")
+            .or_else(|| first_text(&page, "h1"))
+            .unwrap_or_default();
     }
-    let host = url.host_str().unwrap_or_default().trim_start_matches("www.").to_owned();
+    let host = url
+        .host_str()
+        .unwrap_or_default()
+        .trim_start_matches("www.")
+        .to_owned();
     let site_name = said(&["og:site_name", "application-name"]).unwrap_or_else(|| host.clone());
     let author = said(&["author", "article:author", "byl"])
         .filter(|author| !author.starts_with("http"))
         .unwrap_or_default();
-    let published_at = said(&["article:published_time", "og:published_time", "date", "pubdate"])
-        .or_else(|| page.elements("time").first().and_then(|&at| page.attr(at, "datetime")).map(str::to_owned))
-        .and_then(|date| timestamp(&date));
+    let published_at = said(&[
+        "article:published_time",
+        "og:published_time",
+        "date",
+        "pubdate",
+    ])
+    .or_else(|| {
+        page.elements("time")
+            .first()
+            .and_then(|&at| page.attr(at, "datetime"))
+            .map(str::to_owned)
+    })
+    .and_then(|date| timestamp(&date));
     let canonical_url = page
         .elements("link")
         .into_iter()
-        .find(|&link| page.attr(link, "rel").is_some_and(|rel| rel.eq_ignore_ascii_case("canonical")))
+        .find(|&link| {
+            page.attr(link, "rel")
+                .is_some_and(|rel| rel.eq_ignore_ascii_case("canonical"))
+        })
         .and_then(|link| page.attr(link, "href"))
         .and_then(|href| keepable(&base, href));
     let roots = content(&mut page);
     let markdown = render(&page, &roots, &base, CONTENT_MAX_CHARS);
-    let mut excerpt = said(&["og:description", "description", "twitter:description"]).unwrap_or_default();
+    let mut excerpt =
+        said(&["og:description", "description", "twitter:description"]).unwrap_or_default();
     if excerpt.trim().is_empty() {
         excerpt = roots
             .iter()
@@ -96,7 +146,11 @@ pub(super) fn article(mut page: Page, url: &Url) -> Article {
     }
     let title = plain_line(&title, TITLE_MAX_CHARS);
     Article {
-        title: if title.is_empty() { plain_line(&host, TITLE_MAX_CHARS) } else { title },
+        title: if title.is_empty() {
+            plain_line(&host, TITLE_MAX_CHARS)
+        } else {
+            title
+        },
         site_name: plain_line(&site_name, BYLINE_MAX_CHARS),
         author: plain_line(&author, BYLINE_MAX_CHARS),
         excerpt: plain_line(&excerpt, EXCERPT_MAX_CHARS),
@@ -109,8 +163,13 @@ pub(super) fn article(mut page: Page, url: &Url) -> Article {
 
 /// The address `raw`, read against `base`, as the reader keeps one: `http` or `https`,
 /// with a host and no credentials, without its fragment, at most [`URL_MAX_CHARS`] long.
+/// An empty `raw` names nothing (read against `base`, it would name `base` itself).
 pub(super) fn keepable(base: &Url, raw: &str) -> Option<String> {
-    let mut url = base.join(raw.trim()).ok()?;
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let mut url = base.join(raw).ok()?;
     url.set_fragment(None);
     let fit = matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some_and(|host| !host.is_empty())
@@ -134,7 +193,9 @@ pub(super) fn timestamp(text: &str) -> Option<i64> {
             let at = jiff::tz::Offset::UTC.to_timestamp(midnight).ok()?;
             Some(at.as_millisecond())
         })?;
-    (0..=253_402_300_799_999).contains(&millis).then_some(millis)
+    (0..=253_402_300_799_999)
+        .contains(&millis)
+        .then_some(millis)
 }
 
 /// The minutes the text of `markdown` takes to read: 220 words, or 500 letters of a
@@ -165,7 +226,8 @@ fn metadata(page: &Page) -> HashMap<String, String> {
     for at in page.elements("meta") {
         let key = page.attr(at, "property").or_else(|| page.attr(at, "name"));
         if let (Some(key), Some(content)) = (key, page.attr(at, "content")) {
-            meta.entry(key.trim().to_ascii_lowercase()).or_insert_with(|| content.to_owned());
+            meta.entry(key.trim().to_ascii_lowercase())
+                .or_insert_with(|| content.to_owned());
         }
     }
     meta
@@ -199,26 +261,38 @@ fn content(page: &mut Page) -> Vec<usize> {
         if length < 25 {
             continue;
         }
-        let commas = text.chars().filter(|c| matches!(c, ',' | '，' | '、')).count();
-        let score = 1.0 + f64::from(u32::try_from(commas).unwrap_or(u32::MAX)) + f64::from(u32::try_from(length / 100).unwrap_or(3).min(3));
+        let commas = text
+            .chars()
+            .filter(|c| matches!(c, ',' | '，' | '、'))
+            .count();
+        let score = 1.0
+            + f64::from(u32::try_from(commas).unwrap_or(u32::MAX))
+            + f64::from(u32::try_from(length / 100).unwrap_or(3).min(3));
         let parent = page.item(at).parent;
         let grandparent = page.item(parent).parent;
-        *scores.entry(parent).or_insert_with(|| base_score(page, parent)) += score;
+        *scores
+            .entry(parent)
+            .or_insert_with(|| base_score(page, parent)) += score;
         if grandparent != parent {
-            *scores.entry(grandparent).or_insert_with(|| base_score(page, grandparent)) += score / 2.0;
+            *scores
+                .entry(grandparent)
+                .or_insert_with(|| base_score(page, grandparent)) += score / 2.0;
         }
     }
-    let scored: Vec<(usize, f64)> = scores
+    let weighed: Vec<(usize, f64)> = scores
         .iter()
         .map(|(&at, &score)| (at, score * (1.0 - link_density(page, at))))
         .collect();
-    let Some(&(top, best)) = scored.iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))) else {
+    let Some(&(top, best)) = weighed
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
+    else {
         return fallback(page, body);
     };
     if best < 5.0 {
         return fallback(page, body);
     }
-    let scored: HashMap<usize, f64> = scored.into_iter().collect();
+    let weighed: HashMap<usize, f64> = weighed.into_iter().collect();
     let parent = page.item(top).parent;
     if parent == top {
         return vec![top];
@@ -229,7 +303,11 @@ fn content(page: &mut Page) -> Vec<usize> {
         .iter()
         .copied()
         .filter(|&sibling| {
-            if sibling == top || scored.get(&sibling).is_some_and(|score| *score >= threshold) {
+            if sibling == top
+                || weighed
+                    .get(&sibling)
+                    .is_some_and(|score| *score >= threshold)
+            {
                 return true;
             }
             if page.tag(sibling) != "p" {
@@ -237,14 +315,19 @@ fn content(page: &mut Page) -> Vec<usize> {
             }
             let length = page.text(sibling).trim().chars().count();
             let density = link_density(page, sibling);
-            (length > 80 && density < 0.25) || (length > 0 && density == 0.0 && page.text(sibling).trim_end().ends_with('.'))
+            (length > 80 && density < 0.25)
+                || (length > 0 && density == 0.0 && page.text(sibling).trim_end().ends_with('.'))
         })
         .collect()
 }
 
 /// The article where no paragraph scores: the page's `<article>`, `<main>` or body.
 fn fallback(page: &Page, body: usize) -> Vec<usize> {
-    let found = page.elements("article").into_iter().chain(page.elements("main")).next();
+    let found = page
+        .elements("article")
+        .into_iter()
+        .chain(page.elements("main"))
+        .next();
     vec![found.unwrap_or(body)]
 }
 
@@ -282,14 +365,26 @@ fn base_score(page: &Page, index: usize) -> f64 {
         _ => 0.0,
     };
     let names = names(page, index);
-    let positive = if POSITIVE.iter().any(|name| names.contains(name)) { 25.0 } else { 0.0 };
-    let negative = if NEGATIVE.iter().any(|name| names.contains(name)) { 25.0 } else { 0.0 };
+    let positive = if POSITIVE.iter().any(|name| names.contains(name)) {
+        25.0
+    } else {
+        0.0
+    };
+    let negative = if NEGATIVE.iter().any(|name| names.contains(name)) {
+        25.0
+    } else {
+        0.0
+    };
     by_tag + positive - negative
 }
 
 /// The share of the text under `index` that is in links.
 fn link_density(page: &Page, index: usize) -> f64 {
-    let total = page.text(index).chars().filter(|c| !c.is_whitespace()).count();
+    let total = page
+        .text(index)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .count();
     if total == 0 {
         return 0.0;
     }

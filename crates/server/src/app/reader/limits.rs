@@ -45,9 +45,10 @@ impl Allowances {
         if users.len() >= MOST_USERS && !users.contains_key(user_id) {
             users.retain(|_, allowance| refilled(*allowance, now) < full);
         }
-        let allowance = users
-            .entry(user_id.to_owned())
-            .or_insert(Allowance { left: full, at: now });
+        let allowance = users.entry(user_id.to_owned()).or_insert(Allowance {
+            left: full,
+            at: now,
+        });
         let left = refilled(*allowance, now);
         if left < COST {
             return Err(Duration::from_millis((COST - left).div_ceil(PER_MINUTE)));
@@ -85,7 +86,9 @@ mod tests {
         }
         let wait = allowances.take("a", start).expect_err("the burst is spent");
         assert_eq!(wait, Duration::from_millis(60_000 / PER_MINUTE));
-        allowances.take("b", start).expect("another user is counted apart");
+        allowances
+            .take("b", start)
+            .expect("another user is counted apart");
         allowances.take("a", start + wait).expect("one came back");
         allowances.take("a", start + wait).expect_err("only one");
     }

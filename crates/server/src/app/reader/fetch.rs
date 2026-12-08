@@ -204,7 +204,8 @@ impl ReaderClient {
                     if hop == MOST_REDIRECTS || location.is_empty() {
                         return Err(FetchError::Redirects);
                     }
-                    url = next_target(&url, &location, self.addresses).map_err(FetchError::Target)?;
+                    url =
+                        next_target(&url, &location, self.addresses).map_err(FetchError::Target)?;
                     continue;
                 }
                 200..=299 => {}
@@ -214,8 +215,11 @@ impl ReaderClient {
             if !encoding.is_empty() && !encoding.eq_ignore_ascii_case("identity") {
                 return Err(FetchError::Encoded);
             }
-            let (content_type, etag, last_modified) =
-                (header("content-type"), header("etag"), header("last-modified"));
+            let (content_type, etag, last_modified) = (
+                header("content-type"),
+                header("etag"),
+                header("last-modified"),
+            );
             let body = read_body(response).await?;
             return Ok(Fetch::Fetched(Fetched {
                 url,

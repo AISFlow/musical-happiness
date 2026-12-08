@@ -14,7 +14,9 @@ const PRESCAN: usize = 2048;
 pub(super) fn decode(body: &[u8], content_type: &str) -> String {
     let encoding = Encoding::for_bom(body)
         .map(|(encoding, _)| encoding)
-        .or_else(|| label_in_type(content_type).and_then(|label| Encoding::for_label(label.as_bytes())))
+        .or_else(|| {
+            label_in_type(content_type).and_then(|label| Encoding::for_label(label.as_bytes()))
+        })
         .or_else(|| {
             label_in_bytes(&body[..body.len().min(PRESCAN)])
                 .and_then(|label| Encoding::for_label(label.as_bytes()))
@@ -50,10 +52,15 @@ fn label_in_bytes(head: &[u8]) -> Option<String> {
             continue;
         };
         let rest = &head[at + key.len()..];
-        let rest = rest.strip_prefix(b"\"").or_else(|| rest.strip_prefix(b"'")).unwrap_or(rest);
+        let rest = rest
+            .strip_prefix(b"\"")
+            .or_else(|| rest.strip_prefix(b"'"))
+            .unwrap_or(rest);
         let label: String = rest
             .iter()
-            .take_while(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.'))
+            .take_while(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b':' | b'.')
+            })
             .map(|&byte| char::from(byte))
             .collect();
         if !label.is_empty() {
@@ -70,19 +77,39 @@ mod tests {
     #[test]
     fn the_encoding_is_found_where_a_browser_finds_it() {
         let (euc_kr, _, _) = encoding_rs::EUC_KR.encode("한글 기사");
-        assert_eq!(decode(&euc_kr, "text/html; charset=EUC-KR"), "한글 기사", "by the header");
+        assert_eq!(
+            decode(&euc_kr, "text/html; charset=EUC-KR"),
+            "한글 기사",
+            "by the header"
+        );
         let mut page = b"<html><head><meta charset=\"euc-kr\"></head><body>".to_vec();
         page.extend_from_slice(&euc_kr);
-        assert!(decode(&page, "text/html").ends_with("한글 기사"), "by the meta");
+        assert!(
+            decode(&page, "text/html").ends_with("한글 기사"),
+            "by the meta"
+        );
         let mut feed = b"<?xml version='1.0' encoding='EUC-KR'?><rss>".to_vec();
         feed.extend_from_slice(&euc_kr);
-        assert!(decode(&feed, "application/xml").ends_with("한글 기사"), "by the declaration");
+        assert!(
+            decode(&feed, "application/xml").ends_with("한글 기사"),
+            "by the declaration"
+        );
         let mut marked = vec![0xEF, 0xBB, 0xBF];
         marked.extend_from_slice("한글".as_bytes());
-        assert_eq!(decode(&marked, "text/html; charset=EUC-KR"), "한글", "the mark first");
+        assert_eq!(
+            decode(&marked, "text/html; charset=EUC-KR"),
+            "한글",
+            "the mark first"
+        );
         assert_eq!(decode("ok".as_bytes(), ""), "ok", "UTF-8 by default");
         let said = b"<meta charset=utf-16><p>plain";
-        assert!(decode(said, "").ends_with("plain"), "UTF-16 said in ASCII is UTF-8");
-        assert_eq!(decode(&[0xFF, b'a'], "text/plain; charset=utf-8"), "\u{FFFD}a");
+        assert!(
+            decode(said, "").ends_with("plain"),
+            "UTF-16 said in ASCII is UTF-8"
+        );
+        assert_eq!(
+            decode(&[0xFF, b'a'], "text/plain; charset=utf-8"),
+            "\u{FFFD}a"
+        );
     }
 }

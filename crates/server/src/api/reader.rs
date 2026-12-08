@@ -11,7 +11,10 @@ mod items;
 
 use axum::body::Bytes;
 use axum::extract::Path;
-use fvoci_model::reader::{ClipReaderUrl, CreateReaderFeed, PatchReaderFeed, ReaderFeed, ReaderFeedList, ReaderItemDetail, ReaderRefresh, ReaderRefreshAll};
+use fvoci_model::reader::{
+    ClipReaderUrl, CreateReaderFeed, PatchReaderFeed, ReaderFeed, ReaderFeedList, ReaderItemDetail,
+    ReaderRefresh, ReaderRefreshAll,
+};
 use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -21,7 +24,7 @@ use super::contract::tag;
 use super::query::QueryParams;
 use super::workspace::{InLinked, InWorkspace};
 use super::{ApiResult, TRUE, created, decode_object, json_response, no_content};
-use crate::app::App;
+use crate::app::{App, Refreshing};
 use crate::error::AppError;
 
 pub(super) fn routes() -> OpenApiRouter<App> {
@@ -147,7 +150,10 @@ async fn handle_patch_reader_feed(
 ) -> ApiResult {
     let ws = reading(linked)?;
     let patch: PatchReaderFeed = decode_object(&body)?;
-    let feed = ws.app.patch_reader_feed((&ws.workspace_id, &feed_id), &patch).await?;
+    let feed = ws
+        .app
+        .patch_reader_feed((&ws.workspace_id, &feed_id), &patch)
+        .await?;
     Ok(json_response(&feed))
 }
 
@@ -193,16 +199,18 @@ async fn handle_refresh_reader_feed(
     QueryParams(query): QueryParams<RefreshQuery>,
 ) -> ApiResult {
     let ws = reading(linked)?;
-    let force = match query.force.as_str() {
-        "" | "false" => false,
-        TRUE => true,
+    let refreshing = match query.force.as_str() {
+        "" | "false" => Refreshing::WhenDue,
+        TRUE => Refreshing::Forced,
         _ => {
-            return Err(AppError::bad_request("force must be true or false").with_parameter("force"));
+            return Err(
+                AppError::bad_request("force must be true or false").with_parameter("force")
+            );
         }
     };
     let refreshed = ws
         .app
-        .refresh_reader_feed((&ws.workspace_id, &ws.caller.user_id), &feed_id, force)
+        .refresh_reader_feed((&ws.workspace_id, &ws.caller.user_id), &feed_id, refreshing)
         .await?;
     Ok(json_response(&refreshed))
 }

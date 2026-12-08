@@ -5,7 +5,10 @@
 
 mod marks;
 
-use fvoci_model::reader::{ReaderFeed, ReaderFeedList, ReaderItemDetail, ReaderItemPage, ReaderRefresh, ReaderRefreshAll, ReaderRefreshOutcome};
+use fvoci_model::reader::{
+    ReaderFeed, ReaderFeedList, ReaderItemDetail, ReaderItemPage, ReaderRefresh, ReaderRefreshAll,
+    ReaderRefreshOutcome,
+};
 use reqwest::StatusCode;
 use serde_json::json;
 
@@ -25,13 +28,20 @@ pub(crate) async fn with_a_site() -> (TestServer, FakeWeb) {
 }
 
 pub(crate) async fn clip(client: &Client, url: &str) -> ApiResponse {
-    client.post(&format!("{TEST_WS}/reader/clips"), &json!({"url": url})).await
+    client
+        .post(&format!("{TEST_WS}/reader/clips"), &json!({"url": url}))
+        .await
 }
 
 #[track_caller]
 fn check_refused(response: &ApiResponse) {
     response.check_status(StatusCode::BAD_REQUEST);
-    assert_eq!(response.error_reason(), "reader_url_refused", "{}", response.text());
+    assert_eq!(
+        response.error_reason(),
+        "reader_url_refused",
+        "{}",
+        response.text()
+    );
 }
 
 #[tokio::test]
@@ -42,20 +52,36 @@ async fn a_clipped_page_is_kept_once_as_markdown_without_its_markup() {
     let kept: ReaderItemDetail = response.created_json();
     assert_eq!(kept.item.title, "calm");
     assert_eq!(kept.item.site_name, "Fake Web");
-    assert_eq!(kept.item.url, site.at("/article/calm"), "without its fragment");
+    assert_eq!(
+        kept.item.url,
+        site.at("/article/calm"),
+        "without its fragment"
+    );
     assert!(!kept.item.is_read && !kept.item.is_archived);
     let markdown = &kept.content_markdown;
-    assert!(markdown.contains("A calm paragraph about calm"), "{markdown}");
-    assert!(markdown.contains("a trap."), "the link's words stay: {markdown}");
+    assert!(
+        markdown.contains("A calm paragraph about calm"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("a trap."),
+        "the link's words stay: {markdown}"
+    );
     for gone in ["<", "javascript", "alert", "owned", "onclick", "Home"] {
         assert!(!markdown.contains(gone), "{gone} in {markdown}");
     }
     let again = clip(&ts.client2, &site.at("/article/calm")).await;
     again.check_ok();
     let same: ReaderItemDetail = again.ok_json();
-    assert_eq!(same.item.id, kept.item.id, "the workspace keeps an address once");
     assert_eq!(
-        site.asked().iter().filter(|path| *path == "/article/calm").count(),
+        same.item.id, kept.item.id,
+        "the workspace keeps an address once"
+    );
+    assert_eq!(
+        site.asked()
+            .iter()
+            .filter(|path| *path == "/article/calm")
+            .count(),
         1,
         "a kept page is not fetched again"
     );
@@ -82,10 +108,17 @@ async fn what_is_not_public_is_refused_before_anything_is_sent() {
         "javascript:alert(1)".to_owned(),
     ] {
         check_refused(&clip(&ts.client, &url).await);
-        let feed = ts.client.post(&format!("{TEST_WS}/reader/feeds"), &json!({"url": url})).await;
+        let feed = ts
+            .client
+            .post(&format!("{TEST_WS}/reader/feeds"), &json!({"url": url}))
+            .await;
         check_refused(&feed);
     }
-    assert!(site.asked().is_empty(), "nothing reached the site: {:?}", site.asked());
+    assert!(
+        site.asked().is_empty(),
+        "nothing reached the site: {:?}",
+        site.asked()
+    );
     ts.teardown().await;
 }
 
@@ -93,13 +126,20 @@ async fn what_is_not_public_is_refused_before_anything_is_sent() {
 async fn a_redirect_to_what_is_refused_is_not_followed() {
     let (ts, site) = with_a_site().await;
     check_refused(&clip(&ts.client, &site.at("/to-credentials")).await);
-    assert!(!site.asked().contains(&"/article/x".to_owned()), "the target is never asked");
+    assert!(
+        !site.asked().contains(&"/article/x".to_owned()),
+        "the target is never asked"
+    );
     let missing = clip(&ts.client, &site.at("/missing")).await;
     missing.check_status(StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(missing.error_reason(), "reader_fetch_failed");
     let image = clip(&ts.client, &site.at("/image.png")).await;
     image.check_status(StatusCode::UNPROCESSABLE_ENTITY);
-    let items: ReaderItemPage = ts.client.get(&format!("{TEST_WS}/reader/items?view=all")).await.ok_json();
+    let items: ReaderItemPage = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/items?view=all"))
+        .await
+        .ok_json();
     assert!(items.items.is_empty(), "nothing was kept");
     ts.teardown().await;
 }
@@ -108,11 +148,20 @@ async fn a_redirect_to_what_is_refused_is_not_followed() {
 async fn a_feed_is_read_once_and_refreshed_no_sooner_than_it_may_be() {
     let (ts, site) = with_a_site().await;
     let at = format!("{TEST_WS}/reader/feeds");
-    let created = ts.client.post(&at, &json!({"url": site.at("/feed.xml"), "folder": "News"})).await;
+    let created = ts
+        .client
+        .post(&at, &json!({"url": site.at("/feed.xml"), "folder": "News"}))
+        .await;
     created.check_created();
     let feed: ReaderFeed = created.created_json();
-    assert_eq!((feed.title.as_str(), feed.folder.as_str(), feed.unread_count), ("Fake Feed", "News", 3));
-    let again = ts.client2.post(&at, &json!({"url": site.at("/feed.xml")})).await;
+    assert_eq!(
+        (feed.title.as_str(), feed.folder.as_str(), feed.unread_count),
+        ("Fake Feed", "News", 3)
+    );
+    let again = ts
+        .client2
+        .post(&at, &json!({"url": site.at("/feed.xml")}))
+        .await;
     again.check_ok();
     let list: ReaderFeedList = ts.client.get(&at).await.ok_json();
     assert_eq!(list.feeds.len(), 1);
@@ -126,20 +175,51 @@ async fn a_feed_is_read_once_and_refreshed_no_sooner_than_it_may_be() {
     assert_eq!(titles, ["Entry 3", "Entry 2", "Entry 1"]);
     let refresh = format!("{at}/{}/refresh", feed.id);
     let cooling: ReaderRefresh = ts.client.post(&refresh, &json!({})).await.ok_json();
-    assert_eq!((cooling.outcome, cooling.added), (ReaderRefreshOutcome::CoolingDown, 0));
-    let forced = ts.client.post(&format!("{refresh}?force=true"), &json!({})).await;
+    assert_eq!(
+        (cooling.outcome, cooling.added),
+        (ReaderRefreshOutcome::CoolingDown, 0)
+    );
+    let forced = ts
+        .client
+        .post(&format!("{refresh}?force=true"), &json!({}))
+        .await;
     forced.check_status(StatusCode::TOO_MANY_REQUESTS);
-    let all: ReaderRefreshAll = ts.client.post(&format!("{TEST_WS}/reader/refresh"), &json!({})).await.ok_json();
-    assert_eq!((all.refreshed.len(), all.remaining), (0, 0), "nothing is due yet");
-    let feed_fetches = site.asked().iter().filter(|path| *path == "/feed.xml").count();
+    let all: ReaderRefreshAll = ts
+        .client
+        .post(&format!("{TEST_WS}/reader/refresh"), &json!({}))
+        .await
+        .ok_json();
+    assert_eq!(
+        (all.refreshed.len(), all.remaining),
+        (0, 0),
+        "nothing is due yet"
+    );
+    let feed_fetches = site
+        .asked()
+        .iter()
+        .filter(|path| *path == "/feed.xml")
+        .count();
     assert_eq!(feed_fetches, 1, "the feed was read once");
     ts.client
-        .patch(&format!("{at}/{}", feed.id), &json!({"title": "Renamed", "folder": ""}))
+        .patch(
+            &format!("{at}/{}", feed.id),
+            &json!({"title": "Renamed", "folder": ""}),
+        )
         .await
         .check_ok();
-    ts.client2.delete(&format!("{at}/{}", feed.id)).await.check_forbidden();
-    ts.client.delete(&format!("{at}/{}", feed.id)).await.check_no_content();
-    let kept: ReaderItemPage = ts.client.get(&format!("{TEST_WS}/reader/items")).await.ok_json();
+    ts.client2
+        .delete(&format!("{at}/{}", feed.id))
+        .await
+        .check_forbidden();
+    ts.client
+        .delete(&format!("{at}/{}", feed.id))
+        .await
+        .check_no_content();
+    let kept: ReaderItemPage = ts
+        .client
+        .get(&format!("{TEST_WS}/reader/items"))
+        .await
+        .ok_json();
     assert_eq!(kept.items.len(), 3, "the entries stay");
     ts.teardown().await;
 }
@@ -149,7 +229,9 @@ async fn the_items_are_listed_a_page_at_a_time_by_view_tag_and_words() {
     let (ts, site) = with_a_site().await;
     let mut ids = Vec::new();
     for name in ["alpha", "bravo", "charlie", "delta"] {
-        let kept: ReaderItemDetail = clip(&ts.client, &site.at(&format!("/article/{name}"))).await.created_json();
+        let kept: ReaderItemDetail = clip(&ts.client, &site.at(&format!("/article/{name}")))
+            .await
+            .created_json();
         ids.push(kept.item.id);
     }
     let list = |query: &str| {
@@ -163,24 +245,60 @@ async fn the_items_are_listed_a_page_at_a_time_by_view_tag_and_words() {
     let rest: ReaderItemPage = list(&format!("limit=3&cursor={cursor}")).await.ok_json();
     assert_eq!(rest.items.len(), 1);
     assert_eq!(rest.next_cursor, None);
-    let mut seen: Vec<String> = first.items.iter().chain(&rest.items).map(|item| item.id.clone()).collect();
+    let mut seen: Vec<String> = first
+        .items
+        .iter()
+        .chain(&rest.items)
+        .map(|item| item.id.clone())
+        .collect();
     seen.sort();
     ids.sort();
     assert_eq!(seen, ids, "every item once");
     let item = |id: &str| format!("{TEST_WS}/reader/items/{id}");
-    ts.client.patch(&item(&ids[0]), &json!({"isStarred": true, "tags": ["calm", "calm", " "]})).await.check_ok();
-    ts.client2.patch(&item(&ids[1]), &json!({"isArchived": true, "isRead": true})).await.check_ok();
+    ts.client
+        .patch(
+            &item(&ids[0]),
+            &json!({"isStarred": true, "tags": ["calm", "calm", " "]}),
+        )
+        .await
+        .check_ok();
+    ts.client2
+        .patch(&item(&ids[1]), &json!({"isArchived": true, "isRead": true}))
+        .await
+        .check_ok();
     let count = |page: ReaderItemPage| page.items.len();
     assert_eq!(count(list("view=starred").await.ok_json()), 1);
     assert_eq!(count(list("view=archive").await.ok_json()), 1);
-    assert_eq!(count(list("").await.ok_json()), 3, "the inbox is what is not archived");
+    assert_eq!(
+        count(list("").await.ok_json()),
+        3,
+        "the inbox is what is not archived"
+    );
     assert_eq!(count(list("view=all&unread=true").await.ok_json()), 3);
     assert_eq!(count(list("tag=calm").await.ok_json()), 1);
-    assert_eq!(count(list("view=all&q=CHARLIE%20paragraph").await.ok_json()), 1);
-    assert_eq!(count(list("view=all&q=paragraph%20nowhere").await.ok_json()), 0);
-    for query in ["view=bogus", "limit=0", "limit=101", "cursor=nope", "unread=yes", "feedId=x", "q=a%20b%20c%20d%20e%20f%20g%20h%20i", "extra=1"] {
+    assert_eq!(
+        count(list("view=all&q=CHARLIE%20paragraph").await.ok_json()),
+        1
+    );
+    assert_eq!(
+        count(list("view=all&q=paragraph%20nowhere").await.ok_json()),
+        0
+    );
+    for query in [
+        "view=bogus",
+        "limit=0",
+        "limit=101",
+        "cursor=nope",
+        "unread=yes",
+        "feedId=x",
+        "q=a%20b%20c%20d%20e%20f%20g%20h%20i",
+        "extra=1",
+    ] {
         list(query).await.check_status(StatusCode::BAD_REQUEST);
     }
-    ts.client.get(&item(crate::common::UNKNOWN_ID)).await.check_not_found();
+    ts.client
+        .get(&item(crate::common::UNKNOWN_ID))
+        .await
+        .check_not_found();
     ts.teardown().await;
 }
