@@ -1,0 +1,18 @@
+/*
+ * The place of a transclusion in the editor (transclusion.ts): the frame is
+ * the block's, pressed and dragged by its edge and outlined when the block is
+ * selected; what is drawn inside is its own. Where a body is only read, what
+ * is drawn inside is all there is.
+ */
+.ProseMirror .doc-transclusion {
+  padding: 0.125rem;
+  border-radius: var(--radius-lg);
+  cursor: grab;
+}
+.ProseMirror .doc-transclusion.ProseMirror-selectednode {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ProseMirror .doc-transclusion-place {
+  cursor: auto;
+}

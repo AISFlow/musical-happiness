@@ -2,7 +2,8 @@
   What the pane of the workspace shows, by the address: the board, wiki,
   course, diary, or personal/learning screen it names, SSO/password lock gates,
   or not-found/loading states; and, for the bodies shown in it, what draws
-  their board views (BoardViewHost.svelte).
+  their board views and transclusions and the previews of their references
+  (BoardViewHost.svelte, TransclusionHost.svelte, ReferencePreviewHost.svelte).
 -->
 <script lang="ts" module>
   import { LazyChunk } from '$lib/chunk-reload.svelte.ts';
@@ -36,6 +37,8 @@
   import { Button } from '$lib/ui/button/index.js';
 
   import BoardViewHost from './embedded/BoardViewHost.svelte';
+  import ReferencePreviewHost from './embedded/ReferencePreviewHost.svelte';
+  import TransclusionHost from './embedded/TransclusionHost.svelte';
   import { lastPlace, rememberPlace, TODAY_PLACE } from './last-workspace.ts';
   import { recentOfRoute, rememberRecent } from './recent-places.ts';
   import LazyView from './LazyView.svelte';
@@ -153,9 +156,11 @@
   followDeviceTimeZone(() => workspace);
 </script>
 
-<!-- What draws and puts in the board views of the bodies shown here. -->
+<!-- What draws and puts in the board views and the transclusions of the bodies shown here. -->
 {#if !processingSuspended}
   <BoardViewHost {workspace} {router} />
+  <TransclusionHost {workspace} />
+  <ReferencePreviewHost {workspace} />
 {/if}
 
 {#if refused}

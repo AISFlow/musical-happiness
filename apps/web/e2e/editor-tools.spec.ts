@@ -138,6 +138,7 @@ test('"/" offers the kinds of block, found by what is typed, Korean too', async 
     'Divider',
     'Table',
     'Board view',
+    'Embed a note',
     'File or image',
     'Tidy document',
   ]);

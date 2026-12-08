@@ -10,9 +10,11 @@
 //! and size only the blocks touched by an update while keeping peak heap and per-doc
 //! memory small.
 
+mod totals;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use fvoci_model::{BODY_MAX_BOARD_VIEWS, BODY_MAX_BYTES, BODY_MAX_NODES, Body, BodyError};
+use fvoci_model::{BODY_MAX_BYTES, BODY_MAX_NODES, Body, BodyError};
 use serde_json::json;
 use yrs::branch::Branch;
 use yrs::{
@@ -20,15 +22,11 @@ use yrs::{
     XmlFragment as _, XmlFragmentRef, XmlOut,
 };
 
+pub(crate) use self::totals::{BlockSummary, DocTotals, check_totals};
+use self::totals::{DOC_WRAPPER_BYTES, EMPTY_PARAGRAPH_BYTES, RunningTotals, document_json_bytes};
 use crate::FIELD;
 use crate::project::{json_size_of, project_element};
 use crate::read::{self, Child};
-
-/// Compact JSON byte length of `{"content":[],"type":"doc"}` around a document's blocks.
-const DOC_WRAPPER_BYTES: usize = r#"{"content":[],"type":"doc"}"#.len();
-
-/// Compact JSON byte length of a single empty paragraph `{"type":"paragraph"}`.
-const EMPTY_PARAGRAPH_BYTES: usize = r#"{"type":"paragraph"}"#.len();
 
 /// What a single in-place `apply_update` transaction changed in the document, captured
 /// right after `TransactionMut::commit` in `O(changed)` time without walking the root.
@@ -41,22 +39,6 @@ pub(crate) struct ApplyDelta {
     pub(crate) delete_set: IdSet,
     /// Shared-type IDs newly introduced without an explicit wire `member` (from `update::read`).
     pub(crate) new_types: Vec<ID>,
-}
-
-/// Compact validated summary of one live top-level block under `FIELD`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BlockSummary {
-    /// Total JSON nodes in this block (the block itself plus all descendants).
-    pub(crate) nodes: u32,
-    /// Exact compact JSON byte length of this block as serialized by `serde_json`.
-    pub(crate) json_bytes: u32,
-    /// Whether this block is an empty paragraph (`{"type":"paragraph"}`).
-    pub(crate) is_empty_paragraph: bool,
-    /// Whether any `tableRow` inside this block contains an empty `XmlText` child,
-    /// which `repair::Survey::row` deletes during a repair even though `project` skips it.
-    pub(crate) has_empty_row_text: bool,
-    /// The board views in this block: the block itself, or those of what a toggle hides.
-    pub(crate) board_views: u32,
 }
 
 /// A validated block's summary together with any file IDs it references.
@@ -88,9 +70,7 @@ pub(crate) struct BlockCache {
     /// files is put in, taken out or changes what it holds. Nothing moves among the
     /// root's children of a Y document, so an edit of other blocks keeps it.
     file_order: Option<Box<[String]>>,
-    total_nodes: u64,
-    total_board_views: u64,
-    total_json_bytes: u64,
+    totals: RunningTotals,
 }
 
 impl BlockCache {
@@ -127,23 +107,9 @@ impl BlockCache {
     /// Inserts or replaces the cached entry for `id`, keeping running sums exact.
     pub(crate) fn upsert(&mut self, id: ID, entry: BlockEntry) {
         if let Some(old) = self.blocks.insert(id, entry.summary) {
-            self.total_nodes = self.total_nodes.saturating_sub(u64::from(old.nodes));
-            self.total_board_views = self
-                .total_board_views
-                .saturating_sub(u64::from(old.board_views));
-            self.total_json_bytes = self
-                .total_json_bytes
-                .saturating_sub(u64::from(old.json_bytes));
+            self.totals.sub(old);
         }
-        self.total_nodes = self
-            .total_nodes
-            .saturating_add(u64::from(entry.summary.nodes));
-        self.total_board_views = self
-            .total_board_views
-            .saturating_add(u64::from(entry.summary.board_views));
-        self.total_json_bytes = self
-            .total_json_bytes
-            .saturating_add(u64::from(entry.summary.json_bytes));
+        self.totals.add(entry.summary);
         let files_changed = if entry.file_ids.is_empty() {
             self.file_ids.remove(&id).is_some()
         } else if self.file_ids.get(&id) == Some(&entry.file_ids) {
@@ -160,13 +126,7 @@ impl BlockCache {
     /// Removes `id` from the cache if present, updating running sums.
     pub(crate) fn remove(&mut self, id: &ID) {
         if let Some(old) = self.blocks.remove(id) {
-            self.total_nodes = self.total_nodes.saturating_sub(u64::from(old.nodes));
-            self.total_board_views = self
-                .total_board_views
-                .saturating_sub(u64::from(old.board_views));
-            self.total_json_bytes = self
-                .total_json_bytes
-                .saturating_sub(u64::from(old.json_bytes));
+            self.totals.sub(old);
         }
         if self.file_ids.remove(id).is_some() {
             self.file_order.take();
@@ -232,7 +192,7 @@ impl BlockCache {
         }
         Some(
             usize::try_from(document_json_bytes(
-                self.total_json_bytes,
+                self.totals.json_bytes,
                 self.blocks.len(),
             ))
             .unwrap_or(usize::MAX),
@@ -248,9 +208,10 @@ impl BlockCache {
     pub(crate) fn check_whole_limits(&self) -> Result<(), BodyError> {
         check_totals(DocTotals {
             blocks: self.blocks.len(),
-            nodes: self.total_nodes,
-            board_views: self.total_board_views,
-            json_bytes: self.total_json_bytes,
+            nodes: self.totals.nodes,
+            board_views: self.totals.board_views,
+            transclusions: self.totals.transclusions,
+            json_bytes: self.totals.json_bytes,
             is_empty_doc: self.is_empty_document(),
         })
     }
@@ -287,11 +248,11 @@ impl BlockCache {
                     };
                     let entry = project_and_validate_block(&txn, &element)?;
                     cache.upsert(id, entry);
-                    if 1_u64.saturating_add(cache.total_nodes) > max_nodes {
+                    if 1_u64.saturating_add(cache.totals.nodes) > max_nodes {
                         return Err(BodyError::TooManyNodes);
                     }
                     if cache.len() >= 2
-                        && document_json_bytes(cache.total_json_bytes, cache.len()) > max_bytes
+                        && document_json_bytes(cache.totals.json_bytes, cache.len()) > max_bytes
                     {
                         return Err(BodyError::TooLarge);
                     }
@@ -420,14 +381,14 @@ impl BlockCache {
     /// How many board views the cached blocks have, matching [`Body::board_view_count`].
     #[must_use]
     pub(crate) fn board_views(&self) -> u64 {
-        self.total_board_views
+        self.totals.board_views
     }
 
     /// How many nodes the cached blocks have, the document itself not counted.
     #[cfg(feature = "test-util")]
     #[must_use]
     pub(crate) fn nodes(&self) -> u64 {
-        self.total_nodes
+        self.totals.nodes
     }
 
     /// Returns the deduplicated stored file names referenced by `image` and `file` nodes
@@ -503,6 +464,7 @@ pub(crate) fn project_and_validate_block<T: ReadTxn>(
                 is_empty_paragraph: true,
                 has_empty_row_text,
                 board_views: 0,
+                transclusions: 0,
             },
             file_ids: Box::new([]),
         }),
@@ -516,55 +478,12 @@ pub(crate) fn project_and_validate_block<T: ReadTxn>(
                     is_empty_paragraph: false,
                     has_empty_row_text,
                     board_views: u32::try_from(body.board_view_count()).unwrap_or(u32::MAX),
+                    transclusions: u32::try_from(body.transclusion_count()).unwrap_or(u32::MAX),
                 },
                 file_ids,
             })
         }
     }
-}
-
-/// Exact compact JSON byte length of `{"content":[...],"type":"doc"}` for `block_count`
-/// non-empty blocks whose individual compact JSON lengths sum to `sum_block_bytes`.
-#[must_use]
-fn document_json_bytes(sum_block_bytes: u64, block_count: usize) -> u64 {
-    let wrapper = u64::try_from(DOC_WRAPPER_BYTES).unwrap_or(u64::MAX);
-    let commas = u64::try_from(block_count.saturating_sub(1)).unwrap_or(u64::MAX);
-    wrapper
-        .saturating_add(sum_block_bytes)
-        .saturating_add(commas)
-}
-
-/// Whole-document aggregate counts checked against `BODY_MAX_NODES` and `BODY_MAX_BYTES`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DocTotals {
-    pub(crate) blocks: usize,
-    pub(crate) nodes: u64,
-    pub(crate) board_views: u64,
-    pub(crate) json_bytes: u64,
-    pub(crate) is_empty_doc: bool,
-}
-
-/// Enforces `BODY_MAX_NODES`, `BODY_MAX_BOARD_VIEWS` and `BODY_MAX_BYTES` in the exact
-/// order of [`Body::parse`].
-pub(crate) fn check_totals(totals: DocTotals) -> Result<(), BodyError> {
-    if totals.blocks == 0 {
-        return Ok(());
-    }
-    let max_nodes = u64::try_from(BODY_MAX_NODES).unwrap_or(u64::MAX);
-    if 1_u64.saturating_add(totals.nodes) > max_nodes {
-        return Err(BodyError::TooManyNodes);
-    }
-    if totals.board_views > u64::try_from(BODY_MAX_BOARD_VIEWS).unwrap_or(u64::MAX) {
-        return Err(BodyError::TooManyBoardViews);
-    }
-    if totals.is_empty_doc {
-        return Ok(());
-    }
-    let max_bytes = u64::try_from(BODY_MAX_BYTES).unwrap_or(u64::MAX);
-    if document_json_bytes(totals.json_bytes, totals.blocks) > max_bytes {
-        return Err(BodyError::TooLarge);
-    }
-    Ok(())
 }
 
 /// Memoized classifier verifying that newly inserted `XmlElement`s belong to `root`'s

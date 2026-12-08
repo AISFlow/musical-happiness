@@ -276,7 +276,7 @@ impl Store {
 /// `users` row (`FOR NO KEY UPDATE`) in strict [`LockRank`] order to verify the learner is
 /// still live and serialize per-user FSRS writes against concurrent reviews, imports, and
 /// account/workspace removal.
-async fn hold_live_learner(
+pub(crate) async fn hold_live_learner(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,
@@ -324,7 +324,7 @@ async fn hold_live_learner(
     Ok(())
 }
 
-async fn check_card_cap(
+pub(crate) async fn check_card_cap(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,
@@ -361,7 +361,7 @@ async fn check_card_cap(
     Ok(())
 }
 
-async fn insert_card_row(
+pub(crate) async fn insert_card_row(
     scope: &mut Scope<'_>,
     workspace_id: &str,
     user_id: &str,

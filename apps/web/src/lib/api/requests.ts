@@ -19,6 +19,7 @@ import {
 import type { AccountingData } from '../state/accounting-types.ts';
 import type { ApiTokens } from '../state/api-tokens.ts';
 import type { CalendarFeed } from '../state/calendar-feed.ts';
+import type { DavTokens } from '../state/dav-tokens.ts';
 import type { CardActivity } from '../state/activity-types.ts';
 import type { BodyVersions } from '../state/body-versions.ts';
 import type { EmailChange } from '../state/email-change.ts';
@@ -165,6 +166,16 @@ export class ServerRequests extends AccountRequests implements TrashReads {
       },
     ));
   #boardAutomations: Promise<BoardAutomations> | undefined;
+  /** WebDAV device tokens, fetched as their own chunk when account settings open (`dav-tokens.ts`). */
+  readonly davTokens = (): Promise<DavTokens> =>
+    (this.#davTokens ??= import('./dav-tokens.ts').then(
+      ({ ServerDavTokens }) => new ServerDavTokens(this.#http),
+      (error: unknown) => {
+        this.#davTokens = undefined;
+        throw error;
+      },
+    ));
+  #davTokens: Promise<DavTokens> | undefined;
   /** Wiki revision line diffing & ELN sealing, fetched on demand (`wiki-revisions.ts`). */
   readonly wikiRevisions = (): Promise<WikiRevisions> =>
     (this.#wikiRevisions ??= import('./wiki-revisions.ts').then(

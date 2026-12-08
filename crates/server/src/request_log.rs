@@ -189,7 +189,8 @@ const SECRET_PATH_SEGMENTS: [&[u8]; 3] = [b"invite", b"calendar", b"forms"];
 
 /// The path of a request as the log has it: addresses whose next segment carries a
 /// credential (`/invite/<token>`, `/api/v1/calendar/<token>.ics`) have what follows left
-/// out of the log.
+/// out of the log, and WebDAV paths (`/dav/personal/…`, `/dav/w/<id>/…`) redact every
+/// filename segment so personal or shared file names never enter request logs.
 ///
 /// Each segment is read once its percent-escapes are undone (`/%69nvite/…` is `/invite/…`),
 /// in any letter case: an address redacted once too often loses what follows in the log,
@@ -207,10 +208,47 @@ fn logged_path(path: &str) -> String {
                 let page = path.get(..end).unwrap_or(path);
                 return format!("{page}/<token>");
             }
+            if decoded.eq_ignore_ascii_case(b"dav") {
+                return redact_dav_path(path, end);
+            }
         }
         start = end + 1;
     }
     path.to_owned()
+}
+
+/// Redacts filename segments under `/dav/…` while keeping the root kind (and workspace or
+/// TUS upload UUID) visible for diagnostics.
+fn redact_dav_path(path: &str, dav_end: usize) -> String {
+    let prefix = path.get(..dav_end).unwrap_or(path);
+    let rest = path.get(dav_end + 1..).unwrap_or_default();
+    if rest.is_empty() {
+        return format!("{prefix}/");
+    }
+    let mut parts = rest.split('/');
+    let first = parts.next().unwrap_or_default();
+    let first_dec: Vec<u8> = percent_decode_str(first).collect();
+    if first_dec.eq_ignore_ascii_case(b"personal") {
+        return if parts.next().is_some() {
+            format!("{prefix}/{first}/<redacted>")
+        } else {
+            format!("{prefix}/{first}")
+        };
+    }
+    if first_dec.eq_ignore_ascii_case(b"w") || first_dec.eq_ignore_ascii_case(b"_tus") {
+        let Some(second) = parts.next() else {
+            return format!("{prefix}/{first}");
+        };
+        if second.is_empty() {
+            return format!("{prefix}/{first}/");
+        }
+        return if parts.next().is_some() {
+            format!("{prefix}/{first}/{second}/<redacted>")
+        } else {
+            format!("{prefix}/{first}/{second}")
+        };
+    }
+    format!("{prefix}/<redacted>")
 }
 
 /// Answers with the standard 500 when a handler panics, instead of dropping the

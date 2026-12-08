@@ -122,10 +122,11 @@ fn source(lines: &[&str]) -> String {
 /// organization like another to the wall: `Tenant::org(SYSTEM_ORG_ID)` is not this.)
 #[test]
 fn the_systems_reach_is_asked_for_in_few_places() {
-    const ALLOWED: [&str; 24] = [
+    const ALLOWED: [&str; 25] = [
         "store/src/lib.rs",
         "store/src/db.rs",
         "store/src/api_tokens.rs",
+        "store/src/dav.rs",
         "store/src/notifications.rs",
         "store/src/notification_triage.rs",
         "store/src/storage_quota.rs",
@@ -604,21 +605,17 @@ fn the_wall_of_a_transaction_is_moved_in_one_place() {
 #[test]
 fn the_server_names_an_organization_for_a_handle_in_few_places() {
     const NAMING: &str = ".scoped( for_org( Tenant::org( Tenant::Org( .in_organization(";
-    const ALLOWED: [&str; 13] = [
+    const ALLOWED: [&str; 14] = [
         // The space of the account that asks what goes with it: named by its owner.
         "app/account_deletion.rs",
         "app/account_erasure.rs",
         // The start, which names no organization (`Tenant::Unset`).
         "app/assembly.rs",
-        // The organization of a board whose rules a deadline fired, as the store's
-        // sweep of every organization answered it, to tell of what they changed.
+        "app/dav/tokens.rs",
+        // Board/card sweeps and outbox drain: named from stored rows.
         "app/due_automations.rs",
-        // The organization of a card whose assignee is reminded of its due date, as
-        // the sweep of the housekeeping's reach read it.
         "app/due_reminders.rs",
         "app/housekeeping.rs",
-        // The organization the outbox keeps with an invitation or a due reminder, as
-        // the drain writes it.
         "app/mail/drain/attempt.rs",
         "app/notifications.rs",
         // The organization of an endpoint its administrator is told was turned off,

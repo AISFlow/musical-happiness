@@ -12,6 +12,8 @@ mod fsrs;
 mod identity;
 #[path = "workspace_operations/mail_events.rs"]
 mod mail_events;
+#[path = "workspace_operations/reader.rs"]
+mod reader;
 #[path = "workspace_operations/seals.rs"]
 mod seals;
 #[path = "workspace_operations/service.rs"]
@@ -315,8 +317,12 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     let sns = super::fake_sns::FakeSns::start().await;
     let bridge = super::fake_accounting::FakeAccounting::start().await;
     let settings = bridge.settings();
+    let site = super::fake_web::FakeWeb::start().await;
     let server = parity_setup(&fake, &smtp, &index, &anthropic, &geo, &sns)
-        .configure(move |config| config.accounting_data = settings)
+        .configure(move |config| {
+            config.accounting_data = settings;
+            config.webhooks.reader_allow_private_addresses = true;
+        })
         .start()
         .await;
     fvoci_server::search::tend(&server.app).await;
@@ -328,6 +334,7 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut first).await;
     trips::exercise(&mut first).await;
     fsrs::exercise(&mut first).await;
+    reader::exercise(&mut first, &site.url).await;
     seals::exercise(&mut first, &server).await;
     accounting::exercise(&mut first, &server).await;
     service::exercise(&mut first, &server, &fake, &smtp).await;
@@ -343,18 +350,36 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
     keep_webhooks(&mut second).await;
     trips::exercise(&mut second).await;
     fsrs::exercise(&mut second).await;
+    reader::exercise(&mut second, &site.url).await;
     seals::exercise(&mut second, &server).await;
     accounting::exercise(&mut second, &server).await;
     service::exercise(&mut second, &server, &fake, &smtp).await;
     mail_events::exercise(&mut second, &server, &sns).await;
     second.assert_complete();
+    assert_operator_parity(
+        &mut first.seen,
+        &mut second.seen,
+        &first.responses,
+        &second.responses,
+    );
+    server.teardown().await;
+    smtp.stop().await;
+    anthropic.stop();
+}
+
+fn assert_operator_parity(
+    first_seen: &mut BTreeMap<&'static str, u16>,
+    second_seen: &mut BTreeMap<&'static str, u16>,
+    first_responses: &BTreeMap<&'static str, Vec<Value>>,
+    second_responses: &BTreeMap<&'static str, Vec<Value>>,
+) {
     assert_eq!(
-        first.seen.remove("setUserAdmin"),
+        first_seen.remove("setUserAdmin"),
         Some(200),
         "first founder has instance authority"
     );
     assert_eq!(
-        second.seen.remove("setUserAdmin"),
+        second_seen.remove("setUserAdmin"),
         Some(403),
         "later founder has only organization authority"
     );
@@ -382,29 +407,26 @@ async fn every_contract_operation_is_exercised_by_both_founders() {
         ("operatorLiftMailSuppression", 200),
     ] {
         assert_eq!(
-            first.seen.remove(op),
+            first_seen.remove(op),
             Some(expected_ok),
             "first founder has SaaS operator authority for {op}"
         );
         assert_eq!(
-            second.seen.remove(op),
+            second_seen.remove(op),
             Some(403),
             "later founder has only organization authority for {op}"
         );
     }
     assert_eq!(
-        first.seen, second.seen,
+        first_seen, second_seen,
         "all operations return the same successful status in each organization"
     );
-    for (operation, responses) in first.responses {
+    for (operation, responses) in first_responses {
         assert_eq!(
-            responses, second.responses[operation],
+            responses, &second_responses[operation],
             "{operation} returns the same fields and collection contents in both organizations"
         );
     }
-    server.teardown().await;
-    smtp.stop().await;
-    anthropic.stop();
 }
 
 /// The server both founders sign up on, with the fakes of the services it calls.
@@ -593,6 +615,9 @@ fn comparable_response(value: &Value, field: &str, founder: &str) -> Value {
         Value::Number(_) if field.ends_with("At") || field == "deleteAfter" => json!("<time>"),
         Value::String(text)
             if uuid::Uuid::try_parse(text).is_ok()
+                || text
+                    .strip_prefix("hl-")
+                    .is_some_and(|id| uuid::Uuid::try_parse(id).is_ok())
                 || matches!(
                     field,
                     "token"

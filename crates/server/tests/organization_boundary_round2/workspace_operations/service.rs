@@ -227,6 +227,7 @@ pub(super) async fn exercise(
     account(case).await;
     organization(case).await;
     tokens(case, server).await;
+    dav_tokens(case).await;
     notifications(case, server).await;
     exam_publication(case, server).await;
     time_entries(case).await;
@@ -582,6 +583,18 @@ async fn tokens(case: &mut Case, server: &TestServer) {
     let agent = server.client_with_token(issued["token"].as_str().expect("the token"));
     mcp(case, &agent).await;
     case.run("revokeApiToken", &[("tokenId", &second)], json!({}))
+        .await;
+}
+
+/// The founder gives a device a WebDAV token of the workspace, finds it among their own,
+/// and takes it back: the token is the account's, pinned to a workspace of the founder's
+/// organization.
+async fn dav_tokens(case: &mut Case) {
+    let made = json!({"name": "laptop", "orgId": case.org, "workspaceId": case.workspace});
+    let issued = case.run("createDavToken", &[], made).await.value();
+    let token = case.remember(&issued["davToken"], "id");
+    case.present("getDavTokens", &[], &token).await;
+    case.run("revokeDavToken", &[("tokenId", &token)], json!({}))
         .await;
 }
 

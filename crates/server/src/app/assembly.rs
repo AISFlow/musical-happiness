@@ -46,11 +46,7 @@ impl App {
             request_wall::RequestWall::new(unscoped_store, auth.cached_reads_max_age().clone());
         let login_limiter =
             LoginLimiter::new(Limits::from_config(config)).with_metrics(metrics.clone());
-        let password_work = HashQueue::new(
-            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
-            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
-            std::time::Duration::from_secs(config.password_hash_queue_seconds),
-        );
+        let password_work = Self::build_password_work(config);
         let ws = Hub::new(
             Audience::new(store.clone()),
             auth.clone(),
@@ -58,7 +54,7 @@ impl App {
             metrics.clone(),
         );
         let files = files.measured(metrics.clone());
-        let (webhooks, oidc) = Self::outbound_clients(config)?;
+        let (webhooks, oidc, reader) = Self::outbound_clients(config)?;
         let upload_concurrency = upload_limits::UploadConcurrency::new(config.uploads);
         let slots =
             |capacity: u32| slots::Slots::new(usize::try_from(capacity).unwrap_or(usize::MAX));
@@ -71,12 +67,7 @@ impl App {
             .context("unable to set up the AI assistant")?;
         let geo = crate::geo::GeoProxy::new(config.geo.service()?)
             .context("unable to set up the Google Maps geo proxy")?;
-        let accounting = config
-            .accounting_data
-            .service()?
-            .map(super::accounting_data::AccountingBridge::new)
-            .transpose()
-            .context("unable to set up the accounting data service's client")?;
+        let accounting = Self::build_accounting(config)?;
         let basemap = BasemapStore::from_plan(settings.map_tiles())
             .context("unable to initialize the basemap tiles storage")?;
         // From before the first request: what changes is noted for the search server.
@@ -84,6 +75,10 @@ impl App {
             store.keep_search_outbox();
         }
         let (mail_events, mail) = Self::build_mailer(&settings, &store, &metrics)?;
+        let dav_token_limits = crate::auth::api_token::TokenLimits::new(
+            (config.login_address_attempts_per_minute > 0)
+                .then_some(config.login_address_attempts_per_minute),
+        );
         Ok(Self {
             store,
             ws,
@@ -126,7 +121,9 @@ impl App {
                 assistant,
                 geo,
                 accounting,
+                reader,
                 basemap,
+                dav_token_limits,
                 #[cfg(feature = "test-util")]
                 schedule_now_millis: std::sync::Mutex::default(),
             }),
@@ -147,6 +144,25 @@ impl App {
         store.run_automations(automations::GATE);
     }
 
+    fn build_password_work(config: &Configuration) -> HashQueue {
+        HashQueue::new(
+            usize::try_from(config.password_hash_concurrency).unwrap_or(usize::MAX),
+            usize::try_from(config.password_hash_queue).unwrap_or(usize::MAX),
+            std::time::Duration::from_secs(config.password_hash_queue_seconds),
+        )
+    }
+
+    fn build_accounting(
+        config: &Configuration,
+    ) -> anyhow::Result<Option<super::accounting_data::AccountingBridge>> {
+        config
+            .accounting_data
+            .service()?
+            .map(super::accounting_data::AccountingBridge::new)
+            .transpose()
+            .context("unable to set up the accounting data service's client")
+    }
+
     fn build_mailer(
         settings: &Settings,
         store: &Store,
@@ -165,7 +181,9 @@ impl App {
         Ok((mail_events, mail))
     }
 
-    fn outbound_clients(config: &Configuration) -> anyhow::Result<(WebhookClient, Fetcher)> {
+    fn outbound_clients(
+        config: &Configuration,
+    ) -> anyhow::Result<(WebhookClient, Fetcher, super::reader::ReaderClient)> {
         let addresses = |any| {
             if any {
                 Addresses::Any
@@ -183,6 +201,10 @@ impl App {
             &config.oidc_trusted_roots()?,
         )
         .context("unable to set up the client of the providers")?;
-        Ok((webhooks, oidc))
+        let reader = super::reader::ReaderClient::new(addresses(
+            config.webhooks.reader_allow_private_addresses,
+        ))
+        .context("unable to set up the client of the reader")?;
+        Ok((webhooks, oidc, reader))
     }
 }
