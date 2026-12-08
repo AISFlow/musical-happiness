@@ -68,6 +68,24 @@ export function applyJournalDetailToList(
   return [...rest, summaryFromJournalDetail(detail, prev)].sort(compareJournalSummary);
 }
 
+/** Updates `sealCount` on `entryId` in `entries` immediately when a revision is sealed. */
+export function applyEntrySealCount(
+  entries: readonly JournalEntrySummary[],
+  entryId: string,
+  options: { isNew: boolean; knownTotal?: number | undefined },
+): JournalEntrySummary[] {
+  return entries.map((e) => {
+    if (e.id !== entryId) return e;
+    const next =
+      options.knownTotal !== undefined
+        ? Math.max(e.sealCount, options.knownTotal)
+        : options.isNew
+          ? e.sealCount + 1
+          : e.sealCount;
+    return next === e.sealCount ? e : { ...e, sealCount: next };
+  });
+}
+
 /** Dispatches one container WebSocket `Change` onto a live `JournalStore`. */
 export function applyJournalChange(
   store: JournalWatchStore,

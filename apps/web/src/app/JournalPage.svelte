@@ -29,6 +29,7 @@
   import { nameWindow } from '$lib/layout/window-title.svelte.ts';
   import { offersAssistant } from '$lib/state/assistant.ts';
   import { embeddedBoards } from '$lib/state/embedded-board.svelte.ts';
+  import { embeddedTransclusions } from '$lib/state/embedded-transclusions.svelte.ts';
   import type { JournalEntryStore } from '$lib/state/journal-entry.svelte.ts';
   import { JournalStore } from '$lib/state/journal.svelte.ts';
   import { referenceTitles } from '$lib/state/reference-titles.svelte.ts';
@@ -144,18 +145,14 @@
     if (first) router.openJournalEntry(first.id, { replace: true });
   });
 
-  // Sync openEntry store with the route's entryId.
+  // Sync openEntry store with the route's entryId once loaded and not missing.
   $effect(() => {
     const store = journal;
     const id = entryId;
-    if (!store) return;
+    if (!store || store.missing) return;
     const status = store.status;
     untrack(() => {
-      if (id !== undefined) {
-        if (status === 'loading' || status === 'ready') store.showEntry(id);
-      } else if (status === 'ready') {
-        store.showEntry(undefined);
-      }
+      if (status === 'ready') store.showEntry(id);
     });
   });
 
@@ -217,7 +214,7 @@
     shown={() => workspace.activeContainer === store}
     {router}
     onJoined={() => {
-      void store.load(entryId);
+      if (entryId) store.showEntry(entryId);
     }}
   />
 {:else if journal.status === 'failed'}
@@ -262,6 +259,7 @@
             testId="journal-entry-body"
             references={bodyReferences(store, entry.entryId)}
             boardViews={embeddedBoards(workspace).host}
+            transclusions={embeddedTransclusions(workspace).hostFor(entry.entryId)}
             keep={() => keepEntryVersion(store, entry)}
             {...studios.slash}
             onEditor={(editor: TiptapEditor) => {
@@ -332,6 +330,9 @@
           wikiId={activeJournalId}
           pageId={activeEntryId}
           loadRevisions={workspace.backend.journalRevisions}
+          onSealChanged={(info: { isNew: boolean; knownTotal?: number | undefined }) => {
+            store.noteEntrySealed(activeEntryId, info);
+          }}
         />
       {/snippet}
     </LazyDialog>

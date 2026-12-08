@@ -24,6 +24,7 @@ import {
 } from './backend.ts';
 import type { JournalEntriesPage } from './journal-types.ts';
 import {
+  applyEntrySealCount,
   applyJournalChange,
   applyJournalDetailToList,
   journalEntriesQuery,
@@ -191,17 +192,14 @@ export class JournalStore implements ActiveJournal, Shareable {
     this.openEntry?.close();
     this.openEntry = undefined;
     if (evict) this.workspace.evictContainer(this.journalId);
-    this.missing = true;
-    this.status = 'ready';
+    [this.missing, this.status] = [true, 'failed'];
   }
 
   #applyEntries(page: JournalEntriesPage, tags: JournalTagCount[], tagsSeq: number): void {
     this.entries = [...page.entries];
     this.hasMore = page.hasMore;
-    [this.#nextBeforeRecordedAt, this.#nextBeforeId] = [
-      page.nextBeforeRecordedAt,
-      page.nextBeforeId,
-    ];
+    this.#nextBeforeRecordedAt = page.nextBeforeRecordedAt;
+    this.#nextBeforeId = page.nextBeforeId;
     if (tagsSeq === this.#tagsSeq) this.tags = tags;
     this.entriesStatus = 'ready';
     const people = page.entries.flatMap((e) => [e.createdBy, e.modifiedBy]).filter(Boolean);
@@ -221,6 +219,7 @@ export class JournalStore implements ActiveJournal, Shareable {
     if (this.#isClosed()) return;
     const [seq, entriesSeq, tagsSeq] = [++this.#loadSeq, ++this.#entriesSeq, ++this.#tagsSeq];
     [this.status, this.entriesStatus, this.missing] = ['loading', 'loading', false];
+    this.loadingMore = false;
     this.#watch();
     try {
       const backend = this.workspace.backend;
@@ -256,7 +255,7 @@ export class JournalStore implements ActiveJournal, Shareable {
   async reloadEntries(): Promise<void> {
     if (this.#isClosed()) return;
     const [seq, tagsSeq] = [++this.#entriesSeq, ++this.#tagsSeq];
-    this.entriesStatus = 'loading';
+    [this.entriesStatus, this.loadingMore] = ['loading', false];
     try {
       const api = await this.api();
       const [page, tags] = await Promise.all([
@@ -274,8 +273,7 @@ export class JournalStore implements ActiveJournal, Shareable {
 
   async loadMore(): Promise<void> {
     if (this.#isClosed() || !this.hasMore || this.loadingMore) return;
-    const beforeRecordedAt = this.#nextBeforeRecordedAt;
-    const beforeId = this.#nextBeforeId;
+    const [beforeRecordedAt, beforeId] = [this.#nextBeforeRecordedAt, this.#nextBeforeId];
     if (beforeRecordedAt === undefined || !beforeId) return;
     const seq = this.#entriesSeq;
     this.loadingMore = true;
@@ -289,14 +287,12 @@ export class JournalStore implements ActiveJournal, Shareable {
       const added = page.entries.filter((e) => !this.entries.some((seen) => seen.id === e.id));
       this.entries = [...this.entries, ...added];
       this.hasMore = page.hasMore;
-      [this.#nextBeforeRecordedAt, this.#nextBeforeId] = [
-        page.nextBeforeRecordedAt,
-        page.nextBeforeId,
-      ];
+      this.#nextBeforeRecordedAt = page.nextBeforeRecordedAt;
+      this.#nextBeforeId = page.nextBeforeId;
     } catch (error) {
-      if (!this.#isClosed()) this.workspace.report('load', error);
+      if (!this.#isClosed() && seq === this.#entriesSeq) this.workspace.report('load', error);
     } finally {
-      this.loadingMore = false;
+      if (!this.#isClosed() && seq === this.#entriesSeq) this.loadingMore = false;
     }
   }
 
@@ -406,6 +402,13 @@ export class JournalStore implements ActiveJournal, Shareable {
     if (this.openEntry?.entryId === detail.id) this.openEntry.applyDetail(detail);
   }
 
+  noteEntrySealed(
+    entryId: string,
+    opts: { isNew: boolean; knownTotal?: number | undefined },
+  ): void {
+    this.entries = applyEntrySealCount(this.entries, entryId, opts);
+  }
+
   async changeJournal(looks: ContainerLooks): Promise<boolean> {
     try {
       const updated = await this.workspace.backend.patchContainer(this.journalId, looks);
@@ -436,8 +439,7 @@ export class JournalStore implements ActiveJournal, Shareable {
       this.workspace.report('save', error);
       return false;
     } finally {
-      this.joining = false;
-      this.#awaitingJoin = false;
+      [this.joining, this.#awaitingJoin] = [false, false];
     }
   }
 
@@ -474,15 +476,11 @@ export class JournalStore implements ActiveJournal, Shareable {
   #watch(): void {
     if (this.#unlisten) return;
     const hooks = {
-      refreshPermissions: () => {
-        void this.#permGate.refresh();
-      },
+      refreshPermissions: () => void this.#permGate.refresh(),
       markMissing: (evict = false) => {
         this.#markMissing(evict);
       },
-      refreshTags: () => {
-        void this.#refreshTags();
-      },
+      refreshTags: () => void this.#refreshTags(),
     };
     this.#unlisten = this.workspace.backend.watchContainer(this.journalId, (change: Change) => {
       if (!this.#closed) applyJournalChange(this, hooks, change);

@@ -89,7 +89,7 @@ describe('P1-2: workspace admin unjoined private journal ManagedContainer flow',
     const store = new JournalStore(workspace, journal.id);
     await store.load();
     expect(store.missing).toBe(true);
-    expect(store.status).toBe('ready');
+    expect(store.status).toBe('failed');
     expect(reportSpy).not.toHaveBeenCalled();
 
     // Writable container setter required by readManagedOnly.

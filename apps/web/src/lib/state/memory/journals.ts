@@ -283,7 +283,7 @@ export class MemoryJournals implements Journals {
       type: 'journal_entry',
       title,
       fields: { recordedAt, tags, bodyUpdatedAt: now },
-      body,
+      body: null,
       createdBy: this.#userId,
       modifiedBy: this.#userId,
       createdAt: now,

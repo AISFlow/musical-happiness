@@ -7,11 +7,12 @@
 
   import BodyView from '$lib/editor/BodyView.svelte';
   import type { ReferenceDrawing } from '$lib/editor/reference-chip.ts';
+  import { isBlockId } from '$lib/editor/schema.ts';
   import JournalTimeline from '$lib/features/journal/JournalTimeline.svelte';
   import { m } from '$lib/i18n/paraglide/messages.js';
   import { pane } from '$lib/layout/room.svelte.ts';
   import { displayDateTime } from '$lib/logic/format.ts';
-  import type { Backend } from '$lib/state/backend.ts';
+  import { isBackendError, type Backend } from '$lib/state/backend.ts';
   import {
     JOURNAL_PAGE_LIMIT,
     monthBounds,
@@ -46,23 +47,68 @@
 
   let detail = $state.raw<JournalEntryDetail | undefined>(undefined);
   let detailStatus = $state<'idle' | 'loading' | 'ready' | 'failed'>('idle');
+  let knownTitles = $state.raw<Record<string, string | null>>({});
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- deduplication guard, not rendered
+  const resolvingTitles = new Set<string>();
   let listSeq = 0;
   let detailSeq = 0;
+  let knownSeq = 0;
+
+  function rememberTitles(items: readonly { id: string; title: string }[]): void {
+    let changed = false;
+    const next = { ...knownTitles };
+    for (const item of items) {
+      if (next[item.id] !== item.title) {
+        next[item.id] = item.title;
+        changed = true;
+      }
+    }
+    if (changed) knownTitles = next;
+  }
+
+  function resolveOffPageTitle(id: string): void {
+    const loader = backend.sharedJournal;
+    if (!loader || !readToken || resolvingTitles.has(id)) return;
+    resolvingTitles.add(id);
+    const seq = knownSeq;
+    void loader()
+      .then((api) => api.getEntry(id))
+      .then(
+        (read) => {
+          if (seq !== knownSeq) return;
+          resolvingTitles.delete(id);
+          knownTitles = { ...knownTitles, [id]: read.title };
+        },
+        (error: unknown) => {
+          if (seq !== knownSeq) return;
+          resolvingTitles.delete(id);
+          const gone = isBackendError(error) && (error.status === 404 || error.status === 403);
+          knownTitles = { ...knownTitles, [id]: gone ? null : '' };
+        },
+      );
+  }
 
   const references: ReferenceDrawing = {
     shown: (id) => {
       const target =
         entries.find((one) => one.id === id) ?? (detail?.id === id ? detail : undefined);
-      if (!target) return null;
-      return {
-        title: target.title,
-        icon: '',
-        kind: 'journal_entry',
-        href: router.href({ boardId: containerId, viewId: id, readToken }),
-      };
+      const href = router.href({ boardId: containerId, viewId: id, readToken });
+      if (target) {
+        return { title: target.title, icon: '', kind: 'journal_entry', href };
+      }
+      const cached = knownTitles[id];
+      if (cached === null) return null;
+      if (cached !== undefined) {
+        return { title: cached, icon: '', kind: 'journal_entry', href };
+      }
+      if (!isBlockId(id)) return null;
+      untrack(() => {
+        resolveOffPageTitle(id);
+      });
+      return undefined;
     },
     open: (id) => {
-      if (entries.some((one) => one.id === id) || detail?.id === id) {
+      if (isBlockId(id) && knownTitles[id] !== null) {
         router.go({ boardId: containerId, viewId: id, readToken });
       }
     },
@@ -94,6 +140,7 @@
       ]);
       if (seq !== listSeq) return;
       entries = [...page.entries];
+      rememberTitles(page.entries);
       tags = tagList;
       hasMore = page.hasMore;
       nextBeforeRecordedAt = page.nextBeforeRecordedAt;
@@ -128,6 +175,7 @@
       if (seq !== listSeq) return;
       const seen = new Set(entries.map((e) => e.id));
       entries = [...entries, ...page.entries.filter((e) => !seen.has(e.id))];
+      rememberTitles(page.entries);
       hasMore = page.hasMore;
       nextBeforeRecordedAt = page.nextBeforeRecordedAt;
       nextBeforeId = page.nextBeforeId;
@@ -137,6 +185,21 @@
       if (seq === listSeq) loadingMore = false;
     }
   }
+
+  $effect(() => {
+    const [cid, tok] = [containerId, readToken];
+    if (cid || tok) {
+      untrack(() => {
+        knownSeq += 1;
+        resolvingTitles.clear();
+        knownTitles = {};
+      });
+    }
+    return () => {
+      knownSeq += 1;
+      resolvingTitles.clear();
+    };
+  });
 
   $effect(() => {
     const [cid, tok, tag, month] = [containerId, readToken, tagFilter, monthFilter];
@@ -162,6 +225,7 @@
         (read) => {
           if (seq !== detailSeq) return;
           detail = read;
+          rememberTitles([read]);
           detailStatus = 'ready';
         },
         () => {

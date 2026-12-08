@@ -1,7 +1,4 @@
-<!--
-  Strictly lazy-loaded revision history dialog (`wikiRevisionsDialogChunk`):
-  kept revisions, restore, Markdown line diff, rich preview, and SHA-256 ELN sealing.
--->
+<!-- Strictly lazy-loaded revision history dialog (wikiRevisionsDialogChunk): kept revisions, restore, diff, preview, and ELN sealing. -->
 <script lang="ts">
   import { tick } from 'svelte';
   import { MediaQuery } from 'svelte/reactivity';
@@ -32,6 +29,8 @@
   import RevisionSealPanel from './RevisionSealPanel.svelte';
   import WikiLineDiff from './WikiLineDiff.svelte';
 
+  type SealChangeInfo = { isNew: boolean; knownTotal?: number | undefined };
+
   interface Props {
     open: boolean;
     reading: VersionsReading | undefined;
@@ -41,9 +40,18 @@
     wikiId: string;
     pageId: string;
     loadRevisions?: (() => Promise<WikiRevisions>) | undefined;
+    onSealChanged?: ((info: SealChangeInfo) => void) | undefined;
   }
 
-  let { open = $bindable(), reading, container, wikiId, pageId, loadRevisions }: Props = $props();
+  let {
+    open = $bindable(),
+    reading,
+    container,
+    wikiId,
+    pageId,
+    loadRevisions,
+    onSealChanged,
+  }: Props = $props();
 
   const words = {
     noBody: m.page_version_no_body,
@@ -84,9 +92,7 @@
         .then(
           (list) => {
             if (this.#closed) return;
-            const map: Record<number, WikiRevisionSeal> = {};
-            for (const s of list) map[s.version] = s;
-            this.seals = map;
+            this.seals = Object.fromEntries(list.map((s) => [s.version, s]));
             this.status = 'ready';
           },
           () => {
@@ -94,29 +100,19 @@
           },
         );
     }
-
     close(): void {
       this.#closed = true;
     }
   }
 
-  const sealsLoad = $derived.by(() => {
-    if (!open || sealsTick < 0) return undefined;
-    return new SealsLoader(wikiId, pageId, revisionsLoader);
-  });
-
+  const sealsLoad = $derived(
+    open && sealsTick >= 0 ? new SealsLoader(wikiId, pageId, revisionsLoader) : undefined,
+  );
   $effect(() => {
     const active = sealsLoad;
-    return () => {
-      active?.close();
-    };
+    return () => active?.close();
   });
-
-  const sealsByVersion = $derived<Record<number, WikiRevisionSeal>>({
-    ...(sealsLoad?.seals ?? {}),
-    ...sealsOverride,
-  });
-
+  const sealsByVersion = $derived({ ...(sealsLoad?.seals ?? {}), ...sealsOverride });
   const chosenSeal = $derived(chosen ? sealsByVersion[chosen.version] : undefined);
 
   const resolveUser = (userId: string): string =>
@@ -138,9 +134,7 @@
   const narrow = new MediaQuery('(max-width: 39.99rem)');
   closeOnBack(
     () => open,
-    () => {
-      open = false;
-    },
+    () => (open = false),
   );
   const readingOne = $derived(chosen !== undefined);
   closeOnBack(
@@ -157,9 +151,10 @@
   function pickDiffPair(selected: BodyVersion): void {
     const list = reading?.versions ?? [];
     const idx = list.findIndex((v) => v.version === selected.version);
-    const prev = idx >= 0 ? list[idx + 1] : undefined;
-    diffTo = selected.version;
-    diffFrom = prev ? prev.version : selected.version;
+    [diffTo, diffFrom] = [
+      selected.version,
+      (idx >= 0 && list[idx + 1]?.version) || selected.version,
+    ];
   }
 
   const dialogOf = (event: MouseEvent): Element | null =>
@@ -187,12 +182,15 @@
   async function restore(): Promise<void> {
     if (await reading?.restore()) open = false;
   }
-
   function readSealsAgain(): void {
     sealsTick += 1;
   }
   function handleSealChanged(updated: WikiRevisionSeal): void {
+    const isNew = sealsByVersion[updated.version] === undefined;
+    const next = { ...sealsByVersion, [updated.version]: updated };
     sealsOverride = { ...sealsOverride, [updated.version]: updated };
+    const knownTotal = sealsLoad?.status === 'ready' ? Object.keys(next).length : undefined;
+    onSealChanged?.({ isNew, knownTotal });
   }
   const loadWikiRevisions = (): Promise<WikiRevisions> =>
     revisionsLoader ? revisionsLoader() : Promise.reject(new Error('revisions API unavailable'));
@@ -375,8 +373,9 @@
           {:else}
             <div class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
               <p class="text-xs text-muted-foreground">
-                <span class="font-medium text-foreground">v{chosen.version}</span>
-                · {whenKept(chosen)} · {causeOf(chosen)}
+                <span class="font-medium text-foreground">v{chosen.version}</span> · {whenKept(
+                  chosen,
+                )} · {causeOf(chosen)}
               </p>
               <div class="flex items-center gap-1" role="tablist">
                 <Button
