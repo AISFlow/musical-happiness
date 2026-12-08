@@ -283,12 +283,57 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
         {"type": "transclusion", "attrs": {"id": page, "heading": "Plan"}},
     ]}))
     .expect("the body may be stored");
-    let card = block(store, &board, "", BlockType::Card, shows_page, none(), &user).await;
+    let card = block(
+        store,
+        &board,
+        "",
+        BlockType::Card,
+        shows_page,
+        none(),
+        &user,
+    )
+    .await;
     let naming = |targets: &[&str]| body_naming("see", targets);
-    block(store, &board, &card, BlockType::Comment, naming(&[&far]), none(), &user).await;
-    block(store, &board, "", BlockType::Card, naming(&[&card]), none(), &user).await;
-    block(store, &elsewhere, "", BlockType::Card, naming(&[&card]), none(), &user).await;
-    block(store, &wiki, "", BlockType::Page, naming(&[&far, &hidden]), none(), &user).await;
+    block(
+        store,
+        &board,
+        &card,
+        BlockType::Comment,
+        naming(&[&far]),
+        none(),
+        &user,
+    )
+    .await;
+    block(
+        store,
+        &board,
+        "",
+        BlockType::Card,
+        naming(&[&card]),
+        none(),
+        &user,
+    )
+    .await;
+    block(
+        store,
+        &elsewhere,
+        "",
+        BlockType::Card,
+        naming(&[&card]),
+        none(),
+        &user,
+    )
+    .await;
+    block(
+        store,
+        &wiki,
+        "",
+        BlockType::Page,
+        naming(&[&far, &hidden]),
+        none(),
+        &user,
+    )
+    .await;
 
     let shown = [board.as_str(), &wiki];
     let read = store
@@ -302,7 +347,11 @@ async fn the_links_touching_blocks_are_both_ways_held_to_the_containers_and_cut(
         .map(|link| (link.source_id.as_str(), link.target_id.as_str()))
         .collect();
     pairs.sort_unstable();
-    assert_eq!(pairs.len(), 3, "the shown page, the comment's card, a namer: {pairs:?}");
+    assert_eq!(
+        pairs.len(),
+        3,
+        "the shown page, the comment's card, a namer: {pairs:?}"
+    );
     assert!(pairs.contains(&(card.as_str(), page.as_str())), "{pairs:?}");
     assert!(pairs.contains(&(card.as_str(), far.as_str())), "{pairs:?}");
     assert_eq!(

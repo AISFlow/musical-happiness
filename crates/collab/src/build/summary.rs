@@ -35,7 +35,6 @@ const LATEX_MAX: usize = 4000;
 const HREF_MAX: usize = 2048;
 const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
-
 /// Builds a prefilled [`BlockCache`] for `document` paired with its newly emitted root
 /// element [`ID`]s (in forward document order).
 ///

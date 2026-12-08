@@ -654,7 +654,8 @@ fn an_export_writes_a_summary_without_markup() {
 #[test]
 fn a_transclusion_comes_back_the_same_and_is_a_reference_where_none_stands() {
     let whole = json!({"type": "transclusion", "attrs": {"id": CARD}});
-    let part = json!({"type": "transclusion", "attrs": {"id": CARD, "heading": "설계 #2 — Plan (v1)"}});
+    let part =
+        json!({"type": "transclusion", "attrs": {"id": CARD, "heading": "설계 #2 — Plan (v1)"}});
     let toggle = toggle(&[text("hidden")], &json!([part.clone()]));
     let markdown = check_round_trip(&doc(&json!([
         paragraph(&[text("before")]),

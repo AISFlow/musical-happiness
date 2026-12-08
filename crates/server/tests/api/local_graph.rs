@@ -153,7 +153,13 @@ async fn a_local_graph_tells_nothing_of_what_the_reader_does_not_read() {
     let after = around(reader, &open.card, "&depth=2").await;
     after.check_ok();
     let text = after.text();
-    for hidden in [HIDDEN, &private.board, &private.card, &private.wiki, &private.page] {
+    for hidden in [
+        HIDDEN,
+        &private.board,
+        &private.card,
+        &private.wiki,
+        &private.page,
+    ] {
         assert!(!text.contains(hidden), "{hidden} is told: {text}");
     }
     assert_eq!(text, before.text(), "the graph is the same");

@@ -107,7 +107,9 @@ impl Converter<'_> {
             ));
         }
         let node = match heading {
-            Some(heading) => json!({"type": "transclusion", "attrs": {"id": id, "heading": heading}}),
+            Some(heading) => {
+                json!({"type": "transclusion", "attrs": {"id": id, "heading": heading}})
+            }
             None => json!({"type": "transclusion", "attrs": {"id": id}}),
         };
         self.push_inline(InlineItem::BlockBreak(node))

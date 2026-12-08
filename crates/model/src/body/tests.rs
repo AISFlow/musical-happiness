@@ -254,7 +254,10 @@ fn transclusions_are_references_shown_whole() {
         .expect("not empty");
     assert_eq!(parsed.reference_ids(), [outside, shown]);
     assert_eq!(parsed.linked_ids(), [outside, shown]);
-    assert!(parsed.text().is_empty(), "what it shows is not the body's text");
+    assert!(
+        parsed.text().is_empty(),
+        "what it shows is not the body's text"
+    );
 
     let mut cleared = parsed.clone();
     cleared.clear_references_but(&HashSet::from([shown.to_owned()]));
@@ -271,7 +274,11 @@ fn transclusions_are_references_shown_whole() {
     renamed.rename_links(|id| (id == shown).then(|| copy.to_owned()));
     assert_eq!(renamed.reference_ids(), [outside, copy]);
     let value = serde_json::to_value(&renamed).expect("JSON");
-    assert_eq!(value["content"][2], part(copy), "the heading goes with the copy");
+    assert_eq!(
+        value["content"][2],
+        part(copy),
+        "the heading goes with the copy"
+    );
 }
 
 /// A body shows at most ten board views, wherever they stand; the eleventh is refused
