@@ -58,6 +58,7 @@
   import PageTree from './PageTree.svelte';
   import PageView from './PageView.svelte';
   import { TreeOpen } from './tree-open.svelte.ts';
+  import { splitOpener } from '$lib/state/split-pane.svelte.ts';
 
   interface Props {
     wiki: WikiStore;
@@ -73,6 +74,8 @@
     body: Snippet<[PageStore, Attachment<HTMLElement>]>;
     /** What the head of the page shown offers to do with it, beside who is on it. */
     pageActions?: Snippet<[PageStore]> | undefined;
+    /** What shares the outline's column, for the page shown (its local graph; `OutlineColumns`). */
+    aside?: Snippet<[PageStore]> | undefined;
     /** Asks to delete a page; left out where pages are not deleted here. */
     onDelete?: ((page: WikiPage) => void) | undefined;
     /** Something to tell at the head of the page (a page shown was deleted). */
@@ -90,6 +93,7 @@
     missingPage,
     body,
     pageActions,
+    aside,
     onDelete,
     notice,
     onDismissNotice,
@@ -322,6 +326,7 @@
       {open}
       {pageHref}
       onOpenPage={show}
+      onOpenBeside={splitOpener(wiki.workspace).open}
       onCreate={(draft: PageDraft) => void create(draft)}
       onImportDocument={(parentId?: string) => {
         openImportDialog(parentId ?? '');
@@ -423,7 +428,12 @@
     {:else if page?.missing}
       {@render missingPage()}
     {:else if page && shown}
-      <OutlineColumns {outline} id="{uid}-outline" wide={paneWidths.wideContent}>
+      <OutlineColumns
+        {outline}
+        id="{uid}-outline"
+        wide={paneWidths.wideContent}
+        aside={aside ? pageAside : undefined}
+      >
         {#if notice}{@render told(notice)}{/if}
         {#key page}
           <PageView
@@ -460,6 +470,10 @@
       </IconButton>
     {/if}
   </div>
+{/snippet}
+
+{#snippet pageAside()}
+  {#if page}{@render aside?.(page)}{/if}
 {/snippet}
 
 {#snippet outlinedBody(store: PageStore)}

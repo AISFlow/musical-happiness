@@ -30,6 +30,8 @@ export class ServerGraph implements WorkspaceGraphs {
     const query: Record<string, string | number | undefined> = {
       kinds: asked.kinds?.join(','),
       containerId: asked.containerId,
+      focusId: asked.focusId,
+      depth: asked.depth,
       limit: asked.limit,
     };
     const graph = await this.#ask<Schemas['WorkspaceGraph']>(

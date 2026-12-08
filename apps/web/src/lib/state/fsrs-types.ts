@@ -7,7 +7,7 @@
 import type { DownloadedFile } from './backend-model.ts';
 
 export type FsrsCardKind = 'qa' | 'cloze';
-export type FsrsSourceKind = 'wiki' | 'card' | 'unit' | 'file' | 'paper';
+export type FsrsSourceKind = 'wiki' | 'card' | 'unit' | 'file' | 'paper' | 'reader';
 export type FsrsState = 'new' | 'learning' | 'review' | 'relearning';
 export type FsrsRating = 'again' | 'hard' | 'good' | 'easy';
 

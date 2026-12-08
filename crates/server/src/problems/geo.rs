@@ -1,4 +1,5 @@
-//! The descriptions of the reasons of the Google Maps geo proxy.
+//! The descriptions of the reasons of what the server fetches for people: the Google
+//! Maps geo proxy, and the reader of a workspace.
 
 use crate::error::Reason;
 
@@ -33,6 +34,29 @@ pub(super) fn describe_geo(reason: Reason) -> Option<&'static str> {
             "Status 503 from `searchTripPlaces`, `computeTripRoute`, and `getTripStaticMap`: \
              Google Maps Platform could not be reached, did not answer in time, or returned \
              an invalid response. Try again later."
+        }
+        _ => return None,
+    })
+}
+
+/// The descriptions of the reasons of the reader of a workspace, which fetches the pages
+/// and feeds its members name.
+pub(super) fn describe_reader(reason: Reason) -> Option<&'static str> {
+    Some(match reason {
+        Reason::ReaderUrlRefused => {
+            "Status 400, clipping a page or subscribing to a feed (`clipReaderUrl`, \
+             `createReaderFeed`): its `url` is not one the reader fetches. It is a URL of at \
+             most 2048 characters, `https` (an `http` one is fetched as `https`), with no \
+             user or password, and its host is, and resolves only to, public addresses: no \
+             loopback, private network, link-local (cloud metadata among them) or other \
+             special address. Each redirect is held to the same, before it is followed."
+        }
+        Reason::ReaderFetchFailed => {
+            "Status 422, clipping a page or subscribing to a feed: the reader could not read \
+             it. It did not answer within 10 seconds, redirected more than 3 times, sent \
+             more than 5 MiB or a compressed body, answered with an error, or sent what is \
+             no HTML page (a clip) or no RSS or Atom feed (a subscription). The `detail` \
+             names which."
         }
         _ => return None,
     })

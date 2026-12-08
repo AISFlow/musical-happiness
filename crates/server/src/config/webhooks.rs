@@ -1,14 +1,17 @@
 //! The delivery of the organizations' webhooks (`webhook_*`): where they may post, how
 //! long a post may take, how often a delivery is tried, when an endpoint that keeps
-//! failing is turned off, and how long the log of deliveries is kept.
+//! failing is turned off, and how long the log of deliveries is kept. And where the
+//! reader of a workspace may fetch from (`reader_allow_private_addresses`), the other
+//! requests the server sends to addresses the organizations' members name.
 
 use std::time::Duration;
 
 use anyhow::bail;
 use serde::Deserialize;
 
-pub(super) const ENV_KEYS: [(&str, super::EnvKind); 5] = [
+pub(super) const ENV_KEYS: [(&str, super::EnvKind); 6] = [
     ("webhook_allow_private_addresses", super::EnvKind::Flag),
+    ("reader_allow_private_addresses", super::EnvKind::Flag),
     ("webhook_timeout_seconds", super::EnvKind::Number),
     ("webhook_max_attempts", super::EnvKind::Number),
     ("webhook_disable_after_failures", super::EnvKind::Number),
@@ -33,6 +36,11 @@ pub struct WebhookSettings {
     /// inside its own network. Off, such an endpoint is neither registered nor posted
     /// to.
     pub webhook_allow_private_addresses: bool,
+    /// Whether the reader may fetch a page or a feed at an address that is not public,
+    /// and over plain `http`: for an installation whose members read what is inside its
+    /// own network. Off, such an address is refused before anything is sent to it, and
+    /// a plain `http` address is fetched as `https`.
+    pub reader_allow_private_addresses: bool,
     /// How long one post may take, connecting and answering: 1 to 60 seconds.
     pub webhook_timeout_seconds: u64,
     /// How many times a delivery is tried before it fails for good: 1 to 30.
@@ -53,6 +61,7 @@ impl Default for WebhookSettings {
     fn default() -> Self {
         Self {
             webhook_allow_private_addresses: false,
+            reader_allow_private_addresses: false,
             webhook_timeout_seconds: 10,
             webhook_max_attempts: 12,
             webhook_disable_after_failures: 50,

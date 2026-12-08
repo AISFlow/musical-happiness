@@ -293,7 +293,7 @@ pub use webhook_deliveries::{
 };
 pub use webhook_endpoints::{EndpointChange, EndpointMade, NewEndpointRow};
 pub use workspace_entry::{Entering, EntryRead};
-pub use workspace_graph::{GraphBlock, GraphLink, GraphLinks};
+pub use workspace_graph::{GraphBlock, GraphCards, GraphLink, GraphLinks, RelationTargets};
 pub use workspace_membership::MembershipChange;
 
 use db::Scope;

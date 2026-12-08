@@ -1,7 +1,4 @@
-//! The HTTP API, all of it under `/api/v1`.
-//!
-//! One module per area. Each module exposes a `routes()` function, and [`router`] puts
-//! them together.
+//! The HTTP API under `/api/v1`: one module per area with `routes()`, assembled by [`router`].
 
 mod access;
 mod account_deletion;
@@ -82,6 +79,7 @@ mod plans;
 mod public_links;
 mod query;
 mod reactions;
+mod reader;
 mod recovery;
 mod references;
 mod search;
@@ -197,6 +195,7 @@ fn routes() -> Routes {
         .merge(unit_progress::routes())
         .merge(unit_reviews::routes())
         .merge(fsrs::routes())
+        .merge(reader::routes())
         .merge(unit_versions::routes())
         .merge(board_ops::routes())
         .merge(views::routes())
