@@ -173,7 +173,23 @@ pub(crate) async fn settle_in_tx(
     actual_used_bytes: i64,
     cap: i64,
 ) -> Result<(), StoreError> {
+    settle_replacing_in_tx(scope, reservation_id, actual_used_bytes, 0, cap).await
+}
+
+/// Converts reservation `reservation_id` into `actual_used_bytes` while simultaneously
+/// freeing `freed_bytes` (e.g., a replaced cover) in one `storage_reservations -> org_storage`
+/// lock sequence, matching `reap_expired_reservations`, `grow_storage_reservation`, and
+/// `release_in_tx`.
+pub(crate) async fn settle_replacing_in_tx(
+    scope: &mut Scope<'_>,
+    reservation_id: &str,
+    actual_used_bytes: i64,
+    freed_bytes: i64,
+    cap: i64,
+) -> Result<(), StoreError> {
     let actual = actual_used_bytes.max(0);
+    let freed = freed_bytes.max(0);
+    let net_used = actual.saturating_sub(freed);
     let org = scope.org()?;
     let mut del = scope.sql("DELETE FROM storage_reservations WHERE id = ");
     del.bind(Id(reservation_id)).push(" RETURNING bytes");
@@ -184,15 +200,15 @@ pub(crate) async fn settle_in_tx(
     let mut upd =
         scope.sql("UPDATE org_storage SET reserved_bytes = GREATEST(0, reserved_bytes - ");
     upd.bind(held)
-        .push_bind("), used_bytes = used_bytes + ", actual)
-        .push_bind(", updated_at = ", Time(scope.now_millis()))
+        .push_bind("), used_bytes = GREATEST(0, used_bytes + ", net_used)
+        .push_bind("), updated_at = ", Time(scope.now_millis()))
         .push_bind(" WHERE org_id = ", org);
-    if actual > held {
+    if net_used > held {
         upd.push_bind(
             " AND used_bytes::numeric + GREATEST(0, reserved_bytes - ",
             held,
         )
-        .push_bind(")::numeric + ", actual)
+        .push_bind(")::numeric + ", net_used)
         .push_bind("::numeric <= ", cap)
         .push("::numeric");
     }

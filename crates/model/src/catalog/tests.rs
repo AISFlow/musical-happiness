@@ -225,3 +225,94 @@ fn search_words_are_bounded() {
     assert_eq!(search_words(&"w ".repeat(20)).len(), 10);
     assert_eq!(search_words(&"가".repeat(150))[0].chars().count(), 100);
 }
+
+#[test]
+fn huge_tag_arrays_are_refused_in_constant_time() {
+    let mut unique = entry("DoS unique");
+    unique.tags = (0..100_000).map(|i| format!("t{i}")).collect();
+    let start = std::time::Instant::now();
+    assert_eq!(pointers(&unique.check().unwrap_err()), ["/tags"]);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(50),
+        "unique tags took {:?}",
+        start.elapsed()
+    );
+
+    let mut blanks = entry("DoS blanks");
+    blanks.tags = vec![String::new(); 100_000];
+    let start = std::time::Instant::now();
+    assert_eq!(pointers(&blanks.check().unwrap_err()), ["/tags"]);
+    assert!(
+        start.elapsed() < std::time::Duration::from_millis(50),
+        "blank tags took {:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn url_labels_strip_nul_and_control_characters_and_normalize_nfc() {
+    let mut body = entry("Sanitized");
+    body.location_text =
+        "https://www.google.com/maps/place/Cafe%CC%81%00Evil%0ALine/@37.5,127.0".to_owned();
+    let draft = body.check().expect("sanitized label accepted");
+    assert_eq!(draft.place_name, "CaféEvilLine");
+    assert!(!draft.place_name.contains('\0'));
+    assert!(!draft.place_name.contains('\n'));
+}
+
+#[test]
+fn patch_preserves_parsed_label_and_maps_url_and_clears_maps_url_on_clear() {
+    let url = "https://www.google.com/maps/place/Mingles/@37.5249,127.0405,17z";
+    let moved = PatchCatalogEntry {
+        location_text: Some(url.to_owned()),
+        ..PatchCatalogEntry::default()
+    }
+    .check()
+    .expect("moved via link");
+    assert!(matches!(moved.location, LocationChange::Set(_)));
+    assert_eq!(moved.maps_url.as_deref(), Some(url));
+    assert_eq!(moved.place_name.as_deref(), Some("Mingles"));
+
+    let custom_name = PatchCatalogEntry {
+        place_name: Some("My Spot".to_owned()),
+        location_text: Some(url.to_owned()),
+        ..PatchCatalogEntry::default()
+    }
+    .check()
+    .expect("explicit placeName wins over URL label");
+    assert_eq!(custom_name.place_name.as_deref(), Some("My Spot"));
+    assert_eq!(custom_name.maps_url.as_deref(), Some(url));
+
+    let cleared_text = PatchCatalogEntry {
+        location_text: Some(String::new()),
+        ..PatchCatalogEntry::default()
+    }
+    .check()
+    .expect("cleared via empty locationText");
+    assert_eq!(cleared_text.location, LocationChange::Clear);
+    assert_eq!(cleared_text.maps_url.as_deref(), Some(""));
+
+    let cleared_coords = PatchCatalogEntry {
+        lat: Some(None),
+        lng: Some(None),
+        ..PatchCatalogEntry::default()
+    }
+    .check()
+    .expect("cleared via null coords");
+    assert_eq!(cleared_coords.location, LocationChange::Clear);
+    assert_eq!(cleared_coords.maps_url.as_deref(), Some(""));
+}
+
+#[test]
+fn parse_catalog_location_accepts_up_to_2048_chars() {
+    let padding = "a".repeat(600);
+    let long_url = format!("https://www.google.com/maps/place/{padding}/@37.5249,127.0405,17z");
+    assert!(long_url.len() > 500 && long_url.len() <= ENTRY_MAPS_URL_MAX_CHARS);
+    let req = ParseCatalogLocation { text: long_url };
+    assert!(req.check().is_ok());
+
+    let too_long = ParseCatalogLocation {
+        text: "x".repeat(ENTRY_MAPS_URL_MAX_CHARS + 1),
+    };
+    assert_eq!(pointers(&too_long.check().unwrap_err()), ["/text"]);
+}

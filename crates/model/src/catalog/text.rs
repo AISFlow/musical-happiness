@@ -2,10 +2,21 @@
 //! (NFC) as the server stores text, no control character but a line break or a tab,
 //! and no longer than its limit.
 
+use std::collections::HashSet;
+
 use unicode_normalization::UnicodeNormalization as _;
 
-use super::{ENTRY_MAPS_URL_MAX_CHARS, ENTRY_MAX_TAGS, ENTRY_TAG_MAX_CHARS};
+use super::{
+    ENTRY_MAPS_URL_MAX_CHARS, ENTRY_MAX_TAGS, ENTRY_PLACE_NAME_MAX_CHARS, ENTRY_TAG_MAX_CHARS,
+};
 use crate::refusal::{RefusalReason, Refusals};
+
+/// Maximum raw tag elements accepted before trimming and deduplication so a huge
+/// array of blank or duplicate strings is refused in constant time.
+const ENTRY_MAX_RAW_TAGS: usize = 64;
+/// Upper bound on pre-NFC character count for a single tag (Unicode NFC merges at most
+/// 4 scalars into 1, so anything longer cannot fit within [`ENTRY_TAG_MAX_CHARS`]).
+const ENTRY_TAG_RAW_MAX_CHARS: usize = ENTRY_TAG_MAX_CHARS * 4;
 
 /// How many words a search of entries looks for at most.
 const MAX_SEARCH_WORDS: usize = 10;
@@ -72,12 +83,30 @@ pub(super) fn clean_line(
 
 /// The tags, trimmed, composed and without repeats, or a refusal naming `tags`.
 pub(super) fn clean_tags(raw: &[String], refused: &mut Refusals) -> Vec<String> {
+    if raw.len() > ENTRY_MAX_RAW_TAGS {
+        refused.refuse(
+            "tags",
+            RefusalReason::TooLong,
+            format!("at most {ENTRY_MAX_TAGS} tags"),
+        );
+        return Vec::new();
+    }
     let mut tags: Vec<String> = Vec::with_capacity(raw.len().min(ENTRY_MAX_TAGS));
-    for tag in raw {
-        let tag: String = tag.trim().trim_start_matches('#').nfc().collect();
-        if tag.is_empty() || tags.contains(&tag) {
+    let mut seen: HashSet<String> = HashSet::with_capacity(raw.len().min(ENTRY_MAX_TAGS));
+    for raw_tag in raw {
+        let trimmed = raw_tag.trim().trim_start_matches('#');
+        if trimmed.is_empty() {
             continue;
         }
+        if trimmed.chars().take(ENTRY_TAG_RAW_MAX_CHARS + 1).count() > ENTRY_TAG_RAW_MAX_CHARS {
+            refused.refuse(
+                "tags",
+                RefusalReason::Invalid,
+                format!("each tag is 1..={ENTRY_TAG_MAX_CHARS} characters without spaces"),
+            );
+            return Vec::new();
+        }
+        let tag: String = trimmed.nfc().collect();
         if tag.chars().count() > ENTRY_TAG_MAX_CHARS
             || tag.chars().any(|ch| ch.is_control() || ch.is_whitespace())
         {
@@ -88,17 +117,44 @@ pub(super) fn clean_tags(raw: &[String], refused: &mut Refusals) -> Vec<String> 
             );
             return Vec::new();
         }
+        if !seen.insert(tag.clone()) {
+            continue;
+        }
+        if tags.len() >= ENTRY_MAX_TAGS {
+            refused.refuse(
+                "tags",
+                RefusalReason::TooLong,
+                format!("at most {ENTRY_MAX_TAGS} tags"),
+            );
+            return Vec::new();
+        }
         tags.push(tag);
     }
-    if tags.len() > ENTRY_MAX_TAGS {
-        refused.refuse(
-            "tags",
-            RefusalReason::TooLong,
-            format!("at most {ENTRY_MAX_TAGS} tags"),
-        );
-        return Vec::new();
-    }
     tags
+}
+
+/// Sanitizes a percent-decoded URL label into a valid one-line place name: composed (NFC),
+/// stripped of control characters (including NUL and line breaks), trimmed, capped at
+/// [`ENTRY_PLACE_NAME_MAX_CHARS`], and checked with the one-line rules.
+#[must_use]
+pub fn clean_url_label(raw: &str) -> Option<String> {
+    let stripped: String = raw
+        .nfc()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(ENTRY_PLACE_NAME_MAX_CHARS)
+        .collect();
+    let mut refused = Refusals::new();
+    let cleaned = clean_line(
+        &stripped,
+        "placeName",
+        ENTRY_PLACE_NAME_MAX_CHARS,
+        Blank::Allowed,
+        &mut refused,
+    );
+    (refused.is_empty() && !cleaned.is_empty()).then_some(cleaned)
 }
 
 /// Whether `text` is an `https` address of printable characters. A link of another

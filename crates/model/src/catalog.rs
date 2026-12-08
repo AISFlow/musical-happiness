@@ -20,8 +20,10 @@ pub use self::listing::{
     BadCursor, CatalogEntryCursor, CatalogEntryFilter, CatalogEntryPage, CatalogRecap,
     CatalogTally, DEFAULT_ENTRY_PAGE, MAX_ENTRY_PAGE, parse_min_rating, parse_year,
 };
-pub use self::requests::{CatalogChange, CreateCatalog, NewCatalog, PatchCatalog};
-pub use self::text::{filter_tag, search_words};
+pub use self::requests::{
+    CatalogChange, CreateCatalog, NewCatalog, ParseCatalogLocation, PatchCatalog,
+};
+pub use self::text::{clean_url_label, filter_tag, search_words};
 
 /// How many catalogs one workspace holds at most.
 pub const CATALOG_MAX_PER_WORKSPACE: u64 = 50;

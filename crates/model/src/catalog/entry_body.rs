@@ -4,7 +4,8 @@
 use serde::Deserialize;
 
 use super::text::{
-    Blank, clean_country_code, clean_line, clean_maps_url, clean_tags, clean_text, is_https_link,
+    Blank, clean_country_code, clean_line, clean_maps_url, clean_tags, clean_text, clean_url_label,
+    is_https_link,
 };
 use super::{
     ENTRY_ADDRESS_MAX_CHARS, ENTRY_MAPS_URL_MAX_CHARS, ENTRY_NOTES_MAX_CHARS,
@@ -225,9 +226,9 @@ impl CreateCatalogEntry {
         if let Some((location, label)) = found {
             draft.location = Some(location);
             if draft.place_name.is_empty()
-                && let Some(label) = label
+                && let Some(label) = label.as_deref().and_then(clean_url_label)
             {
-                draft.place_name = label.chars().take(ENTRY_PLACE_NAME_MAX_CHARS).collect();
+                draft.place_name = label;
             }
             if draft.maps_url.is_empty() && is_https_link(text) {
                 text.clone_into(&mut draft.maps_url);

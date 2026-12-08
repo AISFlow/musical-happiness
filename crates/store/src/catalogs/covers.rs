@@ -11,7 +11,7 @@ use fvoci_model::{BlobKey, BlobRef, Sha256Digest, is_id};
 use super::{Writer, hold_catalog, hold_writer};
 use crate::Store;
 use crate::blobs;
-use crate::db::{Id, LockRank, OptId, Param, RowLock, Scope, Sql, Time};
+use crate::db::{FromRow, Id, LockRank, OptId, Param, Row, RowLock, Scope, Sql, Time};
 use crate::error::StoreError;
 use crate::loose_objects;
 use crate::storage_quota;
@@ -27,10 +27,36 @@ pub(crate) const COVER_BYTES_OF_ORG: &str = "COALESCE((SELECT SUM(b.size) FROM c
     WHERE ce.org_id = ";
 
 /// What the transaction that commits a cover holds of the entry it is for: the cover it
-/// had, by its blob and bytes.
+/// had, by its blob and bytes, and any already-locked blob matching the new photo's digest.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldCover {
     old: Option<(String, i64)>,
+    matched: Option<BlobRef>,
+}
+
+impl HeldCover {
+    /// Any existing blob matching the new photo's digest, already locked under
+    /// `LockRank::Blob` in canonical `blob_id` order.
+    pub(crate) fn matched(&self) -> Option<&BlobRef> {
+        self.matched.as_ref()
+    }
+}
+
+/// A `blobs` row locked in `ORDER BY blob_id` inside [`hold_cover_target`].
+struct LockedBlob {
+    blob_id: String,
+    sha256: Vec<u8>,
+    size: i64,
+}
+
+impl FromRow for LockedBlob {
+    fn from_row(row: &Row) -> Result<Self, StoreError> {
+        Ok(Self {
+            blob_id: row.id(0)?,
+            sha256: row.bytes(1)?,
+            size: row.int(2)?,
+        })
+    }
 }
 
 /// Runs `sql`, a deletion of entries `e`, and gives back the covers of those it
@@ -116,9 +142,8 @@ pub(crate) async fn release_workspace_covers(
 }
 
 /// Holds, for the transaction that commits an uploaded cover, the writer, the catalog,
-/// the entry and then the blobs of its old cover and of the new photo, by their
-/// digests in order: the deduplication of the photo takes its blob again by the same
-/// key, so that a replacement never takes two blobs out of order.
+/// the entry and then the blobs of its old cover and of the new photo in canonical
+/// `ORDER BY blob_id` order (matching `blobs::lock_blobs_in_tx`).
 pub(crate) async fn hold_cover_target(
     scope: &mut Scope<'_>,
     target: &CatalogCoverTarget,
@@ -157,38 +182,38 @@ pub(crate) async fn hold_cover_target(
     let mut digests = vec![sha256.as_slice().to_vec()];
     let old = match row.opt_id(0)? {
         Some(blob_id) => {
-            digests.push(row.bytes(1)?);
+            let old_digest = row.bytes(1)?;
+            if old_digest != sha256.as_slice() {
+                digests.push(old_digest);
+            }
             Some((blob_id, row.int(2)?))
         }
         None => None,
     };
-    digests.sort();
-    digests.dedup();
-    let keys: Vec<String> = digests
-        .iter()
-        .map(|digest| fvoci_model::lower_hex(digest))
-        .collect();
-    let lock = scope.rows_lock(
-        LockRank::Blob,
-        keys.iter().map(String::as_str),
-        RowLock::Update,
-    );
-    let mut sql = scope.sql("SELECT blob_id FROM blobs WHERE sha256 IN (");
+    let mut sql = scope.sql("SELECT blob_id, sha256, size FROM blobs WHERE sha256 IN (");
     sql.bind_list(digests.into_iter().map(Param::Bytes))
-        .push(") ORDER BY sha256")
-        .push_lock(lock);
-    scope.fetch_all(sql).await?;
-    Ok(HeldCover { old })
+        .push(") ORDER BY blob_id");
+    let locked: Vec<LockedBlob> = scope.all_held(LockRank::Blob, sql, RowLock::Update).await?;
+    let matched = locked
+        .into_iter()
+        .find(|blob| blob.sha256 == sha256.as_slice())
+        .map(|blob| BlobRef {
+            blob_id: blob.blob_id,
+            sha256,
+            size: blob.size,
+        });
+    Ok(HeldCover { old, matched })
 }
 
-/// Puts the committed photo `blob` on the entry [`hold_cover_target`] held, and gives
-/// back the cover it had. The photo's reference and bytes were counted by its commit.
+/// Puts the committed photo `blob` on the entry [`hold_cover_target`] held, decrements
+/// the previous cover's blob refcount, and returns the replaced cover's logical bytes so
+/// the caller settles `storage_reservations -> org_storage` in canonical lock order.
 pub(crate) async fn attach_cover_in_tx(
     scope: &mut Scope<'_>,
     target: &CatalogCoverTarget,
     held: HeldCover,
     blob: &BlobRef,
-) -> Result<(), StoreError> {
+) -> Result<i64, StoreError> {
     set_cover(scope, &target.entry_id, Some((blob, target.content_type))).await?;
     if let Some((old_id, old_bytes)) = held.old {
         // The rows are held already: read as they are after the photo's own count.
@@ -197,9 +222,9 @@ pub(crate) async fn attach_cover_in_tx(
         let row = scope.fetch_optional(sql).await?.ok_or(StoreError::NoRows)?;
         let locked = [(row.id(0)?, row.id(1)?, row.int(2)?)];
         blobs::apply_locked_deltas_in_tx(scope, &locked, &[(old_id, None, -1)]).await?;
-        storage_quota::adjust_used_bytes_in_tx(scope, None, -old_bytes).await?;
+        return Ok(old_bytes);
     }
-    Ok(())
+    Ok(0)
 }
 
 /// Writes the cover of an entry: `Some` puts a committed photo on it, `None` takes the

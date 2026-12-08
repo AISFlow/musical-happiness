@@ -16478,6 +16478,11 @@ export interface components {
              */
             reactions?: components["schemas"]["Reaction"][];
         };
+        /** @description The body that asks the server to read a place offline from a map link or coordinates. */
+        ParseCatalogLocation: {
+            /** @description A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters). */
+            text: string;
+        };
         /** @description The body that changes a catalog: what it leaves out stays as it is. */
         PatchCatalog: {
             category?: components["schemas"]["CatalogCategory"] | null;
@@ -28224,7 +28229,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TripLocationParseRequest"];
+                "application/json": components["schemas"]["ParseCatalogLocation"];
             };
         };
         responses: {

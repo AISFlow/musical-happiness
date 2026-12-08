@@ -4,9 +4,10 @@ use serde::Deserialize;
 
 use super::text::{Blank, clean_line, clean_text};
 use super::{
-    CATALOG_DESCRIPTION_MAX_CHARS, CATALOG_ICON_MAX_CHARS, CATALOG_TITLE_MAX_CHARS, CatalogCategory,
+    CATALOG_DESCRIPTION_MAX_CHARS, CATALOG_ICON_MAX_CHARS, CATALOG_TITLE_MAX_CHARS,
+    CatalogCategory, ENTRY_MAPS_URL_MAX_CHARS,
 };
-use crate::refusal::Refusals;
+use crate::refusal::{RefusalReason, Refusals};
 
 /// The body that makes a catalog.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
@@ -144,5 +145,43 @@ impl PatchCatalog {
             description,
             sort_order: self.sort_order,
         })
+    }
+}
+
+/// The body that asks the server to read a place offline from a map link or coordinates.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseCatalogLocation {
+    /// A Google or Apple Maps link, decimal coordinates, or DMS coordinates (at most 2,048 characters).
+    #[schema(max_length = 2048)]
+    pub text: String,
+}
+
+impl ParseCatalogLocation {
+    /// Checks `text` and returns the trimmed input.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Refusals`] when `text` is empty, holds NUL, or exceeds [`ENTRY_MAPS_URL_MAX_CHARS`].
+    pub fn check(&self) -> Result<&str, Refusals> {
+        let mut refused = Refusals::new();
+        let trimmed = self.text.trim();
+        if trimmed.is_empty() {
+            refused.refuse("text", RefusalReason::Required, "text is required");
+        } else if trimmed.chars().count() > ENTRY_MAPS_URL_MAX_CHARS {
+            refused.refuse(
+                "text",
+                RefusalReason::TooLong,
+                format!("text must be at most {ENTRY_MAPS_URL_MAX_CHARS} characters"),
+            );
+        } else if trimmed.contains('\0') {
+            refused.refuse(
+                "text",
+                RefusalReason::InvalidCharacters,
+                "text cannot contain NUL characters",
+            );
+        }
+        refused.into_result()?;
+        Ok(trimmed)
     }
 }

@@ -12,14 +12,13 @@ use serde::Deserialize;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use super::{CATALOG, checked_id, worker};
+use super::{CATALOG, InWorkerWorkspace, checked_id};
 use crate::api::contract::params::{
     CatalogCursor, CatalogEntryId, CatalogFilterId, CatalogHasLocation, CatalogId, CatalogLimit,
     CatalogMinRating, CatalogSearch, CatalogTag, CatalogYear, WorkerWorkspaceId,
 };
 use crate::api::contract::tag;
 use crate::api::query::QueryParams;
-use crate::api::workspace::InWorkspace;
 use crate::api::{ApiResult, created, decode_object, json_response, no_content};
 use crate::app::App;
 use crate::auth::now_millis;
@@ -60,8 +59,15 @@ fn optional(text: &str) -> Option<&str> {
     (!text.is_empty()).then_some(text)
 }
 
+/// Result of parsing a list query: either a store filter, or an impossible tag filter
+/// (such as `#` or whitespace) that matches zero entries without querying PostgreSQL.
+enum ParsedFilter {
+    Query(CatalogEntryFilter),
+    Empty { catalog_id: Option<String> },
+}
+
 /// The filter a list asks for, each parameter checked.
-fn filter_of(query: &ListQuery) -> Result<CatalogEntryFilter, AppError> {
+fn filter_of(query: &ListQuery) -> Result<ParsedFilter, AppError> {
     let bad = |message: &str, parameter: &str| {
         AppError::bad_request(message.to_owned()).with_parameter(parameter)
     };
@@ -94,17 +100,27 @@ fn filter_of(query: &ListQuery) -> Result<CatalogEntryFilter, AppError> {
             .filter(|limit| (1..=MAX_ENTRY_PAGE).contains(limit))
             .ok_or_else(|| bad("limit must be 1 to 500", "limit"))?,
     };
-    Ok(CatalogEntryFilter {
-        catalog_id: optional(&query.catalog_id).map(str::to_owned),
+    let catalog_id = optional(&query.catalog_id).map(str::to_owned);
+    let tag = match optional(&query.tag) {
+        None => None,
+        Some(text) if text.chars().any(char::is_control) => {
+            return Err(bad("tag must not hold control characters", "tag"));
+        }
+        Some(text) => match filter_tag(text) {
+            Some(tag) => Some(tag),
+            None => return Ok(ParsedFilter::Empty { catalog_id }),
+        },
+    };
+    Ok(ParsedFilter::Query(CatalogEntryFilter {
+        catalog_id,
         min_rating_half,
-        // A tag no entry could have finds none: it is looked for as it was given.
-        tag: optional(&query.tag).map(|text| filter_tag(text).unwrap_or_else(|| text.to_owned())),
+        tag,
         year,
         has_location,
         words: search_words(&query.q),
         after,
         limit,
-    })
+    }))
 }
 
 /// List the entries of a catalog
@@ -132,20 +148,27 @@ fn filter_of(query: &ListQuery) -> Result<CatalogEntryFilter, AppError> {
     responses((status = 200, description = "A page of the catalog's entries.", body = CatalogEntryPage)),
 )]
 async fn handle_list_catalog_entries(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
     QueryParams(query): QueryParams<ListQuery>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     if !query.catalog_id.is_empty() {
         return Err(AppError::bad_request("the catalog is the path's").with_parameter("catalogId"));
     }
-    let mut filter = filter_of(&query)?;
-    filter.catalog_id = Some(catalog_id.clone());
+    let parsed = filter_of(&query)?;
     // A catalog that is not there is 404, and not an empty page.
     ws.app.catalog(&ws.workspace_id, &catalog_id).await?;
-    let page = ws.app.catalog_entries(&ws.workspace_id, &filter).await?;
+    let page = match parsed {
+        ParsedFilter::Empty { .. } => CatalogEntryPage {
+            entries: Vec::new(),
+            next_cursor: None,
+        },
+        ParsedFilter::Query(mut filter) => {
+            filter.catalog_id = Some(catalog_id);
+            ws.app.catalog_entries(&ws.workspace_id, &filter).await?
+        }
+    };
     Ok(json_response(&page))
 }
 
@@ -173,15 +196,26 @@ async fn handle_list_catalog_entries(
     responses((status = 200, description = "A page of the workspace's entries.", body = CatalogEntryPage)),
 )]
 async fn handle_list_workspace_catalog_entries(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     QueryParams(query): QueryParams<ListQuery>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
-    let filter = filter_of(&query)?;
-    if let Some(catalog_id) = &filter.catalog_id {
-        checked_id(catalog_id, CATALOG)?;
-    }
-    let page = ws.app.catalog_entries(&ws.workspace_id, &filter).await?;
+    let page = match filter_of(&query)? {
+        ParsedFilter::Empty { catalog_id } => {
+            if let Some(catalog_id) = &catalog_id {
+                checked_id(catalog_id, CATALOG)?;
+            }
+            CatalogEntryPage {
+                entries: Vec::new(),
+                next_cursor: None,
+            }
+        }
+        ParsedFilter::Query(filter) => {
+            if let Some(catalog_id) = &filter.catalog_id {
+                checked_id(catalog_id, CATALOG)?;
+            }
+            ws.app.catalog_entries(&ws.workspace_id, &filter).await?
+        }
+    };
     Ok(json_response(&page))
 }
 
@@ -203,11 +237,10 @@ async fn handle_list_workspace_catalog_entries(
     responses((status = 201, description = "The entry recorded.", body = CatalogEntry)),
 )]
 async fn handle_create_catalog_entry(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id)): Path<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     let request: CreateCatalogEntry = decode_object(&body)?;
     let draft = request.check()?;
@@ -234,10 +267,9 @@ async fn handle_create_catalog_entry(
     responses((status = 200, description = "The entry.", body = CatalogEntry)),
 )]
 async fn handle_get_catalog_entry(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     let entry = ws
@@ -263,11 +295,10 @@ async fn handle_get_catalog_entry(
     responses((status = 200, description = "The entry as changed.", body = CatalogEntry)),
 )]
 async fn handle_update_catalog_entry(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     let patch: PatchCatalogEntry = decode_object(&body)?;
@@ -300,10 +331,9 @@ async fn handle_update_catalog_entry(
     responses((status = 204, description = "The entry was deleted.")),
 )]
 async fn handle_delete_catalog_entry(
-    ws: InWorkspace,
+    InWorkerWorkspace(ws): InWorkerWorkspace,
     Path((_, catalog_id, entry_id)): Path<(String, String, String)>,
 ) -> ApiResult {
-    let ws = worker(ws)?;
     checked_id(&catalog_id, CATALOG)?;
     checked_id(&entry_id, ENTRY)?;
     ws.app

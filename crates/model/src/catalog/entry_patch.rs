@@ -5,7 +5,10 @@ use serde::Deserialize;
 use super::entry_body::{
     CatalogLocation, check_day, check_rating, location_of_text, read_location,
 };
-use super::text::{Blank, clean_country_code, clean_line, clean_maps_url, clean_tags, clean_text};
+use super::text::{
+    Blank, clean_country_code, clean_line, clean_maps_url, clean_tags, clean_text, clean_url_label,
+    is_https_link,
+};
 use super::{
     ENTRY_ADDRESS_MAX_CHARS, ENTRY_NOTES_MAX_CHARS, ENTRY_ONE_LINER_MAX_CHARS,
     ENTRY_PLACE_NAME_MAX_CHARS, ENTRY_REGION_MAX_CHARS, ENTRY_SUBTITLE_MAX_CHARS,
@@ -143,13 +146,32 @@ impl PatchCatalogEntry {
                 .as_deref()
                 .map(|raw| clean_country_code(raw, r)),
         };
-        change.location = self.location_change(change.maps_url.as_deref(), r);
+        let (location, label, parsed_maps_url) =
+            self.location_change(change.maps_url.as_deref(), r);
+        change.location = location;
         refused.into_result()?;
+        if let Some(label) = label.as_deref().and_then(clean_url_label)
+            && change.place_name.as_deref().is_none_or(str::is_empty)
+        {
+            change.place_name = Some(label);
+        }
+        if change.maps_url.is_none() {
+            if let Some(url) = parsed_maps_url {
+                change.maps_url = Some(url);
+            } else if change.location == LocationChange::Clear {
+                change.maps_url = Some(String::new());
+            }
+        }
         Ok(change)
     }
 
-    /// What the body does to the place on the map.
-    fn location_change(&self, maps_url: Option<&str>, refused: &mut Refusals) -> LocationChange {
+    /// What the body does to the place on the map, along with any parsed label and
+    /// `https` link extracted from `locationText`.
+    fn location_change(
+        &self,
+        maps_url: Option<&str>,
+        refused: &mut Refusals,
+    ) -> (LocationChange, Option<String>, Option<String>) {
         let coordinates = self.lat.is_some() || self.lng.is_some();
         match (self.location_text.as_deref().map(str::trim), coordinates) {
             (Some(_), true) => {
@@ -158,23 +180,34 @@ impl PatchCatalogEntry {
                     RefusalReason::Invalid,
                     "give locationText or lat and lng, not both",
                 );
-                LocationChange::Keep
+                (LocationChange::Keep, None, None)
             }
-            (Some(""), false) => LocationChange::Clear,
-            (Some(text), false) => location_of_text(text, refused)
-                .map_or(LocationChange::Keep, |(at, _)| LocationChange::Set(at)),
+            (Some(""), false) => (LocationChange::Clear, None, None),
+            (Some(text), false) => match location_of_text(text, refused) {
+                Some((at, label)) => (
+                    LocationChange::Set(at),
+                    label,
+                    is_https_link(text).then(|| text.to_owned()),
+                ),
+                None => (LocationChange::Keep, None, None),
+            },
             (None, true) => match (self.lat, self.lng) {
-                (Some(Some(lat)), Some(Some(lng))) => CatalogLocation::checked(lat, lng, refused)
-                    .map_or(LocationChange::Keep, LocationChange::Set),
-                (Some(None), Some(None)) => LocationChange::Clear,
+                (Some(Some(lat)), Some(Some(lng))) => (
+                    CatalogLocation::checked(lat, lng, refused)
+                        .map_or(LocationChange::Keep, LocationChange::Set),
+                    None,
+                    None,
+                ),
+                (Some(None), Some(None)) => (LocationChange::Clear, None, None),
                 _ => {
                     refused.refuse("lat", RefusalReason::Required, "lat and lng come together");
-                    LocationChange::Keep
+                    (LocationChange::Keep, None, None)
                 }
             },
-            (None, false) => maps_url
-                .and_then(read_location)
-                .map_or(LocationChange::Keep, |(at, _)| LocationChange::Set(at)),
+            (None, false) => match maps_url.and_then(read_location) {
+                Some((at, label)) => (LocationChange::Set(at), label, None),
+                None => (LocationChange::Keep, None, None),
+            },
         }
     }
 }

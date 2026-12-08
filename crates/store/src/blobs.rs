@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use fvoci_model::{BlobKey, BlobRef, FileRecord, Sha256Digest};
 
 pub use self::attach::BlobAttach;
+use self::attach::PrelockedBlob;
 
 use crate::Store;
 use crate::db::{Id, LockRank, Param, RowLock, Scope, Time};
@@ -70,43 +71,51 @@ impl BlobCommitOutcome {
     }
 }
 
-/// Looks up `(org_id, sha256)` under `FOR UPDATE` and increments `ref_count` on hit.
-pub(crate) async fn find_and_inc_in_tx(
+/// Increments `ref_count` on an existing `(org_id, sha256)` blob (reusing a row already
+/// locked by [`attach::hold`] in `blob_id` order, or locking it now under `LockRank::Blob`).
+async fn find_and_inc_in_tx(
     scope: &mut Scope<'_>,
     sha256: Sha256Digest,
+    prelocked: PrelockedBlob<'_>,
 ) -> Result<Option<BlobRef>, StoreError> {
-    let key = sha256.to_hex();
-    let mut sel = scope.sql("SELECT blob_id, size FROM blobs WHERE sha256 = ");
-    sel.bind(Param::Bytes(sha256.as_slice().to_vec()))
-        .push_lock(scope.row_lock(LockRank::Blob, &key, RowLock::Update));
-    let Some(row) = scope.fetch_optional(sel).await? else {
-        return Ok(None);
+    let existing = match prelocked {
+        PrelockedBlob::Hit(blob) => blob.clone(),
+        PrelockedBlob::Miss => return Ok(None),
+        PrelockedBlob::NotLocked => {
+            let mut sel = scope.sql("SELECT blob_id, size FROM blobs WHERE sha256 = ");
+            sel.bind(Param::Bytes(sha256.as_slice().to_vec()));
+            let Some((blob_id, size)) = scope
+                .first_held::<(String, i64)>(LockRank::Blob, sel, RowLock::Update)
+                .await?
+            else {
+                return Ok(None);
+            };
+            BlobRef {
+                blob_id,
+                sha256,
+                size,
+            }
+        }
     };
-    let blob_id = row.id(0)?;
-    let size = row.int(1)?;
     let mut upd = scope.sql("UPDATE blobs SET ref_count = ref_count + 1 WHERE blob_id = ");
-    upd.bind(Id(&blob_id));
+    upd.bind(Id(&existing.blob_id));
     scope.execute(upd).await?;
-    Ok(Some(BlobRef {
-        blob_id,
-        sha256,
-        size,
-    }))
+    Ok(Some(existing))
 }
 
 /// Atomically deduplicates or inserts `new_blob_id` for `(org_id, sha256)` inside `scope`.
 ///
-/// First locks any existing `(org_id, sha256)` row with `SELECT ... FOR UPDATE`; if none
-/// exists, uses `INSERT ... ON CONFLICT (org_id, sha256) DO UPDATE` so two concurrent
-/// uploads with the same digest never lose a reference count and never use subtransactions.
-pub(crate) async fn dedup_or_insert_in_tx(
+/// Uses `INSERT ... ON CONFLICT (org_id, sha256) DO UPDATE` after checking any existing
+/// row so concurrent uploads with the same digest never lose a refcount or use subtransactions.
+async fn dedup_or_insert_in_tx(
     scope: &mut Scope<'_>,
     new_blob_id: &str,
     sha256: Sha256Digest,
     size: i64,
+    prelocked: PrelockedBlob<'_>,
 ) -> Result<BlobCommitOutcome, StoreError> {
     let discard_path = BlobKey::for_id(new_blob_id);
-    if let Some(existing) = find_and_inc_in_tx(scope, sha256).await? {
+    if let Some(existing) = find_and_inc_in_tx(scope, sha256, prelocked).await? {
         loose_objects::doom(scope, &[(discard_path.clone(), None)]).await?;
         return Ok(BlobCommitOutcome::Deduplicated {
             existing,
@@ -373,11 +382,12 @@ impl Store {
     ) -> Result<Option<BlobRef>, StoreError> {
         self.transaction(async |scope| {
             let held = attach::hold(scope, attach, sha256).await?;
-            let Some(blob) = find_and_inc_in_tx(scope, sha256).await? else {
+            let Some(blob) = find_and_inc_in_tx(scope, sha256, held.prelocked_blob()).await? else {
                 return Ok(None);
             };
-            attach::attach_in_tx(scope, &blob, held).await?;
-            storage_quota::settle_in_tx(scope, reservation_id, logical_bytes, cap).await?;
+            let freed = attach::attach_in_tx(scope, &blob, held).await?;
+            storage_quota::settle_replacing_in_tx(scope, reservation_id, logical_bytes, freed, cap)
+                .await?;
             Ok(Some(blob))
         })
         .await
@@ -409,9 +419,11 @@ impl Store {
             if scope.execute(clear_mark).await? == 0 {
                 return Err(StoreError::UploadGivenUp(path));
             }
-            let outcome = dedup_or_insert_in_tx(scope, new_blob_id, sha256, size).await?;
-            attach::attach_in_tx(scope, outcome.blob_ref(), held).await?;
-            storage_quota::settle_in_tx(scope, reservation_id, size, cap).await?;
+            let outcome =
+                dedup_or_insert_in_tx(scope, new_blob_id, sha256, size, held.prelocked_blob())
+                    .await?;
+            let freed = attach::attach_in_tx(scope, outcome.blob_ref(), held).await?;
+            storage_quota::settle_replacing_in_tx(scope, reservation_id, size, freed, cap).await?;
             Ok(outcome)
         })
         .await
