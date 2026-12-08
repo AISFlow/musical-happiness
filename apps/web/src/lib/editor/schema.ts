@@ -21,6 +21,7 @@ import {
   isUserId,
   isBlockId,
   isTransclusionHeading,
+  MAX_TRANSCLUSIONS,
   WIDE_BLOCKS,
   type AttributeRule,
 } from './schema-rules.ts';
@@ -35,6 +36,7 @@ export {
   isFileId,
   isLanguage,
   isUserId,
+  MAX_TRANSCLUSIONS,
   type CalloutTone,
 } from './schema-rules.ts';
 
@@ -344,6 +346,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
   const problems: string[] = [];
   let count = 0;
   let boardViews = 0;
+  let transclusions = 0;
 
   function visit(
     node: unknown,
@@ -380,6 +383,7 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
     if (allowed && !allowed.includes(type))
       problems.push(`${at}: not allowed inside ${where || 'the root'}`);
     if (type === 'boardView') boardViews += 1;
+    else if (type === 'transclusion') transclusions += 1;
     for (const key of Object.keys(rest)) problems.push(`${at}: unknown member "${key}"`);
     const shownAttrs = options.shown ? SHOWN_ATTRS[type] : undefined;
     checkAttributes(at, attrs, shownAttrs ?? spec.attrs, problems);
@@ -420,6 +424,8 @@ export function validateDoc(doc: unknown, options: ValidateOptions = {}): string
   // Counted over the whole document once all else of it is allowed, as the server counts.
   if (problems.length === 0 && boardViews > MAX_BOARD_VIEWS)
     problems.push(`more than ${MAX_BOARD_VIEWS} board views`);
+  if (problems.length === 0 && transclusions > MAX_TRANSCLUSIONS)
+    problems.push(`more than ${MAX_TRANSCLUSIONS} transclusions`);
   if (problems.length === 0 && !options.shown && holdsNul(doc))
     problems.push('a text or a name holds U+0000');
   return problems;

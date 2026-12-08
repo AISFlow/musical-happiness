@@ -10,7 +10,9 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value};
 
-use crate::body::{BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES, BodyError};
+use crate::body::{
+    BODY_MAX_BOARD_VIEWS, BODY_MAX_DEPTH, BODY_MAX_NODES, BODY_MAX_TRANSCLUSIONS, BodyError,
+};
 use crate::id::is_id;
 use crate::table_grid::{TABLE_MAX_COLUMNS, TABLE_MAX_ROWS, TableGrid};
 
@@ -363,14 +365,18 @@ pub(crate) fn check(document: &Value) -> Result<(), BodyError> {
     if walk.board_views > BODY_MAX_BOARD_VIEWS {
         return Err(BodyError::TooManyBoardViews);
     }
+    if walk.transclusions > BODY_MAX_TRANSCLUSIONS {
+        return Err(BodyError::TooManyTransclusions);
+    }
     Ok(())
 }
 
-/// A walk over a document: how many nodes and board views it has seen, and where it is.
+/// A walk over a document: how many nodes, board views and transclusions it has seen, and where it is.
 #[derive(Debug, Default)]
 struct Walk {
     nodes: usize,
     board_views: usize,
+    transclusions: usize,
     /// The index of each node on the way down from the document.
     path: Vec<usize>,
 }
@@ -404,8 +410,10 @@ impl Walk {
         }
         let (name, spec, children) =
             check_alone(value, allowed).map_err(|problem| self.invalid(problem))?;
-        if name == "boardView" {
-            self.board_views += 1;
+        match name {
+            "boardView" => self.board_views += 1,
+            "transclusion" => self.transclusions += 1,
+            _ => {}
         }
         check_children(name, spec, children).map_err(|problem| self.invalid(problem))?;
         for (index, child) in children.iter().enumerate() {
@@ -639,14 +647,9 @@ fn check_text(members: &Map<String, Value>) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// The words of a document without its structure, for searching: a line per
-/// paragraph, heading, code block and formula block, the lines of blocks with no words
-/// left out. A hard break is a line break inside its block's line and is kept. A
-/// formula in a line gives its source there. A mention gives nothing: the name is not
-/// stored. Nor does a reference: the title of what it names is not the body's, and not
-/// every reader's to see. Nor does a file block: the name is its file's, not the body's.
-/// A table gives the lines of its cells, row after row. A toggle gives its summary as a
-/// line, then the lines of what it hides, whether a reader has it open or not.
+/// The words of a document without its structure, for searching: a line per paragraph,
+/// heading, code block, formula block and toggle summary; empty lines left out. Mentions,
+/// references, transclusions and file blocks give nothing.
 pub(crate) fn plain_text(document: &Value) -> String {
     let mut lines = Vec::new();
     collect_lines(document, &mut lines);
@@ -656,19 +659,9 @@ pub(crate) fn plain_text(document: &Value) -> String {
 
 /// The text a node gives to the line it is in, pushing the lines of the blocks below.
 fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
-    let latex = || {
-        node.get("attrs")
-            .and_then(|attrs| attrs.get("latex"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned()
-    };
-    match node.get("type").and_then(Value::as_str).unwrap_or("") {
-        "text" => node
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_owned(),
+    let latex = || node["attrs"]["latex"].as_str().unwrap_or("").to_owned();
+    match node["type"].as_str().unwrap_or("") {
+        "text" => node["text"].as_str().unwrap_or("").to_owned(),
         "hardBreak" => "\n".to_owned(),
         "inlineMath" => latex(),
         "blockMath" => {
@@ -676,9 +669,8 @@ fn collect_lines(node: &Value, lines: &mut Vec<String>) -> String {
             String::new()
         }
         kind => {
-            let inner: String = node
-                .get("content")
-                .and_then(Value::as_array)
+            let inner: String = node["content"]
+                .as_array()
                 .into_iter()
                 .flatten()
                 .map(|child| collect_lines(child, lines))

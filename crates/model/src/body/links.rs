@@ -106,3 +106,33 @@ pub(super) fn rename_links_in(node: &mut Value, rename: &impl Fn(Link, &str) -> 
         }
     }
 }
+
+/// The stored name of the file a node names, if it is of one of `kinds`.
+pub(super) fn named_file<'v>(node: &'v Value, kinds: &[&str]) -> Option<&'v str> {
+    let kind = node.get("type").and_then(Value::as_str)?;
+    if !kinds.contains(&kind) {
+        return None;
+    }
+    node.get("attrs")?.get("fileId")?.as_str()
+}
+
+/// Renames the file of every image and file block below and at `node`, and turns one
+/// whose file has no new name into an empty paragraph.
+pub(super) fn rename_files_in(node: &mut Value, rename: &impl Fn(&str) -> Option<String>) {
+    if let Some(old_name) = named_file(node, &super::FILE_NODES) {
+        match rename(old_name) {
+            Some(new_name) => {
+                if let Some(attrs) = node.get_mut("attrs").and_then(Value::as_object_mut) {
+                    attrs.insert("fileId".to_owned(), Value::String(new_name));
+                }
+            }
+            None => *node = serde_json::json!({"type": "paragraph"}),
+        }
+        return;
+    }
+    if let Some(children) = node.get_mut("content").and_then(Value::as_array_mut) {
+        for child in children {
+            rename_files_in(child, rename);
+        }
+    }
+}

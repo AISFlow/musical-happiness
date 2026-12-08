@@ -307,6 +307,35 @@ fn a_body_shows_at_most_ten_board_views() {
     );
 }
 
+/// A body shows at most twenty transclusions, wherever they stand; the twenty-first is
+/// refused once all else of the body is allowed.
+#[test]
+fn a_body_shows_at_most_twenty_transclusions() {
+    let embed = |at: usize| json!({"type": "transclusion", "attrs": {"id": format!("01a1c8e0-e250-735f-b851-4aaaa2ad{at:04x}")}});
+    let twenty: Vec<Value> = (0..BODY_MAX_TRANSCLUSIONS).map(embed).collect();
+    let parsed = Body::parse(document(&twenty))
+        .expect("twenty")
+        .expect("not empty");
+    assert_eq!(parsed.transclusion_count(), BODY_MAX_TRANSCLUSIONS);
+    let mut twenty_one = twenty;
+    twenty_one.push(json!({"type": "details", "content": [
+        {"type": "detailsSummary"},
+        {"type": "detailsContent", "content": [embed(99)]},
+    ]}));
+    assert_eq!(
+        Body::parse(document(&twenty_one)),
+        Err(BodyError::TooManyTransclusions)
+    );
+    twenty_one.push(json!({"type": "transclusion"}));
+    assert!(
+        matches!(
+            Body::parse(document(&twenty_one)),
+            Err(BodyError::InvalidNode { .. })
+        ),
+        "a node that is not allowed is told first"
+    );
+}
+
 /// A body that was an image or a file block without its file and nothing else is no
 /// body.
 #[test]

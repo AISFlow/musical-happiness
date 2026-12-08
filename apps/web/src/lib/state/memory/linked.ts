@@ -32,15 +32,31 @@ export function namedIn(node: DocNode | null | undefined): string[] {
   return [...own, ...(node.content ?? []).flatMap(namedIn)];
 }
 
-/** The body with what its references and transclusions name renamed, where `rename` has another name. */
-export function renameNamed(node: DocNode, rename: (id: string) => string): DocNode {
-  const attrs = names(node)
-    ? { attrs: { ...node.attrs, id: rename(node.attrs?.id as string) } }
-    : {};
+/**
+ * The body with what its references and transclusions name renamed, where `rename` gives
+ * another name. When `externalTransclusion` is given, any transclusion whose target is not
+ * renamed is replaced by what it returns (matching cross-workspace sanitization on the server).
+ */
+export function renameNamed(
+  node: DocNode,
+  rename: (id: string) => string | undefined,
+  externalTransclusion?: (id: string) => DocNode,
+): DocNode {
+  if (names(node)) {
+    const oldId = node.attrs?.id as string;
+    const nextId = rename(oldId);
+    if (nextId !== undefined) {
+      return { ...node, attrs: { ...node.attrs, id: nextId } };
+    }
+    if (node.type === 'transclusion' && externalTransclusion) {
+      return externalTransclusion(oldId);
+    }
+    return node;
+  }
   const content = node.content
-    ? { content: node.content.map((each) => renameNamed(each, rename)) }
+    ? { content: node.content.map((each) => renameNamed(each, rename, externalTransclusion)) }
     : {};
-  return { ...node, ...attrs, ...content };
+  return { ...node, ...content };
 }
 
 /** Who asks, and of which world. */

@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_id};
+use fvoci_model::{BODY_MAX_DEPTH, TableGrid, is_allowed_href, is_id};
 use serde_json::{Map, Value};
 use yrs::{ID, Number};
 
@@ -32,8 +32,6 @@ const LINK_MARK_SHELL_BYTES: usize = r#"{"attrs":{"href":},"type":""}"#.len();
 const NODE_MEMBERS: [&str; 5] = ["type", "attrs", "content", "marks", "text"];
 const MARK_MEMBERS: [&str; 2] = ["type", "attrs"];
 const LATEX_MAX: usize = 4000;
-const HREF_MAX: usize = 2048;
-const LINK_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
 
 /// Builds a prefilled [`BlockCache`] for `document` paired with its newly emitted root
 /// element [`ID`]s (in forward document order).
@@ -91,6 +89,7 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
         is_empty_paragraph,
         has_empty_row_text: false,
         board_views: u32::try_from(files.board_views).ok()?,
+        transclusions: u32::try_from(files.transclusions).ok()?,
     };
     Some(BlockEntry {
         summary,
@@ -100,12 +99,13 @@ fn canonical_block_entry(node: &Value) -> Option<BlockEntry> {
 
 /// Collects deduplicated document-order `fileId`s for one top-level block with zero
 /// allocation when a block contains no `image` or `file` nodes, and counts its board
-/// views.
+/// views and transclusions.
 #[derive(Default)]
 struct FileCollector<'a> {
     ids: Vec<String>,
     seen: HashSet<&'a str>,
     board_views: usize,
+    transclusions: usize,
 }
 
 impl<'a> FileCollector<'a> {
@@ -138,8 +138,10 @@ fn count_element<'a>(
     }
     let spec = node_spec(kind)?;
     let schema_attrs = schema::node_attributes(kind)?;
-    if kind == "boardView" {
-        files.board_views += 1;
+    match kind {
+        "boardView" => files.board_views += 1,
+        "transclusion" => files.transclusions += 1,
+        _ => {}
     }
     let given_attrs = match check_attrs_match(members.get("attrs"), spec.attrs) {
         AttrsCheck::Invalid => return None,
@@ -521,35 +523,6 @@ fn is_language(text: &str) -> bool {
         && text
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '#' | '.' | '_' | '-'))
-}
-
-fn is_allowed_href(href: &str) -> bool {
-    let length = utf16_len(href);
-    if length == 0 || length > HREF_MAX {
-        return false;
-    }
-    let compact: String = href
-        .chars()
-        .filter(|c| !matches!(c, '\u{0}'..=' ' | '\u{7f}'))
-        .collect();
-    if compact.is_empty() {
-        return false;
-    }
-    match href_scheme(&compact) {
-        Some(scheme) => LINK_SCHEMES
-            .iter()
-            .any(|allowed| scheme.eq_ignore_ascii_case(allowed)),
-        None => !compact.starts_with("//") && !compact.contains('\\'),
-    }
-}
-
-fn href_scheme(link: &str) -> Option<&str> {
-    let (scheme, _) = link.split_once(':')?;
-    let mut chars = scheme.chars();
-    let first = chars.next()?;
-    (first.is_ascii_alphabetic()
-        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')))
-    .then_some(scheme)
 }
 
 fn holds_nul(value: &Value) -> bool {

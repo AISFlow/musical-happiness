@@ -435,25 +435,23 @@ impl Writer<'_> {
         }
     }
 
-    /// A transclusion as fvoci reads it back: `![[id]]`, or `![[id#heading]]` for the
-    /// part below a heading. A heading `![[…]]` cannot hold (with a `]`, a `[`, a `|`, a
-    /// `\\` or a line break) is left out, and the block named. In an export, out of the
-    /// app, it is the reference it names: nothing of what it shows is written.
+    /// A transclusion as fvoci reads it back (`![[id]]` or `![[id#heading]]`); unrepresentable
+    /// or edge-padded headings are left out and named. Exports write only the reference.
     fn transclusion(&mut self, node: &Value, path: &str) -> String {
         let id = attr_text(node, "id");
         if self.names.export.is_some() {
             return self.reference(id, Within::Paragraph);
         }
-        match attr(node, "heading").and_then(Value::as_str) {
-            Some(heading) if !heading.contains(['[', ']', '|', '\\', '\n', '\r']) => {
-                format!("![[{id}#{heading}]]")
+        if let Some(heading) = attr(node, "heading").and_then(Value::as_str) {
+            if !heading.is_empty()
+                && heading.trim() == heading
+                && !heading.contains(['[', ']', '|', '\\', '\n', '\r'])
+            {
+                return format!("![[{id}#{heading}]]");
             }
-            Some(_) => {
-                self.complex(path, ComplexBlockReason::TransclusionHeading);
-                format!("![[{id}]]")
-            }
-            None => format!("![[{id}]]"),
+            self.complex(path, ComplexBlockReason::TransclusionHeading);
         }
+        format!("![[{id}]]")
     }
 
     /// The end of a mark; in a summary, a link whose target HTML would read as markup

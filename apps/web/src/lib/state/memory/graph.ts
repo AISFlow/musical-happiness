@@ -122,6 +122,7 @@ export function memoryGraph(
       : undefined;
   };
   const links: Link[] = [];
+  const seenLinks = new Set<string>();
   for (const block of world.blocks.values()) {
     const source = block.type === 'comment' ? block.parentId : block.id;
     if (!candidates.has(source)) continue;
@@ -132,7 +133,13 @@ export function memoryGraph(
         candidates.get(source)?.containerId,
         candidates.get(target)?.containerId ?? target,
       ];
-      if (center === undefined || sides.includes(center)) links.push({ source, target });
+      if (center === undefined || sides.includes(center)) {
+        const key = `${source}\0${target}`;
+        if (!seenLinks.has(key)) {
+          seenLinks.add(key);
+          links.push({ source, target });
+        }
+      }
     }
   }
   return chosenGraph(world, read, candidates, links, { kinds, center, limit });

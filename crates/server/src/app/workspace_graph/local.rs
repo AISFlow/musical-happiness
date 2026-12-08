@@ -18,7 +18,7 @@ use fvoci_model::{
     BlockType, Container, GRAPH_LOCAL_MAX_NODES, GraphKinds, GraphNodeKind, WorkspaceGraph,
     relation_property_ids,
 };
-use fvoci_store::{GraphBlock, GraphLink};
+use fvoci_store::{GraphBlock, GraphLink, RelationTargets};
 
 use super::{App, Chosen, GraphFocus, link_ends, relation_links};
 use crate::error::AppError;
@@ -112,13 +112,19 @@ impl App {
             }
             frontier = self.step(&mut walk, &frontier).await?;
         }
-        // The links of what the last step took were not read: those among its blocks,
-        // and between them and what was taken before, are edges of the graph too.
+        // The links of what the last step took were not read: those among chosen nodes
+        // (excluding out-of-depth neighbors) are edges of the graph too.
         if !frontier.is_empty() {
-            let at: Vec<&str> = frontier.iter().map(|block| block.id.as_str()).collect();
+            let blocks: Vec<&str> = walk
+                .chosen
+                .blocks
+                .iter()
+                .map(|block| block.id.as_str())
+                .collect();
+            let containers: Vec<&str> = walk.chosen.containers.iter().map(String::as_str).collect();
             let read = self
                 .store()
-                .graph_links_touching(&walk.ids, &at, LINKS_PER_STEP)
+                .graph_links_among(&walk.ids, &blocks, &containers, LINKS_PER_STEP)
                 .await?;
             walk.chosen.truncated |= read.more;
             walk.links.extend(read.links);
@@ -143,7 +149,11 @@ impl App {
         walk.chosen.truncated |= read.more;
         let at: HashSet<&str> = at.into_iter().collect();
         let mut weight: HashMap<String, usize> = HashMap::new();
+        let mut seen_links: HashSet<(&str, &str)> = HashSet::new();
         for (source, target) in link_ends(&read.links) {
+            if !seen_links.insert((source, target)) {
+                continue;
+            }
             let other = if at.contains(source) {
                 target
             } else if at.contains(target) {
@@ -155,9 +165,11 @@ impl App {
                 *weight.entry(other.to_owned()).or_default() += 1;
             }
         }
-        for target in self.related(walk.read, frontier).await? {
-            if !walk.chosen.ids.contains(&target) {
-                *weight.entry(target).or_default() += 1;
+        let (related, more_relations) = self.related(walk.read, frontier).await?;
+        walk.chosen.truncated |= more_relations;
+        for other in related {
+            if !walk.chosen.ids.contains(&other) {
+                *weight.entry(other).or_default() += 1;
             }
         }
         let named: Vec<&str> = weight.keys().map(String::as_str).collect();
@@ -183,15 +195,15 @@ impl App {
         Ok(taken)
     }
 
-    /// The cards the relations of the cards among `frontier` name, read from their
-    /// fields on the boards that have a relation property; each such card is still
-    /// asked for as any block is.
+    /// The cards linked by relations with the cards among `frontier` — both outgoing
+    /// (`frontier -> other`) and incoming (`other -> frontier`) on the boards that have a
+    /// relation property — plus whether the incoming scan hit `LINKS_PER_STEP`.
     async fn related(
         &self,
         read: &BTreeMap<String, Container>,
         frontier: &[GraphBlock],
-    ) -> Result<Vec<String>, AppError> {
-        let relation_ids: HashMap<&str, _> = frontier
+    ) -> Result<(Vec<String>, bool), AppError> {
+        let relation_ids: HashMap<&str, HashSet<&str>> = frontier
             .iter()
             .filter(|block| block.block_type == BlockType::Card)
             .filter_map(|card| read.get(&card.container_id))
@@ -212,10 +224,27 @@ impl App {
             .map(|block| block.id.as_str())
             .collect();
         if cards.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), false));
         }
+        let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
+        let mut named = self
+            .outgoing_related(frontier, &relation_ids, &cards, &mut seen_pairs)
+            .await?;
+        let more = self
+            .incoming_related(frontier, &relation_ids, &cards, &mut seen_pairs, &mut named)
+            .await?;
+        Ok((named, more))
+    }
+
+    async fn outgoing_related(
+        &self,
+        frontier: &[GraphBlock],
+        relation_ids: &HashMap<&str, HashSet<&str>>,
+        cards: &[&str],
+        seen_pairs: &mut HashSet<(String, String)>,
+    ) -> Result<Vec<String>, AppError> {
         let boards: Vec<&str> = relation_ids.keys().copied().collect();
-        let fields = self.store().graph_card_fields(&boards, &cards).await?;
+        let fields = self.store().graph_card_fields(&boards, cards).await?;
         let board_of: HashMap<&str, &str> = frontier
             .iter()
             .map(|block| (block.id.as_str(), block.container_id.as_str()))
@@ -228,12 +257,71 @@ impl App {
             else {
                 continue;
             };
-            named.extend(
-                relation_links(fields, relations)
-                    .map(|(target, _)| target)
-                    .filter(|target| target != card),
-            );
+            for (target, _) in relation_links(fields, relations) {
+                if target != *card && seen_pairs.insert((card.clone(), target.clone())) {
+                    named.push(target);
+                }
+            }
         }
         Ok(named)
+    }
+
+    async fn incoming_related(
+        &self,
+        frontier: &[GraphBlock],
+        relation_ids: &HashMap<&str, HashSet<&str>>,
+        cards: &[&str],
+        seen_pairs: &mut HashSet<(String, String)>,
+        named: &mut Vec<String>,
+    ) -> Result<bool, AppError> {
+        let mut by_board: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for block in frontier {
+            if block.block_type == BlockType::Card
+                && relation_ids.contains_key(block.container_id.as_str())
+            {
+                by_board
+                    .entry(block.container_id.as_str())
+                    .or_default()
+                    .push(block.id.as_str());
+            }
+        }
+        let prop_lists: Vec<(&str, Vec<&str>)> = by_board
+            .keys()
+            .filter_map(|&board| {
+                let mut props: Vec<&str> = relation_ids.get(board)?.iter().copied().collect();
+                props.sort_unstable();
+                Some((board, props))
+            })
+            .collect();
+        let lookups: Vec<RelationTargets<'_>> = prop_lists
+            .iter()
+            .filter_map(|(board, props)| {
+                let targets = by_board.get(board)?;
+                Some(RelationTargets {
+                    board_id: board,
+                    property_ids: props,
+                    target_ids: targets,
+                })
+            })
+            .collect();
+        let incoming = self
+            .store()
+            .graph_cards_relating_to(&lookups, LINKS_PER_STEP)
+            .await?;
+        let frontier_set: HashSet<&str> = cards.iter().copied().collect();
+        for (source, board_id, fields) in &incoming.cards {
+            let Some(relations) = relation_ids.get(board_id.as_str()) else {
+                continue;
+            };
+            for (target, _) in relation_links(fields, relations) {
+                if target != *source
+                    && frontier_set.contains(target.as_str())
+                    && seen_pairs.insert((source.clone(), target))
+                {
+                    named.push(source.clone());
+                }
+            }
+        }
+        Ok(incoming.more)
     }
 }
