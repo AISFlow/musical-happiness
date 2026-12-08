@@ -320,6 +320,10 @@ const NODES_NOT_SHOWN: [(&str, &str); 2] = [
         "boardView",
         "shows a view by its identifier, and a template is written before any view is made",
     ),
+    (
+        "transclusion",
+        "shows a card, a page or a unit by its identifier, and a template is copied where none of them is",
+    ),
 ];
 
 #[test]
