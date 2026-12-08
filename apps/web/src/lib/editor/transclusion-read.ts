@@ -34,6 +34,30 @@ export type MountTransclusion = (place: HTMLElement, target: TranscludedTarget) 
 /** What the app gives a body that may show transclusions. */
 export interface TransclusionHost {
   mount: MountTransclusion;
+  /**
+   * What `![[` offers for what was typed after it, as the editor's lists
+   * take it: a value (transclusion-suggest.ts) and what is shown. Where it
+   * is not given, the body is only read.
+   */
+  choices?: (query: string) => Promise<{ value: string; label: string }[]>;
+}
+
+/**
+ * What `![[` was given, read with nothing of the editor: the app's lists
+ * (body-transclusions.ts) are drawn where no editor is loaded yet.
+ *
+ * The words of a title and of a heading in what was typed: `Plan#Steps` is both, `Plan` a title.
+ */
+export function splitQuery(query: string): { title: string; heading: string | undefined } {
+  const at = query.indexOf('#');
+  return at === -1
+    ? { title: query.trim(), heading: undefined }
+    : { title: query.slice(0, at).trim(), heading: query.slice(at + 1).trim() };
+}
+
+/** The value of an entry that shows `target`. */
+export function transclusionValue(target: TranscludedTarget): string {
+  return target.heading === undefined ? target.id : `${target.id}#${target.heading}`;
 }
 
 /** What a transclusion's attributes name, or nothing for one that names nothing. */
@@ -75,8 +99,12 @@ export function mountTransclusions(
   ..._placed: unknown[]
 ): () => void {
   const stops = [...root.querySelectorAll<HTMLElement>(`div[${TRANSCLUSION_ATTRIBUTE}]`)]
-    // A transclusion drawn inside another is that one's to draw.
-    .filter((place) => place.parentElement?.closest(`[${TRANSCLUSION_ATTRIBUTE}]`) === null)
+    // A transclusion drawn inside another of this body is that one's to draw; `root` may
+    // itself be what a transclusion shows (TransclusionBlock.svelte), whose own are its.
+    .filter((place) => {
+      const outer = place.parentElement?.closest(`[${TRANSCLUSION_ATTRIBUTE}]`);
+      return !outer || !root.contains(outer);
+    })
     .map((place) =>
       drawTransclusion(
         place,

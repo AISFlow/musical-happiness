@@ -49,11 +49,22 @@ export interface WorkspaceGraph {
 /** The server's default and greatest number of nodes. */
 export const GRAPH_DEFAULT_LIMIT = 250;
 
+/** The most nodes a local graph (`focusId`) has, the block it is around included. */
+export const GRAPH_LOCAL_MAX_NODES = 120;
+
 /** What of the graph is asked for: every kind where none is named. */
 export interface GraphQuery {
   readonly kinds?: readonly GraphNodeKind[];
   /** The board, wiki or course the graph is about: its blocks and what links to them. */
   readonly containerId?: string;
+  /**
+   * The card, page or unit a local graph is around: it and what is one link
+   * away from it, or two (`depth`), at most `GRAPH_LOCAL_MAX_NODES`. Not with
+   * `containerId`; one the reader may not see is 404, as none is.
+   */
+  readonly focusId?: string;
+  /** How many links away from `focusId` the local graph goes: one unless said. */
+  readonly depth?: 1 | 2;
   readonly limit?: number;
 }
 
